@@ -1191,7 +1191,7 @@ describe('runCommand', () => {
     expect(await pending).toBe(EXIT_CODES.workflowFailed);
     expect(invocation.registry.activeOwners).toBe(0);
     expect(process.listeners('SIGINT')).toHaveLength(before.length);
-  }, 60_000);
+  }, 15_000);
 
   it('cancels the still-live engine and propagates when renderer construction throws (abnormal unwind)', async () => {
     const path = writeWorkflow('stall.relavium.yaml', STALL);
@@ -1213,7 +1213,7 @@ describe('runCommand', () => {
       ),
     ).rejects.toThrow('render boom');
     expect(process.listeners('SIGINT')).toHaveLength(before.length); // listener removed in the finally
-  }, 60_000);
+  }, 15_000);
 
   it('keeps stdout a pure NDJSON stream ending in run:cancelled under --json', async () => {
     const path = writeWorkflow('stall.relavium.yaml', STALL);
@@ -1248,7 +1248,7 @@ describe('runCommand', () => {
       });
     expect(events.at(-1)?.type).toBe('run:cancelled'); // the cancelled terminal stays a RunEvent on stdout
     expect(err()).toBe(''); // ...not a {type:error} fault envelope on stderr
-  }, 60_000);
+  }, 15_000);
 
   it('does not leak SIGINT listeners across many sequential runs (2.K harness hygiene)', async () => {
     const path = writeWorkflow('happy.relavium.yaml', HAPPY);

@@ -3538,7 +3538,7 @@ describe('chatCommand', () => {
       ),
     ).toBe(EXIT_CODES.chatEnded);
     expect(existsSync(marker)).toBe(true);
-  }, 60_000);
+  }, 10000);
 
   it.each([
     ['fresh', 'clear'],
