@@ -30,8 +30,8 @@
     "page=work colour=on [1]": "⟦dim: ↑/↓ select · Enter choose · Esc close⟧"
   },
   "chat-view-hints": {
-    "idle, empty draft colour=off [1]": "        [/] commands · [Ctrl+C] end (twice)",
-    "idle, empty draft colour=on [1]": "        ⟦dim: [/] commands · [Ctrl+C] end (twice)⟧",
+    "idle, empty draft colour=off [1]": "        [/] commands · Shift+Tab mode · [Ctrl+C] end (twice)",
+    "idle, empty draft colour=on [1]": "        ⟦dim: [/] commands · Shift+Tab mode · [Ctrl+C] end (twice)⟧",
     "idle, a draft colour=off [1]": "        Enter send · [Ctrl+J] newline · [Ctrl+C] clear the draft",
     "idle, a draft colour=on [1]": "        ⟦dim: Enter send · [Ctrl+J] newline · [Ctrl+C] clear the draft⟧",
     "idle, armed colour=off [1]": "        [Ctrl+C] end the session (again)",
@@ -84,8 +84,8 @@
     "running, display paused colour=off [2]": "        [Ctrl+C] end (twice)",
     "running, display paused colour=on [1]": "        ⟦dim: Display paused for an oversized control sequence · Esc stops the turn⟧",
     "running, display paused colour=on [2]": "        ⟦dim: [Ctrl+C] end (twice)⟧",
-    "in the Home’s chat, idle, empty draft colour=off [1]": "        [/] commands · [Ctrl+C] back to Home (twice)",
-    "in the Home’s chat, idle, empty draft colour=on [1]": "        ⟦dim: [/] commands · [Ctrl+C] back to Home (twice)⟧",
+    "in the Home’s chat, idle, empty draft colour=off [1]": "        [/] commands · Shift+Tab mode · [Ctrl+C] back to Home (twice)",
+    "in the Home’s chat, idle, empty draft colour=on [1]": "        ⟦dim: [/] commands · Shift+Tab mode · [Ctrl+C] back to Home (twice)⟧",
     "in the Home’s chat, idle, a draft colour=off [1]": "        Enter send · [Ctrl+J] newline · [Ctrl+C] clear the draft",
     "in the Home’s chat, idle, a draft colour=on [1]": "        ⟦dim: Enter send · [Ctrl+J] newline · [Ctrl+C] clear the draft⟧",
     "in the Home’s chat, idle, armed colour=off [1]": "        [Ctrl+C] back to Home (again)",
@@ -102,8 +102,8 @@
     "in the Home’s chat, running, armed (Interrupting) colour=on [3]": "        ⟦dim: [Ctrl+C] back to Home (again)⟧"
   },
   "chat-idle-hint": {
-    "armed=false emptyDraft=true": "[/] commands · [Ctrl+C] end (twice)",
-    "armed=false emptyDraft=true host=home-chat": "[/] commands · [Ctrl+C] back to Home (twice)",
+    "armed=false emptyDraft=true": "[/] commands · Shift+Tab mode · [Ctrl+C] end (twice)",
+    "armed=false emptyDraft=true host=home-chat": "[/] commands · Shift+Tab mode · [Ctrl+C] back to Home (twice)",
     "armed=false emptyDraft=false": "Enter send · [Ctrl+J] newline · [Ctrl+C] clear the draft",
     "armed=false emptyDraft=false host=home-chat": "Enter send · [Ctrl+J] newline · [Ctrl+C] clear the draft",
     "armed=true emptyDraft=true": "[Ctrl+C] end the session (again)",
@@ -194,7 +194,7 @@
     "surface=shell": "some-new-model is not in Relavium's model catalog, so its reasoning control is unknown — no tier is sent. Run `relavium models refresh` if the model is newer than the catalog."
   },
   "starting-mode-hint": {
-    "a chat starts in ask mode": "You started in ask mode. Shift+Tab or /mode changes the current mode. Use /mode to configure the startup default."
+    "a chat starts in ask mode": "You started in ask mode. How Relavium asks: every write, command and network call waits for you.\n[Ctrl+Y] allows it once, [Ctrl+G] then Enter for this chat, [Ctrl+N] denies it.\nShift+Tab or /mode changes the mode: plan only reads, accept-edits applies edits unasked, auto asks only about commands. Use /mode to configure the startup default."
   },
   "home-view-hint": {
     "idle, nothing to continue colour=off [1]": "[/] commands · type a message to chat · Tab fill the example · [Ctrl+C] exit (twice)",

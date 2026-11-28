@@ -566,8 +566,9 @@ const leavesTwice = (host: ChatHost): LegendExit =>
   host === 'home-chat' ? BACK_TO_HOME_TWICE : END_THE_SESSION_TWICE;
 
 /**
- * The idle prompt's hint bar (2.5.C S6, ADR-0146 §4): the second `Ctrl+C` while the first is armed, the `/` palette at an empty prompt with the
- * key that leaves and where it leads (the Home, or the end of a stand-alone chat), else the draft's own keys. With a draft the first `Ctrl+C`
+ * The idle prompt's hint bar (2.5.C S6, ADR-0146 §4): the second `Ctrl+C` while the first is armed, the `/` palette and `Shift+Tab`, which
+ * changes the chat mode (`reduceChatKey` reads it as `cycle-mode`; the mode's own name is on the status line), at an empty prompt with the key
+ * that leaves and where it leads (the Home, or the end of a stand-alone chat), else the draft's own keys. With a draft the first `Ctrl+C`
  * only clears it, so a hint that said `back to Home (twice)` there would be false.
  */
 export function idleHint(
@@ -577,7 +578,13 @@ export function idleHint(
 ): string {
   if (interruptArmed) return legend([], leavesAgain(host));
   return emptyDraft
-    ? legend([{ keys: '/', verb: 'commands' }], leavesTwice(host))
+    ? legend(
+        [
+          { keys: '/', verb: 'commands' },
+          { keys: 'Shift+Tab', verb: 'mode' },
+        ],
+        leavesTwice(host),
+      )
     : legend(
         [
           { keys: 'Enter', verb: 'send' },

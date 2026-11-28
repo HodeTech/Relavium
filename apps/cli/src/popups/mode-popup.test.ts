@@ -187,7 +187,7 @@ describe('what is drawn: the grid', () => {
       '   accept-edits  files are edited without asking',
       '   auto          commands ask; granted actions run unasked',
       '',
-      ' Every write, command and network call asks first.',
+      ' Every write, command, network call and OS action asks first.',
       '',
       '',
       ' ↑/↓ select · Enter keep · Esc close',
@@ -202,8 +202,8 @@ describe('what is drawn: the grid', () => {
       '   accept-edits  files are edited without asking',
       '   auto          commands ask; granted actions run unasked',
       '',
-      ' Read-only: nothing is changed, and the agent drafts a plan first.',
-      '',
+      ' Read-only: nothing is changed; the agent cannot write, run',
+      ' commands or use the network.',
       '',
       ' ↑/↓ select · Enter use in this chat · [s] startup · Esc close',
       ' ──────────────────────────────────────────────────────────────────',
@@ -222,9 +222,9 @@ describe('what is drawn: the grid', () => {
     const heights = new Set(CHAT_MODES.map((mode) => drawn(chat('ask', 'ask'), mode).length));
     expect(heights.size).toBe(1);
     expect(trimmed(drawn(chat('ask', 'ask'), 'auto')).slice(7, 10)).toEqual([
-      ' File edits, network calls and other granted actions are approved',
-      ' without asking; a command still asks unless you remembered or',
-      ' approved it, and scope and protected-path rules still apply.',
+      ' File edits, network calls and other granted actions run unasked; a',
+      ' command asks unless you approved it in this chat or remembered it',
+      ' since the last file write; protected paths stay refused.',
     ]);
   });
 
@@ -237,8 +237,8 @@ describe('what is drawn: the grid', () => {
       '   accept-edits  files are edited without asking',
       '   auto          commands ask; granted actions run unasked',
       '',
-      ' Read-only: nothing is changed, and the agent drafts a plan first.',
-      '',
+      ' Read-only: nothing is changed; the agent cannot write, run',
+      ' commands or use the network.',
       '',
       ' ↑/↓ select · Enter set as startup default · Esc close',
       ' ──────────────────────────────────────────────────────────────────',

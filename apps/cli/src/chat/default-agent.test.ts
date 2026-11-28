@@ -136,10 +136,17 @@ describe('the default agent’s command prompt says who decides (ADR-0118 §4, r
       'explain that and ask what they would like instead of trying another way to run it',
     );
   });
-  it('auto mode runs only a command the person already approved', () => {
+  it('only a command the person already approved runs without asking: one approved for the session, or in auto mode one remembered', () => {
     expect(prompt).toContain(
-      'except in auto mode where only a command they remembered or approved for the session runs without asking',
+      'except a command they approved for the session and, in auto mode, one they remembered',
     );
+  });
+  it('a repository allowlist is never the person’s approval (ADR-0118 §1), and auto is not told it approves everything', () => {
+    expect(prompt).toContain('a repository allowlist never counts as their approval');
+    expect(prompt).not.toMatch(/ordinary/iu);
+    // the sentence about the modes names file edits, the one thing accept-edits and auto apply unasked, and the two floors that stay
+    expect(prompt).toContain('accept-edits and auto apply file edits without asking');
+    expect(prompt).toContain('scope and protected-path restrictions apply in every mode');
   });
 });
 

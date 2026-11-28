@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import type { ToolApprovalRequest } from '@relavium/core';
 import { CHAT_MODES, type ChatMode } from '@relavium/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,7 +19,13 @@ import {
   type NativePromptFlow,
 } from '../render/tui/native-prompt-channel.js';
 import { displayWidth } from '../render/tui/viewport.js';
-import { MODE_DESCRIPTION } from './chat-mode.js';
+import type { GrantStanding } from '../permissions/command-grants.js';
+import {
+  ApprovalCache,
+  buildTurnPolicy,
+  MODE_DESCRIPTION,
+  type ApprovalPrompt,
+} from './chat-mode.js';
 import {
   announcesEffect,
   MODE_AUTHORITY_RANK,
@@ -32,22 +39,32 @@ import { runModeSettings } from './mode-settings.js';
 import { createStartingModeRuntime } from './starting-mode.js';
 
 describe('the effects', () => {
-  it('say what the policy does: accept-edits edits files but still asks for commands and network and refuses protected paths; auto still asks for a command nobody remembered or approved', () => {
+  it('say what the policy does: plan cannot write, run a command or use the network; accept-edits edits files but still asks for commands, network and OS actions and refuses protected paths; auto still asks for a command nobody approved or remembered since the last file write', () => {
+    expect(MODE_EFFECT.ask.full).toBe(
+      'Every write, command, network call and OS action asks first.',
+    );
+    expect(MODE_EFFECT.plan.full).toBe(
+      'Read-only: nothing is changed; the agent cannot write, run commands or use the network.',
+    );
     expect(MODE_EFFECT['accept-edits'].full).toBe(
-      'Files are edited without asking; commands and network still ask, and protected paths stay refused.',
+      'Workspace edits apply without asking; commands, network and OS actions still ask, and protected paths stay refused.',
     );
     expect(MODE_EFFECT.auto.full).toBe(
-      'File edits, network calls and other granted actions are approved without asking; a command still asks unless you remembered or approved it, and scope and protected-path rules still apply.',
+      'File edits, network calls and other granted actions run unasked; a command asks unless you approved it in this chat or remembered it since the last file write; protected paths stay refused.',
     );
-    // The same truth the bare `/mode` list states (MODE_DESCRIPTION), in its two load-bearing clauses.
-    expect(MODE_DESCRIPTION.auto).toContain(
-      'a command still asks unless you remembered or approved it',
-    );
-    expect(MODE_EFFECT.auto.full).toContain(
-      'a command still asks unless you remembered or approved it',
-    );
-    expect(MODE_DESCRIPTION['accept-edits']).toContain('still asks for commands and network');
-    expect(MODE_EFFECT['accept-edits'].full).toContain('commands and network still ask');
+  });
+
+  it('say nothing a mode does not do: no mechanism drafts a plan in `plan` (the propose, approve and switch flow is later work, ADR-0130), and `auto` is never ordinary or blanket', () => {
+    for (const mode of CHAT_MODES) {
+      expect(MODE_EFFECT[mode].full, mode).not.toMatch(/draft/iu);
+      expect(MODE_EFFECT[mode].short, mode).not.toMatch(/draft/iu);
+      expect(MODE_EFFECT[mode].full, mode).not.toMatch(/ordinary|everything|any command/iu);
+    }
+  });
+
+  it('are the ONE source: the bare `/mode` list and the startup-default choice read the same sentence, not a copy of it', () => {
+    for (const mode of CHAT_MODES)
+      expect(MODE_DESCRIPTION[mode], mode).toBe(MODE_EFFECT[mode].full);
   });
 
   it('every mode has both forms, and every notification it makes fits beside a popup’s way back', () => {
@@ -67,6 +84,143 @@ describe('the effects', () => {
 
   it('announces a change into exactly the two modes that approve without a card', () => {
     expect(CHAT_MODES.filter((mode) => announcesEffect(mode))).toEqual(['accept-edits', 'auto']);
+  });
+});
+
+/**
+ * What the real mode policy does with one action: a card (the prompt was asked), no card (approved unasked), or refused. The words of
+ * `MODE_EFFECT` are checked against THIS, so a sentence cannot claim what `modeDecision` does not do (the review that wrote the plan-mode
+ * "drafts a plan first" and "ordinary actions" lines found no test that read them against the policy).
+ */
+type Outcome = 'card' | 'no card' | 'refused';
+
+const ACTION: Readonly<
+  Record<'file edit' | 'network call' | 'OS action' | 'command', ToolApprovalRequest>
+> = {
+  'file edit': {
+    toolId: 'write_file',
+    action: 'fs_write',
+    preview: { path: 'notes.md' },
+    unredactedPreview: { path: 'notes.md' },
+  },
+  'network call': {
+    toolId: 'http_request',
+    action: 'egress',
+    preview: { host: 'example.com' },
+    unredactedPreview: { host: 'example.com' },
+  },
+  'OS action': { toolId: 'read_clipboard', action: 'os', preview: {} },
+  // listed on the repository's allowlist (`commandAdmitted`), which never pre-approves anything in a chat
+  command: {
+    toolId: 'run_command',
+    action: 'process',
+    preview: { command: 'ls -la' },
+    unredactedPreview: { command: 'ls -la' },
+    argv: ['ls', '-la'],
+    commandAdmitted: true,
+  },
+};
+
+async function outcomeOf(
+  mode: ChatMode,
+  request: ToolApprovalRequest,
+  setup: {
+    readonly standing?: GrantStanding;
+    readonly cache?: (cache: ApprovalCache) => void;
+  } = {},
+): Promise<Outcome> {
+  const cache = new ApprovalCache();
+  setup.cache?.(cache);
+  const standing = setup.standing ?? 'none';
+  const prompt = vi.fn<ApprovalPrompt>(() =>
+    Promise.resolve({ outcome: 'approve', scope: 'once' }),
+  );
+  const policy = buildTurnPolicy(mode, {
+    governed: new Set(['write_file', 'http_request', 'read_clipboard', 'run_command']),
+    prompt,
+    cache,
+    commandPaths: undefined,
+    commandGrants: { matches: () => standing !== 'none', standing: () => standing },
+  });
+  if (policy.confirm === undefined) throw new Error('a policy always has a confirm hook');
+  const decision = await policy.confirm(request);
+  if (decision.outcome === 'reject') return 'refused';
+  return prompt.mock.calls.length > 0 ? 'card' : 'no card';
+}
+
+describe('the sentences follow the policy: each class of action, through the real mode policy', () => {
+  it.each<readonly [ChatMode, Readonly<Record<keyof typeof ACTION, Outcome>>]>([
+    ['ask', { 'file edit': 'card', 'network call': 'card', 'OS action': 'card', command: 'card' }],
+    [
+      'plan',
+      {
+        'file edit': 'refused',
+        'network call': 'refused',
+        'OS action': 'refused',
+        command: 'refused',
+      },
+    ],
+    [
+      'accept-edits',
+      { 'file edit': 'no card', 'network call': 'card', 'OS action': 'card', command: 'card' },
+    ],
+    [
+      'auto',
+      {
+        'file edit': 'no card',
+        'network call': 'no card',
+        'OS action': 'no card',
+        command: 'card',
+      },
+    ],
+  ])(
+    '%s: what it does with a file edit, a network call, an OS action and a listed command',
+    async (mode, expected) => {
+      for (const name of Object.keys(ACTION) as (keyof typeof ACTION)[])
+        expect(await outcomeOf(mode, ACTION[name]), `${mode}: ${name}`).toBe(expected[name]);
+    },
+  );
+
+  it('so each sentence names exactly the classes that mode asks about or refuses', () => {
+    // ask: all four classes of the table above ask.
+    for (const word of ['write', 'command', 'network call', 'OS action'])
+      expect(MODE_EFFECT.ask.full, word).toContain(word);
+    // plan: refuses all four, and says what the agent cannot do rather than what it will do.
+    for (const word of ['cannot write', 'run commands', 'use the network'])
+      expect(MODE_EFFECT.plan.full, word).toContain(word);
+    // accept-edits: the file edit is the one class without a card, and the other three still ask.
+    expect(MODE_EFFECT['accept-edits'].full).toContain('Workspace edits apply without asking');
+    expect(MODE_EFFECT['accept-edits'].full).toContain(
+      'commands, network and OS actions still ask',
+    );
+    // auto: a file edit, a network call and an OS action are unasked; the command is the one that still asks.
+    expect(MODE_EFFECT.auto.full).toContain(
+      'File edits, network calls and other granted actions run unasked',
+    );
+    expect(MODE_EFFECT.auto.full).toContain('a command asks unless');
+  });
+
+  it('auto: a command asks unless the person approved it in this chat or remembered it since the last file write (the allowlist never counts)', async () => {
+    const command = ACTION.command;
+    // listed on the allowlist, never remembered or approved: a card
+    expect(await outcomeOf('auto', command)).toBe('card');
+    // a remembered grant no file write has outdated: no card
+    expect(await outcomeOf('auto', command, { standing: 'fresh' })).toBe('no card');
+    // a remembered grant a later file write outdated (ADR-0138): a card again
+    expect(await outcomeOf('auto', command, { standing: 'stale' })).toBe('card');
+    // a remembered grant, but this chat has applied a file write since: a card again
+    expect(
+      await outcomeOf('auto', command, { standing: 'fresh', cache: (cache) => cache.noteWrite() }),
+    ).toBe('card');
+    // approved for the session by the person (the exact argv): no card, write or not
+    expect(
+      await outcomeOf('auto', command, {
+        cache: (cache) => {
+          cache.noteWrite();
+          cache.rememberAlwaysCommand(['ls', '-la']);
+        },
+      }),
+    ).toBe('no card');
   });
 });
 

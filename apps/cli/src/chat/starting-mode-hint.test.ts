@@ -9,7 +9,13 @@ import { loadResolvedConfig } from '../config/load.js';
 import { globalConfigPath, type PreparedConfigWrite } from '../config/write.js';
 import type { NoticeFlush } from '../engine/effect-retention.js';
 import { createStartingModeRuntime, type StartingModeRuntime } from './starting-mode.js';
-import { activateStartingModeHint, type StartingModeHintOptions } from './starting-mode-hint.js';
+import { MODE_EFFECT } from './mode-effects.js';
+import {
+  activateStartingModeHint,
+  STARTING_MODE_HINT,
+  type StartingModeHintOptions,
+} from './starting-mode-hint.js';
+import { cardKeyRows } from '../render/tui/tool-review-card.js';
 
 function deferred() {
   let release = (): void => undefined;
@@ -106,7 +112,9 @@ describe('starting-mode hint activation ordering (controlled flush ports, not re
       { prepareHintShown },
     );
     await vi.waitFor(() => expect(f.notice).toHaveBeenCalledTimes(1));
-    expect(f.notice.mock.calls[0]?.[0]).toMatch(/ask.*Shift\+Tab.*\/mode.*startup default/);
+    expect(f.notice.mock.calls[0]?.[0]).toMatch(
+      /ask[\s\S]*Shift\+Tab[\s\S]*\/mode[\s\S]*startup default/u,
+    );
     expect(prepareHintShown).not.toHaveBeenCalled();
     hint.release();
     await vi.waitFor(() => expect(f.flushNotice).toHaveBeenCalledTimes(2));
@@ -365,5 +373,42 @@ describe('starting-mode hint activation ordering (controlled flush ports, not re
     });
     expect(f.flushNotice).toHaveBeenCalledTimes(1);
     expect(f.notice.mock.calls.at(-1)?.[0]).toBe('Startup mode hint recorded.');
+  });
+});
+
+describe('the first chat in ask says how Relavium asks, in three lines and nothing else', () => {
+  const [asks, answers, modes, ...rest] = STARTING_MODE_HINT.split('\n');
+
+  it('is three lines: what ask is, how a card is answered, how the mode changes and what the others do', () => {
+    expect(rest, 'no fourth line').toEqual([]);
+    expect(asks).toBe(
+      'You started in ask mode. How Relavium asks: every write, command and network call waits for you.',
+    );
+    expect(modes).toContain('Shift+Tab or /mode changes the mode');
+    expect(modes).toContain('Use /mode to configure the startup default.');
+  });
+
+  it('names exactly the chords the approval card itself offers, with what each does', () => {
+    const card = cardKeyRows({ inspected: true, cacheable: true, scope: 'file writes' }).join(' ');
+    for (const chord of ['[Ctrl+Y]', '[Ctrl+G]', '[Ctrl+N]'])
+      expect(card, `${chord} is on the real card`).toContain(chord);
+    expect(answers).toBe(
+      '[Ctrl+Y] allows it once, [Ctrl+G] then Enter for this chat, [Ctrl+N] denies it.',
+    );
+    // Allow, Allow all … this session, Deny: the order and the meaning of the card's own first keys
+    expect(card).toMatch(
+      /\[Ctrl\+Y\] Allow\b.*\[Ctrl\+G\] Allow all .* this session \[Ctrl\+N\] Deny/u,
+    );
+  });
+
+  it('says of the other modes only what their one source says (plan only reads, accept-edits edits unasked, auto asks only about commands)', () => {
+    expect(modes).toContain('plan only reads');
+    expect(modes).toContain('accept-edits applies edits unasked');
+    expect(modes).toContain('auto asks only about commands');
+    // the one source agrees with each clause (a drift in either breaks this)
+    expect(MODE_EFFECT.plan.full).toContain('Read-only');
+    expect(MODE_EFFECT['accept-edits'].full).toContain('edits apply without asking');
+    expect(MODE_EFFECT.auto.full).toContain('a command asks unless');
+    expect(MODE_EFFECT.auto.full).toContain('network calls and other granted actions run unasked');
   });
 });

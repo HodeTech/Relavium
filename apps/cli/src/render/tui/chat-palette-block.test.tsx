@@ -182,7 +182,7 @@ describe.each(HOSTS)('the palette over a chat, in the %s host', (host) => {
       });
       await m.settle();
       const frame = m.frame();
-      expect(frame.at(-1)).toMatch(at(80, '\\[/\\] commands · \\[Ctrl\\+C\\] '));
+      expect(frame.at(-1)).toMatch(at(80, '\\[/\\] commands · Shift\\+Tab mode · \\[Ctrl\\+C\\] '));
       expect(
         frame.some((row) => /ask mode · /u.test(row)),
         'the status line is back',

@@ -15,6 +15,7 @@ import type { GrantStanding } from '../permissions/command-grants.js';
 
 import type { DisplayPathRoots } from '../render/notation.js';
 import { commandCardFacts, namesProtectedPath, type CommandCardFacts } from './command-facts.js';
+import { MODE_EFFECT } from './mode-effects.js';
 
 export { CHAT_MODES } from '@relavium/shared';
 export type { ChatMode } from '@relavium/shared';
@@ -34,7 +35,8 @@ export type { ChatMode } from '@relavium/shared';
  * read-only — governed tools are hidden and a call that arrives anyway is refused with a fixed message that
  * RETURNS to the model (ADR-0117), so the turn continues; `accept-edits` applies file edits (inside the
  * workspace or a root the operator authorised) without a card (the write is never silent — its row keeps the target and diff stats) but still
- * prompts for commands, network and ambient OS actions; `auto` auto-approves every granted governed action.
+ * prompts for commands, network and ambient OS actions; `auto` approves file edits, network calls and ambient OS actions without a card, but a
+ * command still asks unless the operator approved it in this chat or remembered it (ADR-0118, ADR-0138; the repository's allowlist never counts).
  * A protected path is not a prompt in any mode: the fs layer refuses it while the write is being prepared,
  * before any card exists — the floor beneath every mode. The protected-target branches in {@link confirmFor}
  * (a prompt that is never offered "always") are a defensive fallback behind that refusal, not a path a
@@ -53,13 +55,16 @@ export const MODE_LABEL: Record<ChatMode, string> = {
   auto: 'auto',
 };
 
-/** One-line descriptions, listed by the bare `/mode` output (the chat command's mode-discovery affordance). */
-export const MODE_DESCRIPTION: Record<ChatMode, string> = {
-  ask: 'asks before each write, command or network call — the default',
-  plan: 'read-only — nothing is changed; the agent drafts a plan first',
-  'accept-edits':
-    'applies file edits without asking; still asks for commands and network; refuses protected paths',
-  auto: 'approves granted actions; a command still asks unless you remembered or approved it; scope and protected-path rules apply',
+/**
+ * What each mode does, in one sentence: listed by the bare `/mode` output (the chat command's mode-discovery affordance) and shown beside a mode
+ * in the startup-default choice. It IS {@link MODE_EFFECT}'s whole sentence (ADR-0148 §6), not a second copy of it, so the `/mode` popup, the
+ * typed list and the choice cannot disagree about what a mode does.
+ */
+export const MODE_DESCRIPTION: Readonly<Record<ChatMode, string>> = {
+  ask: MODE_EFFECT.ask.full,
+  plan: MODE_EFFECT.plan.full,
+  'accept-edits': MODE_EFFECT['accept-edits'].full,
+  auto: MODE_EFFECT.auto.full,
 };
 
 /** The fixed label the mode refusal carries to the model (ADR-0117 §2): the mode's name, never a target. */

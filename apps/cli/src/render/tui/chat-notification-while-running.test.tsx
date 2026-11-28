@@ -214,5 +214,24 @@ describe.each(HOSTS)(
         }
       },
     );
+
+    it.each(['alt', 'inline'] as const)(
+      'at the idle, empty prompt `Shift+Tab`, which the idle hint lists, changes the mode the status line names (%s renderer)',
+      async (renderer) => {
+        const m = await mountWithControl(renderer);
+        try {
+          expect(hintRow(m), 'the idle hint lists the key it is about to be pressed for').toContain(
+            ' · Shift+Tab mode · ',
+          );
+          expect(m.text()).toContain(' · ask mode · ');
+          m.key(SHIFT_TAB);
+          const changed = await m.until(() => m.text().includes(' · plan mode · '));
+          expect(changed, m.text()).toBe(true);
+          expect(m.store.getSnapshot().mode).toBe('plan');
+        } finally {
+          m.unmount();
+        }
+      },
+    );
   },
 );

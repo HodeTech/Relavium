@@ -98,7 +98,10 @@ describe.each(HOSTS)('the prompt block, in the %s host', (host) => {
         expect(rows[at + 1], shown).toContain(' · ask mode · ');
         expect(rows[at + 1]?.startsWith(indent(cols, 'anthropic')), shown).toBe(true);
         expect(rows[at + 2], shown).toMatch(
-          new RegExp(`^ {${chatGrid(cols).margin}}\\[/\\] commands · \\[Ctrl\\+C\\] `, 'u'),
+          new RegExp(
+            `^ {${chatGrid(cols).margin}}\\[/\\] commands · Shift\\+Tab mode · \\[Ctrl\\+C\\] `,
+            'u',
+          ),
         );
         expect(rows.length, 'the hint is the last row of the frame').toBe(at + 3);
       } finally {
@@ -163,7 +166,9 @@ describe.each(HOSTS)('the prompt block, in the %s host', (host) => {
     const m = await mountIn(host, ALT_80);
     try {
       const hint = m.frame().at(-1);
-      expect(hint).toBe(indent(80, `[/] commands · [Ctrl+C] ${LEAVES[host].twice}`));
+      expect(hint).toBe(
+        indent(80, `[/] commands · Shift+Tab mode · [Ctrl+C] ${LEAVES[host].twice}`),
+      );
       if (host === 'chat') expect(m.text()).not.toContain('end (twice)');
       else expect(m.text()).not.toContain('Home (twice)');
     } finally {
@@ -291,9 +296,13 @@ describe.each(HOSTS)('the prompt block, in the %s host', (host) => {
 
 describe('the hint of a state, as the builders write it', () => {
   it('writes the idle hint for each host, and the draft’s own with a draft', () => {
-    expect(idleHint(false, true)).toBe('[/] commands · [Ctrl+C] end (twice)');
-    expect(idleHint(false, true, 'standalone-chat')).toBe('[/] commands · [Ctrl+C] end (twice)');
-    expect(idleHint(false, true, 'home-chat')).toBe('[/] commands · [Ctrl+C] back to Home (twice)');
+    expect(idleHint(false, true)).toBe('[/] commands · Shift+Tab mode · [Ctrl+C] end (twice)');
+    expect(idleHint(false, true, 'standalone-chat')).toBe(
+      '[/] commands · Shift+Tab mode · [Ctrl+C] end (twice)',
+    );
+    expect(idleHint(false, true, 'home-chat')).toBe(
+      '[/] commands · Shift+Tab mode · [Ctrl+C] back to Home (twice)',
+    );
     expect(idleHint(true, true, 'home-chat')).toBe('[Ctrl+C] back to Home (again)');
     expect(idleHint(true, false, 'standalone-chat')).toBe('[Ctrl+C] end the session (again)');
     for (const host of ['home-chat', 'standalone-chat'] as const)

@@ -142,7 +142,7 @@ describe('shared explicit mode settings', () => {
     f.answers.push('auto');
     f.confirmations.push(true);
     await runModeSettings({ ...f.options, currentMode: () => 'ask', onCurrentMode });
-    expect(f.flow.confirm).toHaveBeenCalledWith(expect.stringContaining('without asking'), false);
+    expect(f.flow.confirm).toHaveBeenCalledWith(expect.stringContaining('run unasked'), false);
     expect(onCurrentMode).toHaveBeenCalledExactlyOnceWith('auto');
     expect(f.publish).not.toHaveBeenCalled();
     expect(() =>
@@ -233,7 +233,7 @@ describe('shared explicit mode settings', () => {
       });
       expect(f.runtime.resolve(f.cwd).startingMode.mode).toBe('auto');
       expect(f.flow.confirm).toHaveBeenCalledWith(
-        expect.stringContaining('scope and protected-path rules still apply'),
+        expect.stringContaining('a command asks unless you approved it in this chat'),
         false,
       );
       expect(f.notice).toHaveBeenCalledWith(

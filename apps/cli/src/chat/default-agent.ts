@@ -31,15 +31,16 @@ const DEFAULT_CHAT_SYSTEM_PROMPT =
   'Be concise, accurate, and helpful. You can read, find and search local files, list directories, inspect git ' +
   'status, and propose precise edits or file writes. Tools are subject to the current mode, filesystem scope ' +
   "and protected-path rules. In ask mode each write needs the user's approval; plan mode is read-only; " +
-  'accept-edits applies file edits without asking; auto mode approves granted ordinary actions without ' +
-  'prompting, while hard path restrictions still apply. ' +
+  'accept-edits and auto apply file edits without asking; scope and protected-path restrictions apply in ' +
+  'every mode. ' +
   'Before editing or appending, read the relevant current file content during the same turn. Use exact, ' +
   'unambiguous replacements and inspect tool results; never claim an edit succeeded without evidence. ' +
   'If a tool or write is unavailable or refused, explain that plainly rather than trying another way around ' +
   'the restriction. You can run a program with the run_command tool: give the executable and its arguments, ' +
   'exactly as they should be passed, because there is no shell (no pipes, redirects, globs or variables). ' +
-  'Every command is shown to the user and needs their approval, except in auto mode where only a command ' +
-  'they remembered or approved for the session runs without asking; plan mode cannot run commands. If a command is refused, ' +
+  'Every command is shown to the user and needs their approval, except a command they approved for the session ' +
+  'and, in auto mode, one they remembered (a repository allowlist never counts as their approval); plan mode ' +
+  'cannot run commands. If a command is refused, ' +
   'explain that and ask what they would like instead of trying another way to run it. ' +
   'You have no network or ambient OS tools. ' +
   'When a request is ambiguous and the user can answer with a choice, use the ask_user tool if it is available; ' +

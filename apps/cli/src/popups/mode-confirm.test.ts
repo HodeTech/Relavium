@@ -905,8 +905,8 @@ describe('what the card draws: the question is its own line (W1 X-6, O-10)', () 
             'a blank row between the risk text and the question',
           ).toBe('');
           // the risk text is above it and ends its own paragraph (its last words are on the row before the blank one)
-          expect(rows[question - 2]).toMatch(/protected-path rules still apply\.$/u);
-          expect(rows.some((row) => row.includes('still apply. Save'))).toBe(false);
+          expect(rows[question - 2]).toMatch(/protected paths stay refused\.$/u);
+          expect(rows.some((row) => row.includes('refused. Save'))).toBe(false);
           expect(rows.some((row) => row.includes(CONFIRM_AUTO_LINE))).toBe(true);
         }
     },
@@ -922,7 +922,7 @@ describe('what the card draws: the question is its own line (W1 X-6, O-10)', () 
             (row) => row.trim() === 'Save accept-edits as your startup default?',
           );
           expect(question, `${renderer} ${String(color)}`).toBeGreaterThan(0);
-          expect(rows.some((row) => row.includes('still apply'))).toBe(false);
+          expect(rows.some((row) => row.includes('stay refused'))).toBe(false);
         }
     },
   );

@@ -508,7 +508,7 @@ describe('the /mode descriptions', () => {
   // a protected path is refused by the filesystem layer before any card exists, so no description may
   // promise that a mode will ASK about one; accept-edits says what really happens.
   it('says accept-edits refuses a protected path, and never that it asks or prompts for one', () => {
-    const clauses = MODE_DESCRIPTION['accept-edits'].split(';').map((clause) => clause.trim());
+    const clauses = MODE_DESCRIPTION['accept-edits'].split(/[;,]/u).map((clause) => clause.trim());
     const protectedClauses = clauses.filter((clause) => /protected/iu.test(clause));
     expect(protectedClauses.length).toBeGreaterThan(0);
     for (const clause of protectedClauses) {
@@ -516,8 +516,16 @@ describe('the /mode descriptions', () => {
       expect(clause).not.toMatch(/\bask|prompt/iu);
     }
     // The rest of the sentence is unchanged: edits are applied, commands and network still ask.
-    expect(MODE_DESCRIPTION['accept-edits']).toMatch(/applies file edits without asking/u);
-    expect(MODE_DESCRIPTION['accept-edits']).toMatch(/still asks for commands and network/u);
+    expect(MODE_DESCRIPTION['accept-edits']).toMatch(/Workspace edits apply without asking/u);
+    expect(MODE_DESCRIPTION['accept-edits']).toMatch(/commands, network and OS actions still ask/u);
+  });
+
+  it('says what each mode does and nothing it does not: no plan is drafted in `plan`, and `auto` still asks for a command', () => {
+    expect(MODE_DESCRIPTION.plan).toMatch(/cannot write, run commands or use the network/u);
+    expect(MODE_DESCRIPTION.plan).not.toMatch(/draft/iu);
+    expect(MODE_DESCRIPTION.auto).toMatch(
+      /a command asks unless you approved it in this chat or remembered it/u,
+    );
   });
 });
 
