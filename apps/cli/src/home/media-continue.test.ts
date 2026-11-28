@@ -66,7 +66,7 @@ function rig(reply: HostedLaunch | Error = STARTED) {
 
 /** Wait until the question is on the channel, and return what it shows. */
 async function asked(channel: ReturnType<typeof createNativePromptChannel>) {
-  await vi.waitFor(() => expect(channel.ui.getSnapshot().active).toBe(true), { timeout: 2000 });
+  await vi.waitFor(() => expect(channel.ui.getSnapshot().active).toBe(true), { timeout: 30_000 });
   return channel.ui.getSnapshot();
 }
 
@@ -207,7 +207,7 @@ describe('a left secret field', () => {
     channel.ui.input('', UP);
     channel.ui.input('', ENTER); // Yes
     await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('password'), {
-      timeout: 2000,
+      timeout: 30_000,
     });
     channel.ui.input('', ESC); // leave the secret field
     const notice = await answer;

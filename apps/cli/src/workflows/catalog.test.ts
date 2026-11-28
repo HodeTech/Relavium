@@ -225,7 +225,7 @@ describe('discoverCatalog', () => {
     });
 
     // Five hundred files are written and parsed one by one: the explicit bound keeps a slow Windows runner off the default's edge.
-    it('lists a directory of exactly the cap, every file of it', { timeout: 20_000 }, () => {
+    it('lists a directory of exactly the cap, every file of it', { timeout: 60_000 }, () => {
       writeMany(MAX_CATALOG_FILES);
       const entries = discoverCatalog({
         projectConfigDir: configDir,

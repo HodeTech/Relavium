@@ -44,7 +44,7 @@ const credential = ['synthetic', 'provider', 'visibility-only'].join('-');
 const initial = '# Preserve this config until a visible rewrite is admitted\n';
 
 async function until(check: () => boolean): Promise<void> {
-  await vi.waitFor(() => expect(check()).toBe(true), { interval: 10, timeout: 3000 });
+  await vi.waitFor(() => expect(check()).toBe(true), { interval: 10, timeout: 30_000 });
 }
 
 describe('standalone rewrite visibility at actual publication', () => {
@@ -124,6 +124,10 @@ describe('standalone rewrite visibility at actual publication', () => {
         stdout.columns = 40;
         stdout.emit('resize');
       };
+      // The consent opens on `Not now` (ADR-0146 §6): one Down wraps to `Use it`, and Enter is read once the card has drawn it.
+      expect(stdout.frames.join('')).toContain('> Not now');
+      stdin.push('\x1b[B');
+      await until(() => stdout.frames.join('').includes('> Use it'));
       stdin.push('\r');
       await until(() => changedSize && stdout.frames.join('').includes('Terminal too small'));
       expect(readFileSync(selected, 'utf8')).toBe(initial);

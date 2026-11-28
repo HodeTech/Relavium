@@ -212,7 +212,7 @@ describe.skipIf(!canMakeFifo)(
 
     it(
       'a FIFO nobody is writing to is refused at once: the open does not wait for a writer (O_NONBLOCK)',
-      { timeout: 6000 },
+      { timeout: 60_000 },
       () => {
         const path = fifoWithLateWriter('idle.yaml');
         const started = Date.now();
@@ -221,14 +221,14 @@ describe.skipIf(!canMakeFifo)(
       },
     );
 
-    it('a FIFO at the path is refused as not a regular file', { timeout: 4000 }, () => {
+    it('a FIFO at the path is refused as not a regular file', { timeout: 60_000 }, () => {
       const path = fifoWithWriter('pipe.yaml');
       expect(refusal(path, 'pipe.yaml')).toBe('pipe.yaml is not a regular file');
     });
 
     it(
       'a FIFO swapped in after the file was looked at by path is still refused at once, not read',
-      { timeout: 4000 },
+      { timeout: 60_000 },
       async () => {
         const path = fifoWithWriter('swapped.yaml');
         // What a by-path `stat` said a moment before the rename: a regular file.

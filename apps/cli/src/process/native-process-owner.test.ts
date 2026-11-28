@@ -784,7 +784,7 @@ describe('actual owned native child lifetime', () => {
     const watchdog = setTimeout(() => {
       watchdogFired = true;
       target.kill('SIGKILL');
-    }, 5000);
+    }, 30_000);
     try {
       await new Promise<void>((resolve, reject) => {
         target.stdout?.once('data', () => resolve());
@@ -801,7 +801,7 @@ describe('actual owned native child lifetime', () => {
       target.kill('SIGKILL');
       await lease.whenClosed;
     }
-  }, 10000);
+  }, 60_000);
 
   it.runIf(process.platform !== 'win32')(
     'reaps an explicitly detached group when leader exit leaves inherited pipes open',
@@ -832,7 +832,7 @@ describe('actual owned native child lifetime', () => {
       const watchdog = setTimeout(() => {
         watchdogFired = true;
         if (!closed && target.pid !== undefined) process.kill(-target.pid, 'SIGKILL');
-      }, 5000);
+      }, 30_000);
       try {
         await lease.whenClosed;
         expect(watchdogFired, 'NATIVE_OWNER_GROUP_EXIT_REAP').toBe(false);

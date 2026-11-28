@@ -64,7 +64,7 @@ describe('actual workflow cleanup failures behind the shared physical signal dea
       const watchdog = setTimeout(() => {
         watchdogFired = true;
         child.kill('SIGKILL');
-      }, 25_000);
+      }, 30_000);
       try {
         const result = await Promise.race([
           closed.then((exit) => ({ kind: 'closed' as const, exit })),

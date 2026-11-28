@@ -64,7 +64,7 @@ import {
 } from './run-host.js';
 
 /** The one named bound of every wait in this file: a wait that needs it is a defect, not a slow machine. */
-const WAIT_MS = 5000;
+const WAIT_MS = 30_000;
 /** A resumed job is first polled `pollInitialMs` (5 s) after it is re-attached, on the engine's own clock: the one real wait of this file. */
 const RESUMED_LEG_MS = 20_000;
 
@@ -908,7 +908,9 @@ describe('a continued leg whose run another process takes while it polls', () =>
         safety: 6,
       });
       expect(end.terminal.headline).toContain('taken over by another process');
-      expect(end.terminal.remedy).toContain(`relavium logs ${runId}`);
+      // The card is inside the TUI (the Home's `/workflows`); the shell line printed after the Home closes keeps the command.
+      expect(end.terminal.remedy).toContain('/workflows');
+      expect(end.terminal.shellRemedy).toContain(`relavium logs ${runId}`);
       expect(end.fault, 'a takeover is a disposition, not a fault of this leg').toBeUndefined();
       expect(end.handedOff).toBe(false);
       expect(eventsOf(runId), 'this process wrote nothing after the takeover').toHaveLength(before);

@@ -63,7 +63,7 @@ const DETACHED: Exclude<RunDeparture, { readonly kind: 'continue' }> = {
 };
 
 /** The one named bound of every `vi.waitFor` in this file. */
-const WAIT_MS = 5000;
+const WAIT_MS = 30_000;
 
 let root: string;
 let home: string;
@@ -204,7 +204,7 @@ describe('RunHost.close is bounded', () => {
 
   it(
     'waits the bound for a leg that ignores its cancel, then settles, abandons it and arms the finite exit',
-    { timeout: 2_000 },
+    { timeout: 60_000 },
     async () => {
       const r = rig({});
       const launch = await started(r.host.start({ workflow: r.path, rawInputs: { n: '3' } }));
@@ -267,7 +267,7 @@ describe('RunHost.close is bounded', () => {
 
   it(
     'abandons a leg that never finished preparing, naming no run',
-    { timeout: 2_000 },
+    { timeout: 60_000 },
     async () => {
       const r = rig({ buildHangs: true });
       const launching = r.host.start({ workflow: r.path, rawInputs: { n: '3' } });

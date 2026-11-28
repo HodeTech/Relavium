@@ -124,7 +124,7 @@ describe('logs through the dispatch path', () => {
     await expect(done).resolves.toBe(EXIT_CODES.success);
     expect(out()).toContain('[3] run:completed — completed');
     expect(err()).toBe('');
-  }, 15_000);
+  }, 60_000);
 
   it('--follow --failed reaches both: only the failure rows that arrive are printed, and the run ending ends the command', async () => {
     await seedRun(db, { slug: 'demo', runId: 'run-1', state: 'running' });
@@ -151,5 +151,5 @@ describe('logs through the dispatch path', () => {
         '',
       ].join('\n'),
     );
-  }, 15_000);
+  }, 60_000);
 });

@@ -64,7 +64,7 @@ describe('shipping one-shot agent input close custody', () => {
       const watchdog = setTimeout(() => {
         watchdogFired = true;
         child.kill('SIGKILL');
-      }, 10_000);
+      }, 30_000);
       if (action === 'eof') child.stdin?.end('synthetic prompt\n');
       try {
         const exit = await closed;

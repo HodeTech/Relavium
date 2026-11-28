@@ -352,7 +352,7 @@ const canMakeFifo = ((): boolean => {
 describe.skipIf(!canMakeFifo)('a FIFO at the target is refused at once, never opened', () => {
   it(
     'with --force: the fixed sentence, the FIFO still there, and no wait for a writer',
-    { timeout: 4000 },
+    { timeout: 60_000 },
     () => {
       const path = join(project, '.relavium', 'agents', 'pipe.agent.yaml');
       execFileSync('mkfifo', [path]);

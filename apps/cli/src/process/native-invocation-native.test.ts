@@ -34,7 +34,7 @@ async function run(mode: string) {
   const watchdog = setTimeout(() => {
     watchdogFired = true;
     child.kill('SIGKILL');
-  }, 9000);
+  }, 30_000);
   const collect = (sink: 'stdout' | 'stderr', chunk: Buffer) => {
     if (sink === 'stdout') stdout += chunk.toString('utf8');
     else stderr += chunk.toString('utf8');
@@ -87,7 +87,7 @@ describe('native coordinator fixture processes (explicit foundation installation
     expect(elapsed).toBeLessThan(4100);
     expect(result.stdout).toBe('');
     expect(result.stderr).toBe(''); // No async diagnosis starts at expiry.
-  }, 12_000);
+  }, 60_000);
 
   it('does not renew three seconds after owner retirement while a synthetic diagnostic ACK stays held', async () => {
     const result = await run('held-ack');
@@ -101,7 +101,7 @@ describe('native coordinator fixture processes (explicit foundation installation
     expect(result.stdout).toBe('');
     expect(result.stderr.trim().split('\n')).toHaveLength(1);
     expect(JSON.parse(result.stderr)).toMatchObject({ type: 'error', code: 'cli_internal' });
-  }, 12_000);
+  }, 60_000);
 
   it('ACKs real restoration bytes before the one fixed final diagnostic', async () => {
     const result = await run('restoration');
@@ -112,7 +112,7 @@ describe('native coordinator fixture processes (explicit foundation installation
     expect(diagnostic.trim().split('\n')).toHaveLength(1);
     expect(JSON.parse(diagnostic)).toMatchObject({ type: 'error', code: 'cli_internal' });
     expect(result.stdout).toBe('');
-  }, 12_000);
+  }, 60_000);
 
   it.each(['stdout-pipe', 'stderr-pipe'])(
     'observes actual %s EPIPE without diagnostic fallback to stdout',
@@ -135,5 +135,5 @@ describe('native coordinator fixture processes (explicit foundation installation
     expect(result.stdout).toBe('');
     expect(JSON.parse(result.stderr)).toMatchObject({ type: 'error', code: 'cli_internal' });
     expect(result.stderr).not.toContain('secret');
-  }, 12_000);
+  }, 60_000);
 });

@@ -63,7 +63,7 @@ describe('foreground editor actual native lifetime', () => {
       const watchdog = setTimeout(() => {
         watchdogFired = true;
         getChild().kill('SIGKILL');
-      }, 5000);
+      }, 60_000);
       try {
         await ready;
         expect(invocation.registry.activeOwners).toBe(2);

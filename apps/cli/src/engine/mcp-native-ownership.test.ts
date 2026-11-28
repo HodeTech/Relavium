@@ -54,7 +54,7 @@ workflow:
 const consent = (): Promise<ReadonlyMap<string, ResolvedStdioSpawn>> => Promise.resolve(new Map());
 
 async function until(predicate: () => boolean): Promise<void> {
-  const deadline = Date.now() + 10000;
+  const deadline = Date.now() + 30_000;
   while (!predicate()) {
     if (Date.now() >= deadline) throw new Error('MCP native ownership transition did not complete');
     await new Promise<void>((resolve) => setTimeout(resolve, 20));

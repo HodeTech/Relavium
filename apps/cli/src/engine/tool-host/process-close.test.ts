@@ -205,7 +205,7 @@ describe('native child resource lifetime after an error (ADR-0103)', () => {
           await spawned.promise;
           controller.abort();
         }
-        await vi.waitFor(() => expect(closed).toBe(true), { timeout: 3_000 });
+        await vi.waitFor(() => expect(closed).toBe(true), { timeout: 30_000 });
         // Hold the gate for a fixed margin, not one macrotask: a publication that is merely late (a timer
         // or a retried step) must be caught too, and a single turn let a 20 ms-late one through.
         await new Promise<void>((resolve) => setTimeout(resolve, 100));

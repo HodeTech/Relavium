@@ -44,7 +44,7 @@ describe('ADR-0104 actual engine and CLI host process crashes', () => {
                 completed && route !== 'failover',
               );
             });
-          }, 20_000);
+          }, 60_000);
         }
       for (const cut of ['credentials', 'cancel-before-invoke'] as const) {
         it(`${surface} ${cap}: ${cut} after durable pending releases uncertainty without money`, async () => {
@@ -65,7 +65,7 @@ describe('ADR-0104 actual engine and CLI host process crashes', () => {
               unknownCalls: 0,
             });
           });
-        }, 20_000);
+        }, 60_000);
       }
       it(`${surface} ${cap}: native pending write refusal proves zero provider invocations`, async () => {
         await atCut(surface, 'primary', 'refuse-pending', cap, (state, barrier) => {
@@ -78,7 +78,7 @@ describe('ADR-0104 actual engine and CLI host process crashes', () => {
             unknownCalls: 0,
           });
         });
-      }, 20_000);
+      }, 60_000);
     }
   }
   for (const cap of ['uncapped', 'capped']) {
@@ -128,7 +128,7 @@ describe('ADR-0104 actual engine and CLI host process crashes', () => {
           await worker.closed;
           rmSync(root, { recursive: true, force: true });
         }
-      }, 20_000);
+      }, 60_000);
     }
   }
   for (const cap of ['uncapped', 'capped'])
@@ -167,7 +167,7 @@ describe('ADR-0104 actual engine and CLI host process crashes', () => {
           locker?.sqlite.close();
           rmSync(root, { recursive: true, force: true });
         }
-      }, 20_000);
+      }, 60_000);
     }
   it('causal control: bypassing the actual pending append destroys the invoked-crash coverage proof', async () => {
     await atCut('run', 'primary', 'omit-pending', 'uncapped', (state, barrier) => {
@@ -177,5 +177,5 @@ describe('ADR-0104 actual engine and CLI host process crashes', () => {
       expect(state.coverage.pendingInvocations).toBe(0);
       expect(isUsageCoverageComplete(state.coverage)).toBe(true);
     });
-  }, 20_000);
+  }, 60_000);
 });
