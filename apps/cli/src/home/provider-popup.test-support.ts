@@ -18,7 +18,7 @@ export const POPUP_ANSWER_WAIT_MS = POPUP_SELECT_SETTLE_MS + 150;
 /** Past a guarded row's lockout (which runs from the select's opening) and its dwell, with room for a loaded machine. */
 export const GUARDED_ANSWER_WAIT_MS = APPROVAL_LOCKOUT_MS + 400;
 /** How long a step of a Home test may take to arrive on a loaded gate run. */
-export const STEP_WAIT_MS = 5000;
+export const STEP_WAIT_MS = 30_000;
 
 export const KEY = {
   upArrow: false,

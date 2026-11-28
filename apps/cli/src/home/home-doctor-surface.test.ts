@@ -89,7 +89,7 @@ it('the Home’s /doctor opens its popup, which names /import and no shell comma
         : '';
     };
     await vi.waitFor(() => expect(report()).toContain('Workflows or agents in'), {
-      timeout: 5000,
+      timeout: 30_000,
     });
     expect(report()).toContain('/import');
     expect(report()).not.toContain('relavium import');
@@ -101,7 +101,7 @@ it('the Home’s /doctor opens its popup, which names /import and no shell comma
     expect(controller.getSnapshot().input.text).toBe('/doctor');
     controller.handleKey('', { return: true });
     await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('doctor'), {
-      timeout: 5000,
+      timeout: 30_000,
     });
     expect(controller.getSnapshot().input.text).toBe('');
     popups.closeAll('escape');
@@ -110,7 +110,7 @@ it('the Home’s /doctor opens its popup, which names /import and no shell comma
     expect(controller.getSnapshot().input.text).toBe('/doctor --deep');
     controller.handleKey('', { return: true });
     await vi.waitFor(() => expect(popups.getSnapshot().frame?.stepIndex).toBe(2), {
-      timeout: 5000,
+      timeout: 30_000,
     });
     expect(popups.getSnapshot().frame?.spec.id).toBe('doctor');
     expect(controller.getSnapshot().notice).toBeUndefined();

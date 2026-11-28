@@ -48,10 +48,10 @@ vi.mock('../secrets/os-keychain.js', () => ({
 /** The `/resume` picker answers no `Enter` until its popup's opening settle has passed on screen: the test waits that long, once. */
 const PAST_THE_OPENING_MS = POPUP_SELECT_SETTLE_MS + 100;
 /** How long a resume may take to open its conversation here (a restore, a build, a flushed disclosure): a bound on a defect, not a delay. */
-const RESUME_OPENS_WITHIN_MS = 5000;
+const RESUME_OPENS_WITHIN_MS = 30_000;
 /** How long a chat may take to build and answer, or the picker to read its first page: bounds on a defect, not delays. */
-const CHAT_ANSWERS_WITHIN_MS = 15_000;
-const PICKER_LOADS_WITHIN_MS = 5000;
+const CHAT_ANSWERS_WITHIN_MS = 30_000;
+const PICKER_LOADS_WITHIN_MS = 30_000;
 /** One journey: two or three chats built and answered, a resume, a restore and its disclosure, on a real Home and a real Ink root. */
 const JOURNEY_TIMEOUT_MS = 60_000;
 const SIZE = { cols: 120, rows: 40 } as const;

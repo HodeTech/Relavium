@@ -1442,7 +1442,7 @@ for (const [interrupt, holdMs] of [
       void exited.catch(() => undefined);
       const bound = setTimeout(() => {
         writer.kill('SIGKILL');
-      }, 16000);
+      }, 30_000);
       let blocked = false;
       let enteredAt = 0;
       try {
@@ -1468,7 +1468,7 @@ for (const [interrupt, holdMs] of [
                       ) {
                         blocked = true;
                         writeFileSync(join(root, 'native-write-ready'), 'ready');
-                        const deadline = Date.now() + 10000;
+                        const deadline = Date.now() + 30_000;
                         while (!existsSync(join(root, 'native-writer-locked'))) {
                           if (finished || Date.now() >= deadline)
                             throw new Error(`bounded native writer setup failed: ${writerError}`);

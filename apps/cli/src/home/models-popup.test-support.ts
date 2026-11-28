@@ -26,23 +26,53 @@ export interface ModelsPopupOptions {
   /** A real Home root is mounted: its popup slot acknowledges the frames, and the test binds nothing over it. */
   readonly live?: boolean;
   readonly waitMs?: number;
+  /** How long one try waits before the line is typed again (a test of the helper itself shortens it). */
+  readonly tryMs?: number;
 }
+
+/** How long the popup may take to appear: a ceiling on a hang, which costs nothing when it comes at once (the code is loaded on first use). */
+const OPEN_WAIT_MS = 30_000;
+/** How long one try waits before the line is typed again: the open is refused or dropped, never queued, so a try that came to nothing is repeated. */
+const OPEN_TRY_MS = 10_000;
 
 /**
  * `/models` typed into the Home (its landing, or the chat in front), the popup open on the Home's host and its settle passed. The popup's
  * code is loaded on first use, so it appears a moment after the line.
+ *
+ * A person who sees nothing open types the line again, and so does this: the host refuses an open while the card or the popup before it is
+ * still on its way out, and a key the Home has not seen drawn is dropped (`popup-host.ts`), neither of which a longer wait can cure. Only the
+ * bare Home is repeated (its editor says whether the line is still there); a chat in front waits the whole time for its one try. Said when it
+ * does not open at all: how many tries, and what the Home answered.
  */
 export async function openModelsPopup(
-  props: RootAppProps,
+  props: Pick<RootAppProps, 'controller' | 'popups'>,
   options: ModelsPopupOptions = {},
 ): Promise<PopupHost> {
   const popups = props.popups;
   if (popups === undefined) throw new Error('the Home was rendered without a popup host');
-  props.controller.handlePaste('/models');
-  props.controller.handleKey('', { return: true });
-  await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('models'), {
-    timeout: options.waitMs ?? 5000,
-  });
+  const deadline = performance.now() + (options.waitMs ?? OPEN_WAIT_MS);
+  for (let tries = 1; ; tries += 1) {
+    const home = props.controller.getSnapshot();
+    const bare = home.mode === 'home';
+    // The first try is the plain one. A repeat types the line only if the editor lost it (an open the host refused clears it), and presses Enter
+    // either way (an Enter the Home dropped leaves the line where it was).
+    if (tries === 1 || (bare && home.input.text !== '/models'))
+      props.controller.handlePaste('/models');
+    if (tries === 1 || bare) props.controller.handleKey('', { return: true });
+    const left = deadline - performance.now();
+    try {
+      await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('models'), {
+        timeout: Math.max(1, bare ? Math.min(left, options.tryMs ?? OPEN_TRY_MS) : left),
+      });
+      break;
+    } catch (cause) {
+      if (deadline - performance.now() <= 0)
+        throw new Error(
+          `the /models popup did not open in ${String(tries)} ${tries === 1 ? 'try' : 'tries'}; the Home says: ${props.controller.getSnapshot().notice ?? '(nothing)'}`,
+          { cause },
+        );
+    }
+  }
   if (options.live !== true) {
     popups.bindVisibility(() => true);
     popups.bindPageRows(() => 17);
@@ -102,7 +132,7 @@ export async function answerModelsPopup(
   filter: string,
   options: ModelsPopupOptions & { readonly newChats?: boolean } = {},
 ): Promise<PopupHost> {
-  const waitMs = options.waitMs ?? 5000;
+  const waitMs = options.waitMs ?? 30_000;
   const popups = await openModelsPopup(props, options);
   // One character at a time: each one is a new frame, which a mounted slot acknowledges before the next key counts (a key on a frame
   // nobody has seen is dropped, never queued, so it is pressed again).

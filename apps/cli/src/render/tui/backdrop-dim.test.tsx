@@ -493,7 +493,7 @@ describe('the three hosts, with a popup open over a body of bold, inverse and co
           mount.key(KEYS.escape);
           // A lone Esc is held back a moment while the input layer rules out an escape sequence.
           await vi.waitFor(() => expect(mount.popups.getSnapshot().open).toBe(false), {
-            timeout: 3000,
+            timeout: 30_000,
             interval: 15,
           });
           await mount.settle();

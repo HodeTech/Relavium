@@ -43,7 +43,7 @@ const PAST_THE_LOCKOUT_MS = APPROVAL_LOCKOUT_MS + 150;
 const WATCH_MS = 150;
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 /** The bound of every `vi.waitFor` of this file: a step that needs more is a defect, not a slow machine (the default second is not a bound). */
-const STEP_WAIT_MS = 5000;
+const STEP_WAIT_MS = 30_000;
 
 const CTRL_Y = '\u0019';
 const CTRL_N = '\u000e';

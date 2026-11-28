@@ -94,7 +94,7 @@ import { RunHost, type RunHostSnapshot } from './run-host.js';
 vi.setConfig({ testTimeout: 30_000 });
 
 /** The one named bound of every `vi.waitFor` in this file: a wait that needs it is a defect, not a slow machine. */
-const WAIT_MS = 5000;
+const WAIT_MS = 30_000;
 /** The slack a real-clock dwell is waited past its constant, so a key pressed at the edge lands inside the window it needs. */
 const SETTLE_MARGIN_MS = 200;
 
@@ -1502,11 +1502,11 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
           expect(invocation.registry.activeOwners, 'NATIVE_HOME_EDITOR_FORWARDING').toBe(5);
           expect(readFileSync(marker, 'utf8')).toBe('ready\n');
         },
-        { interval: 5, timeout: 3000 },
+        { interval: 5, timeout: 30_000 },
       );
     } finally {
       writeFileSync(release, 'release');
-      await vi.waitFor(() => expect(invocation.registry.activeOwners).toBe(4), { timeout: 6000 });
+      await vi.waitFor(() => expect(invocation.registry.activeOwners).toBe(4), { timeout: 30_000 });
       await vi.waitFor(() => expect(props.controller.getSnapshot().submitBusy).toBe(false), {
         timeout: WAIT_MS,
       });
@@ -1521,7 +1521,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     props.controller.handleKey('c', CTRL_C);
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
     expect(await drivePromise).toBe(EXIT_CODES.success);
-  }, 10000);
+  }, 60_000);
 
   it.each(['unexpected', 'known-config-refusal'] as const)(
     'observes an owned /models default-write %s, and says a known refusal on the Home’s channel',

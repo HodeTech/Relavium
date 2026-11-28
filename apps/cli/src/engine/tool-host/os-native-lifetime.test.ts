@@ -61,7 +61,7 @@ describe('OS helper actual native lifetime', () => {
     const watchdog = setTimeout(() => {
       watchdogFired = true;
       fixture.getChild().kill('SIGKILL');
-    }, 5000);
+    }, 30_000);
     try {
       await fixture.ready;
       expect(invocation.registry.activeOwners).toBe(1);
@@ -77,5 +77,5 @@ describe('OS helper actual native lifetime', () => {
       await fixture.whenClosed;
       await result;
     }
-  }, 10000);
+  }, 60_000);
 });

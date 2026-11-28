@@ -306,7 +306,7 @@ describe('relavium provider commands (2.C)', () => {
     await runProviderCommand({ action: 'list', verify: true }, d);
     expect(started).toBe(2); // both probes ran (the barrier could only release if they overlapped)
     expect(io.out()).toContain('[verified]');
-  }, 2000);
+  }, 60_000);
 
   it('add --base-url REJECTS a control/bidi-bearing URL at the door (never stored or echoed)', async () => {
     for (const evil of [

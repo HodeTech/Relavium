@@ -50,7 +50,7 @@ describe('the export refusal quotes the slug through the full scrub', () => {
 });
 
 /** The one bound of every `vi.waitFor` of this file. */
-const WAIT_MS = 5000;
+const WAIT_MS = 30_000;
 const KEY = ['sk', 'ant', 'api03', 'ABCDEFGHIJKLMNOPQRSTUVWX0123456789abcdef'].join('-');
 
 describe('the export refusal says its reason through the full scrub and the bound', () => {

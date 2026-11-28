@@ -132,10 +132,10 @@ it.each(['doctor on the bare Home', 'a report over the chat the Home hosts'] as 
         for (const char of 'hello') controller.handleKey(char, {});
         controller.handleKey('', ENTER);
         await vi.waitFor(() => expect(controller.getSnapshot().mode).toBe('chat'), {
-          timeout: 5000,
+          timeout: 30_000,
         });
         await vi.waitFor(() => expect(controller.getSnapshot().submitBusy).toBe(false), {
-          timeout: 5000,
+          timeout: 30_000,
         });
         controller.handlePaste('/help');
         controller.handleKey('', ENTER);

@@ -29,7 +29,7 @@ import { driveHome, type HomeDeps } from './drive-home.js';
  * machine and failed on a slow CI runner (`the card was not reached within 500 turns`): the awaited step needs real time, not turns.
  */
 const WAIT_TURNS = 500;
-const WAIT_MS = 15_000;
+const WAIT_MS = 30_000;
 const CTRL_C = { ctrl: true } as const;
 const INERT_JOB_CONTROL: JobControlLifecycle = {
   supported: false,

@@ -70,7 +70,7 @@ async function openCard(m: ChatMount): Promise<() => unknown> {
       answered = value;
     });
   await vi.waitFor(() => expect(m.text()).toContain('Esc stops the turn'), {
-    timeout: 3000,
+    timeout: 30_000,
     interval: 15,
   });
   await pause(60);

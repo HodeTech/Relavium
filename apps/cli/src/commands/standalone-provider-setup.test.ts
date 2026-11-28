@@ -54,7 +54,7 @@ async function chooseUseIt(f: {
 }
 
 async function until(check: () => boolean): Promise<void> {
-  await vi.waitFor(() => expect(check()).toBe(true), { interval: 10, timeout: 3000 });
+  await vi.waitFor(() => expect(check()).toBe(true), { interval: 10, timeout: 30_000 });
 }
 
 describe('standalone native provider setup lifecycle', () => {

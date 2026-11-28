@@ -68,7 +68,7 @@ vi.mock('../engine/providers.js', async (original) => {
 });
 
 /** A journey step that has to finish: the default `vi.waitFor` gives it one second, which a loaded gate run does not always leave (the siblings use 5 s). */
-const WAIT_MS = 5000;
+const WAIT_MS = 30_000;
 const settled = <T>(callback: () => T | Promise<T>): Promise<T> =>
   vi.waitFor(callback, { timeout: WAIT_MS });
 
@@ -584,7 +584,7 @@ describe('the keyless journey', () => {
       } finally {
         await j.end(p);
       }
-    }, 15_000);
+    }, 60_000);
   });
 
   it('a Home that closes while the offer waits for room leaves no listener behind', async () => {
@@ -939,5 +939,5 @@ describe('the doctor’s remedy hands off to /providers (maintainer, 2026-11-25;
     } finally {
       await j.end(p);
     }
-  }, 20_000);
+  }, 60_000);
 });

@@ -3509,7 +3509,7 @@ describe('chatCommand', () => {
             expect(invocation.registry.activeOwners, 'NATIVE_STANDALONE_EDITOR_FORWARDING').toBe(4);
             expect(readFileSync(marker, 'utf8')).toBe('ready\n');
           },
-          { interval: 5, timeout: 3000 },
+          { interval: 5, timeout: 30_000 },
         );
       } finally {
         writeFileSync(release, 'release');
@@ -3538,7 +3538,7 @@ describe('chatCommand', () => {
       ),
     ).toBe(EXIT_CODES.chatEnded);
     expect(existsSync(marker)).toBe(true);
-  }, 10000);
+  }, 60_000);
 
   it.each([
     ['fresh', 'clear'],

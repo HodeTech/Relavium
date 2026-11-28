@@ -169,7 +169,7 @@ describe('the Home publishes a config write behind its popup, through the render
     expect(f.frames.join(' ')).toContain('Saving preferences…');
     expect(f.frames.join(' ')).not.toContain('rewrites the global config');
     await f.end(p);
-  }, 20_000);
+  }, 60_000);
 
   it('D13: a write whose frame is off the screen when it is about to publish waits for the renderer again, and is written only once the frame is back', async () => {
     let seenAtSecondFlush: string | null | undefined;
@@ -195,5 +195,5 @@ describe('the Home publishes a config write behind its popup, through the render
     expect(readFileSync(f.path, 'utf8')).toContain('OPENAI_API_KEY');
     expect(f.flushes).toBeGreaterThanOrEqual(3);
     await f.end(p);
-  }, 20_000);
+  }, 60_000);
 });

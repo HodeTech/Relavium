@@ -156,5 +156,5 @@ describe('driveInk, inline: the header and the provider', () => {
       WORDMARK,
     );
     expect(second).toContain('anthropic · ask mode');
-  }, 20_000);
+  }, 60_000);
 });

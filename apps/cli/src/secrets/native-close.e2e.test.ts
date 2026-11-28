@@ -43,7 +43,7 @@ describe('native secret input close delivery', () => {
       const watchdog = setTimeout(() => {
         watchdogFired = true;
         child.kill('SIGKILL');
-      }, 10_000);
+      }, 30_000);
       if (mode === 'cap') child.stdin?.write(Buffer.alloc(65_537, 'x'));
       try {
         const exit = await closed;

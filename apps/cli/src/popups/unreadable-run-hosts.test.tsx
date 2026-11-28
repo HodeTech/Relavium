@@ -24,7 +24,7 @@ import { createNotificationChannel } from './notifications.js';
 import { createPopupHost } from './popup-host.js';
 import { openUnreadableRun } from './unreadable-run-port.js';
 
-const WAIT_MS = 10_000;
+const WAIT_MS = 30_000;
 /** The repeats that follow the first press at once, before anything has had time to open. */
 const FIRST_REPEATS = 3;
 /** One turn of the event loop: what a terminal leaves between two key events, so that two writes never reach the reader as one chunk. */

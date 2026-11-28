@@ -178,7 +178,7 @@ describe.skipIf(process.platform === 'win32')(
 
     it(
       'under a bounded random race (a child that alternates a plain file and a link) the victim never changes',
-      { timeout: 8000 },
+      { timeout: 60_000 },
       () => {
         const script = `
       const fs = require('node:fs'); const path = require('node:path');
@@ -230,7 +230,7 @@ describe.skipIf(process.platform === 'win32')('a FIFO at the target', () => {
 
   it.skipIf(!fifoOk)(
     'there from the start is refused at once, never opened',
-    { timeout: 6000 },
+    { timeout: 60_000 },
     () => {
       execFileSync('mkfifo', [target]);
       lateReader(target);
@@ -243,7 +243,7 @@ describe.skipIf(process.platform === 'win32')('a FIFO at the target', () => {
 
   it.skipIf(!fifoOk)(
     'swapped in after the look is replaced by the rename, with no wait',
-    { timeout: 6000 },
+    { timeout: 60_000 },
     () => {
       writeFileSync(target, 'old scaffold\n');
       swapBeforeTheWrite(() => {

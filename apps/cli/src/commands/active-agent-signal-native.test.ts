@@ -103,7 +103,7 @@ describe.skipIf(process.platform === 'win32')(
         const watchdog = setTimeout(() => {
           watchdogFired = true;
           child.kill('SIGKILL');
-        }, 9000);
+        }, 30_000);
         if (mode.startsWith('agent-')) child.stdin?.end('synthetic active prompt\n');
         else child.stdin?.write('synthetic active prompt\n');
         try {

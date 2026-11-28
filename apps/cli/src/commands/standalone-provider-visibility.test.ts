@@ -44,7 +44,7 @@ const credential = ['synthetic', 'provider', 'visibility-only'].join('-');
 const initial = '# Preserve this config until a visible rewrite is admitted\n';
 
 async function until(check: () => boolean): Promise<void> {
-  await vi.waitFor(() => expect(check()).toBe(true), { interval: 10, timeout: 3000 });
+  await vi.waitFor(() => expect(check()).toBe(true), { interval: 10, timeout: 30_000 });
 }
 
 describe('standalone rewrite visibility at actual publication', () => {

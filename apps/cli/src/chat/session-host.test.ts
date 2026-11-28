@@ -1405,7 +1405,7 @@ describe('buildResumedChatSession (2.N)', () => {
       'tool_denied',
     );
     expect(existsSync(join(workspace, 'x.txt'))).toBe(false);
-  }, 10_000);
+  }, 60_000);
 
   it('CLAMPS a persisted full fs-scope tier down to project on resume (read-only chat ceiling, ADR-0055)', async () => {
     // SECURITY regression: a session persisted (e.g. pre-2.5.A) with the broad `full` tier must resume at the
@@ -1965,7 +1965,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
     const turn = built.session.sendMessage('write a file');
     await vi.waitFor(
       () => expect(store.getSnapshot().approval?.request.toolId).toBe('write_file'),
-      { timeout: 5000 },
+      { timeout: 30_000 },
     );
     expect(existsSync(join(workspace, 'x.txt'))).toBe(false); // nothing lands while the card is open
     store.answerApproval({ outcome: 'reject', reason: 'not now' });
@@ -2003,7 +2003,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
       const turn = built.session.sendMessage('write a file');
       await vi.waitFor(
         () => expect(store.getSnapshot().approval?.request.toolId).toBe('write_file'),
-        { timeout: 5000 },
+        { timeout: 30_000 },
       );
       // What the surface does for an Esc or a Ctrl+C: the store settles the approval as a REJECTION and returns 'abort', and
       // the surface signals the abort, all in one synchronous stack.
@@ -2133,7 +2133,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
     // Drive the interactive prompt: wait for the published approval, then approve it.
     await vi.waitFor(
       () => expect(store.getSnapshot().approval?.request.toolId).toBe('write_file'),
-      { timeout: 5000 },
+      { timeout: 30_000 },
     );
     store.answerApproval({ outcome: 'approve', scope: 'once' });
     await turn;

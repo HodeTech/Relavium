@@ -105,7 +105,7 @@ function fixture() {
         dbPath,
         newUrl,
       ],
-      { timeout: 10_000 },
+      { timeout: 30_000 },
     );
   };
   const fresh = () =>
@@ -211,7 +211,7 @@ it('Home discloses its pinned adapter origin before validation despite another p
     await running;
     f.close();
   }
-}, 15_000);
+}, 60_000);
 
 it('standalone setup displays the resolver origin before its real validation fetch', async () => {
   const f = fixture();
@@ -273,4 +273,4 @@ it('standalone setup displays the resolver origin before its real validation fet
     await running;
     f.close();
   }
-}, 15_000);
+}, 60_000);

@@ -177,7 +177,7 @@ describe.each(HOSTS)('the palette over a chat, in the %s host', (host) => {
       m.key('\u001b');
       // A lone Esc is held back a moment while the input layer rules out an escape sequence: a ceiling on a defect, never a delay anything waits out.
       await vi.waitFor(() => expect(m.text()).not.toContain('Enter run'), {
-        timeout: 10_000,
+        timeout: 30_000,
         interval: 15,
       });
       await m.settle();

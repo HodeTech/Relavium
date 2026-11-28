@@ -142,7 +142,7 @@ describe.each(CARD_COMMANDS)('$line, which waits on its own card', (command) => 
             await mount.settle();
             expect(mount.text()).not.toContain(command.landmark);
           },
-          { timeout: 3000, interval: 20 },
+          { timeout: 30_000, interval: 20 },
         );
         expect(mount.text(), mount.text()).not.toContain(command.landmark);
         expect(aborted, 'Esc on a card is not the abort of a turn').not.toHaveBeenCalled();

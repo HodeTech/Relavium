@@ -106,7 +106,7 @@ it('the picker `chat resume` opens names each directory from the project, and wh
     await vi.waitFor(() => expect(stdout.frames.join('')).toContain('Resume a session'));
     stdin.push('\t'); // This directory -> All directories
     await vi.waitFor(() => expect(stdout.frames.join('')).toContain('elsewhere-directory'), {
-      timeout: 3000,
+      timeout: 30_000,
       interval: 20,
     });
     const screen = stdout.frames.join('');

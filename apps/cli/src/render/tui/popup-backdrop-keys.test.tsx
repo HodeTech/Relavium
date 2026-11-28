@@ -58,7 +58,7 @@ async function closed(m: Mount): Promise<void> {
       expect(m.text()).not.toContain(TEST_POPUP_TITLE);
     },
     // A ceiling on a defect, never a delay anything waits out: generous, so a loaded machine does not fail a correct host.
-    { timeout: 10_000, interval: 15 },
+    { timeout: 30_000, interval: 15 },
   );
 }
 

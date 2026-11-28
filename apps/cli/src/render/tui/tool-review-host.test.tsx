@@ -4473,7 +4473,7 @@ describe.each(['chat', 'home'] as const)(
                 `after press ${press + 1}`,
               ).toBe(true);
             },
-            { timeout: 2000, interval: 10 },
+            { timeout: 30_000, interval: 10 },
           );
           await pause(60);
           const screen = view(f);

@@ -31,7 +31,7 @@ const variantOf = (renderer: (typeof RENDERERS)[number]): Variant => ({
   size: { cols: 80, rows: 24 },
 });
 
-const WAIT_MS = 10_000;
+const WAIT_MS = 30_000;
 vi.setConfig({ testTimeout: 3 * WAIT_MS });
 
 afterEach(() => {

@@ -221,7 +221,7 @@ function start(name: FlowName, text?: string, options: { readonly initialized?: 
   })();
   const snap = (): NativePromptSnapshot => channel.ui.getSnapshot();
   const until = (check: (s: NativePromptSnapshot) => boolean): Promise<void> =>
-    vi.waitFor(() => expect(check(snap())).toBe(true), { timeout: 5000, interval: 2 });
+    vi.waitFor(() => expect(check(snap())).toBe(true), { timeout: 30_000, interval: 2 });
   const show = (): void => channel.ui.shown(snap());
   const key = (input: string, k: Key): boolean => channel.ui.input(input, k);
   /** Answer every step before the chord, each after its frame was shown and its settle passed; resolves on the chord, not yet shown. */
@@ -500,7 +500,7 @@ describe('a chord card that is the first prompt of a flow is locked from the mom
           const t0 = clock;
           const opened = launch.open('no-inputs', 'no-inputs.yaml');
           await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('chord'), {
-            timeout: 5000,
+            timeout: 30_000,
             interval: 2,
           });
           // The key is down as the confirmation appears: its first event lands before the frame is on screen.

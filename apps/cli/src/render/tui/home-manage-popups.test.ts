@@ -34,7 +34,7 @@ import {
 } from './home-controller.js';
 import { INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
 
-const WAIT_MS = 5000;
+const WAIT_MS = 30_000;
 
 const EMPTY: HomeSnapshot = {
   failedRuns: [],

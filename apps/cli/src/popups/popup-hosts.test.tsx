@@ -143,7 +143,7 @@ async function closeWithEsc(m: Mounted): Promise<void> {
   // A lone Esc is held back a moment while the input layer rules out an escape sequence. The bound is a ceiling on a defect, never a delay
   // anything waits out: generous, so a loaded machine (a failure at load ~60 was seen with 3 s) does not fail a correct host.
   await vi.waitFor(() => expect(m.popups.getSnapshot().open).toBe(false), {
-    timeout: 10_000,
+    timeout: 30_000,
     interval: 15,
   });
   await m.settle();

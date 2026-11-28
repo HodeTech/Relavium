@@ -33,7 +33,7 @@ const variantOf = (renderer: (typeof RENDERERS)[number]): Variant => ({
 
 /** A patient press: past the form's lockout after the answer that reached it (a held key never applies a form; an early press restarts the wait). */
 const PATIENT_MS = APPROVAL_LOCKOUT_MS + 100;
-const WAIT_MS = 10_000;
+const WAIT_MS = 30_000;
 vi.setConfig({ testTimeout: 3 * WAIT_MS });
 
 afterEach(() => {

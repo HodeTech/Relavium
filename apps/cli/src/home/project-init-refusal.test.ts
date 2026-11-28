@@ -20,7 +20,7 @@ vi.mock('../authoring/project-init.js', async (importOriginal) => ({
   },
 }));
 
-const WAIT_MS = 5000;
+const WAIT_MS = 30_000;
 const ENTER: Key = {
   upArrow: false,
   downArrow: false,

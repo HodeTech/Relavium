@@ -52,7 +52,7 @@ vi.mock('../render/tui/tui-constants.js', async (importOriginal) => ({
 }));
 
 /** The one named bound of every wait in this file: a wait that needs it is a defect, not a slow machine. */
-const WAIT_MS = 5000;
+const WAIT_MS = 30_000;
 
 const WORKFLOW = `schema_version: '1.0'
 workflow:

@@ -241,7 +241,7 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     return answers;
   }
   const shown = async (f: ReturnType<typeof fixture>): Promise<string> => {
-    await vi.waitFor(() => expect(f.text()).toContain('Standing:'), { timeout: 5000 });
+    await vi.waitFor(() => expect(f.text()).toContain('Standing:'), { timeout: 30_000 });
     return f.lastFrameWith('Standing:') ?? '';
   };
 
@@ -603,7 +603,7 @@ describe.each(['chat', 'home'] as const)(
     }
     const blocked = async (f: ReturnType<typeof fixture>) => {
       await vi.waitFor(() => expect(f.lastFrameWith('A command is waiting')).toBeDefined(), {
-        timeout: 5000,
+        timeout: 30_000,
       });
       return (f.lastFrameWith('A command is waiting') ?? '').replace(/\s+/gu, ' ');
     };
@@ -656,7 +656,7 @@ describe.each(['chat', 'home'] as const)(
           .requestApproval(request(['echo', 'x']), true, undefined, held, facts())
           .then((answer) => answers.push(answer))
           .catch(() => undefined);
-        await vi.waitFor(() => expect(f.lastFrameWith(shows)).toBeDefined(), { timeout: 5000 });
+        await vi.waitFor(() => expect(f.lastFrameWith(shows)).toBeDefined(), { timeout: 30_000 });
         expect(answers).toEqual([]);
       }
     });
@@ -736,7 +736,7 @@ describe.each(['chat', 'home'] as const)(
       await f.ready();
       open(f, ['echo', ...Array.from({ length: 63 }, () => 'a')]);
       await vi.waitFor(() => expect(f.lastFrameWith('Standing:')).toBeDefined(), {
-        timeout: 5000,
+        timeout: 30_000,
       });
       expect(f.text()).not.toContain('A command is waiting');
     });

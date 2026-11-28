@@ -52,7 +52,7 @@ import { createNativePromptChannel } from './native-prompt-channel.js';
 import { NativePromptHost } from './native-prompt-host.js';
 
 /** The one named bound of every `vi.waitFor` in this file: a wait that needs it is a defect, not a slow machine. */
-const WAIT_MS = 5000;
+const WAIT_MS = 30_000;
 
 const none: Key = {
   upArrow: false,

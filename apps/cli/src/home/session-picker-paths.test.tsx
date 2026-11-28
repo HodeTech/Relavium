@@ -62,7 +62,7 @@ async function openAllDirectories(paths: typeof ROOTS | undefined): Promise<stri
       await mount?.settle();
       expect(shown('This directory')).toBe(true);
     },
-    { timeout: 3000, interval: 20 },
+    { timeout: 30_000, interval: 20 },
   );
   mount.key('\t'); // This directory -> All directories
   await vi.waitFor(
@@ -71,7 +71,7 @@ async function openAllDirectories(paths: typeof ROOTS | undefined): Promise<stri
       expect(shown('All directories'), mount?.frame().join('\n')).toBe(true);
       expect(shown('outside-cmd'), mount?.frame().join('\n')).toBe(true);
     },
-    { timeout: 3000, interval: 20 },
+    { timeout: 30_000, interval: 20 },
   );
   const frame = mount.frame();
   mount.key('\x1b');

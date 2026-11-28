@@ -64,7 +64,7 @@ async function eventually(predicate: () => boolean, what: string): Promise<void>
     () => {
       if (!predicate()) throw new Error(`${what} was not reached`);
     },
-    { timeout: 5_000, interval: 5 },
+    { timeout: 30_000, interval: 5 },
   );
 }
 

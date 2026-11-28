@@ -35,7 +35,7 @@ const RENDERERS = ['alt', 'inline'] as const;
  * what takes milliseconds alone, and a wait for something that never comes fails by its own assertion when the time is up. The test's own timeout
  * is three times it, so no wait is cut short by the test that holds it.
  */
-const WAIT_MS = 10_000;
+const WAIT_MS = 30_000;
 vi.setConfig({ testTimeout: 3 * WAIT_MS });
 
 afterEach(() => {

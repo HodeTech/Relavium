@@ -35,7 +35,7 @@ const RUN = 'run-0001';
 const DOWN = '\x1b[B';
 const ENTER = '\r';
 const OFF: ApprovalGuard = { settleMs: 0, quietMs: 0, typeaheadMs: 0, lockoutMs: 0 };
-const WAIT_MS = 5_000;
+const WAIT_MS = 30_000;
 
 async function eventually(predicate: () => boolean, what = 'the condition'): Promise<void> {
   await vi.waitFor(

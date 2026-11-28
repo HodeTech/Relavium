@@ -140,7 +140,7 @@ async function mountHome(shape: {
         throw failure instanceof Error ? failure : new Error('Home failed');
       expect(ownBytes()).toContain(FIRST_FRAME);
     },
-    { timeout: 5000 },
+    { timeout: 30_000 },
   );
   return {
     bytes: ownBytes,

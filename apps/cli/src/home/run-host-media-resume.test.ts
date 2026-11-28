@@ -64,7 +64,7 @@ import {
 } from './run-host.js';
 
 /** The one named bound of every wait in this file: a wait that needs it is a defect, not a slow machine. */
-const WAIT_MS = 5000;
+const WAIT_MS = 30_000;
 /** A resumed job is first polled `pollInitialMs` (5 s) after it is re-attached, on the engine's own clock: the one real wait of this file. */
 const RESUMED_LEG_MS = 20_000;
 

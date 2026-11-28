@@ -40,7 +40,7 @@ const variantOf = (renderer: (typeof RENDERERS)[number]): Variant => ({
  * what takes milliseconds alone, and a wait for something that never comes fails by its own assertion when the time is up. The test's own timeout
  * is three times it, so no wait is cut short by the test that holds it.
  */
-const WAIT_MS = 10_000;
+const WAIT_MS = 30_000;
 vi.setConfig({ testTimeout: 3 * WAIT_MS });
 
 afterEach(() => {
@@ -347,7 +347,7 @@ describe('the popup opens before the line is a submit', () => {
 });
 
 describe('the Home’s own landing does not change', () => {
-  it('`/cost` and `/agent` say they work in a chat, and `/help` and `/workflows` open no report popup of a chat (they are the Home’s own popups, which this Home wires none of)', async () => {
+  it('`/cost` and `/agent` say they work in a chat, `/help` opens the Home’s own popup and no report of a chat, and `/workflows` says it is not available here', async () => {
     const m = mountHome(variantOf('alt'), { reports: reportsPortFor('home-chat', 'cost-held') });
     try {
       await m.settle();
@@ -362,9 +362,22 @@ describe('the Home’s own landing does not change', () => {
       await type('/agent');
       expect(m.controller.getSnapshot().notice).toContain('/agent works in a chat');
       // MVP-11 unit 8: they are popups of the Home, opened through the Home's own port (`home-manage-popups.test.ts`); a Home that wired none says so.
+      // The harness wires that port, so `/help` opens the Home's own help popup, a moment after the line (its code is loaded on first use). It must be
+      // waited for, never asserted away: a check that "nothing is open" passes only while the open is still on its way, which is a race the test wins on a
+      // fast machine (the whole line takes about 30 ms, the open about 100) and loses on a loaded one. What it says is that the popup is the Home's own
+      // and not one of the chat's reports.
       await type('/help');
       expect(m.controller.getSnapshot().screen).toBeUndefined();
-      expect(m.popups.getSnapshot().open).toBe(false);
+      await vi.waitFor(() => expect(m.popups.getSnapshot().frame?.spec.id).toBe('help'), {
+        timeout: WAIT_MS,
+        interval: 15,
+      });
+      m.key(KEYS.escape);
+      await vi.waitFor(() => expect(m.popups.getSnapshot().open).toBe(false), {
+        timeout: WAIT_MS,
+        interval: 15,
+      });
+      // This Home has no catalogue: `/workflows` answers at once, with a word and no popup, so there is nothing on its way to wait for.
       await type('/workflows');
       expect(m.controller.getSnapshot().screen).toBeUndefined();
       expect(m.controller.getSnapshot().notice).toContain('not available here');

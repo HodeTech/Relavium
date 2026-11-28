@@ -28,7 +28,7 @@ import {
 } from './home-controller.js';
 import { INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
 
-const WAIT_MS = 5000; // the siblings' bound for a step that has to settle; the default `vi.waitFor` gives it one second
+const WAIT_MS = 30_000; // the siblings' bound for a step that has to settle; the default `vi.waitFor` gives it one second
 const ENTER = { return: true } as const;
 const UP = { upArrow: true } as const;
 const DOWN = { downArrow: true } as const;

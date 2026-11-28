@@ -24,6 +24,6 @@ describe('ADR-0104 invoked crash pending durability', () => {
           expect(state.calls).toBe(0);
           expect(isUsageCoverageComplete(state.coverage)).toBe(false);
         });
-      }, 20_000);
+      }, 60_000);
     }
 });

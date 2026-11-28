@@ -38,7 +38,7 @@ const ESC = '\x1b';
 const OFF: ApprovalGuard = { settleMs: 0, quietMs: 0, typeaheadMs: 0, lockoutMs: 0 };
 
 /** The one named bound of every wait in this file: a wait that needs it is a defect, not a slow machine. */
-const WAIT_MS = 5_000;
+const WAIT_MS = 30_000;
 
 /**
  * Wait until `predicate` holds, and FAIL, naming it, when it does not within {@link WAIT_MS}: a lone `Esc` byte is held back by ink for

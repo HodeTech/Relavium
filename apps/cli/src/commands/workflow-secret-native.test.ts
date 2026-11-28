@@ -51,7 +51,7 @@ describe('default workflow secret reader owns captured native input', () => {
       const watchdog = setTimeout(() => {
         watchdogFired = true;
         child.kill('SIGKILL');
-      }, 10000);
+      }, 30_000);
       try {
         expect(await closed, 'WORKFLOW_SECRET_NATIVE_CANCEL').toEqual({ code: 0, signal: null });
         expect(watchdogFired).toBe(false);

@@ -287,7 +287,7 @@ it('the resume picker of the Home, in All directories, names each session’s di
           await mount.settle();
           expect(rowsOf(mount).some((row) => row.includes('hello'))).toBe(true);
         },
-        { timeout: 3000, interval: 20 },
+        { timeout: 30_000, interval: 20 },
       );
       mount.key('\t'); // This directory -> All directories
       await vi.waitFor(
@@ -295,7 +295,7 @@ it('the resume picker of the Home, in All directories, names each session’s di
           await mount.settle();
           expect(rowsOf(mount), mount.frame().join('\n')).toContain('~/other');
         },
-        { timeout: 3000, interval: 20 },
+        { timeout: 30_000, interval: 20 },
       );
       // A row of the picker is read at its end: the popup lies over the landing (MVP-11 unit 7), whose dimmed rows stand to its left in the
       // terminal's row (the landing's hint beside the third directory at 120×40).

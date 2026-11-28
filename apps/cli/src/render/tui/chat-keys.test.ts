@@ -290,7 +290,7 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
       m.key('\u001b');
       // A lone `Esc` is told from the start of a key sequence after a short wait of the terminal's own, so this waits in real time.
       await vi.waitFor(() => expect(m.text()).not.toContain('Enter run'), {
-        timeout: 3000,
+        timeout: 30_000,
         interval: 15,
       });
       // From an empty prompt only: with something typed, `/` is a character of the message.

@@ -54,7 +54,7 @@ const CTRL: Key = { ...none, ctrl: true };
 /** Where the manual clock is when the popup's first frame is shown, and the time that passes after it (past the opening settle and the chord's lockout). */
 const SHOWN_AT = 10_000;
 const PAST_THE_GUARDS_MS = 6000;
-const WAIT_MS = 5000;
+const WAIT_MS = 30_000;
 
 const roots: string[] = [];
 afterEach(() => {

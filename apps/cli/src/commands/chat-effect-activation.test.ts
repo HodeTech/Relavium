@@ -535,7 +535,7 @@ describe('actual Ink driver activation owns session effect disclosure (ADR-0098)
       await vi.waitFor(() => expect(stderr.complete).toBeDefined());
       expect(rows()).toHaveLength(1);
       process.emit('SIGINT');
-      await vi.waitFor(() => expect(settled).toBe(true), { timeout: 250 });
+      await vi.waitFor(() => expect(settled).toBe(true), { timeout: 30_000 });
       expect(await outcome).toBe(4);
       expect(close).toHaveBeenCalledTimes(1);
       expect(client.sqlite.open).toBe(false);

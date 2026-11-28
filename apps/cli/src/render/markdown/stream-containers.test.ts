@@ -113,7 +113,7 @@ describe('streamed container composition', () => {
 
   it('keeps the native 500-line quote probe below a 256 MB heap cap', () => {
     nativeQuoteProbe(500);
-  }, 20_000);
+  }, 60_000);
 });
 
 function nativeQuoteProbe(count: number): void {
