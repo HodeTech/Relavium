@@ -2,7 +2,7 @@
 
 > Last updated: 2026-11-28
 
-- **Status**: Reference — implemented on `development` through MVP-11 unit 10; the close-out is written and [PR #103](https://github.com/HodeTech/Relavium/pull/103) is open (not merged).
+- **Status**: Reference — implemented through MVP-11 unit 10 and on `main` ([PR #103](https://github.com/HodeTech/Relavium/pull/103), merged 2026-11-28); the close-out evidence says what is met, partly met and owed.
 - **Surface**: the interactive CLI: the [Home](home.md) and [`relavium chat`](chat-session.md), in the full-screen and the inline renderer. The plain, `--json` and one-shot drivers draw none of it ([§7](#7-plain---json-and-one-shot-output)).
 - **Decisions**: [ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) (the language), [ADR-0146](../../decisions/0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md) (the Home and the chat), [ADR-0147](../../decisions/0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md) (the sheet), [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) (the popup).
 - **Code**: the language lives in data modules, five of which this page cites — [`repl-commands.ts`](../../../apps/cli/src/commands/repl-commands.ts), [`legend.ts`](../../../apps/cli/src/render/tui/legend.ts), [`glyphs.ts`](../../../apps/cli/src/render/tui/glyphs.ts), [`sheet-frame.ts`](../../../apps/cli/src/render/tui/sheet-frame.ts) and [`notation.ts`](../../../apps/cli/src/render/notation.ts). None imports `ink`, `react` or `node:` (a lint fence, `CLI_DATA_MODULES` in `eslint.config.mjs`).

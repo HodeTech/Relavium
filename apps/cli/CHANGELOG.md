@@ -8,8 +8,8 @@ publication guard are documented in
 ## [Unreleased]
 
 MVP-2 is implemented and independently reviewed, and MVP-11 (one surface language for
-the CLI) is built on `development` through unit 10 and is in review as PR #103 (open, not
-merged); the published version is still `0.1.1`. Publication remains guarded until the accepted D59
+the CLI) is on `main` through unit 10 (PR #103, merged 2026-11-28); the published
+version is still `0.1.1`. Publication remains guarded until the accepted D59
 release path replaces the interim guard. Checkpoint evidence is recorded in the
 [MVP-2 acceptance register](../../docs/roadmap/phases/phase-2.6-conversational-authoring.md#step-4-acceptance-2026-11-10)
 and, for MVP-11, in its [implementation log](../../docs/roadmap/phases/mvp-11/implementation-log.md).

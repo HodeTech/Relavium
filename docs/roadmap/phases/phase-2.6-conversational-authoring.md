@@ -6543,3 +6543,39 @@ What the PR carried:
 This checkpoint closes MVP-8's implementation, review, security and maintainer-merge gates except the Windows evidence and the maintainer decisions above. Pending-gate wording ("opened", "open for review",
 "implemented on `development`") in the dated records above is historical and is superseded by this checkpoint. **[MVP-11](mvp-11.md) (one surface language for the CLI) is next** under
 [the execution order](../current.md#next-work--the-cli-mvp): its Step 1 (decisions, ADRs, a real-terminal spike and a baseline, no product code) comes first. Phase 2.6, Phase 2.5.5 and milestone M3.5 remain open.
+
+### PR #103 merge checkpoint (2026-11-28)
+
+**Merged to `main`: MVP-11 (one surface language for the CLI) is complete.** The maintainer merged [PR #103](https://github.com/HodeTech/Relavium/pull/103) on 2026-11-28 at 21:38:04Z (00:38 on 2026-11-29 in the maintainer's time zone) as
+`79479a62f056d06ee9e338d98ace46bfc9f8a613`. Its Git tree, `95bf4a70029ebd477ffd555731cfb3a440791720`, is identical to head `66e362a7`'s, and `development` was fast-forwarded to the merge commit, so the two branches have the same content.
+The PR was opened on 2026-11-28 at 00:47Z and carried 108 non-merge commits (`c17e9763..66e362a7`; 1,244 files, +216,202 −30,509 lines, which counts the README images and their generator, the frames and the documents). npm still serves `0.1.1`; the D59 release guard is unchanged.
+
+What the PR carried:
+
+- [x] **MVP-11's ten units** ([plan](mvp-11.md), [implementation log](mvp-11/implementation-log.md)): the decisions and ADRs 0145 to 0148 (accepted 2026-11-24, before any code); the registry with a class for every command and the palette order; one hint grammar, one glyph
+  table and the host-glyph set; the popup host and the four reports; the settings as popups (`/models`, `/mode`, `/effort`, `/permissions`); the flows and the first run as popups; the calm two-page Home and the chat's presentation; the sheets with a wait
+  clock, the inspection popup, the Home's management popups, the Runs screen and the one-list `/mode`; the chat's transcript grid with a margin the host owns; and the close-out. Each unit had its review rounds and, where the D64 tier required one, a separate security sitting (unit 9: six sittings, then a differential against tmux by the maintainer's ruling).
+- [x] **The close-out evidence** ([closeout-evidence.md](mvp-11/closeout-evidence.md)): of the 17 acceptance criteria, **5 are met, 2 met with a deviation, 8 partly met and 2 not met and owed** (13: nothing ran on a real Windows, iTerm2, VS Code or SSH terminal; 15: the usability
+  protocol needs volunteers). The surface-language reference page, the glossary entries and four rewritten reference documents are in.
+- [x] **The answers to the external review** (three reports, each claim checked by a read-only agent before it was acted on; about one in five was refuted or ruled), their fixes, and the register entries for what stays open (the [PR #103 review follow-ups](../deferred-tasks.md#mvp-11-pr-103-review-follow-ups-2026-11-28)).
+- [x] **The CI findings of its first heads** and their fixes (closeout evidence, "CI on the pull request's first head"): tests that were only wrong on a slow runner, the worker-RPC timeout from a file that never yielded, and twelve SonarCloud bugs and twenty-two vulnerabilities.
+- [x] **The README** with a pastel hero, two diagrams and a tour of the Home made of real frames (`assets/readme/`, its generator and a verifier of the hand-written GIF encoder), and an honest status table.
+- [x] **The last three commits are about the tests' limits, not the product** (`395b8815`, `b29a0adc`, `66e362a7`): a limit in a test is a **ceiling on a hang, never a measure of speed** (`vitest.config.ts`: 60 s a test and a hook, 30 s for `expect.poll`; 37 named waits, 38 `waitFor` limits and 10 child watchdogs at 30 s), two tests that
+  raced were fixed where they raced (`report-hosts` asserted "no popup" 30 ms before one opened; `openModelsPopup` opened with one `Enter`), and the causal controls' 15-second fence on every test of the files they run (`tools/causal-controls/timeout-setup.mjs`) was met by putting four limits back
+  (`66e362a7`, the maintainer's commit). The rule and its evidence are in the closeout's CI table and the log's lessons.
+
+**Final-head evidence, and what it does not show.**
+
+- **No CI run on the final head is claimed.** The runs on the last four heads were: `2d6f7a8e` red (five tests on the default limits and one wall-clock bound), `395b8815` red (one test, the `/models` popup's wait), `b29a0adc` red in three secrets shards (the 15-second fence above; the run was cancelled by the next push) and
+  `66e362a7`, the head that was merged, whose run (`46192569156`) and whose merge commit's run (`46192591449`) had **not finished** when this was written (the first jobs had succeeded); read them in the Actions tab. The merge commit's tree is the tree of `66e362a7`.
+- **What was run locally.** The whole CLI suite under four workers and thirty busy loops (a closer imitation of the runner than the two-worker run before it, which passed where the runner failed): before the last fixes it failed once (`report-hosts`), after them it ran 1,132 files and 29,407 tests with none failing (894 s);
+  the five other packages pass on the new limits; and the four secrets controls that use the two files the fence concerned pass (fixed, mutated, restored). **No full `pnpm gate` run on the final head is claimed.**
+- **SonarCloud's gate on the pull request is OK** (read on 2026-11-29). Its analysis of the merge commit on `main` was not there yet (the last analysis of `main` is `c17e9763`'s, 2026-11-24); a status is per branch, so the pull request's marks do not reach `main`.
+- **The conditional acceptance stays conditional.** Every live row of [the Windows interrupt-evidence runbook](../../runbooks/windows-interrupt-evidence.md) (56 of its 59 rows are live, rows 1 to 16 are MVP-4's, 17 to 38 MVP-8's, 39 to 59 MVP-11's) is owed on real terminals; the usability protocol was not run; and rows 51 to 53 were derived from the
+  reference, not observed.
+- **Open decisions and deferrals** are in the register, not repeated here: the maintainer's list (gate messages on `--json`, the inline spinner against ADR-0145 §9, the 12-row inspection body, the approval card's chord tokens, the invisible-character set, History's roots, the approval card's chrome against its 12-row budget, `relavium run`'s refusal of a
+  credential-store workspace, the Node 22.13 floor job, `plainTextRefusal`) and the unowned deferrals. **Two are new from the last commits:** the cause of the one `/models` popup miss on the runner was not found (the helper now repeats the line and names its tries and the Home's answer, and a retry is a remedy, not a diagnosis); and the 1,090
+  `vi.waitFor` calls on vitest's one-second default and the wall-clock bounds that guard a cost's shape were left alone on purpose.
+
+This checkpoint closes MVP-11's implementation, review, security and maintainer-merge gates except the real-terminal evidence, the usability protocol, the final-head CI read and the maintainer decisions above. Pending-gate wording ("in review", "open, not merged") in the dated records above is historical and is superseded by this checkpoint.
+**MVP-5 (context and parity) is next** under [the execution order](../current.md#next-work--the-cli-mvp), then MVP-6, MVP-7, MVP-9 and MVP-10 (v0.2.0). Phase 2.6, Phase 2.5.5 and milestone M3.5 remain open.
