@@ -990,3 +990,194 @@ projection of taint **after final model/mapping/config precedence** to top-level
 argument keys, including parents of tainted nested paths, before approval persistence or
 effect dispatch. Marker serialization cannot clear provenance. That is a prerequisite for
 a future feature, not an implemented or exercised mapping producer in this wave.
+
+## Proposed registry and host additions — MVP-5
+
+**Approved design, unshipped — 2026-11-29.** Only what changes in the registry and the host contract is listed here;
+everything else on this page stands. The tools themselves, their arguments and their approval behaviour are in
+[built-in-tools.md](built-in-tools.md#proposed-tools-for-notes-skills-git-inspection-and-file-structure--mvp-5). The
+decisions are [ADR-0155 (file changes are snapshotted and can be undone)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
+[ADR-0154 (the policy of asking in auto)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md),
+[ADR-0153 (Relavium keeps project and global notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md),
+[ADR-0152 (skills are a catalog the model and the user can open)](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md),
+[ADR-0156 (commands run confined by the operating system where it can)](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md)
+and, for one note on the confinement hint, [ADR-0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md);
+all are Proposed. The builds are MVP-5 units [2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md),
+[4](../../roadmap/phases/mvp-5/unit-4-notes.md), [5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md),
+[6](../../roadmap/phases/mvp-5/unit-6-undo.md) and [8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md). Every addition
+is additive and optional, so an older host and a host that wires none of them keep working; new core exports go through
+the same curated public-API approval as the MVP-3 additions. Method and field names below are this page's baseline
+*(proposed — OD-R1)* and are confirmed by the owning unit's design review.
+
+### 1. `FsCapability` — one prepared structural operation
+
+[ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §4 adds a single optional method that
+prepares a structural operation, in the shape of `prepareWrite`; the three tools differ only in the request they send.
+
+```ts
+interface FsCapability {
+  // ...every existing member unchanged...
+  prepareStructural?(request: FsStructuralRequest, signal?: AbortSignalLike): Promise<FsPreparedStructural>;
+}
+type FsStructuralRequest =
+  | { readonly kind: 'mkdir'; readonly path: string }
+  | { readonly kind: 'move'; readonly from: string; readonly to: string }
+  | { readonly kind: 'delete'; readonly path: string };
+
+// The typed fact the approval hook decides on: ADR-0155 §4's shape, plain values, no I/O.
+type ToolCoverage =
+  | { readonly state: 'covered' }
+  | { readonly state: 'uncovered'; readonly reason: 'file_over_8_mib' | 'undo_off' | 'store_full' | 'store_unavailable' };
+
+interface FsPreparedStructural {            // owned like FsPreparedWrite: one-shot, released on every outcome
+  readonly preview: ToolPreview;
+  readonly coverage: ToolCoverage;           // host-set; the model cannot influence it
+  execute(signal?: AbortSignalLike, options?: ToolHostCallOptions): Promise<StructuralResult>;
+  release(): void | Promise<void>;
+}
+// ToolPreparedCall gains the same optional, host-set `coverage`, and the in-process ToolApprovalRequest that the engine's
+// confirmDispatch builds gains `coverage` and `targets` (below), so the registry can hand both to the approval hook.
+// ToolDef.requiresFsMethod widens from 'findFiles' | 'searchFiles' | 'prepareWrite' to name the new method too.
+```
+
+The method and type names are placeholders; unit 6's design review fixes them *(proposed — OD-R1)*; the `coverage` value and
+the request kinds are [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §4's and
+[unit 6](../../roadmap/phases/mvp-5/unit-6-undo.md)'s, copied here and not decided here. The closed uncovered reasons are
+`file_over_8_mib`, `undo_off`, `store_full` and `store_unavailable`; a card words them as `file over 8 MiB`, `undo is
+off`, `undo store full` and `undo store unavailable`. A request with no `coverage` reads as uncovered (the fail-closed
+side). The results are `{ path, created }`, `{ from, to, bytes }` and `{ path, bytes }`.
+
+1. **Optional, like every capability.** A host that does not wire the method never advertises `make_directory`, `move_file`
+   or `delete_file` (the advertise filter reads `requiresFsMethod`); a dispatch that reaches an absent method throws the
+   existing `ToolUnavailableError`, which stays the authoritative backstop.
+2. **The same checks as a prepared write.** The lexical and canonical scope, the protected-path floor (the lexical arm decided
+   from the path text before any resolution), the sensitive-read floor, the invocation path policy and the stage-inventory
+   identity capture all apply. The operations use plain filesystem calls on already-admitted canonical paths and never the
+   native write adapter, because none publishes new bytes. **A call that names two paths has each of them classified**, by
+   the registry's protected-target check before any card (over `targets`, item 4) and again by the host method.
+3. **Capture before act.** The host writes the undo copy and its index line durably, then performs the operation, in
+   `execute`, immediately before the `unlink`, the link-and-unlink or the `mkdir` and after the final strict comparison. The
+   engine neither sees nor imports the store (it stays platform-free); it sees a prepared call that resolves or throws. A
+   call prepared as covered whose capture then fails is **not applied**: it returns a recoverable failure with the fixed
+   text of the tool catalog page, and nothing has changed.
+4. **Approval decides on `coverage`.** The engine's `confirmDispatch` copies the prepared call's `coverage` into two optional,
+   in-process fields of the confirm request `ToolApprovalRequest`, beside `unredactedPreview`: `coverage` (the typed value
+   above) and `targets` (the unredacted list of **every** path the call names: `[from, to]` for a move, otherwise the one
+   path; for classification only, so the protected-path check and the instruction-file floor of ADR-0151 judge a move's
+   destination as well as its source). Neither is ever read from an event or an argument, logged or forwarded. Covered means no card in `accept-edits`
+   and `auto`, uncovered means a card that names the reason with the why code `undo_uncovered` (`undo cannot cover this ·
+   asks every time`; ADR-0154's one closed table), and `plan` refuses the call whatever its coverage.
+   `agent:approval_requested` and every durable event keep their closed schemas and gain nothing.
+5. **Governed as `fs_write` and journaled.** The policy is the file-write policy (`fsScoped`, `fsWrite`), `policyTarget`
+   returns `{ path }` for the display target (the second path of a move travels in the preview, and `PolicyTarget` gains no
+   field), and `effect` is tier 3 like `write_file`. The tools declare a `prepare` hook, so they take the whole
+   [Dispatch ordering](#dispatch-ordering), including early replay inspection: a retained result takes the saved-result
+   path and performs no filesystem operation.
+
+### 2. Host delegates for the note and skill tools
+
+`propose_note`, `recall_note`, `use_skill` and `read_skill_file` follow the `ask_user` pattern, not the host-arm pattern.
+
+| Property | Rule |
+|----------|------|
+| Wiring | `ToolDelegateName` (`'invokeAgent' \| 'mediaRead' \| 'askUser'` today) gains two members, a notes delegate and a skills delegate, and `ToolDispatchContext` gains the matching optional field beside `askUser`. The names are fixed by units 4 and 5. |
+| Advertisement | `ToolDef.requiresDelegate` names it, so the advertise filter drops the tool on a surface that wired none. The dispatch check stays authoritative: an absent delegate throws `ToolUnavailableError`. |
+| Condition | The CLI wires the notes delegate only when the notes store is available and the surface can ask the person; the skills delegate only when the catalog is non-empty. |
+| Not a host capability | Neither is a `ToolHost` arm. The host owns the stores and the file reads; the engine owns the tool contract and the per-turn counters. |
+| Governance | The four tools carry no action class: no approval, no always-cache, no effect journal entry by default. `propose_note`'s capture policy is the host's, never a card; the baseline is that it is not journaled (its store is host-owned, deduplicated and reviewable) *(unit 4 confirms)*. |
+| Per-turn state | A counter such as the three-proposals-per-turn limit travels with the delegate on the dispatch context the session builds once per turn, as `askUserTurn` does; a delegate without its state is a wiring fault the tool refuses. |
+| Inheritance | A delegated child agent (`invoke_agent`) never inherits either delegate. |
+| Failure | A delegate resolves, or rejects with an `AbortError`; any other throw is a `ToolExecutionError` with its cause kept off the message. |
+| Text safety | Text a delegate returns (a note, a skill body, a skill file) has already passed the model-bound sanitiser on the host side, and is bounded and branded untrusted by the registry like every result. |
+
+### 3. `SpawnOpts.confinement` — a hint, never a policy
+
+```ts
+interface SpawnOpts {
+  readonly cwd?: string | undefined;
+  readonly timeoutMs?: number | undefined;
+  readonly confinement?: 'workspace' | 'none' | undefined;   // new; a plain value set by tool code
+}
+```
+
+| Value | Meaning |
+|-------|---------|
+| absent | no confinement requested: what a call does today |
+| `'workspace'` | the tool asks for the policy `workspace-write-no-net` (no network; writes only in the workspace and temporary directories). Set by **tool code** for `run_command`, `git_status` and `git_inspect` (the two typed git tools unconditionally, wherever the host can confine), never from a model argument |
+| `'none'` | explicitly unconfined; behaves as `'workspace'` unless the host holds a **release** for the exact call |
+
+- The engine does not know what a host can do, and **the decision is not carried through the engine** (ADR-0156 §1; a field on the approval decision would widen
+  the engine contract of [ADR-0037](../../decisions/0037-engine-tool-execution-boundary.md) for a host concern, and `spawn` receives no call id to key it by). The host's
+  approval hook leaves two **one-shot notes**, keyed by the call's exact argv and held in memory only: a **release** (a person approved this exact command, so it runs as
+  approved, unconfined) and a **require** (the hook admitted it *because* confinement is active, so it must run confined or not at all). The hint can only narrow. **A
+  command the person approved** (a card answer, a session answer, a remembered grant or the kind) is released and runs as it runs today (D100); a release is never made for
+  an approval that no person's answer or fresh grant produced. A **reviewer** approval (ADR-0158) is not a person's answer, so it records neither note: where it can
+  act no confinement is available, and if the state changed between its verdict and the spawn the default rule applies, which can only make the run more confined.
+  A `require` that meets an unavailable provider at spawn time throws `ProcessDeniedError` (the one class, with the fixed text `the command was not run: OS confinement could not start`; ADR-0156 §6) before any child exists, so a call is never run unconfined because confinement vanished.
+- **Escalation is the host's, and it is never remembered.** A command that needs more than confinement allows is asked about **proactively** before the run (a C3 card that shows
+  its own `c3_*` reason code: the network, an install, elevated rights) or **reactively** (one offer carrying the `escalation` code, after a confined run fails with a closed denial
+  signature such as a closed network or a write to `.git`). Approving either records a `release` for that one spawn; neither writes a grant. An unasked confined run records **no new write mark** (ADR-0138's marks are
+  unchanged; the gap is OD-U8-15 in the unit plan), so it neither suspends a family grant nor outdates a remembered one.
+- The `run_command` model-visible schema is unchanged (a pin compares the serialised schema before and after), no config-only parameter carries the hint, a repository file
+  cannot set it, and the model can neither ask for it nor see it ([ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) §1).
+- The word is **OS confinement**; it is not one of the other things this repository calls a sandbox. Detection (the host's `ConfinementProvider`), the two policies and
+  platform support belong to ADR-0156, not to the engine.
+- `git_inspect` is typed and hardened and takes the profile of the next section in addition.
+
+### 4. The `git-readonly` environment profile
+
+Today the host builds the child environment as the platform's minimal base environment plus the engine's `declaredEnv`, and
+`isForbiddenDeclaredEnvKey` refuses any declared variable under the `GIT_` prefix. **That rule does not change**: the
+engine can never supply a `GIT_*` variable.
+
+The host gains a closed set of **named, host-owned environment profiles**, with one member, `git-readonly`:
+
+| Variable | Value |
+|----------|-------|
+| `GIT_CONFIG_NOSYSTEM` | `1` |
+| `GIT_CONFIG_GLOBAL` | the platform's null device |
+| `GIT_TERMINAL_PROMPT` | `0` |
+| `GIT_CEILING_DIRECTORIES` | the operator's home directory, so git never discovers a repository at or above it |
+
+- The merge order is the base environment, then `declaredEnv`, then the profile, so the profile always wins.
+- A call selects a profile by **name** through a typed option on the spawn call (its name is fixed by unit 2); the engine
+  passes only the closed name, never a value. `git_inspect` and the in-place-hardened `git_status` select `git-readonly`.
+- The host does **not** infer the profile from the program name. A model-controlled `run_command` that runs `git` gets no
+  profile and keeps the operator's identity and configuration, because that command passed its own card.
+- The argv-level hardening (`-c core.fsmonitor=false`, `-c core.hooksPath=` set to a path that holds no hooks (the null-device
+  idiom, pinned by unit 2 against the CI git versions), `--no-optional-locks`, `--no-pager`, `--literal-pathspecs`,
+  `--no-ext-diff`, `--no-textconv`, `--no-renames`, `--relative`, `--end-of-options`; `--no-ext-diff`, `--no-textconv`,
+  `--no-renames` and `--relative` go on **every** operation that produces a diff or a name list, that is `diff`, `show` and
+  the name-list pass of both, not only the name-list pass) is built by the tool's pure `dispatch`, not by the host. The optional `FsCapability` read-floor check that lets the core tool refuse a protected `paths` entry (the
+  engine cannot import the floor) is unit 2's, named by its design review (a host without it refuses every entry).
+
+### 5. Receipt and decision labels derive from the catalog
+
+`receiptLabel(name)` classifies a name into `BUILTIN_TOOL_IDS` plus the fixed marker `other_tool`. The eight new built-in
+ids therefore become closed receipt labels, and the `approval_decisions.tool_label` set, automatically, and need no second
+list. Unit 2 alone takes the catalog from 17 to 18 (`git_inspect`); 25 is the total after units 4, 5 and 6, and the reviewer
+(unit 9) adds no tool. A receipt of a new tool stays content-free: the label and an outcome word. The pins that enumerate the catalog (the
+identifier-order, builtins, registry and model-schema tests, and the CLI default-agent test) change with the catalog.
+
+### 6. Built-in tool → capability map, additions
+
+| Tool | Capability / delegate | Guardrail |
+|------|----------------------|-----------|
+| `git_inspect` | `host.process` under the `git-readonly` profile | typed arguments, revision grammar, read-floor paths, fixed argv template; no `policyTarget`, so ungoverned like `git_status` |
+| `make_directory` / `move_file` / `delete_file` | `host.fs` (the prepared structural method) | scope tier and floors; `fs_write` approval, decided on typed undo `coverage`; undo copy first |
+| `propose_note` / `recall_note` | the notes delegate | quote evidence, limits and the auto-save content gate in the host; capture policy; not governed |
+| `use_skill` / `read_skill_file` | the skills delegate | consent covers the file's hash; confined to the skill folder; not governed |
+
+No error class is added: a refusal is a `ToolPolicyError` or the fs arm's scope and protected-path errors, an absent method
+or delegate is `ToolUnavailableError`, and a host failure is `ToolExecutionError`, with the mapping the
+[Error taxonomy](#error-taxonomy) already gives.
+
+### 7. Pins that change with this section
+
+`ToolDelegateName` and `requiresFsMethod` unions and their advertise-filter tests; the process capability's environment
+merge (profile wins, a declared `GIT_*` variable is still refused, `run_command` gets no profile); the structural method's
+scope, protected-path and no-overwrite tests, including a move that names a protected second path and a covered call whose
+capture fails; the approval hook's decision on `coverage` (a model-supplied value is never read); the serialised
+`run_command` schema before and after the `confinement` hint; and a release being recorded only for an approval that a
+person's answer or a fresh grant produced. The host-side mutation controls that pin `fs.ts` anchors and the process spawn site are run explicitly when these
+change.

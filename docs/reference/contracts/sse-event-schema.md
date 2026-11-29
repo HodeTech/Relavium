@@ -671,6 +671,129 @@ older binary. Its strict read rejects that row as corruption for display as well
 unknown-type skipping does not apply. Upgrade the reader before opening such history. This
 is the accepted ADR-0096 compatibility rule, also applicable to `effect_needs_attention`.
 
+## Proposed context-loaded, undo and cache-accounting events — MVP-5
+
+**Approved design, unshipped — 2026-11-29.** Two new `session:*` events and two additive optional fields on `cost:updated`. Owned by
+[ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) (`session:context_loaded`),
+[ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) (`session:undo_applied`) and
+[ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) (the cache fields), all Proposed and not accepted;
+built by [unit 1](../../roadmap/phases/mvp-5/unit-1-request-foundation.md) (the cache fields and the region),
+[unit 3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md) (the instruction counts) and
+[unit 6](../../roadmap/phases/mvp-5/unit-6-undo.md) (undo) of the [MVP-5 plan](../../roadmap/phases/mvp-5.md). **Nothing here is implemented**: the
+schema, `SESSION_EVENT_TYPES` and the sentence under [Session event namespace](#session-event-namespace) that counts "the ten `session:*`
+lifecycle/side events" describe today's stream and read **twelve** only once both events land. When they do, both names join
+`SESSION_EVENT_TYPES` and the `SessionEvent` union, and the persister names both in its no-op arms.
+
+> **Dated note, 2026-11-29.** Two sentences above this section go stale when the events land, and are corrected by the unit that lands them, in the same change as the schema: under [Session event namespace](#session-event-namespace), the `SessionEvent` union gains `SessionContextLoadedEvent` and `SessionUndoAppliedEvent`, and the sentence "the complete typed event stream for a session is the ten `session:*` lifecycle/side events (… compacted / trimmed)" reads **twelve**, with `context_loaded` and `undo_applied` appended to the parenthesised list. A consumer must not hard-code the count: it routes on `type` and ignores an unknown one.
+
+Both events are **lenient**: each is a plain object, an unknown field is stripped rather than refused, and a consumer with a `default` arm
+ignores an unknown `type` ([Forward-compatibility](#forward-compatibility)). Both are **content-free**: no path, file name, digest or text, only
+counts, so a consumer that logs events wholesale learns nothing a file or a note holds. Neither is a durable row and no session resume reads an
+event log, so the replay carve-out under [Forward-compatibility](#forward-compatibility) does not apply. Both ride the session envelope
+(`sessionId`, `timestamp`, `sequenceNumber`). The host that owns the work produces them through the session event sink; when each is emitted is
+owned by the [agent-session spec](agent-session-spec.md#proposed-context-region-tail-observation-and-session-events--mvp-5). `session:context_loaded` is produced by the **host** (not the engine) from the sink that also announces `session:started`: after the build for a fresh session and after the resume returns for a resumed one. A subscriber that attaches after a resumed session's build may not receive that event (it depends on the bus's per-consumer buffering, [ADR-0036](../../decisions/0036-run-loop-substrate-event-bus-and-execution-host.md)); the `--json` surface test reads a resumed chat's stream and, if the event is lost, the emission moves to the surface's resume start point. A consumer must treat the event as optional, never as a precondition for a session.
+
+| `type` | Meaning | Key payload fields |
+| --- | --- | --- |
+| `session:context_loaded` | The model-facing [context region](agent-session-spec.md#proposed-context-region-tail-observation-and-session-events--mvp-5) was (re)built for this session: how much of each kind was loaded, cut, skipped or accepted, and how large it is. Once per session build and per reload, **not** per turn. | `instructions`, `rules`, `skills`, `notes`, `environment`, `totalTokens` |
+| `session:undo_applied` | An `/undo` finished: how many files it considered and what it did to them. Once per completed undo. | `turn`, `files`, `restored`, `deleted`, `skipped` |
+
+```ts
+interface SessionContextLoadedEvent extends BaseSessionEvent {
+  type: 'session:context_loaded';
+  instructions: ContextSourceCounts;   // instruction files, the global file included
+  rules: ContextSourceCounts;          // host-delivered rule files (same shape; proposed — OD-SSE1)
+  skills: { catalog: number; tokens: number; omitted: number };
+  notes: { global: number; project: number; tokens: number; inbox: number };
+  environment: { tokens: number };
+  totalTokens: number;
+}
+
+interface ContextSourceCounts {
+  sources: number;       // sources whose text is in the region after the budget
+  tokens: number;        // estimated tokens of those sources
+  truncated: number;     // sources cut or left out by the budget
+  skipped: number;       // discovered but not loaded (see below)
+  autoAccepted: number;  // loaded under a low-risk silent acceptance, not an approval by the person
+  consent: 'none' | 'ledger' | 'trust_flag' | 'declined';   // proposed — OD-SSE1
+}
+
+interface SessionUndoAppliedEvent extends BaseSessionEvent {
+  type: 'session:undo_applied';
+  turn: number;       // >= 1: the earliest turn reverted (the turn the person chose); later turns revert with it
+  files: number;      // distinct files considered
+  restored: number;   // a pre-image was written back (including a file the agent deleted)
+  deleted: number;    // a file the agent created, removed because it still held what the agent wrote
+  skipped: number;    // left alone: changed since, missing or unreadable
+}
+```
+
+- **Types.** Every figure is a non-negative safe integer (`turn` at least 1). Token figures are **estimates** from the shared text estimator,
+  counted once per source per session, not provider-billed counts.
+- **`session:undo_applied`** carries `files` (the entries considered), `restored`, `deleted` and `skipped`; a removed folder adds to `deleted` and not to `files`, so the three outcome counts need not sum to `files` (ADR-0155), and a producer emits no event whose `restored`, `skipped` and file-`deleted` figures exceed `files`. `turn` uses the `/undo`
+  turn numbering of [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md).
+- **`skipped` (context)** counts a source discovered but not loaded: consent declined or absent, unreadable, not a regular file, over the read
+  cap, or an active item whose bytes no longer match the recorded digest. (The closed reasons are [instruction files](../cli/instruction-files.md)'s. A second path to
+  one file is not a source of its own: it is dropped and noted as `also at <path>`, so it is not counted.)
+- **`consent` (a closed set; `proposed — OD-SSE1`).** `none`: nothing was discovered, or instructions are off. `ledger`: every loaded source
+  matched an entry of the consent ledger (an approval by the person, or a low-risk silent acceptance). `trust_flag`: loaded because the invocation
+  carried `--trust-instructions`, with no ledger approval and no ledger write. `declined`: at least one discovered source was refused (the person
+  declined, or a non-interactive run found no approved digest) and is counted in `skipped`. A value never names a path.
+- **`notes.inbox`** is the number of proposals waiting, not notes in the region; `notes.global` and `notes.project` count the notes whose text
+  or index line is in the region.
+- **`totalTokens`** is the estimated size of the whole region as sent, wrappers and the active skills and rules included, so it can exceed the
+  sum of the group figures (`proposed — OD-SSE2`).
+- **Why counts and no names.** The person inspects names, sizes and diffs in `/context`; the event feeds a status line and a log without a
+  content channel.
+
+### `cost:updated`: cache tokens
+
+Two additive optional fields on [`CostUpdatedEvent`](#selected-definitions) (the existing fields and their meaning do not change):
+
+```ts
+interface CostUpdatedEvent {
+  // ...every existing field, unchanged...
+  cacheReadTokens?: number;    // tokens this attempt read from the provider's prompt cache
+  cacheWriteTokens?: number;   // tokens this attempt wrote to the cache
+}
+```
+
+- **Optional and additive.** An older reader ignores them and an older producer omits them, like `priced`. A non-negative safe integer when
+  present.
+- **Present only on evidence.** A class is present only when the attempt's complete usage evidence carried it explicitly, an explicit `0`
+  included. **Absent means "not reported", never zero**: no omitted field is evidence that its class equals zero
+  ([the seam's usage rules](../shared-core/llm-provider-seam.md)).
+- **Disjoint from `inputTokens`.** `inputTokens` stays **net** of cache, and net input, cache reads and cache writes are disjoint billing
+  classes, so one attempt's prompt total is `inputTokens + cacheReadTokens + cacheWriteTokens` and its cache hit share is
+  `cacheReadTokens / (that total)`. Real-provider hit rates are measured from these fields and never claimed from a design.
+- **No second money path.** `costMicrocents` is priced by the seam's cost tracker from the catalog's per-class rates; these fields add
+  observation only. The catalog's per-tier cache-write rates are fixed before any cache request is sent
+  ([ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md)).
+- **Both envelopes, one durable home.** The event is dual-envelope and the fields are populated wherever the producer holds complete usage
+  evidence, on a run and on a session. The durable counterpart is two additive columns on `session_costs` (`cache_read_tokens`,
+  `cache_write_tokens`; DDL in the [database schema](../shared-core/database-schema.md)), accumulated per model like the net token columns.
+  `cost:attempt_settled` and the run cost tables are not changed by this design (`proposed — OD-SSE3`). The migration that adds the two
+  columns takes the **next free number at landing** (0024 for whichever of units 1, 2 and 5 lands first) and is never shared with another unit's
+  migration.
+- **No purpose field, no new column.** A side request made through a narrow engine entry (the reviewer call of
+  [ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)) emits an ordinary `cost:updated`
+  (the session's agent ref as `nodeId`, the model it ran on as `model`), so the stream's running total and the durable total stay equal. The
+  event carries no purpose and no field is added: the host tags the call `purpose = 'reviewer'` in its own in-memory tally for `/cost`'s Reviewer
+  line (which reads "this run" after a resume), and the spend stays inside the per-model rows
+  ([ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) §7).
+
+### Pins the units must carry
+
+1. Both new events parse with an unknown field stripped, reject a negative or non-integer figure and a `consent` outside the closed set, and
+   are accepted by the combined run-or-session schema; both names are in `SESSION_EVENT_TYPES`; the persister's exhaustive switch names both.
+2. **Content-free:** a canary string in an instruction file, a note, a skill name and a file path appears in neither serialised event.
+3. `restored + skipped ≤ files` and `files ≤ restored + deleted + skipped` hold for every `session:undo_applied` a test can provoke (an undo with a conflict, with a created file,
+   with a deleted file).
+4. `cost:updated`: an event from before this change still parses; a scripted two-request session shows `cacheReadTokens` on the second request
+   and none on a provider that reports none; an explicit `0` stays `0`, an unreported class stays absent.
+5. A `relavium chat --json` run lists both new events and every existing one, and a consumer written against the old union (a `default` arm)
+   keeps working.
+
 ## Transport notes
 
 ### Primary stream consumption (in-process)

@@ -1,6 +1,6 @@
 # CLI Command Reference (`relavium`)
 
-> Last updated: 2026-11-27
+> Last updated: 2026-11-29
 
 - **Status**: Reference (partial — surface defined, exact flags to be finalized as the CLI is built)
 - **Surface**: CLI (`relavium`)
@@ -1509,3 +1509,308 @@ reversible mode changes supply no final terminal-release acknowledgement. The
 original prompt and full cursor delivery must still settle before terminal and
 shared database release. Ownerless embeddings retain their existing best-effort
 recovery, and the finite process-exit restoration net grants no cleanup ACK.
+
+## Proposed instruction, notes, skills, undo and one-shot entry points — MVP-5
+
+**Approved design, unshipped — 2026-11-29.** Decided by the Proposed ADRs
+[0149 (the labelled context region)](../../decisions/0149-the-model-request-has-a-labelled-context-region.md),
+[0151 (instruction files)](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md),
+[0152 (skills)](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md),
+[0153 (Notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md),
+[0154 (asking in `auto`)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md),
+[0155 (undo)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
+[0156 (OS confinement)](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md),
+[0157 (the type-ahead queue)](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) and
+[0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md); the maintainer has not
+accepted them. Planned in the [MVP-5 plan](../../roadmap/phases/mvp-5.md) and its unit plans:
+[3 (instruction files)](../../roadmap/phases/mvp-5/unit-3-instruction-files.md),
+[4 (Notes)](../../roadmap/phases/mvp-5/unit-4-notes.md),
+[5 (skills and rules)](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md),
+[6 (undo)](../../roadmap/phases/mvp-5/unit-6-undo.md),
+[7 (input and entry)](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md),
+[8 (OS confinement)](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) and
+[9 (the reviewer)](../../roadmap/phases/mvp-5/unit-9-reviewer.md). **Nothing below is built and nothing was
+run**: every earlier section of this page describes current behaviour until a unit lands, and every number here is a
+target to be confirmed by the milestone's offline harness. This section owns the **grammar, the registry rows, the
+flags and the exit codes**; the behaviour behind each command is owned by [instruction-files.md](instruction-files.md),
+[notes.md](notes.md), [skills.md](skills.md), [command-permissions.md](command-permissions.md) and
+[chat-session.md](chat-session.md), and is linked, not copied. Names marked *(proposed — OD-CMn)* are this section's
+smallest reasonable choice where the decision documents are silent; the owning unit's design review fixes them.
+
+### What changes
+
+| Area | Change | Behaviour owned by | Unit |
+|------|--------|--------------------|------|
+| In-REPL commands | New: `/context`, `/undo`, `/remember`, `/notes`, `/skills`. Extended: `/init` (Home), `/doctor` (an Instructions section) | [instruction-files.md](instruction-files.md), [notes.md](notes.md), [skills.md](skills.md), [chat-session.md](chat-session.md) | 3 to 6 |
+| `relavium chat` | New flags `--model <id>`, `--provider <id>`, `-p, --print <prompt\|->` | this section | 7 |
+| `relavium chat`, `chat resume`, `chat --continue` | New flags `--trust-instructions`, `--no-instructions`. The Home takes neither ([below](#the-instruction-flags)) | [instruction-files.md](instruction-files.md) | 3 |
+| The reviewer (opt-in, off by default) | **No new command, no flag and no status segment** ([below](#the-reviewer-no-new-command)) | [chat-session.md](chat-session.md#proposed-instruction-consent-notices-notes-undo-and-type-ahead--mvp-5) | 9 |
+| Shell commands | **No new shell command.** `relavium init`, `relavium agent run` and `relavium run` are unchanged and build no instruction bundle | [instruction-files.md](instruction-files.md) | — |
+| Exit codes | **None new** ([the reuse table](#proposed-mvp-5-exit-codes)) | this section | 7 |
+| Machine output | Two additive, lenient session events: `session:context_loaded`, `session:undo_applied` | [sse-event-schema.md](../contracts/sse-event-schema.md) | 3, 6 |
+
+### The in-REPL commands
+
+A command is **chat-only** (stand-alone chat and the chat the Home hosts), **Home-only**, or both. The class is the
+[surface class](surface-language.md) its placements declare. Every row below follows the existing rules: alias-free,
+no shell remedy inside the TUI, a typed argument that only changes the session applies directly, and the `/` palette
+runs the bare form.
+
+| Command | Grammar | `effect` | Placement and class | What it does | Plain, `--json`, `-p` |
+|---------|---------|----------|---------------------|--------------|-----------------------|
+| `/context` | no argument. **One name and no alias** (there is no `/instructions`) | `read` | chats only; **popup** (a report) | The context report: what the model is given in its labelled region, tokens per section and per source, consent state, `[r]` reload, `[a]` approve an auto-accepted text, `[t]` withdraw an approval, `[c]` copy (the report as text: paths, statuses, counts and fingerprints, never file bodies; [instruction-files.md](instruction-files.md)) | prints the same totals and rows as a notice (stderr under `--json`); no `[r]`, `[a]` or `[t]` |
+| `/undo` | no argument | `destructive` *(proposed — OD-CM1: an annotation, never enforced)* | chats only; **popup**, a flow `Check · Confirm · Done` | Lists the agent's file changes by undo turn. Reverting turn *k* reverts every later turn too. Per-file result: restored, deleted, moved back, **kept** because the file changed since, or failed. Its scope line is `Undo covers edits and file operations by the agent's file tools, not files changed by commands.` ([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md), [chat-session.md](chat-session.md#proposed-instruction-consent-notices-notes-undo-and-type-ahead--mvp-5)) | `Undo is not available in this chat.` and nothing else |
+| `/remember <text>` | `/remember [--global] <text>`: `--global` only as the first word, then **one rest-of-line text argument** ([the registry gap](#registry-gap-a-rest-of-line-argument)) | `write` | chats only; **instant** | Saves a note the person wrote, at once, in every mode and whatever `[notes].capture` says (the quote rule and the auto-save content gate are for the model's proposals, not for this). Project Notes by default, global Notes with `--global`. The result is **one 3-second notification** (`saved note · /notes`, or one `not saved · <reason>` line) and **never a transcript line**: the person asked and sees the answer. Bare `/remember` answers `Usage: /remember [--global] <text>`. The model's own auto-save is the other way a note appears, and that one **does** leave a transcript line, `saved note "<summary>" · /notes` ([chat-session.md](chat-session.md#3-notice-lines-a-closed-set)). Every other result string is [notes.md](notes.md)'s | runs on the plain and `--json` drivers (its one-line result is a notice, on stderr under `--json`) |
+| `/notes` | no argument | `write` (the popup's actions) | Home, stand-alone chat, Home-hosted chat; **popup** | The Notes popup: Inbox, Project, Global ([notes.md](notes.md)); the detail of a note the model proposed shows `from your words: <quote>` | one line of counts (`Notes: <p> in this project, <g> global, <i> waiting in the inbox.`, *proposed — OD-CM5*) |
+| `/skills [name [text]]` | Home: no argument. Chat: bare, or `<name>` and an optional rest-of-line text | `read` (bare form) | Home, stand-alone chat, Home-hosted chat; **popup**. Using a skill is chat-only | The skills and rules of this project and of the operator ([skills.md](skills.md)): states and details. In a chat `[u]` uses a skill now, `[d]` stops an active one and `[t]` offers a skipped project source for approval again; **on the Home the popup is read-only** (`[u]`, `[d]` and `[t]` are absent: they are chat-only). `Enter` opens a detail; **a popup never puts text in the prompt and never sends**. `/skills <name> [text]` in a chat behaves like `@` to the person (the transcript shows what was typed; the stored message holds only that display text and the arguments) but the skill's own text reaches the model through the active section of the context region and is **never persisted**. With text it also submits one user turn whose model-facing text is the arguments alone (no host line names the skill; whether a fixed one should is open, OD-U5-9); without it the answer is the notification `Skill "<name>" is active.` and no turn | the bare form lists names; `<name>` works as in a chat on the plain and `--json` drivers |
+
+- In `-p` **no slash command runs** (the prompt is literal, [below](#one-shot--p---print)), so the last column describes the plain and `--json` drivers.
+- At the Home's landing a typed `/context`, `/undo` or `/remember` is a chat word and is answered with the existing
+  sentence `<word> works in a chat. Start one, then type it. /help lists the commands.`; the text after it is neither saved nor sent
+  ([home.md](home.md#typed-slash-words-and-help-at-the-landing-mvp-8-step-5-2026-11-23)). Typed `/skills <name>` at the
+  landing says `/skills takes no arguments at the Home. Use a skill in a chat.` *(proposed — OD-CM6)*.
+- `/init` and `/doctor` keep their registry rows unchanged; what they do changes ([below](#init-and-doctor)).
+
+#### Registry gap: a rest-of-line argument
+
+The registry accepts flags and **one single-token positional** (`/mode plan`, `/trim 50`); `/remember` and `/skills` need an
+argument that is the **rest of the line**. The unit adds one declared argument kind (its field name is fixed by the
+design review) with: a name, a required/optional bit, and a maximum length owned by the command's page. Dispatch rules:
+flags are read first and only before the text (`/remember --global x` sets the flag; `/remember x --global` saves the text
+`x --global`); the text is everything after the last recognised flag, trimmed, one string; an empty text for a required
+argument answers the command's usage notice; a text over its bound is refused with a fixed sentence that names the bound,
+never the text. The argument is never an `@` or `!` expansion and never reaches a shell. `/mode`'s and `/trim`'s
+single-token rule is unchanged. Both `/remember <text>` (unit 4) and `/skills <name> [args]` (unit 5) need it: the first of them to land builds it, the other reuses it.
+
+#### Rows to add to `COMMAND_TABLE`
+
+Descriptions are one line and fit an 80-column palette row with the row's own prefix (`› /<name>  `): the longest is `/remember`
+at 79 columns. Ranks only order a group, they are unique per surface and group, and the registry test pins the order of
+names, not the integers.
+
+| `name` | `label` | `effect` | `run` or `opener` | Surface, group, rank, class, `description` |
+|--------|---------|----------|-------------------|---------------------------------------------|
+| `context` | `Context` | `read` | `run` over a new chat capability | `standalone-chat`, `home-chat`: `context`, 2, popup, `See what the model is given: instructions, skills, notes.` |
+| `remember` | `Remember` | `write` | `run` | both chats: `context`, 4, **instant**, `Save a note for this project; --global saves it for every project.` |
+| `notes` | `Notes` | `write` | `run` (chats); the Home controller opens its own word | both chats: `context`, 6, popup, `Review, edit or delete the notes Relavium keeps.` — `home`: `work`, 60, popup, `The notes Relavium keeps for this project and for you.` |
+| `undo` | `Undo` | `destructive` | `run` | both chats: `inspect`, 25, popup, `Undo the agent's file changes, turn by turn.` |
+| `skills` | `Skills` | `read` | `run` (chats); the Home controller opens its own word | both chats: `inspect`, 35, popup, `See the available skills; /skills <name> uses one.` — `home`: `work`, 50, popup, `The skills of this project and of yours.` |
+
+Placement of the two groups: *Context* (what the model is given and the room it uses) takes `/context`, `/remember` and `/notes`
+ahead of `/trim` and `/compact`; *Inspect* (read-only reports about the session) takes `/undo` after `/details` (look at what the
+agent did, then undo it) and `/skills` after `/agent`; the Home's *Work* group (the things a project holds) takes `/skills` and
+`/notes` after `/agents`. No new group, so `ADR-0145`'s group sets are unchanged. `/context`, `/undo` and `/remember` have no Home
+placement (chat-only), so `homeOnlyPointer` is unchanged: none of them is a Home-only word.
+
+#### The orders after the change
+
+```ts
+// Proposed pins for repl-registry.test.ts (the arrays that today read 15, 20 and 21 long).
+const HOME_ORDER = [
+  'resume', 'run', 'workflows', 'agents', 'skills', 'notes',                       // work
+  'providers', 'models', 'mode', 'permissions', 'pricing', 'init', 'import',       // setup
+  'doctor', 'help',                                                                // check
+  'clear', 'exit',                                                                 // end
+] as const;                                                                        // 17
+const CHAT_ORDER = [
+  'models', 'mode', 'effort', 'thinking', 'permissions',                           // model
+  'context', 'remember', 'notes', 'trim', 'compact',                               // context
+  'cost', 'details', 'undo', 'agent', 'skills', 'workflows', 'doctor', 'help',     // inspect
+  'copy', 'export', 'edit', 'scrollback',                                          // takeaway
+  'clear', 'cancel', 'exit',                                                       // end
+] as const;                                                                        // 25
+const HOME_CHAT_ORDER = [...CHAT_ORDER.slice(0, CHAT_ORDER.indexOf('clear')), 'resume', 'clear', 'cancel', 'exit'] as const; // 26
+```
+
+| Count | Before | After |
+|-------|--------|-------|
+| Command definitions (one per name) | 27 | **32** |
+| Placements | 56 | **68** |
+| `home` entries (popup / instant) | 15 (13 / 2) | **17** (15 / 2) |
+| `standalone-chat` entries (popup / instant) | 20 (11 / 9) | **25** (15 / 10) |
+| `home-chat` entries (popup / instant) | 21 (12 / 9) | **26** (16 / 10) |
+| Commands the Home opens (`opener: 'home'`) | 7 | 7 (`/notes` and `/skills` have a `run` in chats, as `/workflows` has) |
+
+`/exit` stays last on every surface; `/clear` and `/cancel` stay just above it; the default row of each surface is unchanged
+(`/resume` or `/run` on the Home, `/models` in a chat). The first-run rule that leads a keyless Home with `/providers` is unchanged.
+
+**Pins and tables that must change with the rows** (a missing one fails a test): `repl-registry.test.ts` (the three orders and their
+lengths, `CLASSES`: `context` and `undo` popup in chats, `remember` instant in chats, `notes` and `skills` popup on the Home and in
+chats; the popup bookkeeping, where each new popup placement is in exactly one of `POPUP_NOT_BUILT_YET` and `POPUP_MODULES`, and
+`BUILT_BY` gains the new commands with the unit that builds each: the type of its values grows with them);
+`repl-commands.test.ts` (`STAND_ALONE_HELP`); `palette-entries.test.ts`; `chat-palette-direction.test.tsx`;
+`home-registry-dispatch.test.ts` (an outcome for `/skills` and `/notes` on the Home, and `/context`, `/undo`, `/remember` as chat words);
+`commands/chat.test.ts` (the typed dispatch and the list in the unknown-slash hint); `no-shell-remedy.test.ts` (no new string names a
+shell command or a `/command` the surface lacks); the legend golden (`UPDATE_LEGEND_GOLDEN=1` after the new legends are final);
+the surface matrix (`PRODUCT_SURFACES` rows for the new popups); [surface-language.md](surface-language.md#proposed-surface-additions--mvp-5)'s counts; and
+this page's own paragraph on the registry ("27 command definitions … 56 placements"), updated when the first unit lands.
+
+### `relavium chat`: model, provider, one-shot
+
+```text
+relavium chat [--agent <ref> | --continue]
+              [--model <id>] [--provider <id>]
+              [-p, --print <prompt|->]
+              [--trust-instructions | --no-instructions]
+              [--allow-fs-root <dir>]... [--json]
+```
+
+The new options are descriptor options with `model: false`, so the frozen legacy model manifest is unchanged and the new grammar appears
+only in the separate versioned help projection ([ADR-0110](../../decisions/0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md)).
+They are position-independent where the existing `chat` options are, and refuse excess positionals as every command does.
+
+| Flag | Value | Conflicts (exit `2`) | Effect |
+|------|-------|----------------------|--------|
+| `--model <id>` | a model id as the picker lists it | `--agent`, `--continue`, `chat resume` | Starts a **fresh** chat on that model for this invocation only. Nothing is written to any configuration, and the Home's default is untouched |
+| `--provider <id>` | a registered provider id | the same | Starts a fresh chat on that provider |
+| `-p, --print <prompt\|->` | the prompt, or `-` to read it from stdin | `--continue`, any chat subcommand (`resume`, `list`, `export`) | One turn, then exit ([below](#one-shot--p---print)) |
+| `--trust-instructions` | none | `--no-instructions` | [instruction-files.md](instruction-files.md) |
+| `--no-instructions` | none | `--trust-instructions` | the same |
+
+**Resolution of `--model` and `--provider`** (the first rule that applies):
+
+1. Both given: the catalogue (the merged live and static catalogue the `/models` picker reads) must list that id for that provider, and the
+   provider must have a usable key. Otherwise exit `2`.
+2. `--provider` alone: the provider's starter model (the table the first-run setup uses), and a usable key for it.
+3. `--model` alone: the id must be offered by **exactly one** provider that has a usable key. Several: exit `2`. None: exit `2`.
+4. Neither: today's resolution (`[chat].default_model`, then the key-driven starter) is unchanged.
+
+A model the catalogue does not list (a custom endpoint's, or a live-only id) is refused: this flag selects, it never adds. The flags are refused with `--agent` and with resume because a saved conversation's frozen agent and its provider must not change silently; to change the model of a saved conversation, resume it and use `/models`, which says before it moves that the conversation goes to the other provider. The
+diagnostics are fixed sentences that never repeat what was typed, as a diagnostic of this page never does:
+
+| Case | stderr (and the `--json` error envelope's `message`) |
+|------|-----------------------------------------------------|
+| a flag with `--agent`, `--continue` or `chat resume` | `chat: --model and --provider cannot be combined with --agent, --continue or resume.` |
+| the pair is not in the catalogue, or the model is unknown | `chat: no model matches --model and --provider. List models with relavium models.` |
+| `--model` alone, offered by several providers | `chat: that model is offered by more than one provider. Add --provider.` |
+| unknown provider | `chat: unknown provider. List providers with relavium provider list.` |
+| the provider has no key | the existing sentence of [chat-session.md](chat-session.md#agent-and-model-selection) |
+
+A chat started this way behaves in every other respect as one started with the default model: the status line and `/agent` show the pair,
+and a later `/models` reseat is unchanged. On the Home, `relavium --model` is **not** a flag.
+
+### One-shot: `-p`, `--print`
+
+`relavium chat -p "<prompt>"` and `relavium chat -p -` run **one turn** of a normal chat session, print the answer and exit. It is the
+scriptable form of a chat, **not** `agent run`: it builds the same session as `relavium chat` (the default chat agent, or `--agent`),
+**persists** it like a chat (it is listed by `relavium chat-list` and can be resumed), and applies the instruction, skill and Notes rules below.
+
+1. **The prompt.** `-p <text>` is the prompt. `-p -` reads it from stdin to end of input with the reader `agent run` uses, **bounded at 1 MiB**: more is exit `2`. (That reader has no bound
+   today; the same bound is recommended for `agent run`.) On a TTY stdin one stderr line says how to finish input. An empty prompt (an empty string, or empty or blank stdin) is exit `2` with `--print needs a prompt. Pass it as the value of -p, or use "-p -" to read it from standard input.`; `-p` with `--continue` is exit `2` with `chat: --print cannot be combined with --continue.` ([unit 7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md) §2.6).
+   The prompt is a **message, never a REPL line**: a prompt that begins with `/` is sent to the model as text, and `@` and `!` are literal
+   characters (the plain driver's rule). No slash command runs in `-p`.
+2. **No one to answer.** There is no popup, sheet, palette, queue or bell. The effective mode is `ask` and every governed tool is **hidden**
+   from the model; a call that names one anyway is refused with the fixed *unavailable* text ([chat-session.md](chat-session.md#chat-modes--per-tool-approval-25e-adr-0057)).
+   No `ask_user`, `propose_note` or `recall_note` is offered. A read-only tool, `git_inspect` and the skill-reading tools are.
+3. **Instructions, rules, skills.** Loaded under the headless rule: only a source whose exact current content hash has a person's approval
+   in the operator's ledger, never an auto-accepted drift, never a question. `--trust-instructions` loads every discovered source and writes
+   nothing; `--no-instructions` loads none. Skipped sources are named on stderr, never stdout.
+4. **Output.** Human mode prints the turn's **final assistant text** to stdout, once, when the turn ends, followed by one newline, and nothing
+   else on stdout: no tool rows, no spinner. One **cost footer goes to stderr**, not under `-q` or `--json`: `cost $0.0031 · 1,204 in / 96 out · session <full session id>`
+   (the full id, because `relavium chat resume` needs it). Notices, warnings and the classified turn error go to stderr. `--json` is below.
+5. **Mode flags.** `--no-alt-screen`, `--no-mouse` and `--color` are accepted and inert. `--allow-fs-root` and `--cwd` apply as for a chat.
+6. **Teardown.** The session is ended by the driver after its one turn (`cancel`), exactly as `agent run` ends its own; the session row is
+   complete and resumable.
+
+`-p` is **read-only** because every governed tool is hidden, so an example in this documentation is a question about the repository and never an edit:
+
+```text
+$ relavium chat -p "summarise what this repository does"
+```
+
+A prompt that needs a command gets the model's honest answer that it cannot run one in print mode, not a hang and not a question. The headless
+instruction rule `-p` runs on is unit 3's, so unit 7 is built after it ([unit 7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md)).
+
+**`-p --json`.** The same [`SessionEvent`](../contracts/sse-event-schema.md#session-event-namespace) NDJSON stream `chat --json` writes, on
+stdout, for one turn: `session:started`, `session:context_loaded`, `session:turn_started`, the turn's `agent:*` and `cost:updated` events,
+`session:turn_completed`, and the stream's one terminal `session:cancelled` (the driver's own end of the session, as in `agent run --json`).
+Every line is serialised with `stringifyJsonLine`. All diagnostics, the headless instruction lines included, go to stderr, so stdout stays a
+pure event stream, and the cost footer is not printed. A pre-run fault is the existing `{ "type": "error", … }` envelope on stderr with exit `2` and an empty stdout.
+
+<a id="proposed-mvp-5-exit-codes"></a>
+
+**Exit codes: none are new.** `-p` is a one-turn invocation, so it uses the `agent run` family and never the REPL's `4`:
+
+| Code | When, for `chat -p` |
+|------|---------------------|
+| `0` | the turn completed (a stop reason that is not an error), including a turn in which the model was told a tool was unavailable |
+| `1` | the turn ended in a classified error (a provider error, `budget_exceeded`, `turn_limit`, an abort) |
+| `2` | invalid invocation: no prompt, an empty stdin, a conflicting flag, an unknown or ambiguous model or provider, no key for the provider, `--trust-instructions` with `--no-instructions` |
+| `9` | infrastructure or output failure ([classification](#failure-classification-and-remedies)) |
+| `128+signo` | a terminating signal, as for `agent run`; `130` for Ctrl-C |
+
+A skipped instruction source, a drift that needs a person, a missing consent and a refused governed tool are **never** an exit code: they are
+stderr lines and `session:context_loaded` counts. Codes `3` to `8` do not occur here (no gate, no run lease, no workflow effect journal).
+
+### The instruction flags
+
+| Command | `--trust-instructions` | `--no-instructions` |
+|---------|------------------------|---------------------|
+| bare `relavium` (the Home and the chats it hosts) | **refused as an unknown option, exit `2`**: the Home has no flags of this kind (it asks through the sheet; the operator's `[instructions].enabled = false` turns the files off for it) | the same |
+| `relavium chat`, with or without `-p` | accepted | accepted |
+| `relavium chat resume`, `relavium chat --continue` | accepted (a resume re-discovers and re-asks, so the person needs the same two flags) | accepted |
+| `relavium agent run`, `relavium run` and every other shell command | **refused as an unknown option, exit `2`**: they build no instruction bundle | the same |
+
+Both flags together exit `2` with `--trust-instructions and --no-instructions cannot be used together.`; `[instructions].enabled = false`
+behaves as `--no-instructions` and `--trust-instructions` does not override it; a repository can supply neither the flags nor the key
+(both are invocation or operator settings). `relavium chat --no-instructions` is the per-invocation way to start a chat without them. The effects, the stderr lines and the ledger rules are
+[instruction-files.md](instruction-files.md)'s and are not repeated here.
+
+### `/init` and `/doctor`
+
+- **`/init`** (Home only; the registry row and its class `popup` are unchanged; the shell command `relavium init` is **unchanged** and still creates
+  only the three directories, *proposed — OD-CM2*). After the directories step the popup offers a **deterministic `AGENTS.md` skeleton** for
+  `<cwd>/AGENTS.md` (the Home's current directory, not the work root; *OD-U3-10*) as a second confirmation, and **only when the chain from the work root down to it holds no `AGENTS.md`**: a diff card of the whole new file, answered by `Ctrl+Y` alone ([instruction-files.md](instruction-files.md)
+  owns the content rules). A folder that is already a project and has no `AGENTS.md` in its chain goes straight to that step; one whose chain has an `AGENTS.md` says
+  `AGENTS.md already exists in this project.` and writes nothing. The rail reads `Check · Confirm · AGENTS.md · Done` when the step is offered.
+  The sentence `No config or instruction files will be written.` (the constant `INIT_NO_FILES`, pinned in `project-init-steps.test.ts` and `project-init-done.test.ts`) becomes `No config files will be written.` when the skeleton step is offered, and
+  the question of the second step is `Create AGENTS.md?` with `[Ctrl+Y] Create it · [Ctrl+N] Create nothing` *(proposed — OD-CM2: the strings are
+  pinned by the unit)*. No model is called.
+- **`/doctor`** gains an **Instructions** section of `DoctorCheck` rows (`ok`, `warn`, `fail`, as every row): stale command references, duplicates,
+  size, hidden characters, links out of the project, the consent log. The checks and their words are [instruction-files.md](instruction-files.md)'s;
+  it also gains a **`confinement`** row (`active, <mechanism>`, `unavailable, <reason in words>` or `off, turned off in your settings`; the words are [unit 8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) §2.4's and [ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md)'s closed reasons), summarised in [command-permissions.md](command-permissions.md#proposed-command-classes-the-verify-kind-reasons-and-decisions--mvp-5). The fast tier reads only files already read for the bundle plus `package.json` and a
+  `Makefile` (bounded); the deep tier is unchanged. A **`reviewer`** row (`ok`, `warn`, `fail`) reports whether the reviewer is off, shadow or on, whether its model is valid and a key is present (the fast tier makes **presence checks only**: that the model answers is checked only under `--deep`, by the deep tier's existing provider-key probe), and where it can act: `acts where OS confinement is unavailable`, or `idle: confinement is active here` ([ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md); the words are
+  [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md)'s).
+
+### The reviewer: no new command
+
+The reviewer ([ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md), [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md)) is an operator setting of the global configuration, **off by default**, and adds **no
+command, no flag and no status segment**; no flag, environment variable, repository file or model can change it. Where it shows, in the words of
+[chat-session.md](chat-session.md#9-the-reviewer-in-a-session) and [surface-language.md](surface-language.md#proposed-surface-additions--mvp-5):
+
+| Place | What it shows |
+|-------|---------------|
+| `/permissions` | `Reviewer: off`, `Reviewer: shadow` or `Reviewer: on · <model>` ([command-permissions.md](command-permissions.md); whether `shadow` also names its model is *proposed — OD-CM8*) |
+| `/doctor` | the `reviewer` row ([above](#init-and-doctor)) |
+| `/mode` | the effect sentence of `auto` gains a clause only when the reviewer is `on` and can act (not while OS confinement is active: it is idle there) |
+| `/cost` | its own `Reviewer` line (the calls the reviewer made, priced like any other) |
+| a tool line | the suffix `· reviewed` on a command it let run without a card |
+| a command card | `Asked because: the reviewer was not sure` when it declined to decide |
+
+`-p` runs in `ask`, so the reviewer never acts there; the plain and `--json` drivers show none of this and `agent run` builds no reviewer.
+
+### Descriptors, manifest and machine output
+
+- The descriptor registry gains the five `chat` options above and the two instruction flags on `chat resume`, each with `conflicts` as in the
+  table; the bare invocation gains none. The manifest drift guard (every real option has the same description in
+  `commander`, the executor table and `--help --json`) applies unchanged.
+- `session:context_loaded` (every session build and reload; content-free counts) and `session:undo_applied` (`{ turn, files, restored, deleted, skipped }`)
+  are lenient session events: a consumer routes on `type` and ignores a type it does not know. They appear on `chat --json` and `chat -p --json`. `agent run --json`
+  builds no region and emits neither. The persister keeps them out of
+  `history.db`; their shape is [sse-event-schema.md](../contracts/sse-event-schema.md)'s.
+
+### Acceptance checks (pins)
+
+1. The three orders, their lengths (17, 25, 26), the class table and the popup bookkeeping equal the tables above; a command added without a class or a
+   placement fails to compile or to pass.
+2. `/context`, `/undo` and `/remember` typed at the Home's landing answer the chat-word sentence and neither run nor reach the model; `/remember some text`
+   at the landing saves nothing.
+3. The rest-of-line argument: `--global` before the text sets the flag, after it is text; an empty text answers the usage; an over-long text is refused with the
+   bound and never echoes the text.
+4. `chat --model`/`--provider`: each row of the resolution list and each diagnostic, and a mutation that lets a flag reach configuration writes turns a test red;
+   the frozen legacy model manifest is byte-identical.
+5. `-p`: stdout holds the answer and nothing else; `-p --json` stdout is a pure stream ending in `session:cancelled`; a prompt starting with `/` is sent as text; no governed
+   tool is advertised; the exit-code table row by row; the session is in `chat-list`; no popup, sheet, bell or queue is drawn.
+6. Both instruction flags: refused where listed, exit `2` together, and no ledger write under `--trust-instructions`.
+7. The two new events are accepted by the lenient session schema and ignored by a consumer that does not know them; they never reach `history.db`; `agent run --json` emits neither.
+8. The reviewer adds no command, flag or status segment: the registry pins are those of the counts above, no descriptor names it, and the `/doctor` row is in the fast tier.

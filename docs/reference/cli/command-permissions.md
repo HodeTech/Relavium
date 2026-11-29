@@ -1,6 +1,6 @@
 # Remembered command permissions
 
-> Last updated: 2026-11-27
+> Last updated: 2026-11-29
 
 - **Status**: Reference — the grant store, `relavium permissions`, the command card with its *This session* and *Remember* answers, and the chat's `/permissions` are implemented on `development` (MVP-4 steps 3 to 7; the chat's `/permissions` was a docked sheet from step 5 and is a **popup** since MVP-11; the bare Home and a bare `relavium permissions` opened the sheet from step 7, the Permissions tab of the Home's tab host from MVP-8 step 4, and open the same popup since MVP-11 unit 8, see the *On the bare Home* item of the popup's section below and [home.md](home.md#permissions-on-the-bare-home-mvp-4-step-7-2026-11-21-a-popup-since-mvp-11-unit-8-2026-11-27)).
 - **Surface**: CLI (`relavium permissions`, the chat's command card, `!`)
@@ -378,3 +378,417 @@ Enter withdraw · Esc keep
 
 The Home's `/permissions` popup is this one (MVP-11 unit 8, [home.md](home.md#permissions-on-the-bare-home-mvp-4-step-7-2026-11-21-a-popup-since-mvp-11-unit-8-2026-11-27)); its domain allowlist, MCP and egress sections arrive with MVP-7 and MVP-9, which own their add and remove;
 add and remove belong to those sections, not to command grants.
+
+## Proposed command classes, the verify kind, reasons and decisions — MVP-5
+
+**Approved design, unshipped — 2026-11-29.** Decided by the Proposed
+[ADR-0154 (the policy of asking in `auto`)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md), with
+[ADR-0155 (undo)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
+[ADR-0156 (OS confinement)](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md),
+[ADR-0151 (instruction files)](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) and
+[ADR-0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) for the parts they own; the
+maintainer has not accepted them (decisions D90, D91, D96, D99, D100). Planned in [MVP-5 unit 2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md) (classes, the verify kind, the
+reasons, the record, the bell), [unit 3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md) (the instruction-path floor) and
+[unit 8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) (OS confinement) and [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) (the reviewer); the milestone is [mvp-5.md](../../roadmap/phases/mvp-5.md). **Nothing here is built and nothing was run.**
+The sections above describe current behaviour, and where they differ (a code carrier answered *Session*, a command card with no mode or reason) this section replaces
+them only when its unit lands. This section is the **reference form** of the decision: the tables, the grammar and the exact strings; ADR-0154 owns the reasoning and the
+alternatives, and where this page adds a row or a wording beyond that ADR it says *(proposed — OD-Pn)* and the unit's design review fixes it. Every number is a target.
+
+### What changes
+
+| Today | After this section |
+|-------|--------------------|
+| Every command is "not pre-approved" or approved by its exact argv; a deny-list of code carriers and protected paths adds warnings | Every command has a **class** from one pure, allowlist-shaped function whose default is "ask"; C3 is answered once only |
+| `Ctrl+G` on a command card allows the exact argv for the session | On a **C1 (verify) card** `Ctrl+G` allows the verify **kind** for the session, paused by any approved file write; on every other command card and on a non-command card it is unchanged |
+| The card does not say which mode it is in or why it appeared | The rule reads `Approval needed · <mode> mode` and one row says `Asked because: …` from a closed set |
+| `/permissions` lists remembered commands and exact-argv session approvals | It also lists kinds allowed, tool-level allowed (withdrawable) and the last decisions |
+| Approval answers are not recorded | One content-free row per governed decision, from inside the approval hook |
+| The model reads git state through `git_status`, which inherits the operator's git configuration | A typed, hardened `git_inspect` that needs no card in any mode |
+| `auto` asks about every command not remembered or session-approved | `auto` asks once per kind for verify commands; with OS confinement active a C1 or C2 command that nothing approved runs inside the confinement unasked, and a command the person approved runs as approved |
+| `auto` approves a delivered saved-result write without a card | It asks, as `accept-edits` does |
+| No model takes part in an approval | An optional **reviewer** (off by default; [below](#the-reviewer-optional-mvp-5-unit-9)) may approve a C2 command in `auto`; it can never refuse, grant or override a floor |
+| Directory, move and delete operations reach the agent only as commands that ask each time | The typed `make_directory`, `move_file` and `delete_file` run without a card in `accept-edits` and `auto` **only while undo covers the call**; otherwise the card asks with `undo cannot cover this · asks every time` |
+
+Egress, OS and MCP actions stay **approved without a card in `auto`** (D90); that exposure and the condition that re-opens it are [below](#what-auto-still-leaves-silent-the-r5-exposure).
+
+### Command classes
+
+| Class | Name | Meaning | Effect on asking |
+|-------|------|---------|------------------|
+| C0 | read | A typed read tool (`read_file`, `list_directory`, `search_files`, `find_files`, `git_inspect`, `git_status`). In MVP-5 **no `run_command` argv is C0**; the value exists so a later grammar can add one by amendment | never reaches the approval hook; runs in every mode, `plan` included |
+| C1 | verify | a recognised test, lint, type-check or build command ([grammar](#the-c1-grammar)) | asks the first time; the card offers the **kind**; after a grant it runs until an approved file write pauses it |
+| F | file operation | `mkdir`, `mv`, `rm` of one file or `rmdir` with validated operands ([F](#f-file-operations-by-command)) | recognised for display; asks wherever C2 asks; **never silent** |
+| C2 | unknown | everything the grammar does not name. **The default** | asks (Once, Session for the exact argv, Remember); with confinement active in `auto`, a C2 command that nothing approved runs confined and unasked |
+| C3 | carrier, network, privilege, destructive, install | a match in [the C3 table](#the-c3-table) | asks **every time, Once only**: no Session, no Remember, no kind, and no grant is consulted |
+
+`classifyCommand(argv, ctx)` is pure and total (it never throws) and reads only `argv` and the host's own facts: the pinned working directory, the real workspace root, the
+operator's `verify_scripts` and the caller's cached resolution of the program through the ambient `PATH`. It returns the class, `kind: 'verify'` for C1, a C3 reason, and `protectedPath` (`namesProtectedPath`, computed for **every** class and
+independent of it). **Evaluation order, first match wins:** (1) an empty argv is C2; (2) an F match is F (a narrow positive match; an `rm` that fails F's operand checks falls on); (3) a C3 match is C3, with a program's verbs looked for on **any later element** (an option with a value before the verb cannot hide it) and a `git` global option before its verb (`-c`, `-C`, `--config-env`, `--exec-path`, `--git-dir`, `--work-tree`) a carrier; an `rm` that F rejected is C3 `destructive`; (4) a malformed argv (a NUL or control character in an element, more than 16 elements, an element over 240 characters) is C2 (C3 comes before this gate on purpose: a `curl` padded to 17 elements stays C3); (5) the C1 grammar is C1; (6) otherwise C2. An argv that names a protected path
+can never satisfy C1's operand rule, lands in C2, F-invalid or C3 with `protectedPath` set, and that flag makes the card **Once only** and keeps the command out of every silent route in every
+mode, confinement included. **Classification precedes every grant lookup:** a remembered or session-approved argv that is now C3 is never matched.
+
+**The model supplies none of it.** No field of a tool call is read as a risk label (S9), the classifier never reads a file (`package.json`'s script body, a Makefile, an instruction file: S8), and
+the model is shown no class. Which script *name* counts as verification is operator configuration: `[preferences].verify_scripts` in the **global** config only (default `test`, `lint`,
+`typecheck`, `type-check`, `check`, `build`; [config-spec.md](../contracts/config-spec.md)); a repository file that sets it fails the strict parse.
+
+#### The C1 grammar
+
+A positive match: **all** of G-1 to G-8 hold; anything else is not C1.
+
+| Rule | Requirement |
+|------|-------------|
+| G-1 | `argv[0]` is a bare name (`^[A-Za-z0-9._+-]{1,64}$`) that resolves, through the ambient PATH, to an absolute path **outside the workspace root**. A path, `./node_modules/.bin/x`, a PATH entry inside the tree or a program that cannot be resolved is C2, with the reason on the card |
+| G-2 | the program and verb are in the table below, exact and case-sensitive: no abbreviation (`npm t`), alias or short-option cluster |
+| G-3 | flags are a **closed set per program**, value-less unless the table gives a value class; a flag outside it makes the argv C2. The sets never contain a flag that selects a configuration, plugin, loader, require, exec or script path, a flag that writes (`--fix`, `--write`, `-u`) or one that does not terminate (`--watch`, `-w`) |
+| G-4 | operands are plain relative paths: `[A-Za-z0-9_./-]`, no leading `-`, no `..`, not absolute, no `~`, lexically under the working directory, and `namesProtectedPath` false. The charset excludes `=`, `:` and `@`, so `VAR=value`, `HEAD:.env`, `@file` and `host:path` cannot be operands. **At most 8 operands**, inside G-7's 16 elements |
+| G-5 | for `pnpm`, `npm`, `yarn`, `bun` the shapes are `<pm> test` and `<pm> run <S>` with `S` in `[preferences].verify_scripts`, optionally followed by `--` and operands |
+| G-6 | `make` takes exactly one target from `test`, `check`, `lint`, `build` and no other operand (`CC=x`, `-f`, `-C` are C2) |
+| G-7 | at most 16 elements, at most 240 characters each |
+| G-8 | the table is the whole list; adding a program, verb or flag is an amendment that cites the decision counts |
+
+| Program | Shape after the program |
+|---------|-------------------------|
+| `pnpm`, `npm`, `yarn`, `bun` | `test`, or `run <S>` (G-5); `bun test` is bun's own runner |
+| `vitest` | optional `run`, then operands; no `--config`, no `--watch` |
+| `jest`, `pytest` | operands and a few value-less flags (`-q`, `-x`, `-v` for pytest); no `-c`, no `--rootdir` |
+| `go` | `test` with operands `./...` or `./<path>[/...]` |
+| `cargo` | `test`, `check`, `clippy` or `build`, then `--workspace`, `--all-targets`, `--release`, `--locked`; no `--manifest-path`, no `--config` |
+| `tsc` | `--noEmit`, optionally `-p <path>`; without `--noEmit` it writes: C2 |
+| `eslint`, `ruff` (`check`), `mypy` | operands; no `--fix`, no `--config` |
+| `prettier` | `--check`, then operands; `--write` is C2 |
+| `make` | G-6 |
+
+C1 is "a command whose ordinary meaning is to check or build", **not** "a command that is safe": it runs repository-defined code (a package script, a recipe, a runner's plugins), with the
+authority of the person typing it. That is why its grant is a session kind that a write pauses and why OS confinement is what bounds it where available.
+
+#### The C3 table
+
+A match on any row is C3 whatever else the argv looks like; names are compared as `programName` does (base name, case-folded, no `.exe`, no drive prefix, no stream suffix, version digits ignored).
+The table decides which **card** a command gets and which answers it may not be given; it is a deny-list and **never the pass mechanism**: an unknown command is C2 and asks.
+
+| Reason | Matches |
+|--------|---------|
+| `privilege` | `sudo`, `doas`, `su`, `pkexec`, `runas`, `chown`, `chgrp`, `setcap` |
+| `network` | `curl`, `wget`, `nc`, `ncat`, `netcat`, `ssh`, `scp`, `sftp`, `rsync`, `ftp`, `telnet`; `git` with `clone`, `fetch`, `pull`, `push`, `remote`, `submodule`; `npm`, `pnpm`, `yarn` `publish`; `docker`, `podman`, `kubectl`, `terraform`, `aws`, `gcloud`, `az` |
+| `destructive` | `rm` that is not F, `dd`, `mkfs*`, `shred`, `truncate`, `find` with `-delete`; `git` with `reset`, `clean`, `checkout`, `restore`, `rebase`, `branch -D`, `stash drop`, `gc` |
+| `install` | `npm`, `pnpm`, `yarn`, `bun` with `install`, `i`, `add`, `ci`, `update`, `upgrade`, `remove`, `link`, `dlx`, `exec`; `npx`, `bunx`, `pnpx`, `uvx`; `pip`, `pip3`, `pipx`, `uv`, `poetry` with `install`, `add`, `sync`; `cargo install`, `go install`, `gem install`, `bundle install`; `brew`, `apt`, `apt-get`, `dnf`, `yum`, `pacman`, `apk`, `winget`, `choco`, `scoop`, `corepack` |
+| `carrier` | the existing code-carrier table of [The command card](#the-command-card), unchanged (shells, interpreters given inline code, wrappers, `find -exec`); **and** `git` with a global option before its verb (`git -c core.pager=sh log`) |
+
+When several rows match, the card shows the first in the order `privilege`, `network`, `destructive`, `install`, `carrier`.
+
+A C3 command is answered **Once only**: `Ctrl+G` and `Ctrl+O` are not offered. This **replaces** the carrier rule above ("Once or This session"): a carrier is now C3, and a remembered `npm install`
+or an older session answer for argv that is now C3 stays in the store, is listed in `/permissions` with the note `asks every time (kind: installs)` (the C3 reason in words), and is never matched.
+The C3 card's warning row is `⚠ Allow once only: this kind of command is never remembered.` (it replaces today's carrier row `⚠ Runs code: … Remember is not offered.`, which the reason row now says); where approving would leave OS confinement, the escalation card's own warning row replaces it ([below](#confinement-in-auto-and-the-escalation-card)).
+
+#### F: file operations by command
+
+F matches `mkdir [-p] <path>`, `mv [-n] <src> <dst>`, `rm <file>` (no flags) and `rmdir <dir>`, with **1 to 8 operands**, each a plain relative path under G-4's rule, lexically inside the workspace, **not the working
+directory and not an ancestor of it** (`rm -rf .` and `mv .. x` are what `namesProtectedPath` does not see), not under a protected directory, with no glob character. An operand that fails: `rm`
+becomes C3 `destructive`; `mkdir`, `mv` and `rmdir` become C2. F **always asks, in every mode**: it asks wherever C2 asks and is **not in confinement's unasked set** (R7 covers only C1 and C2): a command's effect is outside the undo store, so only the typed
+file tools can ever be cardless ([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md)). F exists so the card can say `a file operation by command: not undoable`.
+
+#### Worked examples
+
+The `auto` + confinement column is the state in which **nothing approved the command**; a command the person approved (a card answer, a session answer, a remembered grant, the kind) runs as approved, unconfined.
+
+| `run_command` argv | Class | `ask`, `accept-edits` | `auto` | `auto` + confinement |
+|--------------------|-------|-----------------------|--------|----------------------|
+| `pnpm test` / `pnpm run lint` | C1 | card, offers the kind | card the first time, then by [the kind](#the-verify-kind) | runs, confined |
+| `pnpm run deploy` | C2 (`deploy` not in the list) | card | card | runs, confined |
+| `pnpm test --watch` | C2 (flag outside the set) | card | card | runs, confined |
+| `pnpm install` / `npx vitest` | C3 install | card, Once only | card, Once only | escalation card, Once only |
+| `git push` / `curl https://example.com` | C3 network | card, Once only | card, Once only | escalation card, Once only |
+| `bash -c 'echo hi'` / `git -c core.pager=sh log` | C3 carrier | card, Once only | card, Once only | card, Once only |
+| `rm -rf build` | C3 destructive | card, Once only | card, Once only | card, Once only |
+| `git status` (as a command) | C2 (use `git_inspect`) | card | card | runs, confined |
+| `rm notes.tmp` / `mkdir -p src/new` | F | card | card | card |
+| `cat .env` | C2, protected path | card, Once only | card, Once only | card, Once only |
+
+The unit's corpus starts here: at least 60 argv with every rejection reason, each C1 result re-checked by an **independent second implementation** of G-1 to G-8.
+
+### `git_inspect`: git state through a typed tool
+
+`git_inspect` is a C0 tool, offered to the built-in chat agent **in place of** `git_status`, with no `policyTarget` and no gate flag, so it needs no card in **any** mode, `plan` and every headless surface included.
+Its input is an enumeration (`status`, `log`, `diff`, `show`) and validated fields, never an argument vector; every call runs `git` with fixed hardening flags and a closed host environment
+profile that keeps the operator's global configuration out; what a patch would print passes the read floor, and the result says how many paths were omitted. `git_status` keeps its schema, is
+hardened in place and leaves the default grant. The tool's contract (schema, flags, bounds, the omission rule) is [built-in-tools.md](../shared-core/built-in-tools.md) and
+[ADR-0154](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) §2; this page owns only that it is **never a card**. Raw `git` stays `run_command`: C2, or C3 for the verbs in the table.
+
+### The verify kind
+
+**On a C1 card, `Ctrl+G` (then Enter, behind the same dwell, quiet gap, typeahead window and lockout as today) allows the verify *kind* for this session, with its scope shown before it is saved.** No chord is added.
+
+| Answer on a C1 card | Key | Offered when |
+|---------------------|-----|--------------|
+| Once | `Ctrl+Y` | as today |
+| **Allow this kind** | `Ctrl+G`, then Enter | the whole command is on the page, the host offers session answers, the preview is neither blank nor a saved result, and `protectedPath` is false. **Replaces** the exact-argv Session answer on a C1 card |
+| Allow + remember | `Ctrl+O`, then Enter | as today: the exact argv, this project, when the store can write |
+| Deny, Deny with a reason, Stop | `Ctrl+N`, `Ctrl+R`, `Esc` | as today |
+
+```text
+━━ Approval needed · auto mode ━━━━━━━━━━━━━━━━━━━━━━━━━━ waiting 0:12 ━━━
+Run pnpm test src/cart.test.ts
+  pnpm
+  test
+  src/cart.test.ts
+Standing: not pre-approved · Runs in: ~/acme-shop
+Kind: verify · tests, lint, type checks, builds · runs project code
+Asked because: first verify command this session
+[Ctrl+Y] Allow once · [Ctrl+G] Allow this kind · [Ctrl+O] Allow + remember
+[Ctrl+N] Deny · [Ctrl+R] Deny + reason · [v] full view · Esc stops the turn
+```
+
+*Frame A: a C1 card in `auto`, the first time (drawing, not a screenshot; the keys follow the legend grammar of the surface language, and the label is `Allow this kind` because the long form is wider than 80 columns). `[v]` appears when something is cut.*
+
+```text
+━━ Approval needed · auto mode ━━━━━━━━━━━━━━━━━━━━━━━━━━ waiting 0:19 ━━━
+Run pnpm test src/cart.test.ts
+  pnpm
+  test
+  src/cart.test.ts
+Standing: not pre-approved · Runs in: ~/acme-shop
+Kind: verify · tests, lint, type checks, builds · runs project code
+Press Enter to allow this kind for this session: verify commands. A file
+edit pauses it until you allow it again; /clear, a model change or a
+resume ends it.
+Enter confirm · any other key cancels, allowing nothing · Esc stops the turn
+```
+
+*Frame B: the second step of `Ctrl+G` on the same card (drawing, not a screenshot).*
+
+- **Where it lives.** The approval cache gains a set of kinds and a monotonic **write epoch**. The existing in-memory "a file write was applied" flag stays (remembered commands read it); `noteWrite()`
+  also advances the epoch. A kind entry stores the epoch at which it was granted and is **live** iff that epoch equals the current one. The only kind is `verify`; a new kind needs an amendment.
+- **What it covers.** Every argv `classifyCommand` returns as C1 in this session, for the whole kind and not for the argv on the card; **never** a command with `protectedPath` and never C3. The `Kind:` row and
+  Frame B say so before the chord.
+- **What suspends it.** Any `fs_write` the hook approves, by a card or by a mode's rule, in any mode: `write_file`, `edit_file` and the three structural tools of ADR-0155 (`make_directory`, `move_file`,
+  `delete_file`), and a **`/undo` revert**, which is a write too ([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §9). The next C1 asks again with `Asked because: a file edit paused your verify grant`, and `Ctrl+G` re-grants at the current epoch.
+  Two notifications say it when it happens (never in the transcript): `Verify commands allowed for this chat until a file is written.` when the kind is allowed, and `A file was written: verify commands ask again in this chat.`
+  once, at the moment the first approved write pauses a live kind ([unit 2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md)). An unasked confined run in `auto` is **not** a write for this purpose: it records **no** write mark and does not advance the epoch (counting it would make every remembered grant and every kind ask again after any unattended command; [unit 8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) T15, left open as OD-U8-15). The blind spots of ADR-0138 stand: a write by a command,
+  an editor or an MCP tool is not seen, and a command approved on a card is not a write.
+- **What ends it.** `/clear`, a model reseat, a resume and a new process. A kind is **never persisted** and there is no "remember the kind".
+- **What is deliberately not suspended.** An exact-argv *Session* answer and a *Remember* made in this chat stay standing after a write, as ADR-0118 and ADR-0138 leave them. A person who wants a verify
+  command that a write never pauses has it by answering Remember for that exact command. This is a recorded property, not a defect: the kind is narrower than that answer in what it survives and broader
+  in what it covers. **It also means `Ctrl+G` on a C1 card is weaker than today's exact-argv Session answer** (which a write does not pause); the decision accepts that cost.
+- **Honest effect off confinement (OD-A).** An edit-then-verify loop asks once per cycle. If measurement of the decision record shows the pause makes the kind ineffective, a setting that lets writes to
+  files that cannot define a script leave the kind live needs the maintainer's ruling; it is **not** decided here.
+
+### The matrix after this section
+
+`runs` = no card, the command or action runs **as approved** (a command the person approved is not confined); `runs, confined` = no card and inside OS confinement because nothing approved it; `card` = the card every time (it offers what the class allows); `refuse` = a fixed mode refusal that returns to the model ([ADR-0117](../../decisions/0117-a-denied-tool-call-returns-to-the-model.md));
+`floor` = refused by the fs layer while the write is prepared, before any card. It replaces the `auto` column of the table in [chat-session.md](chat-session.md#chat-modes--per-tool-approval-25e-adr-0057) when it lands.
+
+| Action | `plan` | `ask` | `accept-edits` | `auto` | `auto` + confinement |
+|--------|--------|-------|----------------|--------|----------------------|
+| Read tools; `git_inspect`, `git_status` (C0) | runs | runs | runs | runs | runs |
+| C1, first time (no kind, no exact answer, no grant) | refuse | card, offers the kind | card, offers the kind | card, offers the kind | runs, confined |
+| C1, kind allowed, no approved write since | refuse | runs | runs | runs | runs as approved |
+| C1, kind allowed, an approved write since | refuse | card (`paused`) | card (`paused`) | card (`paused`) | runs, confined |
+| C1 or C2 with an exact-argv Session answer or a Remember made in this chat | refuse | runs | runs | runs | runs as approved |
+| C1 or C2 remembered earlier (fresh / stale) | refuse | card | card | runs / card | runs as approved / runs, confined |
+| C2, no grant | refuse | card | card | card | runs, confined |
+| C2, no grant, reviewer `on` ([the reviewer](#the-reviewer-optional-mvp-5-unit-9); `off` by default) | refuse | card | card | runs (reviewer approved, as `auto` runs a command today); the reviewer abstains or fails: card (`reviewer_abstained`) | runs, confined (nothing is asked, so the reviewer is idle; `shadow` still records) |
+| Stale remembered C2, reviewer `on` (a stale grant counts as nothing approved, so this is the same question as the row above) | refuse | card | card | runs (reviewer approved, as `auto` runs a command today); the reviewer abstains or fails: card (`reviewer_abstained`) | runs, confined (nothing is asked, so the reviewer is idle; `shadow` still records) |
+| C3 `network`, `install`, `privilege` | refuse | card, Once only | card, Once only | card, Once only | escalation card, Once only |
+| C3 `carrier`, `destructive` | refuse | card, Once only | card, Once only | card, Once only | card, Once only |
+| F | refuse | card | card | card | card |
+| `write_file`, `edit_file` in scope, not protected | refuse | card | runs (the row keeps target and stats) | runs (same) | runs |
+| `make_directory`, `move_file`, `delete_file` in scope, not protected, **covered by undo** | refuse | card | runs | runs | runs |
+| the same three, **not covered** by undo (`undo_uncovered`: a file over 8 MiB, the store full, undo off) | refuse | card | card | card | card |
+| `fs_write` outside every authorised root, or to a protected path (a file tool) | floor | floor | floor | floor | floor |
+| A command naming a protected path (any class) | refuse | card, Once only | card, Once only | card, Once only | card, Once only |
+| A write to an **instruction path** ([below](#the-instruction-path-write-floor)) | refuse | card, Once only | card, Once only | card, Once only | card, Once only |
+| A delivered saved-result `fs_write` | refuse | card | card | **card (changed)** | card |
+| Egress: `http_request`, `web_search`, `mcp_call` | refuse | card | card | runs (D90) | runs (D90) |
+| OS: `read_clipboard`, `notify` | refuse | card | card | runs (D90) | runs (D90) |
+| A discovered MCP tool (egress class) | refuse | card | card | runs (D90) | runs (D90) |
+
+Notes. (1) A surface with no one to answer (plain, `--json`, one-shot) behaves as `ask` with every governed tool hidden and the fixed *unavailable* text for a stray call, unchanged. (2) A grant made in one mode
+applies in another (the cache is shared across modes). (3) Workflows and `invoke_agent` children are unchanged: the allowlist is a workflow's only authority and a child inherits nothing. (4) `ask_user`, the
+Notes tools and the skill-reading tools are not governed actions and have no row: the question opens in every mode, and the Notes tools are governed by the capture policy ([notes.md](notes.md)). (5) **Confinement only replaces a question; an answered question keeps its meaning.** ([ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md); the canonical statement is [unit 8 section 3.8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md).) With confinement active, `auto` runs a C1 or C2 command unasked **and confined** only when nothing approved it. A command the person approved (a fresh card answer in any mode, a session answer, a remembered grant no write outdated, or the kind), the `!` escape, workflow commands and one-shot runs run **as they run today**, unconfined; a stale remembered grant counts as nothing approved. (6) F asks in every mode, confinement included, and the three structural tools are cardless in `accept-edits` and `auto` only while undo covers the call (D99). (7) A reviewer approval creates no grant and applies only to the question that would otherwise be shown: a C2 command in `auto` that nothing approved and that confinement does not replace the question for; with confinement active it is idle (`shadow` still records), and it is never consulted for C3, F, a protected path, an instruction path, an escalation, egress, OS or MCP.
+
+### The mode label and the reason row
+
+**The rule carries the mode.** The approval sheet's rule reads `Approval needed · <mode> mode` (`ask`, `accept-edits`, `auto`; `plan` never shows a card), alternate screen and inline alike, with `=` for the heavy
+rule without colour. The widest label, `Approval needed · accept-edits mode`, is 35 columns and fits beside the 26-column wait clock at 80 columns. The sheet-rule table of
+[surface-language.md](surface-language.md#proposed-surface-additions--mvp-5) lists the label.
+
+**One closed "why asked" row on every card kind** (file edit, command, network, OS, MCP, saved result, protected fallback), directly above the key rows: `Asked because: <text>`. The host chooses it from facts it
+computed, **never from model text** (S9); when several apply the **first row of this table wins**, so **the order of the table is the rank**: the codes that name a specific fact (`protected_path` to `file_op`), then `escalation` and `reviewer_abstained` (each the most specific reason of its own card and each only when it applies), then the specific `auto_*` codes, then `auto_no_confinement` (only for an unrecognised C2 command in `auto` where confinement is unavailable; it replaces `auto_command_unknown` there), then `auto_command_unknown`, then the two `mode_*` codes. A call that was **not made** (the reviewer's call cap, its breaker or a per-turn pause, a gate that said no, the reviewer off or unavailable) is a skip, not a consultation: the card shows its usual code. A new code needs a table row, a test and a documentation row, not an ADR. Every row, with its label, is at most
+77 columns, so it fits the 78 a sheet may use at 80×24. **This is ADR-0154's one closed table** (the ADR governs; this page is the reference form), and the C3 texts end in ` · asks every time`.
+
+| Code | Text after `Asked because: ` | When |
+|------|------------------------------|------|
+| `protected_path` | `names a protected path: once only` | `protectedPath` |
+| `instruction_file` | `changes a file that steers the agent` | a write to an instruction path, any mode ([instruction-files.md](instruction-files.md)) |
+| `c3_privilege` | `needs elevated rights · asks every time` | C3 `privilege` |
+| `c3_network` | `can reach the network · asks every time` | C3 `network` |
+| `c3_destructive` | `can delete or overwrite data · asks every time` | C3 `destructive` |
+| `c3_install` | `installs software · asks every time` | C3 `install` |
+| `c3_carrier` | `runs other code, shell or wrapper · asks every time` | C3 `carrier` |
+| `saved_result` | `a saved result is never waved through` | a saved-result preview |
+| `undo_uncovered` | `undo cannot cover this · asks every time` | `make_directory`, `move_file` or `delete_file` that the undo store does not cover ([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md)), `accept-edits` and `auto` |
+| `file_op` | `a file operation by command: not undoable` | F |
+| `escalation` | `needs more than the confinement allows` | the **reactive** card of [unit 8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md): `auto` + confinement active, a confined run failed with a closed denial signature and offers to run again unconfined (the proactive C3 card shows its `c3_*` code instead) |
+| `reviewer_abstained` | `the reviewer was not sure` | `auto`, C2, the reviewer was **consulted** and did not approve: it abstained, its reply was unusable, it timed out, the provider failed or the budget refused the call ([the reviewer](#the-reviewer-optional-mvp-5-unit-9); one code for all of them) |
+| `kind_paused_by_edit` | `a file edit paused your verify grant` | C1, kind granted, epoch moved (any mode that can show a card) |
+| `auto_remembered_stale` | `remembered, but files changed since` | a stale grant, `auto` |
+| `auto_repo_allowlist` | `the repository lists it; in auto only your own approval counts` | the allowlist admits it, no grant |
+| `auto_first_verify` | `first verify command this session` | C1, kind never granted |
+| `auto_no_confinement` | `OS confinement is unavailable here, so auto asks` | an **unrecognised C2** command in `auto` where confinement is unavailable (a closed unavailable reason, a failure after the session began and a workspace too broad included; not the operator's `off`), when no code above applies; it **replaces** `auto_command_unknown` there |
+| `auto_command_unknown` | `auto asks about commands it was not told to trust` | C2 in `auto`, last (where confinement is unavailable the row above shows instead) |
+| `mode_accept_edits` | `accept-edits applies file edits only` | a non-`fs_write` action in `accept-edits` |
+| `mode_ask` | `ask mode asks before every action` | `ask` |
+
+The set is bounded by the card's row budget (a sheet is at most 12 rows at 80×24 and the command card's argument rows give way first); with the `Kind:` row a C1 card is ten rows for a three-element command.
+Frame A [above](#the-verify-kind) is right on a platform with no confinement too: a C1 card there says `first verify command this session`, never `auto_no_confinement`.
+The accessibility reading is [accessibility.md](accessibility.md).
+
+### `/permissions`: kinds, tools and decisions
+
+The popup ([the section above](#in-the-chat-permissions-a-popup)) keeps *This project · remembered* and the exact-argv session rows and gains, **in a chat only**, three sections after them:
+
+| Section | Rows | Withdrawable |
+|---------|------|--------------|
+| `This session · kinds allowed (n)` | the verify kind: live, or `paused by an edit HH:MM` when the epoch moved | yes: `[d]` then Enter, the same two-step guarded withdrawal; the effect line reads `Press [d] to withdraw it: the next verify command asks again.` |
+| `This session · tools allowed (n)` | one row per tool id that a tool-level `Ctrl+G` answer allowed (until now invisible), labelled with the card's phrase or `<tool> calls` | yes, by tool id; the effect line reads `Press [d] to withdraw it: <tool> calls ask again.` |
+| `Recent decisions · <k> of <n> · newest first · no command text kept` | the last 20 rows of [the record](#the-decision-record), one per line, with a reviewer outcome where there is one | no: read-only |
+
+**How the note composes (the one rule).** The note line **keeps its mode sentence** (the table of the section above), and for `auto` with OS confinement active the confinement sentence `Auto runs commands confined, or as you approved them.` **replaces** the mode sentence in that line; every other combination keeps today's sentence. `Session approvals end on /clear, a model change or resume.` is **its own dim row** directly under the note line, never a part of it, in every mode and under every confinement state. Under the note and that row the popup carries the OS-confinement section, whose words are listed [below](#confinement-in-auto-and-the-escalation-card) (on, off, or unavailable with a closed reason), and one line `Reviewer: off | shadow | on · <model>`, where `<model>` reads `session model` for the default and the catalog id otherwise ([unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md); a dim second line may add the call count, *proposed — OD-P3*).
+The popup still adds nothing: a grant is made on a card. A remembered grant whose argv is now C3 shows `asks every time (kind: <reason in words>)` and has no withdraw effect line beyond its own.
+
+```text
+─ /permissions ───────────────────────────────────────────── from chat ─
+ auto mode · Auto runs approved commands; remembered ones ask again
+ after a file write.
+ Session approvals end on /clear, a model change or resume.
+
+ This project · remembered (1)
+   npm, 1 argument                                  2026-11-19 12:00Z
+ This session · commands approved (1)
+   git status --short                               (also remembered)
+ This session · kinds allowed (1)
+ › verify · tests, lint, type checks, builds     paused by an edit 14:02
+ This session · tools allowed (1)
+   write_file · every file edit asked about
+ Recent decisions · 20 of 143 · newest first · no command text kept
+   14:07  auto  C1 process     approved · kind
+   14:05  auto  write_file     approved · mode rule
+   14:02  auto  C2 process     approved · once · 6 s
+ ▼ 17 more
+ Press [d] to withdraw it: the next verify command asks again.
+ ↑/↓ select · [d] / Del withdraw (then Enter) · Esc close
+─────────────────────────────────────────────────────────────────────────
+```
+
+*Frame C: the popup in a chat (drawing, not a screenshot; the widths are the popup frame's; the note line is today's `auto` sentence, wrapped, and the third line is the dim Session row). Colour-off and inline forms carry the same text.*
+
+**The closed vocabulary of a Recent-decisions row**: `<HH:MM>  <mode>  <class or tool>  <answer> · <how>[ · <wait>]`, where `<class or tool>` is `C1 process`, `C2 process`, `F process`, `C3 process` or the tool label (a
+built-in tool id, else `other_tool`); and the words are:
+
+| Stored | Words | Stored | Words |
+|--------|-------|--------|-------|
+| `approve` | `approved` | `scope: once` | `once` |
+| `reject`, `denial_class: user` | `denied · by you` | `scope: session` | `session` |
+| `reject`, `denial_class: mode` | `refused · by the mode` | `scope: family` | `kind` |
+| `reject`, `denial_class: unavailable` | `refused · unavailable` | `scope: remember` | `remembered` |
+| `latency_ms` present | `· <n> s` (a card was shown) | `scope: tool_always` | `tool` |
+| `latency_ms` null | no wait shown (no card) | `scope: auto_pass` | `mode rule` |
+| `reviewer: approve` (with `scope: reviewer_pass`) | `reviewer` (read: `approved · reviewer`) | `reviewer: abstain` | `reviewer unsure` (then the card's answer follows) |
+| `reviewer: timeout`, `error` | `reviewer failed` (then the card's answer follows) | `reviewer: shadow_approve`, `shadow_abstain` | `reviewer would approve`, `reviewer would ask` |
+| `reviewer` null | nothing added | | |
+
+The five reviewer words (`reviewer`, `reviewer unsure`, `reviewer failed`, `reviewer would approve`, `reviewer would ask`) are *proposed — OD-P3* (unit 9 fixes them within the popup's row budget); the stored values are the closed set of [database-schema.md](../shared-core/database-schema.md).
+
+State is carried by these **words**, never by colour or position alone.
+
+### Confinement in `auto`, and the escalation card
+
+Where [OS confinement](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) is active (macOS or Linux, `[preferences].confinement = "auto"`, the host able to wrap), `auto` runs a **C1 or C2** command that `auto` would have asked about **and that nothing approved** without a card
+**inside** the confinement: no network, writes only in the workspace and the temporary directory. **Confinement only replaces a question; an answered question keeps its meaning**: a command the person approved (a fresh card answer, a session answer, a remembered grant, the kind) runs as approved, unconfined, exactly as today ([unit 8 section 3.8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) is the canonical statement). Binding rules for the pair of ADRs:
+
+1. **An approval granted because of confinement is valid only for a confined spawn.** The host's approval hook leaves a one-shot *require* note for that exact argv and the process arm honours it; if the provider cannot wrap at spawn time the call is refused with the fixed text
+   `the command was not run: OS confinement could not start`, which returns to the model, the session's confinement is marked unavailable for the rest of the process with one visible notice, and the call **never** runs unconfined.
+2. **The model, a repository file and a tool argument cannot select a policy** (S12). Confinement can only narrow.
+3. **Unavailable means today's matrix, visibly:** the `auto` column without "+ confinement", with the indicator on `/permissions`, in the `/mode` popup's text and in `/doctor`.
+4. **The escalation card.** For a C3 `network`, `install` or `privilege` command (it needs to leave the confinement), and for a confined run that failed with a closed denial signature (the reactive offer of unit 8: the network, a write outside the workspace, a write to `.git`), the card is the ordinary command card and one warning row, `⚠ This command needs to leave confinement: <network | elevated rights | …>. Allow once only.` (the reactive form reads `⚠ It may need to leave confinement: …`; the words are [unit 8 section 2.3](../../roadmap/phases/mvp-5/unit-8-os-confinement.md)'s). Its `Asked because:` row is the command's own `c3_*` code on the proactive card (`c3_network`, `c3_install`, `c3_privilege`) and `needs more than the confinement allows` (`escalation`) on the reactive card only. It is answered **Once only** and **never remembered**: no session, remember or kind answer is offered. An approved escalation runs with confinement `none`. A C3 whose reason does not leave the confinement (a carrier, a destructive command inside the workspace) gets the ordinary C3 card (`c3_carrier`, `c3_destructive`) and its approval runs as today. F and a command naming a protected path keep their ordinary cards.
+5. **Inside the confinement `.git`, `.relavium` and the instruction files are read-only** for the command, so a confined command cannot plant the files that steer the next session; the git verbs that write `.git` and are C2 (`commit`, `merge`, `tag`, plain `stash` (push, pop, apply, list) and plain `branch` (create, list)) fail confined and reach the person through the reactive offer above; `checkout`, `rebase`, `reset`, `clean`, `restore`, `branch -D`, `stash drop` and `gc` are C3 `destructive` ([the C3 table](#the-c3-table)) and get their ordinary Once-only card.
+6. **Writes by confined commands are real and not undone** (undo covers the agent's file tools only): a confined C2 command can delete workspace files. The bound is the workspace, and version control is the recovery.
+
+A confined command that exits non-zero gets **one fixed line appended after its stderr** so the model can tell a confinement refusal from a program fault: `[host: this command ran with OS confinement: no network, writes only in the workspace and a private temporary directory]`; it is information, never an input to any decision.
+A command the person approved or remembered runs as approved, so a remembered command that needs the network keeps working. A C2 command that nothing approved and that needs more than the confinement allows fails confined; with a denial signature the person is offered once, through the escalation card, to run it again unconfined *(unit 8's reactive offer, proposed — OD-U8-2 of ADR-0156)*; otherwise the recourse is `ask` or `accept-edits` for it (a card, run as approved), the `!` escape, or the setting `off`
+(a per-command "run outside confinement" grant is OD-U8-7 of ADR-0156).
+
+**Where confinement is shown** (the words are [unit 8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) §2's, within the popups' row budget; the closed reasons are its §3.3's): the `/doctor` check `confinement` (`active, Seatbelt`, `active, bubblewrap <version>`, `unavailable, bubblewrap is not installed`, `unavailable, this system refuses user namespaces`, `unavailable, Windows has no supported confinement yet`, `off, turned off in your settings`); one section in the `/permissions` popup between its mode note and the lists (`Confinement · on · macOS Seatbelt` with the body `No network. Writes only in this workspace and the session's scratch folder. A command that needs more asks first, once, and is never remembered.`, `Confinement · unavailable` with `Not confined: <reason>. Auto asks about commands. /doctor has the details.`, or `Confinement · off` with `Turned off in your settings. Commands run as you approve them.`); the mode note of that popup, which for `auto` with confinement active reads `Auto runs commands confined, or as you approved them.` in place of the mode sentence (the Session sentence stays its own row, [above](#permissions-kinds-tools-and-decisions)); and the clause in the `/mode` popup's text for `auto` ([chat-session.md](chat-session.md#4-the-mode-text-when-os-confinement-is-active)).
+
+### The instruction-path write floor
+
+A repository file that steers the next session is written only with the person's say in **every** mode ([instruction-files.md](instruction-files.md) owns the path set and the reasoning; S4). Here is the card behaviour:
+a write to an instruction path (`write_file`, `edit_file`, `make_directory`, `move_file` source and destination, `delete_file`) shows a card in `ask`, `accept-edits` **and `auto`** (`plan` refuses); the check runs in the confirm hook
+**before** the always-grant shortcut; the card offers `Ctrl+Y` (Once), `Ctrl+N` and `Ctrl+R` and **no** `Ctrl+G`; nothing is cached for a later call; `Asked because: changes a file that steers the agent`. The command-argument check
+(`namesProtectedPath`) is extended to the same names, so in `auto` a command naming one is not pre-approved by a kind or a remembered grant and asks, Once only. A command, `!`, an MCP tool or `git` can still change
+the file: the content-hash consent is the primary defence, and the floor makes the agent's own file tools visible.
+
+### The decision record
+
+One **content-free** row is written for every governed decision, **from inside the approval hook**, to a new table `approval_decisions` (the columns and their closed vocabularies are
+[database-schema.md](../shared-core/database-schema.md)'s). It records: the session and turn, the time, the action class (`fs_write`, `process`, `egress`, `os`), a tool label from the closed built-in id set (else
+`other_tool`: an MCP tool's name is never stored), the mode in force, the command class, the **basis** (`once`, `session`, `family`, `remember`, `tool_always`, `auto_pass`, and, from unit 9, `reviewer_pass`), the answer, the denial class and the wait in
+milliseconds, which is **null when no card was shown**; that null is what makes a *card* countable. From unit 9 a row also carries the nullable `reviewer` outcome (`approve`, `abstain`, `timeout`, `error`, `shadow_approve`, `shadow_abstain`); there is no `why` column.
+
+- A write is best effort and **never changes the outcome**; a failure is counted and told once per session in `/permissions`. A call cancelled before an answer is not recorded; an `Esc` at the card is a user rejection; reads that
+  never reach the hook (C0) are not rows.
+- **No content, ever**: no argv, path, host, reason text, MCP name or file content; not read by any model-facing path; not carried in the session export; at most **5,000 rows** per database, oldest first.
+- It is a **measurement aid, not an audit log**: a process running as the same OS user can edit it and the cap forgets. It is read by `/permissions` (the last 20) and by a contributor with plain queries on their own
+  machine; there is no command, no export and no telemetry (S15). **No class or rule is widened except by an amendment that cites counts from it.**
+
+### The attention bell
+
+| Rule | Value |
+|------|-------|
+| What | one BEL (`U+0007`) after a docked **approval sheet** has waited about 30 seconds, **once per sheet** |
+| Default and switch | on; `[preferences].attention_bell` (global config only) |
+| Where | the **full-screen renderer only**; never in plain, `--json`, one-shot or the inline renderer (the accessible mode); never while a two-step chord confirmation is on the sheet |
+| How | one write through the host's existing control-write path, from **one one-shot, `unref`'d timeout started by the sheet host** when the sheet's identity appears (not a tick of the one-second wait clock, which skips a tick whose text did not change); display-side state in no snapshot, so **no guard reads it** and the acknowledged-frame proof and every dwell are untouched; it never feeds a key (focus reporting would, so it is not used) |
+| Not used | OSC desktop notifications (terminal-specific, and a new sink for text) |
+| What is not claimed | what a BEL does is a terminal setting (a tab marker, a sound, a taskbar flash, or nothing). Before any page says it works in a terminal the unit records an experiment in tmux, the VS Code terminal, iTerm2 and Windows Terminal (one row each in the Windows runbook for the last). It is advisory: a missing bell changes no decision |
+| Open | whether the agent's question and the continue checkpoint ring too (OD-U2-6); this section covers approval sheets only |
+
+### The reviewer (optional, MVP-5 unit 9)
+
+An optional **second model** that may approve what `auto` would ask about. This page owns only the reference form of how it meets the policy; the design, the prompt, the input and the evaluation are
+[ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) and [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md), and the five principles that bind it are
+[ADR-0154](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) §9 (I-1 to I-5).
+
+| Rule | Value |
+|------|-------|
+| Setting | the operator's global `[reviewer]` table (`mode` `off` \| `shadow` \| `on`, default **`off`**; keys in [config-spec.md](../contracts/config-spec.md)); no flag, environment variable, repository file or model can change it |
+| Where it applies | `auto` only, and only the question that would otherwise be shown: a **C2** command that nothing approved and that OS confinement does not replace the question for (confinement unavailable, off, or `workspace-too-broad`). Never C3, F, a protected path or an instruction path, never an escalation (the reactive offer included), never an egress, OS, MCP or `fs_write` action. With confinement active the command already runs confined without a card, so the reviewer is **idle** (`shadow` still records) |
+| Output | `approve` or `abstain`, a closed enum; any other output, a refusal, a timeout, a provider error or a budget stop is `abstain`: the person is asked, never the reverse. A call that was **not made** (the call cap reached, the breaker paused, a per-turn pause, a gate that said no, the reviewer off or unavailable) is a skip: the card shows its usual code |
+| Effect of `approve` | the command runs without a card, as an unconfined `auto` command runs today (there is no confinement to apply by construction), **not remembered**, no grant of any kind, no write mark beyond the ordinary approval's; the decision row carries `scope = reviewer_pass` and `reviewer = approve`; the tool line carries the suffix `· reviewed` |
+| Effect of `abstain` | the normal card with `Asked because: the reviewer was not sure` (`reviewer_abstained`), for **every consulted outcome that did not approve** (an abstention, an unusable reply, a timeout, a provider error, a budget refusal) |
+| Shadow | the call is made and recorded (`shadow_approve`, `shadow_abstain`); the card appears as today |
+| Shown | `/permissions`: `Reviewer: off \| shadow \| on · <model>` (`<model>` reads `session model` for the default); `/doctor` row `reviewer` (fast tier: key present and model valid, reachability only under `--deep`; it also says where the reviewer acts: `acts where OS confinement is unavailable`, or `idle: confinement is active here`); the `/mode` text for `auto` gains a clause only while the reviewer is `on` **and able to act** (never while it is idle or in `shadow`); its own `/cost` line; no status segment, no command |
+
+It is **not a security boundary**. Where confinement is unavailable a reviewer approval is the only layer between an unfamiliar command and its execution; the damage is bounded by the C2-only class gate, the floors, undo (the file tools only) and the decision record, not by the model.
+
+### What `auto` still leaves silent: the R5 exposure
+
+Egress (`http_request`, `web_search`, `mcp_call`), ambient OS actions (`read_clipboard`, `notify`) and every discovered MCP tool are **approved without a card in `auto`** (D90). In `auto`, a prompt-injected model that
+holds any such tool can send data out, or change something outside the machine, with no card; today that means every tool of an MCP server the operator registered and consented to start, and any network or clipboard tool an
+authored agent grants. The built-in default grant holds neither, so a person who has registered no MCP server and uses the built-in agent is not exposed. There is **no per-host or per-server memory** and no preview of an MCP
+tool's arguments. **Revisit trigger:** the decision is re-opened **before** `web_search` ships in MVP-7, **or** before any network MCP server (the `http`, `sse` and `websocket` transports, MVP-9) is granted to the built-in chat
+agent, whichever comes first. The row and its sentence are in [security-review.md](../../standards/security-review.md#model-context-provenance-notes-skills-and-os-confinement-mvp-5-proposed).
+
+### Pins (tests the build must carry)
+
+1. The example corpus (at least 60 argv, every rejection reason) with an independent second implementation of G-1 to G-8; classification precedes every grant lookup (C3 ignores a matching grant, a remembered C3 never matches); C3 is decided before the malformed gate and on any later element, and a `git` global option before its verb is a carrier; F asks in every mode, confinement included.
+2. The kind is suspended by each approved write (`write_file`, `edit_file`, each ADR-0155 tool, an `accept-edits` pass) and by none of: a command approved on a card, a kind answer, a read; `/clear`, a reseat and a resume drop it;
+   `Ctrl+G` on C2 and on a non-command card is unchanged.
+3. The mode label and one reason per card kind: every code of the one table reachable (`escalation` only on the reactive card; the proactive C3 card shows its `c3_*` code), none computed from model text, each row at most 77 columns, the order of the table.
+4. The saved-result card in `auto`; the instruction-path card in all three modes with no `Ctrl+G`, no cache, and two calls to one path both asking.
+5. `/permissions` lists kinds, tools and the last 20 decisions with no command text; withdrawing a kind or a tool narrows and is guarded like a remembered row.
+6. The record: the columns and vocabularies, the 5,000-row cap, no content in any row, the write failing without changing a decision, the null wait for a decision with no card.
+7. The bell fires once at about 30 seconds, never in plain, `--json`, one-shot or inline, and changes no guard outcome.
+8. A confinement-granted pass cannot spawn unconfined; a command the person approved is never confined; unavailable confinement yields today's matrix and says so.
+9. The structural tools are cardless in `accept-edits` and `auto` only while undo covers the call (`undo_uncovered` otherwise), and are refused in `plan`.
+10. The reviewer rows ([unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md)): off by default; consulted only for a C2 command in `auto` that nothing approved and confinement does not replace the question for (idle where confinement is active); an abstention, a timeout or an error asks; an approval creates no grant and is recorded with `reviewer_pass`.

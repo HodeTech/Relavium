@@ -192,6 +192,16 @@ flowchart TD
 | 0146 | [The Home and the chat share one calm layout, and the first run has no dead end](0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md) | Accepted | 2026-11-24 |
 | 0147 | [A system-started question is a sheet with one frame and a wait clock that no guard reads](0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md) | Accepted | 2026-11-24 |
 | 0148 | [A report, setting or flow the user starts is a centred popup, closed by `Esc` and leaving nothing behind](0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) | Accepted | 2026-11-24 |
+| 0149 | [The model request has a labelled context region, projected by the engine once a turn and never stored](0149-the-model-request-has-a-labelled-context-region.md) | Proposed | 2026-11-29 |
+| 0150 | [Prompt caching is a seam hint with measured accounting](0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) | Proposed | 2026-11-29 |
+| 0151 | [Repository instruction files are consented by content and labelled as data](0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) | Proposed | 2026-11-29 |
+| 0152 | [Skills are a catalog the model and the user can open](0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) | Proposed | 2026-11-29 |
+| 0153 | [Relavium keeps project notes and global notes, as files the operator owns, with the model's text tied to a quote of the user's own words](0153-relavium-keeps-project-and-global-notes.md) | Proposed | 2026-11-29 |
+| 0154 | [The policy of asking in `auto` — command classes, a session grant for a kind, typed git inspection and a decision record](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) | Proposed | 2026-11-29 |
+| 0155 | [File changes made by the agent's file tools are snapshotted and can be undone](0155-file-changes-are-snapshotted-and-can-be-undone.md) | Proposed | 2026-11-29 |
+| 0156 | [Commands run confined by the operating system where it can, and the product says when it cannot](0156-commands-run-confined-by-the-operating-system-where-it-can.md) | Proposed | 2026-11-29 |
+| 0157 | [Input typed ahead is queued, and it never answers a card](0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) | Proposed | 2026-11-29 |
+| 0158 | [A second model may approve what `auto` would ask, and can never refuse or grant](0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) | Proposed | 2026-11-29 |
 
 ## Creating a new ADR
 

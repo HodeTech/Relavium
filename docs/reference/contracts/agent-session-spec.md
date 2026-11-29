@@ -785,6 +785,347 @@ activation with a fixed safe diagnostic and retry/return action; it never causes
 fallback to canonical user text. Presentation metadata is not read by canonical
 machine resume and does not change its failure behavior.
 
+## Proposed context region, tail observation and session events — MVP-5
+
+**Approved design, unshipped — 2026-11-29.** Owned by [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md)
+(the labelled context region), with [ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) (cache
+breakpoints), [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) (instruction files),
+[ADR-0152](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) (skills and rules),
+[ADR-0153](../../decisions/0153-relavium-keeps-project-and-global-notes.md) (Notes),
+[ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) (undo) and
+[ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) (the reviewer's authored prompt identity);
+all Proposed, none accepted. Built in the
+[MVP-5 plan](../../roadmap/phases/mvp-5.md), mainly by [unit 1](../../roadmap/phases/mvp-5/unit-1-request-foundation.md) (the region, the tail,
+the environment block, the sanitiser, the default-agent changes), with [unit 3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md),
+[unit 4](../../roadmap/phases/mvp-5/unit-4-notes.md), [unit 5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md) and
+[unit 6](../../roadmap/phases/mvp-5/unit-6-undo.md) filling sections. **Nothing here is implemented**: every section above this one remains
+the shipped contract. What the files mean and how they are discovered, consented and budgeted is owned by
+[instruction files](../cli/instruction-files.md), [Notes](../cli/notes.md) and [skills](../cli/skills.md); this section pins what the engine
+and the session own: where the text goes in a request, when it is captured, what is never stored, and the two new session events.
+
+### What the region is
+
+The **context region** is the host-assembled, model-facing text that stands before the conversation: the user's instruction files, scoped
+rules, a skills catalog, the skills and rules activated in this session, Notes and a typed environment block. It is an **engine request
+projection**, in the family of the compaction summary block and the [receipt notice](#content-free-action-receipts--adr-0128): built for a
+request, handed to the provider, never part of the working transcript.
+
+- **Carrier.** The user role, as labelled blocks at the head of the request. `system` stays author-only:
+  [ADR-0081](../../decisions/0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md)'s branded authored system prompt is
+  untouched, and no region text can be handed to it. The engine accepts each section only as host-framed text carried as `Untrusted<string>`
+  (the existing brand), so the type, not discipline, keeps repository text out of `system`; the host frames each section with a nonce
+  because the engine has no nonce source (`proposed — OD-SES1`). The roadmap's "enters the system prompt" for instruction files is read, by
+  ADR-0149, as "enters the model-facing context under explicit provenance". The closed set of authored prompts is not widened by the
+  region: `system` still comes only from the `agent` arm and the closed `engine` identities (today `compaction`), and the one other authored
+  prompt MVP-5 adds is the reviewer's (`reviewer-prompt-v1`, a further closed `engine` identity listed beside `compaction`, taking no free
+  string; [ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)). The reviewer request is a
+  side request made through a narrow engine entry (ADR-0158; placeholder name `runAuxiliaryRequest`), not a session turn: it carries no
+  region, no tail, no notice and no cache hint.
+- **Provenance.** Every section opens with an origin label from a closed vocabulary (proposed set: `instruction file`, `rule file`,
+  `skills catalog`, `skill`, `note`, `host environment`) and says that its text is advisory context from that origin, not a system instruction
+  and not new authority. **The label never carries consent state**: text a repository can write must not be able to forge "approved".
+- **Sanitised before framing.** Every section's text and every display path passes the one model-bound sanitiser in `@relavium/shared`:
+  Unicode tag characters removed and counted; zero-width, bidirectional and other format (Cf) characters replaced by a visible `<U+XXXX>`
+  escape (a zero-width joiner inside an emoji sequence and a variation selector 16 are kept); C0 and C1 controls escaped (line breaks and
+  tabs excepted). The consent sheet shows the findings list. The bytes read are hashed once, and **what the model receives is a pure function of the hashed
+  bytes** (the sanitiser is a deterministic transform that adds nothing, so the bytes sent are not the bytes hashed, and approval by hash
+  covers what is sent), so what the person approved is what the model reads. The engine does not sanitise again (`proposed — OD-SES1`).
+
+### Where it sits in the request
+
+```mermaid
+flowchart TB
+  T["tools"] --> S["system: authored only (ADR-0081, unchanged)"]
+  S --> F["first user-role message of the selected request"]
+  F --> F1["1. region sections, fixed order (below)"]
+  F1 --> F2["2. compaction summary block (existing)"]
+  F2 --> F3["3. receipt notice (existing)"]
+  F3 --> F4["4. that turn's own user text"]
+  F4 --> H["retained history"]
+  H --> P["pending user message: the person's text and attachments"]
+  P --> NT["host notices, when any: at most 2, 1,200 characters each (projection only)"]
+  NT --> TL["last part: the tail observation (projection only)"]
+```
+
+1. The region is a run of text parts at the head of the first user-role message of the selected request, **ahead of** the summary block,
+   or its own leading user message when the selected messages do not begin with one (the leading-message rule the summary already follows).
+2. The receipt notice keeps its place relative to the summary ("at the head of the first user-role message after any compaction-summary
+   block"); the region precedes both. ADR-0149 amends ADR-0128's placement sentence accordingly.
+3. **Separators are in-band prose.** The OpenAI adapter joins text parts with no separator, so a part boundary is invisible there; every
+   section's opening and closing lines are the separator and no section depends on a part boundary.
+4. Adjacent-role folding runs **after** region placement, as it does for the summary. The session's own context estimate is taken over
+   the same projection, so it includes the region and the tail; the irreducible floor of
+   [compaction](#measured-compaction-and-one-shot-recovery) (system, tools, kept exchange, pending user, summary wrapper) now also includes
+   the region. Compaction never reduces the region, so the host keeps it from making the floor unreachable: **at every capture the whole region is limited to
+   the smaller of the sum of the section budgets and 25 % of the bound model's authoritative context window** (the window the compaction
+   decision already uses; an unknown or custom window has no limit), shedding in this fixed order until it fits: skills catalog, notes, active
+   skills and rules, rules, instructions (closest-first inside it). A shed section is replaced by its frame with `cut="yes"` and no body, so
+   the model and `/context` both see the omission; **the environment block is never shed**, and the floor includes the region. When the floor
+   still cannot fit, the existing "cannot fit" outcome applies and the overflow message names `/context` as the place to see the region's
+   share. [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) §8.3 is the canonical statement.
+5. Cache breakpoints are the seam's, not this section's. The engine may mark **two** parts with the engine-only `cacheBreakpoint`
+   (and the provider's automatic marker covers tool rounds): marker 1 at the end of the **stable block** (instructions, rules, skills catalog;
+   the last part of the region when none of those exists) and marker 2 at the end of the person's own text in the pending message, before
+   notices and the tail; each only when the estimated prefix through it is at least 2,048 tokens. The marker is **refused by the strict
+   session union and stripped by the durable part schema** (the durable union drops the unknown key on parse; only the session union is
+   strict), so it can never persist
+   ([ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md), [the seam](../shared-core/llm-provider-seam.md)).
+6. **The pending message is, in order: the person's own text part(s), the host notices, the tail.** A **host notice** is the same projection class
+   for a fact that is true for exactly one request: a host-authored, closed-vocabulary text part, rendered after the person's text and before the
+   tail, **at most two per turn and 1,200 characters each** *(proposed, ADR-0149 OD-R3: it keeps a notice from becoming a second region)*; the
+   undo note of [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) is the first user. Like the tail, a notice is in
+   the pending message of the request that carries it and absent from that message in the next one; a `memory: none` agent receives none. Marker 2
+   sits before the notices, so a notice never enters a cached prefix.
+
+### Gating by `memory`
+
+The region is independent of the window and summary gates: it is not a turn, takes no `window` slot and is not dropped with a summary.
+ADR-0149 amends the "model-facing conversation" column of the [memory table](agent-yaml-spec.md#conversational-memory); that table is not
+rewritten here.
+
+| `memory` | Head region | Tail observation | Why |
+|---|---|---|---|
+| omitted | yes | yes | the full working transcript, plus the region |
+| `summary` | yes | yes | as omitted |
+| `window` | yes | yes | the region is not counted in `window_size` |
+| `none` | **no** | **no** (no environment, no date, no mode) | an agent that asks to remember nothing is sent nothing about the project either |
+
+A workflow `agent` node (memory has no effect there, one turn) receives **no** default injection; an explicit field may be added later and is
+outside MVP-5. A child session started by `invoke_agent` is inert and **inherits nothing**: no region, no tail, no active set. `relavium agent
+run` sends no region either (its builder option is `'none'`). Each of those three call sites passes **`instructions: off` explicitly** to the
+instruction loader, so a later change of a default cannot start injecting repository text into an unattended run.
+
+### One capture per turn
+
+The turn core builds the model-facing messages many times in one turn: the measurement before sending, the admission estimate, each tool
+round, the compaction-floor check and the one-shot overflow retry. The region and the tail must be byte-identical across all of them, or
+the estimate would differ from what was sent and a provider cache could never hit.
+
+1. **Capture once.** `AgentSession` calls a **required** `SessionDeps` member exactly once per turn, when the turn is accepted (the instant
+   `setTurnPolicy` snapshots the mode, ADR-0057). It returns an immutable capture used by every projection of that turn, including a retry and
+   a compaction inside it; the next turn captures again. (The member's name and the capture's type names are fixed by unit 1's design review.)
+2. **The capture's content.** Already-sanitised, already-framed sections in the fixed order below (possibly none), and the typed tail
+   (below). It holds `Untrusted<string>` text only; no engine code reads a file.
+3. **Required, not optional.** The member has no default: a host with nothing to say passes an explicit empty source and omission is a
+   compile error, because optional wiring has been lost between a call site and its consumer before. On the session builders the required
+   option is a choice, `requestContext: 'chat' | 'none'`, from which the host builds the source (`'none'` is the empty source). The seven build
+   call sites (four in `apps/cli/src/commands/chat.ts`, two in `apps/cli/src/home/drive-home.tsx`, one in
+   `apps/cli/src/commands/agent-run.ts`, all reaching the shared runtime builder) each carry a surface-level test that starts a session
+   through the surface's own entry point and inspects the outgoing request. Six pass `'chat'`; `agent run` passes `'none'` (unit 1, resolving
+   OD-SES2), so its request stays byte-identical to today's.
+4. **Cheap by construction.** The capture reads the host's already-loaded bundle: no filesystem access, no hashing and no consent work on the
+   turn path; assembly is pure and memoized; the text estimator runs once per source per session. Discovery, hashing and consent happen at **four reload
+   points only**: session build, resume, `/clear` and an explicit `/context` reload (`[r]`). A model reseat **reuses the loaded bundle**: it
+   re-applies the region ceiling under the new model's window and reads nothing. A file edited mid-session is not re-read (no watcher), and the
+   capture never stats a file.
+5. **Mode.** The tail's mode is the effective mode when the turn was accepted; a `setTurnPolicy` during the turn applies to the next one.
+
+### The region's sections and their order
+
+Order is fixed; a section with nothing to say is absent, not an empty frame, and costs no tokens. Budgets are defaults and operator settings
+([config-spec.md](config-spec.md#proposed-instruction-notes-skills-undo-and-prompt-cache-settings--mvp-5)).
+
+| # | Section | Origin label | Holds | Default budget | Owner |
+|---|---|---|---|---|---|
+| 1 | `instructions` | `instruction file` | the sources of the chain from the work root down to the working directory, and the global file | 8,000 tokens in all, 4,000 per file, closest file kept first | [instruction files](../cli/instruction-files.md) |
+| 2 | `rules` | `rule file` | host-delivered rule files loaded at build | to be fixed by unit 5's design review (`proposed — OD-SES3`) | [skills](../cli/skills.md) |
+| 3 | `skills catalog` | `skills catalog` | one line per skill (name and description) | automatic: `clamp(1 % of the window, 500, 3000)` tokens | [skills](../cli/skills.md) |
+| 4 | `active skills/rules` | `skill`, `rule file` or `instruction file` | the items in `session_active_context` (below) | to be fixed by unit 5's design review (`proposed — OD-SES3`) | [skills](../cli/skills.md) |
+| 5 | `notes` | `note` | index lines, or full bodies when the whole store is at most 1,000 tokens; stale notes only when pinned | 2,000 tokens | [Notes](../cli/notes.md) |
+| 6 | `environment` | `host environment` | the typed block below | about 300 tokens with the tail | this section |
+
+Sections 1 to 3 form the **stable block** (they change only at a build, a resume, `/clear` or a reload) and lead the region; sections 4 to 6
+follow it, and sections 4 and 5 can change inside a session (a skill or rule activated, a note saved). The first cache marker sits at the end of
+the stable block. After section 6 come the existing blocks, unchanged: the compaction summary block and the receipt notice, then the turn.
+
+**No project.** When the working directory is `$HOME`, an ancestor of it or `/`, there is no project: the project-scoped sections (the
+repository's instruction files, rules, project skills, project Notes) are absent in that directory, the global layers still apply, the
+environment block still renders, and the host says so in one line.
+
+- **Truncation is never silent.** A section cut by its budget ends with a fixed marker line the model can read, and the same fact is shown to
+  the person (`/context`, the consent sheet). The cut order is the owner's.
+- **Typical cost.** A chat with no instruction file, no skill and no note adds only the environment block and the tail. The worst case at the
+  default budgets is about 13,000 tokens (8,000 + 3,000 + 2,000 + about 300); both figures are targets that unit 1's baseline harness confirms
+  or refuses, not measurements.
+
+### The tail observation
+
+A **tail observation** is a bounded, typed fact the host captures with the region and the engine renders as the **last text part of the
+pending user message** — and nowhere else. It is projection-only: it is not appended to the working transcript, so the next request carries
+that user message without it, the retained history stays byte-stable, and only the last part changes from turn to turn.
+
+| Field | Vocabulary | Notes |
+|---|---|---|
+| `date` | `YYYY-MM-DD` | the local calendar date at capture |
+| `weekday` | `Monday` … `Sunday` | English, closed set |
+| `time` | `HH:MM` | local, 24-hour, minute resolution |
+| `utcOffset` | `±HH:MM` | the offset in force at capture; the engine renders it after the fixed word `UTC` (`UTC+03:00`), so the stored value never holds the word ([ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) §5) |
+| `timeZone` | an IANA identifier matching `^[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+){0,2}$`, at most 64 characters | anything else renders the literal `unknown` |
+| `mode` | `ask`, `plan`, `accept-edits`, `auto` | the four chat modes, no other value |
+
+The engine renders it from these fields with code-owned constants, so the only free string that reaches the line is the regex-validated
+`timeZone`. Illustrative rendering (the constant is pinned by tests; the field set and vocabularies above are the contract; `proposed — OD-SES4`):
+
+```
+[Observation recorded by Relavium when this turn started, not typed by the user: 2026-11-29 Sunday 14:05, UTC+03:00, Europe/Istanbul. Mode: auto.]
+```
+
+The clock is supplied by the host through the capture (the engine reads none). A `memory: none` agent receives no tail.
+
+### The environment block
+
+A typed block of **seven** host facts, section 6 of the region. A fact the host cannot establish is the literal `unknown` and is **never inferred from
+an unrelated signal**; the field set is closed and adding a field needs an ADR-0149 amendment. The OS, time-zone and remote-host provenance rules
+of the [chat investigation notes](../../roadmap/phases/phase-2.6-conversational-authoring.md#chat-investigation-follow-ups--2026-11-15) apply
+to how each value is established.
+
+| Field | Vocabulary | Notes |
+|---|---|---|
+| `os` | `macos`, `linux`, `windows`, `other`, `unknown` | the host platform |
+| `arch` | `x64`, `arm64`, `other`, `unknown` | |
+| `shellFamily` | `posix`, `powershell`, `cmd`, `other`, `unknown` | a family only: never a path or a version |
+| `runner` | `local`, `wsl`, `container`, `ssh`, `unknown` | where the host runs |
+| `timeZone` | as in the tail | the stable copy; the tail repeats it with the offset |
+| `workspaceRoot` | a `~`-relative display path of the work root | `~/…` (or `~`) when the work root is under the home directory; a path outside any home is absolute, and a segment that is another user's home name renders `<other-user>`, so a path never leaks a name; passes the sanitiser |
+| `workingDirectory` | the working directory relative to the work root, POSIX form | `.` at the root; passes the sanitiser, bounded like the root |
+
+Never in the block: a username, a hostname, the home directory's path, environment variables, a process or network listing, a version string.
+
+**Rendered form.** The fields above are the typed names. The block's body prints one `key: value` line per field, in this order, under **rendered
+keys** that are shorter lowercase words (the typed `shellFamily`, `timeZone`, `workspaceRoot` and `workingDirectory` are never printed);
+[ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) §6 is the one statement of the key list, and
+[unit 1](../../roadmap/phases/mvp-5/unit-1-request-foundation.md) holds the worked frame.
+
+### What is never persisted
+
+| Where | Region, tail and environment text | What is kept instead |
+|---|---|---|
+| `session_messages` | **never**: the user row holds the person's own text and the host's display text only | nothing |
+| `agent_snapshot` | **never**: it is the authored agent, frozen | nothing |
+| The [ADR-0026 export](#export-to-workflow) | **never**: instruction files, rules, skills, Notes and the environment are absent from the exported scaffold and its transcript metadata | the export is unchanged |
+| Events | **never**: `session:context_loaded` carries counts only | counts |
+| Receipts, interruption notes, the compaction summary | **never**: the summariser reads the transcript, which never held them | nothing |
+| `history.db` | no text | content-free rows only: `session_active_context`, the decision record and the cache-token columns, whose DDL is in the [database schema](../shared-core/database-schema.md) |
+
+This is why the region is a projection and not a user row: the host-framed user line is persisted raw and exported, and anything placed there
+would reach `history.db` and every exported workflow.
+
+### Active context across turns and resume
+
+A turn's tool results are not carried to later requests ([ADR-0095](../../decisions/0095-what-an-agent-session-remembers-across-turns.md) §2), so a skill
+body the model opened would vanish after its turn. The **active set** keeps it: a content-free row in `session_active_context`, re-projected into section 4
+of every later request.
+
+| Column | Meaning |
+|---|---|
+| `kind` | `skill`, `rule` or `nested_instruction` |
+| `rel_path` | the file's path relative to the work root; a leading `~/` means home-relative (a global skill) |
+| `sha256` | the digest of the exact bytes the person consented to and the model was sent |
+| `activated_seq` | the session's next free `session_messages.sequence_number` when the item was activated; orders the section |
+
+1. **Activation** is by `use_skill` (the model), `/skills <name>` (the person), a file-touching tool whose path matches a rule's globs, or a
+   nested instruction file met under a touched directory. Rows are written with the activating turn's own transaction, so a rolled-back turn
+   leaves none (`proposed — OD-SES5`).
+2. **Re-projection is hash-verified.** At resume and at an explicit reload (`/context [r]`) the host re-reads each `rel_path`, hashes the bytes once and
+   projects the item only if the digest equals the recorded `sha256` **and** the consent ledger covers that digest. **`/clear` empties the active set**
+   (the rows go with it) and re-reads nothing. A changed, missing, unreadable or unconsented item is **dropped from the set** with one visible line
+   (`<name> changed since it was activated · use it again to reload`), counted as skipped in `session:context_loaded` and listed by `/context`, and
+   **its row is deleted at once**, so it does not come back by itself when the file returns to the recorded bytes: using it again activates it anew
+   (a changed project file then needs consent as a new hash; [ADR-0152](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) owns the rule).
+   Within a live session the verified bytes are held by the host and re-hashed in memory at each capture (no file is read on the capture path), and a model reseat reuses them.
+3. The count and token bound of the active set is fixed by unit 5's design review and applies before the compaction floor is computed
+   (`proposed — OD-SES3`).
+
+### Session events
+
+Two events join the `session:*` namespace. Both are **lenient** session events (unknown fields are stripped, a consumer with a default arm
+ignores an unknown type), both are produced by the **host that owns the work** through the session event sink (the engine emits neither;
+`proposed — OD-SES7`), and neither is ever a durable row. The shapes and rows are owned by
+[sse-event-schema.md](sse-event-schema.md#proposed-context-loaded-undo-and-cache-accounting-events--mvp-5).
+
+| Event | Emitted | Never |
+|---|---|---|
+| `session:context_loaded` | once per session build and once per reload (start, resume, `/clear`, an explicit `/context` reload), after the load finishes and before the next turn; after a model reseat it is emitted again from the same place with the held bundle under the new model's ceiling (`proposed — OD-SES8`); **not** per turn | carries a path, a file name or text |
+| `session:undo_applied` | once per completed `/undo`, at its end; the note telling the model what was reverted is a separate host-framed line in the next user message, not this event | carries a path or content |
+
+Consumers: the persister lists both in its no-op arms (an exhaustive switch must name them); the CLI view model may show a status segment or a
+transcript notice; `relavium chat --json` emits both like every session event. Both names join `SESSION_EVENT_TYPES`. `session:context_loaded` is emitted by the **host** through the session event sink (after
+`session:started`, or after the resume returns), and a subscriber that attaches after the build may not receive a resumed session's event; the
+surface-level test reads the `--json` stream of a resumed chat and, if the event is lost, the emission moves to the surface's resume start
+point (unit 1, R-U1-8).
+
+### The default chat agent
+
+The built-in default chat agent's tool grant changes. The registered built-in tools go from 17 to 25; the default grant changes as follows.
+
+| Tool | Change | In the effective grant | Unit |
+|---|---|---|---|
+| `git_status` | leaves the default grant; stays a registered built-in, hardened in place | explicit agents only | U2 |
+| `git_inspect` | joins in its place; typed, read-only, ungated in every mode including `plan` | always | U2 |
+| `make_directory`, `move_file`, `delete_file` | join; governed as `fs_write`, approved without a card in `accept-edits` and `auto`, refused in `plan` | always | U6 |
+| `propose_note`, `recall_note` | join | only when the Notes store is available and the surface can ask a person | U4 |
+| `use_skill`, `read_skill_file` | join | only when the skills catalog is not empty | U5 |
+
+After MVP-5 the unconditional default grant is twelve tools (`read_file`, `list_directory`, `git_inspect`, `search_files`, `find_files`,
+`write_file`, `edit_file`, `make_directory`, `move_file`, `delete_file`, `run_command`, `ask_user`) and at most four more are conditional. The
+tools' contracts are in [built-in-tools.md](../shared-core/built-in-tools.md); the approval classes are in
+[command permissions](../cli/command-permissions.md).
+
+- **Conditional tools are unioned at build time, not frozen.** The recorded `agent_snapshot` of a built-in session holds the unconditional list;
+  a conditional tool is added to the session's effective grant at every build (new, resume, reseat, `/clear`), the way the MCP grant is
+  unioned beside the snapshot today. A resumed older session therefore sees the grant that holds *now*, and only a snapshot recognised as built-in
+  (below) is ever extended: an authored agent keeps exactly the tools its author wrote ([ADR-0029](../../decisions/0029-tool-policy-hardening.md)
+  narrowing rule). (`proposed — OD-SES6`: the mechanism is confirmed by units 4 and 5.)
+- **The built-in prompt gains two sentences** (unit 1): repository instructions are advice, and where they conflict with the code or a tool
+  result the code is to be trusted and the person told; and the assistant does not save a note about a tool failure or about what it cannot do.
+  Later units edit the prompt's tool descriptions in step with the tools above. The two requirements are fixed and the one pinned text is
+  [unit 1](../../roadmap/phases/mvp-5/unit-1-request-foundation.md) §3.9's.
+- **The recognition list.** `isBuiltInChatAgent` is true today only when the agent equals, field for field, what the builder makes for the
+  agent's own model, provider and reasoning tier; a snapshot written before the built-in definition changed reads as an authored agent. Each
+  change above would orphan every older session, so the host keeps a code-owned, **append-only** list of recognised definitions, each a
+  `(system_prompt, tools)` pair, newest first:
+
+  ```ts
+  // apps/cli/src/chat/default-agent.ts (illustrative; the list's name is fixed by unit 1)
+  const RECOGNISED_BUILT_IN_DEFINITIONS: readonly { systemPrompt: string; tools: readonly string[] }[] = [
+    /* head: what buildDefaultChatAgent produces now */
+    /* then, newest first, every definition a unit replaced; the oldest is the one on `main` before MVP-5 */
+  ];
+  ```
+
+  `isBuiltInChatAgent(agent)` is true iff `agent` equals the built-in agent over the agent's own model, provider and reasoning tier with **any**
+  listed pair; those three stay free, as `/models` swaps them. A unit that edits `DEFAULT_CHAT_SYSTEM_PROMPT` or `DEFAULT_CHAT_TOOLS` moves the
+  definition it replaces into the list **in the same commit**. Older entries are frozen strings, never derived from the current constants.
+
+### Pins the units must carry
+
+1. A table-driven request test over `memory` omitted, `summary`, `window` and `none`: the region and the tail are present exactly as the gating
+   table says, and `none` sends neither.
+2. **Capture once:** a turn with three tool rounds, a pre-send compaction and an overflow retry calls the capture member exactly once, and every
+   request of the turn carries byte-identical region and tail text.
+3. A type-level test that omitting the required member fails to compile, and one surface-level test per call site that reads the outgoing
+   request of a session started, resumed, reseated and cleared through that site (`agent run`: byte-identical to today's).
+4. **Never persisted:** after a turn, canary strings placed in an instruction file, a note, a skill and the workspace path appear in no
+   `session_messages` row, no `agent_snapshot`, no export (`sessionToWorkflow`) and no event payload.
+5. The tail is the last part of the pending user message only, is absent from that message in the next request, and a `timeZone` failing the
+   regex renders `unknown`. The environment block accepts no field outside its closed list.
+6. The sanitiser canaries: a tag character removed and counted, a right-to-left override escaped as `<U+202E>`, an emoji with a zero-width joiner
+   unchanged; the bytes hashed equal the bytes before sanitising.
+7. Placement: region before summary before receipt notice, and a join with no separator (the OpenAI adapter's) still shows each section's
+   opening and closing lines.
+8. A resumed session drops an active item whose file changed, counts it as skipped in `session:context_loaded`, shows the one line and deletes its row
+   at once; `/clear` empties the active set and a model reseat keeps it.
+9. Both events parse with unknown fields stripped, appear in `SESSION_EVENT_TYPES`, and are no-ops in the persister. The cache marker is
+   refused by the strict session part union and dropped by the durable part schema (both directions pinned).
+10. The recognition list: the head equals the current builder output; each older entry is a frozen string; a snapshot written by each prior
+    version is still recognised; an authored agent with the built-in prompt and a different tool list is not.
+11. Scripted-provider cache test: the second request of a session reads at least 90 % of region, system and tool tokens from cache, and from
+    the third request at least 90 % of the previous request's tokens up to the second marker (targets of the baseline harness; real-provider hit
+    rates are measured, never claimed).
+
+**Evidence boundary.** Nothing in this section was run. The token figures are default budgets and targets, not measurements; unit 1's offline
+baseline harness measures them before any is relied on.
+
 ## Tools, secrets, and security scope
 
 A session uses the **same** tool surface as a workflow agent: the built-in `ToolRegistry`

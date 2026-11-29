@@ -1,6 +1,6 @@
 # The CLI surface language
 
-> Last updated: 2026-11-28
+> Last updated: 2026-11-29
 
 - **Status**: Reference — implemented through MVP-11 unit 10 and on `main` ([PR #103](https://github.com/HodeTech/Relavium/pull/103), merged 2026-11-28); the close-out evidence says what is met, partly met and owed.
 - **Surface**: the interactive CLI: the [Home](home.md) and [`relavium chat`](chat-session.md), in the full-screen and the inline renderer. The plain, `--json` and one-shot drivers draw none of it ([§7](#7-plain---json-and-one-shot-output)).
@@ -283,6 +283,221 @@ The human text that changed on scripted paths (glyph retirements, `$3 per M`, `B
 | A data module | The named list `CLI_DATA_MODULES` in `eslint.config.mjs` and its copy in `tools/lint-fixtures/assert-fence.mjs` | The fence fixture: dropping or adding an entry on one side alone fails |
 
 Also update the page that owns the surface (§ See also), never this page's tables by copying a row there.
+
+## Proposed surface additions — MVP-5
+
+**Approved design, unshipped — 2026-11-29.** Decided by the Proposed ADRs
+[0151 (instruction files)](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md),
+[0153 (Notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md),
+[0154 (asking in `auto`)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md),
+[0155 (undo)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
+[0156 (OS confinement)](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md),
+[0157 (the type-ahead queue)](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) and
+[0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md), which apply
+[ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) to the new surfaces; the maintainer has not accepted them. Planned in
+[MVP-5 unit 2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md), [3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md),
+[4](../../roadmap/phases/mvp-5/unit-4-notes.md), [5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md),
+[6](../../roadmap/phases/mvp-5/unit-6-undo.md), [7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md),
+[8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) and [9](../../roadmap/phases/mvp-5/unit-9-reviewer.md); the milestone is
+[mvp-5.md](../../roadmap/phases/mvp-5.md). **Nothing here is built and nothing was run.** The tables above describe the built language; this section is
+what changes in them, and a row here becomes a row there when its unit lands. It adds **no surface class, no group and no glyph**: the language stays two
+kinds of surface (popup and sheet) plus status segments and notifications, and every new surface exists inline with the same content and keys. Names marked
+*(proposed — OD-SLn)* are the smallest reasonable choice where the decisions are silent; the owning unit's design review fixes them.
+
+### 1. The registry: counts and classes
+
+The table of [§1.3](#13-where-each-command-lives) holds **32 definitions** (from 27) and **68 placements** (from 56). The rows to add, the three orders and the pinned counts are
+[commands.md](commands.md#the-orders-after-the-change); only the classes and counts are repeated here.
+
+| Placement | Entries | Popup | Screen | Instant |
+| --- | --- | --- | --- | --- |
+| `home` (the bare Home) | 17 | 15 | 0 | 2 |
+| `standalone-chat` (`relavium chat`) | 25 | 15 | 0 | 10 |
+| `home-chat` (the chat the Home hosts) | 26 | 16 | 0 | 10 |
+
+| Class and where | Commands added to §1.3's table |
+| --- | --- |
+| Popup, on the Home and in both chats | `/notes`, `/skills` |
+| Popup, in both chats only | `/context`, `/undo` |
+| Instant, in both chats only | `/remember` |
+| Popup, on the Home only | none new (`/init` gains steps) |
+
+- **No alias.** `/context` is one name: the registry has no alias field, and adding one would touch every lookup; the build must not introduce `/instructions`.
+- **Groups.** *Context* (chats) takes `/context`, `/remember`, `/notes`; *Inspect* (chats) takes `/undo` (registry effect `destructive`, an annotation that is never enforced) and `/skills`; the Home's *Work* group takes `/skills` and `/notes`. A dynamic list (a skill's name) never enters the
+  palette: `/skills` is one static row whose popup reads its list in the popup's own work.
+- **Availability.** None of the five is dim: with nothing to show each popup draws its own empty state (`/undo`: nothing to undo; `/notes`: no notes), so the cached availability context and the "nothing else dims" test are unchanged.
+- **Typed where it is not offered.** At the Home's landing the chat-only words answer the existing sentence `<word> works in a chat. Start one, then type it. /help lists the commands.`
+
+### 2. Sheets: what a system asks
+
+Two rows join the sheet-rule table of [§4.1](#41-the-sheet-frame); no other sheet changes, and the answer chords, the guards, the wait clock and `(wait)` are exactly as built. The instruction consent sheet is **the eighth place the system asks** (ADR-0147 counted seven: the approval card, the agent's question, the continue checkpoint, the run gate, the budget gate, the MCP consent card and the exit guard).
+
+| Card | Rule label | Clock |
+| --- | --- | --- |
+| Approval (a file edit, a command, a network, OS or MCP action) | `Approval needed · <mode> mode`, with `<mode>` one of `ask`, `accept-edits`, `auto` (`plan` shows no card). Widest: `Approval needed · accept-edits mode`, 35 columns, beside the 26-column clock at 80 columns | yes |
+| Instruction consent (a system-started question at a session build) | `Instruction files` | yes |
+
+- **The family-grant confirmation is not a sheet.** `Ctrl+G` on a verify card is the existing two-step confirmation *inside* the approval card (its second step is a card of its own text, [command-permissions.md](command-permissions.md#the-verify-kind)).
+- **The escalation card is the command card**, with the ordinary C3 rows and the reason row; it is not a new kind. Both approval variants carry two rows the built cards do not: `Kind:` (a verify command only) and `Asked because: …`
+  ([command-permissions.md](command-permissions.md#the-mode-label-and-the-reason-row)), above the key rows, inside the 12-row budget at 80×24 (the command's argument rows give way first).
+- **Sheet frame of the instruction consent** (drawing, not a screenshot; the frame and every string are [unit 3's](../../roadmap/phases/mvp-5/unit-3-instruction-files.md) §2.2, which [instruction-files.md](instruction-files.md) follows):
+
+```text
+━━ Instruction files ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ waiting 0:12 ━━
+Read 2 instruction files from this project?             ~1,280 tokens a turn
+  AGENTS.md              4.2 KB   ~1,050 tokens   new
+  src/api/AGENTS.md      0.9 KB     ~230 tokens   new
+  ~/.relavium/AGENTS.md  yours: loaded, never asked about
+The model reads them as advice from this repository, never as commands.
+They cannot grant access, change the mode or approve anything.
+Approving saves a fingerprint of each file here. A later change asks
+again only when it looks risky.
+[Ctrl+Y] Approve
+[Ctrl+N] Skip this session · [v] read the text · Esc skips this session
+```
+
+The row's text is repository-origin, so it passes the consent-surface scrub (`<U+XXXX>` for every control and invisible character, key tokens made inert: `inertLegendText`'s rule), and `Esc` and `Ctrl+C` never approve. The exit class is
+`decide`: `Esc skips this session`, the consequence stated as a fact. The sheet has **two answers** and no third: `Ctrl+Y` approves, and `Ctrl+N`, `Esc` and `Ctrl+C` skip this session (remembered for the process, never written to the ledger).
+
+### 3. Popups: what a user asks
+
+| Popup | Class and placements | Steps | The legend of the first step, and who owns it |
+| --- | --- | --- | --- |
+| `/context` | popup; chats | a list of the region's sections and sources, and a detail step for one source (`Enter`) | `↑/↓ select · Enter details · [r] reload · [t] withdraw · [c] copy · Esc close`, and on an auto-accepted row `[a] approve` joins it ([instruction-files.md](instruction-files.md)). `[c] copy` puts the report on the clipboard as text (paths, statuses, counts and fingerprints), never a file's body. At the popup's 68 columns the optional items drop in this order: `↑/↓ select`, `[c] copy`, `[t] withdraw`, `[r] reload`; `Enter details` and `Esc close` never *(proposed — OD-SL1)* |
+| `/undo` | popup, a flow; chats | `Check · Confirm · Done` (the rail of §4.2) | the confirmation is answered by `Ctrl+Y` through the popup host's chord guard and by nothing else; `Esc` steps back and `Ctrl+C` closes; neither reverts anything; the Done step persists until closed and is the result: **no transcript line** ([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §6). Its rows use the table's glyphs with their words: `✓ restored`, `✓ deleted`, `✓ moved back`, `⊘ kept`, `✗ failed` |
+| `/notes` | popup; Home and chats | Inbox, Project and Global lists; a detail; an edit step; a Done step after a write | [notes.md](notes.md); the detail of a note the model proposed shows `from your words: <quote>`; an edit is a native-prompt text step or the `$EDITOR` hatch, because a popup has no free-text field of its own |
+| `/skills` | popup; Home and chats | two lists (Skills, Rules; `←/→`), a detail and an approval step | [skills.md](skills.md); `Enter` opens the detail and **never puts text in the prompt**, in a chat `[u]` uses a skill now, `[d]` stops an active one and `[t]` offers a skipped project source for approval again; a popup never sends; **on the Home it is read-only**: `[u]`, `[d]` and `[t]` are absent (all three are chat-only) |
+| `/init` | popup; Home | `Check · Confirm · AGENTS.md · Done` when the skeleton is offered, else unchanged | [commands.md](commands.md#init-and-doctor) |
+| `/permissions` | popup | its three added sections, in one list, and the line `Reviewer: off`, `Reviewer: shadow` or `Reviewer: on · <model>` | [command-permissions.md](command-permissions.md#permissions-kinds-tools-and-decisions) |
+
+`/doctor` and `/cost` gain **rows, not steps**: `/doctor` an `Instructions` section, a `confinement` row and a `reviewer` row ([commands.md](commands.md#init-and-doctor)); `/cost` a `Reviewer` line with the calls the reviewer made and their price ([chat-session.md](chat-session.md#9-the-reviewer-in-a-session)). Neither adds a surface.
+
+Every popup keeps the rules of §4.2: opened only by the user's command, between turns, with no card or sheet open; written into neither the transcript nor the Home's notice (the residue rule, with the model-switch marker as its one exception; `/undo` adds none: [chat-session.md](chat-session.md#6-undo-in-a-session)); a sheet that arrives closes it unanswered; below 80×24 a note replaces it. A popup that shows repository or note text uses the
+consent-surface scrub, **not** the display sanitiser (S14).
+
+### 4. The status line
+
+The chat's status line ([`status-line.ts`](../../../apps/cli/src/render/tui/status-line.ts)) has a 74-column budget at 80 columns and **it is full**: a typical line (`anthropic · claude-sonnet-4-6 · auto mode · 12 turns · $0.1234 · ctx 18% used`) is
+77 columns before anything is added, and the ladder already drops the turns for it. The Home's line is unchanged.
+
+**Two segments are added to the chat line only**, after the existing ones. **No segment is added for OS confinement or for the reviewer**: each is a fact about commands, stated where commands are decided (the card, `/permissions`, `/mode`, `/doctor`) and never as a second source that could drift from the card.
+
+| Segment | Reads | Shown when | Wide form |
+| --- | --- | --- | --- |
+| `instr <n>` | the number of instruction sources loaded (`session:context_loaded.instructions.sources`) | at least one source was loaded or skipped (it is **absent** in a directory with no instruction file, and under `--no-instructions`) | `instr <n> · <tokens>`: the instruction tokens in [the compact notation](#5-the-compact-token-notation), as a segment of its own (`instr 3 · 7.4k`). *Wide* means the whole line fits with it; there is no column threshold |
+| `notes +<n>` | the inbox's pending count | `n > 0` | none |
+
+When a source was skipped, truncated or is pending, `instr` is followed by the `warning` role of the glyph table (`⚠`, plain `!`): `instr 2 ⚠`, `instr 2 !`. The glyph is a **shape marker**, never the only carrier: the same moment's notice line and
+`/context` carry the words ([chat-session.md](chat-session.md#3-notice-lines-a-closed-set)). §3 says a status carries its word; this marker is not a status cell, and whether the unit writes words instead (`instr 2 (1 skipped)`) when the width allows is open *(proposed — OD-SL2)*. **This page is the one home of the segment's strings and widths**: [instruction-files.md](instruction-files.md), [chat-session.md](chat-session.md) and the unit plans link here and do not restate them.
+
+**The line, in order:** `<provider> · <model> · <mode> mode[ · effort <e>] · <turns> · <cost>[ · ctx <p>% used][ · instr <n>[ · <tokens>]][ · notes +<n>]`.
+
+**What it gives up, first to last** (the new `StatusPart` names are `instrTokens`, `instr` and `notes`; the rest are the built ones). [Unit 3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md) fixes `instr` as the first whole segment to go and unit 4 puts `notes +<n>` right below it, so **neither displaces a signal the line already had**:
+
+| Step | Gives up | Why here |
+| --- | --- | --- |
+| 1 | `instrTokens` (`· 7.4k`) | the figure is in `/context`; the segment says the fact |
+| 2 | `instr` | a standing fact, also in the notice line, `/context` and `session:context_loaded`; **the first whole segment to go** |
+| 3 | `notes` | the inbox is also in the notice line (`note proposed · /notes to review`) and in `/notes`; a new segment gives way before `turns` and `ctx` |
+| 4 | `turns` | as built |
+| 5 | `context` (`ctx <p>% used`) | as built |
+| 6 to 10 | the cost's short form, the model cut in its middle, the provider cut, then the last resort | as built |
+
+**What it takes back** after the ladder, each while the line still fits and the cost is in a form its caller wrote: `context`, `turns`, `notes`, `instr`, `instrTokens` (the reverse of the loss order; `RESTORE_ORDER` grows from
+`['context', 'turns']`). The mode word and the effort are never cut or dropped, as built. **Computed from this model for ASCII values** (an illustration, not the shipped code's output; the unit's tests pin the real widths):
+
+| State | 80 columns (74) | 100 columns (92) | 120 columns (112) |
+| --- | --- | --- | --- |
+| 3 instruction files, 2 notes pending | `anthropic · claude-sonnet-4-6 · auto mode · $0.1234 · ctx 18% used` | `… · 12 turns · $0.1234 · ctx 18% used · notes +2` | `… · 12 turns · $0.1234 · ctx 18% used · instr 3 · 7.4k · notes +2` |
+| 3 instruction files, no notes pending | `anthropic · claude-sonnet-4-6 · auto mode · $0.1234 · ctx 18% used` | `… · 12 turns · $0.1234 · ctx 18% used · instr 3` | `… · 12 turns · $0.1234 · ctx 18% used · instr 3 · 7.4k` |
+
+So at 80 columns with a long model id **neither `instr <n>` nor `notes +<n>` is drawn**: the guaranteed channels for the facts are the notice line when something is notable, `/context`, `/notes` and the event. A short provider or model id, or a wider terminal, shows them.
+
+**Rules.** The line stays one pure model with no clock, disk or keychain read; the controller passes the three new facts in (proposed names `instructionSources`, `instructionTokens`, `instructionsPartial` and `notesPending`, fixed by
+the unit), refreshed at a session build or reload and when the inbox changes, never on a render path; no repaint source is added (none above 1 Hz). Every number is formatted by a notation function, never inline; a free string
+still goes through `flowLine`.
+
+### 5. The compact token notation
+
+A new function in [`notation.ts`](../../../apps/cli/src/render/notation.ts) *(proposed name: `formatTokensCompact`; the unit fixes it)*, pure, integer arithmetic only (no float division, no `toFixed`), in the **count** family of §6. It exists
+for places that have room for a few columns (a status segment); a place that has room shows the exact integer with thousands separators (`7,412`), as `/context` does.
+
+1. Input: a non-negative safe integer. Anything else (a negative, a fraction, `NaN`, a value above the safe range) returns the fixed word `unavailable` ([`AMOUNT_UNAVAILABLE`](../../../apps/cli/src/render/notation.ts)), never a guess.
+2. Below 1,000: the integer itself (`0`, `412`, `999`).
+3. 1,000 to 9,999: thousands to **one decimal, rounded down**, a trailing `.0` dropped (`1k`, `1.1k`, `9.9k`).
+4. 10,000 to 999,999: whole thousands, rounded down (`10k`, `12k`, `999k`).
+5. 1,000,000 to 9,999,999: millions to one decimal, rounded down, a trailing `.0` dropped (`1M`, `1.2M`, `9.9M`).
+6. 10,000,000 to 999,999,999: whole millions, rounded down (`10M`, `999M`). From 1,000,000,000: `999M+`.
+7. `k` is lower case and means 1,000 (never 1,024); `M` is upper case, as in a price per million.
+
+**Rounded down on purpose:** a count shown against a budget must not read as the budget before it is reached (7,999 tokens against an 8,000 limit shows `7.9k`, not `8k`). **This page is the one home of the rule**; [instruction-files.md](instruction-files.md) and unit 3 link here and do not restate it.
+
+| Input | Reads | Input | Reads |
+| --- | --- | --- | --- |
+| `0` | `0` | `7449`, `7450` | `7.4k`, `7.4k` |
+| `999` | `999` | `7999` | `7.9k` |
+| `1000`, `1099` | `1k`, `1k` | `9999` | `9.9k` |
+| `1100` | `1.1k` | `10000`, `12999` | `10k`, `12k` |
+| `999999` | `999k` | `1250000` | `1.2M` |
+| `-1`, `1.5`, `NaN` | `unavailable` | `1000000000` | `999M+` |
+
+The estimate behind a token figure is the host's own (the heuristic of [ADR-0096](../../decisions/0096-a-request-is-measured-before-it-is-sent.md)), so the report that shows it says `estimated`; the status segment drops the word for width
+*(proposed — OD-SL3)*.
+
+### 6. The attention bell
+
+The rules (when, once per sheet, default on, never in plain, `--json`, one-shot or the inline renderer, one control write, no guard reads it, no support claimed before the experiments) are
+[command-permissions.md](command-permissions.md#the-attention-bell)'s. For the surface language: **it is a control write and not a glyph**, so there is no new glyph, no visible state, no `(wait)` and nothing in a frame or a snapshot; the wait
+clock's text is unchanged when it rings; and a surface that cannot ring (the inline renderer, a pipe) simply does not, with no replacement text. `[preferences].attention_bell` is the operator's, not a repository's.
+
+### 7. Copy and vocabulary
+
+| Word or form | Rule |
+| --- | --- |
+| **OS confinement** | the name of the operating-system boundary around a command. **Never "sandbox"**, which already means the expression sandbox, the `sandboxed` file-scope tier and the `run_command` policy ([security-review.md](../../standards/security-review.md#model-context-provenance-notes-skills-and-os-confinement-mvp-5-proposed)) |
+| **Notes** (capital N) | what Relavium remembers for a project and for a person. `memory:` in agent YAML is the conversation projection policy and is a different thing; the two words are never swapped |
+| **instruction files**, **a skill**, **a rule** | the three kinds of repository text the model is given; the model reads them as **advice**, never as an instruction of the product |
+| **the verify kind**, **kind** | the one session grant for a class of command (`Allow this kind this session`); not "family" in any string the person reads |
+| **`Asked because: …`** and **`Kind: …`** | the card's reason row and scope row: lower-case clause after the colon, at most 77 columns with the label |
+| **` · /context`**, **` · /notes`** | a notice line that has more to see ends with ` · ` and the command that shows it |
+| **`Queued <n>`**, **`paused`** | the queue strip's header and its state word: `Queued 3 · next when this turn ends`, `Queued 2 · paused · Enter sends the first · [Ctrl+C] discards` |
+| **`kept`** | an undo row that was not changed because the file changed since; never "skipped" or "failed" for that case |
+| **`· reviewed`**, **`Reviewer: …`** | the reviewer ([ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)): the tool-line suffix on a command it let run without a card (`· reviewing` while it is in flight, *proposed — OD-U9-11*); the `/permissions` line (`off`, `shadow`, `on · <model>`); the card's reason `Asked because: the reviewer was not sure` (code `reviewer_abstained`). Words only, no glyph and no colour, and never a status segment |
+| **`from your words: <quote>`** | the label of the quote a model-proposed note carries, in the `/notes` detail; the quote is the person's own typed text, drawn through the popup scrub |
+| **`Skip this session`**, **`Approve`** | the two answers of the instruction consent sheet; `Skip` joins the permission family of [ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) §4 by a dated note |
+
+The copy rules of §2 apply unchanged: English, lower-case imperative verbs in a legend, ` · ` as the one separator, brackets for chords, and **no shell remedy inside the TUI** (`no-shell-remedy.test.ts` covers every new string).
+
+### 8. Glyphs and keys
+
+- **No role is added to the glyph table** (it stays 30 roles). The status segment uses `warning`; the queue strip uses a number and a word; the bell is not drawn. `glyph-table-only.test.ts` therefore needs no new allow-list entry.
+- **Keys.** Three rows join `CHAT_KEYS` ([`chat-keys.ts`](../../../apps/cli/src/render/tui/chat-keys.ts)) and two existing verbs change: `Enter` while a turn runs (queue a message), `Alt+Enter` (send now) and `Alt+↑` (take the last queued message back); `stop` gains `; queued messages wait` and `interrupt` says the `Ctrl+C` ladder
+  ([chat-session.md](chat-session.md#7-type-ahead-queue-messages-while-a-turn-runs)). The queue's keys are **one table**, the same word for word in [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) §10, [unit 7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md), chat-session.md and here:
+
+| Operation | Key | Live when |
+|---|---|---|
+| Queue the draft | `Enter` | the chat is busy and the draft is a plain message |
+| Send the draft now (steer) | `Alt+Enter` | a turn runs, the draft is not empty, no sheet |
+| Take the last queued message back into the composer | `Alt+↑` | the queue is not empty and the draft is empty |
+| Send the first queued message | `Esc`, then `Enter` | `Esc` stops the running turn and pauses the queue; at the idle, empty prompt `Enter` sends the first queued message and un-pauses |
+| Clear one layer a press, then leave | `Ctrl+C` | idle: the draft, then a paused queue (discarded), then it arms the exit; a turn runs: it interrupts and pauses (*proposed, OD-Q4*) |
+| Stop and pause | `Esc` | a turn runs |
+
+  An Alt chord is **bracketed** by `keyToken` (`[Alt+Enter] send now`, `[Alt+↑] take back`); `Enter` and `Esc` are plain. The busy-turn hint is
+  `Enter queue · [Alt+Enter] send now · Esc stops the turn`; its exit key is `Esc`, class `decide` (it stops the turn and pauses the queue). `Alt+Enter` is a chord the terminal may not deliver; the spelling in the table is the
+  proposal and the unit's key-capture spike may replace it with another bracketed chord, or ship without one, in which case `Esc`, then `Enter` is the whole route *(OD-C)*.
+- **The legend golden** (`UPDATE_LEGEND_GOLDEN=1`) is regenerated once the new legends are final: the approval rule label, the consent sheet's two legend lines, the queue hint, `/context`'s legend and the new rows of `/permissions` and `/undo`.
+
+### 9. Pins (tests the build must carry)
+
+1. The three orders, their lengths (17, 25, 26) and the class table equal [commands.md](commands.md#the-orders-after-the-change); `/context` has no alias; none of the five commands is dim.
+2. Every approval card's rule carries `· <mode> mode`; the widest label fits beside the clock at 80 columns; each reason row is at most 77 columns; with a card of ten rows no row is lost at 80×24.
+3. The instruction consent sheet: label, title, rows and the two legend lines byte-exact (`[Ctrl+Y] Approve`; `[Ctrl+N] Skip this session · [v] read the text · Esc skips this session`); a file that spells `[Ctrl+Y]` cannot forge a key (scrubbed); the exit class is `decide`.
+4. The status line: the ladder's new steps in order (`instrTokens`, `instr`, `notes`, then `turns` and `context` as built), the restore order, the states of the table above at 80, 100 and 120 columns (with the real widths), `instr` absent without a source and under `--no-instructions`,
+   the glyph present exactly when a source is skipped, truncated or pending, **no segment for confinement or the reviewer**, and **no new render-path read**.
+5. `formatTokensCompact`: every row of the table, the boundaries (`999`/`1000`, `9999`/`10000`, `999999`/`1000000`), an integer-arithmetic mutation, and `unavailable` for every non-integer input.
+6. The queue keys are rows of `CHAT_KEYS`, and the table above equals the one in chat-session.md; a verb names no key; `[Alt+Enter]` is bracketed and `Enter` is not.
+7. `no-shell-remedy.test.ts` and the surface matrix (`PRODUCT_SURFACES` rows for each new popup and the instruction sheet, in the alternate and inline renderers, with and without colour, at 80×24 and 100×30) pass.
 
 ## See also
 

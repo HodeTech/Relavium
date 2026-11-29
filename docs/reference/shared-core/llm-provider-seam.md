@@ -1718,3 +1718,159 @@ are implemented with scoped independent acceptance. The
 [closing register](../../roadmap/phases/phase-2.6.5-core-reliability-remediation.md#w7-closing-register--2026-10-10)
 tracks W7's final acceptance and approved limits. The
 [canonical roadmap](../../roadmap/current.md) owns subsequent W8 status.
+
+## Proposed prompt-cache hint — MVP-5
+
+**Approved design, unshipped — 2026-11-29.** The decision is
+[ADR-0150 (prompt caching is a seam hint with measured accounting)](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md)
+and the stable prefix it asks the provider to keep is the context region of
+[ADR-0149 (the model request has a labelled context region)](../../decisions/0149-the-model-request-has-a-labelled-context-region.md);
+both are Proposed. The build is
+[MVP-5 unit 1](../../roadmap/phases/mvp-5/unit-1-request-foundation.md). Nothing below is in code: until that unit
+lands no adapter sends any cache control, and every section above stays the shipped contract. No number below was
+measured; the 90% read target and the 2,048-token marking floor are design targets that the unit's offline harness
+confirms or corrects.
+
+This is an additive amendment of the seam, in the style of the ADR-0030 and ADR-0031 amendments above. It amends
+[ADR-0011](../../decisions/0011-internal-llm-abstraction.md)'s statement that caching is reached through
+`providerOptions` only: `providerOptions` stays as the escape hatch, but the one caching intent every adapter can
+understand gets a canonical field, so that no provider vocabulary (a `cache_control` object, a cached-content
+resource, a cache key) appears in a Relavium type. No vendor SDK type crosses the seam, as before.
+
+### Request fields
+
+```ts
+interface LlmRequest {
+  // ...every existing field unchanged...
+  cache?: {
+    enabled: boolean;      // the only switch; absent is the same as { enabled: false }
+    ttl?: '5m' | '1h';     // how long a written prefix should live; absent means '5m'
+  };
+}
+
+// The IN-FLIGHT text arm of ContentPart (and only that arm) gains one optional marker:
+type TextPart = { type: 'text'; text: string; cacheBreakpoint?: true };
+```
+
+| # | Rule |
+|---|------|
+| 1 | `cache` absent, or `enabled: false`, means no cache control of any kind is sent. The wire body is then byte-identical to the one the same request produces today. |
+| 2 | `cache` is a strict object and `ttl` a closed two-value enum. Any other value is refused at the seam boundary by the Zod schema; it is never clamped, mapped or passed through. |
+| 3 | `cacheBreakpoint` is `true` or absent; `false` is refused. It reads "the stable prefix of this request ends after this block". The prefix is everything that precedes the block in the provider's own order (for Anthropic: `tools`, then `system`, then messages) plus the block itself. It is a hint: it takes effect only while `cache.enabled` is `true` and only on an adapter that has something to do with it. A marker with caching disabled is ignored, not an error. |
+| 4 | Only the engine's per-request projection sets the marker, at send time. It is never authored in YAML, never produced by a tool result or a provider response (`mapContent` never emits it), and never written to a session row, an event payload, an export or a checkpoint. |
+| 5 | The marker exists on the text arm only. A reasoning, tool, media or any other part cannot carry one: the field is not representable there. |
+| 6 | `system` stays a plain string and gains nothing. A marked block is a message text part (a part of the user-role region of ADR-0149, or the person's own text), so the hint creates no path for repository-origin text into `system`; [ADR-0081](../../decisions/0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md) is untouched. |
+| 7 | The marker adds nothing to `estimateRequestTokens` and travels through the owned-request factory ([ADR-0102](../../decisions/0102-a-measured-request-owns-its-inert-data-through-egress.md)) as an ordinary inert boolean. `cache` is traversed like every other request field. |
+| 8 | Neither field is provider-specific. On a collision between `cache` and a `providerOptions` key that names the same provider control, the canonical field wins, the precedence `reasoningEffort` already has. |
+
+### Where the marker may and may not exist
+
+| Position | Schema | What happens to a marked text part |
+|----------|--------|------------------------------------|
+| An in-flight request message (`LlmMessageSchema`, the seam's `ContentPart`) | the text arm gains the optional field | accepted |
+| A session row (`SessionNonToolContentPartSchema`, strict) | the text arm is unchanged | refused: the strict schema has no such key |
+| A durable, event, IPC or exported part (`DurableContentPartSchema`) | the text arm is unchanged | the key is dropped on parse (the union's existing unknown-key stripping) |
+| Provider output folded by an adapter | not produced | never present |
+
+The field therefore lives on a seam-only text arm. Adding it to the shared base text schema that the session and
+durable unions reuse would make the strict session union accept it, so the unit pins both directions with a test
+(see Conformance additions below).
+
+### Adapter obligations
+
+| Provider | Obligation |
+|----------|-----------|
+| Anthropic | While `cache.enabled` is `true`: send the top-level automatic marker `cache_control: { type: 'ephemeral' }` on the create request (the pinned SDK documents it as applying to "the last cacheable block in the request"), adding `ttl: '1h'` only when `cache.ttl` is `'1h'`. Lower each text part that carries `cacheBreakpoint: true` to a text block carrying the same `cache_control` object. Never place it on an empty text block. Adjacent same-role messages are merged today (parallel tool results); the marker belongs to its block and survives the merge in place. The adapter never sends more markers than the provider accepts per request, counting the automatic one (the provider's published limit was four when this was written and was not re-verified here; the adapter owns the number); beyond that it drops later explicit markers first. The engine marks at most two (three with the automatic one), so this is a defensive rule. A marker never moves `tools` or `system`: the prefix includes them by the provider's own ordering. The canonical fields win over `providerOptions` (the adapter already spreads `providerOptions` before the canonical body). |
+| OpenAI and DeepSeek (the shared OpenAI-compatible adapter, including a custom base URL) | Ignore `cache` and every marker. Lowering reads only `text`; no cache key, retention or other cache parameter is sent. The providers' implicit prefix caching applies, and the usage rules of [§6 Usage](#6-usage) already parse its counters (`cached_tokens`; DeepSeek's hit and miss counts). A media-free user message is lowered by joining its text parts with no separator, so part boundaries do not survive on this wire; whatever separates region sections must be prose inside the text (ADR-0149). |
+| Gemini | Ignore `cache` and every marker. No cached-content resource is created or managed. Implicit caching, when the service applies it, is reported in `cachedContentTokenCount` and parsed by the existing usage rules. |
+
+`CapabilityFlags.promptCache` keeps its meaning (the adapter lowers the hint or the provider caches implicitly) and is
+all `true` today. `requiredCapabilities()` never refuses a request because it carries `cache`, and the fallback chain
+never skips an entry for ignoring it. Crossing providers on failover leaves `cache` and the markers unchanged (only
+reasoning parts and signatures are stripped, as above); a cache belongs to one provider, so a failed-over request pays
+a fresh write there, which the usage fields show. `ManagedGatewayProvider` (Phase 2) carries `cache` through
+unchanged and the gateway-side adapters lower it; no new seam type is needed.
+
+### Engine-side policy this contract assumes
+
+Owned by ADR-0150, restated only so the conformance tests below are well defined.
+
+- The operator keys `[preferences].prompt_cache` (`"auto"` | `"off"`) and `prompt_cache_ttl` (`"5m"` | `"1h"`) map to
+  the request: `auto` sets `cache: { enabled: true, ttl }`, `off` omits the field
+  ([config-spec.md](../contracts/config-spec.md) owns the keys).
+- The engine marks **at most two text parts, and relies on the provider's automatic marker for tool rounds** (three markers in all). The region is ordered stable-first: instructions, rules and the skills catalog form the **stable block**, and active skills and rules, Notes and the environment follow it. **Marker 1** is the last text part of the stable block (the last part of the region when no stable section exists), so the prefix `tools + system + stable block` stays readable when something after it changes. **Marker 2** is the last text part of the person's own text in the pending user message, before any host notice and the tail: the tail observation is projection-only (absent from that message in the next request), so a lone automatic marker would write an entry ending in bytes the next turn no longer sends and history would never be read. The automatic marker covers the rounds inside one turn.
+- The engine marks a part only when its own estimate of the prefix through it is at least 2,048 tokens. This floor is a design
+  target (a prefix shorter than a provider's minimum cacheable length is not cached at all); the unit confirms the number
+  per model.
+- What the prefix contains must be byte-stable between turns: volatile facts (the date, the time, the mode) ride the
+  projection-only tail observation of ADR-0149 and never the marked region.
+
+### Usage, cost and the catalog prerequisite
+
+`Usage` already carries `cacheReadTokens` and `cacheWriteTokens`, and the four token classes (net input, output, cache
+read, cache write) stay disjoint ([§6 Usage](#6-usage)); this amendment adds no `Usage` field and does not change
+`CostTracker.record`. What the unit adds downstream is **measurement**: an optional, additive `cacheReadTokens` and
+`cacheWriteTokens` on the `cost:updated` event ([sse-event-schema.md](../contracts/sse-event-schema.md)) and the matching
+`session_costs` columns ([database-schema.md](database-schema.md)), so that a hit rate can be shown by `/cost` and
+measured by the harness. A row with both counts at zero is not evidence that caching was unused (see the database page).
+
+**Purpose attribution adds nothing to the seam.** A side request made through a narrow engine entry (the reviewer of [ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)) is an ordinary `LlmRequest` through the same seam, carries no `cache` field and no marker, and its usage is an ordinary `Usage`. It is folded into the per-model `session_costs` row of the model it ran on and announced by an ordinary `cost:updated`; the host tags it `purpose = 'reviewer'` in an in-memory tally for `/cost`'s own line, which reads "this run" after a resume. No `Usage`, request or event field names a purpose, and no column is added for it ([ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) §7).
+
+**Prerequisite, and a blocker for the unit: no adapter sends any cache control before the write class can be priced.**
+
+1. Cache writes are billed today at the model's flat `cacheWritePerMtokMicrocents`, never at a context tier's rate: the
+   catalog's tier carries `input`, `output` and `cache_read` only, and `toPriceTiers` drops the `cache_write` the upstream
+   source now publishes for some tiers. The deferred-tasks entry "Cache WRITES are billed at the flat rate, never a context
+   tier's" ([deferred-tasks.md](../../roadmap/deferred-tasks.md)) records that its trigger has fired and names the fix:
+   `CatalogPriceTier` carries `cacheWritePerMtokMicrocents`, `ratesFor` uses it, and the snapshot is regenerated through
+   the existing money guard ([ADR-0071](../../decisions/0071-models-dev-as-the-model-metadata-source.md)). That change
+   lands first.
+2. `cost()` bills `cacheWriteTokens` at `cacheWritePerMtokMicrocents ?? 0`, so a model whose catalog row states no write
+   rate would bill its cache writes at zero. Cache control is therefore lowered only for a model whose row states a
+   write rate (and, where it has tiers, a tier rate). Otherwise the request goes out without it, whatever `cache` says
+   *(OD-C2: the smallest rule that keeps a money path from billing a written token at zero)*.
+3. A one-hour write is priced differently from a five-minute write, and the seam keeps one write class. Until the catalog
+   carries a rate that prices a one-hour write, the engine never sends `ttl: '1h'`; the operator setting then resolves to
+   `'5m'` and the host says so *(OD-C1; wording is the unit's)*.
+4. The pre-egress estimate that sizes a cost cap prices the whole input at the plain input rate and the durable basis pins the literal
+   `inputRateKind: 'non_cached'`. A request that may write the cache is billed more, so the estimator takes one optional input, "this request
+   may write the cache", and then prices the input side at the larger of the input rate and the write rate of the worst-case tier,
+   recording that rate in `inputPerMtokMicrocents`; the literal and the allowance and checkpoint schemas that pin it do not change, and
+   the frozen allowance quote and its re-check pass the same input ([ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) P3).
+
+### Conformance additions
+
+All offline; none touches a network. Existing homes are named so the tests land where their siblings are.
+
+- **Schema.** `LlmRequestSchema` accepts `cache` and refuses an unknown `ttl`, an extra key and `cacheBreakpoint: false`
+  (`packages/llm/src/types.test.ts`). The strict session union refuses a text part with the marker; the durable union
+  drops it; a session round trip and an export never yield a marked part (`@relavium/shared` content tests).
+- **Anthropic wire** (a new scenario in the canonical installed-SDK matrix, `conformance/canonical-wire.test.ts`):
+  `cache: { enabled: true }` plus one marked part puts exactly one top-level `cache_control` and one block-level
+  `cache_control` on the body; `ttl: '1h'` puts the TTL on both; `enabled: false` or no `cache` leaves no
+  `cache_control` anywhere in the JSON body (a recursive scan, not a path check).
+- **Ignoring adapters.** For OpenAI, DeepSeek and Gemini, generate and stream: the request body with `cache` and markers
+  is byte-equal to the body of the same request without them.
+- **Usage.** A recorded Anthropic response with both cache counts yields complete evidence with the four classes
+  disjoint, and the cost equals the sum of the four per-class prices; a response lacking `cache_creation_input_tokens`
+  stays partial exactly as today (sending `cache_control` does not change that rule).
+- **Money gate.** The snapshot's money fingerprint covers the tier write rate; a model with no write rate gets no cache
+  control; `ttl: '1h'` is not sent until a one-hour rate exists. With the estimator's "may write the cache" input set, a strict
+  cap that only the write premium crosses refuses the turn, the basis literal stays `non_cached`, and a request without the
+  hint is estimated exactly as today.
+- **Ownership and failover.** The owned request keeps `cache` and the markers as frozen inert data; a cross-provider
+  failover leaves both untouched.
+- **Engine prefix test** (scripted provider, MVP-5 harness): the second request of a session reads at least 90% of the
+  `tools + system + region` tokens from the scripted cache, and from the third request at least 90% of the previous request's
+  tokens up to marker 2 are read; each assertion fails when its marker is removed. This tests the engine's prefix stability,
+  not any provider's hit rate, and no real-provider rate is claimed from it.
+- **Control pins.** `tools/wire-conformance/check.mjs` pins the case count (24 today: four providers, generate and
+  stream, three scenarios) and a mutation list. A new scenario changes the count, and a new mutation must show that
+  removing the marker lowering fails the new scenario. Run `pnpm check:wire-mutations` explicitly; the aggregate `ci` run
+  stops before the mutation gates.
+
+### Details left to the unit's design review
+
+The seam-only text arm's exact location in `@relavium/shared`; the drop order when more markers arrive than the provider
+accepts; the one-hour pricing source (OD-C1) and the model-level write-rate rule (OD-C2) above; the final scenario count
+of the wire matrix.

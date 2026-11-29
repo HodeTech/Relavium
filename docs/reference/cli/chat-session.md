@@ -1,6 +1,6 @@
 # `relavium chat` — Agent Session REPL
 
-> Last updated: 2026-11-27
+> Last updated: 2026-11-29
 
 - **Status**: Reference — the whole chat family is live: the interactive REPL + `--agent`, `/exit`/`/cancel`, exit code 4, durable persistence (**2.M**); `chat-resume` (**2.N**); `chat-list` (**2.O**); `chat-export` + the in-REPL `/export` (**2.P**); `chat --json` + `agent run` (+ `--fixture`) (**2.Q**); the chat modes + fail-closed per-tool approval (**2.5.E**); and the mid-chat **`/models` reseat** + per-message `modelId` attribution + the `/effort` control (**2.5.G**) — this page is the reseat's behaviour home
 - **Surface**: CLI (`relavium chat`)
@@ -994,3 +994,302 @@ Provider keys are read from the **OS keychain** exactly as for `relavium run` �
 ## Export to workflow
 
 `/export` (interactive) and `relavium chat-export <sessionId>` drive the **one** export contract: the session's assistant turns become a linear chain of `agent` nodes and the persisted text and content-free structural tool history are preserved as YAML metadata, for review before commit ([ADR-0026](../../decisions/0026-session-export-to-workflow.md)). The two differ in where they write — `/export` into the project's `workflows/` under the title slug (MVP-A3), `chat-export` into `<sessionId>.relavium.yaml` in cwd unless `--out` says otherwise — and in their provenance side-effect: `relavium chat-export` additionally marks the session row `status: exported` and records the written path (a durable provenance mark surfaced by `chat-list`); the in-REPL `/export` writes the scaffold but does **not** mark the row, since a later turn's persist would clobber the marker. The mapping is owned by [agent-session-spec.md](../contracts/agent-session-spec.md#export-to-workflow); it **produces** the format owned by [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md). Parallel / conditional / loop structure is not auto-inferred — the export is a **scaffold**.
+
+## Proposed instruction consent, notices, Notes, undo and type-ahead — MVP-5
+
+**Approved design, unshipped — 2026-11-29.** Decided by the Proposed ADRs
+[0149 (the labelled context region)](../../decisions/0149-the-model-request-has-a-labelled-context-region.md),
+[0151 (instruction files)](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md),
+[0153 (Notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md),
+[0154 (asking in `auto`)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md),
+[0155 (undo)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
+[0156 (OS confinement)](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md),
+[0157 (the type-ahead queue)](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) and
+[0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md); the maintainer has not accepted them.
+Planned in the [MVP-5 plan](../../roadmap/phases/mvp-5.md) and its unit plans
+[3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md), [4](../../roadmap/phases/mvp-5/unit-4-notes.md),
+[5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md), [6](../../roadmap/phases/mvp-5/unit-6-undo.md),
+[7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md), [8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) and
+[9](../../roadmap/phases/mvp-5/unit-9-reviewer.md). **Nothing here is built and nothing was run**; the sections above describe
+current behaviour. This section is the **session's side** of the milestone: when the context is built and what the person sees and keys
+at each point. What the files, Notes and skills *are* is [instruction-files.md](instruction-files.md), [notes.md](notes.md) and
+[skills.md](skills.md); what a card asks is [command-permissions.md](command-permissions.md); the status segments and the new keys' glyphs
+are [surface-language.md](surface-language.md). Names marked *(proposed — OD-CSn)* are the smallest reasonable choice where the decisions are silent;
+the owning unit's design review fixes them.
+
+### 1. Session build and reload
+
+The context is built at **every session build**: a new chat, a chat the Home starts, `/clear` and a resume; `/context` `[r]` rebuilds
+on demand. A `/models` reseat **reuses the loaded bundle**: nothing is re-read and nothing is re-asked, because the conversation continues on the same
+context ([ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md)). There is no file watcher and no automatic reload (OD-E, default no). At each build, in this order:
+
+1. Resolve the work root and discover the instruction sources and scoped rules; scan the skills catalogue; read the Notes index; resolve OS confinement
+   (`[preferences].confinement`, the host's ability to wrap, detected once per process). Each of these is isolated: one failing source never blocks the session.
+   **No project:** when the working directory is `$HOME`, an ancestor of it or `/`, no project root exists. Project instructions, rules, skills and Notes are **off**
+   there, the global layers still apply, and one notice says so ([§3](#3-notice-lines-a-closed-set)).
+2. Consult the operator's consent ledger for every source ([instruction-files.md](instruction-files.md)). Sources that need a person's answer are collected.
+3. If any source of any layer (instruction files, scoped rules and project skills, [skills.md](skills.md)) asks, open **one instruction consent sheet** (a system-started question, the [sheet frame](#the-sheet-frame-and-the-wait-clock-mvp-11-unit-8-2026-11-27)
+   with its wait clock), **the eighth place the system asks** (ADR-0147 counted seven: the approval card, the agent's question, the continue checkpoint, the run gate, the budget
+   gate, the MCP consent card and the exit guard). No source asking means **no sheet**: a directory with no instruction file shows nothing and asks nothing.
+4. Hand the session its bundle; the engine captures the labelled region **once per turn** ([ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md)).
+5. Emit `session:context_loaded` (content-free counts) and show the notice lines of [§3](#3-notice-lines-a-closed-set).
+
+**The consent sheet in a session.** While it is open the prompt, its rule, the status line and the hint are not drawn (the sheet's two key lines are the legend);
+its rule label (`Instruction files`), title, rows and legend are [unit 3's frames](../../roadmap/phases/mvp-5/unit-3-instruction-files.md) (its §2.2), which
+[instruction-files.md](instruction-files.md) follows. **Two answers** and no third: the approval *is* the memory (a content hash in the operator's ledger), so there is no separate "once" and no "always". The first turn **waits for the answer**: a message submitted before the
+sheet opened is held and sent when it closes, and no key typed while it is open reaches the composer or answers it.
+
+| Key | Does |
+|-----|------|
+| `Ctrl+Y` | **Approve**: every listed source loads and one `approved` ledger entry (the content hash) and its baseline are written per source. It admits repository text into the model's context, so it clears the approval card's input guards against the sheet's own acknowledged frame (dwell, quiet gap, typeahead window, lockout), as the checkpoint's `Ctrl+Y` does |
+| `Ctrl+N`, `Esc` | **Skip this session**: none of the listed sources loads and nothing is written to the ledger. The skip is **remembered for this process**, so `/clear` and a `/models` reseat do not ask again; `/context` `[r]` or a new session asks again. Never delayed, valid on a sheet nobody has seen |
+| `Ctrl+C` | Skips this session, then arms the interrupt keymap; a second press inside the window ends the session *(proposed — OD-CS1: one new row for [the interrupt keymap](#the-interrupt-keymap--mvp-4-adr-0115), beside the checkpoint's)* |
+| `[v]` | Opens the inspection popup over the sheet with the full text and the diff since approval; `Esc` and `[b]` step back and never skip |
+| any other key | Consumed. Typed text can never approve |
+
+`Esc` and `Ctrl+C` never approve, and a refusal is never remembered across sessions ([ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md), OD-I1): the only way to load a source without a ledger entry is `--trust-instructions`. The sheet carries only host-authored text and file names that passed the consent-surface scrub (`<U+XXXX>` for every control and
+invisible character, key tokens made inert), so a file cannot forge `[Ctrl+Y]` on it. A terminal below 80×24 says so and grants nothing.
+
+### 2. Without a person to ask
+
+The plain, `--json`, one-shot (`-p`) and every non-interactive chat driver have **no prompter and no hook**, so they fail closed ([instruction-files.md](instruction-files.md)):
+a source loads only when its **exact current content hash** has a person's approval in the ledger; drift is never auto-accepted; nothing asks; every other source is
+skipped and named on **stderr**, never stdout. `--trust-instructions` loads every discovered source and writes nothing; `--no-instructions` loads none.
+Skills and scoped rules follow the same consent. The four-signal terminal check (`isInteractiveTerminal`) and a wired prompter must **both** hold before a sheet
+opens, so a pipe that merely has a TTY on stdout never prompts into a stream nobody reads. The Notes tools (`propose_note`, `recall_note`) are not offered where no person
+can see an inbox, and no capture runs ([notes.md](notes.md)). `relavium agent run`, workflow nodes and `invoke_agent` children build no bundle: each call site says
+`instructions: off` explicitly. [commands.md](commands.md#one-shot--p---print) owns `-p`.
+
+### 3. Notice lines: a closed set
+
+Every fact that changes what the model is given is **one visible line** the person can open with a command. Interactive surfaces draw it as a transcript notice (the `note`
+margin, [the grid](#the-transcript-grid-mvp-11-unit-9-2026-11-27)); the plain and `--json` drivers write it to stderr. A notice names a file by its work-root-relative path through
+the display sanitiser (terminal controls and host glyphs made inert, cut at 120 characters) and never prints file text.
+
+| When | Line | Owner of the words |
+|------|------|--------------------|
+| A source was cut or left out by the budget | `Instructions cut to fit the budget: <path> · /context` (once per build; more than one source: `Instructions cut to fit the budget: <n> files · /context`) | [instruction-files.md](instruction-files.md) §7, the canonical home of these strings |
+| A low-risk change was loaded without asking | `Instructions changed since you approved them: <path> +<a> −<r> · /context` (one line per source; more than three: `Instructions changed since you approved them: <n> files · /context`) | the same |
+| The person skipped the sheet | `Instructions not loaded: <n> need your approval · /context` | the same |
+| The global file changed | `Your global instructions changed since the last chat · /context` (once) | the same |
+| `--trust-instructions` was used | `Instructions loaded without asking (--trust-instructions).` | the same |
+| Headless, a source has no approval | `Instructions not loaded: <path> has no approval for its current content. --trust-instructions loads it for this run.` (stderr) | the same |
+| The working directory is `$HOME`, an ancestor of it or `/` (no project) | `Not a project folder: only your global files apply · /context` (once per build; project instructions, rules, skills and Notes are off, the global layers apply) | the same |
+| The ledger cannot be read, or is full | the fixed sentences of that page | the same |
+| A rule, nested instruction file or skill became active, changed, was skipped or was refused by a cap | the closed set of [skills.md](skills.md) §12 (`rule active: …`, `instructions active: …`, `<name> changed since it was activated · use it again to reload`, `Too many active items: …`, `<n> skills skipped · /skills`) | [skills.md](skills.md) |
+| The model proposed a note and it was **saved** (capture `auto_save`, or `mode` in `auto`, and the content gate held) | `saved note "<summary>" · /notes`: the model's whole summary (one line, at most 120 characters) through the display sanitiser (the store's notice channel) | [notes.md](notes.md) |
+| A proposal went to the **inbox** (capture is not `auto`, the content gate failed, or the scope is global, which always waits) | `note proposed · /notes to review` | the same |
+| A proposal was **held back** from an auto-save (plan mode, a network, OS or MCP tool already ran in this chat, a global scope, hidden characters, a link or address, code, a lead-in that talks to the agent, or ten unreviewed saves) | `note held for you: <reason> · /notes to review`; the closed `<reason>` words are [notes.md](notes.md) §4's (*proposed there — OD-N7*) | the same |
+| The **first model proposal ever** (any outcome; an operator-owned flag, `taught.proposal` in `~/.relavium/notes-v1/.state.json`) | one four-line teaching notice after the notice above: `The agent saved a note. Notes are short statements that Relavium keeps on this computer and sends to the model you chat with. The agent wrote this one from your words. /notes shows the words it is based on, and deletes any note.` (copy as [unit 4](../../roadmap/phases/mvp-5/unit-4-notes.md) §2.4 draws it, *proposed — OD-U4-5*; shown once, never again on this computer) | [unit 4](../../roadmap/phases/mvp-5/unit-4-notes.md), [ADR-0153](../../decisions/0153-relavium-keeps-project-and-global-notes.md) |
+| The agent's **first covered file change** of a session | `Undo is on for this chat · /undo reverts the agent's file changes.` then `Undo covers edits and file operations by the agent's file tools, not files changed by commands.` (one dim notice, once per session; *unit 6's addition, OD-U6-16*) | [unit 6](../../roadmap/phases/mvp-5/unit-6-undo.md), [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) |
+| The first command runs confined, unasked, in a session | `Ran <program> confined: no network, writes only in this workspace. /permissions shows how.` (`<program>` is the bare program name, never an argument) | [unit 8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) §2.5 |
+| The chat starts in `auto` or enters it and OS confinement is unavailable (not for the operator's `off`) | `Commands are not confined (<reason>), so auto asks first. /doctor has the details.` (once per session) | the same |
+| The person **refused** the offer to run a command again without confinement (the reactive offer after a confined run) | `Kept confined: <program> · not run again.` (`<program>` is the bare program name, never an argument; the same argv is not offered again in this session) | [unit 8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) §3.9 |
+| The first command the **reviewer** let run in a chat (`on` only) | `A reviewer model approved <program> without asking you. It can be wrong · /permissions has the details.` (once per chat; `<program>` is the bare program name, never an argument) | [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) §2.2, [ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) |
+| The first time the reviewer could not answer (a timeout or an error) in a chat | `The reviewer could not answer, so you were asked. /doctor has the details.` (once per chat) | the same |
+| The reviewer failed three times in a row | `The reviewer is paused for this chat: it failed 3 times in a row.` (once; `/clear` and a reseat reset it) | the same |
+
+**The set is closed**: no other MVP-5 fact draws a notice, the first covered file change of a session is the one row that teaches undo (OD-U6-16) and the first model proposal ever the one that teaches Notes (OD-U4-5). **`/undo`'s own result is no transcript line**
+([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) never edits the transcript and writes no session row): the result of `/undo` is its persistent Done step and the content-free
+`session:undo_applied` event. `/remember`'s result is a three-second notification on the hint row, never a transcript line; the model's own auto-save, which the person did not ask for in that turn, **does** leave one (the `saved note` row).
+A tool row whose write undo could not cover says so itself, each time ([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §3).
+
+A note waiting in the inbox is also the status segment `notes +N` ([surface-language.md](surface-language.md#proposed-surface-additions--mvp-5): the ladder gives up `instr` first, then `notes`). A normal build with nothing notable
+draws **no** notice line at all; the status segment `instr N` and `/context` are the always-available facts, and `session:context_loaded` is the machine one.
+
+### 4. The mode text when OS confinement is active
+
+[ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) changes the sentence `auto` says about itself, **only** where confinement is active (macOS or Linux,
+`[preferences].confinement = "auto"`, the host able to wrap). It appears in the `/mode` popup's effect text for `auto` (the line under the highlighted mode), in the notification on switching into it and in the
+startup-default confirmation; the other three modes do not change, because only `auto` runs commands unasked. The words are [unit 8's](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) (its §2.2), where one pure function in `mode-effects.ts`
+takes the mode and the confinement state and returns the strings. The *base* sentence is [ADR-0154](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) §6's, the one wording after unit 2 (`File edits, network calls and MCP tools run unasked; a verify command asks once per kind until a file edit pauses it; other commands ask; protected paths stay refused.`); the two variants below are **derived from it**, not restated independently (the replaced one keeps the first and last clauses and puts the confinement clause between them):
+
+| Confinement | `auto` effect under the list | Notification after a change into `auto` (at most 54 columns, `auto mode · ` included) |
+|-------------|------------------------------|--------------------------------------------------------------------------------------|
+| active | the sentence is **replaced** (not appended to): `File edits, network calls and MCP tools run unasked; commands run confined (no network, writes only in the workspace) and ask when they need to leave it; protected paths stay refused.` | `auto mode · commands confined; actions run unasked` |
+| unavailable here (`<reason>` from the closed table of unit 8) | the base sentence, then ` Commands are not confined here: <reason>.` | the base short one: `auto mode · commands ask; granted actions run unasked` |
+| off (the operator's setting), or not yet known | the base sentence, unchanged | unchanged |
+
+There is **no status-line segment** for confinement ([surface-language.md](surface-language.md#proposed-surface-additions--mvp-5)): a fact about commands is stated where commands are decided, never as a second source that could drift from the card.
+
+**The reviewer's clause** *(proposed — OD-CS4; unit 9's design review fixes the words)*: only when `[reviewer].mode` is `on` **and the reviewer can act**, which is where OS confinement is unavailable, off or `workspace-too-broad` (with confinement active it is idle and the clause would be false, so it is absent), the full `auto` effect gains one sentence,
+`A second model may approve unfamiliar commands that would otherwise ask.`, after whichever sentence above applies. The short notification is unchanged, and `shadow` adds nothing (it records and never decides).
+
+[ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) adds a shorter clause to the effect text of `accept-edits` and `auto` whenever undo is on: `/undo reverts file-tool changes, not commands`
+(final copy fixed by the unit). The mode table's `auto` row is [command-permissions.md](command-permissions.md#proposed-command-classes-the-verify-kind-reasons-and-decisions--mvp-5)'s; these clauses are only its words.
+The approval card's rule carries the mode (`Approval needed · auto mode`) in every mode.
+
+### 5. Notes in a session
+
+- **`/remember`** saves what the person typed, at once, to the project's Notes (`--global`: the operator's global Notes); its result is one **notification** (never a transcript line). Nothing is sent to the model by it.
+- **What the model writes.** A proposal is the model's own one-line **summary** (at most 120 characters), an optional short body and a **quote**: an exact stretch of the person's own typed words (or their own answer to an `ask_user`) from this session, which is the evidence.
+  The note keeps the quote, and `/notes` shows it as `from your words: <quote>`. The popups and commands are otherwise unchanged ([notes.md](notes.md)).
+- **Capture** follows `[notes].capture` ([config-spec.md](../contracts/config-spec.md)): in `auto` a model proposal that passes the quote rule **and the auto-save content gate** (project scope; nothing the sanitiser flags, no link, code or secret-shaped text,
+  no lead-in that talks to the agent, no duplicate, the rate limits, and no network, OS or MCP tool run in this chat) is **saved immediately, visibly and undoably** (the `saved note "<summary>" · /notes` line of [§3](#3-notice-lines-a-closed-set), and `d` or `Delete`
+  in `/notes` removes it); anything else waits in the **inbox**, shown by `notes +N` and in `/notes`. A **global** proposal always waits there: only the person creates a global note directly (`/remember --global`, or by moving a note).
+  A proposal never changes what the model reads in the **current** turn: the region is captured once per turn, so a saved note is in the next turn's request.
+- Notes are **context, never instruction**: they sit below the instruction sections in the region and cannot set a mode, a grant or a scope (S8). They are never exported with the session
+  and never enter `history.db` ([notes.md](notes.md)). That a model-written text persists across sessions is an accepted, recorded risk bounded by the gate above ([ADR-0153](../../decisions/0153-relavium-keeps-project-and-global-notes.md)).
+
+### 6. Undo in a session
+
+([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) owns the store, the popup's three steps and the revert; this is the session's side.) `/undo` opens at an **idle prompt only** (no turn, card or
+sheet open), like every popup, in a chat and in the chat the Home hosts; on a plain, `--json` or one-shot chat it says `Undo is not available in this chat.`
+
+- **The first change teaches, once.** The first covered file change of a session adds one dim transcript notice (`Undo is on for this chat · /undo reverts the agent's file changes.` and the scope line below, [§3](#3-notice-lines-a-closed-set)); an uncovered write says so on its own tool row each time. Undo is otherwise silent when it works.
+- **The scope line, word for word,** at the top of every step it fits and in the empty state: `Undo covers edits and file operations by the agent's file tools, not files changed by commands.` A command's writes are
+  never captured: an approved command that changed files is a command, and it keeps asking as the policy decides.
+- **What a revert does.** The list is by *undo turn* (`#u`: a counter of turns that changed a covered file, independent of the transcript's turn count). Choosing turn *k* reverts turn *k* **and every later turn**, newest first.
+  A file is restored only when it **still equals the state the agent left**; one that changed since is **kept**, with the reason (`changed since`, `gone now`, `exists now`, and the rest of the closed set), and nothing is overwritten.
+  A file the agent created is deleted only if unchanged; a file the agent deleted is recreated with the platform's default permissions and the result says so. The Confirm step is answered by `Ctrl+Y` through the popup host's chord guard.
+- **The result is the Done step.** It persists until closed and lists each file as `restored`, `deleted`, `moved back`, `kept` or `failed`, with the reason for a kept file. **`/undo` itself writes nothing to the transcript** (the undo never edits
+  it and writes no session row); the content-free `session:undo_applied` event (`{ turn, files, restored, deleted, skipped }`) is the record.
+- **A revert is a write.** It records the project's write mark and advances the session's write epoch once if it changed anything, so a verify-kind grant is paused by it and a remembered command asks again
+  ([command-permissions.md](command-permissions.md#the-verify-kind)).
+- **The model is told.** The next user message carries one host-authored, closed-vocabulary note that the earlier file changes were reverted and that files should be read again before they are edited; its text is
+  [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §7's and is delivered through the context region, never stored as transcript text. Neither its tools nor its prompt say that undo exists.
+- **With undo off.** `[undo].enabled = false` (the operator's global setting): nothing is captured and the popup says so in its body.
+
+### 7. Type-ahead: queue messages while a turn runs
+
+([ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md); unit 7.) Today a key typed while a turn runs is dropped by the composer (it only counts as foreign-key evidence for a card's guards).
+With the queue the prompt stays **drawn and live** during a turn, and a plain message submitted there is queued instead of lost. Interactive only, full-screen and inline alike; the plain, `--json` and `-p` drivers read one line
+or one prompt and have no composer, so no queue; the Home's own prompt has none either (nothing runs behind it).
+
+**What queues.** The chat is *busy* when a turn runs, a `!` command runs, or a submit (a compaction, a command that has not returned) is in flight, with no card holding the screen. While busy the composer accepts characters, the editor
+motions, history recall, the `@` picker and paste; the `/` palette, `Ctrl+R` search and `Shift+Tab` stay inert.
+
+1. **`Enter` on a plain message queues it**: the composer clears and the strip shows it. A `/` or `!` line is **refused** with `Commands and ! lines run when the chat is idle` and stays in the composer: a command that waited in a queue
+   would run unattended later, under authority given at another moment.
+2. **At most 8 messages.** The ninth is refused with `Queue is full (8) · send or edit one first` and the draft stays. Bounds per message and per queue: the limit a sent message has, else 64 KiB and 256 KiB *(proposed — OD-Q3)*.
+3. **The queue holds the text and the `@path` markers as paths.** File contents are read **at release**, through the same read floors as a typed submit, so the model gets the file as it is then. A release whose file cannot be read puts the message
+   back at the head, pauses the queue and says why; nothing is sent.
+4. **Never persisted and never sent early.** The queue lives in the chat host's memory: no `history.db` row, no session record, no event, no input-history entry (the text joins the recall history when it is released), no export, no `/copy`.
+
+**When it releases** (one pure function decides, and a table test covers every row). One message per idle moment:
+
+| Fact | The first message is released? |
+|------|--------------------------------|
+| The last turn completed cleanly | yes, if the rest of the table allows |
+| The turn ended by `Esc`, `Ctrl+C` or a checkpoint "stop", or ended `failed`, `denied`, `turn_limit`, `budget_exceeded` or in any other non-clean way | **no: the queue is paused** |
+| The turn ended by a steer's own stop | yes: the steered message, whatever the outcome |
+| A turn, a `!` command, a compaction or another submit is in flight; a sheet, popup, native prompt, the palette, search or the `@` picker is open | no: wait; it releases when the reason ends |
+| The queue is paused | no |
+
+**Pause, resume, discard.** `Esc` while a turn runs stops it, as always, **and pauses the queue** (the pause is set before the abort is signalled, so a release cannot win the race; a draft survives it). A paused queue shows
+`Queued 2 · paused · Enter sends the first · [Ctrl+C] discards`. On an idle chat with an empty draft `Enter` sends the first message and un-pauses it; typing a new message and pressing `Enter` sends that at once and leaves the queue
+paused. `Ctrl+C` clears one layer a press: on an idle chat the draft, then a paused queue, then it arms the exit; while a turn runs it interrupts and pauses, and the exit hint names the cost
+(`Interrupting · press Ctrl+C again to end the session (3 queued messages are discarded)`, *proposed — OD-Q4*, a row of [the interrupt keymap](#the-interrupt-keymap--mvp-4-adr-0115)).
+
+**Send now (steer).** `Alt+Enter` stops the running turn and sends the **draft** as the next turn, ahead of the queue. It is live only while a turn runs, the draft is non-blank and a plain message, and no sheet, popup or overlay is
+open; at an idle chat it does nothing and is not offered. In one synchronous step the draft becomes the head of the queue with a steer mark and the queue un-pauses, then the abort is signalled, the one `Esc` performs: the turn is kept
+as a content-free interrupted marker ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)) so the model sees that it was interrupted and then reads the correction. It acts on the draft only, never on
+the queue, so a held key cannot chain; to send a message that is **already queued**, stop with `Esc` and press `Enter` on the empty prompt. Injecting the message into the running turn would put a user row inside a turn and is
+not part of MVP-5 (OD-Q5). Steer is on the milestone's cut line.
+
+**A card is never answered by typing.**
+
+1. **A sheet owns the keyboard.** While any sheet is open (an approval card, the agent's question, the checkpoint, the instruction consent sheet) the composer receives **no key and no paste**; the draft and the queue keep their contents byte
+   for byte and return when it closes. Keys typed at the sheet are **dropped, not buffered** (buffering them into a hidden draft would turn "yes" meant for the card into a message to the model). The strip, which belongs to the prompt block,
+   is not drawn under a sheet.
+2. **Typed or pasted input never answers a card**, and a queued message is never delivered to a card, a question, a checkpoint or a consent. The new keys are not answer chords, are ignored by every card reducer and are foreign keys at a card;
+   `Alt+Enter` is never the `Enter` that confirms a `Ctrl+G` or `Ctrl+O` step. A terminal that sends `Esc` then `Enter` inside its escape window delivers `Alt+Enter`: at a card that is a no-op, not an answer, and the person presses `Esc` again.
+3. **Every key and paste that reaches the chat is foreign-key evidence**, recorded before the composer, the queue or a card sees it, whatever the composer then does with it: a printable key kept in a draft, `Enter` that queues, deletions and motions,
+   history recall, the `@` picker's keys, a paste, the steer chord, the queue chords and every key a sheet swallows. The premise of [ADR-0129](../../decisions/0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md) note 9, that the composer drops the key, no longer holds, and ADR-0157 amends it. **A release is not a key**: sending a queued message is a host action, no evidence and no reset of any guard. Every guard keeps its value
+   and its origin (dwell 400 ms, quiet gap 300 ms, typing window 1.5 s, lockout 2 s, the Enter confirmation window, the question card's 250 ms settle).
+4. **The agent's question card waits out the typing that came before it** *(proposed — OD-Q2, recommended)*: when it opens it records the time of the last foreign key; until 1.5 s have passed since that time every key but `Esc` and `Ctrl+C` is
+   swallowed with the hint `Typed keys are ignored for a moment`, and each swallowed key restarts the wait. A person who was not typing waits for nothing.
+
+**Keys** *(proposed; the key-capture spike fixes the chords: OD-C and OD-Q1)*. This is the one table of the queue's keys; [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) §10,
+[unit 7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md) and [surface-language.md](surface-language.md#8-glyphs-and-keys) carry it word for word:
+
+| Operation | Key | Live when |
+|---|---|---|
+| Queue the draft | `Enter` | the chat is busy and the draft is a plain message |
+| Send the draft now (steer) | `Alt+Enter` | a turn runs, the draft is not empty, no sheet |
+| Take the last queued message back into the composer | `Alt+↑` | the queue is not empty and the draft is empty |
+| Send the first queued message | `Esc`, then `Enter` | `Esc` stops the running turn and pauses the queue; at the idle, empty prompt `Enter` sends the first queued message and un-pauses |
+| Clear one layer a press, then leave | `Ctrl+C` | idle: the draft, then a paused queue (discarded), then it arms the exit; a turn runs: it interrupts and pauses (*proposed, OD-Q4*) |
+| Stop and pause | `Esc` | a turn runs |
+
+Each new key is a `CHAT_KEYS` row ([`chat-keys.ts`](../../../apps/cli/src/render/tui/chat-keys.ts)) that a test presses on a mounted chat in the state where it is live, so `/help` cannot name a key that does nothing; a verb names no key:
+
+| Row | `keys` | `verb` |
+|-----|--------|--------|
+| `queue` | `Enter` | `while a turn runs, queue what you typed to send when it ends` |
+| `sendNow` | `Alt+Enter` | `stop the running turn and send what you typed` |
+| `queueRecall` | `Alt+↑` | `take the last queued message back into the prompt to edit it` |
+| `stop` (existing) | `Esc` | the existing verb gains `; queued messages wait` |
+| `interrupt` (existing) | `Ctrl+C` | the existing verb says the ladder: `clear what you typed, then a paused queue; on an empty prompt press twice to end the chat` |
+
+`Alt+Enter` is **not guaranteed to reach the program**: a terminal may bind it itself (some use it for full screen) or send it differently. The unit's key-capture spike (tmux, VS Code, iTerm2, Windows Terminal, the macOS Terminal with and
+without "Option as Meta", over SSH) decides; if it is unavailable the unit picks another bracketed chord that is none of `Ctrl+Y`, `Ctrl+G`, `Ctrl+O`, `Ctrl+N`, `Ctrl+R`, none the editor or the question card owns and neither `Esc` nor `Ctrl+C`
+(`Alt+S` is a candidate), and this page and `CHAT_KEYS` change together. **A terminal without a steer key loses a convenience, not a capability:** `Esc` stops the turn and pauses the queue, and `Enter` then sends the draft at once (on an empty prompt, the first queued message), in two keys.
+
+**The strip and the hint** (drawing, not a screenshot; copied from ADR-0157's frame):
+
+```text
+   Queued 3 · next when this turn ends
+   1  also add a test for the empty cart
+   2  then update the README
+   3  run the tests again
+ › and make the error message friendlier
+ ────────────────────────────────────────────────────────────────────────
+ provider · model · ask · 42 turns · $0.1235 · ctx 18%
+ Enter queue · [Alt+Enter] send now · Esc stops the turn
+```
+
+- The strip is host-drawn in the prompt block: the header `Queued <n> · next when this turn ends`, then at most three rows `<i>  <first line>`; with more than three it shows the first, `… <m> more` and the last. **At most four rows at 80×24**, in both
+  renderers, **no timer and no repaint but on an event**. Each row is the message's first line cut to the width through the composer's own display path (controls and bidirectional marks handled, host glyphs blanked), so a paste cannot forge host chrome.
+  State is words: `paused` is a word, never a colour.
+- The hint row follows the legend grammar: `Alt+Enter` is a bracketed key, `Enter` and `Esc` are plain, the verbs are lower-case imperatives, and the exit key is `Esc` (class `decide`: it stops the turn and pauses the queue).
+
+**Lifecycle.** `/clear`, `/resume` and a new session **discard** the queue (`/clear` says `Cleared · 3 queued messages discarded`); a `/models` reseat **keeps it, paused** and says `<n> queued messages kept and paused · they will go to the new model`; leaving the chat, a crash and a closed terminal lose
+it (never persisted).
+
+### 8. What each boundary does
+
+| Item | `/clear` | `/models` reseat | `chat resume` (a new process) | A chat in the Home |
+|------|----------|------------------|-------------------------------|--------------------|
+| Instruction sources and rules | rediscovered, the ledger consulted again; a sheet only for what asks (a source **skipped in this process is not asked again**) | **reused: the loaded bundle is kept**, nothing is re-read or re-asked | rediscovered: **a session never inherits consent** | each chat build discovers afresh |
+| Skills catalogue | rescanned | reused (the loaded bundle) | rescanned | rescanned |
+| Active skills, rules and nested files (`session_active_context`) | **dropped** (a new session id) | kept: the held bytes are re-projected on each request and re-hashed **in memory** (no file work on the capture path) | kept, each file **verified against disk** now; a changed file is dropped with a notice (as at a `/context` reload) | as the chat |
+| Notes | re-read | reused (the index is re-read when the store changes, never per turn) | re-read | re-read |
+| Notes inbox (pending proposals) | stays in the store | stays | stays | stays |
+| Exact-argv, tool-level and kind approvals (the approval cache, the write epoch) | **lost** | **lost** (a new model is a new trust context, [ADR-0057](../../decisions/0057-cli-chat-modes-and-per-tool-approval.md)) | **lost** | lost when the chat ends |
+| Remembered commands (the project store) | stay | stay | stay | stay |
+| Undo index (`undo-v1/<sessionId>`) | a **new** session id: the new chat starts empty; the old session's snapshots stay until retention and are reachable by resuming that session | the same id: continues, turn numbers continue | the same id: its earlier turns are listed, subject to retention and the per-file conflict check | per chat |
+| Type-ahead queue | **discarded**: `Cleared · <n> queued messages discarded` | kept, **paused** | not applicable (in memory) | discarded when the chat ends; the Home itself has none |
+| Mode | the configured starting mode (unchanged) | the configured starting mode (unchanged) | the configured starting mode | as the chat |
+| OS confinement | the process's cached state; the unavailable notice is said once per session | the same | detected in the new process | as the chat |
+
+`/compact` and `/trim` change the conversation window and nothing in this table: the region is independent of the window and the summary gates ([ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md)); a `memory: none` agent
+gets no region and no environment tail at all.
+
+### 9. The reviewer in a session
+
+([ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md); [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) owns the algorithm, the prompt and the corpus; the operator's `[reviewer]` table is [config-spec.md](../contracts/config-spec.md)'s.)
+The reviewer is an optional **second model** that may turn one kind of question into a run, **opt-in and off by default**; this is only what a person sees of it. It is **not a security boundary**: where OS confinement is unavailable its approval is the only layer between an unfamiliar command and its execution, and the damage is bounded by the class gate (C2 only), the floors, undo (the file tools only) and the decision record, not by the model.
+
+- **Where it acts.** Only the question that would otherwise be shown: in `auto`, a **C2** command (an unrecognised one) that nothing approved and that OS confinement does not replace the question for, that is, where confinement is unavailable, off or `workspace-too-broad`. It names no protected path or instruction file and is not C3, a file operation as a command, an escalation (the reactive offer included) or an egress, OS, MCP or file-write action. Nothing else is ever sent to it. **With confinement active it is idle**: the command already runs confined without a card, so there is no question (`shadow` still consults it and records, for measurement).
+- **What approve does.** The command runs **without a card**, exactly as an unconfined `auto` command runs today (there is no confinement to apply, by construction), is **not remembered**, creates **no grant** and writes no write mark beyond what the ordinary approval would. The tool line carries the short suffix **`· reviewed`** (while the call is in flight `· reviewing`; both need a host-fact channel keyed by the call id, *proposed — OD-U9-11*, and without one only `· reviewed` ships). The first approval of a chat adds one dim notice ([§3](#3-notice-lines-a-closed-set)). The decision is recorded in the content-free decision record as a reviewer pass.
+- **What abstain does.** Any other outcome (a doubtful verdict, a parse failure, a refusal, a timeout, a provider error, a budget refusal) is an abstention, and **the normal card appears** with the reason row `Asked because: the reviewer was not sure` (code `reviewer_abstained`, the one code for every consulted outcome that did not approve). A call that is **not made** (the call cap reached, the failure breaker tripped, a pause for the turn, the gate saying no, the reviewer off or unavailable) is a **skip**: the card shows its usual reason and the reviewer was not consulted. Nothing about the reviewer's verdict reaches the model.
+- **`shadow`.** The call is made and recorded; the card appears exactly as it does today. A person measures the reviewer this way before turning it `on`.
+- **Where it shows.** `/permissions`: `Reviewer: off`, `Reviewer: shadow` or `Reviewer: on · <model>` ([command-permissions.md](command-permissions.md)); `/doctor`: a `reviewer` row; `/mode`: the clause of [§4](#4-the-mode-text-when-os-confinement-is-active); `/cost`: a `Reviewer` line with the calls it made and their price (an in-memory tally of this process, so it reads `this run` after a resume; the total and the per-model rows stay complete); the tool line suffix and the reason row above. **No new command and no status segment.**
+- **Where it does not act.** `ask`, `accept-edits` and `plan`; `-p` (mode `ask`); workflow nodes; `invoke_agent` children; a chat where OS confinement is active (it is idle there); and any chat whose reviewer is `off`.
+
+### 10. Pins (tests the build must carry)
+
+1. A build with nothing that asks opens no sheet and draws no notice; a build with one asking source opens exactly one sheet and the first turn does not start until it closes.
+2. The consent sheet has exactly two answers: `Ctrl+N`, `Esc` and `Ctrl+C` load nothing and write no ledger line, and the skip is remembered for the process (`/clear` and a reseat do not ask again; `/context` `[r]` does); `Ctrl+Y` inside the guards writes one `approved` entry per source; a `Ctrl+Y` inside the dwell or lockout answers nothing; a `/models` reseat re-reads and re-asks nothing.
+3. A file whose text contains `[Ctrl+Y] Approve` or a key token cannot forge a key on the sheet or in `[v]` (scrubbed, S14).
+4. A non-interactive driver never opens a sheet, loads only an exact approved hash, and writes its stderr lines, never stdout lines; `--json` stdout stays schema-valid.
+5. The notice table: each row appears once at its trigger (the first-change undo notice once per session; the Notes teaching notice once ever; the no-project notice once per build; the `Kept confined` notice once per refused offer; the three reviewer notices once per chat), none appears on a quiet build, each interactive notice names a file only by the sanitised relative path, and `/undo`'s own result and `/remember`'s are no transcript line.
+6. The `auto` mode text is exactly the table of §4 (active replaces the base sentence; unavailable appends the clause; off and unknown change nothing), in the popup, the notification, the confirmation and the typed list; the reviewer clause appears only with `on` and only where the reviewer can act (not with confinement active); no status segment shows confinement or the reviewer.
+7. `/undo`: opens only at idle; the scope line is verbatim; the first covered change of a session shows the teaching notice once; a changed file is kept and never overwritten; a revert of turn *k* includes every later turn; a revert is a write (the write epoch advances, a remembered command asks again); the transcript gains no line and the event carries no file name or content.
+8. The queue: 8 messages at most, the ninth refused with `Queue is full (8) · send or edit one first`; `/`- and `!`-lines refused with their sentence; each message is its own turn; the release table row by row; an error, abort, turn limit or checkpoint stop pauses it; `Esc` and the first `Ctrl+C` pause it before the abort is signalled; `Alt+Enter` acts on the draft only and a held key sends once.
+9. **A card is never answered by queued or typed-ahead text:** with each card kind open, a held or typed key and `Alt+Enter` change no guard outcome, the draft and the queue survive byte for byte, and no text enters the queue; a release is no evidence and resets no guard; the question card waits out typing. A mutation that routes typed text to a card turns a test red.
+10. The boundary table, cell by cell, for the approval cache, the active set, the undo index and the queue.
+11. `chat-keys.test.ts` presses `queue`, `sendNow` and `queueRecall` on a mounted chat and checks each does what its verb says; the `interrupt` verb says the ladder; a verb names no key.
+12. The reviewer: the suffix `· reviewed` appears only on a reviewer pass; an abstention shows the normal card with `reviewer_abstained` and says nothing else; `off` and `shadow` change no card; no new command, flag or status segment exists for it.
+13. A model-saved note shows its whole summary in the `saved note` line and its quote as `from your words:` in `/notes`; a global proposal reaches the inbox, never the store directly.
