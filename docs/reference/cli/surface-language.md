@@ -286,7 +286,7 @@ Also update the page that owns the surface (§ See also), never this page's tabl
 
 ## Proposed surface additions — MVP-5
 
-**Approved design, unshipped — 2026-11-29.** Decided by the Proposed ADRs
+**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Decided by the Proposed ADRs
 [0151 (instruction files)](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md),
 [0153 (Notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md),
 [0154 (asking in `auto`)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md),
@@ -294,7 +294,7 @@ Also update the page that owns the surface (§ See also), never this page's tabl
 [0156 (OS confinement)](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md),
 [0157 (the type-ahead queue)](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) and
 [0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md), which apply
-[ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) to the new surfaces; the maintainer has not accepted them. Planned in
+[ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) to the new surfaces; Proposed, not yet accepted by the maintainer. Planned in
 [MVP-5 unit 2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md), [3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md),
 [4](../../roadmap/phases/mvp-5/unit-4-notes.md), [5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md),
 [6](../../roadmap/phases/mvp-5/unit-6-undo.md), [7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md),
@@ -302,7 +302,7 @@ Also update the page that owns the surface (§ See also), never this page's tabl
 [mvp-5.md](../../roadmap/phases/mvp-5.md). **Nothing here is built and nothing was run.** The tables above describe the built language; this section is
 what changes in them, and a row here becomes a row there when its unit lands. It adds **no surface class, no group and no glyph**: the language stays two
 kinds of surface (popup and sheet) plus status segments and notifications, and every new surface exists inline with the same content and keys. Names marked
-*(proposed — OD-SLn)* are the smallest reasonable choice where the decisions are silent; the owning unit's design review fixes them.
+*(proposed — OD-SLn)* are the smallest reasonable choice where the decisions are silent; the owning unit's design review fixes them, and [the list at the end of this section](#open-decisions-of-this-section) defines each id.
 
 ### 1. The registry: counts and classes
 
@@ -337,7 +337,7 @@ Two rows join the sheet-rule table of [§4.1](#41-the-sheet-frame); no other she
 | Approval (a file edit, a command, a network, OS or MCP action) | `Approval needed · <mode> mode`, with `<mode>` one of `ask`, `accept-edits`, `auto` (`plan` shows no card). Widest: `Approval needed · accept-edits mode`, 35 columns, beside the 26-column clock at 80 columns | yes |
 | Instruction consent (a system-started question at a session build) | `Instruction files` | yes |
 
-- **The family-grant confirmation is not a sheet.** `Ctrl+G` on a verify card is the existing two-step confirmation *inside* the approval card (its second step is a card of its own text, [command-permissions.md](command-permissions.md#the-verify-kind)).
+- **The kind-grant confirmation is not a sheet.** `Ctrl+G` on a verify card is the existing two-step confirmation *inside* the approval card (its second step is a card of its own text, [command-permissions.md](command-permissions.md#the-verify-kind)).
 - **The escalation card is the command card**, with the ordinary C3 rows and the reason row; it is not a new kind. Both approval variants carry two rows the built cards do not: `Kind:` (a verify command only) and `Asked because: …`
   ([command-permissions.md](command-permissions.md#the-mode-label-and-the-reason-row)), above the key rows, inside the 12-row budget at 80×24 (the command's argument rows give way first).
 - **Sheet frame of the instruction consent** (drawing, not a screenshot; the frame and every string are [unit 3's](../../roadmap/phases/mvp-5/unit-3-instruction-files.md) §2.2, which [instruction-files.md](instruction-files.md) follows):
@@ -365,10 +365,10 @@ The row's text is repository-origin, so it passes the consent-surface scrub (`<U
 | --- | --- | --- | --- |
 | `/context` | popup; chats | a list of the region's sections and sources, and a detail step for one source (`Enter`) | `↑/↓ select · Enter details · [r] reload · [t] withdraw · [c] copy · Esc close`, and on an auto-accepted row `[a] approve` joins it ([instruction-files.md](instruction-files.md)). `[c] copy` puts the report on the clipboard as text (paths, statuses, counts and fingerprints), never a file's body. At the popup's 68 columns the optional items drop in this order: `↑/↓ select`, `[c] copy`, `[t] withdraw`, `[r] reload`; `Enter details` and `Esc close` never *(proposed — OD-SL1)* |
 | `/undo` | popup, a flow; chats | `Check · Confirm · Done` (the rail of §4.2) | the confirmation is answered by `Ctrl+Y` through the popup host's chord guard and by nothing else; `Esc` steps back and `Ctrl+C` closes; neither reverts anything; the Done step persists until closed and is the result: **no transcript line** ([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §6). Its rows use the table's glyphs with their words: `✓ restored`, `✓ deleted`, `✓ moved back`, `⊘ kept`, `✗ failed` |
-| `/notes` | popup; Home and chats | Inbox, Project and Global lists; a detail; an edit step; a Done step after a write | [notes.md](notes.md); the detail of a note the model proposed shows `from your words: <quote>`; an edit is a native-prompt text step or the `$EDITOR` hatch, because a popup has no free-text field of its own |
-| `/skills` | popup; Home and chats | two lists (Skills, Rules; `←/→`), a detail and an approval step | [skills.md](skills.md); `Enter` opens the detail and **never puts text in the prompt**, in a chat `[u]` uses a skill now, `[d]` stops an active one and `[t]` offers a skipped project source for approval again; a popup never sends; **on the Home it is read-only**: `[u]`, `[d]` and `[t]` are absent (all three are chat-only) |
+| `/notes` | popup; Home and chats | Inbox, Project and Global lists; a detail; an edit step; a Done step after a write | [notes.md](notes.md); the detail of a note the model proposed shows `from your words: <quote>`; an edit is a native-prompt text step or the `$EDITOR` hatch, because a popup has no free-text field of its own. Keys: Inbox `[a]` accept (a global proposal behind an armed `Enter` line), `[n]` dismiss, `[e]` edit; Project and Global `[p]` pin or unpin, `[k]` keep, `[e]` edit, `[m]` move (an armed line), `[d]` or `Delete` delete (an armed `Enter` line, never a single key), `[x]` export this scope, the letter `/workflows` uses for export |
+| `/skills` | popup; Home and chats | two lists (Skills, Rules; `←/→`), a detail and an approval step | [skills.md](skills.md); `Enter` opens the detail and **never puts text in the prompt**, in a chat `[u]` uses a skill now, `[d]` deactivates an active one, `[a]` approves a project skill or rule that is not approved (a step answered by `Ctrl+Y` alone) and `[c]` copies; `[t]` does nothing there; a popup never sends; **on the Home it is read-only**: `[u]`, `[d]` and `[a]` are absent (all three are chat-only) |
 | `/init` | popup; Home | `Check · Confirm · AGENTS.md · Done` when the skeleton is offered, else unchanged | [commands.md](commands.md#init-and-doctor) |
-| `/permissions` | popup | its three added sections, in one list, and the line `Reviewer: off`, `Reviewer: shadow` or `Reviewer: on · <model>` | [command-permissions.md](command-permissions.md#permissions-kinds-tools-and-decisions) |
+| `/permissions` | popup | its three added sections, in one list, and the line `Reviewer: off`, `Reviewer: shadow` or `Reviewer: on · <model>` with, when it is not `off`, two plain sentences of risk and how to turn it off (the words are [command-permissions.md](command-permissions.md)'s) | [command-permissions.md](command-permissions.md#permissions-kinds-tools-and-decisions) |
 
 `/doctor` and `/cost` gain **rows, not steps**: `/doctor` an `Instructions` section, a `confinement` row and a `reviewer` row ([commands.md](commands.md#init-and-doctor)); `/cost` a `Reviewer` line with the calls the reviewer made and their price ([chat-session.md](chat-session.md#9-the-reviewer-in-a-session)). Neither adds a surface.
 
@@ -463,8 +463,9 @@ clock's text is unchanged when it rings; and a surface that cannot ring (the inl
 | **`Queued <n>`**, **`paused`** | the queue strip's header and its state word: `Queued 3 · next when this turn ends`, `Queued 2 · paused · Enter sends the first · [Ctrl+C] discards` |
 | **`kept`** | an undo row that was not changed because the file changed since; never "skipped" or "failed" for that case |
 | **`· reviewed`**, **`Reviewer: …`** | the reviewer ([ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)): the tool-line suffix on a command it let run without a card (`· reviewing` while it is in flight, *proposed — OD-U9-11*); the `/permissions` line (`off`, `shadow`, `on · <model>`); the card's reason `Asked because: the reviewer was not sure` (code `reviewer_abstained`). Words only, no glyph and no colour, and never a status segment |
+| **`Risk: …`** | a dim row of the `/mode` `auto` full view, one per active exposure (network, MCP and OS actions run without asking; a second model may approve commands; commands are not confined); lower-case clause after the colon; the word `Risk:` is the carrier, never a colour or a glyph ([chat-session.md](chat-session.md#4-the-mode-text-when-os-confinement-is-active) owns the three strings) |
 | **`from your words: <quote>`** | the label of the quote a model-proposed note carries, in the `/notes` detail; the quote is the person's own typed text, drawn through the popup scrub |
-| **`Skip this session`**, **`Approve`** | the two answers of the instruction consent sheet; `Skip` joins the permission family of [ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) §4 by a dated note |
+| **`Approve`**, **`Skip this session`** | the two answers of the instruction consent sheet. `Approve` is the **gate-family** verb of [ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) §4 (the family is Approve, Reject); `Skip` is **not in ADR-0145** and is a **proposed addition to that vocabulary**, recorded by a dated note on the ADR when it is accepted (it is not a permission-family verb) |
 
 The copy rules of §2 apply unchanged: English, lower-case imperative verbs in a legend, ` · ` as the one separator, brackets for chords, and **no shell remedy inside the TUI** (`no-shell-remedy.test.ts` covers every new string).
 
@@ -472,7 +473,7 @@ The copy rules of §2 apply unchanged: English, lower-case imperative verbs in a
 
 - **No role is added to the glyph table** (it stays 30 roles). The status segment uses `warning`; the queue strip uses a number and a word; the bell is not drawn. `glyph-table-only.test.ts` therefore needs no new allow-list entry.
 - **Keys.** Three rows join `CHAT_KEYS` ([`chat-keys.ts`](../../../apps/cli/src/render/tui/chat-keys.ts)) and two existing verbs change: `Enter` while a turn runs (queue a message), `Alt+Enter` (send now) and `Alt+↑` (take the last queued message back); `stop` gains `; queued messages wait` and `interrupt` says the `Ctrl+C` ladder
-  ([chat-session.md](chat-session.md#7-type-ahead-queue-messages-while-a-turn-runs)). The queue's keys are **one table**, the same word for word in [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) §10, [unit 7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md), chat-session.md and here:
+  ([chat-session.md](chat-session.md#7-type-ahead-queue-messages-while-a-turn-runs)). The queue's keys are **one table, and this is its only home**; [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) §10, [unit 7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md) and [chat-session.md](chat-session.md#7-type-ahead-queue-messages-while-a-turn-runs) link here and do not copy it:
 
 | Operation | Key | Live when |
 |---|---|---|
@@ -496,8 +497,19 @@ The copy rules of §2 apply unchanged: English, lower-case imperative verbs in a
 4. The status line: the ladder's new steps in order (`instrTokens`, `instr`, `notes`, then `turns` and `context` as built), the restore order, the states of the table above at 80, 100 and 120 columns (with the real widths), `instr` absent without a source and under `--no-instructions`,
    the glyph present exactly when a source is skipped, truncated or pending, **no segment for confinement or the reviewer**, and **no new render-path read**.
 5. `formatTokensCompact`: every row of the table, the boundaries (`999`/`1000`, `9999`/`10000`, `999999`/`1000000`), an integer-arithmetic mutation, and `unavailable` for every non-integer input.
-6. The queue keys are rows of `CHAT_KEYS`, and the table above equals the one in chat-session.md; a verb names no key; `[Alt+Enter]` is bracketed and `Enter` is not.
-7. `no-shell-remedy.test.ts` and the surface matrix (`PRODUCT_SURFACES` rows for each new popup and the instruction sheet, in the alternate and inline renderers, with and without colour, at 80×24 and 100×30) pass.
+6. The queue keys are rows of `CHAT_KEYS`, and the implementation matches the table of §8; a verb names no key; `[Alt+Enter]` is bracketed and `Enter` is not.
+7. The popup keys: `/context` (`[r]`, `[a]`, `[t]`, `[c]`), `/skills` (`[u]`, `[d]`, `[a]`, `[c]`; `[t]` does nothing), `/notes` (`[a]`, `[n]`, `[e]`, `[p]`, `[k]`, `[m]`, `[d]` or `Delete`, `[x]`) are each pressed on a mounted popup in the state where they are live; one letter has one meaning on a surface; no key of `/notes` collides with `/workflows` `[x]`, and delete and move are never a single key; the three `Risk:` rows of the `/mode` `auto` view are exact strings.
+8. `no-shell-remedy.test.ts` and the surface matrix (`PRODUCT_SURFACES` rows for each new popup and the instruction sheet, in the alternate and inline renderers, with and without colour, at 80×24 and 100×30) pass.
+
+### Open decisions of this section
+
+| Id | Question | Smallest choice made here |
+| --- | --- | --- |
+| `OD-SL1` | In what order do `/context`'s legend items drop at the popup's 68 columns? | `↑/↓ select`, `[c] copy`, `[t] withdraw`, `[r] reload`; `Enter details` and `Esc close` never |
+| `OD-SL2` | Does the `instr` segment carry words (`instr 2 (1 skipped)`) instead of the warning marker when the width allows? | No: the marker, with the words in the notice line and in `/context` |
+| `OD-SL3` | Does a status segment drop the word `estimated` that the report shows? | Yes, for width |
+
+`OD-C` and `OD-Q4` are defined in [mvp-5.md §7.2](../../roadmap/phases/mvp-5.md#72-open-decisions) and [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md); `OD-U9-11` in [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md). The drafting-pass choices that need the maintainer are in [Awaiting the maintainer](../../roadmap/phases/mvp-5.md#73-awaiting-the-maintainer).
 
 ## See also
 

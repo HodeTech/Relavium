@@ -997,7 +997,7 @@ Provider keys are read from the **OS keychain** exactly as for `relavium run` �
 
 ## Proposed instruction consent, notices, Notes, undo and type-ahead — MVP-5
 
-**Approved design, unshipped — 2026-11-29.** Decided by the Proposed ADRs
+**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Decided by the Proposed ADRs
 [0149 (the labelled context region)](../../decisions/0149-the-model-request-has-a-labelled-context-region.md),
 [0151 (instruction files)](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md),
 [0153 (Notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md),
@@ -1005,7 +1005,7 @@ Provider keys are read from the **OS keychain** exactly as for `relavium run` �
 [0155 (undo)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
 [0156 (OS confinement)](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md),
 [0157 (the type-ahead queue)](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) and
-[0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md); the maintainer has not accepted them.
+[0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md); Proposed, not yet accepted by the maintainer.
 Planned in the [MVP-5 plan](../../roadmap/phases/mvp-5.md) and its unit plans
 [3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md), [4](../../roadmap/phases/mvp-5/unit-4-notes.md),
 [5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md), [6](../../roadmap/phases/mvp-5/unit-6-undo.md),
@@ -1015,7 +1015,7 @@ current behaviour. This section is the **session's side** of the milestone: when
 at each point. What the files, Notes and skills *are* is [instruction-files.md](instruction-files.md), [notes.md](notes.md) and
 [skills.md](skills.md); what a card asks is [command-permissions.md](command-permissions.md); the status segments and the new keys' glyphs
 are [surface-language.md](surface-language.md). Names marked *(proposed — OD-CSn)* are the smallest reasonable choice where the decisions are silent;
-the owning unit's design review fixes them.
+the owning unit's design review fixes them. The drafting-pass choices the maintainer has not yet ruled on are in [Awaiting the maintainer](../../roadmap/phases/mvp-5.md#73-awaiting-the-maintainer).
 
 ### 1. Session build and reload
 
@@ -1085,11 +1085,12 @@ the display sanitiser (terminal controls and host glyphs made inert, cut at 120 
 | The first command runs confined, unasked, in a session | `Ran <program> confined: no network, writes only in this workspace. /permissions shows how.` (`<program>` is the bare program name, never an argument) | [unit 8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) §2.5 |
 | The chat starts in `auto` or enters it and OS confinement is unavailable (not for the operator's `off`) | `Commands are not confined (<reason>), so auto asks first. /doctor has the details.` (once per session) | the same |
 | The person **refused** the offer to run a command again without confinement (the reactive offer after a confined run) | `Kept confined: <program> · not run again.` (`<program>` is the bare program name, never an argument; the same argv is not offered again in this session) | [unit 8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) §3.9 |
-| The first command the **reviewer** let run in a chat (`on` only) | `A reviewer model approved <program> without asking you. It can be wrong · /permissions has the details.` (once per chat; `<program>` is the bare program name, never an argument) | [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) §2.2, [ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) |
+| A session starts, or `/clear` begins a new one, with the **reviewer** `on` (not `off`, not `shadow`; interactive only) | `Reviewer is on: a second model may approve unfamiliar commands without asking. It can be wrong · /permissions`; where OS confinement is unavailable the text reads `Reviewer is on: a second model may approve unfamiliar commands without asking. It can be wrong. They run unconfined here · /permissions` (once per session; D101) | [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) §2.2 owns the copy, [ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) |
+| The first command the **reviewer** let run in a session (`on` only) | `A command ran without asking because the reviewer approved it. The reviewer can be wrong · /permissions` (once per session, a transcript line; no program name and no argument) | the same |
 | The first time the reviewer could not answer (a timeout or an error) in a chat | `The reviewer could not answer, so you were asked. /doctor has the details.` (once per chat) | the same |
 | The reviewer failed three times in a row | `The reviewer is paused for this chat: it failed 3 times in a row.` (once; `/clear` and a reseat reset it) | the same |
 
-**The set is closed**: no other MVP-5 fact draws a notice, the first covered file change of a session is the one row that teaches undo (OD-U6-16) and the first model proposal ever the one that teaches Notes (OD-U4-5). **`/undo`'s own result is no transcript line**
+**The set is closed**: no other MVP-5 fact draws a notice, the first covered file change of a session is the one row that teaches undo (OD-U6-16), the first model proposal ever the one that teaches Notes (OD-U4-5), and the two reviewer rows are the risk disclosure of D101. **`/undo`'s own result is no transcript line**
 ([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) never edits the transcript and writes no session row): the result of `/undo` is its persistent Done step and the content-free
 `session:undo_applied` event. `/remember`'s result is a three-second notification on the hint row, never a transcript line; the model's own auto-save, which the person did not ask for in that turn, **does** leave one (the `saved note` row).
 A tool row whose write undo could not cover says so itself, each time ([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §3).
@@ -1113,7 +1114,17 @@ takes the mode and the confinement state and returns the strings. The *base* sen
 There is **no status-line segment** for confinement ([surface-language.md](surface-language.md#proposed-surface-additions--mvp-5)): a fact about commands is stated where commands are decided, never as a second source that could drift from the card.
 
 **The reviewer's clause** *(proposed — OD-CS4; unit 9's design review fixes the words)*: only when `[reviewer].mode` is `on` **and the reviewer can act**, which is where OS confinement is unavailable, off or `workspace-too-broad` (with confinement active it is idle and the clause would be false, so it is absent), the full `auto` effect gains one sentence,
-`A second model may approve unfamiliar commands that would otherwise ask.`, after whichever sentence above applies. The short notification is unchanged, and `shadow` adds nothing (it records and never decides).
+`A second model may approve unfamiliar commands that would otherwise ask.`, after whichever sentence above applies, and before the risk rows below. The short notification is unchanged, and `shadow` adds nothing (it records and never decides).
+
+**The risk lines** *(proposed — OD-CS5; D101)*: the `full` effect of `auto` in the `/mode` popup (the view under the highlighted mode, never the short notification, which is unchanged) lists **one dim row per exposure that is active**, each a closed text that begins with the word `Risk:` so that it reads as a warning in every renderer without colour (the popup's amber and the plain `! ` lead of accessibility.md apply as for any mode that approves without a card):
+
+| Exposure | Row | Shown when |
+|----------|-----|------------|
+| Network, MCP and OS actions run without a card (D90) | `Risk: network calls, MCP tools and OS actions run without asking` | the highlighted mode is `auto` |
+| A second model may approve a command | `Risk: a second model may approve unfamiliar commands and can be wrong` | `[reviewer].mode = "on"` and the reviewer can act (never when it is idle, `shadow`, unavailable or paused) |
+| Commands are not confined | `Risk: commands are not confined here and run with your permissions` | OS confinement is unavailable, for any closed reason of unit 8 (`workspace-too-broad` included); not for the operator's `off` and not while it is active |
+
+The rows follow the effect sentence in that order, wrap at the popup width and are one string each in `mode-effects.ts` (unit 8's pure function), so the popup, the typed list and a pin read the same words. [command-permissions.md](command-permissions.md) lists the same exposures in "What `auto` can still get wrong".
 
 [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) adds a shorter clause to the effect text of `accept-edits` and `auto` whenever undo is on: `/undo reverts file-tool changes, not commands`
 (final copy fixed by the unit). The mode table's `auto` row is [command-permissions.md](command-permissions.md#proposed-command-classes-the-verify-kind-reasons-and-decisions--mvp-5)'s; these clauses are only its words.
@@ -1126,7 +1137,7 @@ The approval card's rule carries the mode (`Approval needed · auto mode`) in ev
   The note keeps the quote, and `/notes` shows it as `from your words: <quote>`. The popups and commands are otherwise unchanged ([notes.md](notes.md)).
 - **Capture** follows `[notes].capture` ([config-spec.md](../contracts/config-spec.md)): in `auto` a model proposal that passes the quote rule **and the auto-save content gate** (project scope; nothing the sanitiser flags, no link, code or secret-shaped text,
   no lead-in that talks to the agent, no duplicate, the rate limits, and no network, OS or MCP tool run in this chat) is **saved immediately, visibly and undoably** (the `saved note "<summary>" · /notes` line of [§3](#3-notice-lines-a-closed-set), and `d` or `Delete`
-  in `/notes` removes it); anything else waits in the **inbox**, shown by `notes +N` and in `/notes`. A **global** proposal always waits there: only the person creates a global note directly (`/remember --global`, or by moving a note).
+  in `/notes` removes it, as an armed `Enter` line and never a single key); anything else waits in the **inbox**, shown by `notes +N` and in `/notes`. A **global** proposal always waits there: only the person creates a global note directly (`/remember --global`, or by moving a note).
   A proposal never changes what the model reads in the **current** turn: the region is captured once per turn, so a saved note is in the next turn's request.
 - Notes are **context, never instruction**: they sit below the instruction sections in the region and cannot set a mode, a grant or a scope (S8). They are never exported with the session
   and never enter `history.db` ([notes.md](notes.md)). That a model-written text persists across sessions is an accepted, recorded risk bounded by the gate above ([ADR-0153](../../decisions/0153-relavium-keeps-project-and-global-notes.md)).
@@ -1174,7 +1185,8 @@ motions, history recall, the `@` picker and paste; the `/` palette, `Ctrl+R` sea
 | The turn ended by `Esc`, `Ctrl+C` or a checkpoint "stop", or ended `failed`, `denied`, `turn_limit`, `budget_exceeded` or in any other non-clean way | **no: the queue is paused** |
 | The turn ended by a steer's own stop | yes: the steered message, whatever the outcome |
 | A turn, a `!` command, a compaction or another submit is in flight; a sheet, popup, native prompt, the palette, search or the `@` picker is open | no: wait; it releases when the reason ends |
-| The queue is paused | no |
+| The queue is paused | no, with one exception: the steered message (the steer paragraph below) is the person's explicit send and releases whatever the pause state; the messages behind it stay |
+| A steer was used while the queue was paused (an earlier `Esc` paused it) | the steered message releases when its turn settles; **the queue stays paused after it** and sends its first message only on the person's `Enter` on the empty prompt |
 
 **Pause, resume, discard.** `Esc` while a turn runs stops it, as always, **and pauses the queue** (the pause is set before the abort is signalled, so a release cannot win the race; a draft survives it). A paused queue shows
 `Queued 2 · paused · Enter sends the first · [Ctrl+C] discards`. On an idle chat with an empty draft `Enter` sends the first message and un-pauses it; typing a new message and pressing `Enter` sends that at once and leaves the queue
@@ -1182,9 +1194,8 @@ paused. `Ctrl+C` clears one layer a press: on an idle chat the draft, then a pau
 (`Interrupting · press Ctrl+C again to end the session (3 queued messages are discarded)`, *proposed — OD-Q4*, a row of [the interrupt keymap](#the-interrupt-keymap--mvp-4-adr-0115)).
 
 **Send now (steer).** `Alt+Enter` stops the running turn and sends the **draft** as the next turn, ahead of the queue. It is live only while a turn runs, the draft is non-blank and a plain message, and no sheet, popup or overlay is
-open; at an idle chat it does nothing and is not offered. In one synchronous step the draft becomes the head of the queue with a steer mark and the queue un-pauses, then the abort is signalled, the one `Esc` performs: the turn is kept
-as a content-free interrupted marker ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)) so the model sees that it was interrupted and then reads the correction. It acts on the draft only, never on
-the queue, so a held key cannot chain; to send a message that is **already queued**, stop with `Esc` and press `Enter` on the empty prompt. Injecting the message into the running turn would put a user row inside a turn and is
+open; at an idle chat it does nothing and is not offered. In one synchronous step the draft is set aside as the **steered message** (it carries a steer mark) and **the queue's pause state is not touched**; then the abort is signalled, the one `Esc` performs: the turn is kept
+as a content-free interrupted marker ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)) so the model sees that it was interrupted and then reads the correction. The steered message releases when its turn settles, whatever the outcome. **A steer never releases, reorders, clears or un-pauses the queue:** it acts on the draft only, so a held key cannot chain, a queue that `Esc` paused earlier stays paused after the steer and resumes only by the person's `Enter` on the empty prompt, and a queue that was not paused follows after clean endings exactly as it would without the steer. To send a message that is **already queued**, stop with `Esc` and press `Enter` on the empty prompt. Injecting the message into the running turn would put a user row inside a turn and is
 not part of MVP-5 (OD-Q5). Steer is on the milestone's cut line.
 
 **A card is never answered by typing.**
@@ -1200,17 +1211,7 @@ not part of MVP-5 (OD-Q5). Steer is on the milestone's cut line.
 4. **The agent's question card waits out the typing that came before it** *(proposed — OD-Q2, recommended)*: when it opens it records the time of the last foreign key; until 1.5 s have passed since that time every key but `Esc` and `Ctrl+C` is
    swallowed with the hint `Typed keys are ignored for a moment`, and each swallowed key restarts the wait. A person who was not typing waits for nothing.
 
-**Keys** *(proposed; the key-capture spike fixes the chords: OD-C and OD-Q1)*. This is the one table of the queue's keys; [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) §10,
-[unit 7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md) and [surface-language.md](surface-language.md#8-glyphs-and-keys) carry it word for word:
-
-| Operation | Key | Live when |
-|---|---|---|
-| Queue the draft | `Enter` | the chat is busy and the draft is a plain message |
-| Send the draft now (steer) | `Alt+Enter` | a turn runs, the draft is not empty, no sheet |
-| Take the last queued message back into the composer | `Alt+↑` | the queue is not empty and the draft is empty |
-| Send the first queued message | `Esc`, then `Enter` | `Esc` stops the running turn and pauses the queue; at the idle, empty prompt `Enter` sends the first queued message and un-pauses |
-| Clear one layer a press, then leave | `Ctrl+C` | idle: the draft, then a paused queue (discarded), then it arms the exit; a turn runs: it interrupts and pauses (*proposed, OD-Q4*) |
-| Stop and pause | `Esc` | a turn runs |
+**Keys** *(proposed; the key-capture spike fixes the chords: OD-C and OD-Q1)*. The queue's keys (queue the draft, send it now, take the last queued message back, send the first queued message, clear one layer, stop and pause) are one table, whose only home is [surface-language.md](surface-language.md#8-glyphs-and-keys); this page does not copy it, and [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) §10 and [unit 7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md) link to it.
 
 Each new key is a `CHAT_KEYS` row ([`chat-keys.ts`](../../../apps/cli/src/render/tui/chat-keys.ts)) that a test presses on a mounted chat in the state where it is live, so `/help` cannot name a key that does nothing; a verb names no key:
 
@@ -1269,14 +1270,26 @@ gets no region and no environment tail at all.
 ### 9. The reviewer in a session
 
 ([ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md); [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) owns the algorithm, the prompt and the corpus; the operator's `[reviewer]` table is [config-spec.md](../contracts/config-spec.md)'s.)
-The reviewer is an optional **second model** that may turn one kind of question into a run, **opt-in and off by default**; this is only what a person sees of it. It is **not a security boundary**: where OS confinement is unavailable its approval is the only layer between an unfamiliar command and its execution, and the damage is bounded by the class gate (C2 only), the floors, undo (the file tools only) and the decision record, not by the model.
+The reviewer is an optional **second model** that may turn one kind of question into a run, **opt-in and off by default**; this is only what a person sees of it. It is **not a security boundary**, and neither is the class gate that decides what it is asked about (D101): where OS confinement is unavailable its approval is the only layer between an unfamiliar command and its execution, and an approved command that runs project code (git hooks and filters, `Makefile` recipes, package scripts, interpreter scripts) runs that code unconfined and unseen by the reviewer. The person is told, by the notices of [§3](#3-notice-lines-a-closed-set) and by the risk statements below; the floors, undo (the file tools only) and the decision record are what the design adds, and none of them makes it safe.
 
 - **Where it acts.** Only the question that would otherwise be shown: in `auto`, a **C2** command (an unrecognised one) that nothing approved and that OS confinement does not replace the question for, that is, where confinement is unavailable, off or `workspace-too-broad`. It names no protected path or instruction file and is not C3, a file operation as a command, an escalation (the reactive offer included) or an egress, OS, MCP or file-write action. Nothing else is ever sent to it. **With confinement active it is idle**: the command already runs confined without a card, so there is no question (`shadow` still consults it and records, for measurement).
-- **What approve does.** The command runs **without a card**, exactly as an unconfined `auto` command runs today (there is no confinement to apply, by construction), is **not remembered**, creates **no grant** and writes no write mark beyond what the ordinary approval would. The tool line carries the short suffix **`· reviewed`** (while the call is in flight `· reviewing`; both need a host-fact channel keyed by the call id, *proposed — OD-U9-11*, and without one only `· reviewed` ships). The first approval of a chat adds one dim notice ([§3](#3-notice-lines-a-closed-set)). The decision is recorded in the content-free decision record as a reviewer pass.
+- **What approve does.** The command runs **without a card**, exactly as an unconfined `auto` command runs today (there is no confinement to apply, by construction), is **not remembered**, creates **no grant** and writes no write mark beyond what the ordinary approval would. The tool line carries the short suffix **`· reviewed`** (while the call is in flight `· reviewing`; both need a host-fact channel keyed by the call id, *proposed — OD-U9-11*, and without one only `· reviewed` ships). The first approval of a session adds one transcript notice, and a session that starts with the reviewer `on` shows one notice at its start ([§3](#3-notice-lines-a-closed-set)). The decision is recorded in the content-free decision record as a reviewer pass.
 - **What abstain does.** Any other outcome (a doubtful verdict, a parse failure, a refusal, a timeout, a provider error, a budget refusal) is an abstention, and **the normal card appears** with the reason row `Asked because: the reviewer was not sure` (code `reviewer_abstained`, the one code for every consulted outcome that did not approve). A call that is **not made** (the call cap reached, the failure breaker tripped, a pause for the turn, the gate saying no, the reviewer off or unavailable) is a **skip**: the card shows its usual reason and the reviewer was not consulted. Nothing about the reviewer's verdict reaches the model.
 - **`shadow`.** The call is made and recorded; the card appears exactly as it does today. A person measures the reviewer this way before turning it `on`.
-- **Where it shows.** `/permissions`: `Reviewer: off`, `Reviewer: shadow` or `Reviewer: on · <model>` ([command-permissions.md](command-permissions.md)); `/doctor`: a `reviewer` row; `/mode`: the clause of [§4](#4-the-mode-text-when-os-confinement-is-active); `/cost`: a `Reviewer` line with the calls it made and their price (an in-memory tally of this process, so it reads `this run` after a resume; the total and the per-model rows stay complete); the tool line suffix and the reason row above. **No new command and no status segment.**
+- **Where it shows.** `/permissions`: `Reviewer: off`, `Reviewer: shadow` or `Reviewer: on · <model>`, and, when it is not `off`, two plain sentences of risk (it can be wrong; an approved command that runs project code runs it unconfined where confinement is unavailable) and how to turn it off (`[reviewer].mode = "off"` in the operator's own configuration) ([command-permissions.md](command-permissions.md), whose wording is the one home); `/doctor`: a `reviewer` row that carries the risk word while it is `on` and says `evaluated` or `not evaluated` for the configured model and prompt version; `/mode`: the clause and the risk rows of [§4](#4-the-mode-text-when-os-confinement-is-active); `/cost`: a `Reviewer` line with the calls it made and their price (an in-memory tally of this process, so it reads `this run` after a resume; the total and the per-model rows stay complete); the tool line suffix and the reason row above. **No new command and no status segment.**
 - **Where it does not act.** `ask`, `accept-edits` and `plan`; `-p` (mode `ask`); workflow nodes; `invoke_agent` children; a chat where OS confinement is active (it is idle there); and any chat whose reviewer is `off`.
+
+### Open decisions of this section
+
+The ids this section cites and does not define elsewhere. Each is the smallest choice the drafting pass made; those the maintainer must rule on are in [Awaiting the maintainer](../../roadmap/phases/mvp-5.md#73-awaiting-the-maintainer).
+
+| Id | Question | Smallest choice made here |
+|---|---|---|
+| `OD-CS1` | Does `Ctrl+C` on the consent sheet get its own row of the interrupt keymap? | One new row beside the checkpoint's: the first press skips this session and arms the keymap, a second inside the window ends the session |
+| `OD-CS4` | What are the words of the reviewer's clause in the `auto` effect? | `A second model may approve unfamiliar commands that would otherwise ask.`, present only where the reviewer can act |
+| `OD-CS5` | What are the closed words of the `/mode` risk rows (D101)? | The three `Risk:` rows of §4 |
+
+`OD-C`, `OD-E` and `OD-Q1` to `OD-Q5` are defined in [mvp-5.md §7.2](../../roadmap/phases/mvp-5.md#72-open-decisions) and [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md); `OD-I1` in [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md); `OD-N7` and `OD-U4-5` in [notes.md](notes.md) and [unit 4](../../roadmap/phases/mvp-5/unit-4-notes.md); `OD-U6-16` in [unit 6](../../roadmap/phases/mvp-5/unit-6-undo.md); `OD-U9-11` in [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md).
 
 ### 10. Pins (tests the build must carry)
 
@@ -1284,12 +1297,12 @@ The reviewer is an optional **second model** that may turn one kind of question 
 2. The consent sheet has exactly two answers: `Ctrl+N`, `Esc` and `Ctrl+C` load nothing and write no ledger line, and the skip is remembered for the process (`/clear` and a reseat do not ask again; `/context` `[r]` does); `Ctrl+Y` inside the guards writes one `approved` entry per source; a `Ctrl+Y` inside the dwell or lockout answers nothing; a `/models` reseat re-reads and re-asks nothing.
 3. A file whose text contains `[Ctrl+Y] Approve` or a key token cannot forge a key on the sheet or in `[v]` (scrubbed, S14).
 4. A non-interactive driver never opens a sheet, loads only an exact approved hash, and writes its stderr lines, never stdout lines; `--json` stdout stays schema-valid.
-5. The notice table: each row appears once at its trigger (the first-change undo notice once per session; the Notes teaching notice once ever; the no-project notice once per build; the `Kept confined` notice once per refused offer; the three reviewer notices once per chat), none appears on a quiet build, each interactive notice names a file only by the sanitised relative path, and `/undo`'s own result and `/remember`'s are no transcript line.
-6. The `auto` mode text is exactly the table of §4 (active replaces the base sentence; unavailable appends the clause; off and unknown change nothing), in the popup, the notification, the confirmation and the typed list; the reviewer clause appears only with `on` and only where the reviewer can act (not with confinement active); no status segment shows confinement or the reviewer.
+5. The notice table: each row appears once at its trigger (the first-change undo notice once per session; the Notes teaching notice once ever; the no-project notice once per build; the `Kept confined` notice once per refused offer; the four reviewer notices once per session or chat as their rows say), none appears on a quiet build, each interactive notice names a file only by the sanitised relative path, and `/undo`'s own result and `/remember`'s are no transcript line.
+6. The `auto` mode text is exactly the table of §4 (active replaces the base sentence; unavailable appends the clause; off and unknown change nothing), in the popup, the notification, the confirmation and the typed list; the reviewer clause appears only with `on` and only where the reviewer can act (not with confinement active); the risk rows of §4 appear in the `full` view only, one per active exposure, in that order, and the short notification never carries one; no status segment shows confinement or the reviewer.
 7. `/undo`: opens only at idle; the scope line is verbatim; the first covered change of a session shows the teaching notice once; a changed file is kept and never overwritten; a revert of turn *k* includes every later turn; a revert is a write (the write epoch advances, a remembered command asks again); the transcript gains no line and the event carries no file name or content.
-8. The queue: 8 messages at most, the ninth refused with `Queue is full (8) · send or edit one first`; `/`- and `!`-lines refused with their sentence; each message is its own turn; the release table row by row; an error, abort, turn limit or checkpoint stop pauses it; `Esc` and the first `Ctrl+C` pause it before the abort is signalled; `Alt+Enter` acts on the draft only and a held key sends once.
+8. The queue: 8 messages at most, the ninth refused with `Queue is full (8) · send or edit one first`; `/`- and `!`-lines refused with their sentence; each message is its own turn; the release table row by row, the paused-queue row and the steer-while-paused row included; an error, abort, turn limit or checkpoint stop pauses it; `Esc` and the first `Ctrl+C` pause it before the abort is signalled; `Alt+Enter` acts on the draft only, never releases, reorders, clears or un-pauses the queue, and a held key sends once; a queue paused by `Esc` stays paused after a steer and resumes only by `Enter` on the empty prompt.
 9. **A card is never answered by queued or typed-ahead text:** with each card kind open, a held or typed key and `Alt+Enter` change no guard outcome, the draft and the queue survive byte for byte, and no text enters the queue; a release is no evidence and resets no guard; the question card waits out typing. A mutation that routes typed text to a card turns a test red.
 10. The boundary table, cell by cell, for the approval cache, the active set, the undo index and the queue.
-11. `chat-keys.test.ts` presses `queue`, `sendNow` and `queueRecall` on a mounted chat and checks each does what its verb says; the `interrupt` verb says the ladder; a verb names no key.
-12. The reviewer: the suffix `· reviewed` appears only on a reviewer pass; an abstention shows the normal card with `reviewer_abstained` and says nothing else; `off` and `shadow` change no card; no new command, flag or status segment exists for it.
+11. `chat-keys.test.ts` presses `queue`, `sendNow` and `queueRecall` on a mounted chat and checks each does what its verb says; the `interrupt` verb says the ladder; a verb names no key; the implementation matches the one key table of [surface-language.md](surface-language.md#8-glyphs-and-keys) (this page holds no copy of it).
+12. The reviewer: the suffix `· reviewed` appears only on a reviewer pass; an abstention shows the normal card with `reviewer_abstained` and says nothing else; `off` and `shadow` change no card; no new command, flag or status segment exists for it; the session-start notice appears only with the reviewer `on` (with `They run unconfined here.` only where confinement is unavailable), the first-approval notice once per session, and each is a closed string; the `/mode` risk rows appear exactly as the table of §4 says and never carry a meaning in colour alone.
 13. A model-saved note shows its whole summary in the `saved note` line and its quote as `from your words:` in `/notes`; a global proposal reaches the inbox, never the store directly.

@@ -1512,7 +1512,7 @@ recovery, and the finite process-exit restoration net grants no cleanup ACK.
 
 ## Proposed instruction, notes, skills, undo and one-shot entry points — MVP-5
 
-**Approved design, unshipped — 2026-11-29.** Decided by the Proposed ADRs
+**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Decided by the Proposed ADRs
 [0149 (the labelled context region)](../../decisions/0149-the-model-request-has-a-labelled-context-region.md),
 [0151 (instruction files)](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md),
 [0152 (skills)](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md),
@@ -1521,8 +1521,8 @@ recovery, and the finite process-exit restoration net grants no cleanup ACK.
 [0155 (undo)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
 [0156 (OS confinement)](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md),
 [0157 (the type-ahead queue)](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) and
-[0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md); the maintainer has not
-accepted them. Planned in the [MVP-5 plan](../../roadmap/phases/mvp-5.md) and its unit plans:
+[0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md); Proposed, not yet
+accepted by the maintainer. Planned in the [MVP-5 plan](../../roadmap/phases/mvp-5.md) and its unit plans:
 [3 (instruction files)](../../roadmap/phases/mvp-5/unit-3-instruction-files.md),
 [4 (Notes)](../../roadmap/phases/mvp-5/unit-4-notes.md),
 [5 (skills and rules)](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md),
@@ -1535,7 +1535,7 @@ target to be confirmed by the milestone's offline harness. This section owns the
 flags and the exit codes**; the behaviour behind each command is owned by [instruction-files.md](instruction-files.md),
 [notes.md](notes.md), [skills.md](skills.md), [command-permissions.md](command-permissions.md) and
 [chat-session.md](chat-session.md), and is linked, not copied. Names marked *(proposed — OD-CMn)* are this section's
-smallest reasonable choice where the decision documents are silent; the owning unit's design review fixes them.
+smallest reasonable choice where the decision documents are silent; the owning unit's design review fixes them. The drafting-pass choices the maintainer has not yet ruled on are in [Awaiting the maintainer](../../roadmap/phases/mvp-5.md#73-awaiting-the-maintainer); the ids of this section are defined in [its open decisions](#open-decisions-of-this-section).
 
 ### What changes
 
@@ -1558,11 +1558,11 @@ runs the bare form.
 
 | Command | Grammar | `effect` | Placement and class | What it does | Plain, `--json`, `-p` |
 |---------|---------|----------|---------------------|--------------|-----------------------|
-| `/context` | no argument. **One name and no alias** (there is no `/instructions`) | `read` | chats only; **popup** (a report) | The context report: what the model is given in its labelled region, tokens per section and per source, consent state, `[r]` reload, `[a]` approve an auto-accepted text, `[t]` withdraw an approval, `[c]` copy (the report as text: paths, statuses, counts and fingerprints, never file bodies; [instruction-files.md](instruction-files.md)) | prints the same totals and rows as a notice (stderr under `--json`); no `[r]`, `[a]` or `[t]` |
+| `/context` | no argument. **One name and no alias** (there is no `/instructions`) | `read`: opening it changes nothing. `[a]` and `[t]` are keypresses inside the popup that **write the operator's consent ledger**, as `/permissions` is `read` while its `d` withdraws a grant ([`repl-commands.ts`](../../../apps/cli/src/commands/repl-commands.ts)); the class is an annotation that is never enforced | chats only; **popup** (a report) | The context report: what the model is given in its labelled region, tokens per section and per source, consent state, `[r]` reload, `[a]` approve an auto-accepted text, `[t]` withdraw an approval, `[c]` copy (the report as text: paths, statuses, counts and fingerprints, never file bodies; [instruction-files.md](instruction-files.md)) | prints the same totals and rows as a notice (stderr under `--json`); no `[r]`, `[a]` or `[t]` |
 | `/undo` | no argument | `destructive` *(proposed — OD-CM1: an annotation, never enforced)* | chats only; **popup**, a flow `Check · Confirm · Done` | Lists the agent's file changes by undo turn. Reverting turn *k* reverts every later turn too. Per-file result: restored, deleted, moved back, **kept** because the file changed since, or failed. Its scope line is `Undo covers edits and file operations by the agent's file tools, not files changed by commands.` ([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md), [chat-session.md](chat-session.md#proposed-instruction-consent-notices-notes-undo-and-type-ahead--mvp-5)) | `Undo is not available in this chat.` and nothing else |
 | `/remember <text>` | `/remember [--global] <text>`: `--global` only as the first word, then **one rest-of-line text argument** ([the registry gap](#registry-gap-a-rest-of-line-argument)) | `write` | chats only; **instant** | Saves a note the person wrote, at once, in every mode and whatever `[notes].capture` says (the quote rule and the auto-save content gate are for the model's proposals, not for this). Project Notes by default, global Notes with `--global`. The result is **one 3-second notification** (`saved note · /notes`, or one `not saved · <reason>` line) and **never a transcript line**: the person asked and sees the answer. Bare `/remember` answers `Usage: /remember [--global] <text>`. The model's own auto-save is the other way a note appears, and that one **does** leave a transcript line, `saved note "<summary>" · /notes` ([chat-session.md](chat-session.md#3-notice-lines-a-closed-set)). Every other result string is [notes.md](notes.md)'s | runs on the plain and `--json` drivers (its one-line result is a notice, on stderr under `--json`) |
-| `/notes` | no argument | `write` (the popup's actions) | Home, stand-alone chat, Home-hosted chat; **popup** | The Notes popup: Inbox, Project, Global ([notes.md](notes.md)); the detail of a note the model proposed shows `from your words: <quote>` | one line of counts (`Notes: <p> in this project, <g> global, <i> waiting in the inbox.`, *proposed — OD-CM5*) |
-| `/skills [name [text]]` | Home: no argument. Chat: bare, or `<name>` and an optional rest-of-line text | `read` (bare form) | Home, stand-alone chat, Home-hosted chat; **popup**. Using a skill is chat-only | The skills and rules of this project and of the operator ([skills.md](skills.md)): states and details. In a chat `[u]` uses a skill now, `[d]` stops an active one and `[t]` offers a skipped project source for approval again; **on the Home the popup is read-only** (`[u]`, `[d]` and `[t]` are absent: they are chat-only). `Enter` opens a detail; **a popup never puts text in the prompt and never sends**. `/skills <name> [text]` in a chat behaves like `@` to the person (the transcript shows what was typed; the stored message holds only that display text and the arguments) but the skill's own text reaches the model through the active section of the context region and is **never persisted**. With text it also submits one user turn whose model-facing text is the arguments alone (no host line names the skill; whether a fixed one should is open, OD-U5-9); without it the answer is the notification `Skill "<name>" is active.` and no turn | the bare form lists names; `<name>` works as in a chat on the plain and `--json` drivers |
+| `/notes` | no argument | `write` (the popup's actions) | Home, stand-alone chat, Home-hosted chat; **popup** | The Notes popup: Inbox, Project, Global ([notes.md](notes.md)); the detail of a note the model proposed shows `from your words: <quote>`. Keys: in the Inbox `[a]` accepts (a global proposal behind an armed `Enter` line), `[n]` dismisses and `[e]` edits; in Project and Global `[p]` pins or unpins, `[k]` keeps, `[e]` edits, `[m]` moves to the other scope (an armed line), `[d]` or `Delete` deletes (an armed `Enter` line, never a single key) and `[x]` exports this scope, the letter `/workflows` uses for export | one line of counts (`Notes: <p> in this project, <g> global, <i> waiting in the inbox.`, *proposed — OD-CM5*) |
+| `/skills [name [text]]` | Home: no argument. Chat: bare, or `<name>` and an optional rest-of-line text | `read` (bare form) | Home, stand-alone chat, Home-hosted chat; **popup**. Using a skill is chat-only | The skills and rules of this project and of the operator ([skills.md](skills.md)): states and details. In a chat `[u]` uses a skill now, `[d]` deactivates an active one, `[a]` approves a project skill or rule that is not approved (a step answered by `Ctrl+Y` alone, the same letter and intent as `[a]` in `/context`) and `[c]` copies; `[t]` does nothing there (it withdraws an approval in `/context` only); **on the Home the popup is read-only** (`[u]`, `[d]` and `[a]` are absent: they are chat-only). `Enter` opens a detail; **a popup never puts text in the prompt and never sends**. `/skills <name> [text]` in a chat behaves like `@` to the person (the transcript shows what was typed; the stored message holds only that display text and the arguments) but the skill's own text reaches the model through the active section of the context region and is **never persisted**. With text it also submits one user turn whose model-facing text is the arguments alone (no host line names the skill; whether a fixed one should is open, OD-U5-9); without it the answer is the notification `Skill "<name>" is active.` and no turn | the bare form lists names; `<name>` works as in a chat on the plain and `--json` drivers |
 
 - In `-p` **no slash command runs** (the prompt is literal, [below](#one-shot--p---print)), so the last column describes the plain and `--json` drivers.
 - At the Home's landing a typed `/context`, `/undo` or `/remember` is a chat word and is answered with the existing
@@ -1734,7 +1734,7 @@ pure event stream, and the cost footer is not printed. A pre-run fault is the ex
 | Code | When, for `chat -p` |
 |------|---------------------|
 | `0` | the turn completed (a stop reason that is not an error), including a turn in which the model was told a tool was unavailable |
-| `1` | the turn ended in a classified error (a provider error, `budget_exceeded`, `turn_limit`, an abort) |
+| `1` | the turn ended in a classified error (a provider error, `budget_exceeded`, `turn_limit`); an interruption by a signal is the `128+signo` row, not this one |
 | `2` | invalid invocation: no prompt, an empty stdin, a conflicting flag, an unknown or ambiguous model or provider, no key for the provider, `--trust-instructions` with `--no-instructions` |
 | `9` | infrastructure or output failure ([classification](#failure-classification-and-remedies)) |
 | `128+signo` | a terminating signal, as for `agent run`; `130` for Ctrl-C |
@@ -1769,7 +1769,7 @@ behaves as `--no-instructions` and `--trust-instructions` does not override it; 
 - **`/doctor`** gains an **Instructions** section of `DoctorCheck` rows (`ok`, `warn`, `fail`, as every row): stale command references, duplicates,
   size, hidden characters, links out of the project, the consent log. The checks and their words are [instruction-files.md](instruction-files.md)'s;
   it also gains a **`confinement`** row (`active, <mechanism>`, `unavailable, <reason in words>` or `off, turned off in your settings`; the words are [unit 8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) §2.4's and [ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md)'s closed reasons), summarised in [command-permissions.md](command-permissions.md#proposed-command-classes-the-verify-kind-reasons-and-decisions--mvp-5). The fast tier reads only files already read for the bundle plus `package.json` and a
-  `Makefile` (bounded); the deep tier is unchanged. A **`reviewer`** row (`ok`, `warn`, `fail`) reports whether the reviewer is off, shadow or on, whether its model is valid and a key is present (the fast tier makes **presence checks only**: that the model answers is checked only under `--deep`, by the deep tier's existing provider-key probe), and where it can act: `acts where OS confinement is unavailable`, or `idle: confinement is active here` ([ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md); the words are
+  `Makefile` (bounded); the deep tier is unchanged. A **`reviewer`** row (`ok`, `warn`, `fail`) reports whether the reviewer is off, shadow or on, whether its model is valid and a key is present (the fast tier makes **presence checks only**: that the model answers is checked only under `--deep`, by the deep tier's existing provider-key probe), and where it can act: `acts where OS confinement is unavailable`, or `idle: confinement is active here`. While the reviewer is `on` the row also carries the risk word (`can be wrong`) and says whether the configured model and prompt version are `evaluated` or `not evaluated` on the contributor corpus (`warn` when not evaluated; the `ok` text says `evaluated on the contributor corpus; not a guarantee`), and when `model = "session"` resolves to a large model it adds the closed hint that a small fast model is recommended ([ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md); the words are
   [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md)'s).
 
 ### The reviewer: no new command
@@ -1780,11 +1780,12 @@ command, no flag and no status segment**; no flag, environment variable, reposit
 
 | Place | What it shows |
 |-------|---------------|
-| `/permissions` | `Reviewer: off`, `Reviewer: shadow` or `Reviewer: on · <model>` ([command-permissions.md](command-permissions.md); whether `shadow` also names its model is *proposed — OD-CM8*) |
+| `/permissions` | `Reviewer: off`, `Reviewer: shadow` or `Reviewer: on · <model>`; when it is not `off`, two plain sentences of risk (it can be wrong; an approved command that runs project code runs it unconfined where confinement is unavailable) and how to turn it off (`[reviewer].mode = "off"` in the operator's configuration) ([command-permissions.md](command-permissions.md) owns the words; whether `shadow` also names its model is *proposed — OD-CM8*) |
 | `/doctor` | the `reviewer` row ([above](#init-and-doctor)) |
-| `/mode` | the effect sentence of `auto` gains a clause only when the reviewer is `on` and can act (not while OS confinement is active: it is idle there) |
+| `/mode` | the effect sentence of `auto` gains a clause only when the reviewer is `on` and can act (not while OS confinement is active: it is idle there), and the `full` view lists one `Risk:` row per active exposure ([chat-session.md](chat-session.md#4-the-mode-text-when-os-confinement-is-active)); the short notification is unchanged |
 | `/cost` | its own `Reviewer` line (the calls the reviewer made, priced like any other) |
-| a tool line | the suffix `· reviewed` on a command it let run without a card |
+| a tool line | the suffix `· reviewed` on a command it let run without a card (while the call is in flight `· reviewing`, proposed — OD-U9-11) |
+| the transcript | two notices: at session start while the reviewer is `on` (`Reviewer is on: a second model may approve unfamiliar commands without asking. It can be wrong · /permissions`, where confinement is unavailable the text reads `… It can be wrong. They run unconfined here · /permissions`) and on the first command it approved in a session (`A command ran without asking because the reviewer approved it. The reviewer can be wrong · /permissions`); the closed set is [chat-session.md §3](chat-session.md#3-notice-lines-a-closed-set) |
 | a command card | `Asked because: the reviewer was not sure` when it declined to decide |
 
 `-p` runs in `ask`, so the reviewer never acts there; the plain and `--json` drivers show none of this and `agent run` builds no reviewer.
@@ -1798,6 +1799,20 @@ command, no flag and no status segment**; no flag, environment variable, reposit
   are lenient session events: a consumer routes on `type` and ignores a type it does not know. They appear on `chat --json` and `chat -p --json`. `agent run --json`
   builds no region and emits neither. The persister keeps them out of
   `history.db`; their shape is [sse-event-schema.md](../contracts/sse-event-schema.md)'s.
+
+### Open decisions of this section
+
+The ids this section cites. Each is the drafting pass's smallest choice; those that need the maintainer are also in [Awaiting the maintainer](../../roadmap/phases/mvp-5.md#73-awaiting-the-maintainer).
+
+| Id | Question | Smallest choice made here |
+|---|---|---|
+| `OD-CM1` | Which registry `effect` does `/undo` declare? | `destructive`, an annotation that is never enforced (a revert removes files the agent created) |
+| `OD-CM2` | What are the strings of the `/init` skeleton step, and does `relavium init` change? | The strings in the `/init` paragraph above, pinned by the unit; the shell command is unchanged |
+| `OD-CM5` | What does `/notes` print on the plain and `--json` drivers? | One line of counts: `Notes: <p> in this project, <g> global, <i> waiting in the inbox.` |
+| `OD-CM6` | What does a typed `/skills <name>` answer at the Home's landing? | `/skills takes no arguments at the Home. Use a skill in a chat.` |
+| `OD-CM8` | Does `Reviewer: shadow` name its model? | No: `Reviewer: shadow`, with the model named only for `on` |
+
+The other ids that appear (`OD-U3-10`, `OD-U9-11`) are defined in [unit 3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md) and [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md).
 
 ### Acceptance checks (pins)
 

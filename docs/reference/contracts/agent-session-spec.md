@@ -787,7 +787,7 @@ machine resume and does not change its failure behavior.
 
 ## Proposed context region, tail observation and session events — MVP-5
 
-**Approved design, unshipped — 2026-11-29.** Owned by [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md)
+**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Owned by [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md)
 (the labelled context region), with [ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) (cache
 breakpoints), [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) (instruction files),
 [ADR-0152](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) (skills and rules),
@@ -923,7 +923,8 @@ the estimate would differ from what was sent and a provider cache could never hi
 ### The region's sections and their order
 
 Order is fixed; a section with nothing to say is absent, not an empty frame, and costs no tokens. Budgets are defaults and operator settings
-([config-spec.md](config-spec.md#proposed-instruction-notes-skills-undo-and-prompt-cache-settings--mvp-5)).
+([config-spec.md](config-spec.md#proposed-instruction-notes-skills-undo-and-prompt-cache-settings--mvp-5)); **the numbers in the "Default budget" column restate the
+owners' pages** (config-spec, [skills](../cli/skills.md), [Notes](../cli/notes.md)), which are the canonical homes of every bound.
 
 | # | Section | Origin label | Holds | Default budget | Owner |
 |---|---|---|---|---|---|
@@ -945,8 +946,10 @@ environment block still renders, and the host says so in one line.
 - **Truncation is never silent.** A section cut by its budget ends with a fixed marker line the model can read, and the same fact is shown to
   the person (`/context`, the consent sheet). The cut order is the owner's.
 - **Typical cost.** A chat with no instruction file, no skill and no note adds only the environment block and the tail. The worst case at the
-  default budgets is about 13,000 tokens (8,000 + 3,000 + 2,000 + about 300); both figures are targets that unit 1's baseline harness confirms
-  or refuses, not measurements.
+  default budgets is about 21,000 tokens: 8,000 for instructions and always-on rules together, 3,000 for the skills catalog, 2,000 for Notes and
+  about 300 for the environment and tail (about 13,000 in all), plus an 8,000-token pool for the active skills and rules, which is a pool of
+  its own. `[instructions].max_tokens` bounds only the first of those sums ([config-spec.md](config-spec.md) defines it once). Both figures are
+  targets that unit 1's baseline harness confirms or refuses, not measurements.
 
 ### The tail observation
 
@@ -974,27 +977,21 @@ The clock is supplied by the host through the capture (the engine reads none). A
 
 ### The environment block
 
-A typed block of **seven** host facts, section 6 of the region. A fact the host cannot establish is the literal `unknown` and is **never inferred from
-an unrelated signal**; the field set is closed and adding a field needs an ADR-0149 amendment. The OS, time-zone and remote-host provenance rules
-of the [chat investigation notes](../../roadmap/phases/phase-2.6-conversational-authoring.md#chat-investigation-follow-ups--2026-11-15) apply
-to how each value is established.
+A typed block of **seven** host facts, section 6 of the region. **This section is the one statement of the field set, the vocabularies and the rendered keys**; [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) §6 holds the decision and links here, and [unit 1](../../roadmap/phases/mvp-5/unit-1-request-foundation.md) §3.8 holds the sources and the worked frame. A fact the host cannot establish is the literal `unknown` and is **never inferred from an unrelated signal**; the field set is closed and adding a field needs an ADR-0149 amendment. The OS, time-zone and remote-host provenance rules of the [chat investigation notes](../../roadmap/phases/phase-2.6-conversational-authoring.md#chat-investigation-follow-ups--2026-11-15) apply to how each value is established.
 
-| Field | Vocabulary | Notes |
-|---|---|---|
-| `os` | `macos`, `linux`, `windows`, `other`, `unknown` | the host platform |
-| `arch` | `x64`, `arm64`, `other`, `unknown` | |
-| `shellFamily` | `posix`, `powershell`, `cmd`, `other`, `unknown` | a family only: never a path or a version |
-| `runner` | `local`, `wsl`, `container`, `ssh`, `unknown` | where the host runs |
-| `timeZone` | as in the tail | the stable copy; the tail repeats it with the offset |
-| `workspaceRoot` | a `~`-relative display path of the work root | `~/…` (or `~`) when the work root is under the home directory; a path outside any home is absolute, and a segment that is another user's home name renders `<other-user>`, so a path never leaks a name; passes the sanitiser |
-| `workingDirectory` | the working directory relative to the work root, POSIX form | `.` at the root; passes the sanitiser, bounded like the root |
+| Field (typed name) | Rendered key | Vocabulary | Notes |
+|---|---|---|---|
+| `os` | `os` | `macos`, `linux`, `windows`, `other`, `unknown` | the host platform |
+| `arch` | `arch` | `x64`, `arm64`, `other`, `unknown` | |
+| `shellFamily` | `shell` | `posix`, `powershell`, `cmd`, `other`, `unknown` | a family only: never a path or a version |
+| `runner` | `runner` | `local`, `wsl`, `container`, `ssh`, `unknown` | where the host runs |
+| `timeZone` | `timezone` | as in the tail | the stable copy; the tail repeats it with the offset |
+| `workspaceRoot` | `workspace` | a `~`-relative display path of the work root | `~/…` (or `~`) when the work root is under the home directory; a path under **another user's** home prefix shows that segment as `<other-user>`; **any other absolute path is shown as it is and can contain a name** (for example `/srv/alice/project`); passes the sanitiser |
+| `workingDirectory` | `directory` | the working directory relative to the work root, POSIX form | `.` at the root; passes the sanitiser, bounded like the root |
 
-Never in the block: a username, a hostname, the home directory's path, environment variables, a process or network listing, a version string.
+**The host never reads** a username, a hostname, an environment variable's value, a process or network listing or a version string for the block. A home-prefixed path is rendered `~`-relative (so the home prefix and the person's name are not in it) or with `<other-user>`; the host does **not** look for names inside any other path, so the block promises that it reads no username, not that no name can appear in a path.
 
-**Rendered form.** The fields above are the typed names. The block's body prints one `key: value` line per field, in this order, under **rendered
-keys** that are shorter lowercase words (the typed `shellFamily`, `timeZone`, `workspaceRoot` and `workingDirectory` are never printed);
-[ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) §6 is the one statement of the key list, and
-[unit 1](../../roadmap/phases/mvp-5/unit-1-request-foundation.md) holds the worked frame.
+**Rendered form.** The block's body prints one `key: value` line per field, in the order of the table, under the **rendered keys** of its second column; the typed names (`shellFamily`, `timeZone`, `workspaceRoot`, `workingDirectory`) are never printed. The frame around it is the region's, with `origin="host environment"`.
 
 ### What is never persisted
 
@@ -1024,8 +1021,8 @@ of every later request.
 | `activated_seq` | the session's next free `session_messages.sequence_number` when the item was activated; orders the section |
 
 1. **Activation** is by `use_skill` (the model), `/skills <name>` (the person), a file-touching tool whose path matches a rule's globs, or a
-   nested instruction file met under a touched directory. Rows are written with the activating turn's own transaction, so a rolled-back turn
-   leaves none (`proposed — OD-SES5`).
+   nested instruction file met under a touched directory. Rows are written in the activating turn's own transaction, so a rolled-back turn
+   leaves none (decided by the drafting pass; **OD-SES5 is closed** by this sentence, and [database-schema.md](../shared-core/database-schema.md) OD-D5 says the same).
 2. **Re-projection is hash-verified.** At resume and at an explicit reload (`/context [r]`) the host re-reads each `rel_path`, hashes the bytes once and
    projects the item only if the digest equals the recorded `sha256` **and** the consent ledger covers that digest. **`/clear` empties the active set**
    (the rows go with it) and re-reads nothing. A changed, missing, unreadable or unconsented item is **dropped from the set** with one visible line
@@ -1045,11 +1042,12 @@ ignores an unknown type), both are produced by the **host that owns the work** t
 
 | Event | Emitted | Never |
 |---|---|---|
-| `session:context_loaded` | once per session build and once per reload (start, resume, `/clear`, an explicit `/context` reload), after the load finishes and before the next turn; after a model reseat it is emitted again from the same place with the held bundle under the new model's ceiling (`proposed — OD-SES8`); **not** per turn | carries a path, a file name or text |
+| `session:context_loaded` | once per session build and once per reload (start, resume, `/clear`, an explicit `/context` reload), after the load finishes and before the next turn; after a model reseat it is emitted again from the same place with the held bundle under the new model's ceiling (`proposed — OD-SES8`); **not** per turn; **only when the build's `requestContext` is `'chat'`**: a `'none'` build (`relavium agent run`) builds no region and emits nothing | carries a path, a file name or text |
 | `session:undo_applied` | once per completed `/undo`, at its end; the note telling the model what was reverted is a separate host-framed line in the next user message, not this event | carries a path or content |
 
 Consumers: the persister lists both in its no-op arms (an exhaustive switch must name them); the CLI view model may show a status segment or a
-transcript notice; `relavium chat --json` emits both like every session event. Both names join `SESSION_EVENT_TYPES`. `session:context_loaded` is emitted by the **host** through the session event sink (after
+transcript notice; `relavium chat --json` emits both like every session event, and `relavium agent run --json` emits **neither** (its build is
+`'none'`, so `session:context_loaded` is not produced, and it has no `/undo`). Both names join `SESSION_EVENT_TYPES`. `session:context_loaded` is emitted by the **host** through the session event sink (after
 `session:started`, or after the resume returns), and a subscriber that attaches after the build may not receive a resumed session's event; the
 surface-level test reads the `--json` stream of a resumed chat and, if the event is lost, the emission moves to the surface's resume start
 point (unit 1, R-U1-8).
@@ -1122,6 +1120,21 @@ tools' contracts are in [built-in-tools.md](../shared-core/built-in-tools.md); t
 11. Scripted-provider cache test: the second request of a session reads at least 90 % of region, system and tool tokens from cache, and from
     the third request at least 90 % of the previous request's tokens up to the second marker (targets of the baseline harness; real-provider hit
     rates are measured, never claimed).
+
+### Open decisions of this section
+
+Each is a proposal of the drafting pass, not a maintainer ruling.
+
+| Id | Question | Proposal |
+|---|---|---|
+| OD-SES1 | Who frames and sanitises a section | the host frames each section with a nonce and sanitises it; the engine has no nonce source and does not sanitise again |
+| OD-SES2 | Whether `relavium agent run` receives the region | no: it passes `'none'` (resolved by [unit 1](../../roadmap/phases/mvp-5/unit-1-request-foundation.md) OD-U1-4) |
+| OD-SES3 | The budgets of the `rules` section and of the active set | unit 5's design review; its plan proposes a separate 8,000-token pool for the active set |
+| OD-SES4 | The exact rendered sentence of the tail observation | the field set and vocabularies above are the contract; the sentence is a constant pinned by tests and fixed by unit 1 |
+| OD-SES5 | When a `session_active_context` row is written | **closed**: in the activating turn's own transaction, so a rolled-back turn leaves none |
+| OD-SES6 | How the conditional tools reach the effective grant | unioned at every build, not frozen in the snapshot; units 4 and 5 confirm the mechanism |
+| OD-SES7 | Who emits the two session events | the host that owns the work, through the session event sink; the engine emits neither |
+| OD-SES8 | Whether a model reseat emits `session:context_loaded` again | yes, from the held bundle under the new model's ceiling |
 
 **Evidence boundary.** Nothing in this section was run. The token figures are default budgets and targets, not measurements; unit 1's offline
 baseline harness measures them before any is relied on.

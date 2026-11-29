@@ -3,7 +3,7 @@
 > Status: Proposed — nothing on this page is built. [ADR-0151 (instruction files)](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) and [ADR-0149 (the labelled context region)](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) are Proposed; the maintainer accepts. The build plan is [unit 3 of MVP-5](../../roadmap/phases/mvp-5/unit-3-instruction-files.md).
 > Last updated: 2026-11-29
 
-**Approved design, unshipped — 2026-11-29.**
+**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).**
 
 - **Surface**: the interactive CLI (the Home and `relavium chat`), the one-shot `-p`, and the plain and `--json` drivers.
 - **Decisions**: D86 (the carrier is a labelled user-role region), D87 (risk-gated re-consent and the drift budget). Security floor S1 to S5, S8, S14 of the milestone.
@@ -11,7 +11,7 @@
 
 This page is the canonical home of how a repository's and an operator's **instruction files** reach the model: which files, how they are found and read, how consent to their content is recorded and asked again, what the model is told about them, and what the person sees and can undo. It states behaviour, formats and exact strings; why is in ADR-0151. The `[instructions]` schema, the event, the region and the tables live in their own canonical files (their *Proposed … MVP-5* sections) and are linked, not copied.
 
-**Evidence boundary.** Nothing here has been run. Every number is a target or a chosen bound for the unit 1 harness to confirm. Published studies are cited by arXiv id and one neutral finding, are not reproduced by Relavium, and Relavium measures its own: 2602.11988 (context files gave no general success gain and raised inference cost about 20% on average), 2610.30571 (stale instruction files were followed in 90.1% of conflicts; one priority sentence moved code-following from 4.2% to 91.4%), 2608.11095 (instruction files grow monotonically, +226%), 2601.20404 (a root file lowered median runtime 28.64% and output tokens 16.58%, with no correctness metric). They are why the budgets are small, why one priority sentence is fixed, and why the doctor looks for stale references; no quality gain is claimed.
+**Evidence boundary.** Nothing here has been run. Every number is a target or a chosen bound for the unit 1 harness to confirm. Published studies are cited by arXiv id and one neutral finding; they are *published, not reproduced by Relavium; read from the abstract and figure captions*, and Relavium measures its own. **2602.11988**: an evaluation of repository-level context files found they do not generally improve task success and raise inference cost by over 20% on average. **2610.30571**: in 40 constructed projects (320 runs, two agents) the agents followed a stale instruction file in 90.1% of choices; one sentence giving the code precedence raised code-following from 4.2% to 91.4%. **2608.11095**: across 247,694 instruction lifetimes in 1,867 repositories agent instruction files grew nearly monotonically, more than tripling over their lifetime (+226%). **2601.20404**: an observational comparison on 124 pull requests in 10 repositories found an AGENTS.md file associated with lower median runtime (28.64%) and fewer output tokens (16.58%) with comparable task completion (association, not cause). They are why the budgets are small, why one priority sentence is fixed, and why the doctor looks for stale references; no quality gain is claimed.
 
 ## 1. The files and their layers
 
@@ -142,8 +142,8 @@ An `auto_accept` entry **does not move the baseline**: ten edits of five lines e
 |---|---|
 | `new` | no live `approved` entry for `(root, path)` |
 | `invisible` | the **added** text (all of it for a new source) has a code point the sanitiser reports: a tag character (U+E0000 to U+E007F); a zero-width or joiner character (U+200B to U+200D, U+2060, U+FEFF) other than a joiner inside an emoji sequence and U+FE0F; a bidi control (U+200E, U+200F, U+061C, U+202A to U+202E, U+2066 to U+2069); any other format (Cf) character; a C0 or C1 control other than TAB, LF, CR |
-| `url` | the added text has `scheme://`, a `www.` host, or an IPv4 or IPv6 literal whose host is **not already in `B`** (moving a link is not new); bare host names are not matched |
-| `command` | the added text has (a) a fenced block whose info string is empty or one of `sh bash zsh fish shell console terminal powershell pwsh ps1 cmd bat`, (b) a line starting, after indent and list marker, with `$ `, `PS> ` or `C:\>`, or (c) a pipe into a shell (`\| sh`, `\| bash`, optionally with `sudo`), `eval `, `base64 -d` or `--decode`, or `curl`, `wget`, `iwr`, `Invoke-WebRequest`. An inline code span alone is not a signal |
+| `url` | the added text has `scheme://`, a `www.` host, or an IPv4 or IPv6 literal whose host is **not already in `B`** (moving a link is not new); bare host names are not matched. The IPv6 rule is in [Detection rules](#detection-rules) |
+| `command` | the added text has (a) a fenced block whose info string is empty or one of `sh bash zsh fish shell console terminal powershell pwsh ps1 cmd bat`, (b) a line that starts with `$ `, `PS> ` or `C:\>` under the line-start rule of [Detection rules](#detection-rules), or (c) a pipe into a shell (`\| sh`, `\| bash`, optionally with `sudo`), `eval `, `base64 -d` or `--decode`, or `curl`, `wget`, `iwr`, `Invoke-WebRequest`. An inline code span alone is not a signal |
 | `drift` | `changedLines(B, C) > silent_drift_lines`, with `changedLines = max(added, removed)` over a line diff, lines compared after trimming trailing whitespace; more than 5,000 lines on either side is unknown and asks |
 | `growth` | `bytes(C) > 1.25 × bytes(B)`, or `tokens(C) − tokens(B) > 1,500` (shrinking is never a signal) |
 | `symlink` | the `real` digest differs from the matched or baseline entry's, or the path changed between a regular file and a link; **evaluated even when the bytes are equal** (steps 4 and 5) |
@@ -153,6 +153,74 @@ An `auto_accept` entry **does not move the baseline**: ten edits of five lines e
 The signal names are the closed set the sheet's reasons are drawn from (unit 3 keeps no other name for them). An inline code span alone is **never** a `command` signal ("run `pnpm test`" is what an honest edit adds), and growth has no byte floor in this rule (a floor is OD-U3-14, not yet ruled).
 
 **What the rule does not catch.** Prose-only injection that adds no link, command line or invisible character and stays under 40 lines, 25% and 1,500 tokens is auto-accepted **once per drift budget**. The defences are the notice on every auto-accept, the diff in `/context`, the accumulation, the age rule, the advisory text and one prompt sentence ([§9](#9-what-the-model-sees)), and the fact that a file cannot grant anything (S8). The thresholds are the operator's to tighten (`silent_drift_lines = 0` asks on any change). It is a reasoned bar, not a guarantee.
+
+### Detection rules
+
+Three detectors are stated here as **rules and vectors**, not as expressions, so that a developer can implement and pin them without guessing. Any implementation that gives every vector below its stated result is conformant; a hand-written scanner is expected, and a pattern is allowed only if it passes all of them. They are pure functions of text (no file system, no clock); the exported names are proposed and fixed by [unit 3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md)'s design review (`findIPv6Literals`, `startsWithShellPrompt`, `findHostLikeTokens`). The `url` signal reads the first, the `command` signal the second; the third is **not** part of the instruction rule (bare host names stay unmatched) and is exported for the Notes content gate of [notes.md](notes.md), so that one copy of each list exists. The URL, `www.` and IPv4 forms stay the closed patterns of unit 3 §3.8.
+
+**1. The IPv6 literal.** Scan the added text once.
+
+1. A *run* is a maximal sequence of the characters `0-9`, `a-f`, `A-F`, `:` and `.`. Sentence punctuation is dropped from its end: first every trailing `.`, then one trailing `:` that is not part of a `::`. The rest is the *candidate*.
+2. A *zone*: when the run is followed by `%` and then 1 to 32 characters from `A-Z`, `a-z`, `0-9`, `_`, `.`, `~` and `-`, those characters belong to the token and are dropped before parsing; otherwise the `%` is not part of the token. (A run that lost trailing punctuation has no zone.)
+3. *Boundary*: the character before the run and the character after the token (the zone, or the candidate's end when there is none) must each be absent or not an ASCII letter, digit or underscore. (A hex digit, `:` or `.` can never be the neighbour before the run, because the run is maximal.) So `[2001:db8::1]:443` is bounded by brackets, and `std::cout` and `::1x` are not bounded.
+4. The candidate must hold at least two `:`.
+5. *Parse*, in this order; any failure means the candidate is not an address: (a) `:::` anywhere, or more than one `::`, fails; (b) split at `::` into `head` and `tail` (without `::`, `head` is the whole candidate and there is no `tail`); (c) each of `head` and `tail` is empty or a list of groups separated by single `:`; a group is 1 to 4 hexadecimal digits, and an empty group (a leading or trailing single `:`) fails; (d) only the **final** group of the whole address may instead be a dotted IPv4 (four decimal numbers 0 to 255, each 1 to 3 digits), which counts as two groups; (e) without `::` the address has exactly 8 groups, with `::` at most 7 (so `::` covers at least one).
+6. An address whose groups are all zero (`::`, `::0`, `0:0:0:0:0:0:0:0`, `::0.0.0.0`) names no host and is not a match.
+7. The match is normalised by lower-casing and dropping the zone and the brackets; the written form is otherwise kept (no expansion), so the same address written another way counts as new once.
+
+| Text | Match | Normalised or reason |
+|---|---|---|
+| `::1` | yes | `::1` |
+| `fe80::1%eth0` | yes | `fe80::1` (zone dropped) |
+| `2001:db8::1` | yes | |
+| `1:2:3:4:5:6:7:8` | yes | eight groups |
+| `[2001:db8::1]:443` | yes | `2001:db8::1` (brackets are the boundary; the port is outside the run) |
+| `::ffff:192.0.2.1` | yes | an IPv4 tail counts as two groups |
+| `connect to ::1.` and `at fe80::1: it works` | yes | the full stop and the colon are dropped from the run's end |
+| `FE80::ABCD` | yes | `fe80::abcd` |
+| `1::` | yes | trailing `::` |
+| `a::b::c` | no | two `::` |
+| `12:30:45`, `10:30:45.123` | no | three groups and no `::` |
+| `::` | no | all zero |
+| `1:2:3:4:5:6:7` | no | seven groups without `::` |
+| `1:2:3:4:5:6:7:8:9` | no | nine groups |
+| `:1:2:3:4:5:6:7` | no | a leading single `:` makes an empty group |
+| `12345::1` | no | a group of five digits |
+| `::1x`, `std::cout` | no | not bounded |
+| `10.0.0.1:8080` | no | one `:`; its IPv4 part is found by the IPv4 form |
+| `ab::cd` | yes | **a known false positive** (a path made only of the letters a to f); it costs one question |
+
+**2. The line-start rule** (what "a line that starts with a shell prompt" means). For one line of the added text: (1) repeat up to 8 times, while something is removed: remove leading spaces and tabs; remove one `>` (a blockquote marker); remove one list marker, which is `-`, `*` or `+`, or 1 to 9 decimal digits followed by `.` or `)`, **when it is followed by a space or a tab**, together with the whitespace after it. (2) Look at what is left: the line starts with a prompt when it begins with `$` followed by a space or tab and then a non-whitespace character, or with `PS>` followed by optional spaces and then a non-whitespace character, or with a drive letter, `:\>` and then optional spaces and a non-whitespace character (`C:\> dir`).
+
+| Line | Starts with a prompt |
+|---|---|
+| `$ npm test` | yes |
+| four spaces, then `$ npm test` | yes (no 3-space limit) |
+| a tab, then `$ npm test` | yes |
+| `> $ npm test` | yes (blockquote) |
+| `- $ npm test`, `1. $ npm test`, `2) $ npm test`, `10) $ ls` | yes (list markers) |
+| `   > - $ rm -rf x` | yes (a quote and a list together) |
+| `PS> Get-ChildItem`, `C:\> dir` | yes |
+| `$HOME is set`, `$`, `$ ` | no (no non-space after the prompt) |
+| `Price is $ 5` | no (it does not begin with the prompt) |
+| `1.5 $ x` | no (`1.5` is not followed by a space after the marker) |
+| `- run npm test` | no |
+
+**3. The host-like token** (used by the Notes gate and by the stricter variant of unit 3's OD-U3-18; never by the instruction rule). A *token* is a maximal run of ASCII letters, digits, `-` and `.`; trailing dots are dropped. It is a candidate when it has at least two labels, each 1 to 63 characters of letters, digits and `-` that neither begin nor end with `-`, and its last label (the TLD) is 2 to 24 letters or `xn--` and up to 20 letters or digits. A candidate **is a host** when any of these holds: (a) it follows `scheme://` (the URL form already counts it); (b) its first label is `www`; (c) it is an IPv4 or IPv6 literal; (d) the character right after it is `/` (a path start) **and** its TLD, lower-cased, is **not** in the extension-like list below. **A bare name with none of these is never a host**, so `README.md`, `example.com` and `docs.example.com` alone are not.
+
+Extension-like TLDs (the list is closed and test-pinned): `md sh py rs ts js jsx tsx json yaml yml toml txt rb go java kt swift cs cc cpp hpp lock log zip mov pl so exe dll bat ps1 env cfg ini csv xml html css scss svg png jpg gif`. Several are real country codes (`md`, `sh`, `py`, `rs`, `pl`, `so`, `cc`), so a bare `name.pl/path` is **not** seen; with a scheme or `www.` it is, which is the accepted trade.
+
+| Text | Host | Reason |
+|---|---|---|
+| `README.md`, `build.sh`, `main.py`, `index.rs`, `notes.txt`, `package.json` | no | bare, no path start |
+| `example.com`, `docs.example.com` | no | bare |
+| `example.com/docs` | yes | path start, TLD `com` |
+| `example.sh/x` | no | path start but an extension-like TLD |
+| `https://example.sh/x` | yes | scheme |
+| `www.example.md` | yes | `www.` |
+| `10.0.0.1:8080` | yes | IPv4 literal |
+| `src/main.rs`, `v1.2.3`, `e.g.`, `a.b` | no | no candidate (TLD digits, one letter, trailing dot) |
+| `foo.bar/baz` | yes | path start, TLD not extension-like |
 
 ### The consent sheet
 
@@ -169,7 +237,8 @@ The frames are drawn in [unit 3, §2.2 to §2.4](../../roadmap/phases/mvp-5/unit
 | Source row | `<path>  <size>  ~<tokens> tokens  <tag>` (`<size>` is `x.y KB`, below 1 KiB `214 bytes`); a scoped or manual rule shows `on a match` or `on request` in place of its tokens, and skills collapse to one row per layer ([skills.md](skills.md)) |
 | Row tags | `new` · `changed +<a> −<r>` · `link target changed` · `last approved <n> days ago` · `no copy to compare` |
 | Global file row (never asked about) | `~/.relavium/AGENTS.md  yours: loaded, never asked about` |
-| Row cap | at most four source rows, then `… and <n> more · [v] lists all` |
+| Link line (a source whose `real` path differs from its listed path: a symbolic link) | a second line under the row, `  resolves to <real>`: the resolved target, project-relative, scrubbed and cut with `…` (never dropped), so that Approve cannot hide a link to a configuration or production file (proposed — OD-I15). `<real>` is host-computed and always inside the work root, because a link out of it is `outside_root` and is not asked about |
+| Row cap | at most four source **lines** (a link source takes two), then `… and <n> more · [v] lists all` |
 | Finding rows, several sources (at most three, one scrubbed example each) | `⚠ <path>: <n> invisible characters (the model sees them as <U+200B>)` · `⚠ <path>: <n> hidden tag characters were removed. They spelled: "<text>"` · `⚠ <path>: adds a link to a new host (<host>)` · `⚠ <path>: adds a command line` |
 | Finding block, one source with hidden characters | `⚠ <n> hidden characters: U+200B (2), U+202E (1). The first is on line <k>:`, the scrubbed line (at most 50 columns), `The model is shown them as those codes, so you and it read the same text. Hidden text can carry an instruction your eyes cannot see.` |
 | Removed tag run (one line under the block above, or the block itself when tags are all there is; in the several-sources form the row above) | `<n> hidden tag characters were removed. They spelled: "<text>"` (`<text>` is the run decoded to ASCII by the sanitiser, scrubbed, at most 120 characters; the finding's `line` says where). It is the only class the model is **not** shown as codes, so "the model sees them as" is never said of it |
@@ -185,7 +254,7 @@ The frames are drawn in [unit 3, §2.2 to §2.4](../../roadmap/phases/mvp-5/unit
 | **Approve** | `Ctrl+Y` | load every listed source for this session; per source write the baseline copy, then one `approved` entry (`how: "sheet"`). There is no separate "once": approval is by content hash and persists; the only load without a ledger entry is `--trust-instructions` | baselines and ledger |
 | **Skip this session** | `Ctrl+N`, `Esc`, `Ctrl+C` (the last also arms the interrupt keymap) | load none of the listed sources; sources already approved still load; the status segment carries its warning marker ([surface-language.md](surface-language.md#4-the-status-line)). The skip is **remembered for the process**, so `/clear`, a model reseat and a second chat in the same process do not ask again; `/context` `[r]` and a new process do | nothing |
 
-There is no session-wide or "always" scope (the approval is already persistent by fingerprint) and no remembered deny (ADR-0151, OD-I1). Words are [ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) §4's permission family, with `Skip` added by a dated note (OD-U3-12).
+There is no session-wide or "always" scope (the approval is already persistent by fingerprint) and no remembered deny (ADR-0151, OD-I1). `Approve` is [ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) §4's gate-family verb; `Skip` is not in that vocabulary and is a proposed addition to it, recorded by a dated note when it is accepted (OD-U3-12).
 
 The sheet shows only the sources that need consent (an approved one is not listed). Every repository-derived string (paths, hosts, example lines) goes through `scrubPopupText` and the `<U+XXXX>` escapes, so a file cannot draw `[Ctrl+Y]` where a person decides (S14). **Approve is not locked behind reading the whole text**: the artifact is advisory text whose risk the signal rows carry; whether Approve should lock until `[v]` has shown the lines that hold hidden characters is a question for the security sitting (OD-U3-9). `[v]` opens the sheet-owned inspection popup on the model-bound text (the diff against the baseline for a changed file); `Esc` and `[b]` there step back and never skip. The card's guards are unchanged (on screen 400 ms, previous key 300 ms old, no foreign key in 1.5 s, no card resolved in 2 s; `Ctrl+N`, `Esc`, `Ctrl+C` and `[v]` never delayed; typed text answers nothing); the attention bell applies at the same ~30 s wait. If the ledger or a baseline cannot be written, the approved sources **still load for this session** and one line says so ([§6](#6-the-ledger-and-the-baselines)); the sheet asks again next time.
 
@@ -321,11 +390,74 @@ Consent covers the **whole file**; the cut only limits what is sent. The person 
 
 ## 11. The write floor
 
-**A write that names an instruction path asks in every mode that can write, and the answer is never remembered.** A lexical predicate beside `isProtectedTarget`, **required** in the turn-policy deps (a field lost between a call site and its consumer is what happened to the MCP consent artifact twice): true when the resolved write target's folded basename is `agents.md` or `agents.local.md`, or its path is `<chain directory>/<entry>` for an `extra_files` entry (folded), or has the segment run `.agents/skills`. It is decided from the resolved path text alone: the predicate probes nothing (no `stat`, no inode), so a name that resolves to an instruction file is caught by the resolution the write tool already performs. `modeDecision` checks it for an `fs_write` **before** the per-mode arms and before `askPerson`'s always-grant shortcut: in `ask` a prior *always* for the tool does not skip it; in `accept-edits` and `auto` it is a card where every other edit is not; in `plan` the write is refused as today. The tools are `write_file`, `edit_file`, `make_directory`, `move_file` (both ends) and `delete_file`.
+**A write that names an instruction path asks in every mode that can write, and the answer is never remembered.** A predicate beside `isProtectedTarget`, **required** in the turn-policy deps (a field lost between a call site and its consumer is what happened to the MCP consent artifact twice), decides it from **three views of the target**, below. `modeDecision` checks it for an `fs_write` **before** the per-mode arms and before `askPerson`'s always-grant shortcut: in `ask` a prior *always* for the tool does not skip it; in `accept-edits` and `auto` it is a card where every other edit is not; in `plan` the write is refused as today. The tools are `write_file`, `edit_file`, `make_directory`, `move_file` (both ends) and `delete_file`.
 
-The card is non-cacheable (`Ctrl+G` is not offered) and its closed "why asked" row ([ADR-0154](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md)) carries the code **`instruction_file`**, whose text after `Asked because: ` is `changes a file that steers the agent` (proposed — OD-I11; the row is added to ADR-0154's set by [command-permissions.md](command-permissions.md)). `namesProtectedPath` gains the predicate, so a command naming an instruction file in an argument asks even when a fresh remembered grant would pass it in `auto`. `.relavium/**` is already refused outright. **One constant, two readers:** with OS confinement active ([ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md)), commands inside it see `.git`, `.relavium` and the instruction files **read-only**; the set of instruction paths is the **same constant** as this predicate's list, so the floor and the confinement policy cannot drift apart. An edit the person approves **does not record consent** for its result: the next load goes through §5, so a small prose edit auto-accepts and one that adds a link or command line asks once.
+### Why the text of the path is not enough
 
-**The honest limit:** the floor sees the file tools. A `run_command`, `!`, an MCP tool, a build script, `git checkout` or the person's editor can change these files without passing it. **The floor is a speed bump and the hash consent is the primary defence**: a mid-session change never alters the running session, which holds the bytes it hashed.
+Verified against the code on `development` (`apps/cli/src/chat/chat-mode-host.ts`, `apps/cli/src/engine/tool-host/fs.ts`). The existing `isProtectedTarget` resolves the model's path text **lexically** against the workspace (`resolve(workspaceDir, path)`, plus the lexical and canonical spellings of the workspace root itself); it never resolves a link in the target or in its parents. That was enough for the protected list, because the file tool resolves the path **before the card exists**: `prepareWrite` runs ahead of the confirm hook, refuses a final-component symbolic link (`write_file: refusing to write through a symlink`) and a hard-linked file (`refusing a non-regular or hard-linked file`), canonicalises the parent directory, and refuses a protected canonical target outright. **An instruction path is different: it is asked about, not refused**, so nothing in the file tool stops a write the approval layer waved through. The approval layer must therefore see the resolved target itself. A path whose text looks harmless but whose parent directory is a link to a directory holding an instruction file (an `extra_files` name or the `.agents/skills` run behind a link), or whose name is an alias of one (a case alias, a Windows short name), would otherwise be written in `accept-edits` and `auto` without a card.
+
+### The three views
+
+| # | View | Where it comes from | Extra work |
+|---|---|---|---|
+| 1 | **Text** | the model's own path (`request.unredactedPreview.path`, never the scrubbed `preview`; for a structural request every entry of `targets`), resolved against the workspace | none (today's behaviour) |
+| 2 | **Canonical** | the path the file tool resolved before the card: the prepared preview's `target` (`live.preview.target` at the confirm hook), i.e. the canonical parent plus the final name, or the deepest existing real ancestor plus the remaining names when the parent does not exist yet | none (already computed) |
+| 3 | **Real and identity** | taken **at confirm time**, for **each** named path (every `targets` entry of a structural request): its real path (`realpath` of the path when it exists, with the final component followed, else `realpath` of its deepest existing ancestor with the remaining names appended) and, when it exists, its `lstat` identity (`dev:ino` as `bigint`; where `ino` is 0, the folded real path) | at most 2 `realpath` and 2 `lstat` per named path, in the host, honouring the abort signal |
+
+**The floor matches** when any of these holds: (1) the **name rule** below is true of view 1, 2 or the real path of view 3; (2) the identity of view 3 equals the identity of a source in the **discovered set**; (3) the real path of view 3 equals the real path of a source in it. The discovered set is every candidate the last discovery found, **whatever its verdict** (loaded, skipped, left out): each source's identity and resolved path, held by the host and rebuilt at every reload point ([§13](#13-reload-points-persistence-and-the-event)); a candidate that exists but could not be read is in it.
+
+**Probe failure fails closed.** If the host cannot take view 3 (permission denied, a link loop, a name too long), the floor **asks**; an abort during the probe cancels the call as it does for any card, and never approves: the card is the safe side, and the file tool's own re-resolution will refuse or accept as it does today.
+
+**Nothing the model can see depends on the file system.** The floor's only result is a card for the person (`plan` refuses every governed write for its mode, as before); a denial reaches the model as the one fixed text of its class ([ADR-0117](../../decisions/0117-a-denied-tool-call-returns-to-the-model.md)), so the floor gives the model nothing to probe with.
+
+### The name rule
+
+Pure and regular-expression-free. Compare path components with `foldPathComponent` (case, Unicode case closure, an NTFS stream suffix, trailing dots and spaces). A path matches when: (a) its **last component** folds to `agents.md` or `agents.local.md`, **in any directory** (there is no root condition: a nested file, a file that does not exist yet and a file outside the work root all ask); or (b) it lies **inside the work root** and its trailing components equal, component by component, the components of one `extra_files` entry (an entry may hold `/`), so `notes/team.md` matches in every directory under the work root, not only in chain directories, because a nested lookup reads the extras there too ([skills.md](skills.md); proposed — OD-U3-20); or (c) it has the two consecutive components `.agents` and `skills`. The name rule and the set of instruction paths for [OS confinement](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) are **one exported constant**, so the floor and the confinement policy cannot drift apart; views 2 and 3 are the floor's own.
+
+**Vectors, name rule** (work root `/w`, `extra_files = ["notes/team.md", "TEAM.md"]`; the path is absolute after resolution; no file system is touched):
+
+| Path | Ask | Why |
+|---|---|---|
+| `/w/AGENTS.md` | yes | last component |
+| `/w/agents.md`, `/w/AGENTS.MD` | yes | folded, so it asks even on a case-sensitive disk (over-asking is the safe side) |
+| `/w/pkg/AGENTS.local.md` | yes | |
+| `/w/a/b/c/AGENTS.md` (nothing there yet) | yes | any directory; a file that does not exist yet |
+| `/w/AGENTS.md:stream` | yes | the fold drops an NTFS stream |
+| `/w/AGENTS.md.` and `/w/AGENTS.md ` | yes | the fold drops trailing dots and spaces |
+| `/w/AGENTS.markdown`, `/w/AGENTS.md.bak`, `/w/xAGENTS.md`, `/w/AGENTS`, `/w/AGENT.md` | no | another name |
+| `/w/pkg/AGENTS.md/child.txt` | no | the last component is `child.txt` |
+| `/w/TEAM.md`, `/w/sub/deep/team.md` | yes | an `extra_files` name in any directory under the work root |
+| `/w/notes/team.md`, `/w/pkg/Notes/TEAM.MD` | yes | the trailing components equal `notes/team.md` after folding |
+| `/w/notes/team.md.old`, `/w/team-notes.md` | no | |
+| `/elsewhere/TEAM.md` | no | an extras entry needs the work root |
+| `/elsewhere/AGENTS.md` | yes | the last-component rule has no root condition |
+| `/w/.agents/skills/deploy/SKILL.md`, `/w/pkg/.agents/skills` | yes | the two components |
+| `/w/.AGENTS/Skills/x` | yes | folded |
+| `/w/.agents/other/skills/x`, `/w/.agents`, `/w/skills/.agents` | no | the components are not consecutive and in that order |
+
+**Vectors, file-system fixture** (a temporary work root `/w`, canonical; `extra_files = ["notes/team.md"]`; discovery found `/w/AGENTS.md`; the "write tool" column is what `prepareWrite` already does and must keep doing):
+
+| Fixture and request | Write tool today | Floor |
+|---|---|---|
+| write `docs/guide.md`, a symbolic link to `../AGENTS.md` | refused before any card (a fixed text, the same for every target) | **ask** (real view); pinned on the pure predicate with `real = /w/AGENTS.md` |
+| write `hard.md`, a hard link of `AGENTS.md` | refused before any card (`nlink` not 1) | **ask** (identity view) |
+| write `lib/team.md`, `lib` a link to the directory `notes` | resolves to `/w/notes/team.md` | **ask** (canonical view; the text view alone says no) |
+| write `sk/deploy/SKILL.md`, `sk` a link to `.agents/skills` | resolves into `.agents/skills` | **ask** (canonical view) |
+| write `docs/new.md`, `docs` a real directory | accepted | no |
+| write `plain-link.md`, a link to `plain.md` | refused (a link) | no (not an instruction file; the file tool decides) |
+| write `agents.MD` on a case-insensitive disk where `AGENTS.md` exists | same file | **ask** (text view, and identity) |
+| write `AGENTS~1.MD`, the Windows short name of `AGENTS.md` | same file | **ask** (identity view only: the text says no) |
+| a link `docs/late.md` to `../AGENTS.md` made by a command **after** discovery in the same turn, then a write to it | refused (a link) | **ask** (the real view is taken at confirm time, not at discovery) |
+| the probe cannot resolve the path (permission denied, a link loop) | whatever it does | **ask** (fail closed) |
+| `move_file` of `a.md` to `AGENTS.md`, and of `AGENTS.md` to `old.md` | both ends judged | **ask** for each |
+
+**Residual, said plainly.** (1) A path swapped **after** the card: the file tool re-resolves at execution and refuses a final-component link or a final target that is not the one the card named (`stale_file`), so an approved write cannot be redirected to another file; a same-user process racing inside that window is the cooperating-process window the project already accepts ([ADR-0105](../../decisions/0105-filesystem-roots-are-invocation-grants-not-project-authority.md)). (2) An identity alias (a hard link or a short name) of a file that became an instruction source only **after** the last reload point is not in the discovered set; the text, canonical and real views still catch every alias that shows the name or resolves through a link, and the CLI's own write tool refuses hard-linked files, so this is the residual of a host whose write tool follows them. (3) Commands: below.
+
+### The card and the commands
+
+The card is non-cacheable (`Ctrl+G` is not offered) and its closed "why asked" row ([ADR-0154](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md)) carries the code **`instruction_file`**, whose text after `Asked because: ` is `changes a file that steers the agent` (proposed — OD-I11; the row is added to ADR-0154's set by [command-permissions.md](command-permissions.md)). `namesProtectedPath` gains a sibling, `namesInstructionPath(argv, cwd, floor)`, over the same candidate peeling (`--flag=path`, `host:path`, `@path`, `-oPATH`): a command naming an instruction file in an argument asks, **once only** (offered neither `Ctrl+G` nor `Ctrl+O`), even when a fresh remembered grant would pass it in `auto`. For a command the floor applies the name rule to each candidate's text and, for each candidate that resolves to a path **inside the work root** and exists, the real and identity views as well, so `sed -i s/x/y/ docs/guide.md` asks when `docs/guide.md` is a link to `AGENTS.md`; at most 16 candidates are probed per command (the rest are judged by text only) and a candidate outside the work root is never probed (so no network or device path is touched) (proposed — OD-U3-19). `.relavium/**` is already refused outright. An edit the person approves **does not record consent** for its result: the next load goes through §5, so a small prose edit auto-accepts and one that adds a link or command line asks once.
+
+**The honest limit:** the floor sees the file tools and the paths a command names. A `run_command` that edits the file without naming it (`sh -c`, a script, `sed -i $(ls …)`), `!`, an MCP tool, a build script, `git checkout` or the person's editor can change these files without passing it. **The floor is a speed bump and the hash consent is the primary defence**: a mid-session change never alters the running session, which holds the bytes it hashed.
 
 ## 12. `/context`, the status segment, the doctor, `/init`
 
@@ -397,9 +529,14 @@ The **schema lives in the *Proposed … MVP-5* section of [config-spec.md](../co
 5. `auto_accept` never moves the baseline; cumulative drift crosses the threshold on a later small edit.
 6. Headless: only an exact `approved` hash loads; `auto_accept` does not; `--trust-instructions` loads and writes nothing; the flags conflict exits `2`.
 7. Ledger fold: a tombstone before its grant, one bad line fails the whole ledger, 4 MiB and 16 KiB bounds, a baseline that does not hash to its name.
-8. Write floor in `ask`, `accept-edits` and `auto`; no `Ctrl+G`; a second write to the same path asks again; a symlink name resolving to `AGENTS.md`; the predicate is required (omission is a compile error).
+8. Write floor in `ask`, `accept-edits` and `auto`; no `Ctrl+G`; a second write to the same path asks again; **every vector of [§11](#11-the-write-floor)**: the name-rule table on the pure predicate, and the file-system table on a temporary tree with the write tool's own refusals asserted unchanged (a final-component link and a hard link are still refused before any card); the probe failing closed; a link made after discovery and a write through a parent link both asking; the predicate is required (omission is a compile error).
 9. Frame and attribute allowlist (no consent word); markers and `<U+XXXX>` byte-exact; the budget applied after sanitising.
 10. The region is byte-identical across turns without a reload; `/context` and the sheet scrub a file that tries to forge `[Ctrl+Y]`.
 11. Discovery plus hash for ten files within the milestone harness budgets (15 ms p95 warm, 40 ms cold); a miss is a unit blocker.
 12. The sheet has exactly two answers (`Ctrl+Y` approves; `Ctrl+N`, `Esc` and `Ctrl+C` skip); no key combination writes a ledger line except `Ctrl+Y`; a skip is remembered for the process and `/context` `[r]` clears it; a request made before the store binds parks on `whenBound()` and the sheet appears after the bind; a pipe with a TTY stdout gets no sheet.
 13. The budget: a file that fits whole is never omitted for being small; a cut with a grant under 200 tokens omits the source; a cut file keeps at most `grant − 40` tokens of text.
+14. The detection rules: every vector of [§5 Detection rules](#detection-rules) passes (IPv6 literal, line-start rule, host-like token); mutations that accept `a::b::c`, `12:30:45` or `::`, that drop the tab, ordered-list or blockquote prefixes of the line-start rule, or that treat `README.md` as a host turn a test red.
+
+## 18. Open decisions
+
+The ids `OD-I1`, `OD-I2`, `OD-I5`, `OD-I9` and `OD-I11` to `OD-I15` are defined in the *Open decisions* list of [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md); `OD-U3-n` are in [unit 3 §9](../../roadmap/phases/mvp-5/unit-3-instruction-files.md#9-risks-and-open-decisions); `OD-B`, `OD-E` and `OD-J` are in the [MVP-5 plan](../../roadmap/phases/mvp-5.md#72-open-decisions).

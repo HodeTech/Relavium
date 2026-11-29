@@ -673,7 +673,7 @@ is the accepted ADR-0096 compatibility rule, also applicable to `effect_needs_at
 
 ## Proposed context-loaded, undo and cache-accounting events — MVP-5
 
-**Approved design, unshipped — 2026-11-29.** Two new `session:*` events and two additive optional fields on `cost:updated`. Owned by
+**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Two new `session:*` events and two additive optional fields on `cost:updated`. Owned by
 [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) (`session:context_loaded`),
 [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) (`session:undo_applied`) and
 [ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) (the cache fields), all Proposed and not accepted;
@@ -691,7 +691,7 @@ ignores an unknown `type` ([Forward-compatibility](#forward-compatibility)). Bot
 counts, so a consumer that logs events wholesale learns nothing a file or a note holds. Neither is a durable row and no session resume reads an
 event log, so the replay carve-out under [Forward-compatibility](#forward-compatibility) does not apply. Both ride the session envelope
 (`sessionId`, `timestamp`, `sequenceNumber`). The host that owns the work produces them through the session event sink; when each is emitted is
-owned by the [agent-session spec](agent-session-spec.md#proposed-context-region-tail-observation-and-session-events--mvp-5). `session:context_loaded` is produced by the **host** (not the engine) from the sink that also announces `session:started`: after the build for a fresh session and after the resume returns for a resumed one. A subscriber that attaches after a resumed session's build may not receive that event (it depends on the bus's per-consumer buffering, [ADR-0036](../../decisions/0036-run-loop-substrate-event-bus-and-execution-host.md)); the `--json` surface test reads a resumed chat's stream and, if the event is lost, the emission moves to the surface's resume start point. A consumer must treat the event as optional, never as a precondition for a session.
+owned by the [agent-session spec](agent-session-spec.md#proposed-context-region-tail-observation-and-session-events--mvp-5). `session:context_loaded` is produced by the **host** (not the engine) from the sink that also announces `session:started`: after the build for a fresh session and after the resume returns for a resumed one, **and only when the build's `requestContext` is `'chat'`**: a `'none'` build (`relavium agent run`) builds no region and emits nothing, so an `agent run --json` stream carries neither new event. A subscriber that attaches after a resumed session's build may not receive that event (it depends on the bus's per-consumer buffering, [ADR-0036](../../decisions/0036-run-loop-substrate-event-bus-and-execution-host.md)); the `--json` surface test reads a resumed chat's stream and, if the event is lost, the emission moves to the surface's resume start point. A consumer must treat the event as optional, never as a precondition for a session.
 
 | `type` | Meaning | Key payload fields |
 | --- | --- | --- |
@@ -781,6 +781,16 @@ interface CostUpdatedEvent {
   event carries no purpose and no field is added: the host tags the call `purpose = 'reviewer'` in its own in-memory tally for `/cost`'s Reviewer
   line (which reads "this run" after a resume), and the spend stays inside the per-model rows
   ([ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) §7).
+
+### Open decisions of this section
+
+Each is a proposal of the drafting pass, not a maintainer ruling.
+
+| Id | Question | Proposal |
+|---|---|---|
+| OD-SSE1 | The `rules` group (the same shape as `instructions`) and the closed `consent` set (`none`, `ledger`, `trust_flag`, `declined`) | adopt; the set is the smallest that tells a consumer why a source did not load |
+| OD-SSE2 | What `totalTokens` counts | the estimated size of the whole region as sent, wrappers and the active skills and rules included, so it can exceed the sum of the group figures |
+| OD-SSE3 | Whether `cost:attempt_settled` and the run cost tables gain the cache fields | no: only `cost:updated` and `session_costs` do; recording the fields for workflow runs is a later decision |
 
 ### Pins the units must carry
 

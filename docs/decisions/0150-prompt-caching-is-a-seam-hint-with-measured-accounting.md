@@ -16,7 +16,7 @@
 - Usage is already normalised for all four dialects: OpenAI `cached_tokens`, DeepSeek hit and miss counts, Anthropic `cache_read_input_tokens` and `cache_creation_input_tokens` (both required for complete evidence), Gemini `cachedContentTokenCount`. `CostTracker` bills net input, output, cache read and cache write as disjoint classes.
 - Three money-path gaps sit behind that. **(a)** The catalog's tier carries `input`, `output` and `cache_read` only; `toPriceTiers` drops the `cache_write` the upstream source now publishes for some tiers, so a write is billed at the model's flat rate whatever tier the prompt landed in. The register records that the trigger for fixing this fired on 2026-11-26 and that the zero-config default model is among the rows. **(b)** `cost()` bills `cacheWriteTokens` at `cacheWritePerMtokMicrocents ?? 0`: a model whose row states no write rate bills its writes at nothing. **(c)** The pre-egress estimate prices the whole input at the plain, non-cached input rate (`inputRateKind: 'non_cached'`); a request that writes the cache costs more than that, so under a strict cost cap the estimate under-states it.
 - Nothing measures the benefit. `cost:updated` and `session_costs` carry net tokens only, so a hit rate cannot be shown, and the shared conformance suite has no `cacheWriteTokens` expectation (`#188`).
-- ADR-0149 adds a region of up to about 13,000 tokens to every request. It is the stable prefix worth keeping, and it is also the reason a cache write mistake gets expensive.
+- ADR-0149 adds a region to every request: about 300 tokens in a chat with no instruction file, no skill and no note, and up to about 21,000 tokens at the default budgets (about 13,000 for the instruction, catalog, Notes and environment sections plus an 8,000-token pool for active skills and rules; ADR-0149, Consequences). It is the stable prefix worth keeping, and it is also the reason a cache write mistake gets expensive.
 
 **The arithmetic, without prices.** A cache write costs more than plain input; a cache read costs less. A prefix written and never read inside its time-to-live is a loss. So caching is a bet on re-reading, the bet must be placed only where it is likely to win, and the only honest claim is a measured one. Break-even reads per write is `(write rate - input rate) / (input rate - cache-read rate)`; the figures come from the catalog row of the model in use, never from this document.
 
@@ -41,7 +41,7 @@ No adapter sends any cache directive before P1 to P6 are in and tested; the unit
 | Step | What | Done when |
 |---|---|---|
 | P1 | **Tier cache-write rate.** `CostTierSchema` accepts `cache_write`; `toPriceTiers` carries it; `CatalogPriceTier` gains `cacheWritePerMtokMicrocents?`; `Rates` gains a write rate; `rateBasisFor` uses the tier's. The snapshot is regenerated through the existing money guard of ADR-0071 §9, and its money fingerprint covers the tier write rate. | A test costs a write above a tier threshold at the tier's rate (and fails on the flat-rate code); `pnpm sync:models` is green on the regenerated snapshot; the deferred-tasks entry is closed. |
-| P2 | **A write rate stated, or no hint.** Cache control is lowered only for a model whose row states a write rate and, where it has tiers, a tier write rate; otherwise the request goes out without it whatever `cache` says. The engine applies the rule with the user-pricing overlay in view; the Anthropic adapter applies it again against the catalog as a defence for a fallback entry. | A model with no write rate gets no `cache_control`; a tiered model with one tier lacking a rate gets none *(lead resolution 2026-11-29, OD-C2)*. |
+| P2 | **A write rate stated, or no hint.** Cache control is lowered only for a model whose row states a write rate and, where it has tiers, a tier write rate; otherwise the request goes out without it whatever `cache` says. The engine applies the rule with the user-pricing overlay in view; the Anthropic adapter applies it again against the catalog as a defence for a fallback entry. | A model with no write rate gets no `cache_control`; a tiered model with one tier lacking a rate gets none *(a choice of the drafting pass, 2026-11-29, OD-C2)*. |
 | P3 | **A cache-aware pre-egress estimate.** When a request enables the hint, the estimator prices the input side at the larger of the input rate and the write rate of the worst-case tier. The basis keeps `inputRateKind: 'non_cached'` (a cache-read rate is never assumed) and records the higher rate in `inputPerMtokMicrocents`, so **no durable literal widens**: the allowance and checkpoint schemas that pin the literal are untouched. The estimator takes one optional input, "this request may write the cache" (the signature is the unit's); the same input reaches the frozen allowance quote and its re-check, which compare `inputPerMtokMicrocents`, so a quote frozen with the hint never refuses on its own re-estimate. This is the mechanism; unit 1 does not raise the token estimate instead. | A strict-cap test where the write premium alone crosses the cap refuses the turn; an `enabled: false` request is estimated exactly as today. |
 | P4 | **Accounting** (section 7). | The event fields, the columns and the migration are in and a scripted two-request session shows read tokens on the second. |
 | P5 | **Conformance.** `ConformanceExpectations` gains `cacheWriteTokens` (`#188`), and the wire matrix gains the scenarios in the seam page. | A mutation that swaps or drops the write count fails the conformance suite. |
@@ -94,7 +94,7 @@ At most two explicit markers and the automatic one, three in all. The seam page'
 
 **Why marker 2.** The tail observation of ADR-0149 is a projection: it is in the pending message of the request that carries it and absent from that message in the next request. The automatic marker therefore always lands after the tail, and the entry it writes ends in bytes that the next turn no longer sends, so no entry at a boundary the next turn shares would exist. Marker 2 is that entry: it ends at the user's own text, which is identical in this turn's request and in the next turn's history, so the next turn can read the whole conversation up to it. The automatic marker still serves the rounds *within* a turn, where tool results grow after the pending message and are stable inside the turn (the tail is captured once). Without marker 2, a turn with no tool rounds would pay a write on its whole history and read none of it, which is worse than not caching.
 
-This relies on the provider matching an entry at a block boundary inside its published lookback (about twenty blocks when this was written, not re-verified here). The scripted provider of section 8 models that assumption; the live sample corrects it; if the harness shows marker 2 gains nothing, it is dropped. The policy of two explicit markers is decided here (OD-C3, lead resolution 2026-11-29); the seam page and the unit plans state the same, and a later cut of marker 2 rests on the harness's data only.
+This relies on the provider matching an entry at a block boundary inside its published lookback (about twenty blocks when this was written, not re-verified here). The scripted provider of section 8 models that assumption; the live sample corrects it; if the harness shows marker 2 gains nothing, it is dropped. The policy of two explicit markers is a proposal of the drafting pass (OD-C3, 2026-11-29); the seam page and the unit plans state the same, and a later cut of marker 2 rests on the harness's data only.
 
 **The 2,048 floor is an engine constant, not a provider fact.** A prefix shorter than a provider's own minimum is simply not cached and costs no premium; the floor exists so that a boundary just above a provider's minimum is not marked for a prefix too small to be re-read profitably. The unit confirms it per model against the harness.
 
@@ -102,7 +102,7 @@ This relies on the provider matching an entry at a block boundary inside its pub
 
 ### 5. Time to live, and the one-hour caveat
 
-`ttl` is `'5m'` (the default when absent) or `'1h'`. **A write at the longer TTL is billed at a higher write rate than at the shorter, and the catalog carries one write rate per model**; billing a one-hour write at that rate would understate the spend on a money path. Until the catalog (or a user's pricing row) states a rate that prices a one-hour write, **the engine never sends `'1h'`**: the operator setting `[preferences].prompt_cache_ttl = "1h"` is accepted, resolves to `'5m'`, and the host says so once *(lead resolution 2026-11-29, OD-C1; the wording is the unit's)*. No price is stated here.
+`ttl` is `'5m'` (the default when absent) or `'1h'`. **A write at the longer TTL is billed at a higher write rate than at the shorter, and the catalog carries one write rate per model**; billing a one-hour write at that rate would understate the spend on a money path. Until the catalog (or a user's pricing row) states a rate that prices a one-hour write, **the engine never sends `'1h'`**: the operator setting `[preferences].prompt_cache_ttl = "1h"` is accepted, resolves to `'5m'`, and the host says so once *(a choice of the drafting pass, 2026-11-29, OD-C1; the wording is the unit's)*. No price is stated here.
 
 ### 6. When the hint is enabled
 
@@ -118,20 +118,20 @@ This relies on the provider matching an entry at a block boundary inside its pub
 
 ### 8. Measurement
 
-**8.1 The offline baseline harness.** A contributor-only program under `tools/` (its name and package script are the unit's), driving the real `AgentSession` through a scripted `LlmProvider`, no network, no key, emitting a JSON report on stdout and writing no file. It is the verifier of the plan's budgets and the "before" for every later unit.
+**8.1 The offline baseline harness.** A **vitest harness in `packages/core`** (`src/engine/request-baseline.harness.test.ts`, with the prefix-cache simulator in `packages/llm` test support) that drives the real `AgentSession` through a scripted `LlmProvider`: no network, no key. **It is not a program under `tools/`**: it runs as a test, always asserts the deterministic quantities, and **writes a JSON report file only when `RELAVIUM_BASELINE_REPORT` names a path** (otherwise nothing is written; the report leaves the machine nowhere). A contributor runs it for numbers with `RELAVIUM_BASELINE_REPORT=<path> pnpm --filter @relavium/core exec vitest run src/engine/request-baseline.harness.test.ts`. **Its form, its report shape, its arms and its three layers are [unit 1](../roadmap/phases/mvp-5/unit-1-request-foundation.md) §3.3's** (canonical; this section says what the harness must be able to show). It is the verifier of the plan's budgets and the "before" for every later unit.
 
-| Scenario | What it shows |
+| Question the report must answer | Where unit 1's harness answers it |
 |---|---|
-| `plain` | six text turns, no region: the request shape of today (the baseline) |
-| `region` | the same with the default-budget region (instructions, notes, environment) and the tail: the region's token share and build cost |
-| `toolloop` | three turns of four tool rounds each, tool results of about two thousand tokens: request and attempt counts per turn |
-| `modeswitch` | `region` with a switch between two modes that advertise different tools |
-| `compaction` | a session that crosses the trigger once: the floor with the region, and the head rewrite |
-| `receipts` | a saturated receipt history (ADR-0128): eviction churn |
-| `pause` | a gap longer than the TTL on a virtual clock: the write premium paid with no read |
-| `resume` | build, two turns, rebuild from rows, a turn: the one-time miss |
+| `plain`: the request shape of today (the baseline) | arm A, `noRequestContext` and no cache |
+| `region`: the default-budget region and the tail, their token share and build cost | arm B against arm A |
+| `toolloop`: request and attempt counts per turn when tool rounds carry results of about two thousand tokens | turns 4 and 6 of the 12-turn scenario |
+| `modeswitch`: a switch between two modes that advertise different tools | turn 9 of the 12-turn scenario |
+| `compaction`: a session that crosses the trigger once, the floor with the region, and the head rewrite | a further variant (proposed — OD-U1-15) |
+| `receipts`: a saturated receipt history (ADR-0128), the eviction churn | a further variant (proposed — OD-U1-15) |
+| `pause`: a gap longer than the TTL on a virtual clock, the write premium paid with no read | a further variant (proposed — OD-U1-15) |
+| `resume`: build, two turns, rebuild from rows, a turn, the one-time miss | a further variant (proposed — OD-U1-15) |
 
-Per request the report holds: the scenario, turn, round and attempt index; estimated tokens of tools, system, each region section, history, the pending text and the tail; the estimated tokens the request shares as a **common prefix** with the previous request; the scripted provider's cache read, write and net input; and phase times from the monotonic clock for capture, projection, estimate, scripted-provider and persistence, where an unmeasured phase is `null` and never 0, and overlapping phases are never summed. **Request and attempt counts** are asserted equal to the scripted expectation (a four-round turn is four requests and four attempts), which catches a region or a capture that quietly adds a round.
+The report holds, per request, the bytes and the estimated tokens of tools, system, region, tail and history, the **common prefix** with the previous request, the scripted provider's cache read, write and net input, and phase times from the monotonic clock where an unmeasured phase is `null` and never 0 and overlapping phases are never summed. **Request and attempt counts** are asserted equal to the scripted expectation (a four-round turn is four requests and four attempts), which catches a region or a capture that quietly adds a round.
 
 **What CI gates and what it only reports.** CI gates deterministic quantities only: token estimates, common-prefix length, request and attempt counts, cache accounting through the scripted provider. Wall-clock figures (capture, assembly, build cost) are reported and judged by the contributor against the plan's budgets in the unit log; a test time limit is a ceiling on a hang, never a measure of speed.
 
@@ -146,6 +146,17 @@ Per request the report holds: the scenario, turn, round and attempt index; estim
 ### 9. What is not decided
 
 Any cache key, retention or routing parameter for OpenAI-family providers, and any cached-content resource for Gemini (stateful and billed storage: its own decision); caching for workflow `agent` nodes (it changes the cost profile of unattended runs); sharing a prefix across sessions (ADR-0149's per-session nonce prevents it; a content-keyed nonce is the refinement); a one-hour write price source; keeping the tool list constant across modes to preserve the prefix (it changes what the model can do); a refinement of receipt eviction; recording cache tokens in `run_costs`; automatic disabling of the hint on a measured net loss (the `pause` scenario will show whether it is needed); any statement of a hit rate or a saving. No provider-specific field is added to a Relavium type under this ADR: [ADR-0011](0011-internal-llm-abstraction.md) and the project's non-negotiable rule 4 (no vendor SDK type crosses the `@relavium/llm` seam) stand.
+
+**Open decisions.** Each is a proposal of the drafting pass, not a maintainer ruling; the unit plan records its recommendation.
+
+| Id | Question | Proposal |
+|---|---|---|
+| OD-C1 | A one-hour write is priced differently from a five-minute one, and the catalog has one write rate | the engine never sends `'1h'` until a rate that prices it exists; the setting resolves to `'5m'` and the host says so once (§5) |
+| OD-C2 | Which models may receive cache control | only a model whose row states a write rate and, where it has tiers, a tier write rate (P2, §1) |
+| OD-C3 | How many explicit markers | two plus the automatic one; marker 2 is dropped if the harness shows it gains nothing (§4) |
+| OD-C4 | Whether `/cost` needs a reported-calls counter to tell "not reported" from zero exactly | the unit's design review decides (§7) |
+| OD-C5 | Where marker 1 sits when no stable section exists | the last text part of the region (§4) |
+| OD-C6 | How a side request's cost is attributed (the reviewer of ADR-0158) | the per-model rows plus an in-memory per-process tally, no column and no event field (§7) |
 
 ### 10. The amendment notes
 

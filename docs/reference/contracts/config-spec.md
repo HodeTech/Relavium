@@ -659,7 +659,7 @@ keychain. For an intentional link, edit the operator-chosen referent manually.
 
 ## Proposed instruction, notes, skills, undo and prompt-cache settings — MVP-5
 
-**Approved design, unshipped — 2026-11-29.** Owned by the Proposed ADRs
+**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Owned by the Proposed ADRs
 [0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) (context region),
 [0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) (prompt caching),
 [0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) (instruction files),
@@ -678,7 +678,7 @@ keychain. For an intentional link, edit the operator-chosen referent manually.
 [6](../../roadmap/phases/mvp-5/unit-6-undo.md),
 [8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md),
 [9](../../roadmap/phases/mvp-5/unit-9-reviewer.md)); the decision rows are in [current.md](../../roadmap/current.md).
-The ADRs are Proposed and the maintainer has not accepted them. **No key below exists in `GlobalConfigSchema` or
+The ADRs are Proposed; not yet accepted by the maintainer. **No key below exists in `GlobalConfigSchema` or
 `ProjectConfigSchema` today**: the strict parse rejects each as an unknown key, and each lands with the unit named in
 the tables. The behaviour a setting switches is owned by the page named beside it ([instruction files](../cli/instruction-files.md),
 [Notes](../cli/notes.md), [skills](../cli/skills.md), [command permissions](../cli/command-permissions.md),
@@ -723,7 +723,7 @@ The one exception is a **lower-only** token budget, below.
 |---|---|---|---|---|---|
 | `attention_bell` | boolean | `true` | `true`, `false` | One terminal bell (BEL) after an approval sheet has waited about 30 seconds (a constant of the unit, not a setting). Never written in plain, `--json` or inline-accessible output. Support per terminal is not claimed before the unit's experiments. | U2 |
 | `prompt_cache` | string | `"auto"` | `"auto"`, `"off"` | `"auto"`: the engine sets `LlmRequest.cache` where the adapter can use it (Anthropic maps it; OpenAI and Google ignore it because they cache a prefix implicitly). `"off"`: no `cache` hint is ever set. | U1 |
-| `prompt_cache_ttl` | string | `"5m"` | `"5m"`, `"1h"` | The cache lifetime requested through `LlmRequest.cache.ttl`. Inert when `prompt_cache` is `"off"` and on an adapter that ignores the hint. A cache write is priced from the catalog's per-tier cache-write rates, which ADR-0150 requires to be fixed before the first cache request is sent. | U1 |
+| `prompt_cache_ttl` | string | `"5m"` | `"5m"`, `"1h"` | The cache lifetime requested through `LlmRequest.cache.ttl`. **`"1h"` is accepted and stored but is treated as `"5m"`** (a one-hour lifetime is never sent) **until the catalog states a one-hour cache-write rate** (ADR-0150, OD-C1, OD-C2). Inert when `prompt_cache` is `"off"` and on an adapter that ignores the hint. A cache write is priced from the catalog's per-tier cache-write rates, which ADR-0150 requires to be fixed before the first cache request is sent. | U1 |
 | `confinement` | string | `"auto"` | `"auto"`, `"off"` | `"auto"`: run commands inside OS confinement where the host can provide it (macOS and Linux, spike-gated), otherwise today's approval matrix, said visibly. `"off"`: never. It can only narrow what a command may do; a repository file cannot set it and the model cannot toggle it. Windows reports "unavailable" with a reason. | U8 |
 | `verify_scripts` | array of strings | `["test", "lint", "typecheck", "type-check", "check", "build"]` | at most 32† entries; each matches `^[A-Za-z0-9][A-Za-z0-9:_.-]{0,63}$`†; a duplicate is rejected; `[]` is valid (`proposed — OD-CFG2`) | The script names the command classifier treats as verification (class C1) in `pnpm run <name>`, `npm run <name>`, `yarn run <name>` and `bun run <name>`. An exact match: no prefix, no glob, no case folding. A name outside the list is class C2 (it asks). | U2 |
 
@@ -737,7 +737,7 @@ tokens, a new source, a path or symlink-target change) are constants of ADR-0151
 |---|---|---|---|---|---|
 | `enabled` | boolean | `true` | `true`, `false` | `false`: nothing is discovered, no consent sheet opens and the region has no `instructions` section (the same effect as `--no-instructions` on every invocation). | U3 |
 | `load_global` | boolean | `true` | `true`, `false` | Whether `~/.relavium/AGENTS.md` is read and its integrity tracked. | U3 |
-| `max_tokens` | integer | `8000` | 256 to 32,000† | Token budget for all instruction text in one request; closest file first. The only key a repository layer may set, and only lower (below). | U3 |
+| `max_tokens` | integer | `8000` | 256 to 32,000† | Token budget of the **`instructions` and `rules` sections of the region together** (the instruction files and the always-on rules); closest file first. It bounds nothing else: the skills catalog has `[skills].catalog_tokens`, Notes have `[notes].index_tokens`, the environment block is fixed, and the **active skills and rules pool is a separate pool** that reuses `max_tokens` and `max_file_tokens` as its own caps (proposed — OD-U5-2), so the worst case of a request at the defaults is the sum of the pools (about 21,000 tokens, never more than the region ceiling of 25% of the model's window, ADR-0149). This page defines the meaning once; the unit plans and reference pages link here. The only key a repository layer may set, and only lower (below). | U3 |
 | `max_file_tokens` | integer | `4000` | 200 to `max_tokens`† | Token budget for one file. After a repository lowers `max_tokens`, the effective per-file budget is the smaller of the two. A source whose grant would be under 200 tokens is left out with a marker; 40 tokens are reserved for the cut marker (constants of ADR-0151). | U3 |
 | `extra_files` | array of strings | `[]` | at most 8 entries†; each a relative POSIX name of 1 to 128 characters, with no `..` segment, no absolute or drive form and no backslash, never `AGENTS.md` or `AGENTS.local.md`, no duplicate after path-component folding (`proposed — OD-CFG2`) | Further file names looked for in every directory of the chain (at most 32 directories, a constant of ADR-0151), beside `AGENTS.md`, with the same consent, sanitising and budget. An entry is relative to the chain directory: `..`, an absolute path or a drive prefix is rejected, and the read floors still apply. | U3 |
 | `silent_drift_lines` | integer | `40` | 0 to 1,000† | Cumulative changed lines, since the last approval **by the person**, above which a change asks again instead of loading with a notice. `0`: any change asks. | U3 |
@@ -790,14 +790,14 @@ card, so the reviewer has no question to remove and stays idle. It is **off by d
 or change its model (S8, S16). There is **no key that relaxes or requires confinement**. The table is a strict object like the
 others; a repository layer that declares `[reviewer]` or
 any key of it fails the strict parse with `config_error`, exit `2`. Which commands reach the reviewer, what it is shown and what
-its answer can do are the ADR's and the unit plan's, not this page's.
+its answer can do are the ADR's and the unit plan's, not this page's. **The reviewer is not a security boundary** (D101): where OS confinement is unavailable an approved command, including one that runs project code (git hooks and filters, `Makefile` recipes, package scripts), runs unconfined and unseen by the reviewer, an accepted and disclosed risk that [command-permissions.md](../cli/command-permissions.md) lists under "What `auto` can still get wrong".
 
 | Key | Type | Default | Accepted values or bounds | Effect | Unit |
 |---|---|---|---|---|---|
-| `mode` | string | `"off"` | `"off"`, `"shadow"`, `"on"` | `"off"`: the reviewer never runs and no call is made. `"shadow"`: the call is made and its answer is only **recorded** (`shadow_approve` or `shadow_abstain` in the decision record); the card appears exactly as without a reviewer, and the call is also made where confinement is active, so a contributor can measure it there. `"on"`: an `approve` lets one eligible command run without a card, once, never remembered, exactly as an unconfined `auto` command runs today; every other consulted outcome (an abstain, a timeout, an error, a budget refusal) shows the card with the one code `reviewer_abstained`; a call that is **not made** (the cap reached, the failure breaker tripped, a pause for the turn, the gate saying no) is a skip, and the card shows its usual reason. `shadow` is a value the lead added to the maintainer's ruling and the maintainer may strike (`proposed — OD-CFG6`). | U9 |
+| `mode` | string | `"off"` | `"off"`, `"shadow"`, `"on"` | `"off"`: the reviewer never runs and no call is made. `"shadow"`: the call is made and its answer is only **recorded** (`shadow_approve` or `shadow_abstain` in the decision record); the card appears exactly as without a reviewer, and the call is also made where confinement is active, so a contributor can measure it there. `"on"`: an `approve` lets one eligible command run without a card, once, never remembered, exactly as an unconfined `auto` command runs today; every other consulted outcome (an abstain, a timeout, an error, a budget refusal) shows the card with the one code `reviewer_abstained`; a call that is **not made** (the cap reached, the failure breaker tripped, a pause for the turn, the gate saying no) is a skip, and the card shows its usual reason. `shadow` is a value the drafting pass added to the maintainer's ruling and the maintainer may strike (`proposed — OD-CFG6`; [Awaiting the maintainer](../../roadmap/phases/mvp-5.md#awaiting-the-maintainer)). | U9 |
 | `model` | string | `"session"` | `"session"`, or a catalog model id | `"session"`: the model the session is bound to at call time (it moves with a `/models` reseat) and that session's provider key. An id is the model to call instead; it is checked **when the session is built and at every reseat**, not at parse time (the parse stays pure): it must exist in the catalog, be a chat model, have a price row, belong to **the session's provider**, and the provider must have a key (ADR-0158 §9). A failure leaves the reviewer unavailable for the session with a closed reason: it makes no call, the card appears as without a reviewer, and `/doctor` and `/permissions` say why (`proposed — OD-CFG7`). A reviewer on a different provider would be a new egress and is not offered. | U9 |
 | `timeout_ms` | integer | `8000` | 2,000 to 30,000† | The deadline of one reviewer call. Reaching it is an abstain (`timeout`), never an approval. | U9 |
-| `max_calls_per_session` | integer | `200` | 1 to 1,000† | Calls one session may make. A command that would be the next call is not sent: that is a skip, not an abstain, and the card appears with its usual reason. The cap is the lead's addition (`proposed — OD-CFG6`). | U9 |
+| `max_calls_per_session` | integer | `200` | 1 to 1,000† | Calls one session may make. A command that would be the next call is not sent: that is a skip, not an abstain, and the card appears with its usual reason. The cap is a drafting-pass addition (`proposed — OD-CFG6`; [Awaiting the maintainer](../../roadmap/phases/mvp-5.md#awaiting-the-maintainer)). | U9 |
 
 **What turning it on changes in a request.** The reviewer call is its own request, made by the session itself through an accounted
 engine entry on the session's provider key (a key never enters a prompt); its usage is ordinary session spend (an ordinary `cost:updated`, counted against the session's budget caps) and is tagged in the host's in-memory tally for `/cost`; there is no event field and no column. `mode = "off"` is also the kill switch: it restores the behaviour before the unit with no release (a test).
@@ -892,15 +892,33 @@ exit `2`. Back up the non-secret TOML and remove the five `[preferences]` keys a
 repository. Setting `[reviewer] mode = "off"` (or removing the table) is enough to stop reviewer calls on a build that has the
 unit, without a rollback. Provider keys stay in the keychain. No migration is written for `development` builds (the product has no deployed users to migrate).
 
+### Open decisions of this section
+
+These are the ids this page cites. Each is the drafting pass's smallest choice, awaiting the owning unit's design review, and the
+ones that need the maintainer are also in [Awaiting the maintainer](../../roadmap/phases/mvp-5.md#awaiting-the-maintainer).
+
+| Id | Question | Smallest choice made here |
+|---|---|---|
+| `OD-CFG1` | Are the numeric bounds marked **†** right? | They are proposals reconciled with the ADRs and unit plans; the owning unit confirms each, and the *defaults* are decided |
+| `OD-CFG2` | What shape may `verify_scripts` and `extra_files` entries take? | `verify_scripts`: at most 32 names matching `^[A-Za-z0-9][A-Za-z0-9:_.-]{0,63}$`, `[]` valid; `extra_files`: at most 8 relative POSIX names of 1 to 128 characters (the shapes in the tables above) |
+| `OD-CFG3` | Do these keys get a typed setter? | No: they are hand-edited like the four chat limits |
+| `OD-CFG4` | What are the code and the text of the lower-only error? | `invalid_invocation`, exit `2`, mirroring the chat limits |
+| `OD-CFG5` | Do scoped rules get their own switch? | No: `[instructions].enabled = false` also removes the `rules` section, until the unit-5 design review says otherwise |
+| `OD-CFG6` | Do the reviewer's `shadow` value and `max_calls_per_session` stay? | Yes, as drafting-pass additions the maintainer may strike |
+| `OD-CFG7` | When is `[reviewer].model` checked, and what does a failure do? | At session build and at every reseat, not at parse time; a failure leaves the reviewer unavailable with a closed reason and the card appears as without a reviewer |
+
 ### Pins the units must carry
 
 1. A table-driven test that **each** key above, set in a project file, a workspace file or under `[chat]`, fails the strict
    parse with `config_error`, naming the key and not the value; and that a repository `[instructions]` holding any key but
    `max_tokens` fails the same way.
 2. For every bounded key: the inclusive edges parse and the values just outside each edge are rejected with a value-free
-   diagnostic; `max_file_tokens > max_tokens` and `max_session_mb > max_store_mb` are rejected. The keys that accept `0` as
-   "off" (`reconfirm_days`, `index_tokens`, `stale_days`, `catalog_tokens`) parse `0` and reject the first value above it
-   that is below their lower bound (for example `index_tokens = 199` and `stale_days = 6`).
+   diagnostic; `max_file_tokens > max_tokens` and `max_session_mb > max_store_mb` are rejected. The keys whose range
+   starts at `0` (`reconfirm_days` 0 to 365, `silent_drift_lines` 0 to 1,000) parse `0` and their upper edge and refuse `-1`
+   and the first value above the edge (`reconfirm_days = 366`, `silent_drift_lines = 1001`). The keys that accept `0` as
+   "off" beside a range that starts higher (`index_tokens` and `catalog_tokens`: `0` or 200 to 8,000; `stale_days`: `0` or
+   7 to 730) parse `0`, the lower edge and the upper edge, and refuse the value between `0` and the lower edge
+   (`index_tokens = 199`, `catalog_tokens = 199`, `stale_days = 6`).
 3. The resolver: a repository value equal to the base passes; one above it throws `invalid_invocation` even when a higher layer
    shadows it; project beats workspace beats global beats default; the effective per-file budget is `min(...)`.
 4. A typed-setter round trip (a `/models` write) on a file holding every table above preserves each value.

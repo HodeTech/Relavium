@@ -912,7 +912,7 @@ Because `@relavium/core` has **zero platform-specific imports**, the engine cann
 
 ## Proposed tools for notes, skills, git inspection and file structure — MVP-5
 
-**Approved design, unshipped — 2026-11-29.** Eight built-in tools join the catalog, taking it from **17 to 25** (unit 2 alone adds `git_inspect`, **17 to 18**; the reviewer of unit 9 adds no tool, so 25 is the total). The
+**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Eight built-in tools join the catalog, taking it from **17 to 25** (unit 2 alone adds `git_inspect`, **17 to 18**; the reviewer of unit 9 adds no tool, so 25 is the total). The
 decisions are [ADR-0154 (the policy of asking in auto)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md)
 for `git_inspect` and the approval behaviour, [ADR-0153 (Relavium keeps project and global notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md)
 for the note tools, [ADR-0152 (skills are a catalog the model and the user can open)](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md)
@@ -963,7 +963,7 @@ For the three structural tools, **no card** has the exceptions `write_file` has,
   asks, in every mode: the card offers once only, no remember and no always, and nothing is cached;
 - a delivered saved result is asked about, not waved through, as for `write_file` in `accept-edits` (ADR-0130); `auto` has
   no such check today, and giving it one is the consistency fix of unit 2 (ADR-0154), after which all file tools agree;
-- a call the undo store does **not** cover asks even in `auto`, with the why code `undo_uncovered`: `[undo].enabled = false`, a file
+- a call the undo store does **not** cover asks even in `auto` (and in `accept-edits`), with the why code `undo_uncovered` (in `ask` every structural call asks and its card's code is `mode_ask`, covered or not): `[undo].enabled = false`, a file
   over 8 MiB, a full or unavailable store (a stated reason on the card; the call itself is valid, not refused). Whether a call is covered is a
   typed fact set by the host's file capability when it prepares the call, never anything the model wrote.
 
@@ -994,18 +994,19 @@ guarantees and links here instead of restating the fields, and the unit plan bui
 An argument that does not belong to the `op`, an unknown field and any value outside its bound are refused as
 `invalid_args` naming the field path.
 
-**The revision grammar** (strict, and this page is its home). One revision matches
-`^[A-Za-z0-9_][A-Za-z0-9._/+-]{0,99}(?:[~^][0-9]{0,3}){0,4}$` and contains no `..`; a range is two such revisions joined by
-exactly one `..` or `...`. There is no `:`, no `@`, no `{`, no whitespace or control character, no backslash and no glob
+**The revision grammar** (strict, and this page is its home). One revision is **at most 100 characters in all** (the `~` and `^`
+suffixes included) and matches `^(?=.{1,100}$)[A-Za-z0-9_][A-Za-z0-9._/+-]*(?:[~^][0-9]{0,3}){0,4}$` and contains no `..`; a
+range is two such revisions joined by exactly one `..` or `...` (at most 100 + 3 + 100 = 203 characters). There is no `:`, no `@`, no `{`, no whitespace or control character, no backslash and no glob
 character. A leading `-` is therefore impossible (no option injection), `<rev>:<path>` (`git show HEAD:.env`) cannot be
 written, and the tool has no operation that prints a blob at a revision. A path (`RepoPath`) is at most 4,096 UTF-8 bytes,
 has no NUL or control character, is relative, has no `..` segment, stays inside the workspace when resolved lexically, and
 passes the read floor; it is a literal file name (`--literal-pathspecs`) and never a pattern.
 
 **The command.** A fixed argv template, never a string the model shaped: the global flags `--no-pager --no-optional-locks
---literal-pathspecs`, the overrides `-c core.fsmonitor=false` and `-c core.hooksPath=` set to a path that holds no hooks (the
-null-device idiom; the unit pins the value against the git versions in the CI matrix, since an empty value's meaning varies by
-version), `--no-ext-diff --no-textconv --no-renames --relative` on **every** operation that produces a diff or a name list, `diff`,
+--literal-pathspecs`, the overrides `-c core.fsmonitor=false` and `-c core.hooksPath=<a path that holds no hooks>` (core names the override; the
+**host** supplies the value, because the engine never produces a platform-specific path: a path the host chooses that holds no
+hooks, the null device; an empty value is not used because git treats it differently across versions, and the unit pins the
+chosen value against the git versions in the CI matrix), `--no-ext-diff --no-textconv --no-renames --relative` on **every** operation that produces a diff or a name list, `diff`,
 `show` and the name-list pass of both (so every printed path stays inside the workspace), fixed per-operation output flags (colour off, `status` as `--porcelain=v2
 --branch -z`, one fixed `log` format that prints no e-mail), then `--end-of-options`, the validated revisions, `--` and the
 validated paths. The host runs it under the fixed `git-readonly` environment profile (`GIT_CONFIG_NOSYSTEM=1`,
@@ -1147,7 +1148,7 @@ z.object({ path: z.string().min(1) }).strict();                       // delete_
 | Tool | Does | Refuses |
 |------|------|---------|
 | `make_directory` | creates the directory and any missing parents inside the scope; an existing directory is a successful no-op. Result `{ path, created }` | an existing non-directory; any floor or scope refusal; a link in the chain |
-| `move_file` | moves **one regular, single-link file** on one filesystem, by creating the new name with a hard link (which fails if `to` exists) and then removing the old name; **no overwrite**; `to`'s parent must already exist. Result `{ from, to, bytes }` | `to` exists; `from` missing, a directory, a link, hard-linked or special; another device; either path protected, sensitive-read or out of scope; a file system without hard links (Windows; recoverable, with a reason) |
+| `move_file` | moves **one regular, single-link file** on one filesystem, by creating the new name with a hard link (which fails if `to` exists) and then removing the old name; **no overwrite**; `to`'s parent must already exist. Result `{ from, to, bytes }` | `to` exists; `from` missing, a directory, a link, hard-linked or special; another device; either path protected, sensitive-read or out of scope; a volume or file system without hard links (some Windows volumes, some network shares; recoverable, with a reason) |
 | `delete_file` | unlinks **one regular, single-link file**. Result `{ path, bytes }` | a directory, a link, a hard-linked or special file; missing; protected, sensitive-read or out of scope |
 
 Files only and no recursive delete, because a directory tree has no cheap exact pre-image; no overwrite, because an
@@ -1195,7 +1196,7 @@ UTF-8 bytes, checked before policy-target construction, confirmation, effect pre
 
 `DEFAULT_CHAT_TOOLS` holds nine ids today. **Unit 2 keeps it at nine** (`git_status` is replaced by `git_inspect`; the catalog
 is 18). **Unit 6 takes the built-in chat agent's static definition to twelve** by adding `make_directory`, `move_file` and
-`delete_file` **always** (the file-operation rule of the approved design). The note and skill tools are **never in the static list**: they are unioned into a built-in chat
+`delete_file` **always** (the file-operation rule of this proposed design). The note and skill tools are **never in the static list**: they are unioned into a built-in chat
 session at build time when their condition holds (`propose_note` and `recall_note`: the store is usable and the surface can
 ask; `use_skill` and `read_skill_file`: the catalog is non-empty), the way an MCP grant is, so a conditional tool never
 changes the definition `isBuiltInChatAgent` compares for equality. The most a session carries is sixteen.
@@ -1212,7 +1213,9 @@ offered, and the pre-flight check that refuses a workflow granting `http_request
 ### Details left to the owning units' design reviews
 
 The final field names and caps above; whether `propose_note` is journaled (its store is host-owned, deduplicated and
-reviewable, so the baseline is not); the `ToolPreview` kind of a move and a deletion; the exact `core.hooksPath` value that
-disables hooks on every platform; and the final wording of the structural refusals (OD-T2). The note tools' inputs follow the
+reviewable, so the baseline is not); the `ToolPreview` kind of a move and a deletion; the exact `core.hooksPath` value the host chooses (a path that holds no hooks, on every platform); and the final wording of the structural refusals (OD-T2). The note tools' inputs follow the
 maintainer's ruling of 2026-11-29 (the model writes `summary` and `body`, the quote is the evidence); the notes reference and
 ADR-0153 own the rest of their behaviour.
+
+- **OD-T1.** The field names, caps and counts of the new tools on this page are the baseline and become final only when the owning unit's design review has confirmed them. Recommendation: keep them; a change is made here and in the unit plan in one commit.
+- **OD-T2.** The final wording of the fixed refusal sentences of the three structural tools (`<tool>: <reason>`). Recommendation: one short sentence per cause, pinned by unit 6 in a test, never naming a resolved path.

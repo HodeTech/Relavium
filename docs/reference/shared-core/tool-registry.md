@@ -993,7 +993,7 @@ a future feature, not an implemented or exercised mapping producer in this wave.
 
 ## Proposed registry and host additions — MVP-5
 
-**Approved design, unshipped — 2026-11-29.** Only what changes in the registry and the host contract is listed here;
+**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Only what changes in the registry and the host contract is listed here;
 everything else on this page stands. The tools themselves, their arguments and their approval behaviour are in
 [built-in-tools.md](built-in-tools.md#proposed-tools-for-notes-skills-git-inspection-and-file-structure--mvp-5). The
 decisions are [ADR-0155 (file changes are snapshotted and can be undone)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
@@ -1066,7 +1066,8 @@ side). The results are `{ path, created }`, `{ from, to, bytes }` and `{ path, b
    path; for classification only, so the protected-path check and the instruction-file floor of ADR-0151 judge a move's
    destination as well as its source). Neither is ever read from an event or an argument, logged or forwarded. Covered means no card in `accept-edits`
    and `auto`, uncovered means a card that names the reason with the why code `undo_uncovered` (`undo cannot cover this ·
-   asks every time`; ADR-0154's one closed table), and `plan` refuses the call whatever its coverage.
+   asks every time`; the why-asked table of [command-permissions.md](../cli/command-permissions.md)), `ask` always asks (its card's code is `mode_ask`, covered or not; `undo_uncovered` is produced only in
+   `accept-edits` and `auto`), and `plan` refuses the call whatever its coverage.
    `agent:approval_requested` and every durable event keep their closed schemas and gain nothing.
 5. **Governed as `fs_write` and journaled.** The policy is the file-write policy (`fsScoped`, `fsWrite`), `policyTarget`
    returns `{ path }` for the display target (the second path of a move travels in the preview, and `PolicyTarget` gains no
@@ -1117,7 +1118,7 @@ interface SpawnOpts {
 - **Escalation is the host's, and it is never remembered.** A command that needs more than confinement allows is asked about **proactively** before the run (a C3 card that shows
   its own `c3_*` reason code: the network, an install, elevated rights) or **reactively** (one offer carrying the `escalation` code, after a confined run fails with a closed denial
   signature such as a closed network or a write to `.git`). Approving either records a `release` for that one spawn; neither writes a grant. An unasked confined run records **no new write mark** (ADR-0138's marks are
-  unchanged; the gap is OD-U8-15 in the unit plan), so it neither suspends a family grant nor outdates a remembered one.
+  unchanged; the gap is OD-U8-15 in the unit plan), so it neither suspends a kind grant nor outdates a remembered one.
 - The `run_command` model-visible schema is unchanged (a pin compares the serialised schema before and after), no config-only parameter carries the hint, a repository file
   cannot set it, and the model can neither ask for it nor see it ([ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) §1).
 - The word is **OS confinement**; it is not one of the other things this repository calls a sandbox. Detection (the host's `ConfinementProvider`), the two policies and
@@ -1144,11 +1145,16 @@ The host gains a closed set of **named, host-owned environment profiles**, with 
   passes only the closed name, never a value. `git_inspect` and the in-place-hardened `git_status` select `git-readonly`.
 - The host does **not** infer the profile from the program name. A model-controlled `run_command` that runs `git` gets no
   profile and keeps the operator's identity and configuration, because that command passed its own card.
-- The argv-level hardening (`-c core.fsmonitor=false`, `-c core.hooksPath=` set to a path that holds no hooks (the null-device
-  idiom, pinned by unit 2 against the CI git versions), `--no-optional-locks`, `--no-pager`, `--literal-pathspecs`,
-  `--no-ext-diff`, `--no-textconv`, `--no-renames`, `--relative`, `--end-of-options`; `--no-ext-diff`, `--no-textconv`,
-  `--no-renames` and `--relative` go on **every** operation that produces a diff or a name list, that is `diff`, `show` and
-  the name-list pass of both, not only the name-list pass) is built by the tool's pure `dispatch`, not by the host. The optional `FsCapability` read-floor check that lets the core tool refuse a protected `paths` entry (the
+- The argv-level hardening (`-c core.fsmonitor=false`, `-c core.hooksPath=<a path that holds no hooks>`, `--no-optional-locks`,
+  `--no-pager`, `--literal-pathspecs`, `--no-ext-diff`, `--no-textconv`, `--no-renames`, `--relative`, `--end-of-options`;
+  `--no-ext-diff`, `--no-textconv`, `--no-renames` and `--relative` go on **every** operation that produces a diff or a name list,
+  that is `diff`, `show` and the name-list pass of both, not only the name-list pass) is built by the tool's pure `dispatch`,
+  not by the host, **except the one platform-specific value**: the engine has zero platform-specific imports and never produces a
+  platform-specific path. Core **names** the `git-readonly` profile and the `core.hooksPath` override; the **host**
+  (`apps/cli`) **resolves** the path when it applies the profile: a path the host chooses that holds no hooks (the null
+  device). An empty value is not used, because git treats it differently across versions; the unit pins the chosen value
+  against the git versions of the CI matrix. How the value reaches the argv (a profile-supplied option pair or a placeholder
+  the host fills) is unit 2's design review *(proposed — OD-R1)*. The optional `FsCapability` read-floor check that lets the core tool refuse a protected `paths` entry (the
   engine cannot import the floor) is unit 2's, named by its design review (a host without it refuses every entry).
 
 ### 5. Receipt and decision labels derive from the catalog
@@ -1181,3 +1187,7 @@ capture fails; the approval hook's decision on `coverage` (a model-supplied valu
 `run_command` schema before and after the `confinement` hint; and a release being recorded only for an approval that a
 person's answer or a fresh grant produced. The host-side mutation controls that pin `fs.ts` anchors and the process spawn site are run explicitly when these
 change.
+
+### 8. Open decisions
+
+- **OD-R1.** The method, type and field names of this section (`prepareStructural`, `FsStructuralRequest`, `FsPreparedStructural`, `ToolCoverage`, the two delegate names, the typed option that selects a host environment profile, and the way the `core.hooksPath` value reaches the argv) are this page's baseline and not final. Recommendation: keep them unless the owning unit's design review finds a clash; a rename is made in this page and in the unit plans in one commit.

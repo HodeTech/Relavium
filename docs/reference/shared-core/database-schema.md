@@ -1525,18 +1525,18 @@ Byte/format verification and exact host shapes live in the
 
 ## Proposed approval-decision and active-context tables — MVP-5
 
-**Approved design, unshipped — 2026-11-29.** Four additions, each owned by a Proposed ADR and built by one MVP-5 unit:
+**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Four additions, each owned by a Proposed ADR and built by one MVP-5 unit:
 
 | Addition | Decision | Build |
 |----------|----------|-------|
 | two columns on `session_costs` | [ADR-0150 (prompt caching is a seam hint with measured accounting)](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) | [unit 1](../../roadmap/phases/mvp-5/unit-1-request-foundation.md) |
-| table `approval_decisions` | [ADR-0154 (the policy of asking in auto: classes, families and a decision record)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) | [unit 2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md) |
+| table `approval_decisions` | [ADR-0154 (the policy of asking in auto: command classes, a session grant for a kind, typed git inspection and a decision record)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) | [unit 2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md) |
 | table `session_active_context` | [ADR-0152 (skills are a catalog the model and the user can open)](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) | [unit 5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md) |
 | one nullable column `reviewer` on `approval_decisions`, and the scope value `reviewer_pass`: **created with the table** (no second migration, no rebuild) | [ADR-0158 (a second model may approve what auto would ask and can never refuse or grant)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) | created by [unit 2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md), written by [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) |
 
 Nothing here exists in `packages/db/src/schema.ts` yet; the latest migration is `0023`. The DDL blocks are the **shape** the
 unit implements, not the generated migration (drizzle-kit writes that). Vocabularies are closed lists written from the code's
-own constants, as the tables above do. Where this page picks a value the approved design leaves open, it says
+own constants, as the tables above do. Where this page picks a value the proposed design leaves open, it says
 *(proposed — OD-D…)* and the unit's design review confirms it.
 
 ### What is stored, and what is deliberately not
@@ -1584,7 +1584,7 @@ Postgres counterpart is designed.
 | `tool_label` | TEXT | NOT NULL — **no `CHECK`**. The closed set is `BUILTIN_TOOL_IDS` plus the fixed marker `other_tool` (the same `receiptLabel` classification the ADR-0128 receipts use); an MCP or plugin tool, whose name a server or an author chose, is stored as `other_tool` and its name is discarded. There is no `CHECK` over the list (and none on its length), so adding a built-in never needs a table rebuild; the store validates the label at its boundary (1 to 64 characters, a member of the set) |
 | `mode` | TEXT | NOT NULL — `CHECK` in (`ask`, `plan`, `accept-edits`, `auto`): the mode in force after the no-approver degrade |
 | `command_class` | TEXT | NULL — `CHECK` null or in (`C0`, `C1`, `F`, `C2`, `C3`). The class the host's classifier assigned to a command; never a label the model supplied. `CHECK` that it is null unless `action_class = 'process'`; the store requires it for a `process` row |
-| `scope` | TEXT | NOT NULL — `CHECK` in (`once`, `session`, `family`, `remember`, `tool_always`, `auto_pass`, `reviewer_pass`): the basis of the decision (`reviewer_pass` is created here and written only by unit 9). A rejection is `once` (it grants nothing) |
+| `scope` | TEXT | NOT NULL — `CHECK` in (`once`, `session`, `kind`, `remember`, `tool_always`, `auto_pass`, `reviewer_pass`): the basis of the decision (`reviewer_pass` is created here and written only by unit 9). A rejection is `once` (it grants nothing) |
 | `answer` | TEXT | NOT NULL — `CHECK` in (`approve`, `reject`) |
 | `denial_class` | TEXT | NULL — `CHECK` null or in (`user`, `mode`, `unavailable`): the three classes of [ADR-0117](../../decisions/0117-a-denied-tool-call-returns-to-the-model.md). Cross-column `CHECK`: present **iff** `answer = 'reject'` |
 | `latency_ms` | INTEGER | NULL — milliseconds from card shown to answered; **`NULL` when no card was shown** (a mode's own rule, a headless refusal), which is what makes a card countable; otherwise a safe non-negative integer |
@@ -1604,7 +1604,7 @@ without a table rebuild):
 |---------|---------|-----------|
 | `once` | one call, one answer; also the scope of every `reject` | any class |
 | `session` | an exact-argv approval kept for the session | `process` |
-| `family` | a session grant for a *kind* of command (the verify kind) | `process`, `command_class = 'C1'` |
+| `kind` | a session grant for a *kind* of command (the verify kind) | `process`, `command_class = 'C1'` |
 | `remember` | a project-remembered command grant | `process` |
 | `tool_always` | a tool-level always grant (`Ctrl+G` on the tool), withdrawable from `/permissions` | any class |
 | `auto_pass` | approved by a rule of the mode (or of OS confinement) with no card shown | any class; the `mode` column says which rule |
@@ -1662,7 +1662,7 @@ whose file changed and was approved again is an upsert of `sha256` and `activate
   `sha256`, only on **resume and on a reload** (`/context` `[r]`). An item whose file is gone or whose hash differs is dropped
   from the set with one visible line, its row is **deleted at once**, and the file goes through the consent evaluation again.
 - A row is inserted when the item is activated (`use_skill`, `/skills <name>` or the rule and nested-instruction triggers).
-  What a turn that is rolled back leaves behind is settled by unit 5's design review *(proposed — OD-D5)*.
+  **The row is written in the activating turn's own transaction, so a rolled-back turn leaves none** (OD-D5 is closed by this decision, and the session spec's OD-SES5 says the same).
 - `/clear` empties the set (the new session starts with no rows). A model reseat keeps it. Compaction never touches it, because the items are re-projected and are
   not part of the summary. A resume loads the rows and then verifies them as above.
 - The store refuses more rows than the active-set cap of the skills reference (32 items, proposed there as OD-S1), so a
@@ -1709,6 +1709,16 @@ Cache reads and writes become visible per `(session, model)` so a hit rate can b
 5. **`session_messages` is not touched.** Its closed `record_kind` check (`mode_change`, `cost_release`) is not widened: a
    widening would need the table rebuild that migration `0023` avoided because it drops the ADR-0104 triggers and moves the
    root page. New durable facts take new tables, as above.
+
+### Open decisions of this section
+
+| Id | Question | State |
+|----|----------|-------|
+| OD-D2 | A refusal that repeats an identical call within a turn (the "repeat" text of ADR-0117) writes no `approval_decisions` row | proposed: no row |
+| OD-D4 | The stored form of `rel_path`: a leading `~/` means home-relative (a global skill), anything else is work-root-relative | proposed as written in the table |
+| OD-D5 | What a rolled-back turn leaves in `session_active_context` | **closed**: the row is written in the activating turn's own transaction, so a rolled-back turn leaves none (the session spec's OD-SES5 says the same) |
+| OD-D6 | Whether unit 9 needs a migration for the `reviewer` column | **resolved** 2026-11-29: unit 2's migration creates the column and the `reviewer_pass` scope value, so unit 9 adds none |
+| OD-S1 | The active-set cap of 32 items | defined in the open-decisions list of ADR-0152 |
 
 ## Common query patterns
 

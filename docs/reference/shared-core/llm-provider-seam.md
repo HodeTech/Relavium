@@ -1721,7 +1721,7 @@ tracks W7's final acceptance and approved limits. The
 
 ## Proposed prompt-cache hint — MVP-5
 
-**Approved design, unshipped — 2026-11-29.** The decision is
+**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** The decision is
 [ADR-0150 (prompt caching is a seam hint with measured accounting)](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md)
 and the stable prefix it asks the provider to keep is the context region of
 [ADR-0149 (the model request has a labelled context region)](../../decisions/0149-the-model-request-has-a-labelled-context-region.md);
@@ -1872,5 +1872,5 @@ All offline; none touches a network. Existing homes are named so the tests land 
 ### Details left to the unit's design review
 
 The seam-only text arm's exact location in `@relavium/shared`; the drop order when more markers arrive than the provider
-accepts; the one-hour pricing source (OD-C1) and the model-level write-rate rule (OD-C2) above; the final scenario count
+accepts; the one-hour pricing source (OD-C1) and the model-level write-rate rule (OD-C2) above (both ids, and OD-C3 to OD-C6, are defined in the *Open decisions* of ADR-0150); the final scenario count
 of the wire matrix.

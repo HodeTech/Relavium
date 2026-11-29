@@ -1,6 +1,6 @@
 # MVP-5 unit 7 — Input and entry: the type-ahead queue, chat --model/--provider and one-shot -p
 
-> Status: **Approved design, unshipped — 2026-11-29.** Nothing in this file is built, run or measured. Every number is a design bound or a target for the unit's harness. The queue is decided by ADR-0157 (input typed ahead is queued and never answers a card), written as **Proposed**: the maintainer accepts it, and this unit does not start until it is Accepted. `--model/--provider` and `-p` follow [ADR-0110](../../../decisions/0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md) (explicit CLI compatibility) and need no ADR of their own.
+> Status: **Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Nothing in this file is built, run or measured. Every number is a design bound or a target for the unit's harness. The queue is decided by ADR-0157 (input typed ahead is queued and never answers a card), written as **Proposed**: the maintainer accepts it, and this unit does not start until it is Accepted. `--model/--provider` and `-p` follow [ADR-0110](../../../decisions/0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md) (explicit CLI compatibility) and need no ADR of their own.
 >
 > Last updated: 2026-11-29
 
@@ -39,6 +39,7 @@ stateDiagram-v2
   Empty --> Waiting: Enter on a plain message while busy
   Waiting --> Waiting: Enter while busy (up to 8)
   Waiting --> Paused: Esc or first Ctrl+C, or a stop, a failure or a checkpoint stop
+  Paused --> Paused: steer (releases only the steered message)
   Waiting --> Waiting: release after a clean ending (one message)
   Paused --> Waiting: Enter on an empty idle prompt (sends the first)
   Paused --> Empty: Ctrl+C at an idle empty prompt (discards)
@@ -137,7 +138,7 @@ When the card closes the prompt block returns with the draft (`and make the erro
 
 ### 2.4 Steer: send the draft now
 
-While a turn runs and the draft is a plain message, the steer key **stops the turn and sends the draft as the next turn, ahead of the queue**. The turn is kept as the content-free interrupted marker, so the model sees that it was interrupted and then reads the correction; the rest of the queue stays and follows after clean endings. It acts on the **draft only**: after the first press the draft is empty and a second press (a held key) does nothing. To send a message that is already queued: `Esc`, then `Enter` on the empty prompt (two keys, the path every terminal has). At an idle prompt the key does nothing and is not offered. At a card it is a typed key and nothing else: it never rejects the card (only `Esc` and `Ctrl+C` do).
+While a turn runs and the draft is a plain message, the steer key **stops the turn and sends the draft as the next turn, ahead of the queue**. The turn is kept as the content-free interrupted marker, so the model sees that it was interrupted and then reads the correction. **The steer never releases, reorders, clears or un-pauses the queue**: a queue that `Esc` paused earlier stays paused after the steer and resumes only by the person's `Enter` on the empty prompt; a queue that was not paused follows after clean endings as it would without the steer. It acts on the **draft only**: after the first press the draft is empty and a second press (a held key) does nothing. To send a message that is already queued: `Esc`, then `Enter` on the empty prompt (two keys, the path every terminal has). At an idle prompt the key does nothing and is not offered. At a card it is a typed key and nothing else: it never rejects the card (only `Esc` and `Ctrl+C` do).
 
 ### 2.5 `chat --model` and `--provider`
 
@@ -253,7 +254,7 @@ export interface QueueState { readonly items: readonly QueuedMessage[]; readonly
 
 export type QueueEvent =
   | { readonly kind: 'enqueue'; readonly text: string }       // Enter on a plain message while busy
-  | { readonly kind: 'steer'; readonly text: string }         // the steer key with a draft: head, steer mark, un-pause
+  | { readonly kind: 'steer'; readonly text: string }         // the steer key with a draft: set ahead of the queue with a steer mark; `paused` is NOT changed
   | { readonly kind: 'take-back' }                            // the newest item leaves the queue
   | { readonly kind: 'pause' }
   | { readonly kind: 'resume-send' }                          // Enter at an idle empty prompt with a paused queue
@@ -283,7 +284,9 @@ export function nextQueued(s: QueueState, f: HostFacts): QueuedMessage | undefin
 | The turn ended by a steer's own stop | yes: the steered message, whatever the outcome |
 | A turn, a `!` command, a compaction or another submit is in flight | no: wait |
 | A card, a sheet, a popup, a native prompt, the palette, search or the `@` picker is open | no: wait |
-| The queue is paused, or the session is stopping | no |
+| The queue is paused | no, except a steer-marked head: the steered message is the person's explicit send and releases whatever the pause state; the messages behind it stay |
+| A steer was used while the queue was paused | the steered message releases when its turn settles; **the queue stays paused after it** and sends its first message only on `Enter` at the idle, empty prompt |
+| The session is stopping | no |
 
 A **clean** ending is `session:turn_completed` with no `error` and no `interruption`. `lastEnding` is computed by the host from that event, from the checkpoint answer and from a `steered` flag the steer sets before it aborts. One message is released per idle moment; the next waits for the next clean ending. `nextQueued` runs at every change of a fact it reads (a turn ending, a card or popup closing, a shell command ending), so a deferred release happens when its reason ends.
 
@@ -293,7 +296,7 @@ A **clean** ending is `session:turn_completed` with no `error` and no `interrupt
 2. Overlays that own the keyboard (palette, `Ctrl+R` search, the `@` picker, a popup) take the key as they do now. While busy the palette, search and `Shift+Tab` stay inert.
 3. `reduceChatKey(char, key, text, busy)` now returns the editing and motion actions while busy as well as idle, `submit` as `queue` while busy, `steer` for the steer chord, `take-back` for `Alt+↑`; `Esc` while a turn runs stays `abort`; `Shift+Tab` and `Ctrl+T` are unchanged.
 4. `queue`: if `pickEnter.holds(now)` (a held `Enter` that chose a file) return; trim; empty returns; a line starting `/` or `!` is refused with `Commands and ! lines run when the chat is idle` and stays in the prompt; a message over the per-message bound refuses (`too-long`); otherwise `reduceQueue(enqueue)`; on `full` the notification `Queue is full (8) · send or edit one first` and the draft stays; on success the editor clears and `submitGen` is bumped (a pending `@` read must not re-inject).
-5. `steer` is live only when `turnRunning` (not a shell command or a compaction), the trimmed draft is non-empty and plain, and no card, sheet, popup or overlay is open. In **one synchronous step**: `reduceQueue(steer)` (the draft becomes the head with `steer: true` and the queue un-pauses), set `lastEnding = 'steered'`, then signal the abort the `Esc` path performs.
+5. `steer` is live only when `turnRunning` (not a shell command or a compaction), the trimmed draft is non-empty and plain, and no card, sheet, popup or overlay is open. In **one synchronous step**: `reduceQueue(steer)` (the draft is set ahead of the queue with `steer: true`; **`paused` is left exactly as it was**, so a steer never un-pauses, releases or clears the queue), set `lastEnding = 'steered'`, then signal the abort the `Esc` path performs.
 6. `abort` (`Esc` while a turn runs) and the first `Ctrl+C` (the interrupt keymap) call `reduceQueue(pause)` **before** the abort is signalled, in the same synchronous step, for the reason ADR-0115 orders reject before abort: the turn's settle can run in the same stack and a release must not win that race. `Esc` is never "clear the draft".
 7. A release builds the outbound message with `buildOutbound(text, attachments)` **at release time** (so an `@` file is read then, through the same read floors as a typed submit, and the model gets the file as it is then) and goes down the **same** submit path as an `Enter` (`appendUser`, input history, the persister), except that it records no key evidence. A release whose `@` file cannot be read calls `reduceQueue(release-failed)` (the message returns to the head, the queue pauses) and says why in one line; nothing is sent.
 8. At an idle prompt with an empty draft and a paused queue, `Enter` is `resume-send`: it releases the first message and un-pauses. With a non-empty draft it sends the draft as today and leaves the queue paused.
@@ -479,12 +482,12 @@ New tests by name (each regression test is mutation-checked; a `-t` or file filt
 
 | Test file | What it pins |
 |---|---|
-| `render/tui/type-ahead-queue.test.ts` | `reduceQueue` for every event; the bounds and refusals; **`nextQueued` for every row of 3.2**; property tests for I6 and I8 |
+| `render/tui/type-ahead-queue.test.ts` | `reduceQueue` for every event (`steer` leaves `paused` unchanged); the bounds and refusals; **`nextQueued` for every row of 3.2**, including a steer-marked head on a paused queue; property tests for I6 and I8 and for "a steer never changes `paused` and never releases another message" |
 | `render/tui/chat-input-type-ahead.test.ts` | `reduceChatKey` while busy: edits, `Enter` to `queue`, the steer chord, `Alt+↑`, `Esc` still `abort`, `Shift+Tab` and `Ctrl+T` unchanged; idle behaviour unchanged |
 | `render/tui/chat-store-evidence.test.ts` | every accepted key kind and a paste record foreign-key evidence; a card, a question, a checkpoint and a sheet swallow keys and the composer and queue are byte-identical afterwards (I2, I4) |
 | `render/tui/type-ahead-card-corpus.test.ts` | the timelines of 3.3 against the real store and both hosts with an injected clock: no card answered, draft and queue intact (I1, I3, I5) |
 | `render/tui/queue-strip.test.tsx` | the frames of 2.1 and 2.2 at 80×24 and 100×30, alternate and inline, colour on and off; at most four rows; the legend through `legend()`; no write between events; not drawn under a sheet |
-| `render/tui/chat-queue-lifecycle.test.tsx` | the `Ctrl+C` ladder; `/clear` discards and says so; a reseat keeps it paused; resume starts empty; the exit hint names the count; steer ordering (pause set before the abort, steer mark, un-pause); a held steer chord sends once |
+| `render/tui/chat-queue-lifecycle.test.tsx` | the `Ctrl+C` ladder; `/clear` discards and says so; a reseat keeps it paused; resume starts empty; the exit hint names the count; steer ordering (pause set before the abort, steer mark, the pause state unchanged); **a steer while the queue is paused releases only the steered message and the queue stays paused until `Enter` on the empty prompt**; a held steer chord sends once |
 | `render/tui/chat-queue-release.test.tsx` | release only after a clean ending; paused after `Esc`, `Ctrl+C`, a checkpoint stop, a failure; one message per idle moment; blocked by a card, popup, palette, search, picker; `@` read at release; `release-failed` returns to the head and pauses |
 | `render/tui/chat-queue-no-persistence.test.ts` | a sentinel string never appears in `history.db`, an event, the input-history file, the export or `/copy` (I7) |
 | `render/tui/question-card-typing-wait.test.ts` | 3.4: the hint, the restart, the stop keys never swallowed, no wait for a non-typist |
@@ -494,9 +497,9 @@ New tests by name (each regression test is mutation-checked; a `-t` or file filt
 | `commands/chat-print.test.ts` | the algorithm of 3.7: argv and stdin prompts, the bound, the empty prompt, the TTY note, a literal `/help` and `!x`, a stdin that never closes with an argv prompt, the final reply printed once and alone on stdout (a terminal and a redirect alike, no streaming), `--json` pure and ending `session:cancelled`, the exit codes, hidden governed tools and a forced call refused as unavailable, persistence and `chat resume`, the footer shape and the full id, `-q`, `-v`, the instruction rules with and without the two flags (and both together is exit 2), never an Ink mount on a pseudo-terminal |
 | `chat-print-e2e` through the built binary with the fixture provider | one run per surface of the table: text on a pipe, text on a TTY (the same single final reply), `--json`, an error exit |
 
-**Existing pins that change on purpose** (each with a recorded reason, none rewritten to pass): `render/tui/chat-input.test.ts` (the `running` returns), the `pasteIsEditable` tests, `chat-native-card-busy.test.tsx` (`chatIsBusy` now also governs the live composer), `chat-keys.test.ts`, the `APPROVAL_TYPEAHEAD_MS` and `handleReviewInput` comments (text only, no value), `commands/descriptors.test.ts`, `discovery.test.ts`, `manifest.test.ts`, `excess-arguments.test.ts`, `dispatch.test.ts`, `commands/chat.test.ts` (the chat suite's count and the plain-driver goldens stay unchanged unless `-p` adds cases in its own file), the legend golden (new producers in `legend-golden/producers.ts`, regenerated by the lead only with the diff read) and the surface matrix cells for the chat (`surfaces-chat.ts`). **The floor pins are re-run and never rewritten:** the approval-host suites, the question-card suite, the interrupt-keymap suite, the measured-frame acknowledgement tests and the wait-clock tests. **Run explicitly** (the aggregate gate may stop before them): `pnpm run ci` on a still, committed tree, `pnpm coverage:enforced`, and the secrets controls only if a string they pin moves.
+**Existing pins that change on purpose** (each with a recorded reason, none rewritten to pass): `render/tui/chat-input.test.ts` (the `running` returns), the `pasteIsEditable` tests, `chat-native-card-busy.test.tsx` (`chatIsBusy` now also governs the live composer), `chat-keys.test.ts`, the `APPROVAL_TYPEAHEAD_MS` and `handleReviewInput` comments (text only, no value), `commands/descriptors.test.ts`, `discovery.test.ts`, `manifest.test.ts`, `excess-arguments.test.ts`, `dispatch.test.ts`, `commands/chat.test.ts` (the chat suite's count and the plain-driver goldens stay unchanged unless `-p` adds cases in its own file), the legend golden (new producers in `legend-golden/producers.ts`, regenerated only with the diff read) and the surface matrix cells for the chat (`surfaces-chat.ts`). **The floor pins are re-run and never rewritten:** the approval-host suites, the question-card suite, the interrupt-keymap suite, the measured-frame acknowledgement tests and the wait-clock tests. **Run explicitly** (the aggregate gate may stop before them): `pnpm run ci` on a still, committed tree, `pnpm coverage:enforced`, and the secrets controls only if a string they pin moves.
 
-**Mutation checks** (each on a private copy; each must fail a named test): move the foreign-key recording into the branch that drops the key; record only on a drop; let a release set `lastResolvedAt` or `lastForeignKeyAt`; release after a failed or stopped turn; release while a card is open; abort before pausing; let the steer chord count as `isAffirmativeReviewKey`; let `Alt+Enter` confirm a `Ctrl+G`; let the steer chord act on the queue instead of the draft; queue a `/` line; drop the `pickEnter.holds` check before enqueue; let a paste at a card reach the draft; persist the queue; skip the question card's wait; read stdin when a prompt argument is given; unbound the `-p -` read; print tool-call lines on stdout; exit `4` from `-p`; let a flag pair keep the configured provider; allow `--model` with `--continue`; read a key value before validation; echo the typed value in a diagnostic.
+**Mutation checks** (each on a private copy; each must fail a named test): move the foreign-key recording into the branch that drops the key; record only on a drop; let a release set `lastResolvedAt` or `lastForeignKeyAt`; release after a failed or stopped turn; release while a card is open; abort before pausing; let the steer chord count as `isAffirmativeReviewKey`; let `Alt+Enter` confirm a `Ctrl+G`; let the steer chord act on the queue instead of the draft; let a steer un-pause the queue or release a message behind the steered one; queue a `/` line; drop the `pickEnter.holds` check before enqueue; let a paste at a card reach the draft; persist the queue; skip the question card's wait; read stdin when a prompt argument is given; unbound the `-p -` read; print tool-call lines on stdout; exit `4` from `-p`; let a flag pair keep the configured provider; allow `--model` with `--continue`; read a key value before validation; echo the typed value in a diagnostic.
 
 ## 7. Work steps
 
@@ -518,7 +521,7 @@ New tests by name (each regression test is mutation-checked; a `-t` or file filt
 3. While a sheet is open the composer receives no key and no paste; the draft and the queue are byte-identical when it closes; keys at the sheet are dropped.
 4. The steer and queue chords answer nothing at an approval, a command card, a checkpoint, a question, an MCP consent, a Home card or a popup chord step; `Alt+Enter` never confirms a `Ctrl+G` or `Ctrl+O` step.
 5. The queue holds at most 8 plain messages within the byte bounds; `/` and `!` lines are refused; the ninth `Enter` is refused with the exact text; nothing is persisted (the sentinel test).
-6. `nextQueued` has a passing test for every row; a stop or a failure pauses before the abort; only a clean ending or a steer's own stop releases; one message per idle moment.
+6. `nextQueued` has a passing test for every row; a stop or a failure pauses before the abort; only a clean ending or a steer's own stop releases; one message per idle moment; a steer never un-pauses, releases or clears the queue (a paused queue stays paused after a steered turn).
 7. The strip is at most four rows in both renderers, repaints on events only, is not drawn under a sheet, and its legend is built by `legend()`.
 8. The `Ctrl+C` ladder is draft, then a paused queue, then arm; the exit hint names the count; `/clear` discards and says so; a reseat keeps the queue paused and says so.
 9. The question card swallows keys for 1.5 s after typing and shows the hint; stop keys are never swallowed; a non-typist waits for nothing.
@@ -539,7 +542,7 @@ New tests by name (each regression test is mutation-checked; a `-t` or file filt
 |---|---|---|---|
 | R1 | No steer key survives the spike on all four terminals | Medium / Low | the cut line: the unit ships without it; `Esc` then `Enter` is the documented path |
 | R2 | The evidence recording is later "tidied" next to the code that drops a key | Medium / High | the rewritten comment, the evidence test and mutation I4, the sitting |
-| R3 | The prompt block being live during a turn changes many pins at once (the busy hint, `chatIsBusy`, `pasteIsEditable`, `CHAT_KEYS`, the golden, the matrix) | High / Low | listed above; the floor pins are re-run, not rewritten; the lead regenerates the golden |
+| R3 | The prompt block being live during a turn changes many pins at once (the busy hint, `chatIsBusy`, `pasteIsEditable`, `CHAT_KEYS`, the golden, the matrix) | High / Low | listed above; the floor pins are re-run, not rewritten; the golden is regenerated only with the diff read |
 | R4 | A person types through an approval and loses the keys typed after the card opened | Medium / Low | by design (a hidden buffer is worse); the draft typed before stays; the card says why once through its existing note |
 | R5 | `-p` runs accumulate sessions in `history.db` | Medium / Low | existing retention; OD-U7-6 records the opt-out as open |
 | R6 | `-p` read-only surprises someone who expects edits | Medium / Low | the reference says so; the model says it cannot; OD-U7-5 |
@@ -576,7 +579,7 @@ New tests by name (each regression test is mutation-checked; a `-t` or file filt
 
 ## 10. Documentation to update on landing
 
-The lead writes the status mirrors; this unit's own landing commit updates:
+The status mirrors change together at landing (the list is the appendix of documents to update in [mvp-5.md](../mvp-5.md)); this unit's own landing commit updates:
 
 - `docs/reference/cli/chat-session.md`: the type-ahead section (the queue, the strip, the keys, the release rules, the lifecycle), the paste-gate sentence, the `Ctrl+C` ladder row in the interrupt keymap, the question card's wait, the `CHAT_KEYS` verbs, the `-p` section and the `--model/--provider` entry paragraph.
 - `docs/reference/cli/commands.md`: the `chat` row and options (`--model`, `--provider`, `-p, --print`, and unit 3's two flags with their conflicts), the `-p` section beside `relavium agent run`, the exit-code notes (the same codes, never `4`).
@@ -584,7 +587,7 @@ The lead writes the status mirrors; this unit's own landing commit updates:
 - `docs/reference/cli/accessibility.md`: the strip in the inline renderer.
 - `docs/reference/cli/surface-language.md`: the queue's rows of its *MVP-5* section (the key table, the `Queued <n>` words) become rows of its key and copy tables; the page that owns the surface's behaviour is chat-session.md.
 - `docs/standards/security-review.md`: a subsection on the input side of the approval guards (the evidence rule, the sheet-owns-the-keyboard rule, the release table) and one on `-p`'s fail-closed path.
-- `docs/glossary.md`: type-ahead queue, steer (send now), print mode (lead).
+- `docs/glossary.md`: type-ahead queue, steer (send now), print mode.
 - Dated `> Amended` notes on ADR-0129 note 9, ADR-0115 §1 and ADR-0132, written when ADR-0157 is accepted (the ADR bodies are not edited).
 - The Windows evidence runbook: `Alt+Enter` and `Alt+↑` on Windows Terminal and the VS Code terminal, a held `Enter` at a card with a queue, `-p` on `cmd` and PowerShell.
 - `docs/roadmap/phases/mvp-5/implementation-log.md`: the unit's entry and the spike table (written as the unit lands, not now).
