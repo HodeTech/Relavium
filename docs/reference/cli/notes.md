@@ -233,7 +233,9 @@ The host records the original submitted text and editor paste provenance before 
 expansion. It excludes the whole message if any bracketed paste exceeds 200 code points. In shorter
 messages it partitions the text at attachment references and shell lines. Quotes match within one
 contiguous eligible segment. A free-text `ask_user` answer is eligible under the same provenance
-rule and keeps the proposal in the inbox. Option labels, recalled content and tool output are
+rule and keeps the proposal in the inbox. The question still submits an answer that flattens a
+pasted line break. The lost boundary makes that answer ineligible for Notes evidence, including
+when the next input arrives separately. Option labels, recalled content and tool output are
 outside the ring. A reseat carries live entries. A disk resume or `/clear` starts with an empty ring.
 The host maps normalized matches back to the original segment and checks both the model input and
 the recovered quote against their code-point bounds before saving. A no-match result refers to

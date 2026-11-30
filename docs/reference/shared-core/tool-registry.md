@@ -993,8 +993,8 @@ a future feature, not an implemented or exercised mapping producer in this wave.
 
 ## Proposed registry and host additions — MVP-5
 
-The typed Git read capability, prepared process facts and decision labels described here are implemented on
-`development`. The other additions follow their owning units. The tool arguments and approval behavior are in
+The typed Git read capability, prepared process facts, decision labels and Notes delegates described here are
+implemented on `development`. The remaining additions follow their owning units. The tool arguments and approval behavior are in
 [built-in-tools.md](built-in-tools.md#proposed-tools-for-notes-skills-git-inspection-and-file-structure--mvp-5). The
 decisions are [ADR-0155 (file changes are snapshotted and can be undone)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
 [ADR-0154 (the policy of asking in auto)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md),
@@ -1077,17 +1077,18 @@ side). The results are `{ path, created }`, `{ from, to, bytes }` and `{ path, b
 
 ### 2. Host delegates for the note and skill tools
 
-`propose_note`, `recall_note`, `use_skill` and `read_skill_file` follow the `ask_user` pattern, not the host-arm pattern.
+The Notes tools use the optional dispatch-delegate pattern established by `ask_user`. The planned
+skills tools `use_skill` and `read_skill_file` use the same capability boundary.
 
 | Property | Rule |
 |----------|------|
-| Wiring | `ToolDelegateName` (`'invokeAgent' \| 'mediaRead' \| 'askUser'` today) gains two members, a notes delegate and a skills delegate, and `ToolDispatchContext` gains the matching optional field beside `askUser`. The names are fixed by units 4 and 5. |
+| Wiring | `propose_note` requires `noteProposal` and `recall_note` requires `noteRecall`. `ToolDelegateName` and `ToolDispatchContext` carry the two optional capabilities independently. Unit 5 owns the skills delegate design. |
 | Advertisement | `ToolDef.requiresDelegate` names it, so the advertise filter drops the tool on a surface that wired none. The dispatch check stays authoritative: an absent delegate throws `ToolUnavailableError`. |
-| Condition | The CLI wires the notes delegate only when the notes store is available and the surface can ask the person; the skills delegate only when the catalog is non-empty. |
-| Not a host capability | Neither is a `ToolHost` arm. The host owns the stores and the file reads; the engine owns the tool contract and the per-turn counters. |
-| Governance | The four tools carry no action class: no approval, no always-cache, no effect journal entry by default. `propose_note`'s capture policy is the host's, never a card; the baseline is that it is not journaled (its store is host-owned, deduplicated and reviewable) *(unit 4 confirms)*. |
-| Per-turn state | A counter such as the three-proposals-per-turn limit travels with the delegate on the dispatch context the session builds once per turn, as `askUserTurn` does; a delegate without its state is a wiring fault the tool refuses. |
-| Inheritance | A delegated child agent (`invoke_agent`) never inherits either delegate. |
+| Condition | The CLI supplies Notes delegates to an eligible interactive chat with a ready store and model Notes enabled. The proposed skills delegate depends on a populated catalog. |
+| Ownership | The engine owns the tool schemas, dispatch and observer projection. The host owns the stores, file reads and Notes admission counters. |
+| Governance | The Notes tools carry no action class or effect journal entry. The host capture policy decides where a proposal is stored, and the Notes store owns its review and recovery. |
+| Per-turn state | The CLI creates the Notes proposal and recall closures once per turn. The proposal closure enforces admission and its turn limits. |
+| Inheritance | Delegated child agents and workflow nodes receive no Notes delegates. |
 | Failure | A delegate resolves, or rejects with an `AbortError`; any other throw is a `ToolExecutionError` with its cause kept off the message. |
 | Text safety | Text a delegate returns (a note, a skill body, a skill file) has already passed the model-bound sanitiser on the host side, and is bounded and branded untrusted by the registry like every result. |
 

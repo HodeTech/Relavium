@@ -881,3 +881,12 @@ and refresh stage identity for an opened payload before reading. The fixed valid
 preserves classified recovery authority. The question reducer checks line breaks before
 flattening and accepts the same punctuation whether typed or pasted. The focused recheck passed
 234 cases, with two platform-specific cases omitted.
+
+The next cumulative and security rounds at `5bf50c51` found two remaining edge cases. Landing
+Notes work was owned by the Home invocation, while the terminal receipt flush could run before
+that work settled. The Home now joins that work before it restores the terminal controls and
+acknowledges the receipt. The free-text question editor also flattens pasted line breaks before
+later input arrives. Answers still submit, while the Notes evidence boundary declines those
+answers. Typed and pasted single-line punctuation remain equivalent. The macOS CLI published
+the exact reviewed file with mode `0600` in both 80×24 terminal modes. The Windows runbook has
+separate rows for the Notes popup, export permission, cancellation and acknowledgement checks.

@@ -102,6 +102,18 @@ Use a disposable project, a test operator home and an offline provider fixture. 
 
 The rows follow [the instruction file reference](../reference/cli/instruction-files.md). The Windows-terminal results are still to be collected.
 
+## Notes (MVP-5 unit 4)
+
+Use a disposable project and operator home. Run each case in Windows Terminal and the legacy
+console at 80×24 and 100×30. Record both alternate-screen and inline results.
+
+| Row | Action | Expected result |
+|---|---|---|
+| 62 | Save an explicit Project note and an explicit Global note in chat. Open `/notes` in chat and from the landing. Open each tab with the arrow keys. Try early and deliberate confirmation for a delete or Global move. | The scope and privacy line are visible, the same keys work without color, and only the armed deliberate confirmation changes the checked note. |
+| 63 | Export a scope to a new Markdown file. Try `Ctrl+Y` inside the wait, after acknowledgement, and with an occupied destination in separate passes. Cancel once before approval and once during a controlled settling export. Run the native `private-new-directory-binding` lifecycle case on the same binary. | Only the confirmed new leaf is written. Its owner-only ACL survives publication. An occupied destination keeps its bytes. Cancellation leaves either no write or a fixed confirmed or uncertain notice after settlement. A terminal exit restores the console before an acknowledged notice. |
+
+Record exact native build and console results in the [Unit 4 implementation log](../roadmap/phases/mvp-5/implementation-log.md#u4-separate-security-sitting-and-corrections). The notes-specific Windows console and ACL results await native execution.
+
 ## If `Ctrl+C` arrives as a signal
 
 If row 1 ends the process (or prints `^C` and returns to the shell) instead of showing the hint, the console delivered a SIGINT and the raw-mode key never reached the keymap. Record that fact in the register with the terminal and Windows version. Per ADR-0115 §4 the signal path then applies there, and the two hosts end differently. In a **standalone chat** (`relavium chat`, and the plain and `--json` drivers of row 12) the first SIGINT ends the session cooperatively (abort, persist, exit code 4) and a second force-exits. In the **Home**, the chat it hosts included (rows 1 to 5, and the bare `relavium permissions` of row 16, which runs the Home), the Home's own signal lifecycle applies and the process exits `130` (`128 + 2`); the `4` is what a chat ends with, and inside the Home the mode loop consumes it ([home.md](../reference/cli/home.md#signal-lifecycle--exit-codes), [commands.md](../reference/cli/commands.md#exit-codes)). Rows 2 to 9, 15 to 22, 25, 30, 41, 45, 51 to 53, 56 and 57 (the `Esc` and `Ctrl+C` rows that close a screen, a popup or a card, the hosted run's two-press cancel, row 25's two `Ctrl+C` presses on the work page, which open the exit-guard card only as a key and not as a signal, the Runs screen's `Ctrl+C` of rows 30 and 45, the inspection popup's `Ctrl+C` of row 41, and row 42's `Ctrl+C` in the `/run` form opened from `/workflows`) are then expected to differ, and the register notes which ones. It is not a defect in the keymap, but it is a documented platform difference the maintainer decides what to do about.
