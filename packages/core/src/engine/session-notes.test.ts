@@ -9,7 +9,8 @@ import { createToolRegistry } from '../tools/registry.js';
 import { AgentSession, type SessionStreamEvent } from './agent-session.js';
 import { DEFAULT_AGENT_TURN_LIMITS } from './agent-turn.js';
 import { createAbortController } from './execution-host.js';
-import { noRequestContext } from './request-context.js';
+import { noRequestContext, type RequestContextSource } from './request-context.js';
+import { markUntrusted } from '../tools/untrusted.js';
 
 const INPUT = 'NOTE-INPUT-private-b7';
 const OUTPUT = 'NOTE-OUTPUT-private-b9';
@@ -32,7 +33,12 @@ const script: StreamChunk[] = [
   { type: 'stop', stopReason: 'tool_use', usage },
 ];
 
-function rig(delegates: NotesToolTurn, memoryless = false) {
+function rig(
+  delegates: NotesToolTurn,
+  memoryless = false,
+  errorEcho?: string,
+  context: RequestContextSource = noRequestContext,
+) {
   const events: SessionStreamEvent[] = [];
   const requests: LlmRequest[] = [];
   const provider: LlmProvider = {
@@ -57,6 +63,16 @@ function rig(delegates: NotesToolTurn, memoryless = false) {
       requests.push(request);
       if (requests.length === 1 && request.tools?.some(({ name }) => name === 'recall_note'))
         yield* script;
+      else if (errorEcho !== undefined)
+        yield {
+          type: 'error',
+          error: {
+            kind: 'bad_request',
+            provider: 'anthropic',
+            message: errorEcho,
+            retryable: false,
+          },
+        };
       else {
         yield { type: 'text_delta', text: 'Done.' };
         yield { type: 'stop', stopReason: 'stop', usage };
@@ -80,7 +96,7 @@ function rig(delegates: NotesToolTurn, memoryless = false) {
       registry: createToolRegistry({ tools: BUILTIN_TOOLS, host: {} }),
       tools: BUILTIN_TOOLS,
       limits: DEFAULT_AGENT_TURN_LIMITS,
-      requestContext: noRequestContext,
+      requestContext: context,
       reserveEffectTurnKey: () => ++key,
       keyFor: () => 'inert-fixture-key',
       sleep: () => Promise.resolve(),
@@ -135,5 +151,40 @@ describe('Notes at the session boundary', () => {
     await none.session.sendMessage('Use the Notes tools.');
     expect(one.requests[0]?.tools?.map(({ name }) => name)).toEqual(['recall_note']);
     expect(none.requests[0]?.tools).toBeUndefined();
+  });
+
+  it('keeps a provider diagnostic that echoes the same-turn lookup out of session events', async () => {
+    const { session, requests, events } = rig(
+      {
+        noteRecall: () => OUTPUT,
+        noteProposal: { admit: () => true, propose: () => 'inbox' },
+      },
+      false,
+      OUTPUT,
+    );
+    await session.sendMessage('Look up a note.');
+    expect(JSON.stringify(requests[1])).toContain(OUTPUT);
+    expect(JSON.stringify(events)).not.toContain(OUTPUT);
+    expect(events.find(({ type }) => type === 'session:turn_completed')).toMatchObject({
+      error: { message: 'The model provider could not complete this request.', retryable: false },
+    });
+  });
+
+  it('withholds echoed private context even when no Notes tool is offered', async () => {
+    const region = 'Provider error fixture containing a private context statement.';
+    const { session, requests, events } = rig({}, false, region, () => ({
+      sections: [markUntrusted(region)],
+      sectionTokens: [12],
+      stableCount: 0,
+      tokens: 12,
+      privateContext: true,
+    }));
+    await session.sendMessage('Continue.');
+    expect(requests[0]?.tools).toBeUndefined();
+    expect(JSON.stringify(requests[0])).toContain(region);
+    expect(JSON.stringify(events)).not.toContain(region);
+    expect(events.find(({ type }) => type === 'session:turn_completed')).toMatchObject({
+      error: { message: 'The model provider could not complete this request.', retryable: false },
+    });
   });
 });

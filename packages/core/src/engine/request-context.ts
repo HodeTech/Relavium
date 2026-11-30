@@ -32,6 +32,7 @@ export interface RequestContextCapture {
   readonly sectionTokens: readonly number[];
   readonly stableCount: number;
   readonly tokens: number;
+  readonly privateContext?: true;
   readonly tail?: TailObservation;
   readonly notices?: readonly HostNotice[];
 }
@@ -75,6 +76,7 @@ export function snapshotRequestContext(capture: RequestContextCapture): RequestC
     sectionTokens,
     stableCount: capture.stableCount,
     tokens: capture.tokens,
+    ...(capture.privateContext === true ? { privateContext: true } : {}),
     ...(capture.tail === undefined ? {} : { tail: { ...capture.tail } }),
     ...(capture.notices === undefined
       ? {}

@@ -2338,6 +2338,7 @@ export class AgentSession {
     const params: AgentTurnParams = {
       ...initial,
       ...(tools === undefined ? {} : { tools }),
+      ...(this.#requestContext?.privateContext === true ? { privateContext: true } : {}),
       onRequestInvoked: ({ totalTokens, cacheEnabled }) => {
         this.#lastRequestComposition = Object.freeze({
           totalTokens,

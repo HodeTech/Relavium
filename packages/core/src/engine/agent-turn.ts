@@ -272,6 +272,8 @@ export interface AgentTurnParams {
   readonly maxTokensEstimate?: number;
   /** Exact request returned by prepareAgentTurnRequest, reused with only the live signal overlaid. */
   readonly preparedRequest?: LlmRequest;
+  /** The host marked a private context section for this request. */
+  readonly privateContext?: true;
   /** Measured candidate plans for the first constructed request, never a vendor option. */
   readonly preparedOutputCaps?: readonly PreparedOutputCapPlan[];
   /** Normalized reasoning-effort tier (ADR-0066) — passed onto every chain attempt's `LlmRequest.reasoningEffort`;
@@ -781,7 +783,7 @@ async function streamOneTurn(
     await params.whenReady?.();
     foldChunk(chunk, acc, params, getModel);
     if (chunk.type === 'error') {
-      throwMappedChainError(chunk.error, turnCommitted, usage, params, getModel());
+      throwMappedChainError(chunk.error, turnCommitted, usage, params, getModel(), request);
     }
     if (chunk.type === 'stop') stopReason = chunk.stopReason;
   }
@@ -819,7 +821,7 @@ async function generateOneTurn(
       throw err;
     }
     if (diagnostic !== undefined)
-      throwMappedChainError(diagnostic, false, usage, params, getModel());
+      throwMappedChainError(diagnostic, false, usage, params, getModel(), request);
     throw err;
   }
 }
@@ -831,6 +833,7 @@ function throwMappedChainError(
   usage: TurnUsageAccumulator,
   params: AgentTurnParams,
   model: string,
+  request: LlmRequest,
 ): never {
   // Preserve host/money identities without letting hostile prototype or diagnostic access replace them.
   // Shared commitment/realised barriers retain the failing writer's node, rather than this observer's node.
@@ -886,7 +889,12 @@ function throwMappedChainError(
   }
   throw new AgentTurnError(
     codeForLlmError(error),
-    error.message,
+    params.privateContext === true ||
+      request.messages.some(({ content }) =>
+        content.some((part) => part.type === 'tool_call' && isNotesTool(part.name)),
+      )
+      ? 'The model provider could not complete this request.'
+      : error.message,
     foldRetryable(error, turnCommitted),
   );
 }
