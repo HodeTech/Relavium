@@ -2,6 +2,7 @@ import {
   CHAT_LIMITS,
   INSTRUCTION_DEFAULTS,
   NOTE_DEFAULTS,
+  SKILL_DEFAULTS,
   type ChatLimitKey,
   type ChatMode,
   type GlobalConfig,
@@ -112,6 +113,7 @@ export interface ResolvedConfig {
   readonly chat: ResolvedChatConfig;
   readonly instructions: ResolvedInstructionsConfig;
   readonly notes: ResolvedNotesConfig;
+  readonly skills: ResolvedSkillsConfig;
   /** `[preferences].alt_screen` (2.6.F, ADR-0068 §e) — the full-screen alt-screen renderer opt-in/out. A GLOBAL-only
    *  preference (no project/workspace layer — it is a per-user UX choice, not a per-repo default), so it reads
    *  straight from the global config. `undefined` ⇒ the phase default in `resolveRenderMode`. */
@@ -158,6 +160,11 @@ export interface ResolvedNotesConfig {
   readonly maxNotesPerScope: number;
 }
 
+export interface ResolvedSkillsConfig {
+  readonly enabled: boolean;
+  readonly catalogTokens: number;
+}
+
 export function resolveConfig(layers: ConfigLayers): ResolvedConfig {
   const { global, workspace, project } = layers;
   return {
@@ -178,6 +185,10 @@ export function resolveConfig(layers: ConfigLayers): ResolvedConfig {
       indexTokens: global?.notes?.index_tokens ?? NOTE_DEFAULTS.indexTokens,
       staleDays: global?.notes?.stale_days ?? NOTE_DEFAULTS.staleDays,
       maxNotesPerScope: global?.notes?.max_notes_per_scope ?? NOTE_DEFAULTS.maxNotesPerScope,
+    },
+    skills: {
+      enabled: global?.skills?.enabled ?? SKILL_DEFAULTS.enabled,
+      catalogTokens: global?.skills?.catalog_tokens ?? SKILL_DEFAULTS.catalogTokens,
     },
     altScreen: global?.preferences?.alt_screen,
     mouse: global?.preferences?.mouse,

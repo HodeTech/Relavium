@@ -39,6 +39,7 @@ describe('resolveConfig', () => {
         reconfirmDays: 90,
       },
       notes: { capture: 'mode', indexTokens: 2_000, staleDays: 90, maxNotesPerScope: 200 },
+      skills: { enabled: true, catalogTokens: 0 },
       variables: {},
       mcpServers: [],
     });
@@ -54,6 +55,16 @@ describe('resolveConfig', () => {
     ).toEqual({ capture: 'off', indexTokens: 0, staleDays: 0, maxNotesPerScope: 20 });
     expect(ProjectConfigSchema.safeParse({ notes: { capture: 'mode' } }).success).toBe(false);
     expect(ProjectConfigSchema.safeParse({ notes: { index_tokens: 8_000 } }).success).toBe(false);
+  });
+
+  it('reads Skills settings only from the operator layer', () => {
+    expect(
+      resolveConfig({ global: { skills: { enabled: false, catalog_tokens: 500 } } }).skills,
+    ).toEqual({ enabled: false, catalogTokens: 500 });
+    expect(ProjectConfigSchema.safeParse({ skills: { enabled: false } }).success).toBe(false);
+    expect(ProjectConfigSchema.safeParse({ skills: { catalog_tokens: 8_000 } }).success).toBe(
+      false,
+    );
   });
 
   it('narrows the instruction budget while retaining operator preferences', () => {
