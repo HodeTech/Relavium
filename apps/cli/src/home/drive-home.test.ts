@@ -79,6 +79,8 @@ import type { JobControlLifecycle, SuspendPort } from '../render/suspend.js';
 import { DISABLE_BRACKETED_PASTE } from '../render/tui/home-input.js';
 import { IMPORT_PATH_MESSAGE } from '../render/tui/import-card.js';
 import { POPUP_SELECT_SETTLE_MS } from '../popups/opening-guard.js';
+import { NOTES_EXPORT_ATTENTION } from '../notes/notices.js';
+import * as notesPort from '../popups/notes-port.js';
 import type { PopupHost } from '../popups/popup-host.js';
 import { PRICING_ACTION_SET, PRICING_NOT_RECORDED } from '../render/tui/pricing-card.js';
 import {
@@ -4412,6 +4414,66 @@ workflow:
     props.controller.handleKey('c', CTRL_C);
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
     await driving;
+  });
+
+  it('joins the landing Notes handoff before acknowledging its interrupted export on exit', async () => {
+    const f = invocationFixture();
+    let captured: RootAppProps | undefined;
+    let release = () => {};
+    const settlement = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const open = vi.spyOn(notesPort, 'openNotes').mockImplementationOnce(async (request) => {
+      if (request.workOwner === undefined) throw new Error('The Notes handoff has no owner.');
+      await request.workOwner.enter(async () => {
+        await settlement;
+        request.notes.onInterruptedExport?.(NOTES_EXPORT_ATTENTION.uncertain);
+      });
+    });
+    const output: string[] = [];
+    const order: string[] = [];
+    const made = makeDeps(
+      (props) => {
+        captured = props;
+      },
+      {
+        invocation: f.invocation,
+        io: {
+          ...io,
+          writeOutAcknowledged: (text) => {
+            if (text === DISABLE_BRACKETED_PASTE + DISABLE_MOUSE + SHOW_CURSOR)
+              order.push('restored');
+            return Promise.resolve();
+          },
+          writeErrAcknowledged: (text) => {
+            output.push(text);
+            order.push('stderr-ack');
+            return Promise.resolve();
+          },
+        },
+      },
+    );
+    const completion = driveHome(made.deps);
+    try {
+      const props = captured;
+      if (props === undefined) throw new Error('Expected Home render.');
+      type(props, '/notes');
+      props.controller.handleKey('', ENTER);
+      await vi.waitFor(() => expect(open).toHaveBeenCalledOnce(), { timeout: WAIT_MS });
+      made.signalHandlers[0]?.(15);
+      await vi.waitFor(() => expect(made.unmount).toHaveBeenCalledOnce(), { timeout: WAIT_MS });
+      expect(output).toEqual([]);
+      expect(closeSpy).not.toHaveBeenCalled();
+      release();
+      await completion;
+      expect(output).toEqual([NOTES_EXPORT_ATTENTION.uncertain + '\n']);
+      expect(order).toEqual(['restored', 'stderr-ack']);
+    } finally {
+      release();
+      made.signalHandlers[0]?.(15);
+      await completion;
+      await f.registry.terminate({ kind: 'normal' });
+    }
   });
 
   it.each([

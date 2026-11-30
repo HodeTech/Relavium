@@ -512,13 +512,20 @@ describe('pasting (ADR-0132 §3)', () => {
     expect(state.field?.text).toBe('pasted words');
   });
 
-  it('withholds Notes evidence if a multiline answer flattened a shell line', () => {
+  it('withholds Notes evidence when the editor flattens line breaks, including before a later key', () => {
     const state = pasteIntoQuestion(fieldState(), 'I use paper tags.\n!a harmless fixture', true);
     expect(state.field?.text).toBe('I use paper tags. !a harmless fixture');
     expect(state.noteEvidenceIneligible).toBe(true);
     expect(
       pasteIntoQuestion(fieldState(), 'Two normal\nlines of prose.', true).noteEvidenceIneligible,
-    ).toBeUndefined();
+    ).toBe(true);
+    const prefix = pasteIntoQuestion(fieldState(), 'I use paper tags.\r\n', true);
+    const later = run(prefix, [...typed('!a harmless fixture'), K.enter]);
+    expect(submitted(later)).toMatchObject({
+      kind: 'answered',
+      noteEvidenceIneligible: true,
+      answers: [{ selected: [], other: 'I use paper tags. !a harmless fixture' }],
+    });
   });
 
   it('retains equivalent Notes evidence for typed and pasted punctuation', () => {

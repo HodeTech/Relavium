@@ -159,7 +159,8 @@ function retainAnswerEvidence(
   raw: string,
   inserted: string,
 ): QuestionCardState {
-  return /[\r\n][\t ]*!/u.test(raw) || hasLossyNoteInput(raw.replace(/[\r\n\t]/gu, ' '), inserted)
+  // The single-line editor discards line boundaries. A later key can change what followed one.
+  return /[\r\n]/u.test(raw) || hasLossyNoteInput(raw.replace(/\t/gu, ' '), inserted)
     ? { ...state, noteEvidenceIneligible: true }
     : state;
 }

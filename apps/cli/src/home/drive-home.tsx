@@ -1,6 +1,8 @@
 import type { NotesExportAttention } from '../notes/notices.js';
 import { ChatNotes } from '../notes/port.js';
 import { openNotes } from '../popups/notes-port.js';
+import type { PopupWorkOwner } from '../popups/popup-work.js';
+import { EgressWorkScope } from '../engine/egress-work.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { runHomeProjectInit } from './project-init.js';
 import { prepareInstructionInit } from '../instructions/init.js';
@@ -357,6 +359,14 @@ export async function driveHome(deps: HomeDeps): Promise<ExitCode> {
 
 async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): Promise<ExitCode> {
   const nativeProcesses = nativeProcessesForInvocation(deps.invocation);
+  const notesPopupWork = new EgressWorkScope();
+  const notesPopupOwner: PopupWorkOwner = {
+    enter: (operation) => {
+      const run = () => notesPopupWork.retainWork(operation);
+      return ownership === undefined ? run() : ownership.surface.work.enter(run);
+    },
+    failure: (cause) => ownership?.surface.work.failure(cause),
+  };
   const grants = admitFsInvocation(deps.global);
   const now = deps.now ?? Date.now;
   const uuid = deps.uuid ?? randomUUID;
@@ -2165,7 +2175,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 flow: nativePrompt.flow,
               },
               origin: 'home',
-              workOwner: ownership?.surface.work,
+              workOwner: notesPopupOwner,
               turnInFlight: () => homeInputSealed || controller?.getSnapshot().mode !== 'home',
             }),
           );
@@ -2691,6 +2701,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   } finally {
     stopWaitingForRoom?.();
     promptFlow.cancel();
+    notesPopupWork.seal();
     if (ownership !== undefined) {
       stopHomeInput();
       ownership.releaseViews();
@@ -2699,6 +2710,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         ownedMount?.close() ?? Promise.resolve(),
         ownedJob?.close() ?? Promise.resolve(),
         ownership.hosts.close(),
+        // Landing Notes work belongs to the surface and can settle after the mounted hosts.
+        notesPopupWork.done,
         // A hosted leg is cancelled and joined here, while the shared connection it writes to is still open: the
         // surface closes that connection only after every one of these has settled (ADR-0139 §6).
         runHost?.close() ?? Promise.resolve(),
@@ -2740,6 +2753,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       // A hosted leg (only an injected host can have one here: a Home with no invocation registers no owner) is
       // joined BEFORE the shared db closes, as in the owned path.
       await runHost?.close().catch(() => undefined);
+      await notesPopupWork.done;
       if (unmounted && pasteDisabled && mouseDisabled) await flushEffectAttention();
       // Always close the shared db, except under a leg `close` gave up on: it may still be writing to it, so the handle is left to the
       // process's exit, which the leg's armed finite-exit bound brings (ADR-0139 §6).
