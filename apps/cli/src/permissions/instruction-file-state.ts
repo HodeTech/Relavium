@@ -8,7 +8,7 @@ import {
   realpathSync,
   type BigIntStats,
 } from 'node:fs';
-import { dirname, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 
 import { canonicalProjectPath, globalConfigDir } from '../config/paths.js';
 import { isProtectedPath } from '../engine/tool-host/fs.js';
@@ -24,6 +24,7 @@ export type InstructionReadFailure =
 
 export type InstructionJail =
   | ProjectJail
+  | SkillsJail
   | { readonly kind: 'global'; readonly operatorDir: string };
 
 interface ProjectJail {
@@ -31,6 +32,17 @@ interface ProjectJail {
   readonly root: string;
   readonly directory: BigIntStats;
   readonly canonicalOperatorDir: string;
+}
+
+interface DirectoryWitness {
+  readonly path: string;
+  readonly stat: BigIntStats;
+}
+
+interface SkillsJail {
+  readonly kind: 'global_skills' | 'rules';
+  readonly root: string;
+  readonly anchors: readonly DirectoryWitness[];
 }
 
 export interface CheckedInstructionRoute {
@@ -82,6 +94,47 @@ export function inspectProjectJail(root: string, home: string): ProjectJail | un
   return undefined;
 }
 
+function checkedDirectory(path: string): DirectoryWitness | undefined {
+  const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (stat?.isDirectory() !== true || realpathSync.native(path) !== path) return undefined;
+  return { path, stat };
+}
+
+/** The operator's adjacent skill tree, apart from the global instruction-file route. */
+export function inspectGlobalSkillsJail(home: string): SkillsJail | undefined {
+  try {
+    const physical = realpathSync.native(home);
+    const operator = checkedDirectory(physical);
+    const parent = checkedDirectory(join(physical, '.agents'));
+    const root = checkedDirectory(join(physical, '.agents', 'skills'));
+    if (operator === undefined || parent === undefined || root === undefined) return undefined;
+    const anchors = [operator, parent, root];
+    if (!anchors.every(({ stat }) => operatorOwned(stat))) return undefined;
+    return { kind: 'global_skills', root: root.path, anchors };
+  } catch {
+    // An unavailable or changing directory supplies no global skills.
+    return undefined;
+  }
+}
+
+/** Only a flat rules directory beneath a checked project ancestor can use this route. */
+export function inspectRulesJail(project: ProjectJail, directory: string): SkillsJail | undefined {
+  if (directory !== project.root && !projectSourceAllowed(project, directory)) return undefined;
+  try {
+    const parent = checkedDirectory(join(directory, '.relavium'));
+    const root = checkedDirectory(join(directory, '.relavium', 'rules'));
+    if (parent === undefined || root === undefined || !sameRoot(project)) return undefined;
+    return {
+      kind: 'rules',
+      root: root.path,
+      anchors: [{ path: project.root, stat: project.directory }, parent, root],
+    };
+  } catch {
+    // A project without a checked rules directory supplies no rules.
+    return undefined;
+  }
+}
+
 function sameIdentity(before: BigIntStats, after: BigIntStats): boolean {
   return before.dev === after.dev && before.ino === after.ino;
 }
@@ -100,6 +153,38 @@ function projectSourceAllowed(jail: ProjectJail, path: string): boolean {
   );
 }
 
+function skillsRouteAllowed(jail: SkillsJail, path: string): boolean {
+  if (jail.kind === 'rules')
+    return (
+      dirname(path) === jail.root &&
+      basename(path).endsWith('.md') &&
+      !isProtectedPath(basename(path))
+    );
+  return inProject(jail.root, path) && !isProtectedPath(path);
+}
+
+function checkedSkillsRoute(jail: SkillsJail, real: string, stat: BigIntStats): boolean {
+  if (!skillsRouteAllowed(jail, real) || stat.nlink !== 1n) return false;
+  if (
+    !jail.anchors.every(({ path, stat: before }) => {
+      const observed = checkedDirectory(path);
+      return (
+        observed !== undefined &&
+        sameIdentity(before, observed.stat) &&
+        (jail.kind === 'rules' || operatorOwned(observed.stat))
+      );
+    })
+  )
+    return false;
+  if (jail.kind === 'rules') return true;
+  if (!operatorOwned(stat)) return false;
+  for (let parent = dirname(real); parent !== jail.root; parent = dirname(parent)) {
+    const directory = checkedDirectory(parent);
+    if (directory === undefined || !operatorOwned(directory.stat)) return false;
+  }
+  return true;
+}
+
 /** A different realpath spelling can be a case alias. Only checked filesystem links are links. */
 function containsDirectoryLink(path: string, root: string): boolean {
   let parent = dirname(path);
@@ -115,6 +200,8 @@ export function inspectInstructionPath(path: string, jail: InstructionJail): Ins
   try {
     if (jail.kind === 'project' && !projectSourceAllowed(jail, path))
       return skipped('outside_root');
+    if ((jail.kind === 'rules' || jail.kind === 'global_skills') && !skillsRouteAllowed(jail, path))
+      return skipped('outside_root');
     const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
     if (entry === undefined) return { kind: 'absent' };
     if (!entry.isFile() && !entry.isSymbolicLink()) return skipped('not_regular');
@@ -128,7 +215,7 @@ export function inspectInstructionPath(path: string, jail: InstructionJail): Ins
     if (jail.kind === 'project') {
       if (!projectSourceAllowed(jail, real) || !sameRoot(jail)) return skipped('outside_root');
       if (!linked && path !== real) linked = containsDirectoryLink(path, jail.root);
-    } else {
+    } else if (jail.kind === 'global') {
       const stateDir = lstatSync(jail.operatorDir, { bigint: true });
       if (
         linked ||
@@ -140,12 +227,21 @@ export function inspectInstructionPath(path: string, jail: InstructionJail): Ins
         entry.nlink !== 1n
       )
         return skipped('outside_root');
+    } else if (jail.kind === 'rules') {
+      if (linked || path !== real) return skipped('outside_root');
+    } else if (!linked && path !== real) {
+      linked = containsDirectoryLink(path, jail.root);
     }
     const stat =
       path === real && !entry.isSymbolicLink() ? entry : lstatSync(real, { bigint: true });
     if (!stat.isFile()) return skipped('not_regular');
     if (!entry.isSymbolicLink() && !sameIdentity(entry, stat))
       return skipped('changed_while_reading');
+    if (
+      (jail.kind === 'rules' || jail.kind === 'global_skills') &&
+      !checkedSkillsRoute(jail, real, stat)
+    )
+      return skipped('outside_root');
     if (stat.nlink < 1n || (stat.nlink > 1n && stat.ino === 0n)) return skipped('outside_root');
     return { kind: 'checked', path, real, linked, stat };
   } catch {
@@ -183,8 +279,9 @@ export function readCheckedInstruction(
   route: CheckedInstructionRoute,
   jail: InstructionJail,
   links: readonly CheckedInstructionRoute[] = [],
+  maxBytes = MAX_INSTRUCTION_BYTES,
 ): { kind: 'bytes'; bytes: Uint8Array } | { kind: 'skipped'; reason: InstructionReadFailure } {
-  if (route.stat.size > MAX_INSTRUCTION_BYTES) return skipped('too_large');
+  if (route.stat.size > maxBytes) return skipped('too_large');
   if (route.stat.nlink > 1n && BigInt(links.length) !== route.stat.nlink)
     return skipped('outside_root');
   let fd: number | undefined;

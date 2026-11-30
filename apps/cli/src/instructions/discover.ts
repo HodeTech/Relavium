@@ -159,29 +159,26 @@ function projectCandidates(
   }
 }
 
-function loadCandidate(
-  candidate: Candidate,
-  aliases: readonly string[],
-  rootKey: string,
-  checkedNames: ReadonlyMap<string, CheckedInstructionRoute> | undefined,
-  modelByHash: Map<string, { model: ModelBoundResult; tokens: number }>,
-  estimates: Map<string, number> | undefined,
+export function checkedInstructionSource(
+  input: {
+    readonly location: InstructionLocation;
+    readonly route: CheckedInstructionRoute;
+    readonly rootKey: string;
+    readonly bytes: Uint8Array;
+    readonly text: string;
+    readonly linkRoot?: string | undefined;
+  },
+  modelByHash?: Map<string, { model: ModelBoundResult; tokens: number }>,
+  estimates?: Map<string, number>,
 ): InstructionSource | SkippedInstruction {
-  const { route, path, layer, depth, jail } = candidate;
-  const location = { path, layer, depth, aliases };
-  if (route.kind === 'skipped') return { ...location, ...route };
+  const { location, route, rootKey, bytes, text, linkRoot } = input;
+  const { path, layer } = location;
   const keyPath = ledgerPath(path);
   if (keyPath.length > MAX_LEDGER_PATH_LENGTH)
     return { ...location, kind: 'skipped', reason: 'unreadable' };
-  const links = route.stat.nlink > 1n ? [...(checkedNames?.values() ?? [])] : [];
-  const read = readCheckedInstruction(route, jail, links);
-  if (read.kind === 'skipped') return { ...location, ...read };
-  const { bytes } = read;
-  const text = decodeInstructionText(bytes);
-  if (text === undefined) return { ...location, kind: 'skipped', reason: 'not_text' };
   if (text.trim() === '') return { ...location, kind: 'skipped', reason: 'empty' };
   const sha256 = createHash('sha256').update(bytes).digest('hex');
-  let projection = modelByHash.get(sha256);
+  let projection = modelByHash?.get(sha256);
   if (projection === undefined) {
     const model = sanitizeModelBoundText(text);
     let tokens = estimates?.get(sha256);
@@ -196,7 +193,7 @@ function loadCandidate(
       }
     }
     projection = { model, tokens };
-    modelByHash.set(sha256, projection);
+    modelByHash?.set(sha256, projection);
   }
   const realDigest = createHash('sha256')
     .update('relavium-instruction-target-v1\0')
@@ -215,12 +212,44 @@ function loadCandidate(
     ledgerPath: keyPath,
     realDigest,
     linkTarget:
-      route.linked && jail.kind === 'project' ? relativeLabel(jail.root, route.real) : undefined,
+      route.linked && linkRoot !== undefined ? relativeLabel(linkRoot, route.real) : undefined,
     bytes,
     normalizedText: text,
     sha256,
     ...projection,
   };
+}
+
+function loadCandidate(
+  candidate: Candidate,
+  aliases: readonly string[],
+  rootKey: string,
+  checkedNames: ReadonlyMap<string, CheckedInstructionRoute> | undefined,
+  modelByHash: Map<string, { model: ModelBoundResult; tokens: number }>,
+  estimates: Map<string, number> | undefined,
+): InstructionSource | SkippedInstruction {
+  const { route, path, layer, depth, jail } = candidate;
+  const location = { path, layer, depth, aliases };
+  if (route.kind === 'skipped') return { ...location, ...route };
+  if (ledgerPath(path).length > MAX_LEDGER_PATH_LENGTH)
+    return { ...location, kind: 'skipped', reason: 'unreadable' };
+  const links = route.stat.nlink > 1n ? [...(checkedNames?.values() ?? [])] : [];
+  const read = readCheckedInstruction(route, jail, links);
+  if (read.kind === 'skipped') return { ...location, ...read };
+  const text = decodeInstructionText(read.bytes);
+  if (text === undefined) return { ...location, kind: 'skipped', reason: 'not_text' };
+  return checkedInstructionSource(
+    {
+      location,
+      route,
+      rootKey,
+      bytes: read.bytes,
+      text,
+      linkRoot: jail.kind === 'project' ? jail.root : undefined,
+    },
+    modelByHash,
+    estimates,
+  );
 }
 
 /** Exact-name discovery in candidate order. A skipped candidate never aborts the other reads. */
