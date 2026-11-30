@@ -40,14 +40,16 @@ const TAB = 0x09;
 const CR = 0x0d;
 
 // ADR-0149's explicit table. Only emoji recognition depends on the runtime's Unicode properties.
-const FORMAT_OR_INVISIBLE =
+const FORMAT_OR_DEFAULT_IGNORABLE =
   // The combining marks are deliberate separate members of the explicit table.
   // eslint-disable-next-line no-misleading-character-class
-  /[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890-\u0891\u08e2\u115f-\u1160\u17b4-\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{110bd}\u{110cd}\u{13430}-\u{1343f}\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0080}-\u{e0fff}]/u;
+  /[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890-\u0891\u08e2\u115f-\u1160\u17b4-\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{110bd}\u{110cd}\u{13430}-\u{1343f}\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/u;
+/** Shared class source. Callers select their own treatment and RegExp flags. */
+export const FORMAT_OR_DEFAULT_IGNORABLE_PATTERN = FORMAT_OR_DEFAULT_IGNORABLE.source;
 const CONTROL_OR_BOUNDARY =
   // This fast-path guard deliberately detects control characters in untrusted text.
   // eslint-disable-next-line no-control-regex
-  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\ud800-\udfff\ufdd0-\ufdef\u{e0000}-\u{e007f}]/u;
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u2800\ud800-\udfff\ufdd0-\ufdef]/u;
 const NONCHARACTER_END =
   /[\ufffe\uffff\u{1fffe}\u{1ffff}\u{2fffe}\u{2ffff}\u{3fffe}\u{3ffff}\u{4fffe}\u{4ffff}\u{5fffe}\u{5ffff}\u{6fffe}\u{6ffff}\u{7fffe}\u{7ffff}\u{8fffe}\u{8ffff}\u{9fffe}\u{9ffff}\u{afffe}\u{affff}\u{bfffe}\u{bffff}\u{cfffe}\u{cffff}\u{dfffe}\u{dffff}\u{efffe}\u{effff}\u{ffffe}\u{fffff}\u{10fffe}\u{10ffff}]/u;
 const PICTOGRAPHIC = /^\p{Extended_Pictographic}$/u;
@@ -76,14 +78,19 @@ function escapeKind(cp: number, char: string, singleLine: boolean): TextFindingK
   if (cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f)) return 'control_escaped';
   if (cp === 0x2028 || cp === 0x2029) return 'separator_escaped';
   if (cp >= 0xd800 && cp <= 0xdfff) return 'surrogate_escaped';
-  if (FORMAT_OR_INVISIBLE.test(char) || (cp >= 0xfdd0 && cp <= 0xfdef) || (cp & 0xffff) >= 0xfffe)
+  if (
+    FORMAT_OR_DEFAULT_IGNORABLE.test(char) ||
+    cp === 0x2800 ||
+    (cp >= 0xfdd0 && cp <= 0xfdef) ||
+    (cp & 0xffff) >= 0xfffe
+  )
     return 'invisible_escaped';
   return undefined;
 }
 
 function needsScan(text: string, singleLine: boolean): boolean {
   return (
-    FORMAT_OR_INVISIBLE.test(text) ||
+    FORMAT_OR_DEFAULT_IGNORABLE.test(text) ||
     CONTROL_OR_BOUNDARY.test(text) ||
     NONCHARACTER_END.test(text) ||
     (singleLine && /[\t\n]/u.test(text))

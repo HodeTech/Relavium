@@ -76,6 +76,7 @@ export type {
   RetainedMappingPresence,
 } from './retained-effect-envelope.js';
 export {
+  FORMAT_OR_DEFAULT_IGNORABLE_PATTERN,
   sanitizeModelBoundText,
   type ModelBoundResult,
   type TextFinding,

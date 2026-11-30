@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { sanitizeModelBoundText } from './model-bound-text.js';
+import { FORMAT_OR_DEFAULT_IGNORABLE_PATTERN, sanitizeModelBoundText } from './model-bound-text.js';
 
 const TAGS = (text: string): string =>
   Array.from(text, (char) => String.fromCodePoint(0xe0000 + char.charCodeAt(0))).join('');
@@ -63,14 +63,19 @@ describe('model-bound text', () => {
   });
 
   it('matches the runtime Unicode properties over every code point', () => {
-    const runtimeInvisible =
-      /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Noncharacter_Code_Point}\p{Cs}]/u;
+    const displayClass = new RegExp(FORMAT_OR_DEFAULT_IGNORABLE_PATTERN, 'u');
+    const runtimeDisplayClass = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+    const runtimeNoncharacters = /[\p{Noncharacter_Code_Point}\p{Cs}]/u;
     const modified: number[] = [];
     const missed: number[] = [];
+    const displayDrift: number[] = [];
     for (let cp = 0; cp <= 0x10ffff; cp += 1) {
       const char = String.fromCodePoint(cp);
+      const displayInvisible = runtimeDisplayClass.test(char);
+      if (displayClass.test(char) !== displayInvisible) displayDrift.push(cp);
       const expected =
-        runtimeInvisible.test(char) ||
+        displayInvisible ||
+        runtimeNoncharacters.test(char) ||
         cp < 0x20 ||
         (cp >= 0x7f && cp <= 0x9f) ||
         cp === 0x2028 ||
@@ -81,5 +86,6 @@ describe('model-bound text', () => {
     }
     expect(missed).toEqual([]);
     expect(modified).toEqual([]);
+    expect(displayDrift).toEqual([]);
   });
 });

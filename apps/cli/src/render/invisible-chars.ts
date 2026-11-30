@@ -1,3 +1,5 @@
+import { FORMAT_OR_DEFAULT_IGNORABLE_PATTERN } from '@relavium/shared';
+
 /**
  * Code points that draw nothing, so text can hide behind them: the format characters (zero-width, bidi marks, joiners, the soft
  * hyphen) and every other default-ignorable one (variation selectors, the combining grapheme joiner, the Hangul fillers, the
@@ -8,4 +10,4 @@
  * provider-key shape (a pasted key must not hide a prefix). It carries the `g` flag, for `String.prototype.replace`; a caller that wants a
  * test builds its own non-global pattern from `.source`.
  */
-export const INVISIBLE_CHARS = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+export const INVISIBLE_CHARS = new RegExp(FORMAT_OR_DEFAULT_IGNORABLE_PATTERN, 'gu');
