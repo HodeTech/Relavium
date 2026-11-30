@@ -29,9 +29,11 @@ import {
   KNOWN_EMPTY_RECEIPTS,
   RECEIPT_BLOCK_OPENING,
   RECEIPT_LIMITS,
+  RECEIPT_NOTICE_LEGEND,
   RECEIPT_NOTICE_INCOMPLETE,
 } from './turn-receipts.js';
 import {
+  measureProviderPrefix,
   RequestPrefixCacheSimulator,
   type MarkerPolicy,
 } from '../../test-support/request-prefix-cache.js';
@@ -125,6 +127,12 @@ function percentiles(samples: readonly number[]): { p50: number; p95: number } {
 
 async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
   const requests: LlmRequest[] = [];
+  const requestTurns: number[] = [];
+  const expectedCacheUsage: { read: number; written: number }[] = [];
+  const recordedCacheUsage: { read: number | undefined; written: number | undefined }[] = [];
+  let simulatedTime = 0;
+  const accountingCache =
+    arm === 'A' ? undefined : new RequestPrefixCacheSimulator(2_048, () => simulatedTime);
   const preSend: number[] = [];
   const firstToken: number[] = [];
   const turnDone: number[] = [];
@@ -135,6 +143,7 @@ async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
   let attempts = 0;
   let effectTurn = 0;
   let minute = 0;
+  let activeTurn = 0;
   let captures = 0;
   let compactions = 0;
   let accumulatedCost = 0;
@@ -210,10 +219,34 @@ async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
     stream: (request) => {
       const chunks = script[requests.length];
       if (chunks === undefined) throw new Error('Unexpected request beyond the baseline script');
+      if (scenario.afterTwoTurns === 'pause' && requests.length === 2) simulatedTime += 300_000;
       requests.push(request);
+      requestTurns.push(activeTurn);
       if (requestsThisTurn === 0) preSend.push((performance.now() - accepted) * 1_000);
       requestsThisTurn += 1;
-      return replay(chunks);
+      const usage =
+        request.cache?.enabled === true ? accountingCache?.observe(request, 'full') : undefined;
+      simulatedTime += 1_000;
+      if (usage === undefined) return replay(chunks);
+      expectedCacheUsage.push({ read: usage.read, written: usage.written });
+      return replay(
+        chunks.map((chunk) =>
+          chunk.type === 'stop' && chunk.usage.kind === 'complete'
+            ? {
+                ...chunk,
+                usage: {
+                  kind: 'complete',
+                  usage: {
+                    ...chunk.usage.usage,
+                    inputTokens: usage.input,
+                    cacheReadTokens: usage.read,
+                    cacheWriteTokens: usage.written,
+                  },
+                },
+              }
+            : chunk,
+        ),
+      );
     },
     contextLimit: () => 1_000_000,
   };
@@ -252,7 +285,14 @@ async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
         if (event.type === 'session:turn_completed')
           turnDone.push((performance.now() - accepted) * 1_000);
         if (event.type === 'session:compacted') compactions += 1;
-        if (event.type === 'cost:updated') accumulatedCost = event.cumulativeCostMicrocents;
+        if (event.type === 'cost:updated') {
+          accumulatedCost = event.cumulativeCostMicrocents;
+          if (event.cacheReadTokens !== undefined || event.cacheWriteTokens !== undefined)
+            recordedCacheUsage.push({
+              read: event.cacheReadTokens,
+              written: event.cacheWriteTokens,
+            });
+        }
       },
     },
   };
@@ -284,6 +324,7 @@ async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
     });
   }
   for (const [index, replies] of repliesByTurn.entries()) {
+    activeTurn = index + 1;
     minute = index + (scenario.afterTwoTurns === 'pause' && index >= 2 ? 6 : 0);
     if (scenario.afterTwoTurns === 'compact' && index === 2) {
       expect(await session.compact()).toMatchObject({ kind: 'compacted' });
@@ -319,6 +360,7 @@ async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
   expect(turnDone).toHaveLength(12);
   expect(requests).toHaveLength(script.length);
   expect(attempts).toBe(script.length);
+  expect(recordedCacheUsage).toEqual(expectedCacheUsage);
   if (scenario.saturateReceipts !== true) expect(requests.at(-4)?.tools).toHaveLength(1);
 
   let previous = Buffer.alloc(0);
@@ -342,9 +384,11 @@ async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
           netMicrocents: 0,
         }));
   const throughPreviousInput: number[] = [];
+  const providerPrefixes: Array<ReturnType<typeof measureProviderPrefix> & { reason: string }> = [];
   let throughRegion = 0;
   const retainedReceiptBlocks: number[] = [];
   const incompleteReceiptHistory: boolean[] = [];
+  let previousReceiptNotice = '';
   for (const [index, request] of requests.entries()) {
     if (scenario.afterTwoTurns === 'pause' && index === 2) clock += 300_000;
     const prompt = { ...request };
@@ -361,18 +405,62 @@ async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
     let tailSize = 0;
     let receiptBlocks = 0;
     let receiptGap = false;
+    let receiptNotice = '';
     for (const message of request.messages) {
       for (const part of message.content) {
         if (part.type !== 'text') continue;
         if (part.text.startsWith(region)) regionSize += Buffer.byteLength(part.text);
         if (part.text.includes(RECEIPT_BLOCK_OPENING)) receiptBlocks += 1;
         if (part.text.includes(RECEIPT_NOTICE_INCOMPLETE)) receiptGap = true;
+        if (
+          part.text.includes(RECEIPT_NOTICE_LEGEND) ||
+          part.text.includes(RECEIPT_NOTICE_INCOMPLETE)
+        )
+          receiptNotice = part.text;
         if (part.text.includes('[Observation recorded by Relavium'))
           tailSize += Buffer.byteLength(part.text);
       }
     }
     retainedReceiptBlocks.push(receiptBlocks);
     incompleteReceiptHistory.push(receiptGap);
+    const previousRequest = requests[index - 1];
+    const providerPrefix = measureProviderPrefix(previousRequest, request);
+    const summarize = request.maxTokens === 4096 || previousRequest?.maxTokens === 4096;
+    const sameTurn = requestTurns[index] === requestTurns[index - 1];
+    const toolsChanged = request.tools?.length !== previousRequest?.tools?.length;
+    const resume = scenario.afterTwoTurns === 'resume' && index === 2;
+    const receiptNoticeChanged = receiptNotice !== previousReceiptNotice;
+    previousReceiptNotice = receiptNotice;
+    if (arm === 'B' && sameTurn && !summarize && previousRequest !== undefined)
+      expect(providerPrefix.sharedTokens).toBe(providerPrefix.previousTokens);
+    if (
+      arm === 'B' &&
+      !sameTurn &&
+      !summarize &&
+      !resume &&
+      !toolsChanged &&
+      !receiptNoticeChanged &&
+      !receiptGap &&
+      scenario.memory === undefined &&
+      providerPrefix.previousTurnBoundary > 0
+    )
+      expect(
+        providerPrefix.sharedTokens,
+        `${scenario.label} request ${index + 1} after turn ${requestTurns[index - 1]}`,
+      ).toBeGreaterThanOrEqual(providerPrefix.previousTurnBoundary);
+    const causes = [
+      [previousRequest === undefined, 'first request'],
+      [summarize, 'compaction'],
+      [resume, 'context rebuilt on resume'],
+      [toolsChanged, 'advertised tools'],
+      [receiptNoticeChanged, 'receipt notice'],
+      [sameTurn, 'tool round'],
+      [receiptGap, 'receipt limit'],
+      [scenario.memory?.type === 'window', 'memory window'],
+      [scenario.memory?.type === 'none', 'memoryless turn'],
+    ] as const;
+    const reason = causes.find(([applies]) => applies)?.[1] ?? 'new turn';
+    providerPrefixes.push({ ...providerPrefix, reason });
     bytes.push({
       system: Buffer.byteLength(prompt.system ?? ''),
       tools: Buffer.byteLength(JSON.stringify(prompt.tools ?? [])),
@@ -429,6 +517,7 @@ async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
     reuseRatio,
     digests,
     throughPreviousInput,
+    providerPrefixes,
     throughRegion,
     retainedReceiptBlocks,
     incompleteReceiptHistory,
@@ -545,6 +634,11 @@ it('simulates stable and history reads for the first three real session requests
     expect(stable.read[1]).toBeGreaterThanOrEqual(report.throughRegion * 0.9);
     expect(full.read[2]).toBeGreaterThanOrEqual((report.throughPreviousInput[1] ?? Infinity) * 0.9);
     expect(full.read[2]).toBeGreaterThan(stable.read[2] ?? Infinity);
+    const firstReceiptNotice = report.providerPrefixes.findIndex(
+      ({ reason }) => reason === 'receipt notice',
+    );
+    if (firstReceiptNotice >= 0)
+      expect(full.read[firstReceiptNotice]).toBeGreaterThanOrEqual(report.throughRegion * 0.9);
   }
   for (const afterTwoTurns of ['pause', 'resume'] as const) {
     const report = await measureBaseline({ label: afterTwoTurns, afterTwoTurns }, 'B');

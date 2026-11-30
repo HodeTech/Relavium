@@ -377,7 +377,7 @@ export interface SessionDeps {
    */
   readonly reserveEffectTurnKey: (sessionId: string) => number;
   readonly requestContext: RequestContextSource;
-  readonly onRequestContextFault?: () => void;
+  readonly onRequestContextFault?: (kind: 'capture' | 'tail') => void;
   readonly onRequestContextSent?: (cacheEnabled: boolean) => void;
   readonly promptCache?: { readonly enabled: boolean };
   /** The workflow-wide tool policy threaded into dispatch (default `{}` ⇒ deny-all for gated tools). */
@@ -1583,7 +1583,7 @@ export class AgentSession {
     turnPolicy: SessionTurnPolicy | undefined,
   ): void {
     if (this.#memory?.type === 'none') return;
-    let fault = false;
+    let fault: 'capture' | 'tail' | undefined;
     try {
       const capture = snapshotRequestContext(this.#deps.requestContext({ operation, turnPolicy }));
       const tail = capture.tail === undefined ? undefined : renderTail(capture.tail);
@@ -1592,15 +1592,15 @@ export class AgentSession {
       );
       if (tail !== undefined) this.#requestSuffix = [...this.#requestSuffix, tail];
       this.#requestContext = capture;
-      fault = capture.tail !== undefined && tail === undefined;
+      if (capture.tail !== undefined && tail === undefined) fault = 'tail';
     } catch {
       this.#requestContext = undefined;
       this.#requestSuffix = [];
-      fault = true;
+      fault = 'capture';
     }
-    if (fault) {
+    if (fault !== undefined) {
       try {
-        this.#deps.onRequestContextFault?.();
+        this.#deps.onRequestContextFault?.(fault);
       } catch {
         // The content-free surface notice is advisory and cannot make a turn fail.
       }

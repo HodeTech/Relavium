@@ -34,7 +34,7 @@ function fixture(
   requestContext: RequestContextSource,
   opts: {
     readonly memory?: Agent['memory'];
-    readonly failNotice?: () => void;
+    readonly failNotice?: (kind: 'capture' | 'tail') => void;
     readonly failProvider?: true;
     readonly sentNotice?: (events: readonly SessionStreamEvent[]) => void;
     readonly tools?: readonly ToolDef[];
@@ -201,7 +201,8 @@ describe('session request context projection', () => {
         throw new Error('private fault');
       },
       {
-        failNotice: () => {
+        failNotice: (kind) => {
+          expect(kind).toBe('capture');
           faults += 1;
           throw new Error('observer fault');
         },
@@ -288,7 +289,7 @@ describe('session request context projection', () => {
   });
 
   it('revalidates the clock fields before lowering a host tail', async () => {
-    let faults = 0;
+    const faults: string[] = [];
     const { session, requests } = fixture(
       (input) => ({
         ...capture(input),
@@ -300,13 +301,13 @@ describe('session request context projection', () => {
           timeZone: 'UTC',
         },
       }),
-      { failNotice: () => faults++ },
+      { failNotice: (kind) => faults.push(kind) },
     );
     await session.sendMessage('Preserve the authorized context.');
     const wire = JSON.stringify(requests[0]?.messages);
     expect(wire).toContain(contextCanary);
     expect(wire).not.toMatch(/PRIVATE_CLOCK_CANARY|Observation recorded/u);
-    expect(faults).toBe(1);
+    expect(faults).toEqual(['tail']);
   });
 
   it('rejects a non-string clock field without invoking its coercion', async () => {

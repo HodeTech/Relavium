@@ -30,6 +30,29 @@ function providerOrder(request: LlmRequest): PromptBlock[] {
   return blocks;
 }
 
+export function measureProviderPrefix(previous: LlmRequest | undefined, request: LlmRequest) {
+  const earlier = previous === undefined ? [] : providerOrder(previous);
+  const next = providerOrder(request);
+  let sharedTokens = 0;
+  let index = 0;
+  while (index < next.length && next[index]?.key === earlier[index]?.key) {
+    sharedTokens += next[index]?.tokens ?? 0;
+    index++;
+  }
+  let previousTurnBoundary = 0;
+  let previousTokens = 0;
+  for (const block of earlier) {
+    previousTokens += block.tokens;
+    if (block.marked) previousTurnBoundary = previousTokens;
+  }
+  return {
+    sharedTokens,
+    previousTokens,
+    previousTurnBoundary,
+    rewrittenTokens: next.reduce((sum, block) => sum + block.tokens, 0) - sharedTokens,
+  };
+}
+
 /** An offline model of cache boundaries, lifetime and the 20-position lookup in the Messages API. */
 export class RequestPrefixCacheSimulator {
   readonly #expiresAt = new Map<string, number>();
