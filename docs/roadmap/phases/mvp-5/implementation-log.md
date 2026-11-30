@@ -658,10 +658,19 @@ body and cut marker actually included from the larger allocation reserved for th
 including in the initial JSON event. Doctor reports skips and withdrawals with their reason.
 A confirmed project withdrawal updates the consent outcome as well as the next-turn projection.
 
-`/init` revalidates the reviewed directory's device and inode on both sides of exclusive open.
-It writes through the acquired descriptor, flushes the content, and checks the published file's
-identity again before approving it. Node's path-based open can still leave an empty file after
-a directory change between the preflight and open. A detected change saves no approval.
+`/init` stages and flushes the skeleton before publishing the final filename with an exclusive
+link. It checks the reviewed directory identity around staging and publication and checks the
+published file again before approving it. A failed flush leaves the final filename available for
+retry. With Node's path-based calls, a concurrent actor that can replace a parent directory can
+still misplace the deterministic skeleton or its temporary file during the checks. A detected
+change saves no approval.
+
+The follow-up review at `53441e74` also exercised explicit reload after a work-root change and
+the consent estimate under a narrow model window. Reload updates the two path facts in the held
+environment alongside the instruction projection. The consent estimate uses a temporary projection
+with the active window. Doctor applies the whole-source scrub before extracting references, and
+the full and partial preview account for credentials recognized in the text before control
+characters were escaped for the model.
 
 ### U8 preliminary checkpoint evidence
 
