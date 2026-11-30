@@ -11,6 +11,9 @@ import type { Surface } from '../render/surface.js';
 import { formatReportedCost } from '../render/tui/format.js';
 import { blankMarkerGlyphs, glyph } from '../render/tui/glyphs.js';
 
+export const SHORT_PROMPT_CACHE_LIFETIME_NOTICE =
+  'Cache lifetime: 5m (the 1h setting is not priced yet)';
+
 /**
  * Pure formatters for the in-REPL info commands (2.5.C S4) — `/cost` and `/workflows`. The output is rendered as
  * a notice in the chat view ({@link ChatStoreController.notice}); keeping the formatting pure means it is
@@ -78,7 +81,7 @@ function costContextLines(rows: readonly SessionCostRow[], opts: CostPresentatio
   }
   const composition = opts.composition;
   if (opts.longCacheTtlRequested === true && composition?.cacheEnabled === true) {
-    lines.push('Cache lifetime: 5m (the 1h setting is not priced yet)');
+    lines.push(SHORT_PROMPT_CACHE_LIFETIME_NOTICE);
   }
   if (opts.memoryNone === true || composition?.memoryNone === true) {
     lines.push('Workspace context: not sent (this agent keeps no memory)');

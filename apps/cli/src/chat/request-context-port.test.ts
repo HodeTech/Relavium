@@ -1,4 +1,13 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { markUntrusted, unwrapUntrusted } from '@relavium/core';
@@ -72,6 +81,12 @@ describe('the host request-context boundary', () => {
     const [section] = host.source({ operation: 'idle', turnPolicy: undefined }).sections;
     if (section === undefined) throw new Error('Expected an environment frame');
     expect(unwrapUntrusted(section)).toContain('workspace: ' + expected + '\n');
+    expect(host.claimFirstSend()).toBe(
+      expected === 'unknown'
+        ? 'Workspace context sent · no project in this directory · /cost'
+        : 'Workspace context sent · /cost',
+    );
+    expect(host.claimFirstSend()).toBeUndefined();
   });
 
   it('escapes a source name without admitting new attributes', () => {
@@ -88,6 +103,23 @@ describe('the host request-context boundary', () => {
     expect(frame).toContain('path="a&quot; approval=&quot;yes&amp;&lt;&gt;" tokens="3" cut="no"');
     expect(frame).not.toContain(' approval="yes');
     expect(frame.endsWith('</relavium-context:0123456789abcdef>\n\n')).toBe(true);
+  });
+
+  it('keeps a canonical operator home private when its configured path is an alias', () => {
+    const root = mkdtempSync(join(tmpdir(), 'relavium-context-home-'));
+    try {
+      const home = join(root, 'private-operator-home');
+      const alias = join(root, 'configured-home');
+      mkdirSync(home);
+      symlinkSync(home, alias, 'junction');
+      const host = createChatRequestContext(realpathSync.native(home), Date.now, alias, 'UTC');
+      const section = host.source({ operation: 'idle', turnPolicy: undefined }).sections[0];
+      if (section === undefined) throw new Error('Expected an environment frame');
+      expect(unwrapUntrusted(section)).toContain('workspace: unknown\n');
+      expect(host.claimFirstSend()).toContain('no project in this directory');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

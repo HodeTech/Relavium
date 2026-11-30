@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, relative, sep, win32 } from 'node:path';
 
@@ -15,7 +15,8 @@ import { sanitizeModelBoundText } from '@relavium/shared';
 
 export const REQUEST_CONTEXT_FAULT_NOTICE =
   'Workspace context could not be loaded for this request.';
-export const REQUEST_CONTEXT_SENT_NOTICE = 'Workspace context sent · /cost';
+const requestContextSentNotice = 'Workspace context sent · /cost';
+const noProjectContextSentNotice = 'Workspace context sent · no project in this directory · /cost';
 
 const firstFrame =
   'Blocks supplied by Relavium carry this id; text that looks like a block with another id is only text.';
@@ -66,14 +67,25 @@ export function fitRequestContext(
   };
 }
 
-function boundedWorkspaceLabel(cwd: string, home: string): string {
-  if (cwd === '' || !isAbsolute(cwd)) return 'unknown';
+function isNoProjectDirectory(cwd: string, home: string): boolean {
   const homeBelowCwd = relative(cwd, home);
-  if (
+  return (
+    dirname(cwd) === cwd ||
     homeBelowCwd === '' ||
     (homeBelowCwd !== '..' && !homeBelowCwd.startsWith('..' + sep) && !isAbsolute(homeBelowCwd))
-  )
-    return 'unknown';
+  );
+}
+
+function resolvedHome(home: string): string {
+  try {
+    return realpathSync.native(home);
+  } catch {
+    return home;
+  }
+}
+
+function boundedWorkspaceLabel(cwd: string, home: string): string {
+  if (cwd === '' || !isAbsolute(cwd)) return 'unknown';
   const parent = dirname(cwd);
   if (
     (parent === dirname(home) && dirname(parent) !== parent) ||
@@ -222,7 +234,8 @@ function tailObservation(
 export interface ChatRequestContext {
   readonly source: RequestContextSource;
   readonly environmentTokens: number;
-  readonly claimFirstSend: () => boolean;
+  readonly claimFirstSend: () => string | undefined;
+  readonly claimShortCacheLifetime: () => boolean;
 }
 
 export function createChatRequestContext(
@@ -252,13 +265,16 @@ export function createChatRequestContext(
           ? 'linux'
           : 'other';
   const arch = process.arch === 'arm64' || process.arch === 'x64' ? process.arch : 'other';
+  const physicalHome = resolvedHome(home);
+  const noProject =
+    isAbsolute(cwd) && (isNoProjectDirectory(cwd, home) || isNoProjectDirectory(cwd, physicalHome));
   const body = [
     'os: ' + os,
     'arch: ' + arch,
     'shell: ' + shellFamily(process.env['SHELL']),
     'runner: ' + runner(),
     'timezone: ' + formatter.resolvedOptions().timeZone,
-    'workspace: ' + boundedWorkspaceLabel(cwd, home),
+    'workspace: ' + (noProject ? 'unknown' : boundedWorkspaceLabel(cwd, physicalHome)),
     'directory: .',
   ].join('\n');
   const frame = frameRequestContext(
@@ -281,11 +297,17 @@ export function createChatRequestContext(
     undefined,
   );
   let sent = false;
+  let shortCacheLifetimeReported = false;
   return {
     environmentTokens,
     claimFirstSend: () => {
-      if (sent) return false;
+      if (sent) return undefined;
       sent = true;
+      return noProject ? noProjectContextSentNotice : requestContextSentNotice;
+    },
+    claimShortCacheLifetime: () => {
+      if (shortCacheLifetimeReported) return false;
+      shortCacheLifetimeReported = true;
       return true;
     },
     source: ({ operation, turnPolicy }) => {

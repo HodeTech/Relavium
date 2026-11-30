@@ -101,6 +101,7 @@ import type { SessionWorkOwner } from './session-work-owner.js';
 import type { SessionHostOwner } from './session-host-owner.js';
 import { ownSessionNotification } from './session-presentation.js';
 import { createChatRequestContext, type ChatRequestContext } from './request-context-port.js';
+import { SHORT_PROMPT_CACHE_LIFETIME_NOTICE } from './repl-info.js';
 
 const SESSION_DURABILITY_FAILURE =
   'this session could not be saved, so it will not send anything further — the transcript and cost on disk are behind what you see';
@@ -119,7 +120,7 @@ const SESSION_DURABILITY_FAILURE =
 export interface BuildChatSessionOptions {
   readonly requestContext: 'chat' | 'none';
   readonly onRequestContextFault?: () => void;
-  readonly onRequestContextSent?: () => void;
+  readonly onRequestContextSent?: (notice: string) => void;
   /** CLI-private resolved start; its invocation authority is never persisted in session state. */
   readonly startingMode?: ChatModeSelection;
   /**
@@ -644,7 +645,8 @@ function buildSessionRuntime(
   if (opts.requestContext === 'chat' && !memoryless) {
     try {
       requestContextState =
-        opts.requestContextState ?? createChatRequestContext(context.workingDir, opts.now);
+        opts.requestContextState ??
+        createChatRequestContext(context.workingDir, opts.now, opts.operatorHomeDir);
     } catch {
       contextBuildFault = true;
     }
@@ -870,8 +872,15 @@ function buildSessionRuntime(
     ...(contextSent === undefined
       ? {}
       : {
-          onRequestContextSent: () => {
-            if (requestContextState?.claimFirstSend() === true) contextSent(undefined);
+          onRequestContextSent: (cacheEnabled: boolean) => {
+            const notice = requestContextState?.claimFirstSend();
+            if (notice !== undefined) contextSent(notice);
+            if (
+              cacheEnabled &&
+              opts.chat.promptCache?.ttl === '1h' &&
+              requestContextState?.claimShortCacheLifetime() === true
+            )
+              contextSent(SHORT_PROMPT_CACHE_LIFETIME_NOTICE);
           },
         }),
     reserveEffectTurnKey: (id) => {

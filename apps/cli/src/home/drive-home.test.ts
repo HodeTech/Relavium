@@ -478,12 +478,13 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       const build = vi.fn(buildResumedChatSession);
       const requests: LlmRequest[] = [];
       let available = true;
+      const configPath = join(testHomeDir, 'config.toml');
       const { deps } = makeDeps(
         (value) => {
           props = value;
         },
         {
-          global: { ...global, noAltScreen: inline },
+          global: { ...global, configPath, noAltScreen: inline },
           openSessionStore: () => ({ store, db: client.db, close: closeSpy }),
           buildResumedSession: build,
           providers: {
@@ -524,6 +525,8 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
         timeout: WAIT_MS,
       });
       available = false;
+      if (!inline)
+        writeFileSync(configPath, '[preferences]\nprompt_cache = "off"\n', { mode: 0o600 });
       home.controller.handleKey('', { downArrow: true });
       expect(home.controller.getSnapshot().stripFocus).toMatchObject({
         kind: 'session',
@@ -591,7 +594,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       available = true;
       await resumed?.processLine('continue with the restored context');
       expect(requests).toHaveLength(3);
-      expect(requests[2]?.cache).toEqual({ enabled: true });
+      expect(requests[2]?.cache).toEqual(inline ? { enabled: true } : undefined);
       expect(JSON.stringify(requests[2]?.messages)).toContain('origin=\\"host environment\\"');
       expect(JSON.stringify(requests[2]?.messages)).toContain('Mode: ask.');
       expect(requests[2]?.messages[0]).not.toEqual(requests[0]?.messages[0]);

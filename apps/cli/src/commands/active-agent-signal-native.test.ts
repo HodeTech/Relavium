@@ -29,6 +29,7 @@ describe.skipIf(process.platform === 'win32')(
       '%s joins provider and actual MCP native close ACKs',
       async (mode) => {
         const eof = mode.includes('-eof-');
+        const plainChat = !mode.startsWith('agent-') && mode.endsWith('-plain');
         const root = realpathSync(mkdtempSync(join(tmpdir(), 'relavium-active-signal-')));
         const child = spawn(
           process.execPath,
@@ -160,7 +161,9 @@ describe.skipIf(process.platform === 'win32')(
             nativeCloseDelivered: true,
             nativeAcknowledged: true,
             activeOwners: 0,
-            stderr: mode === 'chat-eof-plain' ? 'Workspace context sent · /cost\n' : '',
+            stderr: plainChat
+              ? 'Workspace context sent · no project in this directory · /cost\n'
+              : '',
           });
           confirmedNativeClose = true;
           if (!mode.startsWith('agent-')) {

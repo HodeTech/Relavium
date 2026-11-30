@@ -28,7 +28,7 @@ type ChatConfig = NonNullable<ProjectConfig['chat']>;
  * host falls back to its engine defaults (e.g. an absent `maxTurns` ⇒ `SessionDeps`'s built-in 50).
  */
 export interface ResolvedChatConfig {
-  readonly promptCache?: { readonly mode: 'auto' | 'off'; readonly ttl: '5m' | '1h' };
+  readonly promptCache?: { readonly mode: 'auto' | 'off'; readonly ttl: '5m' | '1h' } | undefined;
   /** Strict project > workspace > operator > ask starting preference (ADR-0116). */
   readonly defaultMode: ChatMode;
   readonly defaultModeSource: 'project' | 'workspace' | 'global' | 'fallback';

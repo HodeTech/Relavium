@@ -66,7 +66,6 @@ import {
 } from '../chat/session-host.js';
 import {
   REQUEST_CONTEXT_FAULT_NOTICE,
-  REQUEST_CONTEXT_SENT_NOTICE,
   type ChatRequestContext,
 } from '../chat/request-context-port.js';
 import { assembleDoctorProbes } from '../chat/doctor-host.js';
@@ -1394,7 +1393,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           (deps.buildSession ?? buildChatSession)({
             requestContext: 'chat',
             onRequestContextFault: () => store.notice(REQUEST_CONTEXT_FAULT_NOTICE),
-            onRequestContextSent: () => store.notice(REQUEST_CONTEXT_SENT_NOTICE),
+            onRequestContextSent: (notice) => store.notice(notice),
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
             operatorHomeDir: homeDir,
@@ -1421,6 +1420,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               ...config.chat,
               defaultMode: start.loaded.config.chat.defaultMode,
               defaultModeSource: start.loaded.config.chat.defaultModeSource,
+              promptCache: start.loaded.config.chat.promptCache,
               ...(bound === undefined ? {} : { fsScope: bound.context.fsScopeTier }),
               defaultModel,
               defaultProvider,
@@ -1559,7 +1559,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             requestContext: 'chat',
             ...(contextState === undefined ? {} : { requestContextState: contextState }),
             onRequestContextFault: () => noteToStore(REQUEST_CONTEXT_FAULT_NOTICE),
-            onRequestContextSent: () => noteToStore(REQUEST_CONTEXT_SENT_NOTICE),
+            onRequestContextSent: noteToStore,
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
             operatorHomeDir: homeDir,
@@ -1572,6 +1572,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               ...config.chat,
               defaultMode: start.loaded.config.chat.defaultMode,
               defaultModeSource: start.loaded.config.chat.defaultModeSource,
+              promptCache: start.loaded.config.chat.promptCache,
             },
             fsPolicy,
             ...(config.maxTokensEstimate === undefined

@@ -146,7 +146,6 @@ import {
 } from '../chat/session-host.js';
 import {
   REQUEST_CONTEXT_FAULT_NOTICE,
-  REQUEST_CONTEXT_SENT_NOTICE,
   type ChatRequestContext,
 } from '../chat/request-context-port.js';
 import { faultForTranscript } from '../config/config-error-text.js';
@@ -976,7 +975,7 @@ async function chatCommandBody(
           onRequestContextFault: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_FAULT_NOTICE),
           ...(deps.global.json
             ? {}
-            : { onRequestContextSent: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_SENT_NOTICE) }),
+            : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
           startingMode: start.startingMode,
           ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
           operatorHomeDir: homeDir,
@@ -985,6 +984,7 @@ async function chatCommandBody(
             ...config.chat,
             defaultMode: start.loaded.config.chat.defaultMode,
             defaultModeSource: start.loaded.config.chat.defaultModeSource,
+            promptCache: start.loaded.config.chat.promptCache,
           },
           fsPolicy,
           ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
@@ -1499,7 +1499,7 @@ async function chatResumeCommandBody(
           onRequestContextFault: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_FAULT_NOTICE),
           ...(deps.global.json
             ? {}
-            : { onRequestContextSent: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_SENT_NOTICE) }),
+            : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
           startingMode: start.startingMode,
           ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
           operatorHomeDir: homeDir,
@@ -1508,6 +1508,7 @@ async function chatResumeCommandBody(
             ...config.chat,
             defaultMode: start.loaded.config.chat.defaultMode,
             defaultModeSource: start.loaded.config.chat.defaultModeSource,
+            promptCache: start.loaded.config.chat.promptCache,
           },
           fsPolicy,
           ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
@@ -3007,7 +3008,7 @@ async function buildFreshChatWiring(
       onRequestContextFault: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_FAULT_NOTICE),
       ...(deps.global.json
         ? {}
-        : { onRequestContextSent: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_SENT_NOTICE) }),
+        : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
       startingMode: start.startingMode,
       ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
       operatorHomeDir: deps.homeDir,
@@ -3016,6 +3017,7 @@ async function buildFreshChatWiring(
         ...deps.chat,
         defaultMode: start.loaded.config.chat.defaultMode,
         defaultModeSource: start.loaded.config.chat.defaultModeSource,
+        promptCache: start.loaded.config.chat.promptCache,
       },
       ...(deps.fsPolicy === undefined ? {} : { fsPolicy: deps.fsPolicy }),
       ...(deps.nativeProcesses === undefined ? {} : { nativeProcesses: deps.nativeProcesses }),
@@ -3380,7 +3382,7 @@ async function buildReseatWiring(
       onRequestContextFault: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_FAULT_NOTICE),
       ...(deps.global.json
         ? {}
-        : { onRequestContextSent: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_SENT_NOTICE) }),
+        : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
       startingMode: start.startingMode,
       ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
       operatorHomeDir: deps.homeDir,
@@ -3389,6 +3391,7 @@ async function buildReseatWiring(
         ...deps.chat,
         defaultMode: start.loaded.config.chat.defaultMode,
         defaultModeSource: start.loaded.config.chat.defaultModeSource,
+        promptCache: start.loaded.config.chat.promptCache,
       },
       ...(deps.fsPolicy === undefined ? {} : { fsPolicy: deps.fsPolicy }),
       ...(deps.nativeProcesses === undefined ? {} : { nativeProcesses: deps.nativeProcesses }),

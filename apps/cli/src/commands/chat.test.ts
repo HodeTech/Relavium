@@ -2221,6 +2221,12 @@ describe('chatCommand', () => {
           await ctx.onActivated?.(() => !ctx.shouldStop());
           const first = drives++ === 0;
           if (first && surface === 'cleared') {
+            mkdirSync(join(home, '.relavium'), { recursive: true, mode: 0o700 });
+            writeFileSync(
+              join(home, '.relavium', 'config.toml'),
+              '[preferences]\nprompt_cache = "off"\n',
+              { mode: 0o600 },
+            );
             await ctx.processLine('/clear');
             return { kind: 'clear' };
           }
@@ -2240,7 +2246,7 @@ describe('chatCommand', () => {
         else await chatCommand({ agent: undefined }, overrides);
         expect(callbacks).toHaveLength(surface === 'cleared' || surface === 'reseated' ? 2 : 1);
         const request = requests.at(-1);
-        expect(request?.cache).toEqual({ enabled: true });
+        expect(request?.cache).toEqual(surface === 'cleared' ? undefined : { enabled: true });
         expect(JSON.stringify(request?.messages)).toContain('origin=\\"host environment\\"');
         expect(JSON.stringify(request?.messages)).toMatch(/Mode: (ask|auto|plan|edit)\./u);
         expect(new Set(callbacks).size).toBe(1);

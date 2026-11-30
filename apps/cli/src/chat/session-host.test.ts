@@ -228,6 +228,31 @@ async function build(overrides: Partial<Parameters<typeof buildChatSession>[0]> 
 }
 
 describe('buildChatSession', () => {
+  it('reports the applied short cache lifetime once per chat with a one-hour preference', async () => {
+    const requests: LlmRequest[] = [];
+    const notices: string[] = [];
+    const built = await build({
+      requestContext: 'chat',
+      chat: { ...EMPTY_CHAT, promptCache: { mode: 'auto', ttl: '1h' } },
+      onRequestContextSent: (notice) => notices.push(notice),
+      providers: scriptedResolver([textTurn('one'), textTurn('two')], 'anthropic', (request) =>
+        requests.push(request),
+      ),
+    });
+    built.session.start();
+    await built.session.sendMessage('first');
+    await built.session.sendMessage('second');
+    built.session.cancel();
+    expect(requests.map((request) => request.cache)).toEqual([
+      { enabled: true },
+      { enabled: true },
+    ]);
+    expect(notices).toEqual([
+      'Workspace context sent · /cost',
+      'Cache lifetime: 5m (the 1h setting is not priced yet)',
+    ]);
+  });
+
   const reportPath = process.env['RELAVIUM_CONTEXT_HOST_REPORT'];
   it.skipIf(reportPath === undefined)(
     'records environment and paired build timings',
