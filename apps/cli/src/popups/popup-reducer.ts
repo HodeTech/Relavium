@@ -1218,12 +1218,18 @@ function selectionAfter(
   content: PopupContent,
 ): number {
   const can = holdable(content);
+  const switchedTab =
+    content.kind === 'list' &&
+    content.tabs !== undefined &&
+    state.content.kind === 'list' &&
+    content.tabs.selected !== state.content.tabs?.selected;
   const heldId =
-    visibleRows(state)[state.selected]?.id ??
+    (switchedTab ? content.initialRow : visibleRows(state)[state.selected]?.id) ??
     (state.content.kind !== 'list' && content.kind === 'list' ? content.initialRow : undefined);
   const rows = visibleRows(next);
   const sameRow = heldId === undefined ? -1 : rows.findIndex((row) => row.id === heldId);
   if (sameRow >= 0 && can(rows[sameRow])) return sameRow;
+  if (switchedTab) return firstEnabled(rows, can);
   if (content.kind === 'list' && content.page === true && state.content.kind !== 'list') return 0;
   // The row it was on is gone (a withdrawn command): the nearest row that can act at or after its place, else the one before it, never the top.
   return nearestEnabled(rows, state.selected, can);

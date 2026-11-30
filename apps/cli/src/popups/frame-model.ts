@@ -232,7 +232,7 @@ export type PopupContent =
       readonly rows: readonly PopupListRow[];
       /** One line above the rows that says what they add up to (`⚠ doctor: 1 warning`), its glyph by role and its word beside it. */
       readonly heading?: PopupHeading | undefined;
-      readonly tabs?: string | undefined;
+      readonly tabs?: { readonly labels: readonly string[]; readonly selected: number } | undefined;
       readonly lead?: string | undefined;
       /**
        * The row the highlight goes to when these rows land on a step that showed none before (a list read in the popup's own work, `/workflows`
@@ -446,9 +446,9 @@ function clippedLine(
  * (bold and inverse, ADR-0145 §5: the glyph is not the only carrier). When the row is wider than `width` the options farthest from the chosen
  * one are left out first, and a side that lost one ends in the ellipsis, so the chosen option is always on the row.
  */
-function tabsLine(field: PopupFormField, chosen: number, width: number): SheetLine {
-  const parts = field.options.map(
-    (option, index) => `${index === chosen ? glyph('selection') : ' '} ${popupText(option.label)}`,
+function tabsLine(labels: readonly string[], chosen: number, width: number): SheetLine {
+  const parts = labels.map(
+    (label, index) => `${index === chosen ? glyph('selection') : ' '} ${popupText(label)}`,
   );
   const ellipsis = '…';
   const build = (from: number, to: number): { text: string; spans: SheetSpan[] } => {
@@ -521,7 +521,11 @@ export function formLines(
   if (tabs !== undefined)
     blocks.push([
       bodyLine('text', popupText(tabs.label), width),
-      tabsLine(tabs, clampOption(state.tab, tabs.options.length), width),
+      tabsLine(
+        tabs.options.map(({ label }) => label),
+        clampOption(state.tab, tabs.options.length),
+        width,
+      ),
     ]);
   const radio = form.radio;
   const chosen = clampOption(state.selected, radio?.options.length ?? 0);
@@ -980,7 +984,8 @@ export function popupBody(
       break;
     }
     case 'list': {
-      if (content.tabs !== undefined) lines.push(bodyLine('message', content.tabs, width));
+      if (content.tabs !== undefined)
+        lines.push(tabsLine(content.tabs.labels, content.tabs.selected, width));
       for (const line of listLeadRows(content.lead, width))
         lines.push(bodyLine('message', line, width));
       if (content.heading !== undefined)

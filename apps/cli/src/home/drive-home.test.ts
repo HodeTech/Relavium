@@ -31,7 +31,12 @@ import {
   runMigrations,
   type DbClient,
 } from '@relavium/db';
-import { RunEventSchema, type ReasoningEffort, type RunEvent } from '@relavium/shared';
+import {
+  NOTE_DEFAULTS,
+  RunEventSchema,
+  type ReasoningEffort,
+  type RunEvent,
+} from '@relavium/shared';
 import type { AskUserDelegate, AskUserRequest, ToolRoundLimitHook } from '@relavium/core';
 import type { LlmProvider, LlmRequest, StreamChunk } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -80,6 +85,7 @@ import { DISABLE_BRACKETED_PASTE } from '../render/tui/home-input.js';
 import { IMPORT_PATH_MESSAGE } from '../render/tui/import-card.js';
 import { POPUP_SELECT_SETTLE_MS } from '../popups/opening-guard.js';
 import { NOTES_EXPORT_ATTENTION } from '../notes/notices.js';
+import { ChatNotes } from '../notes/port.js';
 import * as notesPort from '../popups/notes-port.js';
 import type { PopupHost } from '../popups/popup-host.js';
 import { PRICING_ACTION_SET, PRICING_NOT_RECORDED } from '../render/tui/pricing-card.js';
@@ -2773,6 +2779,44 @@ workflow:
       expect(await running).toBe(EXIT_CODES.success);
     };
 
+    it('loads pending Notes when opening an idle chat with instruction files disabled', async () => {
+      writeProjectAgent();
+      const configPath = join(testHomeDir, 'operator.toml');
+      writeFileSync(configPath, '[instructions]\nenabled = false\n');
+      const notes = new ChatNotes(testHomeDir, cwd, NOTE_DEFAULTS, false, false);
+      notes.ready();
+      notes.recordSubmitted({ text: 'Use short decisions in this project.' });
+      const proposal = notes.beginTurn().noteProposal;
+      expect(proposal?.admit()).toBe(true);
+      expect(
+        proposal?.propose({
+          scope: 'project',
+          summary: 'The user prefers short decisions.',
+          quote: 'Use short decisions in this project.',
+        }),
+      ).toBe('inbox');
+      const { providers, requests } = capturingResolver([]);
+      const { props, running, popups } = await onDetail({
+        global: { ...global, configPath },
+        providers,
+      });
+      try {
+        popups.input('c', {});
+        await settledChat(props);
+        await vi.waitFor(() =>
+          expect(props.controller.getSnapshot().session?.store.getSnapshot().state.notesInbox).toBe(
+            1,
+          ),
+        );
+        expect(requests).toEqual([]);
+      } finally {
+        props.controller.handlePaste('/exit');
+        props.controller.handleKey('', ENTER);
+        await vi.waitFor(() => expect(props.controller.getSnapshot().mode).toBe('home'));
+        await leaveHome(props, running);
+      }
+    });
+
     it('binds that agent and no other: the tools the model is offered are the definition’s own, the file is the one the detail showed, and a `/clear` keeps the agent', async () => {
       const file = writeProjectAgent();
       // The agents list and the build share the Home's working directory (`deps.global.cwd`), which is not the process's: the list's
@@ -4432,6 +4476,13 @@ workflow:
     try {
       const props = captured;
       if (props === undefined) throw new Error('Expected Home render.');
+      type(props, '/notes');
+      props.controller.handleKey('', ENTER);
+      await vi.waitFor(() =>
+        expect(props.popups?.getSnapshot().frame?.steps[0]?.content.kind).toBe('list'),
+      );
+      props.popups?.input('', { escape: true });
+      expect(props.popups?.getSnapshot().open).toBe(false);
       writeFileSync(configPath, '[notes\n');
       type(props, '/notes');
       props.controller.handleKey('', ENTER);

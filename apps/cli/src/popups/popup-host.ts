@@ -270,7 +270,9 @@ export interface PopupContext {
 
 /** What a command does with its popup's answers. Each runs inside the host's error boundary: one that throws closes the popup unanswered. */
 export interface PopupHandlers {
-  readonly switchList?: ((context: PopupContext, direction: -1 | 1) => void) | undefined;
+  readonly switchList?:
+    | ((context: PopupContext, direction: -1 | 1, row: PopupListRow | undefined) => void)
+    | undefined;
   /** `Enter` on a step that answers it (the step's `enter`), with the highlighted row of a list. */
   readonly enter?: ((context: PopupContext, row: PopupListRow | undefined) => void) | undefined;
   /**
@@ -1170,7 +1172,9 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       current.tabs !== undefined &&
       switchList !== undefined
     ) {
-      guarded(() => switchList(contextOf(record.frame.runId), action.delta));
+      guarded(() =>
+        switchList(contextOf(record.frame.runId), action.delta, highlightedRow(record.frame)),
+      );
       return;
     }
     const fold = foldPopupAction(record.frame, action, Math.max(1, pageRows?.() ?? 1));

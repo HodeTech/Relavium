@@ -5,7 +5,7 @@ import { Readable } from 'node:stream';
 
 import { createClient, createSessionStore, runMigrations } from '@relavium/db';
 import type { LlmRequest } from '@relavium/llm';
-import { RunOrSessionEventSchema } from '@relavium/shared';
+import { NOTE_DEFAULTS, RunOrSessionEventSchema } from '@relavium/shared';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -19,6 +19,7 @@ import {
 import { resolveWorkRoot } from '../config/work-root.js';
 import { discoverInstructions } from '../instructions/discover.js';
 import { InstructionLedger } from '../instructions/ledger.js';
+import { ChatNotes } from '../notes/port.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
 import { selectChatDriver } from '../render/tui/chat-ink.js';
 import { projectInstructionCard } from '../render/tui/instruction-consent-card.js';
@@ -47,6 +48,74 @@ function region(request: LlmRequest | undefined): string | undefined {
     .join('\n')
     .match(section)?.[0];
 }
+
+it('loads the pending Notes count after the first paint with --no-instructions', async () => {
+  const temporary = realpathSync.native(mkdtempSync(join(tmpdir(), 'relavium-notes-start-')));
+  const home = join(temporary, 'operator');
+  const cwd = join(temporary, 'project');
+  mkdirSync(home, { mode: 0o700 });
+  mkdirSync(cwd);
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  const client = createClient(':memory:');
+  try {
+    runMigrations(client.db);
+    const history = createSessionStore(client.db);
+    const notes = new ChatNotes(home, cwd, NOTE_DEFAULTS, false, false);
+    notes.ready();
+    notes.recordSubmitted({ text: 'I prefer short examples.' });
+    const proposal = notes.beginTurn().noteProposal;
+    expect(proposal?.admit()).toBe(true);
+    expect(
+      proposal?.propose({
+        scope: 'project',
+        summary: 'The user prefers short examples.',
+        quote: 'I prefer short examples.',
+      }),
+    ).toBe('inbox');
+    const { io } = captureIo();
+    const code = await chatCommand(
+      { agent: undefined, noInstructions: true },
+      {
+        global: {
+          cwd,
+          json: false,
+          color: false,
+          noAltScreen: true,
+          configPath: undefined,
+          verbosity: 'normal',
+        },
+        io: { ...io, stdinIsTty: true, stdoutIsTty: true },
+        providers: scriptedResolver([]),
+        openSessionStore: () => ({ db: client.db, store: history, close: () => undefined }),
+        writeControl: () => undefined,
+        drive: async (ctx) => {
+          const unsubscribe = ctx.handle.subscribe((event) => ctx.store.apply(event));
+          try {
+            ctx.startSession();
+            expect(ctx.store.getSnapshot().state.notesInbox).toBeUndefined();
+            await ctx.onActivated?.(
+              () => true,
+              async (publish) => {
+                await publish?.();
+              },
+            );
+            expect(ctx.store.getSnapshot().state.notesInbox).toBe(1);
+            await ctx.processLine('/exit');
+            return { kind: 'exit' };
+          } finally {
+            unsubscribe();
+          }
+        },
+      },
+    );
+    expect(code).toBe(EXIT_CODES.chatEnded);
+  } finally {
+    client.sqlite.close();
+    vi.unstubAllEnvs();
+    rmSync(temporary, { recursive: true, force: true });
+  }
+});
 
 it.each([false, true])(
   'reports the initial JSON snapshot and the first applicable fit (send=%s)',

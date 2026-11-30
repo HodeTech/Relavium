@@ -1743,7 +1743,10 @@ async function chatResumeCommandBody(
         persister,
         doctorProbes,
         startSession: () => {
-          if (!chatIsInteractive(deps.io, deps.global) || built.instructions?.option.mode === 'off')
+          if (
+            !chatIsInteractive(deps.io, deps.global) ||
+            (built.notes === undefined && built.instructions?.option.mode === 'off')
+          )
             void built.announceContextLoaded?.();
         },
         ...(missingKey === undefined ? {} : { sendGuard: missingKeyGuard(providers, missingKey) }),
@@ -3685,7 +3688,10 @@ async function buildReseatWiring(
     // A resumed session already landed at idle inside AgentSession.resume; start() would throw + re-emitting
     // session:started would double a lifecycle event. Wait for the reseated driver's live notice sink.
     startSession: () => {
-      if (!chatIsInteractive(deps.io, deps.global) || resumed.instructions?.option.mode === 'off')
+      if (
+        !chatIsInteractive(deps.io, deps.global) ||
+        (resumed.notes === undefined && resumed.instructions?.option.mode === 'off')
+      )
         void resumed.announceContextLoaded?.();
     },
     onActivated: (isActive, flushNotice) =>
@@ -3961,8 +3967,8 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
     if (!interactive && isActive()) await built.announceContextLoaded?.();
     if (
       interactive &&
-      built.instructions !== undefined &&
-      built.instructions.option.mode !== 'off' &&
+      (built.notes !== undefined ||
+        (built.instructions !== undefined && built.instructions.option.mode !== 'off')) &&
       flushNotice !== undefined &&
       isActive()
     ) {

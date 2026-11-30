@@ -38,7 +38,7 @@ const exportControl: PopupControl = { key: 'x', verb: 'export' };
 const actionControls = {
   accept: { key: 'a', verb: 'accept' },
   dismiss: { key: 'n', verb: 'dismiss' },
-  delete: { key: 'd', verb: 'delete', deleteKey: true },
+  delete: { key: 'd', verb: 'delete' },
   move: { key: 'm', verb: 'move' },
   pin: { key: 'p', verb: 'pin' },
   keep: { key: 'k', verb: 'keep' },
@@ -46,7 +46,12 @@ const actionControls = {
 } as const satisfies Record<string, PopupControl>;
 
 type Row =
-  | { readonly kind: 'note'; readonly note: OpenNote; readonly age: string }
+  | {
+      readonly kind: 'note';
+      readonly note: OpenNote;
+      readonly tag: string;
+      readonly canKeep: boolean;
+    }
   | { readonly kind: 'skipped'; readonly scope: NoteScope; readonly skipped: BadNote }
   | { readonly kind: 'abandoned'; readonly opened: AbandonedNotesScope };
 type Action = Exclude<NotesAction['kind'], 'edit'> | 'edit' | 'adopt';
@@ -66,32 +71,36 @@ function rowLabel(row: Row): string {
     return row.opened.count === 0
       ? 'Empty saved scope · remove'
       : `Missing project folder · ${row.opened.count} notes`;
-  const { record } = row.note;
-  const tags = [record.scope === 'global' ? 'global' : '', row.age].filter(Boolean);
-  return displayText(record.summary) + (tags.length === 0 ? '' : ` · ${tags.join(' · ')}`);
+  return displayText(row.note.record.summary);
 }
 
-function controlsOf(row: Row, canEdit: boolean): readonly PopupControl[] {
+function controlsOf(
+  row: Row,
+  canEdit: boolean,
+  canMoveToProject: boolean,
+): readonly PopupControl[] {
   if (row.kind === 'abandoned')
-    return row.opened.canAdopt
+    return row.opened.canAdopt && row.opened.targetProject !== undefined
       ? [actionControls.adopt]
       : row.opened.count === 0
         ? [actionControls.delete]
         : [];
   if (row.kind === 'skipped') return row.skipped.proof === undefined ? [] : [actionControls.delete];
   const { record } = row.note;
+  const edit = canEdit ? [editControl] : [];
+  if (record.status === 'inbox')
+    return [
+      actionControls.accept,
+      ...(record.origin === 'model' && record.touched === undefined
+        ? [actionControls.dismiss]
+        : []),
+      ...edit,
+    ];
   return [
-    ...(record.status === 'inbox'
-      ? [
-          actionControls.accept,
-          ...(record.origin === 'model' && record.touched === undefined
-            ? [actionControls.dismiss]
-            : []),
-        ]
-      : [{ ...actionControls.pin, verb: record.status === 'pinned' ? 'unpin' : 'pin' }]),
-    ...(canEdit ? [editControl] : []),
-    actionControls.move,
-    actionControls.keep,
+    { ...actionControls.pin, verb: record.status === 'pinned' ? 'unpin' : 'pin' },
+    ...(row.canKeep ? [actionControls.keep] : []),
+    ...edit,
+    ...(record.scope === 'project' || canMoveToProject ? [actionControls.move] : []),
     actionControls.delete,
   ];
 }
@@ -162,40 +171,50 @@ function doneText(result: NotesChange, action: Action): string {
   return 'Notes are unavailable. Reopen Notes to try again.';
 }
 
-function rowsOf(snapshot: NotesSnapshot, tab: Tab, staleDays: number): Row[] {
+function noteRow(note: OpenNote, staleDays: number, now: number): Row {
+  const { record } = note;
+  if (record.status === 'inbox') {
+    const minutes = Math.max(0, Math.floor((now - Date.parse(record.created)) / 60_000));
+    const age =
+      minutes < 60
+        ? `${minutes}m ago`
+        : minutes < 1440
+          ? `${Math.floor(minutes / 60)}h ago`
+          : `${Math.floor(minutes / 1440)}d ago`;
+    const tag = record.scope === 'global' ? `global · ${age}` : age;
+    return { kind: 'note', note, tag, canKeep: false };
+  }
+  const stale = isNoteStale(record, staleDays, now);
+  const untouched =
+    record.status === 'active' && record.origin === 'model' && record.touched === undefined;
+  const tag = record.status === 'pinned' ? 'pinned' : stale ? 'stale' : untouched ? 'new' : '';
+  return { kind: 'note', note, tag, canKeep: stale || untouched };
+}
+
+function noteOrder(a: OpenNote, b: OpenNote): number {
+  return (
+    Number(b.record.status === 'pinned') - Number(a.record.status === 'pinned') ||
+    b.record.updated.localeCompare(a.record.updated) ||
+    a.record.id.localeCompare(b.record.id)
+  );
+}
+
+function rowsOf(snapshot: NotesSnapshot, tab: Tab, staleDays: number, now: number): Row[] {
   const scope = scopeOf(tab);
-  const sources = scope === undefined ? [snapshot.project, snapshot.global] : [snapshot[scope]];
-  const now = Date.now();
-  const rows = sources.flatMap((source): Row[] => {
-    if (source === undefined) return [];
-    const visible = source.notes
+  const source = scope === undefined ? undefined : snapshot[scope];
+  const notes =
+    scope === undefined
+      ? [...(snapshot.project?.notes ?? []), ...(snapshot.global?.notes ?? [])]
+      : (source?.notes ?? []);
+  return [
+    ...notes
       .filter(({ record }) => (record.status === 'inbox') === (tab === 'Inbox'))
-      .toSorted((a, b) => b.record.updated.localeCompare(a.record.updated));
-    return [
-      ...visible.map(
-        (note): Row => ({
-          kind: 'note',
-          note,
-          age:
-            note.record.status === 'pinned'
-              ? 'pinned'
-              : isNoteStale(note.record, staleDays, now)
-                ? 'stale'
-                : note.record.origin === 'model' &&
-                    note.record.status === 'active' &&
-                    note.record.touched === undefined
-                  ? 'new'
-                  : '',
-        }),
-      ),
-      ...(tab === 'Inbox'
-        ? []
-        : source.skipped.map(
-            (skipped): Row => ({ kind: 'skipped', scope: source.scope, skipped }),
-          )),
-    ];
-  });
-  return rows;
+      .sort(noteOrder)
+      .map((note) => noteRow(note, staleDays, now)),
+    ...(source?.skipped.map(
+      (skipped): Row => ({ kind: 'skipped', scope: source.scope, skipped }),
+    ) ?? []),
+  ];
 }
 
 function defaultListText(snapshot: NotesSnapshot, tab: Tab): string {
@@ -203,7 +222,9 @@ function defaultListText(snapshot: NotesSnapshot, tab: Tab): string {
   if (snapshot.kind !== 'ready') return 'Notes are not available.';
   const scope = scopeOf(tab);
   if (scope !== undefined && snapshot[scope] === undefined)
-    return 'This scope is not available here.';
+    return tab === 'Project' && snapshot.projectKey === undefined
+      ? 'No project notes here.'
+      : 'This scope is not available here.';
   if (tab === 'Inbox') return 'Nothing is waiting for you.';
   if (tab === 'Project') return 'No project notes yet. Say “remember that…” or use /remember.';
   return 'No global notes yet. Use /remember --global in a chat.';
@@ -215,8 +236,14 @@ function specFor(origin: NotesOpenRequest['origin']): PopupSpec {
     title: '/notes',
     origin,
     steps: [
-      { name: 'Notes', content: LOADING },
-      { name: 'Details', content: LOADING, back: STEP.list },
+      { name: 'Notes', content: LOADING, legendKeep: ['Enter', 'x', '←/→'] },
+      {
+        name: 'Details',
+        content: LOADING,
+        back: STEP.list,
+        closeGivesWay: true,
+        legendKeep: ['a', 'n', 'p', 'k', 'e', 'm', 'd'],
+      },
       {
         name: 'Confirm',
         content: LOADING,
@@ -232,25 +259,57 @@ function specFor(origin: NotesOpenRequest['origin']): PopupSpec {
 export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
   const { host, notes: port, origin, turnInFlight } = request;
   const { notes } = port;
-  let tab: Tab = request.tab ?? 'Inbox';
+  let tab: Tab = request.tab ?? 'Project';
   let snapshot: NotesSnapshot | undefined;
-  let rows: Row[] = [];
+  let rows = new Map<string, Row>();
   let selected: Row | undefined;
   let abandoned: readonly AbandonedNotesScope[] = [];
   let pending: { readonly row: Row; readonly action: Exclude<Action, 'edit'> } | undefined;
   let running = false;
+  let lastImmediate: { readonly action: Action; readonly at: number } | undefined;
+  const positions = new Map<Tab, string>();
 
   function list(context: PopupContext): void {
     if (snapshot === undefined) return;
     const scope = scopeOf(tab);
-    rows = rowsOf(snapshot, tab, notes.staleDays);
+    const now = Date.now();
+    const entries = rowsOf(snapshot, tab, notes.staleDays, now);
     if (tab === 'Project' && snapshot.kind === 'ready') {
-      for (const opened of abandoned) rows.push({ kind: 'abandoned', opened });
+      for (const opened of abandoned) entries.push({ kind: 'abandoned', opened });
     }
-    const display: PopupListRow[] = rows.map((row, index) => ({
-      id: tab + '/' + String(index),
+    rows = new Map(
+      entries.map((row) => [
+        row.kind === 'note'
+          ? `${row.note.record.scope}/${row.note.record.id}`
+          : row.kind === 'skipped'
+            ? `skipped/${row.scope}/${row.skipped.id}`
+            : `abandoned/${row.opened.key}`,
+        row,
+      ]),
+    );
+    const display: PopupListRow[] = Array.from(rows, ([id, row]) => ({
+      id,
       label: rowLabel(row),
+      ...(row.kind === 'note' && row.tag ? { tag: row.tag } : {}),
     }));
+    const counts = { Inbox: 0, Project: 0, Global: 0 };
+    let stale = 0;
+    for (const [scopeTab, source] of [
+      ['Project', snapshot.project],
+      ['Global', snapshot.global],
+    ] as const) {
+      for (const { record } of source?.notes ?? []) {
+        counts[record.status === 'inbox' ? 'Inbox' : scopeTab]++;
+        if (isNoteStale(record, notes.staleDays, now)) stale++;
+      }
+    }
+    const lead = [
+      notesPrivacy(port.modelContextEnabled ?? notes.modelContextEnabled),
+      ...(tab === 'Project' && snapshot.project?.meta?.rootKind === 'cwd'
+        ? ['Project notes apply to this folder.']
+        : []),
+      ...(stale === 0 ? [] : [`${stale} stale · not sent`]),
+    ].join(' ');
     if (display.length === 0)
       display.push({ id: 'empty', label: defaultListText(snapshot, tab), enabled: false });
     context.setContent(
@@ -258,13 +317,17 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
       {
         kind: 'list',
         rows: display,
-        tabs: TABS.map((name) => (name === tab ? `[${name}]` : name)).join('   '),
-        lead: notesPrivacy(port.modelContextEnabled ?? notes.modelContextEnabled),
+        tabs: {
+          labels: TABS.map((name) => `${name} ${counts[name]}`),
+          selected: TABS.indexOf(tab),
+        },
+        initialRow: positions.get(tab),
+        lead,
       },
       scope !== undefined && snapshot[scope] !== undefined && port.flow !== undefined
         ? [exportControl]
         : [],
-      rows.length === 0 ? false : 'details',
+      rows.size === 0 ? false : 'details',
     );
   }
 
@@ -275,6 +338,13 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
         await macrotask();
         if (context.signal.aborted) return;
         snapshot = notes.store.read();
+        if (
+          request.tab === undefined &&
+          [snapshot.project, snapshot.global].some((source) =>
+            source?.notes.some(({ record }) => record.status === 'inbox'),
+          )
+        )
+          tab = 'Inbox';
         const projectKey = snapshot.projectKey;
         abandoned = notes.store.abandoned();
         list(context);
@@ -465,9 +535,10 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
   }
 
   const opened = host.openForUser(specFor(origin), {
-    switchList: (context, direction) => {
+    switchList: (context, direction, row) => {
       const next = TABS[TABS.indexOf(tab) + direction];
       if (next === undefined || running) return;
+      if (row !== undefined) positions.set(tab, row.id);
       tab = next;
       list(context);
     },
@@ -478,12 +549,12 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
         return;
       }
       if (context.stepIndex() !== STEP.list || row === undefined) return;
-      selected = rows[Number(row.id.split('/')[1])];
+      selected = rows.get(row.id);
       if (selected === undefined) return;
       context.setContent(
         STEP.details,
         detail(selected),
-        controlsOf(selected, port.flow !== undefined),
+        controlsOf(selected, port.flow !== undefined, snapshot?.project !== undefined),
       );
       context.goToStep(STEP.details);
     },
@@ -548,6 +619,9 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
         });
         context.goToStep(STEP.confirm);
       } else {
+        const at = performance.now();
+        if (lastImmediate?.action === action && at - lastImmediate.at < 400) return;
+        lastImmediate = { action, at };
         change(context, row, action);
       }
     },
@@ -564,7 +638,7 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
           context.setContent(
             STEP.details,
             detail(selected),
-            controlsOf(selected, port.flow !== undefined),
+            controlsOf(selected, port.flow !== undefined, snapshot?.project !== undefined),
           );
       }
     },

@@ -10,9 +10,10 @@ import * as notesExport from '../notes/export.js';
 import { NOTES_EXPORT_ATTENTION } from '../notes/notices.js';
 import { ChatNotes } from '../notes/port.js';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
-import { naturalBodyRows, popupBody } from './frame-model.js';
+import { fittedLegendItems, naturalBodyRows, popupBody } from './frame-model.js';
 import { popupGeometry, popupInnerWidth } from './geometry.js';
 import type { NotesPort } from './notes-port.js';
+import { currentStep, popupLegend } from './popup-reducer.js';
 import { reportRig } from './report.test-support.js';
 
 const folders: string[] = [];
@@ -27,7 +28,8 @@ function setup() {
   const home = join(root, 'home');
   mkdirSync(cwd);
   mkdirSync(home, { mode: 0o700 });
-  const notes = new ChatNotes(home, cwd, NOTE_DEFAULTS, false, false);
+  let now = Date.now();
+  const notes = new ChatNotes(home, cwd, NOTE_DEFAULTS, false, false, () => now);
   notes.ready();
   const ui = reportRig({ settleMs: 0 });
   const quote = 'Please show project decisions using short examples.';
@@ -36,6 +38,9 @@ function setup() {
     notes,
     ui,
     quote,
+    at: (time: number) => {
+      now = time;
+    },
     open: (overrides?: Pick<NotesPort, 'flow' | 'onInterruptedExport'>) =>
       ui.open(
         { notes: { notes, home, cwd, extraInstructions: () => [], ...overrides } },
@@ -100,8 +105,6 @@ it.each(['published', 'uncertain', 'cancelled'] as const)(
       await pause();
       r.ui.show();
       r.ui.clock.advance(1);
-      r.ui.press('', { rightArrow: true });
-      r.ui.show();
       r.ui.press('x');
       await vi.waitFor(() => expect(commit).toHaveBeenCalledOnce());
       native.flow.cancel();
@@ -201,7 +204,6 @@ it('keeps tab navigation local and exposes an explicit Global disclosure before 
   await pause();
   r.ui.show();
   r.ui.clock.advance(1);
-  r.ui.press('', { rightArrow: true });
   expect(r.ui.words()).toContain('Review tests before merging changes.');
   r.ui.press('', { rightArrow: true });
   expect(r.ui.words()).toContain('Use plain language');
@@ -243,9 +245,8 @@ it('shows the Notes disclosure before managing either scope and arms the move to
       .lines.map((line) => line.text.trim())
       .join(' ');
     expect(text).toContain('sent to the model you chat with');
-    expect(text).toContain('Nothing is waiting for you.');
+    expect(text).toContain('No project notes yet.');
   }
-  r.ui.press('', { rightArrow: true });
   r.ui.press('', { rightArrow: true });
   r.ui.show();
   r.ui.press('', { return: true });
@@ -255,4 +256,75 @@ it('shows the Notes disclosure before managing either scope and arms the move to
   expect(r.ui.words()).toContain('Move this note to Project?');
   expect(r.notes.store.read().project?.notes).toHaveLength(0);
   expect(r.notes.store.read().global?.notes).toHaveLength(1);
+});
+
+it('opens pending Notes first, merges inbox ages, and restores each tab selection', async () => {
+  const r = setup();
+  const now = Date.now();
+  r.at(now - 4 * 60_000);
+  r.pending('project');
+  r.notes.remember('project', 'The older, pinned note.');
+  const older = r.notes.store
+    .read()
+    .project?.notes.find(({ record }) => record.status === 'active');
+  if (older === undefined) throw new Error('Expected the active project note.');
+  expect(r.notes.store.change(older, { kind: 'pin' }).kind).toBe('saved');
+  r.at(now - 2 * 60_000);
+  r.pending('global');
+  r.notes.remember('project', 'The newer, unpinned note.');
+  r.open();
+  await pause();
+  r.ui.show();
+  r.ui.clock.advance(1);
+  const inbox = r.ui.content();
+  if (inbox.kind !== 'list') throw new Error('Expected the Notes inbox.');
+  expect(inbox.tabs).toEqual({ labels: ['Inbox 2', 'Project 2', 'Global 0'], selected: 0 });
+  expect(inbox.rows[0]?.tag).toMatch(/^global · /u);
+  expect(inbox.rows[1]?.tag).toMatch(/^\d+m ago$/u);
+  r.ui.press('', { downArrow: true });
+  r.ui.press('', { rightArrow: true });
+  expect(r.ui.content()).toMatchObject({
+    tabs: { selected: 1 },
+    rows: [
+      { label: 'The older, pinned note.', tag: 'pinned' },
+      { label: 'The newer, unpinned note.' },
+    ],
+  });
+  r.ui.press('', { leftArrow: true });
+  expect(r.ui.host.getSnapshot().frame?.steps[0]?.selected).toBe(1);
+  r.ui.press('', { rightArrow: true });
+  expect(r.ui.host.getSnapshot().frame?.steps[0]?.selected).toBe(0);
+});
+
+it('fits all applicable note actions at 80 columns even when the detail must scroll', async () => {
+  const r = setup();
+  r.at(Date.now() - 100 * 86_400_000);
+  r.notes.remember('project', 'Review the decisions. '.repeat(21));
+  const native = createNativePromptChannel();
+  try {
+    r.open({ flow: native.flow });
+    await pause();
+    r.ui.show();
+    r.ui.clock.advance(1);
+    r.ui.press('', { return: true });
+    expect(r.ui.step()).toBe(1);
+    const frame = r.ui.host.getSnapshot().frame;
+    if (frame === undefined) throw new Error('Expected the Notes detail.');
+    const width = popupInnerWidth(80, 'standard');
+    const drawn = fittedLegendItems(popupLegend(frame, 4, width), width);
+    const letters = drawn.flatMap((item) =>
+      'keys' in item && typeof item.keys === 'string' && /^[a-z]$/u.test(item.keys)
+        ? [item.keys]
+        : [],
+    );
+    expect(letters).toEqual(['p', 'k', 'e', 'm', 'd']);
+    expect(currentStep(frame).spec.controls?.map(({ key }) => key)).toEqual(letters);
+    r.ui.show();
+    r.ui.clock.advance(1);
+    r.ui.press('d');
+    expect(r.ui.step()).toBe(2);
+    expect(r.notes.store.read().project?.notes).toHaveLength(1);
+  } finally {
+    native.ui.dispose();
+  }
 });
