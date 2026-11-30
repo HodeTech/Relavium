@@ -949,7 +949,7 @@ owns the modes):
 | `delete_file` | `fs_write` | the same refusal | a card, **Once only**: no session answer and not cacheable, so "always" is never offered (OD-U6-10) | the same rule as the two above: no card only while covered; an uncovered call shows the card with `undo_uncovered`, Once only | the same as `accept-edits` |
 
 The `propose_note` row is the default setting (`[notes].capture = "mode"`); the full table of capture setting by mode, the auto-save
-content gate and the exposure rule (an egress, `os` or MCP tool has already run in the session) are the notes reference's §4.
+content gate and the live admission and disk-resume rules are in the [Notes reference](../cli/notes.md#3-capture-policy). Both tools require an available store, interactive host, enabled memory and a positive Notes index budget. `capture = "off"` removes proposal while permitting recall.
 
 For the three structural tools, **no card** has the exceptions `write_file` has, and no more:
 

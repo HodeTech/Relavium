@@ -754,3 +754,12 @@ added p95.
 The local Docker context had no running daemon. This checkpoint supplies preliminary macOS
 results. The Unit 8 gate still requires the published platform matrix, the verify and lifecycle
 fixtures, and its full boundary evidence before ADR-0156 is submitted for approval.
+
+### U4 design acceptance
+
+The maintainer requested reconciliation of three external reviews before accepting the Notes
+design. The accepted ADR-0153 and the canonical Notes reference settle known-clean live capture,
+disk resume, argument and result privacy, contiguous typed provenance, staged cross-process
+publication, and the narrow pending-inbox amendment to ADR-0130. Original arXiv abstracts
+support the cited study identifiers and measurements. Unit 4 uses the existing runtime SQLite
+dependency for bounded writer admission. No new ADR file or runtime dependency is required.

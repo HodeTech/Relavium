@@ -922,3 +922,9 @@ Written with the code, never before it. One canonical home each; the others link
 - [surface-language.md](../../../reference/cli/surface-language.md): the closed words (`reviewed`, `reviewing`, the `Reviewer:` line); [accessibility.md](../../../reference/cli/accessibility.md): nothing new is colour-only.
 - Dated notes on ADR-0154 (§4's two rows, §6's code, §7's column and value as unit 2 created them, §9's sentence) and on ADR-0156's matrix row for the reviewer (the reviewer is idle where confinement is active), the glossary (reviewer, content-blind pair, no oracle), the Windows runbook rows, [mvp-5.md](../mvp-5.md) (the unit table and its risks), and, in the same changes, the status lines of `current.md` and of the two agent-guide files at the repository root.
 - The implementation log of MVP-5 records what was built, what differed from this plan, the harness numbers (as "measured on this corpus") and what is owed.
+
+### Shared typed-input provenance
+
+Use the segmented quote ring defined in the [Notes reference](../../../reference/cli/notes.md#5-the-proposal-and-the-quote-rule).
+The reviewer uses direct eligible input only. Notes and answers to model-authored questions stay
+outside the reviewer input. A paste longer than 200 code points disqualifies its entire message.

@@ -161,3 +161,10 @@ survey recorded in
 > **Amended 2026-11-30 by [ADR-0154](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md).** ADR-0154 adds the verify kind, command-specific offers and exact approval descriptions. A saved-result write continues through its review card in auto. The permission reference owns the updated mode matrix.
 
 > **Amended 2026-11-30 by [ADR-0151](0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md).** An instruction-file edit takes a non-cacheable approval in each mode that can write. `plan` refuses it and the filesystem safety floor still applies before preparation. See the instruction-file reference for the full policy.
+
+### Amendment — 2026-11-30
+
+[ADR-0153](0153-relavium-keeps-project-and-global-notes.md) permits a validated Notes proposal in
+`plan` to enter the operator's private inbox. The tool and local notice identify it as pending.
+Specific operator approval is required before it becomes eligible for model context. The mode
+continues to refuse governed writes and other governed actions under this ADR.
