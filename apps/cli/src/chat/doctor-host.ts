@@ -135,12 +135,20 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
               return count === 0 ? [] : [`${count} ${label}`];
             });
             const counts = `${project} project · ${global} global`;
-            return skipped.length > 0
-              ? warnCheck(
-                  'notes',
-                  'Notes',
-                  `${counts} · ${skipped.length} skipped (${breakdown.join(', ')})`,
-                )
+            const issues = [
+              ...(snapshot.global === undefined ? ['global scope could not be read safely'] : []),
+              ...(snapshot.projectKey !== undefined && snapshot.project === undefined
+                ? ['project scope could not be read safely']
+                : []),
+              ...(snapshot.indexFaults ?? []).map(
+                (scope) => `${scope} index could not be rebuilt safely`,
+              ),
+              ...(skipped.length > 0
+                ? [`${skipped.length} skipped (${breakdown.join(', ')})`]
+                : []),
+            ];
+            return issues.length > 0
+              ? warnCheck('notes', 'Notes', [counts, ...issues].join(' · '))
               : okCheck('notes', 'Notes', counts);
           },
         }),

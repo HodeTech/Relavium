@@ -138,6 +138,8 @@ import { displayWidth } from '../render/tui/viewport.js';
 import {
   formFits,
   loadingElapsedText,
+  reportLinesFit,
+  reportWindow,
   type PopupContent,
   type PopupListRow,
 } from './frame-model.js';
@@ -1393,10 +1395,13 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       if (shown.content.kind === 'report' && shown.content.page === true) {
         if (shown.content !== record.readReport?.content)
           record.readReport = { content: shown.content, rows: new Set() };
-        const page = shown.content.lines.slice(shown.offset, shown.offset + pageNow());
-        for (const [index, line] of page.entries()) {
-          if (lineFitsPage({ kind: 'report', lines: [line] }, 1, widthNow()))
-            record.readReport?.rows.add(shown.offset + index);
+        const { lines } = shown.content;
+        const { visibleStart, visibleEnd } = reportWindow(lines.length, shown.offset, pageNow());
+        const width = widthNow();
+        for (let index = visibleStart; index < visibleEnd; index += 1) {
+          const line = lines[index];
+          if (line !== undefined && reportLinesFit([line], width))
+            record.readReport.rows.add(index);
         }
       }
       const arming = record.chord;

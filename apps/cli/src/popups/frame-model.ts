@@ -878,6 +878,19 @@ export function reportLinesFit(lines: readonly string[], innerWidth: number): bo
   return lines.every((line) => displayWidth(popupText(line)) <= innerWidth);
 }
 
+/** Offsets of the page and the actual report lines within it after accounting for scroll markers. */
+export function reportWindow(total: number, offset: number, height: number) {
+  const start = Math.max(0, Math.min(offset, total - height));
+  const end = Math.min(total, start + height);
+  const markers = reportDrawsMarkers(height);
+  return {
+    start,
+    end,
+    visibleStart: start + Number(markers && start > 0),
+    visibleEnd: end - Number(markers && end < total),
+  };
+}
+
 /** A report's lines from `offset`, `height` of them, with a marker row where lines are hidden (the line under it counted, as a list counts). */
 function reportLines(
   lines: readonly string[],
@@ -888,14 +901,12 @@ function reportLines(
   const total = lines.length;
   if (total === 0) return [bodyLine('text', 'Nothing to show.', width)];
   if (total <= height) return lines.map((line) => bodyLine('row', popupText(line), width));
-  const start = Math.max(0, Math.min(offset, total - height));
-  const end = start + height;
-  const markers = reportDrawsMarkers(height);
+  const { start, end, visibleStart, visibleEnd } = reportWindow(total, offset, height);
   const out: SheetLine[] = [];
   for (let index = start; index < end; index += 1) {
-    if (markers && index === start && start > 0)
+    if (index < visibleStart)
       out.push(bodyLine('marker', `  ${glyph('moreAbove')} ${String(start + 1)} more`, width));
-    else if (markers && index === end - 1 && end < total)
+    else if (index >= visibleEnd)
       out.push(
         bodyLine('marker', `  ${glyph('moreBelow')} ${String(total - end + 1)} more`, width),
       );

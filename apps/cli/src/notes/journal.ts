@@ -254,8 +254,8 @@ export function publishNotes(
 }
 
 /** Derived data has no bearing on the transaction outcome. */
-export function refreshNotesIndex(folder: StateDirectory, bytes: Buffer): void {
-  if (bytes.length > MAX_PRIVATE_BYTES) return;
+export function refreshNotesIndex(folder: StateDirectory, bytes: Buffer): boolean {
+  if (bytes.length > MAX_PRIVATE_BYTES) return false;
   try {
     const digest = notesDigest(bytes);
     const path = join(folder.path, 'index.md');
@@ -264,16 +264,18 @@ export function refreshNotesIndex(folder: StateDirectory, bytes: Buffer): void {
       current !== undefined && current.size > MAX_PRIVATE_BYTES
         ? { stat: assertStateFilePath(folder, path, current), digest: undefined }
         : readPrivate(folder, 'index.md');
-    if (previous?.digest === digest) return;
+    if (previous?.digest === digest) return true;
     const stage = stageName(randomBytes(16).toString('hex'), 'index');
     // This is a cache. A power failure may discard the new index and the next read rebuilds it.
     withStateFile(folder, stage, 'new', (file) => writeFileSync(file.fd, bytes));
     const staged = readPrivate(folder, stage);
-    if (staged?.digest !== digest) return;
+    if (staged?.digest !== digest) return false;
     assertUnchanged(folder, stage, staged);
     assertUnchanged(folder, 'index.md', previous);
     renameSync(join(folder.path, stage), path);
+    return true;
   } catch {
     // Readers use the underlying note files even when the derived index cannot be updated.
+    return false;
   }
 }

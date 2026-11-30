@@ -2075,6 +2075,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         if (!acceptsInput() || submitGenRef.current !== gen) return; // a sealed mount cannot publish late input
         applyEditor((current) => {
           historyRef.current = resetHistoryNav(historyRef.current); // a real edit ends history navigation
+          if (!mentionOpensAt(current.text, current.cursor)) noteEvidenceIneligible.current = true;
           return insertAtCursor(current, `${mentionMarker(path)} `);
         });
         addAttachment({ kind: 'file', path, content, sizeBytes });

@@ -99,6 +99,7 @@ export interface NotesSnapshot {
   readonly projectKey?: string | undefined;
   readonly project?: NotesScope | undefined;
   readonly global?: NotesScope | undefined;
+  readonly indexFaults?: readonly NoteScope[];
 }
 
 type StoreStatus = 'unavailable' | 'recovering' | 'wrong_scope' | 'limit' | 'duplicate' | 'changed';
@@ -473,8 +474,7 @@ function stateEffect(digest: string | null, state: NoteState): NoteEffect {
   };
 }
 
-function updateIndex(scope: NotesScope | undefined): void {
-  if (scope?.folder === undefined) return;
+function updateIndex(scope: NotesScope & { readonly folder: Directory }): boolean {
   const lines = ['# Notes index'];
   let bytes = utf8ByteLength(lines[0] ?? '') + 1;
   for (const { record, size, mtime } of scope.notes) {
@@ -487,7 +487,7 @@ function updateIndex(scope: NotesScope | undefined): void {
   }
   const omitted = scope.notes.length - (lines.length - 1);
   if (omitted > 0) lines.push(`# ${omitted} additional notes omitted from this index`);
-  refreshNotesIndex(scope.folder, Buffer.from(lines.join('\n') + '\n'));
+  return refreshNotesIndex(scope.folder, Buffer.from(lines.join('\n') + '\n'));
 }
 
 function stillCanonicalDirectory(path: string): boolean {
@@ -632,14 +632,14 @@ export class NotesStore {
     }
   }
 
-  #maintainIndex(scope: NotesScope | undefined): void {
-    if (scope?.folder === undefined) return;
+  #maintainIndex(scope: NotesScope | undefined): boolean {
+    if (scope?.folder === undefined) return true;
     try {
       this.#cleanup(scope.folder);
     } catch {
       /* An already validated snapshot does not depend on housekeeping. */
     }
-    updateIndex(scope);
+    return updateIndex({ ...scope, folder: scope.folder });
   }
 
   #readView(root: StoreRoot, maintainIndex: boolean): NotesSnapshot {
@@ -658,10 +658,10 @@ export class NotesStore {
     } catch {
       /* The other scope remains available. */
     }
-    if (maintainIndex) {
-      this.#maintainIndex(globalView);
-      this.#maintainIndex(projectView);
-    }
+    const indexFaults: NoteScope[] = [];
+    if (maintainIndex) this.#cleanup(root.folder);
+    if (maintainIndex && !this.#maintainIndex(globalView)) indexFaults.push('global');
+    if (maintainIndex && !this.#maintainIndex(projectView)) indexFaults.push('project');
     return globalView === undefined && projectView === undefined
       ? { kind: 'unavailable' }
       : {
@@ -669,6 +669,7 @@ export class NotesStore {
           global: globalView,
           project: projectView,
           projectKey: project?.where === 'project' ? project.key : undefined,
+          ...(indexFaults.length === 0 ? {} : { indexFaults }),
         };
   }
 
@@ -687,6 +688,23 @@ export class NotesStore {
       missing,
       (root) => this.#readView(root, maintainIndex),
     );
+  }
+
+  /** The popup runs this after opening, outside projection and rendering. */
+  maintainProject(expectedProject: string | undefined): void {
+    if (expectedProject === undefined) return;
+    this.#underClaim<void>(false, undefined, undefined, undefined, (root) => {
+      const work = this.#project();
+      const project = this.#scope('project', work);
+      if (project?.where !== 'project' || project.key !== expectedProject) return;
+      const current = readScope(root, project, false, work.root, this.#files);
+      if (current?.meta === undefined) return;
+      const now = this.#now();
+      const lastSeen = Date.parse(current.meta.lastSeen);
+      if (now <= lastSeen || localNoteDay(lastSeen) === localNoteDay(now)) return;
+      const effect = metaEffect(project, current, now, work);
+      if (effect !== undefined) publishNotes(root.folder, root.location, [effect]);
+    });
   }
 
   #finish(
@@ -767,7 +785,7 @@ export class NotesStore {
         effects.push({ route: route(target, id), before: null, bytes });
         const stateFile = draft.origin === 'model' ? readState(root.folder) : undefined;
         const auto = draft.origin === 'model' && note.status === 'active';
-        const taught = draft.origin === 'model' && stateFile?.state.taught.proposal === false;
+        const taught = draft.origin === 'model' && stateFile?.state.taught.proposal !== true;
         if (stateFile !== undefined && (auto || taught)) {
           const state = stateFile.state;
           effects.push(

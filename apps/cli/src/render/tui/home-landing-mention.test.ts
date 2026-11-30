@@ -270,6 +270,25 @@ describe('a chosen file is queued exactly as in a chat', () => {
     expect(r.sources.at(-1)).toBeUndefined();
   });
 
+  it('withholds a picked filename inserted inside a word after an asynchronous read', async () => {
+    const r = rig({ manualReads: true });
+    r.type('Daily preference ');
+    await openPicker(r);
+    r.c.handleKey('', DOWN);
+    r.c.handleKey('', ENTER);
+    r.c.handleKey('', { leftArrow: true });
+    r.c.handleKey('', { leftArrow: true });
+    r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+    await settle();
+    expect(r.c.getSnapshot().input.text).toBe('Daily preferenc@notes.md e ');
+    expect(r.c.getSnapshot().attachments).toHaveLength(0);
+    r.advance(PICK_ENTER_LOCKOUT_MS + 1);
+    r.c.handleKey('', ENTER);
+    await settle();
+    expect(r.sent.at(-1)?.line).toBe('Daily preferenc@notes.md e');
+    expect(r.sources.at(-1)).toBeUndefined();
+  });
+
   it('the compact `@path` marker is inserted and the file is a pending attachment; its content is never in the draft or a notice', async () => {
     const r = rig();
     await pickNotes(r);

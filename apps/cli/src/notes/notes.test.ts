@@ -203,6 +203,27 @@ describe('Notes storage and session policy', () => {
     expect(notes.projection().project).toBe(1);
   });
 
+  it('cleans interrupted root stages and refreshes the reviewed project date in popup maintenance', () => {
+    const rig = fixture();
+    const notes = rig.open();
+    notes.remember('project', 'Review the daily note fixture.');
+    const root = join(rig.home, '.relavium/notes-v1');
+    const stage = join(root, `.tmp-notes-${'f'.repeat(32)}-0`);
+    writeFileSync(stage, 'an abandoned stage', { mode: 0o600 });
+    const now = new Date(initial);
+    utimesSync(stage, now, now);
+    const project = notes.snapshot().projectKey;
+    rig.age(1);
+    const reopened = rig.open();
+    expect(existsSync(stage)).toBe(false);
+    expect(reopened.snapshot().project?.meta?.lastSeen).toBe(now.toISOString());
+    reopened.store.maintainProject(project);
+    const refreshed = reopened.store.read();
+    expect(refreshed.project?.meta?.lastSeen).toBe(new Date(rig.now()).toISOString());
+    reopened.store.maintainProject(project);
+    expect(reopened.store.read().project?.metaDigest).toBe(refreshed.project?.metaDigest);
+  });
+
   it('adopts an absent project scope from the reviewed identity', () => {
     const rig = fixture();
     const former = join(rig.cwd, '..', 'former');

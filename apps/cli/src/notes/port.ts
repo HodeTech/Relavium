@@ -36,6 +36,7 @@ export class ChatNotes implements NotesSessionPort {
   #snapshot: NotesSnapshot = { kind: 'unavailable' };
   #exposure: NotesExposure;
   #proposals = 0;
+  #taughtInProcess = false;
   #mode: ChatMode = 'ask';
   #notice: ((text: string) => void) | undefined;
   #loaded = false;
@@ -256,7 +257,10 @@ export class ChatNotes implements NotesSessionPort {
             : `Note held for you: ${reason} · /notes to review`
           : `Note saved · ${scrubPopupText(modelNoteText(summary))} · /notes`,
       );
-      if (changed.taught === true) this.#notice?.(notesTeaching(pending));
+      if (changed.taught === true && !this.#taughtInProcess) {
+        this.#taughtInProcess = true;
+        this.#notice?.(notesTeaching(pending));
+      }
     } catch {
       // Local rendering does not determine publication.
     }

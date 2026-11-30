@@ -271,9 +271,12 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
         await macrotask();
         if (context.signal.aborted) return;
         snapshot = notes.store.read();
+        const projectKey = snapshot.projectKey;
         abandoned = notes.store.abandoned();
         list(context);
         port.changed?.();
+        await macrotask();
+        if (!context.signal.aborted) notes.store.maintainProject(projectKey);
       },
       () => {
         context.setContent(STEP.list, {

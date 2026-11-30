@@ -4005,6 +4005,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           content,
           sizeBytes,
         });
+        if (!mentionOpensAt(state.input.text, state.input.cursor)) noteEvidenceIneligible = true;
         set({ input: insertAtCursor(state.input, `${mentionMarker(path)} `), attachments: list });
         if (dropped > 0) {
           owner.note(

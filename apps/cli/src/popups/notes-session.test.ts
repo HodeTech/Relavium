@@ -97,6 +97,32 @@ it('acknowledges each page of proposal details before project acceptance', async
   expect(r.notes.reload().project?.notes[0]?.record.status).toBe('active');
 });
 
+it('requires the evidence rows that the first and last page markers cover', async () => {
+  const r = setup();
+  r.pending('project', 'An example follows. '.repeat(9));
+  r.ui.host.bindPageRows(() => 4);
+  r.open();
+  await pause();
+  r.ui.show();
+  r.ui.clock.advance(1);
+  r.ui.press('', { return: true });
+  r.ui.show();
+  r.ui.press('', { end: true });
+  r.ui.show();
+  r.ui.press('a');
+  await pause();
+  expect(r.ui.step()).toBe(1);
+  expect(r.notes.store.read().project?.notes[0]?.record.status).toBe('inbox');
+  for (let i = 0; i < 4; i += 1) {
+    r.ui.press('', { upArrow: true });
+    r.ui.show();
+  }
+  r.ui.press('a');
+  await pause();
+  expect(r.ui.step()).toBe(3);
+  expect(r.notes.store.read().project?.notes[0]?.record.status).toBe('active');
+});
+
 it('keeps tab navigation local and exposes an explicit Global disclosure before moving a project note', async () => {
   const r = setup();
   r.notes.remember('project', 'Review tests before merging changes.');
