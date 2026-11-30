@@ -1754,10 +1754,10 @@ type TextPart = { type: 'text'; text: string; cacheBreakpoint?: true };
 | # | Rule |
 |---|------|
 | 1 | `cache` absent, or `enabled: false`, means no cache control of any kind is sent. Equivalent requests without a pre-existing native cache directive preserve the same body. |
-| 2 | `cache` is a strict object and `ttl` a closed two-value enum. Any other value is refused at the seam boundary by the Zod schema; it is never clamped, mapped or passed through. |
+| 2 | `cache` is a strict object and `ttl` a closed two-value enum. The seam validates these fields on the owned inert graph before attempt selection. An invalid hint is refused before estimation, admission or key lookup. |
 | 3 | `cacheBreakpoint` is `true` or absent; `false` is refused. It reads "the stable prefix of this request ends after this block". The prefix is everything that precedes the block in the provider's own order (for Anthropic: `tools`, then `system`, then messages) plus the block itself. It is a hint: it takes effect only while `cache.enabled` is `true` and only on an adapter that has something to do with it. A marker with caching disabled is ignored, not an error. |
 | 4 | Only the engine's per-request projection sets the marker, at send time. It is never authored in YAML, never produced by a tool result or a provider response (`mapContent` never emits it), and never written to a session row, an event payload, an export or a checkpoint. |
-| 5 | The marker exists on the text arm only. A reasoning, tool, media or any other part cannot carry one: the field is not representable there. |
+| 5 | The marker exists on the text arm only. Request ownership refuses a marker value on a reasoning, tool, media or any other part. |
 | 6 | `system` stays a plain string and gains nothing. A marked block is a message text part (a part of the user-role region of ADR-0149, or the person's own text), so the hint creates no path for repository-origin text into `system`; [ADR-0081](../../decisions/0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md) is untouched. |
 | 7 | The marker adds nothing to `estimateRequestTokens` and travels through the owned-request factory ([ADR-0102](../../decisions/0102-a-measured-request-owns-its-inert-data-through-egress.md)) as an ordinary inert boolean. `cache` is traversed like every other request field. |
 | 8 | Canonical lowering owns the native directives. The Anthropic adapter filters directives out of `providerOptions`, including nested native options and when cache is absent or ineligible. Typed content such as tool argument JSON and schema keys stays data. |
@@ -1785,8 +1785,9 @@ durable unions reuse would make the strict session union accept it, so the unit 
 
 `CapabilityFlags.promptCache` keeps its meaning (the adapter lowers the hint or the provider caches implicitly) and is
 all `true` today. `requiredCapabilities()` never refuses a request because it carries `cache`, and the fallback chain
-never skips an entry for ignoring it. The chain evaluates eligibility for each attempt, including fallback. It sends
-the canonical hint to eligible candidates and omits it for other candidates. The latter ignore the positional
+never skips an entry for ignoring it. The chain evaluates eligibility for each attempt, including fallback.
+Both the catalog and the effective pricing row must identify the selected provider. The chain sends the canonical hint
+to eligible candidates and omits it for other candidates. The latter ignore the positional
 markers. Usage accounts for any new write at the selected provider.
 
 ### Engine-side policy this contract assumes

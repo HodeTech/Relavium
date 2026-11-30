@@ -826,7 +826,9 @@ request, handed to the provider, never part of the working transcript.
 - **Sanitised before framing.** Every section's text and every display path passes the one model-bound sanitiser in `@relavium/shared`:
   Unicode tag characters removed and counted; zero-width, bidirectional and other format (Cf) characters replaced by a visible `<U+XXXX>`
   escape (a zero-width joiner inside an emoji sequence and a variation selector 16 are kept); C0 and C1 controls escaped (line breaks and
-  tabs excepted). The consent sheet shows the findings list. The bytes read are hashed once, and **what the model receives is a pure function of the hashed
+  tabs excepted). The raw-input cap applies before scanning. Escapes are themselves stable, but their output can
+  exceed the source cap. The host sanitises each bounded source once. The consent sheet shows the findings list.
+  The bytes read are hashed once, and **what the model receives is a pure function of the hashed
   bytes** (the sanitiser is a deterministic transform that adds nothing, so the bytes sent are not the bytes hashed, and approval by hash
   covers what is sent), so what the person approved is what the model reads. The engine does not sanitise again (`proposed — OD-SES1`).
 

@@ -172,8 +172,88 @@ The local gate on that checkpoint was stopped after the confirmed findings.
   Tests change the setting while a surface is open and verify that the next request omits the explicit hint.
 
 The corrected pre-send sample over 100 retained exchanges measured 9.011 / 9.712 ms for arm A
-and 9.107 / 9.851 ms for arm B. The paired p95 delta was 0.678 ms. The second review, separate security
-sitting and full gate remain part of U1 acceptance.
+and 9.107 / 9.851 ms for arm B. The paired p95 delta was 0.678 ms.
+
+### Second independent implementation review
+
+Three fresh reviewers assessed `73408b49..e8e78def`. They reproduced the invalid host time-zone edge
+and found gaps in reporting a rejected tail, the simulator's accounting and prefix assertions, and the
+pre-U1 one-shot proof. They also identified the need to repeat the startup timings after the home alias fix.
+The marker positions still come from the first owned estimate as specified by the accepted unit plan.
+
+- The host normalizes an unrecognized runtime time zone to `unknown` before rendering either carrier.
+  A rebuilt CLI using `TZ=InvalidZone` sent `unknown` in both the environment block and observation.
+  An invalid host clock fails the capture. An invalid supplied tail shows a turn-details notice and
+  preserves the valid workspace region.
+- The scripted provider returns simulated read and write counters through real turn accounting. Each
+  corresponding `cost:updated` must match the simulator. The harness compares provider-ordered blocks,
+  verifies in-turn reuse and cross-turn boundaries, and records prefix churn with its scripted cause.
+  The first receipt legend changes the head behind the stable region. A separate assertion pins
+  the region's cache read at that transition.
+- All six chat entry points reach the installed Anthropic SDK under both cache preferences. The
+  one-shot fixture captures the installed-SDK body after a separate build of pre-U1 `73408b49`. Its
+  1,531-byte body matches the current binary byte for byte. The named regression test pins
+  SHA-256 `3fa432029b83b385387bbe5ef568be32d557a490887ddb0f789298e08291e37c` and the absence of a
+  context event.
+
+The corrected product head `b52d2073` ran the same isolated measurement protocol. The 200 fresh
+environment builds measured 0.048 / 0.064 ms. Paired session builds added 0.048 / 0.061 ms.
+The long-history pre-send delta was 0.114 / 0.571 ms, and a thousand warmed pure projections
+measured 1 / 2 µs. The first-frame samples below supersede the earlier samples.
+
+| Surface and cohort | Arm A p50 / p95 (ms) | Arm B p50 / p95 (ms) | Paired p50 / p95 / range (ms) |
+|---|---:|---:|---:|
+| Home, fresh home | 44.553 / 45.690 | 44.624 / 47.698 | -0.037 / 2.643 / 9.707 |
+| Home, initialized home | 35.706 / 38.072 | 35.921 / 38.189 | 0.037 / 2.070 / 4.632 |
+| Chat, fresh home | 85.936 / 116.245 | 89.197 / 122.077 | 3.097 / 6.202 / 36.969 |
+| Chat, initialized home | 65.091 / 68.026 | 68.495 / 69.936 | 3.283 / 5.746 / 15.909 |
+
+### Separate D64 security sitting
+
+An independent reviewer traced request ownership and egress, cache pricing, context disclosure,
+and session settlement on `73408b49..b52d2073`. A synthetic probe made no provider requests.
+It reproduced cross-provider cache eligibility, cache fields accepted outside public schema parsing,
+and durable rounding on two successful settlements. Three further boundaries are pinned on
+`d944f007`:
+
+- `d20c28df` verifies cache-write rate provenance against both the catalog and the effective row. The
+  owned request rejects an invalid TTL, extra key, non-boolean enable switch and misplaced or invalid
+  marker. The fallback test sees zero preflight, key and provider calls. The direct Anthropic test sees
+  zero SDK transport calls from its generate and stream entry points.
+- `17b447bf` preserves exact cache counts up to the safe-integer limit and stores an explicit overflow
+  value after it. The migrated SQLite test checks integer storage, further writes, the unaffected cache
+  class, four calls and all four charges in the same session.
+- `f09dae9d` renders the reporting limit consistently in the `/cost` notice and popup,
+  including when the combined sum exceeds the limit across individually representable rows. It also
+  pins the required chat/none selection on both builders and applies the same time-zone syntax at the
+  host and engine boundaries.
+
+The example now explains when the automatic Anthropic marker can include the volatile tail and where
+the cross-turn boundary ends. The bounded sanitizer test in `d944f007` keeps full visible escapes and
+confirms that already-sanitized text is stable when it fits the supplied limit.
+
+### Rerun the offline measurements
+
+- Build, capture and long-history reports use `RELAVIUM_CONTEXT_HOST_REPORT` in
+  [session-host.test.ts](../../../../apps/cli/src/chat/session-host.test.ts) and `RELAVIUM_LONG_HISTORY_REPORT`
+  in [request-baseline.harness.test.ts](../../../../packages/core/src/engine/request-baseline.harness.test.ts).
+  Run each with `pnpm --filter <workspace> exec vitest run <file>` and set the report path outside the checkout.
+  The environment sample measures all fresh port creation, including the underlying host probes, so it is
+  an upper bound for the separate facts read.
+- The sanitizer report uses `RELAVIUM_BOUND_TEXT_REPORT` in
+  [model-bound-text-hostile.test.ts](../../../../packages/shared/src/model-bound-text-hostile.test.ts).
+  Run the three commands separately on a quiet machine.
+- For first paint, build with `pnpm turbo run build --filter=relavium`. Place two copies of the compiled
+  bundle in private scratch directories with their package dependencies and migrations available.
+  In arm A only, change the six chat builders from `requestContext: 'chat'` to `'none'`. Add the same
+  out-of-band timing marker at entry to `driveHomeBody` and `chatCommandBody` in both arms. Launch
+  each over a 110 × 36 PTY. The parent starts its clock on the entry marker and stops when it has
+  received a complete DEC 2026 frame with the composer and footer. Use the
+  [offline guard](../../../../tools/cli-smoke/budget-offline-guard.mjs) and a dummy Anthropic key.
+  For each surface, interleave the two arms in alternating order with 20 pairs per cohort. Use a
+  fresh temporary operator home for every cold attempt and an initialized home per arm for warm
+  attempts. Report the nearest-rank p50 and p95 of each arm and the paired differences, including
+  the range of those differences. Preserve the first-paint samples separately from build timings.
 
 ### Catalog approval evidence
 

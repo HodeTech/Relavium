@@ -1042,6 +1042,9 @@ CREATE INDEX        idx_session_costs_session       ON session_costs (session_id
 Migration 0024 adds the cache columns with two `ALTER TABLE … ADD COLUMN` statements.
 It preserves the existing index, three usage triggers and older writers whose inserts omit the columns.
 Each settlement folds the cache counters in the same transaction as money. Existing rows start at zero.
+The cache counters use integer addition through the JavaScript safe-integer limit. `9007199254740992`
+marks overflow for that counter and persists across later settlements. The report qualifies a model total
+or a cross-model share outside the reporting range. Costs and call counts still settle normally.
 
 `input_tokens` is net. The share of recorded input read from cache is
 `cache_read_tokens / (input_tokens + cache_read_tokens + cache_write_tokens)`.
