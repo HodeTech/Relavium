@@ -18,7 +18,13 @@ import type { ToolDef, ToolRegistry, ToolResultPart } from '../tools/types.js';
 import { markUntrusted } from '../tools/untrusted.js';
 import { AgentSession, type AgentSessionParams } from './agent-session.js';
 import { createAbortController } from './execution-host.js';
-import { noRequestContext, type RequestContextSource } from './request-context.js';
+import {
+  noRequestContext,
+  renderTail,
+  snapshotRequestContext,
+  type RequestContextSource,
+} from './request-context.js';
+import { buildTurnMessages } from './turn-messages.js';
 import {
   KNOWN_EMPTY_RECEIPTS,
   RECEIPT_BLOCK_OPENING,
@@ -71,6 +77,7 @@ interface Scenario {
   readonly memory?: Agent['memory'];
   readonly afterTwoTurns?: 'resume' | 'pause' | 'compact';
   readonly saturateReceipts?: true;
+  readonly seedTurns?: number;
 }
 
 const SCENARIOS: readonly Scenario[] = [
@@ -229,6 +236,7 @@ async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
       resolveProvider: () => provider,
       requestContext: arm === 'B' ? source : noRequestContext,
       ...(arm === 'B' ? { promptCache: { enabled: true } } : {}),
+      ...(scenario.seedTurns === undefined ? {} : { maxTurns: scenario.seedTurns + 20 }),
       reserveEffectTurnKey: () => ++effectTurn,
       keyFor: () => 'fixture-key',
       sleep: () => Promise.resolve(),
@@ -248,8 +256,33 @@ async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
       },
     },
   };
-  let session = new AgentSession(params);
-  session.start();
+  let session: AgentSession;
+  if (scenario.seedTurns === undefined) {
+    session = new AgentSession(params);
+    session.start();
+  } else {
+    const turns = Array.from({ length: scenario.seedTurns }, (_, index) => index);
+    session = AgentSession.resume(params, {
+      messages: turns.flatMap((index): LlmMessage[] => [
+        {
+          role: 'user',
+          content: [{ type: 'text', text: `Existing question ${index}. `.repeat(12) }],
+        },
+        {
+          role: 'assistant',
+          content: [{ type: 'text', text: `Existing answer ${index}. `.repeat(15) }],
+        },
+      ]),
+      completedTurnSpans: turns.map((index) => ({
+        start: 2 * index,
+        end: 2 * index + 2,
+        receipts: KNOWN_EMPTY_RECEIPTS,
+      })),
+      turnCount: scenario.seedTurns,
+      cumulativeCostMicrocents: 0,
+      conservativeCostMicrocents: 0,
+    });
+  }
   for (const [index, replies] of repliesByTurn.entries()) {
     minute = index + (scenario.afterTwoTurns === 'pause' && index >= 2 ? 6 : 0);
     if (scenario.afterTwoTurns === 'compact' && index === 2) {
@@ -309,6 +342,7 @@ async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
           netMicrocents: 0,
         }));
   const throughPreviousInput: number[] = [];
+  let throughRegion = 0;
   const retainedReceiptBlocks: number[] = [];
   const incompleteReceiptHistory: boolean[] = [];
   for (const [index, request] of requests.entries()) {
@@ -360,6 +394,13 @@ async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
         new RequestPrefixCacheSimulator(0, () => clock).observe(throughInput, 'none').input,
       );
     }
+    if (index === 0) {
+      const prefix: LlmRequest = {
+        ...request,
+        messages: [{ role: 'user', content: [{ type: 'text', text: region }] }],
+      };
+      throughRegion = new RequestPrefixCacheSimulator(0, () => clock).observe(prefix, 'none').input;
+    }
     for (const entry of cacheSim) {
       const { read, written, input } = entry.simulation.observe(request, entry.policy);
       entry.read.push(read);
@@ -388,8 +429,10 @@ async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
     reuseRatio,
     digests,
     throughPreviousInput,
+    throughRegion,
     retainedReceiptBlocks,
     incompleteReceiptHistory,
+    preSend,
     cacheSim: cacheSim.map(({ policy, read, written, net, netMicrocents }) => ({
       policy,
       read,
@@ -420,6 +463,67 @@ it('pins the pre-U1 requests and the expected counts through the session entry p
   );
 });
 
+const timingsPath = process.env['RELAVIUM_LONG_HISTORY_REPORT'];
+it.skipIf(timingsPath === undefined)(
+  'records paired pre-send timings over 100 retained turns',
+  async () => {
+    if (timingsPath === undefined) throw new Error('A report destination is required');
+    const scenario = { label: 'history-100', seedTurns: 100 };
+    const samples: Record<'A' | 'B', number[]> = { A: [], B: [] };
+    for (const arm of ['A', 'B'] as const) await measureBaseline(scenario, arm);
+    for (let index = 0; index < 20; index++) {
+      const order = index % 2 === 0 ? (['A', 'B'] as const) : (['B', 'A'] as const);
+      for (const arm of order) samples[arm].push(...(await measureBaseline(scenario, arm)).preSend);
+    }
+    const a = percentiles(samples.A);
+    const b = percentiles(samples.B);
+    const paired = percentiles(samples.B.map((sample, index) => sample - (samples.A[index] ?? 0)));
+    const pending: LlmMessage = {
+      role: 'user',
+      content: [{ type: 'text', text: 'Synthetic question for a pure projection.' }],
+    };
+    const text = 'Existing memoised frame. '.repeat(42);
+    const tokens = estimateTextTokens(text);
+    const capture = {
+      sections: [markUntrusted(text)],
+      sectionTokens: [tokens],
+      stableCount: 1,
+      tokens,
+      tail: {
+        date: '2026-11-30',
+        weekday: 'Monday',
+        time: '12:00',
+        utcOffset: '+00:00',
+        timeZone: 'UTC',
+      },
+    } as const;
+    const pureProjection = () => {
+      const snapshot = snapshotRequestContext(capture);
+      const tail = renderTail(capture.tail);
+      return buildTurnMessages(undefined, [pending], {
+        completedTurnSpans: [],
+        pendingUser: pending,
+        region: { parts: snapshot.sections, markIndex: 0 },
+        ...(tail === undefined ? {} : { pendingSuffix: [tail] }),
+        markPendingText: true,
+      });
+    };
+    for (let index = 0; index < 100; index++) pureProjection();
+    const pure = percentiles(
+      Array.from({ length: 1_000 }, () => {
+        const start = performance.now();
+        pureProjection();
+        return (performance.now() - start) * 1_000;
+      }),
+    );
+    await writeFile(
+      timingsPath,
+      JSON.stringify({ samples: samples.A.length, a, b, paired, pureSamples: 1_000, pure }) + '\n',
+    );
+  },
+  30_000,
+);
+
 it('simulates stable and history reads for the first three real session requests', async () => {
   const cases = [];
   for (const scenario of SCENARIOS) {
@@ -438,7 +542,7 @@ it('simulates stable and history reads for the first three real session requests
     expect(report.counts.captures).toBe(12);
     // The test deadline catches a stalled harness. Report the distribution for isolated A/B
     // comparison separately because worker scheduling dominates individual samples in a full run.
-    expect(stable.read[1]).toBeGreaterThan(0);
+    expect(stable.read[1]).toBeGreaterThanOrEqual(report.throughRegion * 0.9);
     expect(full.read[2]).toBeGreaterThanOrEqual((report.throughPreviousInput[1] ?? Infinity) * 0.9);
     expect(full.read[2]).toBeGreaterThan(stable.read[2] ?? Infinity);
   }

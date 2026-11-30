@@ -1,4 +1,5 @@
-import type { LlmProvider, LlmRequest } from '@relavium/llm';
+import { readFileSync, readdirSync } from 'node:fs';
+import { LlmProviderError, makeLlmError, type LlmProvider, type LlmRequest } from '@relavium/llm';
 import { AgentSchema, type Agent } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
@@ -33,6 +34,8 @@ function fixture(
   opts: {
     readonly memory?: Agent['memory'];
     readonly failNotice?: () => void;
+    readonly failProvider?: true;
+    readonly sentNotice?: (events: readonly SessionStreamEvent[]) => void;
   } = {},
 ) {
   const requests: LlmRequest[] = [];
@@ -54,6 +57,10 @@ function fixture(
     generate: () => Promise.reject(new Error('Expected streaming')),
     async *stream(request) {
       requests.push(request);
+      if (opts.failProvider === true)
+        throw new LlmProviderError(
+          makeLlmError({ provider: 'anthropic', kind: 'auth', message: 'Fixture auth failure' }),
+        );
       await Promise.resolve();
       yield { type: 'text_delta', text: 'Fixture reply.' };
       yield {
@@ -88,6 +95,7 @@ function fixture(
       requestContext,
       promptCache: { enabled: true },
       ...(opts.failNotice === undefined ? {} : { onRequestContextFault: opts.failNotice }),
+      onRequestContextSent: () => opts.sentNotice?.(events),
       reserveEffectTurnKey: () => ++turns,
       tools: [],
       registry: {
@@ -110,6 +118,17 @@ function fixture(
 }
 
 describe('session request context projection', () => {
+  it('keeps a single production call site for the request projection', () => {
+    const files = readdirSync(new URL('.', import.meta.url)).filter(
+      (file) => file.endsWith('.ts') && !file.includes('.test.') && file !== 'turn-messages.ts',
+    );
+    const consumers = files.flatMap((file) => {
+      const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+      return Array.from(source.matchAll(/\bbuildTurnMessages\(/gu), () => file);
+    });
+    expect(consumers).toEqual(['agent-session.ts']);
+  });
+
   it('keeps the region and tail out of the transcript and marks only request blocks', async () => {
     let captures = 0;
     const { session, requests, events } = fixture((input) => {
@@ -191,6 +210,39 @@ describe('session request context projection', () => {
         content: [{ type: 'text', text: 'The session can continue.', cacheBreakpoint: true }],
       },
     ]);
+  });
+
+  it('discloses a request that reached the provider when the turn ends in an error', async () => {
+    const notices: (SessionStreamEvent | undefined)[] = [];
+    const { session, requests } = fixture(capture, {
+      failProvider: true,
+      sentNotice: (events) => notices.push(events.at(-1)),
+    });
+    await session.sendMessage('The attempt sends context before the provider refuses.');
+    expect(requests).toHaveLength(1);
+    expect(notices).toMatchObject([{ type: 'session:turn_completed', stopReason: 'error' }]);
+  });
+
+  it('revalidates the clock fields before lowering a host tail', async () => {
+    let faults = 0;
+    const { session, requests } = fixture(
+      (input) => ({
+        ...capture(input),
+        tail: {
+          date: '2026-11-30',
+          weekday: 'Monday',
+          time: '09:30\nPRIVATE_CLOCK_CANARY',
+          utcOffset: '+00:00',
+          timeZone: 'UTC',
+        },
+      }),
+      { failNotice: () => faults++ },
+    );
+    await session.sendMessage('Preserve the authorized context.');
+    const wire = JSON.stringify(requests[0]?.messages);
+    expect(wire).toContain(contextCanary);
+    expect(wire).not.toMatch(/PRIVATE_CLOCK_CANARY|Observation recorded/u);
+    expect(faults).toBe(1);
   });
 
   it('captures once for manual compaction and keeps its input free of the projected context', async () => {

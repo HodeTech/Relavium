@@ -992,9 +992,11 @@ export class AgentSession {
     this.#lastEngagedUsage = undefined;
     let lifecycleObserverFailure: { readonly error: unknown } | undefined;
     let completedRequestContext: RequestContextCapture | undefined;
+    let providerEngaged = false;
     try {
       this.#reserveEffectTurnKey();
       const result = await this.#runTurn(abort.signal, turnPolicy);
+      providerEngaged = true;
       // A cancel landed mid-turn — the cancel path owns the terminal session:cancelled; stay quiet, but
       // roll the user message back so a cancelled turn leaves no dangling user turn in the transcript
       // (the "only completed exchanges" invariant — matters for 1.X persistence / 1.Z export).
@@ -1131,6 +1133,9 @@ export class AgentSession {
       }
       this.#settleTurnError(err, lifecycleObserverFailure);
     } finally {
+      const discloseContext =
+        (this.#requestContext?.tokens ?? 0) > 0 &&
+        (providerEngaged || this.#readFailedTurnAccounting()?.engaged === true);
       this.#failedTurnAccounting = undefined;
       this.#pendingUser = undefined;
       this.#requestContext = undefined;
@@ -1141,6 +1146,14 @@ export class AgentSession {
       this.#abort = undefined;
       this.#abortingTurn = false; // clear the per-turn EA7 marker (no stale abort leaks into the next turn)
       if (this.#statusIs('running')) this.#status = 'idle';
+      if (discloseContext) {
+        // Publish after the terminal turn frame, including when the provider attempt failed.
+        try {
+          this.#deps.onRequestContextSent?.();
+        } catch {
+          // An advisory surface failure cannot reopen a settled turn.
+        }
+      }
     }
     // ADR-0062: run the after-turn auto-compaction check AFTER the turn has fully settled (status is now idle).
     // Only the clean-success path armed `#autoCompactPending`; every non-completing exit returned earlier, so
@@ -1149,13 +1162,6 @@ export class AgentSession {
     const pending = this.#autoCompactPending;
     this.#autoCompactPending = false;
     if (!pending) return;
-    if ((completedRequestContext?.tokens ?? 0) > 0) {
-      try {
-        this.#deps.onRequestContextSent?.();
-      } catch {
-        // The disclosure is advisory and cannot reopen a completed turn.
-      }
-    }
     await this.#maybeAutoCompact(completedRequestContext);
   }
 
@@ -1645,15 +1651,19 @@ export class AgentSession {
       (sum, count) => sum + count,
       fixedTokens,
     );
-    const suffixTokens = this.#requestSuffix.reduce(
-      (sum, text) => sum + estimateTextTokens(JSON.stringify({ type: 'text', text })),
-      0,
-    );
-    const throughPending =
-      estimateRequestTokens({ ...shape, messages: params.messages }) - suffixTokens;
+    // The fixed prefix is a lower bound. Large system prompts and toolsets can
+    // reach the floor without traversing the conversation a second time.
+    const pending =
+      fixedTokens >= 2_048 ||
+      estimateRequestTokens({ ...shape, messages: params.messages }) -
+        this.#requestSuffix.reduce(
+          (sum, text) => sum + estimateTextTokens(JSON.stringify({ type: 'text', text })),
+          0,
+        ) >=
+        2_048;
     this.#cacheMarks = {
       ...(prefixCount > 0 && throughRegion >= 2_048 ? { regionIndex: prefixCount - 1 } : {}),
-      pending: throughPending >= 2_048,
+      pending,
     };
     return true;
   }

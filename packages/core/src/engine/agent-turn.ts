@@ -275,7 +275,8 @@ export interface AgentTurnParams {
   /** Normalized reasoning-effort tier (ADR-0066) — passed onto every chain attempt's `LlmRequest.reasoningEffort`;
    *  each adapter maps it to the provider's native control. Gated to a reasoning-capable primary model by the caller. */
   readonly reasoningEffort?: ReasoningEffort;
-  readonly cache?: LlmRequest['cache'];
+  /** Only the default, priced five-minute lifetime is available to engine turns. */
+  readonly cache?: { readonly enabled: true };
   /** The id stamped on emitted events (a workflow vertex id on the run path; a synthetic id on a session). */
   readonly nodeId: string;
   /**
@@ -618,7 +619,7 @@ function buildRequest(
       : { preparedOutputCaps: params.preparedOutputCaps }),
     // ADR-0066: the normalized reasoning-effort tier onto every attempt's request (the adapter maps it natively).
     ...(params.reasoningEffort === undefined ? {} : { reasoningEffort: params.reasoningEffort }),
-    ...(params.cache === undefined ? {} : { cache: params.cache }),
+    ...(params.cache?.enabled === true ? { cache: { enabled: true } } : {}),
     // Lower the node's requested non-text output onto the request (1.AF/D15) so the FallbackChain
     // per-attempt capability pre-skip (requestSupportReason → outputCombinationReason) can skip a model
     // that cannot emit the combination — the runtime backstop the load-check defers to (ADR-0044 §2). Without
