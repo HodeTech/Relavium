@@ -51,7 +51,11 @@ import {
   toModelListing,
   readRetryAfter,
 } from './shared.js';
-import { ProviderInvocationWork, type ProviderFetch } from './invocation-work.js';
+import {
+  ProviderInvocationWork,
+  trackNativeInvocation,
+  type ProviderFetch,
+} from './invocation-work.js';
 
 /**
  * The reference adapter over `@anthropic-ai/sdk` (1.C) — the seam fence's first real consumer and
@@ -867,6 +871,7 @@ async function* streamChunks(
   client: Anthropic,
   req: LlmRequest,
   capPlan: PreparedOutputCapPlan,
+  chatDispatched?: () => void,
 ): AsyncIterable<StreamChunk> {
   const toolIdByIndex = new Map<number, string>();
   const reasoningByIndex = new Map<number, ReasoningBlock>();
@@ -880,10 +885,11 @@ async function* streamChunks(
   let sdkStream: AsyncIterable<Anthropic.RawMessageStreamEvent>;
   try {
     const working = mutableOwnedRequest(req);
-    sdkStream = await client.messages.create(
-      { ...buildCommonBody(working, capPlan), stream: true },
-      buildRequestOptions(working),
-    );
+    const body = { ...buildCommonBody(working, capPlan), stream: true as const };
+    const requestOptions = buildRequestOptions(working);
+    const pending = client.messages.create(body, requestOptions);
+    chatDispatched?.();
+    sdkStream = await pending;
   } catch (err) {
     // A pre-egress guard (e.g. temperature > Anthropic max) already carries a classified LlmError —
     // surface it as-is rather than re-classifying it as an unknown SDK error.
@@ -982,10 +988,14 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
     });
   };
 
-  return {
+  return trackNativeInvocation({
     id: PROVIDER,
     supports: SUPPORTS,
-    async generate(req: LlmRequest, key: string): Promise<LlmResult> {
+    async generate(
+      req: LlmRequest,
+      key: string,
+      options?: LlmInvocationOptions,
+    ): Promise<LlmResult> {
       const owned = prepareOwnedRequest(req, PROVIDER, 'official');
       req = owned.request;
       assertSupported(PROVIDER, SUPPORTS, req); // fail fast, never silently drop an unsupported feature
@@ -994,10 +1004,11 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
       let message: Anthropic.Message;
       try {
         const working = mutableOwnedRequest(req);
-        message = await client.messages.create(
-          { ...buildCommonBody(working, owned.plan), stream: false },
-          buildRequestOptions(working),
-        );
+        const body = { ...buildCommonBody(working, owned.plan), stream: false as const };
+        const requestOptions = buildRequestOptions(working);
+        const pending = client.messages.create(body, requestOptions);
+        options?.chatDispatched?.();
+        message = await pending;
       } catch (err) {
         if (err instanceof LlmProviderError) throw err; // a pre-egress guard error — keep its classification
         throw new LlmProviderError({ ...anthropicErrorToLlmError(err) });
@@ -1018,7 +1029,11 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
         throw new LlmProviderError({ ...anthropicErrorToLlmError(error), usage });
       }
     },
-    stream(req: LlmRequest, key: string): AsyncIterable<StreamChunk> {
+    stream(
+      req: LlmRequest,
+      key: string,
+      options?: LlmInvocationOptions,
+    ): AsyncIterable<StreamChunk> {
       let owned: ReturnType<typeof prepareOwnedRequest>;
       try {
         owned = prepareOwnedRequest(req, PROVIDER, 'official');
@@ -1043,7 +1058,12 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
       assertSupported(PROVIDER, SUPPORTS, req); // fail fast on an unsupported feature or no streaming
       assertStreamable(PROVIDER, SUPPORTS);
       assertMediaCapabilities(PROVIDER, SUPPORTS, req); // per-modality input/output gate (ADR-0031, 1.AE)
-      return streamChunks(createClient(key), req, owned.plan);
+      return streamChunks(
+        createClient(key),
+        req,
+        owned.plan,
+        options?.chatDispatched?.bind(options),
+      );
     },
     /**
      * Live model discovery (ADR-0064 §1) over the SDK's `models.list()` — a rich, auto-paginating
@@ -1095,7 +1115,7 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
     // ADR-0062 context-compaction seam — the shared defaults (a native token-count endpoint could specialize
     // estimateTokens later; current requests drive live context estimates, usage drives realized billing).
     ...CONTEXT_SEAM_DEFAULTS,
-  };
+  });
 }
 
 /** The production Anthropic adapter. */

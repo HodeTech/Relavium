@@ -3329,7 +3329,7 @@ describe('pre-egress current-round request estimation (ADR-0096/0101)', () => {
       },
       { role: 'user', content: [{ type: 'text', text: 'hi' }] },
     ];
-    const primary = scriptedProvider('anthropic', [
+    const primaryBase = scriptedProvider('anthropic', [
       [
         {
           type: 'error',
@@ -3338,6 +3338,14 @@ describe('pre-egress current-round request estimation (ADR-0096/0101)', () => {
       ],
       [{ type: 'text_delta', text: 'done' }, STOP()],
     ]);
+    const primaryCalls: LlmRequest[] = [];
+    const primary = {
+      ...primaryBase,
+      stream: (req: LlmRequest, key: string) => {
+        primaryCalls.push(req);
+        return primaryBase.stream(req, key);
+      },
+    };
     const fallbackCalls: LlmRequest[] = [];
     const fallbackBase = scriptedProvider('openai', [
       [
@@ -3355,6 +3363,7 @@ describe('pre-egress current-round request estimation (ADR-0096/0101)', () => {
       },
     };
     const seen: PreEgressInfo[] = [];
+    const dispatched: number[] = [];
     await runAgentTurn(
       baseParams(primary, {
         messages: original,
@@ -3366,6 +3375,9 @@ describe('pre-egress current-round request estimation (ADR-0096/0101)', () => {
         preEgress: (info) => {
           seen.push(info);
         },
+        onRequestInvoked: ({ totalTokens }) => {
+          dispatched.push(totalTokens);
+        },
       }),
     );
     const expected = estimateRequestTokens({ system: '', messages: original });
@@ -3373,6 +3385,16 @@ describe('pre-egress current-round request estimation (ADR-0096/0101)', () => {
     expect(seen[0]?.inputTokensEstimate).toBe(expected);
     expect(seen[1]?.inputTokensEstimate).toBe(expected);
     expect(seen[2]?.inputTokensEstimate).toBeGreaterThan(expected);
+    const fallbackRequest = fallbackCalls[0];
+    const continuationRequest = primaryCalls[1];
+    if (fallbackRequest === undefined || continuationRequest === undefined)
+      throw new Error('missing dispatched request');
+    expect(dispatched).toEqual([
+      expected,
+      estimateRequestTokens({ ...fallbackRequest, system: fallbackRequest.system ?? '' }),
+      estimateRequestTokens({ ...continuationRequest, system: continuationRequest.system ?? '' }),
+    ]);
+    expect(dispatched[1]).toBeLessThan(expected);
     expect(seen.every((info) => info.route === 'text' && info.maxTokensEstimate === 17)).toBe(true);
     expect(
       fallbackCalls[0]?.messages

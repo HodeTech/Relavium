@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { FallbackChain } from '../fallback-chain.js';
 import type { LlmRequest } from '../types.js';
 import { createAnthropicAdapter } from './anthropic.js';
 
@@ -51,6 +52,40 @@ async function capture(request: LlmRequest): Promise<unknown> {
 }
 
 describe('Anthropic native cache controls', () => {
+  it('observes an SDK dispatch once after a local stream refusal', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(
+        new Response(
+          'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":3,"output_tokens":1}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n',
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+      ),
+    );
+    const provider = createAnthropicAdapter({ fetch });
+    const onProviderInvoked = vi.fn();
+    const temperatureModel = 'claude-haiku-4-5';
+    const chain = new FallbackChain([{ model: temperatureModel, provider, maxAttempts: 1 }], {
+      keyFor: () => 'fixture',
+      sleep: () => Promise.resolve(),
+      onProviderInvoked,
+    });
+    const source = { ...base, model: temperatureModel, cache: { enabled: true } };
+    const refused = [];
+    for await (const chunk of chain.stream({ ...source, temperature: 1.5 })) refused.push(chunk);
+    expect(refused).toMatchObject([{ type: 'error', error: { kind: 'bad_request' } }]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(onProviderInvoked).not.toHaveBeenCalled();
+
+    const dispatched = [];
+    for await (const chunk of chain.stream({ ...source, temperature: 0.3 })) dispatched.push(chunk);
+    expect(dispatched.at(-1)).toMatchObject({ type: 'stop', stopReason: 'stop' });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(onProviderInvoked).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ cacheWritePossible: true }),
+      expect.objectContaining({ cache: { enabled: true }, temperature: 0.3 }),
+    );
+  });
+
   it('rejects invalid cache options before the SDK sends a request', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
     const provider = createAnthropicAdapter({ fetch });

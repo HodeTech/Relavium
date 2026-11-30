@@ -1,4 +1,8 @@
-import { ProviderInvocationWork, retiringStream } from './adapters/invocation-work.js';
+import {
+  ProviderInvocationWork,
+  reportsNativeInvocation,
+  retiringStream,
+} from './adapters/invocation-work.js';
 import { ContentPartSchema, StopReasonSchema, ownUsageEvidence } from '@relavium/shared';
 import type {
   AbortSignalLike,
@@ -269,8 +273,8 @@ export interface FallbackChainOptions {
    * See {@link PreAttemptHook}.
    */
   readonly preAttempt?: PreAttemptHook;
-  /** Physical provider entry, after admission and credential resolution. Observational only. */
-  readonly onProviderInvoked?: (info: PreAttemptInfo) => void;
+  /** Selected chat request at provider dispatch, after admission and credential resolution. */
+  readonly onProviderInvoked?: (info: PreAttemptInfo, request: LlmRequest) => void;
   readonly beginUsageInvocation?: (info: PreAttemptInfo) => Promise<UsageInvocation>;
   /** Execution-local lifetime entry before invoking a raw producer; never request data or admission. */
   readonly retainWork?: <T>(factory: () => Promise<T>) => Promise<T>;
@@ -927,6 +931,9 @@ export class FallbackChain {
       deadline = this.#openDeadline(entryReq);
       const generate = entry.provider.generate.bind(entry.provider);
       const request = deadline === undefined ? entryReq : withSignal(entryReq, deadline.signal);
+      const observeInvocation = this.#observeInvocation(info, request);
+      const reportsNative =
+        observeInvocation !== undefined && reportsNativeInvocation(entry.provider, 'generate');
       if (this.#aborted(entryReq)) {
         throw new LlmProviderError(this.#cancelledError(entry.provider.id));
       }
@@ -937,7 +944,7 @@ export class FallbackChain {
         if (this.#aborted(request))
           throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
         record = { ...record, providerInvoked: true };
-        return this.#callProvider(info, () =>
+        return this.#callProvider(reportsNative ? undefined : observeInvocation, () =>
           generate(
             request,
             key,
@@ -956,6 +963,7 @@ export class FallbackChain {
               (failure) => {
                 nativeBoundaryFailure = failure;
               },
+              reportsNative ? observeInvocation : undefined,
             ),
           ),
         );
@@ -1290,6 +1298,9 @@ export class FallbackChain {
       deadline = this.#openDeadline(entryReq);
       const stream = entry.provider.stream.bind(entry.provider);
       const request = deadline === undefined ? entryReq : withSignal(entryReq, deadline.signal);
+      const observeInvocation = this.#observeInvocation(info, request);
+      const reportsNative =
+        observeInvocation !== undefined && reportsNativeInvocation(entry.provider, 'stream');
       if (this.#aborted(entryReq)) {
         throw new LlmProviderError(this.#cancelledError(entry.provider.id));
       }
@@ -1303,7 +1314,7 @@ export class FallbackChain {
         if (this.#aborted(request))
           throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
         record = { ...record, providerInvoked: true };
-        const source = this.#callProvider(info, () =>
+        const source = this.#callProvider(reportsNative ? undefined : observeInvocation, () =>
           stream(
             request,
             key,
@@ -1322,6 +1333,7 @@ export class FallbackChain {
               (failure) => {
                 nativeBoundaryFailure = failure;
               },
+              reportsNative ? observeInvocation : undefined,
             ),
           ),
         );
@@ -1802,16 +1814,25 @@ export class FallbackChain {
         );
   }
 
-  #callProvider<T>(info: PreAttemptInfo, invoke: () => T): T {
-    try {
-      return invoke();
-    } finally {
+  #observeInvocation(info: PreAttemptInfo, request: LlmRequest): (() => void) | undefined {
+    const observer = this.#options.onProviderInvoked;
+    if (observer === undefined) return undefined;
+    let reported = false;
+    return () => {
+      if (reported) return;
+      reported = true;
       try {
-        this.#options.onProviderInvoked?.(info);
+        observer(info, request);
       } catch {
         // Observation cannot adopt or replace the provider's result, or influence accounting.
       }
-    }
+    };
+  }
+
+  #callProvider<T>(observeInvocation: (() => void) | undefined, invoke: () => T): T {
+    const result = invoke();
+    observeInvocation?.();
+    return result;
   }
 
   /** Register exact producer Promise before invoking it; host-entry failure cannot become failover. */
@@ -2111,6 +2132,7 @@ export class FallbackChain {
     isClosed: () => boolean,
     assertActive: () => void,
     boundaryFailure: (failure: NativeBoundaryFailure) => void,
+    observeInvocation?: () => void,
   ): LlmInvocationOptions {
     const options: LlmInvocationOptions = {
       retainWork:
@@ -2121,6 +2143,7 @@ export class FallbackChain {
         assertActive();
         setRecord({ ...getRecord(), providerInvoked: true });
       },
+      ...(observeInvocation === undefined ? {} : { chatDispatched: observeInvocation }),
       beforeNativeRetry: async (error) => {
         const previous = getRecord();
         const owned = snapshotLlmError(error);
@@ -2189,6 +2212,9 @@ export class FallbackChain {
       ? options
       : Object.assign(work, {
           beforeNativeRetry: options.beforeNativeRetry,
+          ...(options.chatDispatched === undefined
+            ? {}
+            : { chatDispatched: options.chatDispatched }),
           ...(options.nativeInvocationStarted === undefined
             ? {}
             : { nativeInvocationStarted: options.nativeInvocationStarted }),

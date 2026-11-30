@@ -31,6 +31,7 @@ import {
   retiringStream,
   isProviderInvocationCancelled,
   captureInvocationOptions,
+  trackNativeInvocation,
   type ProviderFetch,
 } from './invocation-work.js';
 import { assertStreamable, assertSupported } from '../capabilities.js';
@@ -1294,7 +1295,9 @@ async function* streamChunks(
           const requestOptions = buildRequestOptions(working);
           work?.assertActive();
           options?.nativeInvocationStarted?.();
-          return client.chat.completions.create(body, requestOptions);
+          const pending = client.chat.completions.create(body, requestOptions);
+          options?.chatDispatched?.();
+          return pending;
         },
         provider,
         scope,
@@ -1458,7 +1461,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
     });
   };
 
-  return {
+  return trackNativeInvocation({
     id: providerId,
     customEndpoint: endpoint === 'custom',
     supports,
@@ -1493,7 +1496,9 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
               const requestOptions = buildRequestOptions(working);
               work?.assertActive();
               options?.nativeInvocationStarted?.();
-              return client.chat.completions.create(body, requestOptions);
+              const pending = client.chat.completions.create(body, requestOptions);
+              options?.chatDispatched?.();
+              return pending;
             },
             providerId,
             rejectionScope,
@@ -1767,7 +1772,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
     // ADR-0062 context-compaction seam — the shared defaults (covers both OpenAI and DeepSeek via this one
     // factory; current requests drive live context estimates, usage drives realized billing).
     ...CONTEXT_SEAM_DEFAULTS,
-  };
+  });
 }
 
 /**

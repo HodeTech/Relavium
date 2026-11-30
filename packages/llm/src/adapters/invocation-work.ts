@@ -1,8 +1,24 @@
 import type { AbortSignalLike } from '@relavium/shared';
-import type { LlmInvocationOptions } from '../types.js';
+import type { LlmInvocationOptions, LlmProvider } from '../types.js';
 
 const observePromise: unknown = Object.getOwnPropertyDescriptor(Promise.prototype, 'then')?.value;
 const cancellations = new WeakSet<object>();
+const nativeInvocationReporters = new WeakSet<object>();
+type ChatMethod = 'generate' | 'stream';
+
+/** Native chat adapters acknowledge dispatch after their local request checks. */
+export function trackNativeInvocation(provider: LlmProvider): LlmProvider {
+  for (const method of ['generate', 'stream'] as const) {
+    const entry: unknown = Object.getOwnPropertyDescriptor(provider, method)?.value;
+    if (typeof entry === 'function') nativeInvocationReporters.add(entry);
+  }
+  return provider;
+}
+
+export function reportsNativeInvocation(provider: LlmProvider, method: ChatMethod): boolean {
+  const entry: unknown = Object.getOwnPropertyDescriptor(provider, method)?.value;
+  return typeof entry === 'function' && nativeInvocationReporters.has(entry);
+}
 
 class ProviderInvocationCancelledError extends Error {
   constructor() {
@@ -42,6 +58,9 @@ export function captureInvocationOptions(
         ...(options.nativeInvocationStarted === undefined
           ? {}
           : { nativeInvocationStarted: options.nativeInvocationStarted.bind(options) }),
+        ...(options.chatDispatched === undefined
+          ? {}
+          : { chatDispatched: options.chatDispatched.bind(options) }),
         ...(options.beforeNativeRetry === undefined
           ? {}
           : { beforeNativeRetry: options.beforeNativeRetry.bind(options) }),

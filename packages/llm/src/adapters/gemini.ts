@@ -56,7 +56,7 @@ import type {
   ToolDef,
   UsageEvidence,
 } from '../types.js';
-import { ProviderInvocationWork } from './invocation-work.js';
+import { ProviderInvocationWork, trackNativeInvocation } from './invocation-work.js';
 
 import {
   CONTEXT_SEAM_DEFAULTS,
@@ -1011,6 +1011,7 @@ async function* streamChunks(
   request: GeminiRequest,
   key: string,
   applicability: UsageApplicability,
+  chatDispatched?: () => void,
 ): AsyncIterable<StreamChunk> {
   const state: GeminiStreamState = {
     reasoningOpen: false,
@@ -1025,7 +1026,9 @@ async function* streamChunks(
   };
   let sdkStream: AsyncIterable<GeminiResponse>;
   try {
-    sdkStream = await transport.stream(request, key);
+    const pending = transport.stream(request, key);
+    chatDispatched?.();
+    sdkStream = await pending;
   } catch (err) {
     yield { type: 'error', error: geminiErrorToLlmError(err) };
     return;
@@ -1313,10 +1316,14 @@ export interface GeminiAdapterDeps {
 /** Build a Gemini `LlmProvider`. Exposed as `geminiAdapter`; the factory enables DI for 1.F. */
 export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
   const transport = deps.transport ?? sdkTransport;
-  return {
+  return trackNativeInvocation({
     id: PROVIDER,
     supports: GEMINI_SUPPORTS,
-    async generate(req: LlmRequest, key: string): Promise<LlmResult> {
+    async generate(
+      req: LlmRequest,
+      key: string,
+      options?: LlmInvocationOptions,
+    ): Promise<LlmResult> {
       const owned = prepareOwnedRequest(req, PROVIDER, 'official');
       req = owned.request;
       assertSupported(PROVIDER, GEMINI_SUPPORTS, req); // fail fast on an unsupported feature
@@ -1325,7 +1332,9 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
       try {
         const lowered = lowerGeminiRequest(mutableOwnedRequest(req), owned.plan);
         const applicable = billingApplicability(req, lowered);
-        const response = await transport.generate(lowered, key);
+        const pending = transport.generate(lowered, key);
+        options?.chatDispatched?.();
+        const response = await pending;
         usage = mapUsage(response.usageMetadata, applicable);
         if (hasInlineMedia(response.candidates)) {
           usage = requireMediaUsage(usage, { ...applicable, unreportedMedia: true });
@@ -1352,7 +1361,11 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
         });
       }
     },
-    stream(req: LlmRequest, key: string): AsyncIterable<StreamChunk> {
+    stream(
+      req: LlmRequest,
+      key: string,
+      options?: LlmInvocationOptions,
+    ): AsyncIterable<StreamChunk> {
       let owned: ReturnType<typeof prepareOwnedRequest>;
       try {
         owned = prepareOwnedRequest(req, PROVIDER, 'official');
@@ -1379,7 +1392,13 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
       assertMediaCapabilities(PROVIDER, GEMINI_SUPPORTS, req); // per-modality input/output gate (ADR-0031, 1.AE)
       assertNoStreamingMediaOutput(PROVIDER, req); // media-out is generate()-only; streaming triad deferred (ADR-0046 §4)
       const lowered = lowerGeminiRequest(mutableOwnedRequest(req), owned.plan);
-      return streamChunks(transport, lowered, key, billingApplicability(req, lowered));
+      return streamChunks(
+        transport,
+        lowered,
+        key,
+        billingApplicability(req, lowered),
+        options?.chatDispatched?.bind(options),
+      );
     },
     /**
      * Live model discovery (ADR-0064 §1) over the injected transport's `listModels` (default wraps
@@ -1465,7 +1484,7 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
     // ADR-0062 context-compaction seam — the shared defaults (Gemini's countTokens endpoint could specialize
     // estimateTokens later; current requests drive live context estimates, usage drives realized billing).
     ...CONTEXT_SEAM_DEFAULTS,
-  };
+  });
 }
 
 /** The production Gemini adapter. */

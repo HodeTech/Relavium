@@ -665,6 +665,15 @@ function prepareRequest<T>(prepare: () => T): T {
   }
 }
 
+function estimateOwnedInput(request: LlmRequest): number {
+  return estimateRequestTokens({
+    system: request.system ?? '',
+    messages: request.messages,
+    ...(request.tools === undefined ? {} : { tools: request.tools }),
+    ...(request.responseFormat === undefined ? {} : { responseFormat: request.responseFormat }),
+  });
+}
+
 function measureOwnedRequest(
   request: LlmRequest,
   attemptableEntries: readonly FallbackPlanEntry[],
@@ -674,12 +683,7 @@ function measureOwnedRequest(
     attemptableEntries: Object.freeze([...attemptableEntries]),
     ...(attemptableEntries[0] === undefined ? {} : { firstEntry: attemptableEntries[0] }),
     // Ownership is wider than this existing input-price subset (ADR-0102 clarification).
-    inputTokensEstimate: estimateRequestTokens({
-      system: request.system ?? '',
-      messages: request.messages,
-      ...(request.tools === undefined ? {} : { tools: request.tools }),
-      ...(request.responseFormat === undefined ? {} : { responseFormat: request.responseFormat }),
-    }),
+    inputTokensEstimate: estimateOwnedInput(request),
   });
 }
 
@@ -2478,9 +2482,15 @@ async function driveAgentTurn(
     ...(params.onRequestInvoked === undefined
       ? {}
       : {
-          onProviderInvoked: (info: PreAttemptInfo) =>
+          onProviderInvoked: (info: PreAttemptInfo, request: LlmRequest) =>
             params.onRequestInvoked?.({
-              totalTokens: round.inputTokensEstimate,
+              totalTokens:
+                request.system === round.request.system &&
+                request.messages === round.request.messages &&
+                request.tools === round.request.tools &&
+                request.responseFormat === round.request.responseFormat
+                  ? round.inputTokensEstimate
+                  : estimateOwnedInput(request),
               cacheEnabled: info.cacheWritePossible === true,
             }),
         }),
