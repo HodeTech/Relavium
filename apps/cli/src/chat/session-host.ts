@@ -657,8 +657,7 @@ function buildSessionRuntime(
             );
         },
       });
-      if (skills?.claimLimitNotice() === true)
-        ownedContextFault?.('Active context is full. Stop an item in /skills.');
+      for (const notice of skills?.claimToolNotices() ?? []) ownedContextFault?.(notice);
       for (const path of nativeFileTouches(outcome.output)) {
         if (ctx.signal?.aborted === true) break;
         try {
@@ -672,9 +671,9 @@ function buildSessionRuntime(
               `${result.limited} workspace context sources did not fit the activation limits.`,
             );
           }
-          if (result !== undefined && result.activated > 0) {
+          for (const { kind, path: name } of result?.activated ?? []) {
             ownedContextFault?.(
-              `Workspace sources queued for the next turn: ${result.activated} · /context`,
+              `${kind} active: ${sanitizeUntrustedInline(name)} · from the next turn · /context`,
             );
           }
           if (
@@ -809,7 +808,7 @@ function buildSessionRuntime(
             opts.instructions.mode === 'off'
               ? (opts.instructions.extraFiles ?? [])
               : opts.instructions.config.extraFiles,
-          discovery: () => instructions?.loader.current(),
+          discovery: () => instructions?.loader.writeFloorDiscovery(),
         })
       : undefined;
   let contextAnnounced = false;

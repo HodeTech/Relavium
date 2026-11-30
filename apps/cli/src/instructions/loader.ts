@@ -2,6 +2,7 @@ import { setImmediate as waitForImmediate } from 'node:timers/promises';
 
 import { parseSkillHeader } from '@relavium/core';
 import { estimateTextTokens } from '@relavium/llm';
+import { SKILL_BOUNDS } from '@relavium/shared';
 
 import { resolveWorkRoot, type WorkRoot } from '../config/work-root.js';
 import {
@@ -18,6 +19,7 @@ import {
   includedSources,
   newIncludeBudget,
   projectIncludes,
+  retainIncludedTree,
   type IncludeParent,
 } from './includes.js';
 import { budgetInstructions, type InstructionBudget } from './budget.js';
@@ -109,6 +111,8 @@ export interface InstructionSnapshot {
   readonly skills?: SkillsInventory;
   readonly skillFolders?: readonly string[];
   readonly approvedIncludes?: ReadonlySet<string>;
+  readonly discoveredIncludes?: readonly IncludeVersion[];
+  readonly staticIncludes?: StaticIncludes;
   readonly includeIssues?: number;
   readonly paths: readonly DiscoveredInstructionPath[];
   readonly notices: readonly InstructionNoticeFact[];
@@ -121,8 +125,49 @@ export interface InstructionSnapshot {
 const MAX_PROCESS_SKIPS = 2_048;
 const processSkips = new Map<string, string>();
 
-function sourceVersion(source: InstructionSource): string {
+type IncludeVersion = InstructionSubject & Pick<InstructionSource, 'sha256' | 'realDigest'>;
+type StaticIncludes = ReadonlyMap<
+  InstructionSource,
+  NonNullable<ReturnType<typeof discoverIncludes>>
+>;
+
+function includeVersion(source: InstructionSource): IncludeVersion {
+  const { path, layer, rootKey, ledgerPath, includedFrom, sha256, realDigest } = source;
+  return {
+    path,
+    layer,
+    rootKey,
+    ledgerPath,
+    sha256,
+    realDigest,
+    ...(includedFrom === undefined ? {} : { includedFrom }),
+  };
+}
+
+function sourceVersion(source: IncludeVersion): string {
   return `${instructionLedgerKey(sourceConsentKey(source))}\0${source.realDigest}\0${source.sha256}`;
+}
+
+function includeBranch<T extends InstructionSubject>(
+  sources: readonly T[],
+  root: InstructionSubject,
+): ReadonlySet<T> {
+  const included = new Set<T>();
+  const paths = new Set([root.path]);
+  for (let depth = 0; depth <= SKILL_BOUNDS.includeDepth; depth++) {
+    for (const source of sources) {
+      if (
+        source.rootKey === root.rootKey &&
+        (source.includedFrom === undefined
+          ? source.path === root.path
+          : paths.has(source.includedFrom))
+      ) {
+        included.add(source);
+        paths.add(source.path);
+      }
+    }
+  }
+  return included;
 }
 
 function skipForProcess(source: InstructionSource): void {
@@ -200,6 +245,8 @@ export class InstructionLoader {
   private flight: Promise<InstructionSnapshot> | undefined;
   private readonly ledger: InstructionLedger;
   private readonly additionalIncludes: Set<string>;
+  private readonly additionalPaths: Map<string, DiscoveredInstructionPath>;
+  private pathsLimited: boolean;
   private readonly cwd: string;
   private readonly home: string;
   private readonly now: () => number;
@@ -212,11 +259,37 @@ export class InstructionLoader {
     this.estimates = new Map(retained?.estimates);
     this.pendingWithdrawals = new Set(retained?.pendingWithdrawals);
     this.additionalIncludes = new Set(retained?.additionalIncludes);
+    this.additionalPaths = new Map(retained?.additionalPaths);
+    this.pathsLimited = retained?.pathsLimited ?? false;
     this.ledger = new InstructionLedger(home, now);
   }
 
   current(): InstructionSnapshot | undefined {
     return this.snapshot;
+  }
+
+  observeAdditionalPaths(paths: readonly DiscoveredInstructionPath[]): void {
+    for (const path of paths) {
+      const key = path.absolutePath + '\0' + (path.realPath ?? '') + '\0' + (path.identity ?? '');
+      if (this.additionalPaths.has(key)) continue;
+      if (this.additionalPaths.size >= SKILL_BOUNDS.visitedNames) {
+        this.pathsLimited = true;
+        break;
+      }
+      this.additionalPaths.set(key, path);
+    }
+  }
+
+  writeFloorDiscovery() {
+    const snapshot = this.snapshot;
+    return snapshot === undefined || this.additionalPaths.size === 0
+      ? snapshot
+      : {
+          root: snapshot.root,
+          paths: [...snapshot.paths, ...this.additionalPaths.values()],
+          skillFolders: snapshot.skillFolders,
+          pathsLimited: this.pathsLimited,
+        };
   }
 
   /** Additional checked project bytes use the same ledger and confirmation as the startup snapshot. */
@@ -227,35 +300,15 @@ export class InstructionLoader {
     allowQuestion = true,
   ): Promise<ReadonlySet<InstructionSource>> {
     if (sources.length === 0 || option.mode === 'off') return new Set();
-    signal.throwIfAborted();
     if (option.mode === 'trust_flag') return new Set(sources);
     const ledger = this.ledger.read();
-    const allowed = new Set<InstructionSource>();
-    const questions: InstructionQuestion[] = [];
-    for (const source of sources) {
-      signal.throwIfAborted();
-      let verdict = evaluateInstruction(source, {
-        mode: option.mode,
-        config: option.config,
-        saved: savedInstructionConsent(ledger, source),
-        now: this.now(),
-        readBaseline: (hash) => this.ledger.readBaseline(hash),
-      });
-      if (verdict.kind === 'auto_accepted' && verdict.diff?.kind === 'known') {
-        const result = this.ledger.autoAccept([
-          { source, baselineId: verdict.baselineId, changed: verdict.changed },
-        ])[0];
-        if (result !== 'saved') verdict = { kind: 'needs_consent', reasons: ['new'] };
-      }
-      if (verdict.kind === 'needs_consent') {
-        if (allowQuestion && !processSkips.has(sourceVersion(source)))
-          questions.push({
-            source,
-            verdict,
-            tokensRead: Math.min(source.tokens, option.config.maxFileTokens),
-          });
-      } else if (verdict.kind !== 'skipped') allowed.add(source);
-    }
+    const { allowed, questions } = this.evaluateAdditional(
+      sources,
+      option,
+      ledger,
+      signal,
+      allowQuestion,
+    );
     if (option.mode !== 'interactive' || questions.length === 0) return allowed;
     const choice = await option.confirm(
       { questions, purpose: 'load', ledgerUnreadable: ledger.kind === 'unavailable' },
@@ -268,6 +321,48 @@ export class InstructionLoader {
       for (const source of approved) allowed.add(source);
     } else for (const { source } of questions) skipForProcess(source);
     return allowed;
+  }
+
+  private evaluateAdditional(
+    sources: readonly InstructionSource[],
+    option: Extract<InstructionsOption, { readonly config: unknown }>,
+    ledger: InstructionLedgerRead | undefined,
+    signal: AbortSignal,
+    allowQuestion = true,
+  ) {
+    const allowed = new Set<InstructionSource>();
+    const questions: InstructionQuestion[] = [];
+    for (const source of sources) {
+      signal.throwIfAborted();
+      if (option.mode === 'trust_flag') {
+        allowed.add(source);
+        continue;
+      }
+      if (this.pendingWithdrawals.has(instructionLedgerKey(sourceConsentKey(source)))) continue;
+      if (option.mode === 'interactive' && processSkips.has(sourceVersion(source))) continue;
+      let verdict = evaluateInstruction(source, {
+        mode: option.mode,
+        config: option.config,
+        saved: ledger === undefined ? undefined : savedInstructionConsent(ledger, source),
+        now: this.now(),
+        readBaseline: (hash) => this.ledger.readBaseline(hash),
+      });
+      if (verdict.kind === 'auto_accepted' && verdict.diff?.kind === 'known') {
+        const result = this.ledger.autoAccept([
+          { source, baselineId: verdict.baselineId, changed: verdict.changed },
+        ])[0];
+        if (result !== 'saved') verdict = { kind: 'needs_consent', reasons: ['new'] };
+      }
+      if (verdict.kind === 'needs_consent') {
+        if (allowQuestion)
+          questions.push({
+            source,
+            verdict,
+            tokensRead: Math.min(source.tokens, option.config.maxFileTokens),
+          });
+      } else if (verdict.kind !== 'skipped') allowed.add(source);
+    }
+    return { allowed, questions };
   }
 
   canRestoreAdditional(source: InstructionSource, option: InstructionsOption): boolean {
@@ -315,6 +410,7 @@ export class InstructionLoader {
       const tree = discoverIncludes(source, source.normalizedText, root, this.home, budget);
       return tree === undefined ? [] : includedSources(tree);
     });
+    this.observeAdditionalPaths(budget.paths);
     const admitted = await this.admitAdditional(targets, option, signal);
     for (const child of admitted) {
       this.additionalIncludes.add(sourceVersion(child));
@@ -334,14 +430,9 @@ export class InstructionLoader {
   ) {
     const snapshot = this.snapshot;
     if (snapshot?.root === undefined || option.mode === 'off') return undefined;
-    const tree = discoverIncludes(
-      parent,
-      body,
-      snapshot.root,
-      this.home,
-      newIncludeBudget(),
-      skill,
-    );
+    const budget = newIncludeBudget();
+    const tree = discoverIncludes(parent, body, snapshot.root, this.home, budget, skill);
+    this.observeAdditionalPaths(budget.paths);
     if (tree === undefined) return undefined;
     const ledger = option.mode === 'trust_flag' ? undefined : this.ledger.read();
     return projectIncludes(tree, (source) => {
@@ -392,32 +483,32 @@ export class InstructionLoader {
       const tree = discoverIncludes(source, body, root, this.home, budget, shape?.skill);
       if (tree !== undefined) trees.set(source, tree);
     }
+    if (signal !== undefined) this.observeAdditionalPaths(budget.paths);
     return trees;
   }
 
-  private async expandIncludes(
+  private projectIncludeTrees(
     entries: readonly InstructionEntry[],
-    scan: SkillsScan | undefined,
+    trees: ReturnType<InstructionLoader['findIncludeTrees']>,
+    allowed: ReadonlySet<InstructionSource>,
     option: InstructionsOption,
-    root: WorkRoot,
     onDemand: ReadonlySet<InstructionSource>,
-    signal: AbortSignal,
   ) {
-    const trees = this.findIncludeTrees(
-      entries.flatMap((entry) => (entry.status === 'loaded' ? [entry.source] : [])),
-      scan,
-      root,
-      signal,
-    );
     if (trees.size === 0) return undefined;
-    const sources = [...trees.values()].flatMap(includedSources);
-    const allowed = await this.admitAdditional(sources, option, signal);
+    const staticIncludes = new Map<
+      InstructionSource,
+      NonNullable<ReturnType<typeof discoverIncludes>>
+    >();
     const visible = entries.flatMap((entry): InstructionEntry[] => {
       if (entry.source.kind !== 'source') return [entry];
       if (onDemand.has(entry.source)) return [];
       const tree = trees.get(entry.source);
       if (tree === undefined || entry.status !== 'loaded') return [entry];
       const projected = projectIncludes(tree, (child) => allowed.has(child));
+      staticIncludes.set(
+        entry.source,
+        retainIncludedTree(tree, (child) => allowed.has(child)),
+      );
       return [
         { ...entry, source: { ...entry.source, model: projected.model, tokens: projected.tokens } },
         ...projected.children.map(
@@ -429,11 +520,15 @@ export class InstructionLoader {
         ),
       ];
     });
-    const issues = [...trees.values()].reduce(
-      (total, tree) => total + includeIssueCount(tree, (child) => allowed.has(child)),
+    const live = new Set(
+      entries.flatMap((entry) => (entry.status === 'loaded' ? [entry.source] : [])),
+    );
+    const issues = [...trees].reduce(
+      (total, [source, tree]) =>
+        total + (live.has(source) ? includeIssueCount(tree, (child) => allowed.has(child)) : 0),
       0,
     );
-    return { visible, approved: new Set([...allowed].map(sourceVersion)), issues };
+    return { visible, approved: new Set([...allowed].map(sourceVersion)), issues, staticIncludes };
   }
 
   /** No filesystem work runs synchronously on the first-paint or render call path. */
@@ -614,6 +709,20 @@ export class InstructionLoader {
       } else slots.push({ status: 'loaded', source, verdict });
     }
 
+    const trees =
+      option.skills?.enabled === true
+        ? this.findIncludeTrees(
+            slots.flatMap((slot) =>
+              !('status' in slot) || slot.status === 'loaded' ? [slot.source] : [],
+            ),
+            skillScan,
+            root,
+            signal,
+          )
+        : new Map<InstructionSource, NonNullable<ReturnType<typeof discoverIncludes>>>();
+    const children = [...trees.values()].flatMap(includedSources);
+    const included = this.evaluateAdditional(children, option, ledger, signal);
+    questions.push(...included.questions);
     const ifApproved =
       questions.length === 0
         ? undefined
@@ -645,6 +754,7 @@ export class InstructionLoader {
                   ...question,
                   tokensRead:
                     anticipated.get(question.source) ??
+                    question.tokensRead ??
                     (header === undefined
                       ? 0
                       : estimateTextTokens(`- ${header.name}: ${header.description}`)),
@@ -679,6 +789,9 @@ export class InstructionLoader {
       );
       if (recorded === 'saved') ledgerWritten = true;
       if (recorded === 'full' || recorded === 'unavailable') warnings.add(recorded);
+      for (const { source } of included.questions) included.allowed.add(source);
+    } else {
+      for (const { source } of included.questions) skipForProcess(source);
     }
     const entries = slots.map((slot): InstructionEntry => {
       if ('status' in slot) return slot;
@@ -690,10 +803,11 @@ export class InstructionLoader {
     const declined = entries.filter(
       (entry) => entry.status === 'skipped' && entry.reason === 'by_choice',
     ).length;
-    const includes =
-      option.skills?.enabled === true
-        ? await this.expandIncludes(entries, skillScan, option, root, onDemand, signal)
-        : undefined;
+    const includes = this.projectIncludeTrees(entries, trees, included.allowed, option, onDemand);
+    if (option.mode === 'headless')
+      headlessSkips.push(
+        ...children.filter((source) => !included.allowed.has(source)).map(({ path }) => path),
+      );
     const budget =
       includes !== undefined
         ? planBudget(includes.visible, option.config)
@@ -736,7 +850,12 @@ export class InstructionLoader {
           }),
       ...(includes === undefined
         ? {}
-        : { approvedIncludes: includes.approved, includeIssues: includes.issues }),
+        : {
+            approvedIncludes: includes.approved,
+            discoveredIncludes: children.map(includeVersion),
+            staticIncludes: includes.staticIncludes,
+            includeIssues: includes.issues,
+          }),
       paths: [...files.paths, ...(skillScan?.paths ?? [])],
       chainCut: files.chainCut,
       budget,
@@ -806,13 +925,16 @@ export class InstructionLoader {
       const entry = [...scan.skills, ...scan.rules].find(
         (entry) => entry.status === 'checked' && entry.path === path,
       );
-      return { entry, paths: scan.paths };
+      return { entry, scan };
     };
     signal.throwIfAborted();
-    const { entry } = current();
+    const { entry, scan } = current();
     if (entry?.status !== 'checked') return 'stale';
     const source = entry.source;
     const ledger = this.ledger.read();
+    const trees = this.findIncludeTrees([source], scan, root, signal);
+    const children = [...trees.values()].flatMap(includedSources);
+    const included = this.evaluateAdditional(children, option, ledger, signal);
     const saved = savedInstructionConsent(ledger, source);
     const digest = saved?.baseline?.sha256;
     const diff = digest === undefined ? undefined : this.compareApproved(source, digest, 60);
@@ -843,6 +965,7 @@ export class InstructionLoader {
               ...(diff === undefined ? {} : { diff }),
             },
           },
+          ...included.questions,
         ],
       },
       signal,
@@ -850,12 +973,17 @@ export class InstructionLoader {
     signal.throwIfAborted();
     if (choice !== 'approve') return 'skipped';
     if (this.snapshot !== snapshot || this.flight !== undefined) return 'stale';
-    const { entry: next, paths } = current();
+    const { entry: next, scan: checked } = current();
     if (next?.status !== 'checked' || sourceVersion(next.source) !== sourceVersion(source))
       return 'stale';
-    const result = this.ledger.approve([source], 'trust_command');
+    const result = this.ledger.approve(
+      [source, ...included.questions.map((question) => question.source)],
+      'trust_command',
+    );
     if (result !== 'saved') return result;
     processSkips.delete(sourceVersion(source));
+    for (const { source: child } of included.questions) included.allowed.add(child);
+    const paths = checked.paths;
     const refreshed = new Set(paths.map(({ absolutePath }) => absolutePath));
     const skills: SkillsInventory = {
       ...snapshot.skills,
@@ -866,19 +994,46 @@ export class InstructionLoader {
         item.path === path && 'file' in entry ? settledRule(entry, true) : item,
       ),
     };
-    const entries =
-      'file' in entry
-        ? [
-            ...snapshot.entries.filter((item) => item.source.path !== path),
-            ...(entry.header.mode === 'always'
-              ? [{ status: 'loaded', source, verdict: { kind: 'approved' } } as const]
-              : []),
-          ]
-        : snapshot.entries;
+    const branch = includeBranch(
+      snapshot.entries.flatMap(({ source: item }) => (item.kind === 'source' ? [item] : [])),
+      source,
+    );
+    const retained = snapshot.entries.filter(
+      ({ source: item }) => item.kind !== 'source' || !branch.has(item),
+    );
+    const admitted: readonly InstructionEntry[] =
+      'file' in entry && entry.header.mode === 'always'
+        ? [{ status: 'loaded', source, verdict: { kind: 'approved' } }]
+        : [];
+    const projected = this.projectIncludeTrees(
+      admitted,
+      trees,
+      included.allowed,
+      option,
+      new Set(),
+    );
+    const entries = [...retained, ...(projected?.visible ?? admitted)];
+    const previous = snapshot.discoveredIncludes ?? [];
+    const priorBranch = includeBranch(previous, source);
+    const staticIncludes = new Map(
+      [...(snapshot.staticIncludes ?? [])].filter(
+        ([parent]) => parent.rootKey !== source.rootKey || parent.path !== source.path,
+      ),
+    );
+    for (const [parent, tree] of projected?.staticIncludes ?? []) staticIncludes.set(parent, tree);
     this.snapshot = {
       ...snapshot,
       skills,
       entries,
+      staticIncludes,
+      discoveredIncludes: [
+        ...previous.filter((item) => !priorBranch.has(item)),
+        ...children.map(includeVersion),
+      ],
+      approvedIncludes: new Set([
+        ...(snapshot.approvedIncludes ?? []),
+        ...[...included.allowed].map(sourceVersion),
+      ]),
       paths: [...snapshot.paths.filter((old) => !refreshed.has(old.absolutePath)), ...paths],
       ...('folder' in next
         ? { skillFolders: [...new Set([...(snapshot.skillFolders ?? []), next.folder.path])] }
@@ -962,6 +1117,15 @@ export class InstructionLoader {
     return this.ledger.read();
   }
 
+  isAdmittedInclude(item: IncludeVersion): boolean {
+    const version = sourceVersion(item);
+    return (
+      this.snapshot?.approvedIncludes?.has(version) === true &&
+      !processSkips.has(version) &&
+      !this.withdrawalPending(item)
+    );
+  }
+
   withdraw(source: InstructionSubject, option: InstructionsOption, active = false): boolean {
     const snapshot = this.snapshot;
     if (option.mode !== 'interactive' || snapshot === undefined || this.flight !== undefined)
@@ -980,6 +1144,7 @@ export class InstructionLoader {
     if (
       !active &&
       onDemand === undefined &&
+      snapshot.discoveredIncludes?.some(matches) !== true &&
       !snapshot.entries.some((entry) => entry.source.kind === 'source' && matches(entry.source))
     )
       return false;
@@ -995,11 +1160,43 @@ export class InstructionLoader {
     for (const version of this.additionalIncludes)
       if (version.startsWith(key + '\0')) this.additionalIncludes.delete(version);
     const ownsContent = source.layer !== 'global' || source.includedFrom !== undefined;
-    const entries: InstructionEntry[] = snapshot.entries.map((entry) =>
+    let entries: InstructionEntry[] = snapshot.entries.map((entry) =>
       entry.source.kind === 'source' && matches(entry.source) && ownsContent
         ? { status: 'skipped', source: entry.source, reason: 'revoked' }
         : entry,
     );
+    let staticIncludes = snapshot.staticIncludes;
+    if (ownsContent && staticIncludes !== undefined && staticIncludes.size > 0) {
+      const trees = new Map<InstructionSource, NonNullable<ReturnType<typeof discoverIncludes>>>();
+      const loaded = new Map(
+        entries.flatMap((entry) =>
+          entry.status === 'loaded' && entry.source.includedFrom === undefined
+            ? [[sourceVersion(entry.source), entry]]
+            : [],
+        ),
+      );
+      const allowed = new Set<InstructionSource>();
+      const replaced = new Set<InstructionEntry>();
+      const parents: InstructionEntry[] = [];
+      for (const [parent, tree] of staticIncludes) {
+        const entry = loaded.get(sourceVersion(parent));
+        if (entry === undefined) continue;
+        trees.set(parent, tree);
+        replaced.add(entry);
+        parents.push({ ...entry, source: parent });
+        for (const child of includedSources(tree)) if (!matches(child)) allowed.add(child);
+      }
+      const projected = this.projectIncludeTrees(parents, trees, allowed, option, new Set());
+      staticIncludes = projected?.staticIncludes ?? new Map();
+      entries = [
+        ...entries.filter(
+          (entry) =>
+            !replaced.has(entry) &&
+            (entry.status !== 'loaded' || entry.source.includedFrom === undefined),
+        ),
+        ...(projected?.visible ?? parents),
+      ];
+    }
     const inventory = snapshot.skills;
     const skills =
       onDemand === undefined || inventory === undefined || !ownsContent
@@ -1024,6 +1221,7 @@ export class InstructionLoader {
       ledger,
       notices: [],
       ...(skills === undefined ? {} : { skills }),
+      ...(staticIncludes === undefined ? {} : { staticIncludes }),
       ...(snapshot.approvedIncludes === undefined
         ? {}
         : {

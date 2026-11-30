@@ -98,6 +98,32 @@ it('keeps model opens in-turn until committed and never includes their bodies in
   expect(store.load()).toMatchObject([{ kind: 'skill', state: 'active', activatedSeq: 12 }]);
 });
 
+it('keeps a fitting required skill when the optional omission frames do not fit', () => {
+  const { open, capture, cwd } = fixture();
+  for (let index = 0; index < 30; index++) {
+    const name = `optional-${index}`;
+    const dir = join(cwd, '.agents', 'skills', name);
+    mkdirSync(dir);
+    writeFileSync(
+      join(dir, 'SKILL.md'),
+      `---\nname: ${name}\ndescription: Check an optional example.\n---\nOrdinary optional guidance.\n`,
+    );
+  }
+  const actor = open();
+  actor.prepareTurn();
+  for (let index = 0; index < 30; index++)
+    expect(actor.stageSkill(`optional-${index}`, true)).toBe('active');
+  actor.commitIdle(0);
+  actor.prepareTurn();
+  expect(actor.requireSkill('release')).toBe('active');
+  const request = capture(2_000);
+  expect(request.requiredContext).toBe(true);
+  expect(request.tokens).toBeLessThanOrEqual(500);
+  const text = request.sections.map(unwrapUntrusted).join('');
+  expect(text).toContain('Private checklist.');
+  expect(text).not.toContain('Ordinary optional guidance.');
+});
+
 it('requires explicit skill text to fit and publishes no staged body after a refusal', () => {
   const { open, capture } = fixture();
   const actor = open();

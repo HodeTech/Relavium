@@ -1,0 +1,153 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { resolveConfig } from '../config/resolve.js';
+import { resolveWorkRoot } from '../config/work-root.js';
+import { InstructionLoader, type InstructionConsentDelegate } from '../instructions/loader.js';
+import { instructionsOptionFor } from '../instructions/options.js';
+import { settleSkillsScan } from '../skills/inventory.js';
+import { scanSkills } from '../skills/scan.js';
+import { reportRig, settleWork } from './report.test-support.js';
+import { openSkillsPopup } from './skills-session.js';
+
+describe('Skills popup on the real host', () => {
+  let folder: string;
+  let cwd: string;
+  let home: string;
+  let skill: string;
+
+  beforeEach(() => {
+    folder = realpathSync.native(mkdtempSync(join(tmpdir(), 'relavium-skills-popup-')));
+    cwd = join(folder, 'project');
+    home = join(folder, 'operator');
+    skill = join(cwd, '.agents', 'skills', 'release');
+    mkdirSync(home);
+    mkdirSync(skill, { recursive: true });
+  });
+  afterEach(() => rmSync(folder, { recursive: true, force: true }));
+
+  function manifest(body: string): void {
+    writeFileSync(
+      join(skill, 'SKILL.md'),
+      '---\nname: release\ndescription: Review releases.\n---\n' + body,
+    );
+  }
+
+  function inventory() {
+    const scan = scanSkills(resolveWorkRoot(cwd, home), home);
+    return settleSkillsScan(
+      scan,
+      new Set(scan.skills.flatMap((entry) => (entry.status === 'checked' ? [entry.source] : []))),
+    );
+  }
+
+  it('shows where to create sources from the empty Home tabs', async () => {
+    const rig = reportRig();
+    openSkillsPopup({
+      host: rig.host,
+      origin: 'home',
+      skills: { read: inventory },
+      turnInFlight: () => false,
+    });
+    await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
+    rig.show();
+    rig.clock.advance(600);
+    rig.press('', { rightArrow: true });
+    expect(rig.words()).toContain('.relavium/rules');
+  });
+
+  it('lets Home inspect without mutation and closes a chat popup after a successful use', async () => {
+    manifest('Review the prepared checklist.');
+    const landing = reportRig();
+    openSkillsPopup({
+      host: landing.host,
+      origin: 'home',
+      skills: { read: inventory },
+      turnInFlight: () => false,
+    });
+    await vi.waitFor(() => expect(landing.words()).toContain('Review releases.'));
+    landing.show();
+    landing.clock.advance(600);
+    landing.press('u');
+    expect(landing.host.getSnapshot().open).toBe(true);
+    landing.press('', { return: true });
+    await vi.waitFor(() => expect(landing.words()).toContain('SKILL.md'));
+    expect(landing.controls()).toEqual(['c']);
+
+    const chat = reportRig();
+    const use = vi.fn(() => ({ used: true, text: 'Skill "release" is active.' }));
+    openSkillsPopup({
+      host: chat.host,
+      origin: 'chat',
+      skills: { read: inventory, use },
+      turnInFlight: () => false,
+    });
+    await vi.waitFor(() => expect(chat.words()).toContain('Review releases.'));
+    chat.show();
+    chat.clock.advance(600);
+    chat.press('u');
+    await vi.waitFor(() => expect(chat.host.getSnapshot().open).toBe(false));
+    expect(use).toHaveBeenCalledOnce();
+  });
+
+  it('discloses each checked include on the user-started consent flow before it can save', async () => {
+    manifest('Follow the guide.\n@include guide.md\n');
+    writeFileSync(join(skill, 'guide.md'), 'Review the prepared sign-off.\n');
+    const config = resolveConfig({});
+    const option = instructionsOptionFor(
+      config.instructions,
+      {},
+      () => Promise.resolve('skip'),
+      config.skills,
+    );
+    const hold = new InstructionLoader(cwd, home, () => 0);
+    const headless = instructionsOptionFor(config.instructions, {}, undefined, config.skills);
+    await hold.load(headless, new AbortController().signal);
+    const rig = reportRig();
+    const results: string[] = [];
+    const approve = async (
+      path: string,
+      confirm: InstructionConsentDelegate,
+      signal: AbortSignal,
+    ) => {
+      const result = await hold.approveSkillSource(path, option, confirm, signal);
+      results.push(result);
+      return { saved: result === 'saved', text: result };
+    };
+    openSkillsPopup({
+      host: rig.host,
+      origin: 'chat',
+      turnInFlight: () => false,
+      skills: {
+        read: () => hold.current()?.skills,
+        use: () => ({ used: false, text: 'Unavailable.' }),
+        approve,
+      },
+    });
+    await vi.waitFor(() => expect(rig.words()).toContain('Review releases.'));
+    rig.show();
+    rig.clock.advance(600);
+    rig.press('a');
+    await vi.waitFor(() => expect(rig.host.getSnapshot().depth).toBe(2));
+    const pages = rig.host.getSnapshot().frame?.spec.steps.length ?? 0;
+    const words = [];
+    for (let index = 0; index < pages - 1; index++) {
+      words.push(rig.words());
+      rig.show();
+      rig.clock.advance(900);
+      rig.press('', { return: true });
+    }
+    expect(words.join('\n')).toContain('guide.md');
+    expect(results).toEqual([]);
+    rig.show();
+    rig.clock.advance(2100);
+    rig.press('y', { ctrl: true });
+    await settleWork();
+    await vi.waitFor(() => expect(results).toEqual(['saved']));
+    expect(hold.current()?.discoveredIncludes?.[0]).toMatchObject({
+      path: '.agents/skills/release/guide.md',
+    });
+  });
+});

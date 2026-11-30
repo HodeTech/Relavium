@@ -301,6 +301,7 @@ export function readNestedInstruction(
   home: string,
   path: string,
   extraFiles: readonly string[],
+  observe?: (path: DiscoveredInstructionPath) => void,
 ): InstructionSource | undefined {
   if (
     root.via === 'none' ||
@@ -314,6 +315,11 @@ export function readNestedInstruction(
   const absolutePath = join(root.root, ...path.split('/'));
   const route = inspectInstructionPath(absolutePath, jail);
   if (route.kind !== 'checked') return undefined;
+  observe?.({
+    absolutePath,
+    realPath: route.real,
+    identity: instructionIdentity(route.stat, route.real),
+  });
   const source = loadCandidate(
     { path, absolutePath, layer: 'nested', depth: path.split('/').length - 1, jail, route },
     [],

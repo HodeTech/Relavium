@@ -63,7 +63,7 @@ export class ChatSkills implements SkillSessionPort {
   #hydrated = false;
   #catalog: { window: number | undefined; value: SkillCatalog } | undefined;
   #changed: string[] = [];
-  #limitNotice = false;
+  #toolNotices: string[] = [];
   #restoreNested: ((item: SessionActiveContextItem) => InstructionSource | undefined) | undefined;
   #includeProjection: ActiveIncludeProjector | undefined;
 
@@ -180,10 +180,8 @@ export class ChatSkills implements SkillSessionPort {
     return this.#changed.splice(0);
   }
 
-  claimLimitNotice(): boolean {
-    const limited = this.#limitNotice;
-    this.#limitNotice = false;
-    return limited;
+  claimToolNotices(): readonly string[] {
+    return this.#toolNotices.splice(0);
   }
 
   #read(entry: CheckedEntry): ActiveBody | undefined {
@@ -416,7 +414,9 @@ export class ChatSkills implements SkillSessionPort {
         if (++uses > SKILL_BOUNDS.usesPerTurn || name === null || signal?.aborted === true)
           return Promise.resolve(SKILL_UNAVAILABLE);
         const outcome = this.stageSkill(name, false);
-        if (outcome === 'limit') this.#limitNotice = true;
+        if (outcome === 'limit')
+          this.#toolNotices.push(`Too many active items: ${name} not loaded · /skills`);
+        if (outcome === 'active') this.#toolNotices.push(`skill ${name} loaded · /skills`);
         const entry = this.#skills.get(name);
         if (entry === undefined || (outcome !== 'active' && outcome !== 'already_active'))
           return Promise.resolve(SKILL_UNAVAILABLE);

@@ -24,7 +24,7 @@ export interface SkillsPort {
   readonly read: () => SkillsInventory | undefined | Promise<SkillsInventory | undefined>;
   readonly isActive?: (entry: SkillPopupRow) => boolean;
   readonly isSuppressed?: (entry: SkillPopupRow) => boolean;
-  readonly use?: (entry: SkillPopupRow) => string;
+  readonly use?: (entry: SkillPopupRow) => { readonly used: boolean; readonly text: string };
   readonly stop?: (entry: SkillPopupRow) => string;
   readonly needsApproval?: (name: string) => boolean;
   readonly invoke?: (input: string) => void | Promise<void>;

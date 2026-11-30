@@ -120,7 +120,11 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
       rows.push({
         id: 'empty',
         label:
-          inventory === undefined ? 'Skills are unavailable for this folder.' : 'No sources found.',
+          inventory === undefined
+            ? 'Skills are unavailable for this folder.'
+            : tab === 0
+              ? 'No skills found. Add a folder with SKILL.md under .agents/skills.'
+              : 'No rules found. Add a Markdown file under .relavium/rules.',
         section: true,
         enabled: false,
       });
@@ -223,7 +227,15 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
         work(context, async () => {
           if (turnInFlight()) return;
           let notice: string | undefined;
-          if (key === 'u') notice = skills.use?.(entry);
+          if (key === 'u') {
+            const used = skills.use?.(entry);
+            if (used?.used === true) {
+              context.notify(used.text);
+              context.close();
+              return;
+            }
+            notice = used?.text;
+          }
           if (key === 'd') notice = skills.stop?.(entry);
           if (key === 'a') {
             notice = (await approve(context, entry.path))?.text;

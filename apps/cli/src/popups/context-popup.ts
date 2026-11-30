@@ -37,7 +37,11 @@ const NUMBER = new Intl.NumberFormat('en-US');
 function managedStatus(item: ManagedContextRow): string {
   return [
     item.status,
-    ...(item.tokens === undefined ? [] : [`~${formatTokensCompact(item.tokens)} tokens`]),
+    ...(item.omitted
+      ? ['omitted from request']
+      : item.tokens === undefined
+        ? []
+        : [`~${formatTokensCompact(item.tokens)} tokens`]),
     ...(item.changed ? ['changed on disk'] : []),
   ].join(' · ');
 }
@@ -159,7 +163,8 @@ export function contextList(reading: ContextReading): PopupContent {
     });
   }
   if (reading.skills !== undefined) {
-    const { catalog, shortened, omitted, active, activeRules, invalid, limited } = reading.skills;
+    const { catalog, shortened, omitted, active, activeRules, activeOmitted, invalid, limited } =
+      reading.skills;
     rows.push({
       id: 'skills',
       label: `Skills · ${catalog} listed · ${active} active items`,
@@ -167,6 +172,9 @@ export function contextList(reading: ContextReading): PopupContent {
         ...(shortened > 0 ? [`${shortened} descriptions shortened`] : []),
         ...(omitted > 0 ? [`${omitted} omitted`] : []),
         ...(activeRules > 0 ? [`${activeRules} active rules`] : []),
+        ...(activeOmitted.size > 0
+          ? [`${activeOmitted.size} active items omitted from request`]
+          : []),
         ...(invalid > 0 ? [`${invalid} invalid`] : []),
         ...(limited ? ['scan limit reached'] : []),
         '/skills',
@@ -304,18 +312,19 @@ export function contextApprovalSpec(
   origin: PopupOrigin,
   skills = false,
 ): PopupSpec | undefined {
-  const source = request.questions[0]?.source;
   if (
     request.purpose !== 'approve_current' ||
-    request.questions.length !== 1 ||
-    source === undefined
+    request.questions.length === 0 ||
+    (!skills && request.questions.length !== 1)
   )
     return undefined;
   const width = popupInnerWidth(POPUP_FLOOR.columns, 'standard');
   const lines = [
-    ...instructionApprovalDisclosure(request, width),
-    'SHA-256',
-    ...wrapPopupText(source.sha256, width),
+    ...request.questions.flatMap((question) => [
+      ...instructionApprovalDisclosure({ ...request, questions: [question] }, width),
+      'SHA-256',
+      ...wrapPopupText(question.source.sha256, width),
+    ]),
     ...(request.ledgerUnreadable ? ['Saved approvals could not be checked.'] : []),
   ];
   const steps: PopupStep[] = [];
@@ -335,7 +344,9 @@ export function contextApprovalSpec(
       kind: 'report',
       lines: skills
         ? [
-            'Save approval for the exact file and target.',
+            request.questions.length === 1
+              ? 'Save approval for the exact file and target.'
+              : 'Save each file and its target as a separate approval.',
             'Headless runs can use this version.',
             'Skills give guidance. Commands still ask.',
           ]
@@ -362,7 +373,7 @@ export function withdrawInstructionLine(source: InstructionSubject): PopupConten
     kind: 'report',
     lines: [
       instructionDisplayPath(source.path),
-      source.layer === 'global'
+      source.layer === 'global' && source.includedFrom === undefined
         ? 'Future headless runs will ask for a fresh approval. Interactive chats still use your global instructions.'
         : 'This chat will drop the file before its next turn. A new load will ask for approval.',
     ].flatMap((line) => wrapPopupText(line, width)),

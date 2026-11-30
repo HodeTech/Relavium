@@ -21,7 +21,7 @@ import type { InstructionLayer } from '../instructions/discover.js';
 import type { ChatNotes } from '../notes/port.js';
 import { NOTES_ADVISORY, type NotesSection } from '../notes/projection.js';
 import { redactSourceExcerpt } from '../render/sanitize.js';
-import type { ActiveBody } from '../skills/active.js';
+import { activeKey, type ActiveBody } from '../skills/active.js';
 import type { ChatSkills } from '../skills/session.js';
 
 export const REQUEST_CONTEXT_FAULT_NOTICE =
@@ -322,6 +322,7 @@ export interface ChatRequestContext {
     readonly shortened: number;
     readonly active: number;
     readonly activeRules: number;
+    readonly activeOmitted: ReadonlySet<string>;
     readonly invalid: number;
     readonly limited: boolean;
   };
@@ -541,6 +542,7 @@ export function createChatRequestContext(
       shortened: 0,
       active: 0,
       activeRules: 0,
+      activeOmitted: new Set(),
       invalid: 0,
       limited: false,
     };
@@ -596,6 +598,7 @@ export function createChatRequestContext(
         const attrs = body.kind === 'skill' ? { name: body.label } : { path: body.label };
         skillSections.push({
           origin: 'active context',
+          sourceId: activeKey(body),
           ...(body === required ? { required: true } : {}),
           normal: sectionContent(frameActive(nonce, body, first)),
           cut: sectionContent(
@@ -608,7 +611,7 @@ export function createChatRequestContext(
         });
       }
       const prefix = [...projectedSections, ...skillSections];
-      let activeShown = active?.length ?? 0;
+      const activeOmitted = new Set<string>();
       const hasNotes = note !== undefined && note.body !== '';
       let notesShown = hasNotes;
       let env = prefix.length === 0 && !hasNotes ? environment.first : environment.following;
@@ -642,9 +645,9 @@ export function createChatRequestContext(
         sections,
         Number.POSITIVE_INFINITY,
         contextWindowTokens,
-        ({ instructionIndex, origin }) => {
+        ({ instructionIndex, origin, sourceId }) => {
           if (origin === 'notes') notesShown = false;
-          if (origin === 'active context') activeShown--;
+          if (origin === 'active context' && sourceId !== undefined) activeOmitted.add(sourceId);
           if (origin === 'skills catalog') {
             listed = 0;
             catalogFrameTokens = 0;
@@ -657,7 +660,7 @@ export function createChatRequestContext(
         stable.tokens > Math.floor(contextWindowTokens / 4)
       ) {
         notesShown = false;
-        activeShown = 0;
+        for (const body of active ?? []) activeOmitted.add(activeKey(body));
         hasRequiredContext = false;
         listed = 0;
         catalogFrameTokens = 0;
@@ -669,7 +672,30 @@ export function createChatRequestContext(
         const omitted = sectionContent(
           frameRequestContext(nonce, 'instructions', '', '', 0, { first: true, cut: true }),
         );
+        const requiredFrame =
+          required === undefined ? undefined : sectionContent(frameActive(nonce, required, true));
         if (
+          required !== undefined &&
+          requiredFrame !== undefined &&
+          requiredFrame.tokens + environment.following.tokens <= Math.floor(contextWindowTokens / 4)
+        ) {
+          env = environment.following;
+          hasRequiredContext = true;
+          activeOmitted.delete(activeKey(required));
+          stable = fitRequestContext(
+            [
+              {
+                origin: 'active context',
+                normal: requiredFrame,
+                cut: requiredFrame,
+                required: true,
+              },
+              { origin: 'host environment', normal: env },
+            ],
+            Number.POSITIVE_INFINITY,
+            contextWindowTokens,
+          );
+        } else if (
           prefix.length > 0 &&
           omitted.tokens + env.tokens <= Math.floor(contextWindowTokens / 4)
         ) {
@@ -707,6 +733,7 @@ export function createChatRequestContext(
         shortened: listed === 0 ? 0 : (catalog?.shortened ?? 0),
         active: active?.length ?? 0,
         activeRules: active?.filter(({ kind }) => kind === 'rule').length ?? 0,
+        activeOmitted,
         invalid:
           (skills?.inventory?.invalidSkillNames ?? 0) +
           [...(skills?.inventory?.skills ?? []), ...(skills?.inventory?.rules ?? [])].filter(
@@ -718,7 +745,7 @@ export function createChatRequestContext(
       const selected = new Set(stable.sections);
       privateSkillContext =
         catalogFrameTokens > 0 ||
-        activeShown > 0 ||
+        skillFacts.active > activeOmitted.size ||
         projectedSections.some(
           (section) =>
             (section.origin === 'rules' ||

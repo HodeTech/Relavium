@@ -172,7 +172,8 @@ export function createInstructionWriteFloor(options: {
     | {
         readonly root: WorkRoot | undefined;
         readonly paths: readonly DiscoveredInstructionPath[];
-        readonly skillFolders?: readonly string[];
+        readonly skillFolders?: readonly string[] | undefined;
+        readonly pathsLimited?: boolean;
       }
     | undefined;
   readonly probe?: InstructionFloorProbe;
@@ -218,6 +219,7 @@ export function createInstructionWriteFloor(options: {
       ];
       const current = options.discovery();
       const root = rootFor(current);
+      if (current?.pathsLimited === true) return true;
       if (names.length === 0) return true;
       if (names.some((name) => matches(name, root))) return true;
       for (const name of names) {
@@ -234,6 +236,7 @@ export function createInstructionWriteFloor(options: {
       const root = rootFor(current);
       const paths = new Set<string>();
       for (const raw of namedCommandPathOperands(argv)) {
+        if (current?.pathsLimited === true) return true;
         const path = resolve(cwd, raw);
         if (matches(path, root)) return true;
         if (root !== undefined) {

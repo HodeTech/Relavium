@@ -9,7 +9,7 @@ import {
   type InstructionEntry,
   type InstructionSnapshot,
 } from '../instructions/loader.js';
-import { activeSource, sameActiveVersion } from '../skills/active.js';
+import { activeKey, activeSource, sameActiveVersion } from '../skills/active.js';
 
 export const MEMORY_OFF_CONTEXT = 'Memory is off for this chat. No workspace context is sent.';
 
@@ -54,6 +54,7 @@ export interface ManagedContextRow {
   readonly tokens: number | undefined;
   readonly changed: boolean;
   readonly mayWithdraw: boolean;
+  readonly omitted: boolean;
 }
 
 export interface ContextPort {
@@ -71,6 +72,7 @@ function managedSources(
   session: InstructionSession,
   snapshot: InstructionSnapshot | undefined,
   disk: ReadonlyMap<string, InstructionSource>,
+  omitted: ReadonlySet<string>,
 ): readonly ManagedContextRow[] {
   if (snapshot?.skills === undefined) return [];
   const active = session.activeSources();
@@ -97,6 +99,7 @@ function managedSources(
               ? 'on a match'
               : 'on request',
       tokens: held?.tokens,
+      omitted: held !== undefined && omitted.has(activeKey(held)),
       changed: observed === undefined || !sameActiveVersion(source, observed),
       mayWithdraw: mayWithdraw(source),
     });
@@ -108,6 +111,7 @@ function managedSources(
         source: item,
         status: 'active',
         tokens: item.tokens,
+        omitted: omitted.has(activeKey(item)),
         changed: observed === undefined || !sameActiveVersion(item, observed),
         mayWithdraw: mayWithdraw(item),
       });
@@ -118,6 +122,7 @@ function managedSources(
         source: fragment.subject,
         status: 'active',
         tokens: fragment.tokens,
+        omitted: omitted.has(activeKey(item)),
         changed:
           observed === undefined ||
           observed.sha256 !== fragment.sha256 ||
@@ -125,6 +130,34 @@ function managedSources(
         mayWithdraw: mayWithdraw(fragment.subject),
       });
     }
+  }
+  const shownIncludes = new Set([
+    ...snapshot.entries.flatMap(({ source }) =>
+      source.kind === 'source' && source.includedFrom !== undefined
+        ? [source.rootKey + '\0' + source.path + '\0' + source.includedFrom]
+        : [],
+    ),
+    ...rows.flatMap(({ source }) =>
+      source.includedFrom === undefined
+        ? []
+        : [source.rootKey + '\0' + source.path + '\0' + source.includedFrom],
+    ),
+  ]);
+  for (const source of snapshot.discoveredIncludes ?? []) {
+    if (shownIncludes.has(source.rootKey + '\0' + source.path + '\0' + source.includedFrom))
+      continue;
+    const observed = disk.get(source.path);
+    rows.push({
+      source,
+      status: session.loader.isAdmittedInclude(source) ? 'on request' : 'not approved',
+      tokens: undefined,
+      changed:
+        observed === undefined ||
+        observed.sha256 !== source.sha256 ||
+        observed.realDigest !== source.realDigest,
+      mayWithdraw: mayWithdraw(source),
+      omitted: false,
+    });
   }
   return rows;
 }
@@ -242,7 +275,7 @@ export function createContextPort(
         driftLimit: option.mode === 'off' ? undefined : option.config.silentDriftLines,
         reconfirmDays: option.mode === 'off' ? 0 : option.config.reconfirmDays,
         totals: facts.instructions,
-        managed: managedSources(session, snapshot, disk),
+        managed: managedSources(session, snapshot, disk, facts.skills.activeOmitted),
       };
     },
     reload: async (beforeConsent) => {

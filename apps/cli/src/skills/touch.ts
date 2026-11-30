@@ -7,6 +7,7 @@ import {
   discoverNestedInstructions,
   instructionLedgerPath,
   readNestedInstruction,
+  type DiscoveredInstructionPath,
   type InstructionSource,
 } from '../instructions/discover.js';
 
@@ -15,6 +16,11 @@ import type { ChatSkills } from './session.js';
 
 const maxNewPerTouch = 4;
 const touchBudgetReached = new Error('Scoped rule matching reached its work limit.');
+
+export interface TouchActivation {
+  readonly kind: 'rule' | 'instructions';
+  readonly path: string;
+}
 
 interface NestedHint {
   readonly path: string;
@@ -42,7 +48,8 @@ export class SkillTouches {
     sameTurn: boolean,
     signal: AbortSignal,
     admit: (sources: readonly InstructionSource[]) => Promise<ReadonlySet<InstructionSource>>,
-  ): Promise<{ limited: number; skipped: number; activated: number }> {
+    observePaths?: (paths: readonly DiscoveredInstructionPath[]) => void,
+  ): Promise<{ limited: number; skipped: number; activated: readonly TouchActivation[] }> {
     const path = relative(this.#work.root, canonical).split(sep).join('/').normalize('NFC');
     if (
       this.#work.via === 'none' ||
@@ -51,11 +58,12 @@ export class SkillTouches {
       path === '..' ||
       path.startsWith('../')
     )
-      return { limited: 0, skipped: 0, activated: 0 };
+      return { limited: 0, skipped: 0, activated: [] };
     signal.throwIfAborted();
     let remaining = maxNewPerTouch;
     let limited = 0;
     let work = 0;
+    const activated: TouchActivation[] = [];
     const meter = () => {
       if (++work > SKILL_BOUNDS.touchWork) throw touchBudgetReached;
     };
@@ -67,21 +75,23 @@ export class SkillTouches {
         if (!entry.header.patterns.some((pattern) => matchGlob(pattern, path, meter))) continue;
         signal.throwIfAborted();
         const outcome = remaining > 0 ? actor.stageRule(entry, sameTurn) : 'limit';
-        if (outcome === 'active') remaining--;
+        if (outcome === 'active') {
+          remaining--;
+          activated.push({ kind: 'rule', path: source.path });
+        }
         if (outcome === 'limit') limited++;
       }
     } catch (cause) {
       if (cause !== touchBudgetReached) throw cause;
       limited++;
     }
-    const nested = this.#nested(actor, canonical, path, remaining, signal);
+    const nested = this.#nested(actor, canonical, path, remaining, signal, observePaths);
     const approved = await admit(nested.sources);
     signal.throwIfAborted();
-    let activated = maxNewPerTouch - remaining;
     for (const source of approved) {
       const outcome = actor.stageNested(source, sameTurn);
       if (outcome === 'limit') limited++;
-      if (outcome === 'active') activated++;
+      if (outcome === 'active') activated.push({ kind: 'instructions', path: source.path });
     }
     return {
       limited: limited + nested.limited,
@@ -96,6 +106,7 @@ export class SkillTouches {
     path: string,
     remaining: number,
     signal: AbortSignal,
+    observePaths: ((paths: readonly DiscoveredInstructionPath[]) => void) | undefined,
   ) {
     if (path.split('/').some((part) => ['node_modules', '.git'].includes(foldPathComponent(part))))
       return { sources: [], limited: 0 };
@@ -120,7 +131,13 @@ export class SkillTouches {
             limited++;
             continue;
           }
-          const source = readNestedInstruction(this.#work, this.#home, hint.path, this.#extraFiles);
+          const source = readNestedInstruction(
+            this.#work,
+            this.#home,
+            hint.path,
+            this.#extraFiles,
+            (witness) => observePaths?.([witness]),
+          );
           if (source !== undefined) sources.push(source);
         }
       } else if (this.#directories.size < SKILL_BOUNDS.visitedNames) {
@@ -131,6 +148,7 @@ export class SkillTouches {
           this.#extraFiles,
           remaining - sources.length,
         );
+        observePaths?.(found.paths);
         const files = found.files.filter((entry) => entry.kind === 'source');
         const checked = found.paths.flatMap(({ absolutePath, realPath }) => {
           if (realPath === undefined) return [];

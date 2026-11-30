@@ -60,20 +60,20 @@ describe('instruction build and reload decisions', () => {
   it('requires an independent approval for each included source and preserves the parent on refusal', async () => {
     const child = join(project, 'guide.md');
     writeFileSync(file, 'Release guidance.\n@include guide.md\n');
+    const approveParent = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+    await loader().load(instructionsOptionFor(CONFIG, {}, approveParent, SKILLS), signal);
+    const skipChild = vi.fn<InstructionConsentDelegate>().mockResolvedValue('skip');
     writeFileSync(child, 'Check signed artifacts before publishing.\n');
-    const approveParent = vi
-      .fn<InstructionConsentDelegate>()
-      .mockResolvedValueOnce('approve')
-      .mockResolvedValueOnce('skip');
-    const held = await loader().load(
-      instructionsOptionFor(CONFIG, {}, approveParent, SKILLS),
-      signal,
-    );
+    const held = await loader().load(instructionsOptionFor(CONFIG, {}, skipChild, SKILLS), signal);
+    expect(approveParent.mock.calls[0]?.[0].questions.map(({ source }) => source.path)).toEqual([
+      'AGENTS.md',
+    ]);
     expect(
-      approveParent.mock.calls.map(([request]) =>
-        request.questions.map(({ source }) => [source.path, source.includedFrom]),
-      ),
-    ).toEqual([[['AGENTS.md', undefined]], [['guide.md', 'AGENTS.md']]]);
+      skipChild.mock.calls[0]?.[0].questions.map(({ source }) => [
+        source.path,
+        source.includedFrom,
+      ]),
+    ).toEqual([['guide.md', 'AGENTS.md']]);
     expect(held.budget?.parts.map(({ text }) => text)).toEqual([
       'Release guidance.\n[relavium: include not loaded: not approved]\n',
     ]);
@@ -95,6 +95,25 @@ describe('instruction build and reload decisions', () => {
     const changed = await loader().load(headless, signal);
     expect(changed.budget?.parts).toHaveLength(1);
     expect(changed.budget?.parts[0]?.text).toContain('include not loaded: not approved');
+  });
+
+  it('presents a new parent and child together and saves their distinct checked hashes', async () => {
+    writeFileSync(file, 'Start with the guide.\n@include guide.md\n');
+    writeFileSync(join(project, 'guide.md'), 'Review the prepared sign-off.\n');
+    const ask = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+    await loader().load(instructionsOptionFor(CONFIG, {}, ask, SKILLS), signal);
+    expect(ask).toHaveBeenCalledOnce();
+    expect(
+      ask.mock.calls[0]?.[0].questions.map(({ source }) => [source.path, source.includedFrom]),
+    ).toEqual([
+      ['AGENTS.md', undefined],
+      ['guide.md', 'AGENTS.md'],
+    ]);
+    expect(
+      (
+        await loader().load(instructionsOptionFor(CONFIG, {}, undefined, SKILLS), signal)
+      ).budget?.parts.map(({ source }) => source.path),
+    ).toEqual(['AGENTS.md', 'guide.md']);
   });
 
   it('leaves fenced examples literal, reports cycles and withholds rejected targets even with the trust flag', async () => {
@@ -249,6 +268,7 @@ describe('instruction build and reload decisions', () => {
     expect(held.current()?.budget?.parts.map(({ source }) => source.path)).toEqual([
       initial.budget?.parts[0]?.source.path,
     ]);
+    expect(held.current()?.budget?.parts[0]?.text).toContain('include not loaded: not approved');
     expect(held.current()?.entries).toContainEqual({
       status: 'skipped',
       source: child.source,
@@ -273,17 +293,21 @@ describe('instruction build and reload decisions', () => {
     );
     const ask = vi
       .fn<InstructionConsentDelegate>()
-      .mockResolvedValueOnce('approve')
-      .mockResolvedValueOnce('skip');
+      .mockResolvedValueOnce('skip')
+      .mockResolvedValueOnce('approve');
     const option = instructionsOptionFor(config, {}, ask, SKILLS);
     const held = new InstructionLoader(project, home, () => getNow() + 2 * 86_400_000);
     const initial = await held.load(option, signal);
     if (initial.root === undefined) throw new Error('Missing project root');
     const entry = scanSkills(initial.root, home).skills.find(({ status }) => status === 'checked');
     if (entry?.status !== 'checked') throw new Error('Missing checked skill');
+    expect(await held.approveSkillSource(entry.path, option, ask, signal)).toBe('saved');
     expect(
       ask.mock.calls.map(([request]) => request.questions.map(({ source }) => source.path)),
-    ).toEqual([['.agents/skills/release/SKILL.md'], ['.agents/skills/release/guide.md']]);
+    ).toEqual([
+      ['.agents/skills/release/SKILL.md', '.agents/skills/release/guide.md'],
+      ['.agents/skills/release/SKILL.md'],
+    ]);
     const expanded = held.projectActiveIncludes(
       entry.source,
       body,
@@ -292,6 +316,29 @@ describe('instruction build and reload decisions', () => {
     );
     expect(expanded?.children).toEqual([]);
     expect(expanded?.model.text).toContain('[relavium: include not loaded: not approved]');
+  });
+
+  it('rebuilds an always-on rule and its own include branch after manual approval', async () => {
+    const dir = join(project, '.relavium', 'rules');
+    const rule = join(dir, 'release.md');
+    const path = '.relavium/rules/release.md';
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(rule, 'Start with the guide.\n@include ../../guide.md\n');
+    writeFileSync(join(project, 'guide.md'), 'Review the prepared sign-off.\n');
+    const ask = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+    const option = instructionsOptionFor(CONFIG, {}, () => Promise.resolve('skip'), SKILLS);
+    const held = loader();
+    await held.load(option, signal);
+    await held.load(instructionsOptionFor(CONFIG, {}, ask, SKILLS), signal, true);
+    const accepted = held.current()?.entries.find(({ source }) => source.path === path);
+    if (accepted?.status !== 'loaded') throw new Error('Missing active rule');
+    expect(held.withdraw(accepted.source, option)).toBe(true);
+    writeFileSync(rule, 'Use the standard sign-off.\n');
+    expect(await held.approveSkillSource(path, option, ask, signal)).toBe('saved');
+    expect(held.current()?.budget?.parts.map(({ source, text }) => [source.path, text])).toEqual([
+      [path, 'Use the standard sign-off.\n'],
+    ]);
+    expect(held.current()?.discoveredIncludes).toEqual([]);
   });
 
   it('marks a rules-only provider region private even without a skill catalog', async () => {
@@ -338,6 +385,38 @@ describe('instruction build and reload decisions', () => {
         home,
         extras: [],
         discovery: () => held.current(),
+      });
+      expect(
+        floor.namesWrite(
+          {
+            toolId: 'write_file',
+            action: 'fs_write',
+            preview: { path: 'release-guidance.md' },
+          },
+          undefined,
+          signal,
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps a checked included target under the write approval floor even when the user skips it',
+    async () => {
+      const target = join(project, 'release-guidance.md');
+      writeFileSync(file, 'Use the guidance.\n@include guide.md\n');
+      writeFileSync(target, 'Check the published examples.\n');
+      symlinkSync(target, join(project, 'guide.md'));
+      const held = loader();
+      await held.load(
+        instructionsOptionFor(CONFIG, {}, () => Promise.resolve('skip'), SKILLS),
+        signal,
+      );
+      const floor = createInstructionWriteFloor({
+        cwd: project,
+        home,
+        extras: [],
+        discovery: () => held.writeFloorDiscovery(),
       });
       expect(
         floor.namesWrite(

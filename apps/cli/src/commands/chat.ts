@@ -2547,7 +2547,11 @@ export function createChatLineHandler(
       const name = parseSkillInvocation(input)?.name;
       const entry = actor.inventory?.skills.find((item) => item.name === name);
       if (name === undefined || entry === undefined) {
-        emitOutput('No matching skill. Open /skills to see the list.');
+        emitOutput(
+          name === undefined
+            ? 'Use /skills <name> [arguments]. Open /skills to see the list.'
+            : `No skill named "${name}". Open /skills to see the list.`,
+        );
         return;
       }
       if (entry.status === 'not_approved') {
@@ -2555,7 +2559,7 @@ export function createChatLineHandler(
         return;
       }
       const args = input.slice(name.length).trimStart();
-      if (args === '') emitOutput(useSkillRow(entry));
+      if (args === '') emitOutput(useSkillRow(entry).text);
       else await sendUserTurn(args, '/skills ' + input, { text: args }, name);
     },
     exit: () => {
@@ -3019,25 +3023,31 @@ export function createChatLineHandler(
           return;
         }
       }
-      let addedContext = 0;
       let skippedContext = 0;
       for (const path of source?.fileTouches ?? []) {
         try {
           const touched = await built.instructions?.touchFile(path, true);
-          addedContext += touched?.activated ?? 0;
+          for (const { kind, path: name } of touched?.activated ?? [])
+            emitOutput(
+              `${kind} active: ${sanitizeUntrustedInline(name)} · in this request · /context`,
+            );
           skippedContext += touched?.skipped ?? 0;
         } catch {
           emitOutput(REQUEST_CONTEXT_FAULT_NOTICE);
         }
       }
       if (stop) return;
-      if (addedContext > 0)
-        emitOutput(`Workspace sources added to this request: ${addedContext} · /context`);
       if (skippedContext > 0 && built.instructions?.option.mode === 'headless')
         emitOutput(`Workspace sources skipped without approval: ${skippedContext} · /context`);
       store.appendUser(display ?? line);
       persister.beginUserTurn(line, display);
+      const priorRequest = built.session.lastRequestComposition();
       await built.session.sendMessage(line);
+      if (skillName !== undefined) {
+        if (built.session.lastRequestComposition() !== priorRequest)
+          emitOutput(`skill ${skillName} started · /skills`);
+        else if (interactive) emitOutput('Press ↑ to recall your skill command.');
+      }
     } finally {
       built.skills?.discardTurn();
     }
@@ -3054,28 +3064,33 @@ export function createChatLineHandler(
     else await sendUserTurn(line, display, source);
   };
 
-  function useSkillRow(entry: SkillPopupRow): string {
+  function useSkillRow(entry: SkillPopupRow): { readonly used: boolean; readonly text: string } {
     const actor = built.skills;
-    if (actor === undefined || entry.status !== 'available') return 'This source is not available.';
-    const label = 'name' in entry ? entry.name : 'Rule';
+    if (actor === undefined || entry.status !== 'available')
+      return { used: false, text: 'This source is not available.' };
+    const label = 'name' in entry ? `Skill "${entry.name}"` : 'Rule';
     const refused = wiring.sendGuard?.();
-    if (refused !== undefined) return refused;
+    if (refused !== undefined) return { used: false, text: refused };
     actor.prepareTurn();
     try {
       const result =
         'name' in entry ? actor.stageSkill(entry.name, true) : actor.stageRule(entry, true);
-      if (result === 'already_active') return `${label} is already active.`;
+      if (result === 'already_active') return { used: true, text: `${label} is already active.` };
       if (result !== 'active')
-        return result === 'limit'
-          ? 'Active context is full. Stop an item in /skills.'
-          : 'This source is not available.';
+        return {
+          used: false,
+          text:
+            result === 'limit'
+              ? 'Active context is full. Stop an item in /skills.'
+              : 'This source is not available.',
+        };
       persister.withRecordSlot(
         (slot) => actor.commitIdle(slot.sequenceNumber),
         () => false,
       );
-      return `${label} is active.`;
+      return { used: true, text: `${label} is active.` };
     } catch {
-      return 'The activation could not be saved.';
+      return { used: false, text: 'The activation could not be saved.' };
     } finally {
       actor.discardTurn();
     }

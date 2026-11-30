@@ -58,7 +58,7 @@ function isGlobalSourceKey(path: string): boolean {
     home === '~' &&
     agents !== '.relavium' &&
     agents !== '.git' &&
-    /\.(?:md|markdown|txt)$/u.test(path) &&
+    /\.(?:md|markdown|txt)$/iu.test(path) &&
     (agents !== '.agents' || skills !== 'skills')
   )
     return true;
@@ -68,7 +68,7 @@ function isGlobalSourceKey(path: string): boolean {
     skills === 'skills' &&
     SkillNameSchema.safeParse(name).success &&
     file !== undefined &&
-    /\.(?:md|markdown|txt)$/u.test(file)
+    /\.(?:md|markdown|txt)$/iu.test(file)
   );
 }
 const record = z

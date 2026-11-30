@@ -53,7 +53,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
   let fit: ContextFit | undefined;
   let suppressRetainedNotices = retained?.current() !== undefined;
   let notifiedSnapshot: InstructionSnapshot | undefined;
-  let projectedSnapshot: InstructionSnapshot | undefined;
+  let projectedSnapshot = retained?.current();
   const notifiedSheds = new Set<number>();
   if (option.mode === 'off') context.fitInstructions(undefined, undefined);
 
@@ -78,6 +78,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
           opts.home ?? homedir(),
           path,
           option.config.extraFiles,
+          (witness) => loader.observeAdditionalPaths([witness]),
         );
         return source !== undefined && loader.canRestoreAdditional(source, option)
           ? source
@@ -143,8 +144,13 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
         touches = new SkillTouches(current.root, opts.home ?? homedir(), option.config.extraFiles);
         touchBySnapshot.set(current, touches);
       }
-      return touches.touch(actor, canonical, sameTurn, active, (sources) =>
-        loader.admitTouched(sources, option, active),
+      return touches.touch(
+        actor,
+        canonical,
+        sameTurn,
+        active,
+        (sources) => loader.admitTouched(sources, option, active),
+        (paths) => loader.observeAdditionalPaths(paths),
       );
     },
     get environmentBody() {

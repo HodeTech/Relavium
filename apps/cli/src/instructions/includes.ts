@@ -19,6 +19,7 @@ import type { CheckedSkillEntry } from '../skills/files.js';
 import {
   checkedInstructionSource,
   instructionIdentity,
+  type DiscoveredInstructionPath,
   type InstructionSource,
 } from './discover.js';
 import { decodeInstructionText } from './text.js';
@@ -58,12 +59,14 @@ export interface IncludeBudget {
   targets: number;
   bytes: number;
   readonly visited: Set<string>;
+  readonly paths: DiscoveredInstructionPath[];
 }
 
 export const newIncludeBudget = (): IncludeBudget => ({
   targets: SKILL_BOUNDS.includeTargets,
   bytes: SKILL_BOUNDS.includeScanBytes,
   visited: new Set(),
+  paths: [],
 });
 
 function enclosed(root: string, candidate: string): boolean {
@@ -218,6 +221,7 @@ export function discoverIncludes(
     )
       return 'outside the project';
     const identity = instructionIdentity(checked.stat, checked.real);
+    budget.paths.push({ absolutePath: path, realPath: checked.real, identity });
     if (seen.has(identity)) return 'cycle or duplicate';
     seen.add(identity);
     if (checked.stat.size > SKILL_BOUNDS.includeBytes) return 'too large';
@@ -252,6 +256,25 @@ export function includedSources(tree: IncludeTree): InstructionSource[] {
   return [...tree.includes.values()].flatMap((child) =>
     typeof child === 'string' ? [] : [child.source, ...includedSources(child)],
   );
+}
+
+/** Keep the authorized input for later projection without retaining declined bytes. */
+export function retainIncludedTree<T extends IncludeParent>(
+  tree: IncludeTree<T>,
+  isApproved: (source: InstructionSource) => boolean,
+): IncludeTree<T> {
+  const includes = new Map<number, IncludeTree<InstructionSource> | Reason>();
+  for (const [line, child] of tree.includes) {
+    includes.set(
+      line,
+      typeof child === 'string'
+        ? child
+        : isApproved(child.source)
+          ? retainIncludedTree(child, isApproved)
+          : 'not approved',
+    );
+  }
+  return { ...tree, includes };
 }
 
 export function includeIssueCount(

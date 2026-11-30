@@ -132,8 +132,19 @@ export function evaluateInstruction(
   const exactAuto = saved?.autoAcceptances.findLast(
     ({ sha256, real }) => sha256 === source.sha256 && real === source.realDigest,
   );
-  if (exactAuto !== undefined)
+  if (exactAuto !== undefined) {
+    if (evidence.catalogDescription !== undefined) {
+      const prior = evidence.readBaseline(baseline.sha256);
+      if (prior === undefined) return { kind: 'needs_consent', reasons: ['baseline_missing'] };
+      const { reasons, newTargets } = addCatalogFindings(
+        { reasons: [], newTargets: [] },
+        evidence.catalogDescription,
+        prior,
+      );
+      if (reasons.length > 0) return { kind: 'needs_consent', reasons, newTargets };
+    }
     return { kind: 'auto_accepted', changed: exactAuto.drift, baselineId: baseline.id };
+  }
   if (
     baseline.real !== source.realDigest ||
     saved?.approvals.some(({ sha256 }) => sha256 === source.sha256) === true ||
