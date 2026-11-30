@@ -465,7 +465,11 @@ The follow-up review of `e6bfbeae` checked the remaining options against the Git
 identified three corrections. The monitor override is now empty, which disables the hook on Git
 versions predating boolean filesystem-monitor values. The executable route excludes each protected
 directory by device and inode as well as spelling. Command preparation checks the path with the same
-component order as the POSIX invocation and uses an absolute, checked invocation on Windows.
+component order as the POSIX invocation and uses an absolute, checked invocation on Windows. A further
+review of `43266afa` checked Windows native lookup against the Node 22.23.1 source. The prepared
+command and Git paths both require an unambiguous final filename that the native launcher checks
+exactly before trying suffixes. The 17 real Git host tests passed with a locally built Git 2.32.0 and
+an isolated operator home.
 
 The workspace gate on `e6bfbeae` also exposed eight previously missed CLI failures. `/permissions`
 keeps its compact empty state when there are no grants, decision records or recording failures. The

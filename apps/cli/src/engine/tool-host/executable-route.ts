@@ -1,11 +1,25 @@
 import { lstat, readlink, realpath, stat } from 'node:fs/promises';
-import { dirname, isAbsolute, join, parse, relative } from 'node:path';
+import { dirname, isAbsolute, join, parse, relative, win32 } from 'node:path';
 
 import { isWithinFsRoot } from './fs-policy.js';
 
 const MAX_ROUTE_COMPONENTS = 256;
 const MAX_SYMBOLIC_LINKS = 40;
 const SEPARATORS = process.platform === 'win32' ? /[\\/]+/u : '/';
+
+/** Return a Windows spelling the native launcher will look up exactly before any suffix search. */
+export function windowsExecutablePath(cwd: string, selected: string): string | undefined {
+  if (/^[a-z]:(?![\\/])/iu.test(selected)) return undefined;
+  const absolute = win32.resolve(cwd, selected);
+  const filename = win32.basename(absolute);
+  if (
+    !filename.includes('.') ||
+    /[. ]$/u.test(filename) ||
+    absolute.slice(win32.parse(absolute).root.length).includes(':')
+  )
+    return undefined;
+  return absolute;
+}
 
 /** Check the route as well as the endpoint. An external alias can pass through a writable project. */
 export async function trustedExecutableRoute(

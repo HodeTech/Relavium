@@ -13,7 +13,7 @@ import { isForbiddenDeclaredEnvKey, type AbortSignalLike } from '@relavium/share
 
 import { findOnPath } from '../find-on-path.js';
 import { commandOperands } from '../../chat/command-classifier.js';
-import { trustedExecutableRoute } from './executable-route.js';
+import { trustedExecutableRoute, windowsExecutablePath } from './executable-route.js';
 import { isProtectedPath, isSensitiveReadPath } from './fs.js';
 import {
   assertFsPolicyPath,
@@ -179,15 +179,13 @@ export function createNodeProcessCapability(
       // A path with no slash would instead go through a fresh executable search.
       if (process.platform !== 'win32' && !selected.includes('/'))
         return unavailable(unavailableReason);
-      // Drive-relative Windows paths depend on hidden per-drive working directories.
-      if (process.platform === 'win32' && /^[a-z]:(?![\\/])/iu.test(selected))
-        return unavailable(unavailableReason);
       const invocationPath =
         process.platform === 'win32'
-          ? resolve(cwd, selected)
+          ? windowsExecutablePath(cwd, selected)
           : isAbsolute(selected)
             ? selected
             : `${cwd}${cwd.endsWith(sep) ? '' : sep}${selected}`;
+      if (invocationPath === undefined) return unavailable(unavailableReason);
       let executable: string;
       let identity: BigIntStats;
       let cwdIdentity: BigIntStats;

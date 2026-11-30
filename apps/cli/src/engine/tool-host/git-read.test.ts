@@ -177,12 +177,37 @@ describe('typed Git reads (ADR-0154)', () => {
     expect(await host.inspect({ op: 'diff', staged: true })).toMatchObject({ exitCode: 0 });
   });
 
-  it('uses the compatible empty monitor override for working-tree status', async () => {
+  it('uses the fixed working-tree profile and the compatible empty monitor override', async () => {
     vi.mocked(spawn).mockClear();
     expect(await readGit(nested).inspect({ op: 'status' })).toMatchObject({ exitCode: 0 });
     const invocation = vi.mocked(spawn).mock.calls.find(([, args]) => args.includes('status'));
     expect(invocation?.[1]).toContain('core.fsmonitor=');
     expect(invocation?.[1]).not.toContain('core.fsmonitor=false');
+    expect(invocation?.[1]).toContain('--literal-pathspecs');
+    expect(invocation?.[2]).toMatchObject({
+      env: {
+        GIT_ALLOW_PROTOCOL: '',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_NO_LAZY_FETCH: '1',
+        GIT_OPTIONAL_LOCKS: '0',
+        GIT_TERMINAL_PROMPT: '0',
+      },
+      shell: false,
+    });
+  });
+
+  it('terminates options before the revision argument in native commit verification', async () => {
+    vi.mocked(spawn).mockClear();
+    expect(await readGit(nested).inspect({ op: 'show', rev: 'HEAD' })).toMatchObject({
+      exitCode: 0,
+    });
+    const verify = vi.mocked(spawn).mock.calls.find(([, args]) => args.includes('--verify'));
+    expect(verify?.[1].slice(-4)).toEqual([
+      'rev-parse',
+      '--verify',
+      '--end-of-options',
+      'HEAD^{commit}',
+    ]);
   });
 
   it('disables configured signature display on both Git history projections', async () => {

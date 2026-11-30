@@ -96,6 +96,24 @@ describe('ADR-0154 verify grant', () => {
     expect(cache.isAlwaysCommand(exact)).toBe(true);
   });
 
+  it('keeps the chosen approval when the decision sink throws', async () => {
+    const cache = new ApprovalCache();
+    const enqueue = vi.fn(() => {
+      throw new Error('fixture recorder failure');
+    });
+    const policy = buildTurnPolicy('auto', {
+      cache,
+      commandPaths: undefined,
+      commandSessionGrants: true,
+      governed: new Set(['run_command']),
+      decisionLog: { turnIndex: () => 1, enqueue },
+      prompt: () => Promise.resolve({ outcome: 'approve', scope: 'kind' }),
+    });
+    finish(await policy.confirm?.(processRequest(['pnpm', 'test'])));
+    expect(enqueue).toHaveBeenCalledOnce();
+    expect(cache.verifyKind()).toBe('live');
+  });
+
   it('never uses a standing grant for C3, F or a protected operand', async () => {
     const cache = new ApprovalCache();
     cache.allowVerify(cache.writeEpoch);

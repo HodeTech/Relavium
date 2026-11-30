@@ -5,7 +5,7 @@ import type { GitInspectRequest, GitInspectResult, GitReadCapability } from '@re
 import type { AbortSignalLike } from '@relavium/shared';
 
 import { findOnPath } from '../find-on-path.js';
-import { trustedExecutableRoute } from './executable-route.js';
+import { trustedExecutableRoute, windowsExecutablePath } from './executable-route.js';
 import { throwIfAborted } from './errors.js';
 import {
   assertFsPolicyPath,
@@ -129,7 +129,10 @@ async function selectGit(roots: readonly string[]): Promise<string | undefined> 
     });
     if (found === undefined) continue;
     const physical = await trustedExecutableRoute(found, roots);
-    if (physical !== undefined) return physical;
+    if (physical === undefined) continue;
+    const executable =
+      process.platform === 'win32' ? windowsExecutablePath(dir, physical) : physical;
+    if (executable !== undefined) return executable;
   }
   return undefined;
 }

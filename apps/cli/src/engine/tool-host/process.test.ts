@@ -11,7 +11,7 @@ import {
   ProcessDeniedError,
   type NodeProcessCapabilityConfig,
 } from './process.js';
-import { trustedExecutableRoute } from './executable-route.js';
+import { trustedExecutableRoute, windowsExecutablePath } from './executable-route.js';
 
 /**
  * The node `process` capability is a 2.5.A security surface — the tests focus on the subprocess ENVIRONMENT
@@ -60,6 +60,24 @@ function controllableSignal(): {
     },
   };
 }
+
+describe('Windows executable admission', () => {
+  const cwd = String.raw`C:\workspace`;
+
+  it('resolves a normal explicit path to the exact native lookup spelling', () => {
+    expect(windowsExecutablePath(cwd, String.raw`.\tools\check.exe`)).toBe(
+      String.raw`C:\workspace\tools\check.exe`,
+    );
+    expect(windowsExecutablePath(cwd, String.raw`D:\tools\check.com`)).toBe(
+      String.raw`D:\tools\check.com`,
+    );
+  });
+
+  it.each(['check', 'check.', 'check.exe ', 'check.exe:stream', 'D:check.exe'])(
+    'does not attest to an ambiguous Windows spelling %s',
+    (name) => expect(windowsExecutablePath(cwd, name)).toBeUndefined(),
+  );
+});
 
 describe('createNodeProcessCapability — execution', () => {
   it('runs a command and captures stdout + exit code', async () => {
