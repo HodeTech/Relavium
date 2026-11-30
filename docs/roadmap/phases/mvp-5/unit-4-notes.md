@@ -8,6 +8,28 @@
 
 **Evidence boundary.** Published, not reproduced by Relavium (read from the abstract and figure captions); Relavium measures its own: 2602.11988 (an evaluation of repository-level context files found they do not generally improve task success and raise inference cost by over 20% on average) is why the notes section is capped at 2,000 tokens, listed before it is read, and visible in `/context`. Nothing in this unit claims a measured benefit of notes.
 
+### Maintainer review before implementation — 2026-11-30
+
+The proposal below reconciles ADR-0153, D88, D98, ADR-0130 and the Notes reference. On approval,
+the owning documents will incorporate these decisions and ADR-0153 will name the amendment
+to ADR-0130. Review does not start implementation.
+
+| Decision | Recommended behavior | Effect |
+| --- | --- | --- |
+| Automatic capture | Keep D88's `mode`, `inbox` and `off` settings. A verified project proposal auto-saves only in `auto` after the content gate and exposure check. Global proposals remain pending. Refuse duplicates and secret-shaped text before any note or inbox write. | `ask` and `accept-edits` require inbox review. There is no `auto_save` override in those modes. |
+| Plan and the inbox | Allow a verified proposal to be written as a durable pending note in `plan`. It stays out of the model context until the person accepts it. State the pending save in the product copy. | ADR-0130 gains a narrow exception for operator-owned pending Notes. The proposal cannot change active Notes or workspace files. |
+| Resumption | Use the live pre-dispatch record of qualifying egress, OS and MCP tools. A new chat or `/clear` starts clean. A live model reseat carries the record. When a chat is opened from disk, prior exposure is unknown and the proposal goes to the inbox. | The existing effect journal and transcript cannot establish a clean disk resume. Notes reading and management continue and ordinary tool execution retains its existing policy. |
+| Model and event access | Keep Notes projection and tools in interactive chats. `--no-instructions` controls instruction files. `[notes].index_tokens = 0` turns off model use and retains local Notes management. Omit Notes tool input and content-bearing result details from streaming events, history, receipts and diagnostics, including rejected calls. | A script does not inherit Notes from the operator's machine. The current model can read active Notes in an eligible chat and the person can see the proposed text in the local review surface. |
+| Measurement | Keep only the two local auto-save and early-delete counters. | Results measure whether the operator kept the suggestion without storing a note or session identifier. |
+
+The build plan will capture typed input and free-text answers from host editor provenance
+before attachments are expanded. Quotes must match a single contiguous eligible span, and text
+from a paste beyond the chosen limit is excluded. An inbox acceptance displays the summary,
+body and quote before applying. Global moves and acceptance keep their explicit scope line.
+The writer takes a bounded owner-only claim and rechecks conflicts, caps and dedupe while it owns
+the claim. Fault tests cover move, adopt and dismiss recovery as well as concurrent saves.
+The design review will record these checks before implementation starts.
+
 ## 1. Goal and non-goals
 
 **Goal.** Relavium keeps **Notes**: short statements in two scopes (this project, and global), stored as small files on the user's machine. The user saves one with `/remember`, in their own words. The model can **propose** one: it writes a one-line summary (and optionally a short body) and supplies a **quote**, an exact span of what the user typed in this chat, as evidence. The host verifies the quote and stores it beside the note; in `auto` the proposal is saved at once only if it passes a content gate, and otherwise it waits in an inbox the user reviews (a global proposal always does). Notes reach the model as labelled context, never as instruction, and the user can see (with the quote beside the text), edit, move, pin, keep, export and delete every one.
