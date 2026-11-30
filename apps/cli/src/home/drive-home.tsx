@@ -909,6 +909,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
       }),
       currentDefault: readEffectiveDefault,
+      notesForNewChats: () => startingModes.read(deps.global.cwd).config.notes.indexTokens > 0,
       currentDefaultProvider: () => readEffectiveChat().defaultProvider,
       currentEffort: readEffectiveEffort,
       // Write to the SAME file the picker re-reads + the started session resolves (honors `--config`), so a `/models`
@@ -2151,7 +2152,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 notes: new ChatNotes(homeDir, deps.global.cwd, fresh.notes, true, false, now),
                 cwd: deps.global.cwd,
                 home: homeDir,
-                extraInstructions: fresh.instructions.extraFiles,
+                extraInstructions: () =>
+                  startingModes.read(deps.global.cwd).config.instructions.extraFiles,
+                modelContextEnabled: fresh.notes.indexTokens > 0,
                 flow: nativePrompt.flow,
               },
               origin: 'home',

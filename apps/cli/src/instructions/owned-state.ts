@@ -103,13 +103,21 @@ function inspectDirectory(path: string, create: boolean): InstructionStateDirect
 export function instructionStateDirectory(
   home: string,
   create: boolean,
+  previouslySynced?: InstructionStateDirectory,
 ): InstructionStateDirectory | undefined {
   const canonicalHome = realpathSync.native(home);
   const stat = lstatSync(canonicalHome, { bigint: true });
   if (!stat.isDirectory() || !canRepairMode(stat)) throw refused();
   const folder = inspectDirectory(globalConfigDir(canonicalHome), create);
   // Also flush on a retry that observed a directory left by an interrupted writer.
-  if (create) syncDirectory({ path: canonicalHome, stat });
+  if (
+    create &&
+    (folder?.path !== previouslySynced?.path ||
+      folder === undefined ||
+      previouslySynced === undefined ||
+      !sameObject(folder.stat, previouslySynced.stat))
+  )
+    syncDirectory({ path: canonicalHome, stat });
   return folder;
 }
 
@@ -134,6 +142,14 @@ export function assertStateFilePath(
   identity: BigIntStats,
 ): BigIntStats {
   assertStateDirectory(folder);
+  return currentStateFilePath(folder, path, identity);
+}
+
+function currentStateFilePath(
+  folder: InstructionStateDirectory,
+  path: string,
+  identity: BigIntStats,
+): BigIntStats {
   const current = lstatSync(path, { bigint: true });
   if (
     !current.isFile() ||
@@ -154,6 +170,18 @@ export function withStateFile<T>(
   run: (file: StateFile) => T,
 ): T | undefined {
   assertStateDirectory(folder);
+  return withCheckedStateFile(folder, name, access, run, assertStateFilePath);
+}
+
+type VerifyStatePath = typeof assertStateFilePath;
+
+function withCheckedStateFile<T>(
+  folder: InstructionStateDirectory,
+  name: string,
+  access: 'read' | 'append' | 'new',
+  run: (file: StateFile) => T,
+  verifyPath: VerifyStatePath,
+): T | undefined {
   const path = join(folder.path, name);
   if (dirname(path) !== folder.path) throw refused();
   const seen = lstatSync(path, { bigint: true, throwIfNoEntry: false });
@@ -185,7 +213,7 @@ export function withStateFile<T>(
       stat = fstatSync(fd, { bigint: true });
     }
     if (!owned(stat, FILE_MODE)) throw refused();
-    const route = assertStateFilePath(folder, path, stat);
+    const route = verifyPath(folder, path, stat);
     if (!sameStateFileSnapshot(stat, route)) throw refused();
     return run({ fd, path, stat, folder, created });
   } finally {
@@ -196,6 +224,14 @@ export function withStateFile<T>(
 export function readStateFile(
   file: StateFile,
   limit: number,
+): { bytes: Uint8Array; stat: BigIntStats } {
+  return readCheckedStateFile(file, limit, assertStateFilePath);
+}
+
+function readCheckedStateFile(
+  file: StateFile,
+  limit: number,
+  verifyPath: VerifyStatePath,
 ): { bytes: Uint8Array; stat: BigIntStats } {
   const before = fstatSync(file.fd, { bigint: true });
   if (
@@ -214,7 +250,7 @@ export function readStateFile(
     if (count === 0) break;
     offset += count;
   }
-  const route = assertStateFilePath(file.folder, file.path, before);
+  const route = verifyPath(file.folder, file.path, before);
   if (
     offset !== size ||
     !sameStateFileSnapshot(before, route) ||
@@ -222,6 +258,30 @@ export function readStateFile(
   )
     throw refused();
   return { bytes: buffer.subarray(0, size), stat: before };
+}
+
+export type ReadStateEntry = (
+  name: string,
+  limit: number,
+) => ReturnType<typeof readStateFile> | undefined;
+
+/** Pin a checked private directory for a batch under its cooperating process claim. */
+export function withStateReadBatch<T>(
+  folder: InstructionStateDirectory,
+  run: (read: ReadStateEntry) => T,
+): T {
+  assertStateDirectory(folder);
+  const result = run((name, limit) =>
+    withCheckedStateFile(
+      folder,
+      name,
+      'read',
+      (file) => readCheckedStateFile(file, limit, currentStateFilePath),
+      currentStateFilePath,
+    ),
+  );
+  assertStateDirectory(folder);
+  return result;
 }
 
 export function appendStateFile(

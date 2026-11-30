@@ -340,12 +340,13 @@ function buildChatModelsPort(
  */
 function chatModelsSettings(
   picker: ChatModelsPort | undefined,
-  built: Pick<BuiltChatSession, 'agent'>,
+  built: Pick<BuiltChatSession, 'agent' | 'notes'>,
   store: Pick<ChatStoreController, 'getSnapshot'>,
   setEffort: (effort: ReasoningEffort) => void,
   save: Omit<DefaultModelSaveOptions, 'write'>,
   readDefaultProvider: () => string | undefined,
   readDefaultEffort: () => ReasoningEffort | undefined,
+  notesForNewChats: () => boolean,
 ): ModelsSettingsPort | undefined {
   if (picker === undefined) return undefined;
   const write = picker.writeDefault;
@@ -361,6 +362,8 @@ function chatModelsSettings(
     defaultProvider: readDefaultProvider,
     defaultEffort: readDefaultEffort,
     providerName: providerDisplayName,
+    notesForThisChat: () => built.notes?.modelContextEnabled === true,
+    notesForNewChats,
     setEffort,
     ...(write === undefined
       ? {}
@@ -2460,8 +2463,10 @@ export function createChatLineHandler(
    */
   const costPresentation = (): CostPresentation => {
     const composition = built.session.lastRequestComposition?.();
+    const notesTokens = built.requestContextState?.lastSentNotesTokens();
     return {
       ...(composition === undefined ? {} : { composition }),
+      ...(notesTokens === undefined ? {} : { notesTokens }),
       memoryNone: built.session.memoryPolicy?.type === 'none',
       longCacheTtlRequested: built.longCacheTtlRequested === true,
     };
@@ -2478,18 +2483,28 @@ export function createChatLineHandler(
 
   // The lifecycle capabilities the curated REPL commands (repl-commands.ts) run over — the slash names and the
   // /help + unknown-slash hint all derive from REPL_COMMANDS, so the three surfaces can never disagree.
+  const noteReply = (text: string): void => {
+    if (!interactive) emitOutput(text);
+    else if (!noticesStopped()) {
+      if (announcer === undefined) store.note(text);
+      else announce(text);
+    }
+  };
+
   const replCtx: ReplCommandContext = {
     remember: (text, global) => {
       if (text.trim() === '') {
-        emitOutput('Usage · /remember [--global] <note>');
+        noteReply('Usage · /remember [--global] <note>');
         return;
       }
       const notes = built.notes;
       if (notes === undefined) {
-        emitOutput('Notes are available in an interactive chat.');
+        noteReply('Notes are available in an interactive chat.');
         return;
       }
-      emitOutput(notes.remember(global ? 'global' : 'project', text));
+      const disclosure = notes.firstRememberDisclosure();
+      if (disclosure !== undefined) emitOutput(disclosure);
+      noteReply(notes.remember(global ? 'global' : 'project', text));
       built.publishContextLoaded?.();
     },
     showNotes: () => emitOutput('Open /notes in an interactive terminal to review your notes.'),
@@ -3016,10 +3031,7 @@ export function createChatLineHandler(
                   notes: built.notes,
                   cwd: built.context.workingDir,
                   home: built.operatorHomeDir ?? homedir(),
-                  extraInstructions:
-                    built.instructions?.option.mode === 'off'
-                      ? (built.instructions.option.extraFiles ?? [])
-                      : (built.instructions?.option.config.extraFiles ?? []),
+                  extraInstructions: () => readLiveConfig().config.instructions.extraFiles,
                   flow: deps.notesFlow,
                   changed: built.publishContextLoaded,
                 },
@@ -3079,6 +3091,7 @@ export function createChatLineHandler(
             },
             () => readLiveConfig().config.chat.defaultProvider,
             () => readLiveConfig().config.chat.reasoningEffort,
+            () => readLiveConfig().config.notes.indexTokens > 0,
           ),
           // `/mode` (one list, two actions: MVP-11 unit 8, OD-25): `Enter` applies this chat through the session's one mode setter, which records
           // the change, refuses an unrecorded widening and announces itself; `[s]` saves the startup default through the writer's flow on this chat's

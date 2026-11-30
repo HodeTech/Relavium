@@ -1,5 +1,5 @@
 import type { NoteEvidence } from '@relavium/core';
-import { utf8ByteLength, type NoteSource } from '@relavium/shared';
+import { sanitizeModelBoundText, utf8ByteLength, type NoteSource } from '@relavium/shared';
 
 const MAX_PASTE = 200;
 const MAX_ENTRIES = 50;
@@ -19,6 +19,17 @@ export function oversizedNotePaste(text: string): boolean {
     if ((text.codePointAt(index) ?? 0) > 0xffff) index += 1;
   }
   return false;
+}
+
+/** Reject a draft whose visible characters could have crossed an erased input character. */
+export function hasLossyNoteInput(raw: string, editorText: string): boolean {
+  const normalEndings = raw.replace(/\r\n?/gu, '\n');
+  if (normalEndings !== editorText) return true;
+  return (
+    sanitizeModelBoundText(normalEndings.replace(/[\n\t]/gu, ' '), {
+      singleLine: true,
+    }).findings.length > 0
+  );
 }
 
 export function eligibleNoteSegments({ text, fileMarkers = [] }: SubmittedNoteSource): string[] {

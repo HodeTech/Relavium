@@ -9,7 +9,8 @@ export interface NotesPort {
   readonly notes: ChatNotes;
   readonly cwd: string;
   readonly home: string;
-  readonly extraInstructions: readonly string[];
+  readonly extraInstructions: () => readonly string[];
+  readonly modelContextEnabled?: boolean | undefined;
   readonly flow?: (NativePromptFlow & NativeChordPort) | undefined;
   readonly changed?: (() => void) | undefined;
 }

@@ -24,13 +24,14 @@ import {
   type SessionStore,
 } from '@relavium/db';
 import type { ChatMode } from '@relavium/shared';
+import type { LlmRequest } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { nextMode } from '../chat/chat-mode.js';
 import { MODE_NOT_RECORDED_NOTICE, modeChangedNotice } from '../chat/mode-effects.js';
 import { createSessionPersister, type SessionPersister } from '../chat/persister.js';
 import { buildChatSession } from '../chat/session-host.js';
-import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import { scriptedResolver, textTurn, toolUseTurn } from '../chat/test-support.js';
 import { resolveConfig } from '../config/resolve.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { MODE_CHANGE_RUNNING_NOTICE } from '../render/tui/chat-input.js';
@@ -133,6 +134,69 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
       drive,
     };
   }
+
+  it('keeps direct Notes tool payloads and manual note text out of the persisted chat', async () => {
+    const body = 'Use the field-notebook recognition sentence for this fixture.';
+    const privateQuery = 'field-notebook recognition';
+    const proposal = 'The proposal includes a distinct violet title.';
+    const quote = 'We prefer the same release checklist every time.';
+    const calls: LlmRequest[] = [];
+    const resultOf = (request: LlmRequest | undefined, id: string) =>
+      request?.messages
+        .flatMap(({ content }) => content)
+        .find((part) => part.type === 'tool_result' && part.toolCallId === id);
+    const use = (id: string, name: string, args: object) => {
+      const chunks = toolUseTurn(id, name);
+      chunks.splice(1, 0, {
+        type: 'tool_call_delta',
+        id,
+        argsJsonDelta: JSON.stringify(args),
+      });
+      return chunks;
+    };
+    const announced: string[] = [];
+    const run = deps(async (ctx) => {
+      ctx.startSession();
+      ctx.setAnnouncer?.((message) => announced.push(message));
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      await ctx.processLine(`/remember ${body}`);
+      await ctx.processLine(quote, undefined, { text: quote });
+      await ctx.processLine('Please continue with the check.');
+      const transcript = notices(ctx.store).join('\n');
+      expect(transcript).toContain('Notes are kept on this computer');
+      expect(transcript).not.toContain(body);
+      expect(transcript).not.toContain('Note saved · /notes');
+      return { kind: 'exit' };
+    });
+    await chatCommand(
+      { agent: undefined },
+      {
+        ...run,
+        providers: scriptedResolver(
+          [
+            use('recall', 'recall_note', { query: privateQuery }),
+            use('propose', 'propose_note', { scope: 'project', summary: proposal, quote }),
+            textTurn('Recorded for review.'),
+            textTurn('Continued.'),
+          ],
+          'anthropic',
+          (request) => calls.push(request),
+        ),
+      },
+    );
+    expect(announced).toContain('Note saved · /notes');
+    expect(resultOf(calls[1], 'recall')).toMatchObject({ result: expect.stringContaining(body) });
+    expect(resultOf(calls[2], 'propose')).toMatchObject({
+      result: 'Note queued for the user to review.',
+    });
+    expect(JSON.stringify(calls[3])).not.toContain(proposal);
+    const savedRows = store.loadMessages('mode-record-0');
+    const savedText = JSON.stringify(savedRows);
+    for (const sentinel of [body, privateQuery, proposal])
+      expect(savedText).not.toContain(sentinel);
+    expect(savedText).toContain('Recorded for review.');
+    expect(savedText).toContain(quote);
+  });
 
   it('Shift+Tab and a typed /mode each record the change before it applies; the starting mode records nothing', async () => {
     const modes: ChatMode[] = [];

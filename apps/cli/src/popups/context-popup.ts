@@ -108,11 +108,17 @@ export function contextList(reading: ContextReading): PopupContent {
     });
   }
   if (reading.notes !== undefined) {
-    const { global, project, inbox, tokens } = reading.notes;
+    const { global, project, inbox, tokens, stale, omitted, form } = reading.notes;
     rows.push({
       id: 'notes',
       label: `Notes · ${project} project · ${global} global · ${inbox} waiting`,
-      detail: `~${formatTokensCompact(tokens)} tokens · /notes`,
+      detail: [
+        `~${formatTokensCompact(tokens)} tokens`,
+        ...(form === 'none' ? [] : [form === 'full' ? 'full text' : 'summaries']),
+        ...(stale === 0 ? [] : [`${stale} stale`]),
+        ...(omitted === 0 ? [] : [`${omitted} omitted`]),
+        '/notes',
+      ].join(' · '),
       enabled: false,
     });
   }

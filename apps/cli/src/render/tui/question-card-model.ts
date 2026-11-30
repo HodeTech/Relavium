@@ -21,6 +21,8 @@ import {
 } from '@relavium/core';
 import { stripTerminalControls } from '@relavium/shared/terminal-safe';
 
+import { hasLossyNoteInput } from '../../notes/quote-sources.js';
+
 import { isInterruptKey } from './interrupt-keymap.js';
 import { keyToken } from './legend.js';
 
@@ -152,6 +154,16 @@ function insertable(raw: string): string {
     .replace(/\p{Cc}/gu, '');
 }
 
+function retainAnswerEvidence(
+  state: QuestionCardState,
+  raw: string,
+  inserted: string,
+): QuestionCardState {
+  return hasLossyNoteInput(raw.replace(/[\r\n\t]/gu, ' '), inserted)
+    ? { ...state, noteEvidenceIneligible: true }
+    : state;
+}
+
 const codePoints = (text: string): number => [...text].length;
 
 /** The answer the card has collected, in question order. */
@@ -240,7 +252,11 @@ function openField(state: QuestionCardState, typed: string): QuestionCardState {
     return { ...state, hint: HINT_LIMIT };
   const field =
     insert.length === 0 ? base : applyEditorAction(base, { kind: 'append', char: insert });
-  return withEntry(state, { highlight: question.options.length }, { field });
+  return withEntry(
+    retainAnswerEvidence(state, typed, insert),
+    { highlight: question.options.length },
+    { field },
+  );
 }
 
 /** A printable, non-shortcut key — or a chunk of fast typing — that should start the person's own answer. */
@@ -348,13 +364,15 @@ function reduceFieldKey(
   if (action === undefined || action.kind === 'newline') return { kind: 'none' };
   if (action.kind === 'append') {
     const text = insertable(action.char);
-    if (text.length === 0) return { kind: 'none' };
+    const next = retainAnswerEvidence(state, action.char, text);
+    if (text.length === 0)
+      return next === state ? { kind: 'none' } : { kind: 'state', state: next };
     if (codePoints(field.text) + codePoints(text) > ASK_USER_BOUNDS.ownTextCodePoints)
       return { kind: 'state', state: { ...state, hint: HINT_LIMIT } };
     return {
       kind: 'state',
       state: {
-        ...state,
+        ...next,
         hint: undefined,
         field: applyEditorAction(field, { ...action, char: text }),
       },
@@ -423,15 +441,17 @@ export function pasteIntoQuestion(
   state: QuestionCardState,
   text: string,
   visible: boolean,
-  oversized = false,
+  ineligible = false,
 ): QuestionCardState {
   if (!visible || isReview(state)) return state;
-  if (oversized) state = { ...state, noteEvidenceIneligible: true };
-  if (state.field === undefined) return openField(state, text);
+  if (ineligible) state = { ...state, noteEvidenceIneligible: true };
+  const current = state.field;
+  if (current === undefined) return openField(state, text);
   const insert = insertable(text);
+  state = retainAnswerEvidence(state, text, insert);
   if (insert.length === 0) return state;
-  if (codePoints(state.field.text) + codePoints(insert) > ASK_USER_BOUNDS.ownTextCodePoints)
+  if (codePoints(current.text) + codePoints(insert) > ASK_USER_BOUNDS.ownTextCodePoints)
     return { ...state, hint: HINT_LIMIT };
-  const field = applyEditorAction(state.field, { kind: 'append', char: insert });
+  const field = applyEditorAction(current, { kind: 'append', char: insert });
   return { ...state, hint: undefined, field };
 }

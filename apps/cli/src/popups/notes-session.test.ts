@@ -6,6 +6,8 @@ import { NOTE_DEFAULTS } from '@relavium/shared';
 import { afterEach, expect, it } from 'vitest';
 
 import { ChatNotes } from '../notes/port.js';
+import { naturalBodyRows, popupBody } from './frame-model.js';
+import { popupGeometry, popupInnerWidth } from './geometry.js';
 import { reportRig } from './report.test-support.js';
 
 const folders: string[] = [];
@@ -29,7 +31,8 @@ function setup() {
     notes,
     ui,
     quote,
-    open: () => ui.open({ notes: { notes, home, cwd, extraInstructions: [] } }, { kind: 'notes' }),
+    open: () =>
+      ui.open({ notes: { notes, home, cwd, extraInstructions: () => [] } }, { kind: 'notes' }),
     pending: (scope: 'project' | 'global', body?: string) => {
       const tool = notes.beginTurn().noteProposal;
       expect(tool?.admit()).toBe(true);
@@ -114,4 +117,46 @@ it('keeps tab navigation local and exposes an explicit Global disclosure before 
   r.ui.press('m');
   expect(r.ui.words()).toContain('Move this note to Global?');
   expect(r.ui.words()).toContain('every project and every model');
+});
+
+it('shows the Notes disclosure before managing either scope and arms the move to Project', async () => {
+  const r = setup();
+  r.notes.remember('global', 'Use plain language in the final summary.');
+  r.open();
+  await pause();
+  r.ui.show();
+  r.ui.clock.advance(1);
+  const content = r.ui.content();
+  const state = { offset: 0, selected: 0 };
+  for (const [columns, rows] of [
+    [80, 24],
+    [100, 30],
+  ] as const) {
+    const innerWidth = popupInnerWidth(columns, 'standard');
+    const bodyRows = naturalBodyRows(content, state, undefined, innerWidth);
+    const geometry = popupGeometry({
+      columns,
+      rows,
+      kind: 'standard',
+      bodyRows,
+      rail: true,
+      placement: 'overlay',
+    });
+    if (!geometry.fits) throw new Error('The Notes list should fit');
+    const text = popupBody(content, state, geometry)
+      .lines.map((line) => line.text.trim())
+      .join(' ');
+    expect(text).toContain('sent to the model you chat with');
+    expect(text).toContain('Nothing is waiting for you.');
+  }
+  r.ui.press('', { rightArrow: true });
+  r.ui.press('', { rightArrow: true });
+  r.ui.show();
+  r.ui.press('', { return: true });
+  r.ui.show();
+  r.ui.press('', { downArrow: true });
+  r.ui.press('m');
+  expect(r.ui.words()).toContain('Move this note to Project?');
+  expect(r.notes.store.read().project?.notes).toHaveLength(0);
+  expect(r.notes.store.read().global?.notes).toHaveLength(1);
 });

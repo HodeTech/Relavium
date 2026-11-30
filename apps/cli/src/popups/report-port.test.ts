@@ -101,7 +101,7 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
           notes: new ChatNotes('', '', NOTE_DEFAULTS, true, false),
           cwd: '',
           home: '',
-          extraInstructions: [],
+          extraInstructions: () => [],
         },
         export: {
           prepare: () => ({ target: '.relavium/workflows/hello.relavium.yaml', overwrites: false }),

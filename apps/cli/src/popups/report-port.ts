@@ -33,7 +33,7 @@ export type ReportSurface = Extract<Surface, 'home-chat' | 'standalone-chat'>;
 export interface CostReading {
   readonly presentation?: Pick<
     CostPresentation,
-    'composition' | 'memoryNone' | 'longCacheTtlRequested'
+    'composition' | 'memoryNone' | 'longCacheTtlRequested' | 'notesTokens'
   >;
   /** The authoritative realized total and its per-model rows, from ONE snapshot of `history.db`. */
   readonly totalCostMicrocents: number;

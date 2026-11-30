@@ -1,4 +1,8 @@
-import { oversizedNotePaste, type SubmittedNoteSource } from '../../notes/quote-sources.js';
+import {
+  hasLossyNoteInput,
+  oversizedNotePaste,
+  type SubmittedNoteSource,
+} from '../../notes/quote-sources.js';
 import { isDeepStrictEqual } from 'node:util';
 
 import type { UserCommandOutcome } from '@relavium/core';
@@ -631,6 +635,7 @@ export interface HomeModelsPort {
   /** The current resolved default reasoning-effort tier (ADR-0066 §6) — the `✓`/opening highlight of the bare-Home
    *  effort sub-step; `undefined` ⇒ none set (the sub-list opens on a neutral middle tier). */
   currentEffort: () => ReasoningEffort | undefined;
+  notesForNewChats?: (() => boolean) | undefined;
   /** Persist the chosen model as the next session's default — WITH its `provider` (ADR-0059: authoritative at pick
    *  time, so the next chat skips id inference) and (ADR-0066 §6) — when the effort sub-step ran for a reasoning
    *  model — its effort tier too, in ONE atomic write (writeGlobalPreferences). An absent `reasoningEffort` leaves
@@ -3671,11 +3676,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   /** The catalog half of a `/models` member: the Home's one catalog port (the chats the Home hosts read the same catalog). */
   const catalogOf = (
     port: HomeModelsPort,
-  ): Pick<ModelsSettingsPort, 'load' | 'refreshIfStale' | 'refresh' | 'providerName'> => ({
+  ): Pick<
+    ModelsSettingsPort,
+    'load' | 'refreshIfStale' | 'refresh' | 'providerName' | 'notesForNewChats'
+  > => ({
     load: port.load,
     refreshIfStale: port.refreshIfStale,
     refresh: port.refresh,
     providerName: providerDisplayName,
+    notesForNewChats: port.notesForNewChats,
   });
 
   /**
@@ -3746,6 +3755,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         ...catalogOf(port),
         current: () => active.store.getSnapshot().state.model,
         currentProvider: () => active.provider,
+        notesForThisChat: () => active.reports?.notes?.notes.modelContextEnabled === true,
         defaultModel: port.currentDefault,
         defaultProvider: port.currentDefaultProvider,
         defaultEffort: port.currentEffort,
@@ -4473,6 +4483,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       case 'backspace':
       case 'newline':
       case 'kill': {
+        if (action.kind === 'append' && hasLossyNoteInput(action.char, draftText(action.char)))
+          noteEvidenceIneligible = true;
         const next = applyEditorAction(state.input, action);
         if (next === state.input) return; // a no-op edit must not reset the history draft or re-render
         history = resetHistoryNav(history); // a real text edit ends history navigation
@@ -4682,6 +4694,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         // applyEditorAction — the Home prompt is a first-class line editor too (2.5.D step 2). A NO-OP motion (a
         // cursor key at a boundary — applyEditorAction returns the SAME reference) must not clear a visible notice
         // the person is reading; only a real change does (the first real edit means the user has moved on).
+        if (action.kind === 'append' && hasLossyNoteInput(action.char, draftText(action.char)))
+          noteEvidenceIneligible = true;
         const next = applyEditorAction(state.input, action);
         if (next === state.input) return;
         set({ input: next, notice: undefined });
@@ -4773,13 +4787,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // Dropped (not char-inserted) unless the main prompt is the active editable target — `pasteEditable` mirrors
     // the old bracketed-paste gate and additionally refuses a pending approval (the fail-closed floor, ADR-0057)
     // and a card. Type-ahead behind a busy/overlay state is deferred (2.5.B).
-    const oversized = oversizedNotePaste(text);
     const pasted = draftText(text);
+    const ineligible = oversizedNotePaste(text) || hasLossyNoteInput(text, pasted);
     // An open `ask_user` card owns a paste (ADR-0132): it goes into the card's own-answer field or is dropped.
-    if (pasted.length > 0 && state.session?.store.pasteIntoQuestion(pasted, oversized) === true)
+    if (pasted.length > 0 && state.session?.store.pasteIntoQuestion(pasted, ineligible) === true)
       return;
     if (pasted.length === 0 || !pasteEditable()) return;
-    if (oversized) noteEvidenceIneligible = true;
+    if (ineligible) noteEvidenceIneligible = true;
     // An append clears a stale notice, like a typed edit.
     history = resetHistoryNav(history); // a paste is a real edit ⇒ end history nav (parity with append/backspace/kill)
     set({

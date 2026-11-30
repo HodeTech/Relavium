@@ -187,6 +187,8 @@ export interface ModelsSettingsPort {
   readonly defaultEffort?: (() => ReasoningEffort | undefined) | undefined;
   /** What a person reads for a provider id (`OpenAI`, not `openai`; ADR-0145 §8). */
   readonly providerName: (provider: string) => string;
+  readonly notesForThisChat?: (() => boolean) | undefined;
+  readonly notesForNewChats?: (() => boolean) | undefined;
   /** The clock the catalog's age is told against (epoch milliseconds). Absent ⇒ the wall clock. */
   readonly now?: (() => number) | undefined;
   /** A chat's: switch THIS chat to another model, through the host's reseat. Called once the popup has closed. */

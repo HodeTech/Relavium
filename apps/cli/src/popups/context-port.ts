@@ -31,12 +31,7 @@ export interface ContextRow {
 
 export interface ContextReading {
   readonly notes?:
-    | {
-        readonly global: number;
-        readonly project: number;
-        readonly inbox: number;
-        readonly tokens: number;
-      }
+    | ReturnType<import('../chat/request-context-port.js').ChatRequestContext['noteFacts']>
     | undefined;
   readonly memoryOff?: true | undefined;
   readonly environment?: { readonly body: string; readonly tokens: number } | undefined;

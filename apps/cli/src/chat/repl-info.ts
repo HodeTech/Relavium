@@ -49,6 +49,7 @@ export interface CostPresentation {
   readonly coverage?: UsageCoverage;
   readonly models?: readonly { readonly model: string; readonly coverage: UsageCoverage }[];
   readonly composition?: RequestComposition;
+  readonly notesTokens?: number;
   readonly memoryNone?: boolean;
   readonly longCacheTtlRequested?: boolean;
 }
@@ -95,6 +96,10 @@ function costContextLines(rows: readonly SessionCostRow[], opts: CostPresentatio
     lines.push(
       `Workspace context: ~${regionTokens} of ~${totalTokens} tok in the last request (${percentOf(regionTokens, totalTokens)}%)`,
     );
+    if (opts.notesTokens !== undefined && opts.notesTokens > 0)
+      lines.push(
+        `Notes: ~${opts.notesTokens} of ~${totalTokens} tok in the last request (${percentOf(opts.notesTokens, totalTokens)}%)`,
+      );
   }
   return lines;
 }

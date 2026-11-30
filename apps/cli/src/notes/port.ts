@@ -12,11 +12,15 @@ import { NOTE_BOUNDS, type ChatMode, type NoteScope } from '@relavium/shared';
 
 import type { ResolvedNotesConfig } from '../config/resolve.js';
 
+import { scrubPopupText } from '../popups/popup-text.js';
+
 import { hasNoteSecret, manualNote, proposalContent } from './gate.js';
+import { NOTE_HOLD_TEXT, notesPrivacy, notesTeaching } from './notices.js';
 import {
   eligibleNotes,
   modelNoteText,
   projectNotes,
+  NotesTextMemo,
   recallNotes,
   type NotesSection,
 } from './projection.js';
@@ -26,6 +30,7 @@ import { NotesStore, type NotesSnapshot } from './store.js';
 export class ChatNotes implements NotesSessionPort {
   readonly store: NotesStore;
   readonly #quotes = new NoteQuoteSources();
+  readonly #text = new NotesTextMemo();
   readonly #config: ResolvedNotesConfig;
   readonly #now: () => number;
   #snapshot: NotesSnapshot = { kind: 'unavailable' };
@@ -34,6 +39,8 @@ export class ChatNotes implements NotesSessionPort {
   #mode: ChatMode = 'ask';
   #notice: ((text: string) => void) | undefined;
   #loaded = false;
+  #boundProject: string | undefined;
+  #rememberDisclosed = false;
   #lastDisclosedUnreviewed = 0;
   #projection:
     | { readonly day: string; readonly snapshot: NotesSnapshot; readonly section: NotesSection }
@@ -53,13 +60,37 @@ export class ChatNotes implements NotesSessionPort {
     this.#now = now;
   }
 
+  get modelContextEnabled(): boolean {
+    return this.#config.indexTokens > 0;
+  }
+
+  firstRememberDisclosure(): string | undefined {
+    if (this.#rememberDisclosed) return undefined;
+    this.#rememberDisclosed = true;
+    return notesPrivacy(this.modelContextEnabled);
+  }
+
   get staleDays(): number {
     return this.#config.staleDays;
   }
 
   reload(): NotesSnapshot {
+    const read = this.store.read();
+    if (read.kind === 'ready') this.#boundProject = read.projectKey;
     this.#loaded = true;
-    return (this.#snapshot = this.store.read());
+    this.#snapshot = read;
+    this.projection();
+    return read;
+  }
+
+  /** A local write refreshes the saved notes, without changing a live session's project. */
+  refreshAfterWrite(): NotesSnapshot {
+    if (!this.#loaded) return this.reload();
+    const read = this.store.read(false);
+    return (this.#snapshot =
+      read.kind === 'ready' && read.projectKey !== this.#boundProject
+        ? { ...read, projectKey: this.#boundProject, project: this.#snapshot.project }
+        : read);
   }
 
   ready(): void {
@@ -112,6 +143,7 @@ export class ChatNotes implements NotesSessionPort {
       this.#config.staleDays,
       now,
       this.#config.indexTokens,
+      this.#text,
     );
     this.#projection = { day, snapshot: this.#snapshot, section };
     return section;
@@ -134,9 +166,15 @@ export class ChatNotes implements NotesSessionPort {
         ? {
             noteRecall: (input) =>
               recallNotes(input, () => {
-                const fresh = this.store.read();
+                const fresh = this.store.read(false);
                 return fresh.kind === 'ready'
-                  ? eligibleNotes(fresh, this.#config.staleDays, this.#now())
+                  ? eligibleNotes(
+                      fresh.projectKey === this.#boundProject
+                        ? fresh
+                        : { ...fresh, project: undefined },
+                      this.#config.staleDays,
+                      this.#now(),
+                    )
                   : undefined;
               }),
             ...(this.#config.capture === 'off'
@@ -164,46 +202,61 @@ export class ChatNotes implements NotesSessionPort {
     if (verified.kind !== 'verified') return verified.kind;
     const content = proposalContent(input.summary, input.body, verified.evidence.text);
     if (content.kind !== 'ready') return content.kind;
-    const changed = this.store.save(input.scope, ({ inbox, unreviewed }) => {
-      const result = decideNoteCapture({
-        capture: this.#config.capture,
-        mode: this.#mode,
-        scope: input.scope,
-        source: verified.evidence.source,
-        exposure: this.#exposure,
-        inbox,
-        unreviewed,
-        ...(content.reason === undefined ? {} : { contentReason: content.reason }),
-      });
-      if (result.kind !== 'saved' && result.kind !== 'inbox') return undefined;
-      return {
-        scope: input.scope,
-        status: result.kind === 'saved' ? 'active' : 'inbox',
-        origin: 'model',
-        source: verified.evidence.source,
-        quote: verified.evidence.text,
-        summary: content.summary,
-        ...(content.body === undefined ? {} : { body: content.body }),
-        ...(result.kind === 'inbox' && result.reason !== undefined ? { held: result.reason } : {}),
-      };
-    });
+    if (input.scope === 'project' && this.#boundProject === undefined) return 'store';
+    const changed = this.store.save(
+      input.scope,
+      ({ inbox, unreviewed }) => {
+        const result = decideNoteCapture({
+          capture: this.#config.capture,
+          mode: this.#mode,
+          scope: input.scope,
+          source: verified.evidence.source,
+          exposure: this.#exposure,
+          inbox,
+          unreviewed,
+          ...(content.reason === undefined ? {} : { contentReason: content.reason }),
+        });
+        if (result.kind !== 'saved' && result.kind !== 'inbox') return undefined;
+        return {
+          scope: input.scope,
+          status: result.kind === 'saved' ? 'active' : 'inbox',
+          origin: 'model',
+          source: verified.evidence.source,
+          quote: verified.evidence.text,
+          summary: content.summary,
+          ...(content.body === undefined ? {} : { body: content.body }),
+          ...(result.kind === 'inbox' && result.reason !== undefined
+            ? { held: result.reason }
+            : {}),
+        };
+      },
+      input.scope === 'project' ? this.#boundProject : undefined,
+    );
     if (changed.kind !== 'saved') {
-      if (changed.kind === 'recovering') this.reload();
+      if (changed.kind === 'recovering') this.refreshAfterWrite();
       if (changed.kind === 'duplicate' || changed.kind === 'limit' || changed.kind === 'recovering')
         return changed.kind;
       return 'store';
     }
-    this.reload();
+    this.refreshAfterWrite();
     const pending = changed.note.record.status === 'inbox';
     if (!pending) this.unfinishedOnReload();
     try {
+      const { held, summary } = changed.note.record;
+      const reason =
+        held === undefined
+          ? this.#mode === 'plan'
+            ? 'Plan mode holds proposals in your inbox'
+            : undefined
+          : NOTE_HOLD_TEXT[held];
       this.#notice?.(
         pending
-          ? changed.taught
-            ? 'First note waiting for review · /notes'
-            : 'Note waiting for review · /notes'
-          : `Note saved · ${modelNoteText(changed.note.record.summary)} · /notes`,
+          ? reason === undefined
+            ? 'Note proposed · /notes to review'
+            : `Note held for you: ${reason} · /notes to review`
+          : `Note saved · ${scrubPopupText(modelNoteText(summary))} · /notes`,
       );
+      if (changed.taught === true) this.#notice?.(notesTeaching(pending));
     } catch {
       // Local rendering does not determine publication.
     }
@@ -223,10 +276,10 @@ export class ChatNotes implements NotesSessionPort {
       summary: content.summary,
       ...(content.body === undefined ? {} : { body: content.body }),
     }));
-    if (result.kind === 'saved' || result.kind === 'recovering') this.reload();
+    if (result.kind === 'saved' || result.kind === 'recovering') this.refreshAfterWrite();
     switch (result.kind) {
       case 'saved':
-        return `Note saved · ${modelNoteText(result.note.record.summary)} · /notes`;
+        return 'Note saved · /notes';
       case 'duplicate':
         return 'Not saved · this note already exists';
       case 'wrong_scope':

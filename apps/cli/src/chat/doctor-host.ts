@@ -120,11 +120,27 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
               return warnCheck('notes', 'Notes', 'the private Notes store could not be read');
             const project = snapshot.project?.notes.length ?? 0;
             const global = snapshot.global?.notes.length ?? 0;
-            const skipped =
-              (snapshot.project?.skipped.length ?? 0) + (snapshot.global?.skipped.length ?? 0);
+            const skipped = [
+              ...(snapshot.project?.skipped ?? []),
+              ...(snapshot.global?.skipped ?? []),
+            ];
+            const reasons = [
+              ['format', 'invalid format'],
+              ['oversized', 'oversized'],
+              ['unreadable', 'unreadable'],
+              ['unsafe', 'unsafe file'],
+            ] as const;
+            const breakdown = reasons.flatMap(([reason, label]) => {
+              const count = skipped.filter((entry) => entry.reason === reason).length;
+              return count === 0 ? [] : [`${count} ${label}`];
+            });
             const counts = `${project} project · ${global} global`;
-            return skipped > 0
-              ? warnCheck('notes', 'Notes', `${counts} · ${skipped} skipped`)
+            return skipped.length > 0
+              ? warnCheck(
+                  'notes',
+                  'Notes',
+                  `${counts} · ${skipped.length} skipped (${breakdown.join(', ')})`,
+                )
               : okCheck('notes', 'Notes', counts);
           },
         }),

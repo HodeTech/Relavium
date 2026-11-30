@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { renameSync, unlinkSync } from 'node:fs';
+import { renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { z } from 'zod';
@@ -114,6 +114,7 @@ function settle(
   location: ScopeLocation,
 ): void {
   handledRoutes(intent);
+  const pendingFlush = new Map<string, StateDirectory>();
   // Verify every pre-image and stage before making any further changes.
   const effects = intent.effects.flatMap<{
     readonly target: StateDirectory;
@@ -125,7 +126,11 @@ function settle(
     if (target === undefined) throw new Error('Notes scope is unavailable.');
     const current = readPrivate(target, route.name);
     const observed = current?.digest ?? null;
-    if (observed === after) return [];
+    if (observed === after) {
+      // The previous process may have died before flushing the finished effect.
+      pendingFlush.set(target.path, target);
+      return [];
+    }
     if (observed !== before) throw new Error('Notes route changed.');
     if (after === null) return [{ target, route, current, stage: undefined }];
     const name = stageName(intent.operation, index);
@@ -133,26 +138,30 @@ function settle(
     if (source?.digest !== after) throw new Error('Notes stage changed.');
     return [{ target, route, current, stage: { name, source } }];
   });
+  const flush = (): void => {
+    for (const target of pendingFlush.values()) syncStateDirectory(target);
+    pendingFlush.clear();
+  };
+  let writesSinceFlush = pendingFlush.size !== 0;
   for (const { target, route, current, stage } of effects) {
     assertUnchanged(target, route.name, current);
     const destination = join(target.path, route.name);
     if (stage === undefined) {
+      if (writesSinceFlush) {
+        // Move, adoption and dismissal make the replacement durable before removing the source.
+        flush();
+        writesSinceFlush = false;
+        assertUnchanged(target, route.name, current);
+      }
       unlinkSync(destination);
     } else {
       assertUnchanged(folder, stage.name, stage.source);
       renameSync(join(folder.path, stage.name), destination);
+      writesSinceFlush = true;
     }
-    syncStateDirectory(target);
+    pendingFlush.set(target.path, target);
   }
-  // If a process died after a rename but before the directory flush, flush even a completed route.
-  const flushed = new Set<string>();
-  for (const { route } of intent.effects) {
-    const target = location(route);
-    if (target === undefined) throw new Error('Notes scope is unavailable.');
-    if (flushed.has(target.path)) continue;
-    syncStateDirectory(target);
-    flushed.add(target.path);
-  }
+  flush();
   assertUnchanged(folder, INTENT, journal);
   unlinkSync(join(folder.path, INTENT));
   syncStateDirectory(folder);
@@ -224,13 +233,13 @@ export function refreshNotesIndex(folder: StateDirectory, bytes: Buffer): void {
     const previous = readPrivate(folder, 'index.md');
     if (previous?.digest === notesDigest(bytes)) return;
     const stage = stageName(randomBytes(16).toString('hex'), 'index');
-    createStage(folder, stage, bytes);
+    // This is a cache. A power failure may discard the new index and the next read rebuilds it.
+    withStateFile(folder, stage, 'new', (file) => writeFileSync(file.fd, bytes));
     const staged = readPrivate(folder, stage);
     if (staged?.digest !== notesDigest(bytes)) return;
     assertUnchanged(folder, stage, staged);
     assertUnchanged(folder, 'index.md', previous);
     renameSync(join(folder.path, stage), join(folder.path, 'index.md'));
-    syncStateDirectory(folder);
   } catch {
     // Readers use the underlying note files even when the derived index cannot be updated.
   }

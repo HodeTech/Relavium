@@ -43,11 +43,16 @@ type NoteContent =
       readonly reason?: ContentReason;
     };
 
-function checkFields(summary: string, body: string, changed: boolean): ContentReason | undefined {
+function checkFields(
+  summary: string,
+  body: string,
+  changed: boolean,
+  original: readonly string[],
+): ContentReason | undefined {
   if (changed) return 'characters';
   const fields = [summary, body, `${summary} ${body}`];
-  if (fields.some(hasNoteAddress)) return 'address';
-  if (fields.some(hasNoteCommand)) return 'code';
+  if ([...fields, ...original].some(hasNoteAddress)) return 'address';
+  if ([...fields, ...original].some(hasNoteCommand)) return 'code';
   return fields.some(hasLeadIn) ? 'lead_in' : undefined;
 }
 
@@ -93,6 +98,7 @@ export function proposalContent(
       safeBody.findings.length !== 0 ||
       cleanSummary !== safeSummary.text ||
       cleanBody !== safeBody.text,
+    [summary, body ?? ''],
   );
   return {
     kind: 'ready',

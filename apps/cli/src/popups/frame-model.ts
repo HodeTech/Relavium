@@ -233,6 +233,7 @@ export type PopupContent =
       /** One line above the rows that says what they add up to (`⚠ doctor: 1 warning`), its glyph by role and its word beside it. */
       readonly heading?: PopupHeading | undefined;
       readonly tabs?: string | undefined;
+      readonly lead?: string | undefined;
       /**
        * The row the highlight goes to when these rows land on a step that showed none before (a list read in the popup's own work, `/workflows`
        * reopened on the workflow it was left on): by id, and only for a row that can act. Once a list is in place the highlight stays on the row it
@@ -576,6 +577,10 @@ export function wrapRows(text: string, width: number): readonly string[] {
   return rows.length === 0 ? [''] : rows;
 }
 
+function listLeadRows(lead: string | undefined, width: number): readonly string[] {
+  return lead === undefined ? [] : wrapRows(popupText(lead), width);
+}
+
 /**
  * The rows an `empty` or an `error` state draws at `width`: what it says (an error's first row carries the failed glyph), then what to do, each
  * wrapped whole. One function for the count the geometry is asked for and for the rows drawn, so the two cannot disagree.
@@ -654,6 +659,7 @@ export function naturalBodyRows(
         filterRows +
         (content.heading === undefined ? 0 : 1) +
         (content.tabs === undefined ? 0 : 1) +
+        listLeadRows(content.lead, innerWidth ?? FLOOR_INNER_WIDTH).length +
         Math.min(cap, Math.max(1, content.rows.length)) +
         (room === 0 ? 0 : 1 + room)
       );
@@ -693,7 +699,10 @@ export function bodyPageRows(
     case 'list': {
       const room = effectRoom(content.rows, geometry.innerWidth);
       const above =
-        filterRows + Number(content.heading !== undefined) + Number(content.tabs !== undefined);
+        filterRows +
+        Number(content.heading !== undefined) +
+        Number(content.tabs !== undefined) +
+        listLeadRows(content.lead, geometry.innerWidth).length;
       const free = Math.max(1, geometry.bodyRows - above - (room === 0 ? 0 : 1 + room));
       return content.page === true ? free : Math.min(geometry.listRows, free);
     }
@@ -961,6 +970,8 @@ export function popupBody(
     }
     case 'list': {
       if (content.tabs !== undefined) lines.push(bodyLine('message', content.tabs, width));
+      for (const line of listLeadRows(content.lead, width))
+        lines.push(bodyLine('message', line, width));
       if (content.heading !== undefined)
         lines.push(bodyLine('message', headingText(content.heading), width));
       // The rows the filter leaves (the highlighted row is an index into them), and under them the highlighted row's effect.

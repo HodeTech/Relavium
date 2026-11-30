@@ -276,11 +276,16 @@ export interface ChatRequestContext {
   readonly source: RequestContextSource;
   readonly notes: ChatNotes | undefined;
   readonly bindNotes: (notes: ChatNotes) => void;
+  readonly lastSentNotesTokens: () => number | undefined;
+  readonly noteContextSent: () => void;
   readonly noteFacts: () => {
     readonly global: number;
     readonly project: number;
     readonly tokens: number;
     readonly inbox: number;
+    readonly stale: number;
+    readonly omitted: number;
+    readonly form: NotesSection['form'];
   };
   readonly environmentBody: string;
   readonly environmentTokens: number;
@@ -417,8 +422,18 @@ export function createChatRequestContext(
     notes?: ChatNotes,
   ): ChatRequestContext {
     let window: number | undefined;
+    let capturedNotesTokens: number | undefined;
+    let sentNotesTokens: number | undefined;
     let lastNotes: NotesSection | undefined;
-    let shown = { global: 0, project: 0, tokens: 0, inbox: 0 };
+    let shown: ReturnType<ChatRequestContext['noteFacts']> = {
+      global: 0,
+      project: 0,
+      tokens: 0,
+      inbox: 0,
+      stale: 0,
+      omitted: 0,
+      form: 'none',
+    };
     const fit = (contextWindowTokens: number | undefined) => {
       window = contextWindowTokens;
       const note = notes?.projection();
@@ -501,6 +516,10 @@ export function createChatRequestContext(
         project: notesShown ? (note?.project ?? 0) : 0,
         tokens: notesShown ? (notesFrame?.tokens ?? 0) : 0,
         inbox: note?.inbox ?? 0,
+        stale: note?.stale ?? 0,
+        omitted:
+          (note?.omitted ?? 0) + (notesShown ? 0 : (note?.global ?? 0) + (note?.project ?? 0)),
+        form: notesShown ? (note?.form ?? 'none') : 'none',
       };
       return { shed, totalTokens: stable.tokens, environmentTokens: env.tokens };
     };
@@ -511,6 +530,10 @@ export function createChatRequestContext(
       },
       bindNotes: (value) => {
         notes = value;
+      },
+      lastSentNotesTokens: () => sentNotesTokens,
+      noteContextSent: () => {
+        sentNotesTokens = capturedNotesTokens;
       },
       noteFacts: () => {
         if (notes?.projection() !== lastNotes) fit(window);
@@ -553,6 +576,7 @@ export function createChatRequestContext(
         if (notes !== undefined && (notes.projection() !== lastNotes || bound !== window))
           fit(bound);
         if (operation === 'idle') return stable;
+        capturedNotesTokens = notes?.modelContextEnabled === true ? shown.tokens : undefined;
         const tail = tailObservation(now(), formatter, resolvedTimeZone, turnPolicy?.hostLabel);
         if (tail === undefined) throw new TypeError('Invalid host clock observation');
         return { ...stable, tail };

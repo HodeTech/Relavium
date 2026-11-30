@@ -168,6 +168,7 @@ export function createReviewedExclusive(
   content: string,
   guard: DirectoryGuard,
   mode?: number,
+  beforePublish?: () => void,
 ): FileIdentity {
   const temp = join(dirname(path), `.relavium-write-${randomUUID()}.tmp`);
   guard();
@@ -179,6 +180,8 @@ export function createReviewedExclusive(
     writeFileSync(fd, content, 'utf8');
     fsyncSync(fd);
     verifyPlaced(temp, identity, guard);
+    beforePublish?.();
+    guard();
     linkSync(temp, path);
     verifyPlaced(path, identity, guard);
     return identity;

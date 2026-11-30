@@ -18,11 +18,28 @@ export function withOwnedStateClaim<T>(
   name: string,
   run: () => T,
 ): T {
-  const prepared = withStateFile(folder, name, 'append', (file) => {
-    if (file.stat.size !== 0n) throw new Error('The state claim is invalid.');
-    if (file.created) appendStateFile(file, file.stat, []);
-    return file.stat;
-  });
+  const prepare = () =>
+    withStateFile(folder, name, 'append', (file) => {
+      if (file.stat.size !== 0n) throw new Error('The state claim is invalid.');
+      if (file.created) appendStateFile(file, file.stat, []);
+      return file.stat;
+    });
+  const prepared = (() => {
+    try {
+      return prepare();
+    } catch (cause) {
+      // Another process can publish this zero-byte coordinator between lstat and O_EXCL.
+      // The reopen still follows the same owner, type, mode and inode checks.
+      if (
+        typeof cause !== 'object' ||
+        cause === null ||
+        !('code' in cause) ||
+        cause.code !== 'EEXIST'
+      )
+        throw cause;
+      return prepare();
+    }
+  })();
   if (prepared === undefined) throw new Error('The state claim is unavailable.');
   const path = join(folder.path, name);
   // Do not open another process-local descriptor while SQLite owns the coordinator.

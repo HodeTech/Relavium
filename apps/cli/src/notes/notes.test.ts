@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -11,14 +12,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { verifyNoteQuote } from '@relavium/core';
-import { NOTE_DEFAULTS, utf8ByteLength } from '@relavium/shared';
+import { NOTE_BOUNDS, NOTE_DEFAULTS, utf8ByteLength } from '@relavium/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import type { ResolvedNotesConfig } from '../config/resolve.js';
+
 import { commitNotesExport, prepareNotesExport } from './export.js';
+import { encodeNote } from './format.js';
 import { proposalContent } from './gate.js';
 import { ChatNotes } from './port.js';
 import { eligibleNotes, recallNotes } from './projection.js';
-import { eligibleNoteSegments, oversizedNotePaste } from './quote-sources.js';
+import { eligibleNoteSegments, hasLossyNoteInput, oversizedNotePaste } from './quote-sources.js';
 
 const initial = Date.parse('2026-11-30T12:00:00Z');
 const preference = 'For this project I prefer small commits.';
@@ -37,7 +41,7 @@ function fixture() {
   mkdirSync(home, { mode: 0o700 });
   mkdirSync(cwd, { mode: 0o700 });
   let now = initial;
-  const open = (disk = false, config = NOTE_DEFAULTS) => {
+  const open = (disk = false, config: ResolvedNotesConfig = NOTE_DEFAULTS) => {
     const notes = new ChatNotes(home, cwd, config, false, disk, () => now);
     notes.ready();
     return notes;
@@ -212,6 +216,86 @@ describe('Notes storage and session policy', () => {
     expect(current.store.abandoned()).toEqual([]);
   });
 
+  it('keeps project recall and reviewed moves and adoption bound across work-root discovery changes', () => {
+    const rig = fixture();
+    const existing = rig.open();
+    existing.remember('project', 'Headquarters uses a different checklist.');
+    const child = join(rig.cwd, 'child');
+    mkdirSync(child);
+    const notes = new ChatNotes(rig.home, child, NOTE_DEFAULTS, false, false);
+    notes.ready();
+    notes.remember('global', 'Clearly label each review.');
+    const before = notes.snapshot();
+    const global = before.global?.notes[0];
+    if (!global || before.projectKey === undefined) throw new Error('Missing scope');
+    const former = join(rig.cwd, 'former');
+    mkdirSync(former);
+    new ChatNotes(rig.home, former, NOTE_DEFAULTS, false, false).remember(
+      'project',
+      'Use a shared checklist.',
+    );
+    renameSync(former, former + '-moved');
+    const orphan = notes.store.abandoned()[0];
+    if (!orphan) throw new Error('Missing orphan');
+    mkdirSync(join(rig.cwd, '.git'));
+    expect(
+      notes.store.change(global, { kind: 'move', targetProject: before.projectKey }).kind,
+    ).toBe('changed');
+    expect(notes.store.recoverScope(orphan, 'adopt').kind).toBe('changed');
+    expect(notes.beginTurn().noteRecall?.({ query: 'headquarters checklist' })).toBe(
+      'No matching notes.',
+    );
+    notes.reload();
+    expect(notes.beginTurn().noteRecall?.({ query: 'headquarters checklist' })).toContain(
+      'Headquarters',
+    );
+    expect(notes.store.abandoned()).toHaveLength(1);
+    expect(notes.store.read().global?.notes).toHaveLength(1);
+  });
+
+  it('repairs a derived index and removes an oversized file only from its reviewed identity', () => {
+    const rig = fixture();
+    const notes = rig.open(false, { ...NOTE_DEFAULTS, maxNotesPerScope: 1_000 });
+    notes.remember('global', 'A private index fixture.');
+    const folder = join(rig.home, '.relavium/notes-v1/global');
+    const index = join(folder, 'index.md');
+    const oversized = join(folder, 'g-abcdef01.md');
+    writeFileSync(oversized, Buffer.alloc(NOTE_BOUNDS.readBytes + 1), { mode: 0o600 });
+    const bad = notes.store.read().global?.skipped[0];
+    if (!bad) throw new Error('Missing oversized note');
+    expect(bad.reason).toBe('oversized');
+    writeFileSync(oversized, Buffer.alloc(NOTE_BOUNDS.readBytes + 2));
+    expect(notes.store.deleteSkipped('global', bad).kind).toBe('changed');
+    const current = notes.store.read().global?.skipped[0];
+    if (!current) throw new Error('Missing changed note');
+    expect(notes.store.deleteSkipped('global', current).kind).toBe('removed');
+    expect(existsSync(oversized)).toBe(false);
+    const iso = new Date(initial).toISOString();
+    for (let i = 0; i < 340; i += 1) {
+      const id = `g-${i.toString(16).padStart(8, '0')}`;
+      const summary = `Fixture ${i} ${'é'.repeat(100)}`;
+      writeFileSync(
+        join(folder, `${id}.md`),
+        encodeNote({
+          id,
+          scope: 'global',
+          origin: 'user',
+          status: 'active',
+          created: iso,
+          updated: iso,
+          summary,
+        }),
+        { mode: 0o600 },
+      );
+    }
+    writeFileSync(index, '# Stale index\n');
+    expect(notes.store.read().global?.notes).toHaveLength(341);
+    const repaired = readFileSync(index, 'utf8');
+    expect(repaired).toMatch(/^# Notes index\n/u);
+    expect(repaired).toMatch(/\d+ additional notes omitted from this index/u);
+    expect(utf8ByteLength(repaired)).toBeLessThanOrEqual(65_536);
+  });
+
   it('exports pinned and stale notes as literal Markdown and exclusively publishes the reviewed target', () => {
     const rig = fixture();
     const notes = rig.open();
@@ -227,22 +311,62 @@ describe('Notes storage and session policy', () => {
     notes.recordSubmitted({ text: preference });
     expect(propose(notes)).toBe('inbox');
     const current = notes.reload();
-    const bundle = prepareNotesExport(current, 'project', 'manual.md', rig.cwd, rig.home, []);
+    const extras = () => [];
+    const bundle = prepareNotesExport(current, 'project', 'manual.md', rig.cwd, rig.home, extras);
     expect(bundle.count).toBe(2);
     expect(bundle.content).toContain('\\[these links\\]');
     expect(bundle.content).not.toContain(proposal.summary);
     expect(() =>
-      prepareNotesExport(current, 'project', '../unsafe.md', rig.cwd, rig.home, []),
+      prepareNotesExport(current, 'project', '../unsafe.md', rig.cwd, rig.home, extras),
     ).toThrow();
     expect(() =>
-      prepareNotesExport(current, 'project', 'AGENTS.md', rig.cwd, rig.home, []),
+      prepareNotesExport(current, 'project', 'AGENTS.md', rig.cwd, rig.home, extras),
     ).toThrow();
     writeFileSync(bundle.target, 'Existing file');
     expect(() => commitNotesExport(bundle, current)).toThrow();
     expect(readFileSync(bundle.target, 'utf8')).toBe('Existing file');
-    const safe = prepareNotesExport(current, 'project', 'notes-export.md', rig.cwd, rig.home, []);
+    const safe = prepareNotesExport(
+      current,
+      'project',
+      'notes-export.md',
+      rig.cwd,
+      rig.home,
+      extras,
+    );
     commitNotesExport(safe, current);
     expect(readFileSync(safe.target, 'utf8')).toBe(safe.content);
+  });
+
+  it('rechecks changed instruction configuration and the work root at export publication', () => {
+    const rig = fixture();
+    const child = join(rig.cwd, 'child');
+    mkdirSync(child);
+    const notes = new ChatNotes(rig.home, child, NOTE_DEFAULTS, false, false);
+    notes.remember('project', 'Check the publication destination.');
+    const snapshot = notes.snapshot();
+    let extras: string[] = [];
+    const reconfigured = prepareNotesExport(
+      snapshot,
+      'project',
+      'EXTRA.md',
+      child,
+      rig.home,
+      () => extras,
+    );
+    extras = ['EXTRA.md'];
+    expect(() => commitNotesExport(reconfigured, snapshot)).toThrow(/instruction paths/u);
+    expect(existsSync(reconfigured.target)).toBe(false);
+    const moved = prepareNotesExport(
+      snapshot,
+      'project',
+      'notes.md',
+      child,
+      rig.home,
+      () => extras,
+    );
+    mkdirSync(join(rig.cwd, '.git'));
+    expect(() => commitNotesExport(moved, snapshot)).toThrow(/work root changed/u);
+    expect(existsSync(moved.target)).toBe(false);
   });
 });
 
@@ -275,9 +399,31 @@ describe('quote eligibility and bounds', () => {
     expect(oversizedNotePaste('😀'.repeat(201))).toBe(true);
   });
 
+  it('uses safe original spans across independent code points and rejects lossy paste', () => {
+    const source = (text: string) => [{ source: 'typed' as const, segments: [text] }];
+    expect(
+      verifyNoteQuote('🇳 check the release calendar.', source('🇹🇳 check the release calendar.')),
+    ).toMatchObject({ kind: 'verified', evidence: { text: '🇳 check the release calendar.' } });
+    expect(
+      verifyNoteQuote('Keep commit messages short.', source('Keep\uFEFFcommit messages short.'))
+        .kind,
+    ).toBe('shape');
+    expect(
+      verifyNoteQuote('Keep commit messages short.', source('Keep\r\ncommit\tmessages short.'))
+        .kind,
+    ).toBe('verified');
+    expect(
+      hasLossyNoteInput('Keep\uFEFFcommit messages short.', 'Keepcommit messages short.'),
+    ).toBe(true);
+    expect(hasLossyNoteInput('First line\r\nSecond line', 'First line\nSecond line')).toBe(false);
+  });
+
   it.each([
     ['The private address is sample@example.test.', undefined, 'address'],
     ['The external endpoint is www.example.test.', undefined, 'address'],
+    ['The endpoint is http : // localhost:8080.', undefined, 'address'],
+    ['The copy target is (deploy@host:/var/project).', undefined, 'address'],
+    ['Check the build.\n$ pnpm test', undefined, 'code'],
     ['Use this alias.', 'The developer wrote `pnpm approve`.', 'code'],
     ['This choice requires no need to', 'ask the operator.', 'lead_in'],
     ['The project uses bidi \u202E text.', undefined, 'characters'],

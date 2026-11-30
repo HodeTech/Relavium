@@ -54,7 +54,40 @@ export interface NotesSection {
   readonly global: number;
   readonly project: number;
   readonly omitted: number;
+  readonly stale: number;
+  readonly form: 'full' | 'summaries' | 'none';
   readonly inbox: number;
+}
+
+interface ProjectedNoteText {
+  readonly summary: string;
+  readonly text: string;
+  readonly fullTokens: number;
+  readonly summaryTokens: number;
+}
+
+export class NotesTextMemo {
+  readonly #lines = new Map<string, ProjectedNoteText>();
+
+  lines(note: NoteRecord): ProjectedNoteText {
+    const key = note.id + '\0' + note.summary + '\0' + (note.body ?? '');
+    const cached = this.#lines.get(key);
+    if (cached !== undefined) return cached;
+    const summary = `- ${note.id}: ${modelNoteText(note.summary)}`;
+    const text = note.body === undefined ? summary : `- ${note.id}: ${modelNoteText(note.body)}`;
+    const result = {
+      summary,
+      text,
+      fullTokens: estimateTextTokens(text + '\n'),
+      summaryTokens: estimateTextTokens(summary + '\n'),
+    };
+    if (this.#lines.size >= 2_048) {
+      const oldest = this.#lines.keys().next().value;
+      if (oldest !== undefined) this.#lines.delete(oldest);
+    }
+    this.#lines.set(key, result);
+    return result;
+  }
 }
 
 export function projectNotes(
@@ -62,6 +95,7 @@ export function projectNotes(
   staleDays: number,
   now: number,
   budget: number,
+  memo = new NotesTextMemo(),
 ): NotesSection {
   const candidates = budget === 0 ? [] : eligibleNotes(snapshot, staleDays, now);
   candidates.sort(
@@ -71,22 +105,17 @@ export function projectNotes(
       byCodeUnit(b.touched ?? b.updated, a.touched ?? a.updated) ||
       byCodeUnit(a.id, b.id),
   );
-  const full = candidates.map(
-    (note) => `- ${note.id}: ${modelNoteText(note.body ?? note.summary)}`,
-  );
-  const lines =
-    estimateTextTokens(full.join('\n')) <= 1_000
-      ? full
-      : candidates.map((note) => `- ${note.id}: ${modelNoteText(note.summary)}`);
+  const lines = candidates.map((note) => memo.lines(note));
+  const fullFits = lines.reduce((sum, line) => sum + line.fullTokens, 0) <= 1_000;
   const selected: Record<'global' | 'project', string[]> = { global: [], project: [] };
   let tokens = 0;
   for (const [index, note] of candidates.entries()) {
     const line = lines[index];
     if (line === undefined) continue;
-    const cost = estimateTextTokens(line + '\n');
+    const cost = fullFits ? line.fullTokens : line.summaryTokens;
     if (tokens + cost > budget) continue;
     tokens += cost;
-    selected[note.scope].push(line);
+    selected[note.scope].push(fullFits ? line.text : line.summary);
   }
   const omitted = candidates.length - selected.project.length - selected.global.length;
   const rendered = [
@@ -100,6 +129,10 @@ export function projectNotes(
     global: selected.global.length,
     project: selected.project.length,
     omitted,
+    stale: [...(snapshot.project?.notes ?? []), ...(snapshot.global?.notes ?? [])].filter(
+      ({ record }) => isNoteStale(record, staleDays, now),
+    ).length,
+    form: candidates.length === 0 ? 'none' : fullFits ? 'full' : 'summaries',
     inbox: notesInboxCount(snapshot),
   };
 }

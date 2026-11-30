@@ -360,6 +360,14 @@ describe('the second step in a chat (popup-models-step2-80x24.png)', () => {
 });
 
 describe('the second step on the bare Home (no live chat: the choice is the default of new chats)', () => {
+  it('discloses both Notes scopes before switching providers when the model can use them', () => {
+    const line = 'Eligible project and global Notes may also be sent.';
+    expect(dataLeavesWarning('this-chat', 'anthropic', 'openai', NAME, true)).toContain(line);
+    expect(dataLeavesWarning('new-chats', 'anthropic', 'openai', NAME, true)).toContain(line);
+    expect(dataLeavesWarning('new-chats', 'anthropic', 'openai', NAME, false)).not.toContain(line);
+    expect(dataLeavesWarning('this-chat', 'openai', 'openai', NAME, true)).toBeUndefined();
+  });
+
   it('has no radio, and says where new chats go when the provider changes', () => {
     const form = scopeForm(facts({ entry: entry(OPENAI), scope: 'home' }));
     expect(form.radio).toBeUndefined();

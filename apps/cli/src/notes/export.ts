@@ -19,12 +19,14 @@ import type { NotesSnapshot } from './store.js';
 
 export interface NotesExport {
   readonly scope: NoteScope;
+  readonly projectKey?: string | undefined;
   readonly relative: string;
   readonly target: string;
   readonly content: string;
   readonly digest: string;
   readonly count: number;
   readonly guard: DirectoryGuard;
+  readonly verifyPolicy: () => void;
 }
 
 function relativeParts(value: string): string[] {
@@ -83,17 +85,23 @@ export function prepareNotesExport(
   value: string,
   cwd: string,
   home: string,
-  extras: readonly string[],
+  extras: () => readonly string[],
 ): NotesExport {
   const parts = relativeParts(value);
   const root = realpathSync.native(cwd);
   const target = join(root, ...parts);
   const work = resolveWorkRoot(cwd, home);
-  if (
-    isProtectedPath(target) ||
-    namesInstructionPath(target, work.via === 'none' ? undefined : work.root, extras)
-  )
-    throw new Error('Choose a file outside protected and instruction paths.');
+  const verifyPolicy = (): void => {
+    const current = resolveWorkRoot(cwd, home);
+    if (current.root !== work.root || current.via !== work.via || current.cwd !== work.cwd)
+      throw new Error('The reviewed Notes export work root changed.');
+    if (
+      isProtectedPath(target) ||
+      namesInstructionPath(target, current.via === 'none' ? undefined : current.root, extras())
+    )
+      throw new Error('Choose a file outside protected and instruction paths.');
+  };
+  verifyPolicy();
 
   const chain = [root];
   for (const part of parts.slice(0, -1)) chain.push(join(chain.at(-1) ?? root, part));
@@ -116,14 +124,27 @@ export function prepareNotesExport(
   if (lstatSync(target, { throwIfNoEntry: false }) !== undefined)
     throw new Error('That file already exists. Choose a new path.');
   const { content, count } = exportContent(snapshot, scope);
-  return { scope, relative: value, target, content, digest: notesDigest(content), count, guard };
+  return {
+    scope,
+    projectKey: scope === 'project' ? snapshot.projectKey : undefined,
+    relative: value,
+    target,
+    content,
+    digest: notesDigest(content),
+    count,
+    guard,
+    verifyPolicy,
+  };
 }
 
 export function commitNotesExport(intent: NotesExport, current: NotesSnapshot): void {
+  if (intent.scope === 'project' && intent.projectKey !== current.projectKey)
+    throw new Error('The reviewed Notes export project changed.');
   const { content } = exportContent(current, intent.scope);
   if (notesDigest(content) !== intent.digest)
     throw new Error('Notes changed. Open the export again.');
   if (isProtectedPath(intent.target) || dirname(intent.target) === intent.target)
     throw new Error('The export destination is unavailable.');
-  createReviewedExclusive(intent.target, intent.content, intent.guard, 0o600);
+  intent.verifyPolicy();
+  createReviewedExclusive(intent.target, intent.content, intent.guard, 0o600, intent.verifyPolicy);
 }

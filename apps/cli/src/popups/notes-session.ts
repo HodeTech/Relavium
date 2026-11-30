@@ -4,8 +4,10 @@ import { framedFlow } from '../home/framed-flow.js';
 import { commitNotesExport, prepareNotesExport } from '../notes/export.js';
 import { isNoteStale, localNoteDay } from '../notes/format.js';
 import { manualNote } from '../notes/gate.js';
+import { NOTE_HOLD_TEXT, notesPrivacy } from '../notes/notices.js';
 import type {
   AbandonedNotesScope,
+  BadNote,
   NotesAction,
   NotesChange,
   NotesSnapshot,
@@ -23,17 +25,13 @@ const TABS = ['Inbox', 'Project', 'Global'] as const;
 type Tab = (typeof TABS)[number];
 const STEP = { list: 0, details: 1, confirm: 2, done: 3 } as const;
 const LOADING: PopupContent = { kind: 'loading', what: 'Reading Notes' };
-const GLOBAL_EFFECT = 'Applies to every project and every model you chat with.';
-const HELD = {
-  answer: 'From your answer to a model question.',
-  exposure: 'This chat used an external tool or was opened from disk.',
-  scope: 'This proposal applies to every project.',
-  characters: 'The text contained unusual or hidden characters.',
-  address: 'The text contains an address.',
-  code: 'The text looks like a command or code.',
-  lead_in: 'The text contains wording that looks like an instruction.',
-  unreviewed: 'Ten automatically saved notes are waiting for you to look at them.',
+const SKIPPED_REASON = {
+  format: 'invalid note format',
+  oversized: 'file exceeds the Notes limit',
+  unreadable: 'file is unreadable',
+  unsafe: 'file owner, permissions or type could not be verified',
 } as const;
+const GLOBAL_EFFECT = 'Applies to every project and every model you chat with.';
 const editControl: PopupControl = { key: 'e', verb: 'edit' };
 const exportControl: PopupControl = { key: 'x', verb: 'export' };
 const actionControls = {
@@ -48,12 +46,7 @@ const actionControls = {
 
 type Row =
   | { readonly kind: 'note'; readonly note: OpenNote; readonly age: string }
-  | {
-      readonly kind: 'skipped';
-      readonly scope: NoteScope;
-      readonly id: string;
-      readonly digest: string | undefined;
-    }
+  | { readonly kind: 'skipped'; readonly scope: NoteScope; readonly skipped: BadNote }
   | { readonly kind: 'abandoned'; readonly opened: AbandonedNotesScope };
 type Action = Exclude<NotesAction['kind'], 'edit'> | 'edit' | 'adopt';
 
@@ -66,7 +59,8 @@ function displayText(value: string): string {
 }
 
 function rowLabel(row: Row): string {
-  if (row.kind === 'skipped') return `Skipped note ${row.id} · invalid or unavailable`;
+  if (row.kind === 'skipped')
+    return `Skipped ${row.skipped.id} · ${SKIPPED_REASON[row.skipped.reason]}`;
   if (row.kind === 'abandoned')
     return row.opened.count === 0
       ? 'Empty saved scope · remove'
@@ -83,7 +77,7 @@ function controlsOf(row: Row, canEdit: boolean): readonly PopupControl[] {
       : row.opened.count === 0
         ? [actionControls.delete]
         : [];
-  if (row.kind === 'skipped') return row.digest === undefined ? [] : [actionControls.delete];
+  if (row.kind === 'skipped') return row.skipped.proof === undefined ? [] : [actionControls.delete];
   const { record } = row.note;
   return [
     ...(record.status === 'inbox'
@@ -113,7 +107,16 @@ function detail(row: Row): PopupContent {
     };
   }
   if (row.kind === 'skipped')
-    return { kind: 'report', page: true, lines: wrapPopupText(rowLabel(row)) };
+    return {
+      kind: 'report',
+      page: true,
+      lines: [
+        ...wrapPopupText(rowLabel(row)),
+        ...(row.skipped.proof === undefined
+          ? wrapPopupText('Check the file in your local Notes folder before trying again.')
+          : []),
+      ],
+    };
   const { record } = row.note;
   return {
     kind: 'report',
@@ -127,7 +130,7 @@ function detail(row: Row): PopupContent {
         : ['', ...wrapPopupText(`From your words: ${displayText(record.quote)}`)]),
       ...(record.held === undefined
         ? []
-        : ['', ...wrapPopupText(`Held for review: ${HELD[record.held]}`)]),
+        : ['', ...wrapPopupText(`Held for review: ${NOTE_HOLD_TEXT[record.held]}`)]),
     ],
   };
 }
@@ -184,7 +187,7 @@ function rowsOf(snapshot: NotesSnapshot, tab: Tab, staleDays: number): Row[] {
       ...(tab === 'Inbox'
         ? []
         : source.skipped.map(
-            ({ id, digest }): Row => ({ kind: 'skipped', scope: source.scope, id, digest }),
+            (skipped): Row => ({ kind: 'skipped', scope: source.scope, skipped }),
           )),
     ];
   });
@@ -252,6 +255,7 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
         kind: 'list',
         rows: display,
         tabs: TABS.map((name) => (name === tab ? `[${name}]` : name)).join('   '),
+        lead: notesPrivacy(port.modelContextEnabled ?? notes.modelContextEnabled),
       },
       scope !== undefined && snapshot[scope] !== undefined && port.flow !== undefined
         ? [exportControl]
@@ -266,7 +270,8 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
       async () => {
         await macrotask();
         if (context.signal.aborted) return;
-        snapshot = notes.reload();
+        snapshot = notes.store.read();
+        abandoned = notes.store.abandoned();
         list(context);
         port.changed?.();
       },
@@ -281,7 +286,8 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
   }
 
   function finish(context: PopupContext, result: NotesChange, action: Action): void {
-    snapshot = notes.reload();
+    snapshot = notes.store.read();
+    notes.refreshAfterWrite();
     abandoned = notes.store.abandoned();
     port.changed?.();
     const ok = result.kind === 'saved' || result.kind === 'removed';
@@ -306,9 +312,14 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
           if (turnInFlight() || context.signal.aborted) return;
           let result: NotesChange = { kind: 'changed' };
           if (row.kind === 'note' && action !== 'adopt')
-            result = notes.store.change(row.note, { kind: action });
-          if (row.kind === 'skipped' && row.digest !== undefined && action === 'delete')
-            result = notes.store.deleteSkipped(row.scope, row.id, row.digest);
+            result = notes.store.change(
+              row.note,
+              action === 'move'
+                ? { kind: 'move', targetProject: snapshot?.projectKey }
+                : { kind: action },
+            );
+          if (row.kind === 'skipped' && action === 'delete')
+            result = notes.store.deleteSkipped(row.scope, row.skipped, snapshot?.projectKey);
           if (row.kind === 'abandoned' && (action === 'adopt' || action === 'delete'))
             result = notes.store.recoverScope(row.opened, action === 'adopt' ? 'adopt' : 'remove');
           finish(context, result, action);
@@ -327,6 +338,7 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
     const native = port.flow;
     if (native === undefined || turnInFlight() || running) return;
     const from = tab;
+    const projectKey = snapshot?.projectKey;
     context.close();
     startPopupWork(
       request.workOwner,
@@ -359,7 +371,7 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
               summary: content.summary,
               ...(content.body === undefined ? {} : { body: content.body }),
             });
-            notes.reload();
+            notes.refreshAfterWrite();
             port.changed?.();
             await flow.done({
               message: doneText(result, 'edit'),
@@ -375,8 +387,11 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
             if (typeof typed !== 'string' || signal.aborted || turnInFlight()) return;
             let intent;
             try {
+              const current = notes.store.read(false);
+              if (scope === 'project' && current.projectKey !== projectKey)
+                throw new Error('The Notes export project changed.');
               intent = prepareNotesExport(
-                notes.reload(),
+                current,
                 scope,
                 typed.trim() || suggest,
                 port.cwd,
@@ -403,7 +418,7 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
             });
             if (answer !== 'allow' || signal.aborted || turnInFlight()) return;
             try {
-              commitNotesExport(intent, notes.reload());
+              commitNotesExport(intent, notes.store.read(false));
             } catch {
               await flow.done({
                 tone: 'failed',
@@ -481,8 +496,7 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
         action === 'delete' ||
         action === 'adopt' ||
         (row.kind === 'note' &&
-          ((action === 'move' && row.note.record.scope === 'project') ||
-            (action === 'accept' && row.note.record.scope === 'global')))
+          (action === 'move' || (action === 'accept' && row.note.record.scope === 'global')))
       ) {
         pending = { row, action };
         const text =
@@ -492,13 +506,18 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
               ? 'Delete this entry?'
               : action === 'accept'
                 ? 'Accept this global proposal?'
-                : 'Move this note to Global?';
+                : row.kind === 'note' && row.note.record.scope === 'global'
+                  ? 'Move this note to Project?'
+                  : 'Move this note to Global?';
         context.setContent(STEP.confirm, {
           kind: 'report',
           lines: [
             text,
             ...wrapPopupText(rowLabel(row)),
-            ...(action === 'move' || action === 'accept' ? [GLOBAL_EFFECT] : []),
+            ...(row.kind === 'note' &&
+            (action === 'accept' || (action === 'move' && row.note.record.scope === 'project'))
+              ? [GLOBAL_EFFECT]
+              : []),
           ],
         });
         context.goToStep(STEP.confirm);

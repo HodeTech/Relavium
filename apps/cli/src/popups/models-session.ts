@@ -297,6 +297,8 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
           currentEffort: inForce.effort,
           canSaveDefault: models.saveDefault !== undefined,
           providerName: models.providerName,
+          notesForThisChat: models.notesForThisChat?.(),
+          notesForNewChats: models.notesForNewChats?.(),
         });
         chosen = { entry, form, sameModel: entry.modelId === marked };
         if (context.setContent(MODELS_STEP.scope, form)) context.goToStep(MODELS_STEP.scope);

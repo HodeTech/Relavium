@@ -285,20 +285,31 @@ const NOTES_COMMAND_WORDS = new Set(
 );
 const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/u;
 const SCP_REMOTE =
-  /(?:^|\s)(?:[a-z0-9_.-]+@)?(?:[a-z0-9][a-z0-9.-]*|\[[a-f0-9:.]+\]):[^/\s:][^\s:]*\/\S+/iu;
+  /(?:^|[\s([{<"'`])(?:(?<user>[a-z0-9_.-]+)@)?(?<host>[a-z0-9][a-z0-9.-]*|\[[a-f0-9:.]+\]):(?<path>[^\s:]+)(?=$|[\s)\]}>"'`])/giu;
+const SPACED_SCHEME = /\b(https?|ftp|wss?|ssh|git|file)\s*:\s*\/\s*\/\s*(?=\S)/giu;
 
 /** These stricter checks are used by the Notes capture gate only. */
 export function hasNoteAddress(text: string): boolean {
+  const joined = text.replace(SPACED_SCHEME, '$1://');
   return (
-    findInstructionAddresses(text).size > 0 ||
+    findInstructionAddresses(joined).size > 0 ||
     findHostLikeTokens(text).length > 0 ||
     EMAIL.test(text) ||
-    SCP_REMOTE.test(text)
+    [...text.matchAll(SCP_REMOTE)].some(({ groups }) => {
+      const path = groups?.['path'] ?? '';
+      const host = groups?.['host'] ?? '';
+      return (
+        groups?.['user'] !== undefined ||
+        host.includes('.') ||
+        host.startsWith('[') ||
+        path.includes('/')
+      );
+    })
   );
 }
 
 export function hasNoteCommand(text: string): boolean {
-  const lines = text.split(/\r?\n/u);
+  const lines = text.split(/\r\n?|\n/u);
   if (addedInstructionCommand(lines, new Set(lines.keys()))) return true;
   if (/`{3,}|~{3,}/u.test(text)) return true;
   for (const [, code] of text.matchAll(/`([^`\r\n]*)`/gu)) {

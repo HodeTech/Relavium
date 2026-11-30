@@ -1,4 +1,8 @@
-import { oversizedNotePaste, type SubmittedNoteSource } from '../../notes/quote-sources.js';
+import {
+  hasLossyNoteInput,
+  oversizedNotePaste,
+  type SubmittedNoteSource,
+} from '../../notes/quote-sources.js';
 import type { ToolDisplay } from './tool-display.js';
 import { ToolReviewHost } from './tool-review-view.js';
 import { QuestionCardHost } from './question-card-view.js';
@@ -2271,8 +2275,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (!acceptsInput()) return;
     if (!activationReady.current) return;
     // Line breaks normalised and control characters dropped, as a typed chunk is (`draftText`, MVP-11 unit 7 round 2: F6).
-    const oversized = oversizedNotePaste(text);
     const pasted = draftText(text);
+    const ineligible = oversizedNotePaste(text) || hasLossyNoteInput(text, pasted);
     if (text.length === 0) return;
     disarmInterrupt();
     pickEnter.typed(); // a paste is typing: the next `Enter` is the person's
@@ -2281,7 +2285,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const snap = props.store.getSnapshot();
     // An open `ask_user` card owns a paste (ADR-0132): it goes into the card's own-answer field or is dropped — never the composer.
     if (snap.question !== undefined) {
-      props.store.pasteIntoQuestion(pasted, oversized);
+      props.store.pasteIntoQuestion(pasted, ineligible);
       return;
     }
     const editable = pasteIsEditable({
@@ -2291,7 +2295,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       ...pasteFlagsFrom(liveOverlays()),
     });
     if (!editable) return;
-    if (oversized) noteEvidenceIneligible.current = true;
+    if (ineligible) noteEvidenceIneligible.current = true;
     applyEditor((cur) => insertAtCursor(cur, pasted));
   });
 
@@ -2704,6 +2708,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const action = reduceChatKey(char, key, editorRef.current.text, isRunning);
     switch (action.kind) {
       case 'append':
+        if (hasLossyNoteInput(action.char, draftText(action.char)))
+          noteEvidenceIneligible.current = true;
+        applyEditor((current) => applyEditorAction(current, action));
+        return;
       case 'backspace':
       case 'newline':
       case 'kill':

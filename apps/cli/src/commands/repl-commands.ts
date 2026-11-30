@@ -924,6 +924,7 @@ function replCommandFor(definition: CommandDefinition, surface: PaletteSurface):
     ...(definition.args === undefined ? {} : { args: definition.args }),
     ...(definition.rejectHint === undefined ? {} : { rejectHint: definition.rejectHint }),
     ...(definition.positional === undefined ? {} : { positional: definition.positional }),
+    ...(definition.rest === true ? { rest: true } : {}),
     run: definition.run ?? refuseToRun(definition.name),
   });
   replCommandCache.set(key, command);

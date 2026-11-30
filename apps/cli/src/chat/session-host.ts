@@ -773,17 +773,18 @@ function buildSessionRuntime(
       autoAccepted: 0,
       consent: 'none',
     } as const;
+    const noteFacts = requestContextState?.noteFacts();
     emit({
       type: 'session:context_loaded',
       ...accountingFields(),
       instructions: facts?.instructions ?? empty,
       rules: empty,
       skills: { catalog: 0, tokens: 0, omitted: 0 },
-      notes: requestContextState?.noteFacts() ?? {
-        global: 0,
-        project: 0,
-        tokens: 0,
-        inbox: notes?.projection().inbox ?? 0,
+      notes: {
+        global: noteFacts?.global ?? 0,
+        project: noteFacts?.project ?? 0,
+        tokens: noteFacts?.tokens ?? 0,
+        inbox: noteFacts?.inbox ?? notes?.projection().inbox ?? 0,
       },
       environment: { tokens },
       totalTokens:
@@ -1019,6 +1020,7 @@ function buildSessionRuntime(
       ? {}
       : {
           onRequestContextSent: (cacheEnabled: boolean) => {
+            requestContextState?.noteContextSent();
             if (requestFitChanged) {
               requestFitChanged = false;
               publishContextLoaded();
