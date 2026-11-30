@@ -6,6 +6,7 @@ import {
   cost,
   estimateRequestTokens,
   estimateTextTokens,
+  type LlmMessage,
   type LlmProvider,
   type LlmRequest,
   type StreamChunk,
@@ -15,9 +16,15 @@ import { expect, it } from 'vitest';
 
 import type { ToolDef, ToolRegistry, ToolResultPart } from '../tools/types.js';
 import { markUntrusted } from '../tools/untrusted.js';
-import { AgentSession } from './agent-session.js';
+import { AgentSession, type AgentSessionParams } from './agent-session.js';
 import { createAbortController } from './execution-host.js';
 import { noRequestContext, type RequestContextSource } from './request-context.js';
+import {
+  KNOWN_EMPTY_RECEIPTS,
+  RECEIPT_BLOCK_OPENING,
+  RECEIPT_LIMITS,
+  RECEIPT_NOTICE_INCOMPLETE,
+} from './turn-receipts.js';
 import {
   RequestPrefixCacheSimulator,
   type MarkerPolicy,
@@ -59,7 +66,14 @@ const registry: ToolRegistry = {
   },
 };
 
-const SCENARIOS: readonly { label: string; memory?: Agent['memory'] }[] = [
+interface Scenario {
+  readonly label: string;
+  readonly memory?: Agent['memory'];
+  readonly afterTwoTurns?: 'resume' | 'pause' | 'compact';
+  readonly saturateReceipts?: true;
+}
+
+const SCENARIOS: readonly Scenario[] = [
   { label: 's-12turn' },
   { label: 's-none', memory: { type: 'none' } },
   { label: 's-window3', memory: { type: 'window', window_size: 3 } },
@@ -102,7 +116,7 @@ function percentiles(samples: readonly number[]): { p50: number; p95: number } {
   return { p50: at(0.5), p95: at(0.95) };
 }
 
-async function measureBaseline(scenario: (typeof SCENARIOS)[number], arm: 'A' | 'B' = 'A') {
+async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
   const requests: LlmRequest[] = [];
   const preSend: number[] = [];
   const firstToken: number[] = [];
@@ -116,21 +130,24 @@ async function measureBaseline(scenario: (typeof SCENARIOS)[number], arm: 'A' | 
   let minute = 0;
   let captures = 0;
   let compactions = 0;
+  let accumulatedCost = 0;
+  let resumed = false;
   const region = 'Synthetic workspace context. '.repeat(42);
-  const regionTokens = estimateTextTokens(region);
   const source: RequestContextSource = ({ operation }) => {
+    captures += 1;
+    const frame = resumed ? region + 'New synthetic capture after resume.' : region;
+    const regionTokens = estimateTextTokens(frame);
     if (operation === 'idle') {
       return {
-        sections: [markUntrusted(region)],
+        sections: [markUntrusted(frame)],
         sectionTokens: [regionTokens],
         stableCount: 1,
         tokens: regionTokens,
       };
     }
-    captures += 1;
     captureTime.push((performance.now() - accepted) * 1_000);
     return {
-      sections: [markUntrusted(region)],
+      sections: [markUntrusted(frame)],
       sectionTokens: [regionTokens],
       stableCount: 1,
       tokens: regionTokens,
@@ -143,7 +160,29 @@ async function measureBaseline(scenario: (typeof SCENARIOS)[number], arm: 'A' | 
       },
     };
   };
-  const script = REPLIES.flat();
+  const repliesByTurn =
+    scenario.saturateReceipts === true
+      ? REPLIES.map((turn, index): StreamChunk[][] => {
+          const requests: StreamChunk[] = [];
+          const batchSize = RECEIPT_LIMITS.turnRecords / 2;
+          for (let item = 0; item < batchSize; item++) {
+            const id = `receipts-${index}-${item}`;
+            requests.push(
+              { type: 'tool_call_start', id, name: 'fixture_read' },
+              { type: 'tool_call_end', id },
+            );
+          }
+          requests.push({ type: 'stop', stopReason: 'tool_use', usage: USAGE });
+          return [requests, turn.at(-1) ?? []];
+        })
+      : REPLIES;
+  const script = repliesByTurn.flat();
+  if (scenario.afterTwoTurns === 'compact') {
+    script.splice(2, 0, [
+      { type: 'text_delta', text: 'Synthetic summary of the first exchange.' },
+      { type: 'stop', stopReason: 'stop', usage: USAGE },
+    ]);
+  }
   const provider: LlmProvider = {
     id: 'anthropic',
     supports: {
@@ -179,7 +218,7 @@ async function measureBaseline(scenario: (typeof SCENARIOS)[number], arm: 'A' | 
     tools: TOOL_IDS,
     ...(scenario.memory === undefined ? {} : { memory: scenario.memory }),
   });
-  const session = new AgentSession({
+  const params: AgentSessionParams = {
     sessionId: 'request-baseline',
     agentRef: agent.id,
     agent,
@@ -205,12 +244,34 @@ async function measureBaseline(scenario: (typeof SCENARIOS)[number], arm: 'A' | 
         if (event.type === 'session:turn_completed')
           turnDone.push((performance.now() - accepted) * 1_000);
         if (event.type === 'session:compacted') compactions += 1;
+        if (event.type === 'cost:updated') accumulatedCost = event.cumulativeCostMicrocents;
       },
     },
-  });
+  };
+  let session = new AgentSession(params);
   session.start();
-  for (const [index, replies] of REPLIES.entries()) {
-    minute = index;
+  for (const [index, replies] of repliesByTurn.entries()) {
+    minute = index + (scenario.afterTwoTurns === 'pause' && index >= 2 ? 6 : 0);
+    if (scenario.afterTwoTurns === 'compact' && index === 2) {
+      expect(await session.compact()).toMatchObject({ kind: 'compacted' });
+    }
+    if (scenario.afterTwoTurns === 'resume' && index === 2) {
+      session.cancel();
+      resumed = true;
+      session = AgentSession.resume(params, {
+        messages: [1, 2].flatMap((number): LlmMessage[] => [
+          { role: 'user', content: [{ type: 'text', text: `Fixture request ${number}.` }] },
+          { role: 'assistant', content: [{ type: 'text', text: `Fixture reply ${number}.` }] },
+        ]),
+        completedTurnSpans: [
+          { start: 0, end: 2, receipts: KNOWN_EMPTY_RECEIPTS },
+          { start: 2, end: 4, receipts: KNOWN_EMPTY_RECEIPTS },
+        ],
+        turnCount: 2,
+        cumulativeCostMicrocents: accumulatedCost,
+        conservativeCostMicrocents: 0,
+      });
+    }
     if (index === 8) session.setTurnPolicy({ advertise: (id) => id === 'fixture_read' });
     if (index === 9) session.setTurnPolicy(undefined);
     requestsThisTurn = 0;
@@ -225,7 +286,7 @@ async function measureBaseline(scenario: (typeof SCENARIOS)[number], arm: 'A' | 
   expect(turnDone).toHaveLength(12);
   expect(requests).toHaveLength(script.length);
   expect(attempts).toBe(script.length);
-  expect(requests.at(-4)?.tools).toHaveLength(1);
+  if (scenario.saturateReceipts !== true) expect(requests.at(-4)?.tools).toHaveLength(1);
 
   let previous = Buffer.alloc(0);
   const bytes: { system: number; tools: number; region: number; tail: number; history: number }[] =
@@ -248,8 +309,10 @@ async function measureBaseline(scenario: (typeof SCENARIOS)[number], arm: 'A' | 
           netMicrocents: 0,
         }));
   const throughPreviousInput: number[] = [];
-  const regionBytes = Buffer.byteLength(region);
-  for (const request of requests) {
+  const retainedReceiptBlocks: number[] = [];
+  const incompleteReceiptHistory: boolean[] = [];
+  for (const [index, request] of requests.entries()) {
+    if (scenario.afterTwoTurns === 'pause' && index === 2) clock += 300_000;
     const prompt = { ...request };
     delete prompt.signal;
     delete prompt.preparedOutputCaps;
@@ -262,14 +325,20 @@ async function measureBaseline(scenario: (typeof SCENARIOS)[number], arm: 'A' | 
     tokens.push(estimateRequestTokens({ ...prompt, system: prompt.system ?? '' }));
     let regionSize = 0;
     let tailSize = 0;
+    let receiptBlocks = 0;
+    let receiptGap = false;
     for (const message of request.messages) {
       for (const part of message.content) {
         if (part.type !== 'text') continue;
-        if (part.text === region) regionSize += regionBytes;
+        if (part.text.startsWith(region)) regionSize += Buffer.byteLength(part.text);
+        if (part.text.includes(RECEIPT_BLOCK_OPENING)) receiptBlocks += 1;
+        if (part.text.includes(RECEIPT_NOTICE_INCOMPLETE)) receiptGap = true;
         if (part.text.includes('[Observation recorded by Relavium'))
           tailSize += Buffer.byteLength(part.text);
       }
     }
+    retainedReceiptBlocks.push(receiptBlocks);
+    incompleteReceiptHistory.push(receiptGap);
     bytes.push({
       system: Buffer.byteLength(prompt.system ?? ''),
       tools: Buffer.byteLength(JSON.stringify(prompt.tools ?? [])),
@@ -319,6 +388,8 @@ async function measureBaseline(scenario: (typeof SCENARIOS)[number], arm: 'A' | 
     reuseRatio,
     digests,
     throughPreviousInput,
+    retainedReceiptBlocks,
+    incompleteReceiptHistory,
     cacheSim: cacheSim.map(({ policy, read, written, net, netMicrocents }) => ({
       policy,
       read,
@@ -371,6 +442,26 @@ it('simulates stable and history reads for the first three real session requests
     expect(full.read[2]).toBeGreaterThanOrEqual((report.throughPreviousInput[1] ?? Infinity) * 0.9);
     expect(full.read[2]).toBeGreaterThan(stable.read[2] ?? Infinity);
   }
+  for (const afterTwoTurns of ['pause', 'resume'] as const) {
+    const report = await measureBaseline({ label: afterTwoTurns, afterTwoTurns }, 'B');
+    cases.push(report);
+    const full = report.cacheSim.find(({ policy }) => policy === 'full');
+    expect(full?.read[1]).toBeGreaterThan(0);
+    expect(full?.read[2]).toBe(0);
+    expect(full?.written[2]).toBeGreaterThan(0);
+    expect(full?.read[3]).toBeGreaterThan(0);
+  }
+  const compacted = await measureBaseline({ label: 'compaction', afterTwoTurns: 'compact' }, 'B');
+  cases.push(compacted);
+  expect(compacted.counts).toEqual({ requests: 16, attempts: 16, captures: 13, compactions: 1 });
+  expect(compacted.bytes[2]).toMatchObject({ region: 0, tail: 0 });
+  expect(compacted.cacheSim.find(({ policy }) => policy === 'full')?.read[3]).toBeGreaterThan(0);
+
+  const receipts = await measureBaseline({ label: 'receipts', saturateReceipts: true }, 'B');
+  cases.push(receipts);
+  expect(receipts.counts).toEqual({ requests: 24, attempts: 24, captures: 12, compactions: 0 });
+  expect(receipts.retainedReceiptBlocks.at(-1)).toBeLessThan(11);
+  expect(receipts.incompleteReceiptHistory.at(-1)).toBe(true);
   const path = process.env['RELAVIUM_CONTEXT_REPORT'];
   if (path !== undefined && path !== '') {
     await writeFile(path, JSON.stringify({ schema: 1, arm: 'B', cases }, null, 2) + '\n');

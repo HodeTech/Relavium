@@ -61,8 +61,23 @@ A real headless default chat built through the CLI measured 1,627 estimated toke
 and five offered tools. The first request, including the region and observation, measured 1,845 tokens.
 This short request does not meet the 2,048-token engine marker floor.
 
-The interactive default-chat and startup benchmarks, receipt churn and cache resume comparisons, remaining per-surface wire acceptance,
-native lowering and the independent review rounds remain part of U1 acceptance.
+The other scripted cases exercise a pause beyond the five-minute lifetime, resume with a rebuilt frame,
+one manual compaction and enough real tool calls to exceed the retained receipt budget.
+
+| Case | Requests | Observed simulation result |
+|---|---:|---|
+| Pause | 15 | The first request after the gap read 0 and wrote 9,398 tokens. The next read 9,362. |
+| Resume | 15 | The first request after rebuilding the frame read 0 and wrote 9,407 tokens. The next read 9,371. |
+| Compaction | 16 | The summariser received zero region and tail bytes. The next request read 9,315 tokens. |
+| Receipt saturation | 24 | Eight earlier receipt blocks remained at the final request and the history disclosed evicted detail. |
+
+The mixed-history and fallback report fixtures confirm that the popup and plain report show the same
+cache share and composition. Build, lint, typecheck and tests passed all 24 tasks on `8feb7918`.
+The compiled CLI smoke, the database sync check and the budget replay smoke passed.
+The usage control suite ran all 23 declared mutations and restored the permanent 583-case cohort.
+
+Repeated interactive startup and latency measurements, remaining per-surface wire acceptance, native lowering
+and the independent review rounds remain part of U1 acceptance.
 
 ### Catalog approval evidence
 
