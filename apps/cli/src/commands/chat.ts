@@ -96,6 +96,7 @@ import {
   compactionNotice,
   COMPACTION_UNKNOWN_WINDOW_NOTICE,
   costNotice,
+  type CostPresentation,
   modelSwitchNotice,
   trimNotice,
 } from '../chat/repl-info.js';
@@ -143,6 +144,11 @@ import {
   type BuiltResumedChatSession,
   type ChatBudgetWarning,
 } from '../chat/session-host.js';
+import {
+  REQUEST_CONTEXT_FAULT_NOTICE,
+  REQUEST_CONTEXT_SENT_NOTICE,
+  type ChatRequestContext,
+} from '../chat/request-context-port.js';
 import { faultForTranscript } from '../config/config-error-text.js';
 import { loadResolvedConfig, resolveHomeDir, type LoadedConfig } from '../config/load.js';
 import { findProjectConfigDir } from '../config/paths.js';
@@ -966,6 +972,11 @@ async function chatCommandBody(
       askPort.bind(store);
       const build = (workOwner?: SessionWorkOwner) =>
         (deps.buildSession ?? buildChatSession)({
+          requestContext: 'chat',
+          onRequestContextFault: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_FAULT_NOTICE),
+          ...(deps.global.json
+            ? {}
+            : { onRequestContextSent: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_SENT_NOTICE) }),
           startingMode: start.startingMode,
           ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
           operatorHomeDir: homeDir,
@@ -1484,6 +1495,11 @@ async function chatResumeCommandBody(
       const askPort = createAskUserPort();
       const build = (workOwner?: SessionWorkOwner) =>
         (deps.buildResumedSession ?? buildResumedChatSession)({
+          requestContext: 'chat',
+          onRequestContextFault: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_FAULT_NOTICE),
+          ...(deps.global.json
+            ? {}
+            : { onRequestContextSent: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_SENT_NOTICE) }),
           startingMode: start.startingMode,
           ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
           operatorHomeDir: homeDir,
@@ -1671,7 +1687,7 @@ async function chatResumeCommandBody(
         store,
         persister,
         doctorProbes,
-        startSession: () => undefined,
+        startSession: () => built.announceContextLoaded?.(),
         ...(missingKey === undefined ? {} : { sendGuard: missingKeyGuard(providers, missingKey) }),
         onActivated: (isActive, flushNotice) => {
           if (missingKey !== undefined) store.notice(resumeMissingKeyNotice(providers, missingKey));
@@ -2367,6 +2383,14 @@ export function createChatLineHandler(
    * Clear the held estimates of THIS session by the user's decision: the durable record, then the live governor, in that order and through
    * the one function the `/cost` popup's confirmed step calls too (ADR-0074 §1).
    */
+  const costPresentation = (): CostPresentation => {
+    const composition = built.session.lastRequestComposition?.();
+    return {
+      ...(composition === undefined ? {} : { composition }),
+      memoryNone: built.session.memoryPolicy?.type === 'none',
+      longCacheTtlRequested: built.longCacheTtlRequested === true,
+    };
+  };
   const releaseHeldCommitments = (): ReturnType<typeof releaseHeldEstimates> =>
     releaseHeldEstimates({
       store: opened.store,
@@ -2495,6 +2519,7 @@ export function createChatLineHandler(
           opened.store.loadSessionCostBreakdown(built.sessionId);
         emitOutput(
           costNotice(totalCostMicrocents, rows, {
+            ...costPresentation(),
             coverage,
             models,
             ...(released === undefined ? {} : { released }),
@@ -2837,6 +2862,7 @@ export function createChatLineHandler(
                 rows,
                 coverage,
                 models,
+                presentation: costPresentation(),
                 governor: built.governor?.conservativeState(),
               };
             },
@@ -2977,6 +3003,11 @@ async function buildFreshChatWiring(
   const askPort = createAskUserPort();
   const build = (workOwner?: SessionWorkOwner) =>
     deps.buildSession({
+      requestContext: 'chat',
+      onRequestContextFault: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_FAULT_NOTICE),
+      ...(deps.global.json
+        ? {}
+        : { onRequestContextSent: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_SENT_NOTICE) }),
       startingMode: start.startingMode,
       ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
       operatorHomeDir: deps.homeDir,
@@ -3311,6 +3342,7 @@ async function buildReseatWiring(
   /** The OUTGOING store's rendered transcript (2.6.C / F1) — what the reseated store opens with, so the full-screen
    *  viewport does not go blank. The gate drops it on the inline renderer (its lines are already printed). */
   carriedTranscript: readonly TranscriptEntry[],
+  contextState: ChatRequestContext | undefined,
   host?: SessionHostOwner,
 ): Promise<ReplWiring> {
   let start = deps.startingModes.resolve(deps.global.cwd);
@@ -3343,6 +3375,12 @@ async function buildReseatWiring(
   const askPort = createAskUserPort();
   const build = (workOwner?: SessionWorkOwner) =>
     deps.buildResumedSession({
+      requestContext: 'chat',
+      ...(contextState === undefined ? {} : { requestContextState: contextState }),
+      onRequestContextFault: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_FAULT_NOTICE),
+      ...(deps.global.json
+        ? {}
+        : { onRequestContextSent: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_SENT_NOTICE) }),
       startingMode: start.startingMode,
       ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
       operatorHomeDir: deps.homeDir,
@@ -3432,7 +3470,7 @@ async function buildReseatWiring(
     doctorProbes,
     // A resumed session already landed at idle inside AgentSession.resume; start() would throw + re-emitting
     // session:started would double a lifecycle event. Wait for the reseated driver's live notice sink.
-    startSession: () => undefined,
+    startSession: () => resumed.announceContextLoaded?.(),
     onActivated: (isActive, flushNotice) =>
       reconcileResumedSessionEffects({
         io: deps.io,
@@ -3493,6 +3531,7 @@ function createReseatRebuild(params: {
   oldSessionId: string,
   target: ReseatTarget,
   carriedTranscript: readonly TranscriptEntry[],
+  contextState?: ChatRequestContext,
 ) => Promise<ReplWiring> {
   const wiringDeps: ReseatWiringDeps = {
     startingModes: params.startingModes,
@@ -3522,11 +3561,18 @@ function createReseatRebuild(params: {
     onEffectAttention: params.onEffectAttention,
     onUnpriced: (note) => emitLiveNotice(params.io, note),
   };
-  return (oldSessionId, target, carriedTranscript) =>
+  return (oldSessionId, target, carriedTranscript, contextState) =>
     params.ownership === undefined
-      ? buildReseatWiring(wiringDeps, oldSessionId, target, carriedTranscript)
+      ? buildReseatWiring(wiringDeps, oldSessionId, target, carriedTranscript, contextState)
       : params.ownership.hosts.construct((host) =>
-          buildReseatWiring(wiringDeps, oldSessionId, target, carriedTranscript, host),
+          buildReseatWiring(
+            wiringDeps,
+            oldSessionId,
+            target,
+            carriedTranscript,
+            contextState,
+            host,
+          ),
         );
 }
 
@@ -3898,17 +3944,19 @@ function resolveSwapRebuild(
         oldSessionId: string,
         target: ReseatTarget,
         carriedTranscript: readonly TranscriptEntry[],
+        contextState?: ChatRequestContext,
       ) => Promise<ReplWiring>)
     | undefined,
   /** The OUTGOING store's rendered transcript (2.6.C / F1). Only a RESEAT carries it: it continues the same
    *  conversation under a new model, so the alt-screen viewport must not go blank. `/clear` deliberately does NOT —
    *  its entire contract is a fresh start, and its `rebuild` path never sees this argument. */
   carriedTranscript: readonly TranscriptEntry[],
+  contextState: ChatRequestContext | undefined,
 ): (() => Promise<ReplWiring>) | undefined {
   if (outcome.kind === 'clear' && rebuild !== undefined) return rebuild;
   if (outcome.kind === 'reseat' && reseatRebuild !== undefined && outcome.target !== undefined) {
     const target = outcome.target;
-    return () => reseatRebuild(oldSessionId, target, carriedTranscript);
+    return () => reseatRebuild(oldSessionId, target, carriedTranscript, contextState);
   }
   return undefined;
 }
@@ -4078,6 +4126,7 @@ export async function runReplLoop(
     oldSessionId: string,
     target: ReseatTarget,
     carriedTranscript: readonly TranscriptEntry[],
+    contextState?: ChatRequestContext,
   ) => Promise<ReplWiring>,
 ): Promise<ExitCode> {
   // The SHARED db handle — the same across every swap (a fresh / reseated session reuses it), closed ONCE below.
@@ -4321,6 +4370,7 @@ export async function runReplLoop(
               rebuild,
               reseatRebuild,
               current.store.getSnapshot().state.transcript,
+              current.built.requestContextState,
             );
             if (next === undefined) return { summaryText };
             // Clear the persistent alt buffer between the just-unmounted session and the next mount, so a `/clear` swap

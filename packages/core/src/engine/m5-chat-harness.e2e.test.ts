@@ -15,6 +15,7 @@
  *   • determinism — the same scenario produces an identical event signature on re-run.
  */
 
+import { noRequestContext } from './request-context.js';
 import type { CapabilityFlags, LlmProvider, ProviderId, StreamChunk } from '@relavium/llm';
 import {
   AgentSchema,
@@ -169,6 +170,7 @@ function buildSession(
     resolveProvider: () => provider,
     registry: echoRegistry,
     tools: [echoToolDef],
+    requestContext: noRequestContext,
     reserveEffectTurnKey: (() => {
       let key = 0;
       return () => ++key;
@@ -399,6 +401,7 @@ describe('1.AA — chat harness (1.m5 agent-first sub-spine)', () => {
       resolveProvider: () => capturingProvider,
       registry: echoRegistry,
       tools: [echoToolDef],
+      requestContext: noRequestContext,
       reserveEffectTurnKey: (() => {
         let key = 0;
         return () => ++key;

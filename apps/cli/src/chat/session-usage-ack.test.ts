@@ -53,6 +53,7 @@ async function fixture(
   const usage = createSessionUsageStore(client.db);
   const notes: string[] = [];
   const built = await buildChatSession({
+    requestContext: 'none',
     chat,
     agentRef: undefined,
     cwd: '/tmp',

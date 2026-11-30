@@ -73,6 +73,7 @@ export async function realModeControl(options?: {
 }): Promise<RealModeControl> {
   const workspace = mkdtempSync(join(tmpdir(), 'relavium-mode-control-'));
   const built = await buildChatSession({
+    requestContext: 'none',
     chat: resolveConfig({}).chat,
     operatorHomeDir: workspace,
     outputStoreFactory: () => Promise.resolve(undefined),

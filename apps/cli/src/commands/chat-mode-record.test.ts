@@ -360,6 +360,7 @@ describe('createChatLineHandler over a real session, store and persister: what t
   }
   async function rig(interactive = true): Promise<Rig> {
     const built = await buildChatSession({
+      requestContext: 'none',
       chat: resolveConfig({}).chat,
       outputStoreFactory: () => Promise.resolve(undefined),
       agentRef: undefined,

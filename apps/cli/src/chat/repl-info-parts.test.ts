@@ -208,9 +208,11 @@ const COST: Readonly<Record<string, Fixture>> = {
   },
 };
 
-describe('costNotice is exactly what it was before the split', () => {
+describe('costNotice preserves the money and coverage lines when it adds cache usage', () => {
   it.each(Object.entries(COST))('%s', (_name, fixture) => {
-    expect(costNotice(...fixture.args)).toBe(fixture.was);
+    const totalIncludesUsage = fixture.args[1].some((row) => !row.isLegacy && row.callCount > 0);
+    const suffix = totalIncludesUsage ? '\nCache: no cache tokens recorded' : '';
+    expect(costNotice(...fixture.args)).toBe(fixture.was + suffix);
   });
 });
 

@@ -159,5 +159,5 @@ export function applyChatMode(
   });
   if (selection !== undefined && policy.confirm !== undefined)
     bindStartingModePolicy(policy.confirm, selection);
-  env.session.setTurnPolicy(policy);
+  env.session.setTurnPolicy({ ...policy, hostLabel: mode });
 }

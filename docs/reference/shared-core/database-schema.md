@@ -1018,6 +1018,8 @@ The durable **per-`(session, model)` money attribution** ([ADR-0070](../../decis
 | `model_catalog_id` | TEXT | NULL REFERENCES `model_catalog(id)` — a **written** join column for enrichment; **never** the key |
 | `input_tokens` | INTEGER | NOT NULL DEFAULT 0 |
 | `output_tokens` | INTEGER | NOT NULL DEFAULT 0 |
+| `cache_read_tokens` | INTEGER | NOT NULL DEFAULT 0 — sum of the provider-reported cache reads |
+| `cache_write_tokens` | INTEGER | NOT NULL DEFAULT 0 — sum of the provider-reported cache writes |
 | `cost_microcents` | INTEGER | NOT NULL DEFAULT 0 |
 | `conservative_microcents` | INTEGER | NOT NULL DEFAULT 0 — the per-model **conservative** attribution ([ADR-0074](../../decisions/0074-durable-conservative-budget-commitments.md) §4), on the SAME `(session_id, model, is_legacy)` key as the realized figure so the two are joinable per model. An estimate; a surface renders it as *estimated, possibly billed* and never sums it into `cost_microcents` |
 | `call_count` | INTEGER | NOT NULL DEFAULT 0 — **every** `cost:updated` folded into this row, priced or not. **Since ADR-0074 §4 a row may exist with `call_count = 0` and `is_legacy = 0`** — a conservative commitment made before any realized egress on that model. Any repair/audit query that treated `call_count = 0` as "not a real egress row" must account for it |
@@ -1037,6 +1039,15 @@ CREATE INDEX        idx_session_costs_session       ON session_costs (session_id
 > SQLite and Postgres** — so keying on it would make `ON CONFLICT` never match: every uncataloged egress would insert
 > a *new* row, and two different uncataloged models would collapse into one indistinguishable bucket.
 >
+Migration 0024 adds the cache columns with two `ALTER TABLE … ADD COLUMN` statements.
+It preserves the existing index, three usage triggers and older writers whose inserts omit the columns.
+Each settlement folds the cache counters in the same transaction as money. Existing rows start at zero.
+
+`input_tokens` is net. The share of recorded input read from cache is
+`cache_read_tokens / (input_tokens + cache_read_tokens + cache_write_tokens)`.
+A zero counter can mean the provider reported zero or omitted that class. The cost report describes this
+as recorded usage and includes known counts across resumed models and fallback.
+
 > **Counters, not booleans.** `unpriced_calls` is a count because 2.6.Q can price a model **mid-session**, so one
 > `(session, model)` row folds both priced and unpriced egresses; a boolean would become meaningless the moment that
 > happens.
@@ -1534,7 +1545,7 @@ Byte/format verification and exact host shapes live in the
 | table `session_active_context` | [ADR-0152 (skills are a catalog the model and the user can open)](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) | [unit 5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md) |
 | one nullable column `reviewer` on `approval_decisions`, and the scope value `reviewer_pass`: **created with the table** (no second migration, no rebuild) | [ADR-0158 (a second model may approve what auto would ask and can never refuse or grant)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) | created by [unit 2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md), written by [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) |
 
-Nothing here exists in `packages/db/src/schema.ts` yet; the latest migration is `0023`. The DDL blocks are the **shape** the
+The cache counters are in `packages/db/src/schema.ts` as of migration `0024`. The remaining DDL blocks are the **shape** the
 unit implements, not the generated migration (drizzle-kit writes that). Vocabularies are closed lists written from the code's
 own constants, as the tables above do. Where this page picks a value the proposed design leaves open, it says
 *(proposed — OD-D…)* and the unit's design review confirms it.
@@ -1670,30 +1681,11 @@ whose file changed and was approved again is an upsert of `sha256` and `activate
 
 ### `session_costs` — two additive columns
 
-Cache reads and writes become visible per `(session, model)` so a hit rate can be measured (the seam side is the
-[prompt-cache hint](llm-provider-seam.md#proposed-prompt-cache-hint--mvp-5)).
-
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `cache_read_tokens` | INTEGER | NOT NULL DEFAULT 0 — summed from the optional `cacheReadTokens` of `cost:updated`; an absent field adds 0 |
-| `cache_write_tokens` | INTEGER | NOT NULL DEFAULT 0 — summed from the optional `cacheWriteTokens` of `cost:updated`; an absent field adds 0 |
-
-- `input_tokens` stays **net**; the four classes (net input, output, cache read, cache write) are disjoint, so a share is
-  `cache_read_tokens / (input_tokens + cache_read_tokens + cache_write_tokens)`.
-- No money column changes. The invariant `SUM(cost_microcents) = agent_sessions.total_cost_microcents` and the
-  conservative aggregate are untouched, and `call_count` / `unpriced_calls` keep their meaning.
-- A migrated row reads `0` for both, and there is no backfill. The event leaves an unreported class absent and the column adds
-  `0` for it, so a stored `0` cannot tell "reported zero" from "not reported". It therefore means "none recorded", not "caching
-  unused": a surface shows a share only for a row whose two counts sum to more than zero, and otherwise says nothing about caching.
-- **The migration must be an additive `ALTER TABLE … ADD COLUMN`, never a table rebuild.** `session_costs` carries the
-  ADR-0104 triggers `session_costs_usage_insert`, `session_costs_usage_update` and `session_costs_usage_delete`, which a
-  rebuild drops. The upgrade test asserts the three triggers survive. An upsert that raises either column fires the update
-  trigger, which is correct: it is a business assignment.
+Migration 0024 implements the [session cost columns](#session_costs) in unit 1.
 
 ### Migration numbers and the generation flow
 
-1. **Number rule.** The next migration is the one after the highest committed (`0023` today). Units 1, 2 and 5 each add
-   exactly one migration (unit 9 adds none: its column and scope value are created by unit 2's); the unit that lands first takes `0024`, the next takes `0025`, and so on. **A migration is never
+1. **Number rule.** The next migration is the one after the highest committed (currently `0024`). Unit 1 used `0024`. Units 2 and 5 each generate one migration when they land. Unit 2 creates the reviewer column and scope value that unit 9 uses. **A migration is never
    shared between two units**: each unit generates its own, even when two land in the same change. A number is **never
    reserved or hand-assigned in a plan**: it comes out of `db:generate` at implementation time.
 2. **Ordering.** Drizzle's snapshots form one linear chain (`meta/NNNN_snapshot.json` with the journal) and a migration

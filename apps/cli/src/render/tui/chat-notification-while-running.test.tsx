@@ -145,6 +145,7 @@ describe.each(HOSTS)(
       const workspace = mkdtempSync(join(tmpdir(), 'relavium-notification-running-'));
       dirs.push(workspace);
       const built = await buildChatSession({
+        requestContext: 'none',
         chat: resolveConfig({}).chat,
         operatorHomeDir: workspace,
         outputStoreFactory: () => Promise.resolve(undefined),

@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { describe, expect, it } from 'vitest';
 import { AgentSchema, SessionContextSchema, type RunOrSessionEvent } from '@relavium/shared';
 import type { LlmProvider, ModelPricing, StreamChunk } from '@relavium/llm';
@@ -84,6 +85,7 @@ function fixture() {
       },
       sleep: () => Promise.resolve(),
       newAbortController: createAbortController,
+      requestContext: noRequestContext,
       reserveEffectTurnKey: () => ++turn,
       tools: [],
       registry: createToolRegistry({ tools: [], host: {} }),

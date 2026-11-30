@@ -343,6 +343,8 @@ export const CostUpdatedEventSchema = z.object({
   model: nonEmptyString,
   inputTokens: nonNegativeInt,
   outputTokens: nonNegativeInt,
+  cacheReadTokens: nonNegativeInt.max(Number.MAX_SAFE_INTEGER).optional(),
+  cacheWriteTokens: nonNegativeInt.max(Number.MAX_SAFE_INTEGER).optional(),
   costMicrocents: nonNegativeInt, // integer micro-cents (canonical unit); from Relavium's pricing table, never the provider
   cumulativeCostMicrocents: nonNegativeInt, // integer micro-cents running total for the whole run
   // 1-based WITHIN-CHAIN (FallbackChain) attempt this cost belongs to; resets to 1 on each node-retry
@@ -1151,6 +1153,40 @@ export const SessionStartedEventSchema = z.object({
   context: SessionContextSchema,
 });
 
+const contextCount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const contextSourceCounts = z
+  .object({
+    sources: contextCount,
+    tokens: contextCount,
+    truncated: contextCount,
+    skipped: contextCount,
+    autoAccepted: contextCount,
+    consent: z.enum(['none', 'ledger', 'trust_flag', 'declined']),
+  })
+  .strip();
+
+export const SessionContextLoadedEventSchema = z
+  .object({
+    type: z.literal('session:context_loaded'),
+    ...sessionBase,
+    instructions: contextSourceCounts,
+    rules: contextSourceCounts,
+    skills: z
+      .object({ catalog: contextCount, tokens: contextCount, omitted: contextCount })
+      .strip(),
+    notes: z
+      .object({
+        global: contextCount,
+        project: contextCount,
+        tokens: contextCount,
+        inbox: contextCount,
+      })
+      .strip(),
+    environment: z.object({ tokens: contextCount }).strip(),
+    totalTokens: contextCount,
+  })
+  .strip();
+
 export const SessionTurnStartedEventSchema = z.object({
   type: z.literal('session:turn_started'),
   ...sessionBase,
@@ -1273,6 +1309,7 @@ export const SessionTrimmedEventSchema = z.object({
  */
 export const SessionEventSchema = z.discriminatedUnion('type', [
   SessionStartedEventSchema,
+  SessionContextLoadedEventSchema,
   SessionTurnStartedEventSchema,
   SessionTurnCompletedEventSchema,
   SessionCancelledEventSchema,
@@ -1358,6 +1395,7 @@ export type RunTimeoutEvent = z.infer<typeof RunTimeoutEventSchema>;
 export type BudgetWarningEvent = z.infer<typeof BudgetWarningEventSchema>;
 export type BudgetPausedEvent = z.infer<typeof BudgetPausedEventSchema>;
 export type SessionStartedEvent = z.infer<typeof SessionStartedEventSchema>;
+export type SessionContextLoadedEvent = z.infer<typeof SessionContextLoadedEventSchema>;
 export type SessionTurnStartedEvent = z.infer<typeof SessionTurnStartedEventSchema>;
 export type SessionTurnCompletedEvent = z.infer<typeof SessionTurnCompletedEventSchema>;
 export type SessionCancelledEvent = z.infer<typeof SessionCancelledEventSchema>;

@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { describe, expect, it } from 'vitest';
 import {
   prepareOutputCapPlan,
@@ -113,6 +114,7 @@ function sessionFixture(site: Site, marker: unknown) {
       if (site === 'controller') once();
       return createAbortController();
     },
+    requestContext: noRequestContext,
     reserveEffectTurnKey: () => {
       if (site === 'reserve') once();
       return ++key;
@@ -513,6 +515,7 @@ describe('R10 actual host event sink path', () => {
             keyFor: () => 'synthetic',
             sleep: () => Promise.resolve(),
             newAbortController: createAbortController,
+            requestContext: noRequestContext,
             reserveEffectTurnKey: () => ++key,
             tools: [],
             registry: createToolRegistry({ tools: [], host: {} }),
@@ -589,6 +592,7 @@ describe('R10 actual host event sink path', () => {
         keyFor: () => 'synthetic',
         sleep: () => Promise.resolve(),
         newAbortController: createAbortController,
+        requestContext: noRequestContext,
         reserveEffectTurnKey: () => ++key,
         tools: [],
         registry: createToolRegistry({ tools: [], host: {} }),

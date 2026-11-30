@@ -166,6 +166,7 @@ async function agentRunOwned(
     // FULLY offline: no `[[mcp_servers]]` registrations and an env-only secret resolver (never the keychain).
     const built = await hostOwner.build((workOwner) =>
       (deps.buildSession ?? buildChatSession)({
+        requestContext: 'none',
         workOwner,
         operatorHomeDir: homeDir,
         ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
@@ -342,6 +343,12 @@ async function agentRunOwned(
               model: draft.model,
               inputTokens: draft.inputTokens,
               outputTokens: draft.outputTokens,
+              ...(draft.cacheReadTokens === undefined
+                ? {}
+                : { cacheReadTokens: draft.cacheReadTokens }),
+              ...(draft.cacheWriteTokens === undefined
+                ? {}
+                : { cacheWriteTokens: draft.cacheWriteTokens }),
               costMicrocents: draft.costMicrocents,
               priced: draft.priced,
               ts: now(),

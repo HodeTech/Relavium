@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { describe, expect, it } from 'vitest';
 import {
   AgentSchema,
@@ -118,6 +119,7 @@ function fixture(action: 'none' | 'cancel' | 'abort' | 'send', warm: boolean) {
         },
         keyFor: () => 'synthetic-only',
         sleep: () => Promise.resolve(),
+        requestContext: noRequestContext,
         reserveEffectTurnKey: () => ++ids,
         newAbortController: () => {
           controllers++;

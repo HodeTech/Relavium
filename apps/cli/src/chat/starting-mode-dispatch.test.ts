@@ -73,6 +73,7 @@ describe('starting auto at the real captured-turn final dispatch gate', () => {
     let claims = 0;
     let discards = 0;
     const built = await buildChatSession({
+      requestContext: 'none',
       startingMode: authority.resolve(() => auto),
       chat: resolveConfig({}).chat,
       operatorHomeDir: workspace,

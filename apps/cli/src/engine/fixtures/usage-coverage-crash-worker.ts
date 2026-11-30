@@ -274,6 +274,7 @@ async function runSession() {
     reasoningEffort: undefined,
   };
   const built = await buildChatSession({
+    requestContext: 'none',
     chat,
     agent,
     agentRef: undefined,

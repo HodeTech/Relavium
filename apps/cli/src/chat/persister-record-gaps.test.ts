@@ -57,6 +57,7 @@ async function setup() {
   const now = (): number => Date.parse(CLOCK);
   let id = 0;
   const built = await buildChatSession({
+    requestContext: 'none',
     chat: EMPTY_CHAT,
     agentRef: undefined,
     cwd: '/workspace',

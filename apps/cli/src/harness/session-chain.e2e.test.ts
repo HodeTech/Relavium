@@ -121,6 +121,7 @@ describe('session chain e2e (2.5.I S4) — Home→chat→resume→export over a 
     const first = openStore();
     try {
       const built = await buildChatSession({
+        requestContext: 'none',
         chat: EMPTY_CHAT,
         agentRef: undefined,
         cwd: dir,
@@ -174,6 +175,7 @@ describe('session chain e2e (2.5.I S4) — Home→chat→resume→export over a 
 
       const capture = capturingResolver('reply from the resumed session');
       const resumed = await buildResumedChatSession({
+        requestContext: 'none',
         chat: EMPTY_CHAT,
         record: loaded.session,
         messages: loaded.messages,

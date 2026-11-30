@@ -448,6 +448,7 @@ describe('secret workspace admission before canonical persistence', () => {
       const now = () => Date.now();
       await expect(
         buildChatSession({
+          requestContext: 'none',
           chat,
           fsPolicy: policy,
           cwd: workspace,
@@ -461,6 +462,7 @@ describe('secret workspace admission before canonical persistence', () => {
       ).rejects.toMatchObject({ code: 'invalid_invocation' });
       await expect(
         buildResumedChatSession({
+          requestContext: 'none',
           chat,
           fsPolicy: policy,
           record: loaded.session,

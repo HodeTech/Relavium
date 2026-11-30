@@ -160,7 +160,7 @@ describe.skipIf(process.platform === 'win32')(
             nativeCloseDelivered: true,
             nativeAcknowledged: true,
             activeOwners: 0,
-            stderr: '',
+            stderr: mode === 'chat-eof-plain' ? 'Workspace context sent · /cost\n' : '',
           });
           confirmedNativeClose = true;
           if (!mode.startsWith('agent-')) {

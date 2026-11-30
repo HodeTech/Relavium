@@ -3,6 +3,7 @@
  * what rides the event stream, "a skip closes questions" on the real tool loop, and what a stop
  * at the card does to the turn. The pure schema/answer rules are pinned in `tools/ask-user.test.ts`.
  */
+import { noRequestContext } from './request-context.js';
 import type { CapabilityFlags, LlmProvider, LlmRequest, StreamChunk } from '@relavium/llm';
 import {
   AgentSchema,
@@ -110,6 +111,7 @@ function rig(scripts: StreamChunk[][], askUser?: AskUserDelegate): Rig {
     registry: createToolRegistry({ tools: BUILTIN_TOOLS, host: {} }),
     tools: BUILTIN_TOOLS,
     limits: { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true },
+    requestContext: noRequestContext,
     reserveEffectTurnKey: (() => {
       let key = 0;
       return () => ++key;

@@ -355,6 +355,8 @@ export function mediaCost(
 export interface CostUpdate {
   readonly inputTokens: number;
   readonly outputTokens: number;
+  readonly cacheReadTokens?: number | undefined;
+  readonly cacheWriteTokens?: number | undefined;
   readonly costMicrocents: number;
   readonly cumulativeCostMicrocents: number;
   /**
@@ -400,6 +402,12 @@ export class CostTracker {
     return {
       inputTokens: snapshot.inputTokens,
       outputTokens: snapshot.outputTokens,
+      ...(snapshot.cacheReadTokens === undefined
+        ? {}
+        : { cacheReadTokens: snapshot.cacheReadTokens }),
+      ...(snapshot.cacheWriteTokens === undefined
+        ? {}
+        : { cacheWriteTokens: snapshot.cacheWriteTokens }),
       costMicrocents: priced.microcents,
       cumulativeCostMicrocents: this.#cumulativeMicrocents,
       ...(priced.unpricedModalities.length === 0

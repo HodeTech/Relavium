@@ -75,3 +75,9 @@ export type {
   RetainedValuePresence,
   RetainedMappingPresence,
 } from './retained-effect-envelope.js';
+export {
+  sanitizeModelBoundText,
+  type ModelBoundResult,
+  type TextFinding,
+  type TextFindingKind,
+} from './model-bound-text.js';

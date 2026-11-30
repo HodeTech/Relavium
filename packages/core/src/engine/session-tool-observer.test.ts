@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import type { LlmProvider, StreamChunk } from '@relavium/llm';
 import { AgentSchema, SessionContextSchema } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
@@ -99,6 +100,7 @@ function harness(
     ...(failure === undefined
       ? {}
       : { limits: { maxToolTurns: 4, maxToolCorrections: 3, recoverToolFailures: true } }),
+    requestContext: noRequestContext,
     reserveEffectTurnKey: () => ++turnKey,
     effects: (correlation) => journal.for(correlation),
     keyFor: () => {

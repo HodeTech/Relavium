@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { describe, expect, it } from 'vitest';
 import {
   AgentSchema,
@@ -561,6 +562,7 @@ describe('R12 real session primary/passive bus and cancellation', () => {
           newAbortController: createAbortController,
           registry: createToolRegistry({ tools: [], host: {} }),
           tools: [],
+          requestContext: noRequestContext,
           reserveEffectTurnKey: () => ++turn,
           effects: (c) => journal.for(c),
           autoCompact: false,

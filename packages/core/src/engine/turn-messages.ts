@@ -20,7 +20,7 @@
  */
 
 import type { LlmMessage } from '@relavium/llm';
-import type { Memory } from '@relavium/shared';
+import type { ContentPart, Memory } from '@relavium/shared';
 
 import { unwrapUntrusted, type Untrusted } from '../tools/untrusted.js';
 import type { CompletedTurnSpan } from './session-resume.js';
@@ -31,6 +31,9 @@ export interface SessionRequestProjection {
   readonly completedTurnSpans: readonly CompletedTurnSpan[];
   /** Explicitly pending, never inferred from a trailing user-role message. */
   readonly pendingUser?: LlmMessage;
+  readonly region?: { readonly parts: readonly Untrusted<string>[]; readonly markIndex?: number };
+  readonly pendingSuffix?: readonly string[];
+  readonly markPendingText?: boolean;
 }
 
 /**
@@ -78,7 +81,29 @@ export function buildTurnMessages(
   } else selected = withReceiptBlocks(messages, spans, 0, messages.length);
   const allowedSummary = memory?.type === 'none' || memory?.type === 'window' ? undefined : summary;
   const notice = renderReceiptNotice(selectedSpans.map((span) => span.receipts));
-  return foldAdjacent(placeHead(allowedSummary, notice, selected));
+  const withPending =
+    memory?.type === 'none' ? selected : appendPendingProjection(selected, projection);
+  const region = memory?.type === 'none' ? undefined : projection?.region;
+  return foldAdjacent(placeHead(allowedSummary, notice, withPending, region));
+}
+
+function appendPendingProjection(
+  messages: readonly LlmMessage[],
+  projection: SessionRequestProjection | undefined,
+): readonly LlmMessage[] {
+  const pending = projection?.pendingUser;
+  if (pending === undefined || projection === undefined) return messages;
+  const suffix = projection.pendingSuffix ?? [];
+  if (suffix.length === 0 && projection.markPendingText !== true) return messages;
+  const index =
+    projection.markPendingText === true
+      ? pending.content.findLastIndex((part) => part.type === 'text' && part.text.length > 0)
+      : -1;
+  const content: ContentPart[] = pending.content.map((part, indexInPending) =>
+    indexInPending === index && part.type === 'text' ? { ...part, cacheBreakpoint: true } : part,
+  );
+  for (const text of suffix) content.push({ type: 'text', text });
+  return messages.map((message) => (message === pending ? { ...pending, content } : message));
 }
 
 /**
@@ -128,8 +153,14 @@ function placeHead(
   summary: Untrusted<string> | undefined,
   notice: string | undefined,
   messages: readonly LlmMessage[],
+  region: SessionRequestProjection['region'],
 ): readonly LlmMessage[] {
-  const blocks: { type: 'text'; text: string }[] = [];
+  const blocks: ContentPart[] =
+    region?.parts.map((part, index) => ({
+      type: 'text',
+      text: unwrapUntrusted(part),
+      ...(region.markIndex === index ? { cacheBreakpoint: true } : {}),
+    })) ?? [];
   if (summary !== undefined)
     blocks.push({
       type: 'text',

@@ -1182,6 +1182,23 @@ const validSession: Record<string, Record<string, unknown>> = {
     model: 'claude-sonnet-4-6',
     context: { workingDir: '/w', fsScopeTier: 'sandboxed' },
   },
+  'session:context_loaded': {
+    type: 'session:context_loaded',
+    ...senv,
+    instructions: {
+      sources: 0,
+      tokens: 0,
+      truncated: 0,
+      skipped: 0,
+      autoAccepted: 0,
+      consent: 'none',
+    },
+    rules: { sources: 0, tokens: 0, truncated: 0, skipped: 0, autoAccepted: 0, consent: 'none' },
+    skills: { catalog: 0, tokens: 0, omitted: 0 },
+    notes: { global: 0, project: 0, tokens: 0, inbox: 0 },
+    environment: { tokens: 73 },
+    totalTokens: 73,
+  },
   'session:turn_started': { type: 'session:turn_started', ...senv },
   'session:turn_completed': {
     type: 'session:turn_completed',
@@ -1228,9 +1245,10 @@ describe('SessionEvent union — the agent-first namespace', () => {
     expect(SessionEventSchema.safeParse(validSession[name]).success).toBe(true);
   });
 
-  it('covers exactly the ten session:* names, pinned to a literal list', () => {
+  it('covers exactly the session:* names, pinned to a literal list', () => {
     const CONTRACT_NAMES = [
       'session:started',
+      'session:context_loaded',
       'session:turn_started',
       'session:turn_completed',
       'session:cancelled',

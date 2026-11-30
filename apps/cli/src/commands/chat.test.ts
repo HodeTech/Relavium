@@ -19,7 +19,13 @@ import { PassThrough, Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 import type { SessionStreamHandleEvent } from '@relavium/core';
-import { makeLlmError, type ProviderId, type StreamChunk } from '@relavium/llm';
+import {
+  estimateRequestTokens,
+  makeLlmError,
+  type LlmRequest,
+  type ProviderId,
+  type StreamChunk,
+} from '@relavium/llm';
 import {
   createClient,
   createEffectJournalStore,
@@ -47,6 +53,7 @@ import {
   buildResumedChatSession,
 } from '../chat/session-host.js';
 import {
+  scriptedProvider,
   scriptedResolver,
   stop,
   textTurn,
@@ -774,13 +781,14 @@ describe('chatCommand', () => {
               ctx.startSession();
               await ctx.onActivated?.(() => !ctx.shouldStop());
               await ctx.processLine('Read notes.txt');
-              expect(err()).toBe('');
+              const contextNotice = 'Workspace context sent · /cost';
+              expect(err()).toBe(interactive ? '' : contextNotice + '\n');
               expect(
                 ctx.store
                   .getSnapshot()
                   .state.transcript.filter((entry) => entry.role === 'notice')
                   .map((entry) => entry.text),
-              ).toEqual([]);
+              ).toEqual(interactive ? [contextNotice] : []);
               expect(ctx.store.getSnapshot().state.status).toBe('idle');
               const details = [...ctx.store.getSnapshot().toolDisplays.values()];
               if (interactive) {
@@ -791,9 +799,12 @@ describe('chatCommand', () => {
                   outcome: 'success',
                 });
                 expect(details[0]?.callId).not.toBe('provider-call-id');
-                expect(ctx.store.getSnapshot().state.transcript.map((entry) => entry.role)).toEqual(
-                  ['user', 'assistant', 'tools', 'assistant'],
-                );
+                expect(
+                  ctx.store
+                    .getSnapshot()
+                    .state.transcript.filter((entry) => entry.role !== 'notice')
+                    .map((entry) => entry.role),
+                ).toEqual(['user', 'assistant', 'tools', 'assistant']);
               } else expect(details).toHaveLength(0);
               await ctx.processLine('/details');
               expect(ctx.store.getSnapshot().review?.kind).toBe(
@@ -2992,7 +3003,10 @@ describe('chatCommand', () => {
     // this was `[]`, so the user switched models and the whole chat vanished from the alt screen.
     // (The scripted driver drives `processLine` directly, so the view store holds the user turn; a real session's
     // assistant entry arrives through the event stream, which this fake does not run. The carry is what is asserted.)
-    expect(seen[1]).toEqual([{ role: 'user', text: 'first' }]);
+    expect(seen[1]).toEqual([
+      { role: 'user', text: 'first' },
+      { role: 'notice', text: 'Workspace context sent · /cost' },
+    ]);
   });
 
   it('the same reseat INLINE seeds NOTHING — <Static> already printed those lines; re-seeding would double-print', async () => {
@@ -3269,10 +3283,24 @@ describe('chatCommand', () => {
     const { io, out, err } = captureIo();
     const store = createSessionStore(client.db);
     let id = 0;
+    const provider = scriptedProvider([textTurn('hi there')]);
+    const requests: LlmRequest[] = [];
     const d: ChatCommandDeps = {
       io: { ...io, stdin: Readable.from(['hello\n/bogus\n']) },
       global: { ...globalOptions(cwd), json: true },
-      providers: scriptedResolver([textTurn('hi there')]),
+      providers: {
+        keyFor: () => 'fixture-key',
+        resolveProvider: (requested) =>
+          requested !== provider.id
+            ? undefined
+            : {
+                ...provider,
+                stream: (request, key, options) => {
+                  requests.push(request);
+                  return provider.stream(request, key, options);
+                },
+              },
+      },
       openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
       drive: driveJson,
       now: () => 0,
@@ -3281,11 +3309,34 @@ describe('chatCommand', () => {
     expect(await chatCommand({ agent: undefined }, d)).toBe(EXIT_CODES.chatEnded);
     // parseNdjson throws if a human line leaked onto stdout; the /bogus notice must be on stderr only.
     const types = parseNdjson<{ type: string }>(out()).map((e) => e.type);
-    expect(types).toContain('session:started');
+    expect(types.slice(0, 2)).toEqual(['session:started', 'session:context_loaded']);
+    expect(types.filter((type) => type === 'session:context_loaded')).toHaveLength(1);
     expect(types).toContain('session:turn_completed');
     expect(types.at(-1)).toBe('session:cancelled'); // the terminal flushed via runReplLoop's finalize wiring
     expect(out()).not.toContain('unknown command'); // the diagnostic did NOT leak to stdout
     expect(err()).toContain("unknown command '/bogus'"); // it went to stderr
+    expect(requests).toHaveLength(1);
+    const request = requests[0];
+    if (request === undefined) throw new Error('Expected the default chat to prepare a request');
+    expect(request.system).not.toContain('origin="host environment"');
+    const opening = request.messages[0]?.content[0];
+    expect(opening?.type === 'text' ? opening.text : '').toContain('origin="host environment"');
+    expect(JSON.stringify(request.messages)).toContain('Mode: ask.');
+    const regionReport = process.env['RELAVIUM_DEFAULT_CHAT_REPORT'];
+    if (regionReport !== undefined && regionReport !== '') {
+      writeFileSync(
+        regionReport,
+        JSON.stringify({
+          totalTokens: estimateRequestTokens({ ...request, system: request.system ?? '' }),
+          fixedTokens: estimateRequestTokens({
+            ...request,
+            system: request.system ?? '',
+            messages: [],
+          }),
+          tools: request.tools?.length ?? 0,
+        }),
+      );
+    }
   });
 
   it.each(['success', 'failure', 'cancelled'] as const)(
@@ -4216,6 +4267,30 @@ describe('chatResumeCommand (2.N)', () => {
     ]);
   });
 
+  it('delivers one content-free context event on the resumed NDJSON stream before the first turn', async () => {
+    const store = createSessionStore(client.db);
+    await chatCommand({ agent: undefined }, freshDeps(['hello', '/exit'], [textTurn('hi')], store));
+    const { d } = resumeDeps([], [textTurn('resumed reply')], store);
+    const { io, out, err } = captureIo();
+    const result = await chatResumeCommand(
+      { sessionId: 'id-0' },
+      {
+        ...d,
+        io: { ...io, stdin: Readable.from(['next\n']) },
+        global: { ...d.global, json: true },
+        drive: driveJson,
+      },
+    );
+    expect(result).toBe(EXIT_CODES.chatEnded);
+    const events = parseNdjson<{ type: string; totalTokens?: number }>(out());
+    expect(events[0]?.type).toBe('session:context_loaded');
+    expect(events[0]?.totalTokens).toBeGreaterThan(0);
+    expect(events.filter(({ type }) => type === 'session:context_loaded')).toHaveLength(1);
+    expect(events.map(({ type }) => type)).not.toContain('session:started');
+    expect(out()).not.toContain('origin="host environment"');
+    expect(err()).not.toContain('Workspace context sent');
+  });
+
   it('ends a RESUMED session on /cancel with exit 4 (the resumable-cancel contract holds on the resume path)', async () => {
     const store = createSessionStore(client.db);
     await chatCommand({ agent: undefined }, freshDeps(['hello', '/exit'], [textTurn('hi')], store));
@@ -4400,6 +4475,7 @@ describe('drivePlain', () => {
   // recording processLine, so we exercise drivePlain's readline loop + teardown over the injected stdin (F1).
   async function plainCtx(stdin: NodeJS.ReadableStream) {
     const built = await buildChatSession({
+      requestContext: 'none',
       chat: EMPTY_CHAT,
       agentRef: undefined,
       cwd: tmpdir(),
@@ -4746,6 +4822,7 @@ describe('selectChatDriver', () => {
   // predicate regressed (e.g. && → ||), a non-TTY case would route to ink and hang this test.
   async function ctxWith(stdoutIsTty: boolean, json: boolean): Promise<ChatDriveContext> {
     const built = await buildChatSession({
+      requestContext: 'none',
       chat: EMPTY_CHAT,
       agentRef: undefined,
       cwd: tmpdir(),
@@ -4791,6 +4868,7 @@ describe('driveJson (2.Q)', () => {
     turns: StreamChunk[][] = [textTurn('hi there')],
   ) {
     const built = await buildChatSession({
+      requestContext: 'none',
       chat: EMPTY_CHAT,
       agentRef: undefined,
       cwd: tmpdir(),

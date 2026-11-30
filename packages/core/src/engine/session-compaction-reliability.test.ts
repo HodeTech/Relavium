@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { describe, expect, it } from 'vitest';
 import { AgentSchema, SessionContextSchema } from '@relavium/shared';
 import {
@@ -129,6 +130,7 @@ function fixture(
     keyFor: () => 'offline-placeholder',
     sleep: () => Promise.resolve(),
     newAbortController: createAbortController,
+    requestContext: noRequestContext,
     reserveEffectTurnKey: () => ++key,
     emit: (e) => {
       events.push(e);

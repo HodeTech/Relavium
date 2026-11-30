@@ -97,6 +97,7 @@ it.each(cases)(
     const notes: string[] = [];
     let uuid = 0;
     const built = await buildChatSession({
+      requestContext: 'none',
       chat: {
         defaultMode: 'ask',
         defaultModeSource: 'fallback',

@@ -275,6 +275,7 @@ export interface AgentTurnParams {
   /** Normalized reasoning-effort tier (ADR-0066) — passed onto every chain attempt's `LlmRequest.reasoningEffort`;
    *  each adapter maps it to the provider's native control. Gated to a reasoning-capable primary model by the caller. */
   readonly reasoningEffort?: ReasoningEffort;
+  readonly cache?: LlmRequest['cache'];
   /** The id stamped on emitted events (a workflow vertex id on the run path; a synthetic id on a session). */
   readonly nodeId: string;
   /**
@@ -592,6 +593,7 @@ type AgentTurnRequestParams = Pick<
   | 'temperature'
   | 'maxTokens'
   | 'reasoningEffort'
+  | 'cache'
   | 'outputModalities'
   | 'signal'
   | 'preparedOutputCaps'
@@ -616,6 +618,7 @@ function buildRequest(
       : { preparedOutputCaps: params.preparedOutputCaps }),
     // ADR-0066: the normalized reasoning-effort tier onto every attempt's request (the adapter maps it natively).
     ...(params.reasoningEffort === undefined ? {} : { reasoningEffort: params.reasoningEffort }),
+    ...(params.cache === undefined ? {} : { cache: params.cache }),
     // Lower the node's requested non-text output onto the request (1.AF/D15) so the FallbackChain
     // per-attempt capability pre-skip (requestSupportReason → outputCombinationReason) can skip a model
     // that cannot emit the combination — the runtime backstop the load-check defers to (ADR-0044 §2). Without
@@ -2404,6 +2407,14 @@ async function driveAgentTurn(
         throw error;
       }
     }
+    const cacheUsage = {
+      ...(evidence.usage.cacheReadTokens === undefined
+        ? {}
+        : { cacheReadTokens: evidence.usage.cacheReadTokens }),
+      ...(evidence.usage.cacheWriteTokens === undefined
+        ? {}
+        : { cacheWriteTokens: evidence.usage.cacheWriteTokens }),
+    };
     try {
       (coverageOnly ? (params.money?.emitCost ?? params.emit) : params.emit)({
         type: 'cost:updated',
@@ -2412,6 +2423,7 @@ async function driveAgentTurn(
         model: record.model,
         inputTokens: evidence.usage.inputTokens,
         outputTokens: evidence.usage.outputTokens,
+        ...cacheUsage,
         costMicrocents: record.cost?.costMicrocents ?? 0,
         // Placeholder — the engine owns the run-wide running total and overwrites this authoritatively.
         cumulativeCostMicrocents: 0,
@@ -2446,6 +2458,7 @@ async function driveAgentTurn(
         attemptNumber: accountingAttempt,
         inputTokens: evidence.usage.inputTokens,
         outputTokens: evidence.usage.outputTokens,
+        ...cacheUsage,
         costMicrocents: record.cost?.costMicrocents ?? 0,
         // Same rule as the event above, and the same reason: this feeds the DURABLE `unpriced_calls` counter, so
         // a re-derivation here would persist "fully priced" for a call whose media charge was never accounted.
@@ -2472,6 +2485,7 @@ async function driveAgentTurn(
           },
         }),
     costTracker,
+    ...(params.resolvePrice === undefined ? {} : { cachePricing: params.resolvePrice }),
     ...(params.money?.accountingFailure === undefined
       ? {}
       : { onAccountingFailure: params.money.accountingFailure }),

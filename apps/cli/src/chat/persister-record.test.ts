@@ -62,6 +62,7 @@ async function setup(turns: number) {
   /** The persister's own stream listener, so a test can deliver an event the engine no longer emits (a pre-W7 trim). */
   let deliver: ((event: SessionStreamHandleEvent) => void) | undefined;
   const built = await buildChatSession({
+    requestContext: 'none',
     chat: EMPTY_CHAT,
     agentRef: undefined,
     cwd: '/workspace',

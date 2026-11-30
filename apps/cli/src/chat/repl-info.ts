@@ -1,4 +1,4 @@
-import type { CompactionResult, TrimResult } from '@relavium/core';
+import type { CompactionResult, RequestComposition, TrimResult } from '@relavium/core';
 
 import type { CatalogEntry } from '../workflows/catalog.js';
 import { sanitizeInline, stripTerminalControls } from '../render/sanitize.js';
@@ -37,6 +37,58 @@ export interface CostParts {
   readonly notes: readonly CostLine[];
   /** One line per model row of the breakdown. */
   readonly rows: readonly CostLine[];
+  readonly context: readonly string[];
+}
+
+export interface CostPresentation {
+  readonly durabilityBroken?: boolean;
+  readonly released?: number;
+  readonly coverage?: UsageCoverage;
+  readonly models?: readonly { readonly model: string; readonly coverage: UsageCoverage }[];
+  readonly composition?: RequestComposition;
+  readonly memoryNone?: boolean;
+  readonly longCacheTtlRequested?: boolean;
+}
+
+function percentOf(part: number, whole: number): string {
+  const percent = whole > 0 ? (100 * part) / whole : 0;
+  return percent > 0 && percent < 1 ? '<1' : String(Math.round(percent));
+}
+
+function costContextLines(rows: readonly SessionCostRow[], opts: CostPresentation): string[] {
+  const lines: string[] = [];
+  let input = 0;
+  let read = 0;
+  let written = 0;
+  let observed = false;
+  for (const row of rows) {
+    if (row.isLegacy || row.callCount === 0) continue;
+    observed = true;
+    input += row.inputTokens;
+    read += row.cacheReadTokens;
+    written += row.cacheWriteTokens;
+  }
+  if (observed) {
+    const writeClause = written > 0 ? `, ${written} written` : '';
+    lines.push(
+      read + written === 0
+        ? 'Cache: no cache tokens recorded'
+        : `Cache: ${read} tok read${writeClause} · ${percentOf(read, input + read + written)}% of recorded input from cache`,
+    );
+  }
+  const composition = opts.composition;
+  if (opts.longCacheTtlRequested === true && composition?.cacheEnabled === true) {
+    lines.push('Cache lifetime: 5m (the 1h setting is not priced yet)');
+  }
+  if (opts.memoryNone === true || composition?.memoryNone === true) {
+    lines.push('Workspace context: not sent (this agent keeps no memory)');
+  } else if (composition !== undefined) {
+    const { regionTokens, totalTokens } = composition;
+    lines.push(
+      `Workspace context: ~${regionTokens} of ~${totalTokens} tok in the last request (${percentOf(regionTokens, totalTokens)}%)`,
+    );
+  }
+  return lines;
 }
 
 /** A {@link CostLine} as one line of text, its model (when it has one) passed through `mapModel`. */
@@ -51,12 +103,7 @@ export function costLineText(line: CostLine, mapModel: (model: string) => string
 export function costParts(
   totalCostMicrocents: number,
   rows: readonly SessionCostRow[],
-  opts: {
-    readonly durabilityBroken?: boolean;
-    readonly released?: number;
-    readonly coverage?: UsageCoverage;
-    readonly models?: readonly { readonly model: string; readonly coverage: UsageCoverage }[];
-  } = {},
+  opts: CostPresentation = {},
 ): CostParts {
   const total = `Session cost: ${formatReportedCost(
     totalCostMicrocents,
@@ -126,7 +173,7 @@ export function costParts(
       return { head: `${money}  `, model: r.model, tail: `  (no completed call)${held}` };
     }
     const calls = `${r.callCount} ${r.callCount === 1 ? 'call' : 'calls'}`;
-    const tokens = `${r.inputTokens + r.outputTokens} tok`;
+    const tokens = `${r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens} tok`;
     const unpriced =
       r.unpricedCalls > 0 ? `  — price unknown for ${r.unpricedCalls} of ${calls}` : '';
     return {
@@ -135,7 +182,7 @@ export function costParts(
       tail: `  (${calls}, ${tokens})${unpriced}${held}`,
     };
   });
-  return { total, notes, rows: lines };
+  return { total, notes, rows: lines, context: costContextLines(rows, opts) };
 }
 
 /**
@@ -162,17 +209,13 @@ export function costParts(
 export function costNotice(
   totalCostMicrocents: number,
   rows: readonly SessionCostRow[],
-  opts: {
-    readonly durabilityBroken?: boolean;
-    readonly released?: number;
-    readonly coverage?: UsageCoverage;
-    readonly models?: readonly { readonly model: string; readonly coverage: UsageCoverage }[];
-  } = {},
+  opts: CostPresentation = {},
 ): string {
   const parts = costParts(totalCostMicrocents, rows, opts);
   return [
     parts.total,
     ...[...parts.notes, ...parts.rows].map((line) => costLineText(line, sanitizeInline)),
+    ...parts.context,
   ].join('\n');
 }
 

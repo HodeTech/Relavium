@@ -80,6 +80,7 @@ export type RunEventType = (typeof RUN_EVENT_TYPES)[number];
  */
 export const SESSION_EVENT_TYPES = [
   'session:started',
+  'session:context_loaded',
   'session:turn_started',
   'session:turn_completed',
   'session:cancelled',

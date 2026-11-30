@@ -192,6 +192,8 @@ export const GlobalConfigSchema = z
       .optional(),
     preferences: z
       .object({
+        prompt_cache: z.enum(['auto', 'off']).optional(),
+        prompt_cache_ttl: z.enum(['5m', '1h']).optional(),
         default_mode: ChatModeSchema.optional(),
         default_mode_hint_shown: z.boolean().optional(),
         default_model: z.string().optional(),

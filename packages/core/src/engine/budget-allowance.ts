@@ -1,4 +1,5 @@
 import {
+  canUseExplicitPromptCache,
   estimateResolvedRequestCost,
   ownLlmRequest,
   selectOwnedRequest,
@@ -108,6 +109,7 @@ export function quoteBudgetAllowance(input: AllowanceQuoteInput): AllowanceQuote
       endpoint: entry.provider.customEndpoint === true ? 'custom' : 'official',
     };
     let output = 0;
+    let cacheWritePossible = false;
     if (input.route === 'text') {
       if (owned === undefined) throw new InvalidTokenEstimateError();
       if (
@@ -117,10 +119,11 @@ export function quoteBudgetAllowance(input: AllowanceQuoteInput): AllowanceQuote
         excluded.push(Object.freeze({ ...identity, reason: 'unsupported' }));
         continue;
       }
-      output = outputTokensReservation(
-        selectOwnedRequest(owned, identity).plan,
-        input.maxTokensEstimate,
-      );
+      const selected = selectOwnedRequest(owned, identity);
+      output = outputTokensReservation(selected.plan, input.maxTokensEstimate);
+      cacheWritePossible =
+        selected.request.cache?.enabled === true &&
+        canUseExplicitPromptCache(identity, input.overlay);
     } else if (entry.provider.generateMedia === undefined) {
       excluded.push(Object.freeze({ ...identity, reason: 'unsupported' }));
       continue;
@@ -133,6 +136,7 @@ export function quoteBudgetAllowance(input: AllowanceQuoteInput): AllowanceQuote
         output,
         input.mediaUnitsEstimate,
         input.overlay,
+        cacheWritePossible,
       );
     } catch (error) {
       if (!(error instanceof UnknownModelError)) throw error;

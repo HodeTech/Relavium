@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { expect, it } from 'vitest';
 import {
   AgentSchema,
@@ -355,6 +356,7 @@ for (const budgeted of [false, true])
           registry,
           tools: [],
           newAbortController: () => new AbortController(),
+          requestContext: noRequestContext,
           reserveEffectTurnKey: () => 1,
           money: h.moneyPort,
           resolvePrice: prices,
@@ -411,6 +413,7 @@ for (const budgeted of [false, true])
           registry,
           tools: [],
           newAbortController: () => new AbortController(),
+          requestContext: noRequestContext,
           reserveEffectTurnKey: () => 1,
           money: h.moneyPort,
           resolvePrice: prices,

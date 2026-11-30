@@ -40,6 +40,7 @@ async function rig(): Promise<Rig> {
   const workspace = mkdtempSync(join(tmpdir(), 'relavium-refusal-withdrawal-'));
   dirs.push(workspace);
   const built = await buildChatSession({
+    requestContext: 'none',
     chat: resolveConfig({}).chat,
     operatorHomeDir: workspace,
     outputStoreFactory: () => Promise.resolve(undefined),
@@ -144,6 +145,7 @@ describe('the refusal of a mode change while a turn runs is withdrawn when that 
     const workspace = mkdtempSync(join(tmpdir(), 'relavium-refusal-nochannel-'));
     dirs.push(workspace);
     const built = await buildChatSession({
+      requestContext: 'none',
       chat: resolveConfig({}).chat,
       operatorHomeDir: workspace,
       outputStoreFactory: () => Promise.resolve(undefined),

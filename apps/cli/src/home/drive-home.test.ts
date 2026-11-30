@@ -3603,7 +3603,11 @@ workflow:
     // from the screen. The durable row was always intact; this asserts the VIEW. The switch notice lands LAST, so the
     // user reads the prior conversation with an inline "model changed" marker beneath it.
     const carried = reseated?.store.getSnapshot().state.transcript ?? [];
-    expect(carried.map((e) => e.role)).toEqual(['user', 'assistant', 'notice']);
+    const contextNotice = 'Workspace context sent · /cost';
+    expect(carried.filter((entry) => entry.text === contextNotice)).toHaveLength(1);
+    expect(
+      carried.filter((entry) => entry.text !== contextNotice).map((entry) => entry.role),
+    ).toEqual(['user', 'assistant', 'notice']);
     expect(carried.some((e) => e.text.includes('sonnet reply'))).toBe(true); // the OLD model's answer survived
 
     // The MARKER, through the real Home builder — the only place the Home's argument order is pinned. `toContain` on

@@ -22,6 +22,7 @@ async function fixture(refuseCore = false) {
   const close = vi.fn(() => native.promise);
   const built = await owner.build(async (workOwner) => {
     const actual = await buildChatSession({
+      requestContext: 'none',
       workOwner,
       chat: resolveConfig({}).chat,
       agentRef: undefined,

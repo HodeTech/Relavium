@@ -595,6 +595,7 @@ export function createSessionPersister(
       // Lifecycle/display-only events have no transcript or money write here. Coverage has its
       // acknowledged writer; reasoning remains live-only, never persisted as assistant text.
       case 'session:started':
+      case 'session:context_loaded':
       case 'session:turn_started':
       case 'session:exported':
       case 'session:compacting':
@@ -836,6 +837,12 @@ export function createSessionPersister(
           ...(catalogId === undefined ? {} : { modelCatalogId: catalogId }),
           inputTokens: draft.inputTokens,
           outputTokens: draft.outputTokens,
+          ...(draft.cacheReadTokens === undefined
+            ? {}
+            : { cacheReadTokens: draft.cacheReadTokens }),
+          ...(draft.cacheWriteTokens === undefined
+            ? {}
+            : { cacheWriteTokens: draft.cacheWriteTokens }),
           costMicrocents: draft.costMicrocents,
           priced: draft.priced,
           ts: deps.now(),

@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { describe, expect, it } from 'vitest';
 import {
   LlmProviderError,
@@ -310,6 +311,7 @@ async function actualSession(kind: 'none' | 'raw' | 'turn' | 'pause') {
       tools: [],
       registry: createToolRegistry({ tools: [], host: {} }),
       maxTurns: 1,
+      requestContext: noRequestContext,
       reserveEffectTurnKey: () => ++key,
       keyFor: () => 'synthetic-key',
       sleep: () => Promise.resolve(),

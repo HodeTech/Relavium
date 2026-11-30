@@ -89,6 +89,7 @@ describe('createSessionPersister', () => {
     const now = () => tick++;
     let msgId = 0;
     const built = await buildChatSession({
+      requestContext: 'none',
       chat: EMPTY_CHAT,
       agentRef: undefined,
       cwd: '/workspace',
@@ -305,6 +306,7 @@ describe('createSessionPersister', () => {
     const now = () => tick++;
     let msgId = 0;
     const built = await buildChatSession({
+      requestContext: 'none',
       chat: EMPTY_CHAT,
       agentRef: undefined,
       cwd: '/workspace',
@@ -1029,6 +1031,7 @@ describe('createSessionPersister', () => {
     const now = (): number => tick++;
     let msgId = 0;
     const built = await buildChatSession({
+      requestContext: 'none',
       chat: EMPTY_CHAT,
       agentRef: undefined,
       cwd: '/workspace',
@@ -1646,6 +1649,7 @@ describe('createSessionPersister', () => {
     // Resume: the engine's #messages = [u0,a1,u2,a3] (u4 rolled back). A second persister adopts + seeds its
     // boundary-mapping from the SAME projection (excluding u4).
     const built = await buildResumedChatSession({
+      requestContext: 'none',
       chat: EMPTY_CHAT,
       record: rec,
       messages,

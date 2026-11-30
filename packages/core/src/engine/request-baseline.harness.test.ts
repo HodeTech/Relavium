@@ -3,7 +3,9 @@ import { writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 
 import {
+  cost,
   estimateRequestTokens,
+  estimateTextTokens,
   type LlmProvider,
   type LlmRequest,
   type StreamChunk,
@@ -15,6 +17,11 @@ import type { ToolDef, ToolRegistry, ToolResultPart } from '../tools/types.js';
 import { markUntrusted } from '../tools/untrusted.js';
 import { AgentSession } from './agent-session.js';
 import { createAbortController } from './execution-host.js';
+import { noRequestContext, type RequestContextSource } from './request-context.js';
+import {
+  RequestPrefixCacheSimulator,
+  type MarkerPolicy,
+} from '../../test-support/request-prefix-cache.js';
 
 const USAGE = { kind: 'complete', usage: { inputTokens: 100, outputTokens: 20 } } as const;
 const TOOL_IDS = ['fixture_read', ...Array.from({ length: 9 }, (_, index) => `fixture_${index}`)];
@@ -95,16 +102,47 @@ function percentiles(samples: readonly number[]): { p50: number; p95: number } {
   return { p50: at(0.5), p95: at(0.95) };
 }
 
-async function measureBaseline(scenario: (typeof SCENARIOS)[number]) {
+async function measureBaseline(scenario: (typeof SCENARIOS)[number], arm: 'A' | 'B' = 'A') {
   const requests: LlmRequest[] = [];
   const preSend: number[] = [];
   const firstToken: number[] = [];
   const turnDone: number[] = [];
+  const captureTime: number[] = [];
   let accepted = 0;
   let requestsThisTurn = 0;
   let firstTokenSeen = false;
   let attempts = 0;
   let effectTurn = 0;
+  let minute = 0;
+  let captures = 0;
+  let compactions = 0;
+  const region = 'Synthetic workspace context. '.repeat(42);
+  const regionTokens = estimateTextTokens(region);
+  const source: RequestContextSource = ({ operation }) => {
+    if (operation === 'idle') {
+      return {
+        sections: [markUntrusted(region)],
+        sectionTokens: [regionTokens],
+        stableCount: 1,
+        tokens: regionTokens,
+      };
+    }
+    captures += 1;
+    captureTime.push((performance.now() - accepted) * 1_000);
+    return {
+      sections: [markUntrusted(region)],
+      sectionTokens: [regionTokens],
+      stableCount: 1,
+      tokens: regionTokens,
+      tail: {
+        date: '2026-11-30',
+        weekday: 'Monday',
+        time: '14:' + String(minute).padStart(2, '0'),
+        utcOffset: '+00:00',
+        timeZone: 'UTC',
+      },
+    };
+  };
   const script = REPLIES.flat();
   const provider: LlmProvider = {
     id: 'anthropic',
@@ -150,6 +188,8 @@ async function measureBaseline(scenario: (typeof SCENARIOS)[number]) {
       tools: TOOLS,
       registry,
       resolveProvider: () => provider,
+      requestContext: arm === 'B' ? source : noRequestContext,
+      ...(arm === 'B' ? { promptCache: { enabled: true } } : {}),
       reserveEffectTurnKey: () => ++effectTurn,
       keyFor: () => 'fixture-key',
       sleep: () => Promise.resolve(),
@@ -164,11 +204,13 @@ async function measureBaseline(scenario: (typeof SCENARIOS)[number]) {
         }
         if (event.type === 'session:turn_completed')
           turnDone.push((performance.now() - accepted) * 1_000);
+        if (event.type === 'session:compacted') compactions += 1;
       },
     },
   });
   session.start();
   for (const [index, replies] of REPLIES.entries()) {
+    minute = index;
     if (index === 8) session.setTurnPolicy({ advertise: (id) => id === 'fixture_read' });
     if (index === 9) session.setTurnPolicy(undefined);
     requestsThisTurn = 0;
@@ -192,6 +234,21 @@ async function measureBaseline(scenario: (typeof SCENARIOS)[number]) {
   const reuseRatio: number[] = [];
   const tokens: number[] = [];
   const digests: string[] = [];
+  let clock = 0;
+  const markerPolicies: MarkerPolicy[] = ['none', 'stable', 'full'];
+  const cacheSim =
+    arm === 'A'
+      ? []
+      : markerPolicies.map((policy) => ({
+          policy,
+          simulation: new RequestPrefixCacheSimulator(2_048, () => clock),
+          read: [] as number[],
+          written: [] as number[],
+          net: [] as number[],
+          netMicrocents: 0,
+        }));
+  const throughPreviousInput: number[] = [];
+  const regionBytes = Buffer.byteLength(region);
   for (const request of requests) {
     const prompt = { ...request };
     delete prompt.signal;
@@ -203,26 +260,77 @@ async function measureBaseline(scenario: (typeof SCENARIOS)[number]) {
     previous = owned;
     digests.push(createHash('sha256').update(owned).digest('hex'));
     tokens.push(estimateRequestTokens({ ...prompt, system: prompt.system ?? '' }));
+    let regionSize = 0;
+    let tailSize = 0;
+    for (const message of request.messages) {
+      for (const part of message.content) {
+        if (part.type !== 'text') continue;
+        if (part.text === region) regionSize += regionBytes;
+        if (part.text.includes('[Observation recorded by Relavium'))
+          tailSize += Buffer.byteLength(part.text);
+      }
+    }
     bytes.push({
       system: Buffer.byteLength(prompt.system ?? ''),
       tools: Buffer.byteLength(JSON.stringify(prompt.tools ?? [])),
-      region: 0,
-      tail: 0,
-      history: Buffer.byteLength(JSON.stringify(prompt.messages)),
+      region: regionSize,
+      tail: tailSize,
+      history: Buffer.byteLength(JSON.stringify(prompt.messages)) - regionSize - tailSize,
     });
+    if (clock < 3 * 1_000) {
+      const segmentCount = request.messages.at(-1)?.content.length ?? 0;
+      const throughInput = {
+        ...request,
+        messages: request.messages.map((message, index) =>
+          index === request.messages.length - 1 && segmentCount > 1
+            ? { ...message, content: message.content.slice(0, -1) }
+            : message,
+        ),
+      };
+      throughPreviousInput.push(
+        new RequestPrefixCacheSimulator(0, () => clock).observe(throughInput, 'none').input,
+      );
+    }
+    for (const entry of cacheSim) {
+      const { read, written, input } = entry.simulation.observe(request, entry.policy);
+      entry.read.push(read);
+      entry.written.push(written);
+      entry.net.push(input);
+      const allInput = cost(request.model, {
+        inputTokens: input + read + written,
+        outputTokens: 0,
+      });
+      const partitioned = cost(request.model, {
+        inputTokens: input,
+        outputTokens: 0,
+        cacheReadTokens: read,
+        cacheWriteTokens: written,
+      });
+      entry.netMicrocents += allInput.microcents - partitioned.microcents;
+    }
+    clock += 1_000;
   }
   return {
     scenario: scenario.label,
-    counts: { requests: requests.length, attempts, captures: 0, compactions: 0 },
+    counts: { requests: requests.length, attempts, captures, compactions },
     bytes,
     tokens,
     commonBytes,
     reuseRatio,
     digests,
+    throughPreviousInput,
+    cacheSim: cacheSim.map(({ policy, read, written, net, netMicrocents }) => ({
+      policy,
+      read,
+      written,
+      net,
+      netMicrocents,
+    })),
     phaseMicros: {
       preSend: percentiles(preSend),
       firstToken: percentiles(firstToken),
       turnDone: percentiles(turnDone),
+      captured: captureTime.length === 0 ? null : percentiles(captureTime),
     },
   };
 }
@@ -239,4 +347,32 @@ it('pins the pre-U1 requests and the expected counts through the session entry p
   await expect(`${JSON.stringify(stable, null, 2)}\n`).toMatchFileSnapshot(
     './fixtures/request-baseline.expected.json',
   );
+});
+
+it('simulates stable and history reads for the first three real session requests', async () => {
+  const cases = [];
+  for (const scenario of SCENARIOS) {
+    const report = await measureBaseline(scenario, 'B');
+    cases.push(report);
+    const [noCache, stable, full] = report.cacheSim;
+    if (noCache === undefined || stable === undefined || full === undefined)
+      throw new Error('All marker policies are required');
+    expect(noCache.read.every((tokens) => tokens === 0)).toBe(true);
+    if (scenario.memory?.type === 'none') {
+      expect(report.counts.captures).toBe(0);
+      expect(full.written.every((tokens) => tokens === 0)).toBe(true);
+      expect(report.bytes.every(({ region, tail }) => region === 0 && tail === 0)).toBe(true);
+      continue;
+    }
+    expect(report.counts.captures).toBe(12);
+    // The test deadline catches a stalled harness. Report the distribution for isolated A/B
+    // comparison separately because worker scheduling dominates individual samples in a full run.
+    expect(stable.read[1]).toBeGreaterThan(0);
+    expect(full.read[2]).toBeGreaterThanOrEqual((report.throughPreviousInput[1] ?? Infinity) * 0.9);
+    expect(full.read[2]).toBeGreaterThan(stable.read[2] ?? Infinity);
+  }
+  const path = process.env['RELAVIUM_CONTEXT_REPORT'];
+  if (path !== undefined && path !== '') {
+    await writeFile(path, JSON.stringify({ schema: 1, arm: 'B', cases }, null, 2) + '\n');
+  }
 });

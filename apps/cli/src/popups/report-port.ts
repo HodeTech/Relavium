@@ -17,6 +17,7 @@
 
 import type { SessionCostRow } from '@relavium/db';
 import type { UsageCoverage } from '@relavium/shared';
+import type { CostPresentation } from '../chat/repl-info.js';
 
 import type { BoundAgentView } from '../chat/bound-agent-view.js';
 import type { Surface } from '../render/surface.js';
@@ -30,6 +31,10 @@ export type ReportSurface = Extract<Surface, 'home-chat' | 'standalone-chat'>;
 
 /** The session's spend as one read of the database and the live governor gave it. */
 export interface CostReading {
+  readonly presentation?: Pick<
+    CostPresentation,
+    'composition' | 'memoryNone' | 'longCacheTtlRequested'
+  >;
   /** The authoritative realized total and its per-model rows, from ONE snapshot of `history.db`. */
   readonly totalCostMicrocents: number;
   readonly rows: readonly SessionCostRow[];

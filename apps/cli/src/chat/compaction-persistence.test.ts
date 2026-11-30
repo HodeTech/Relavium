@@ -100,6 +100,7 @@ describe('W7 native SQLite compaction boundaries across active turns and resume'
           },
         };
         const built = await buildResumedChatSession({
+          requestContext: 'none',
           chat,
           record,
           messages,

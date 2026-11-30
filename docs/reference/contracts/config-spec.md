@@ -659,7 +659,8 @@ keychain. For an intentional link, edit the operator-chosen referent manually.
 
 ## Proposed instruction, notes, skills, undo and prompt-cache settings — MVP-5
 
-**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Owned by the Proposed ADRs
+**MVP-5 settings.** ADR-0149 and ADR-0150 were accepted on 2026-11-30. The remaining ADRs in this section are Proposed.
+The settings are owned by
 [0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) (context region),
 [0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) (prompt caching),
 [0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) (instruction files),
@@ -678,9 +679,9 @@ keychain. For an intentional link, edit the operator-chosen referent manually.
 [6](../../roadmap/phases/mvp-5/unit-6-undo.md),
 [8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md),
 [9](../../roadmap/phases/mvp-5/unit-9-reviewer.md)); the decision rows are in [current.md](../../roadmap/current.md).
-The ADRs are Proposed; not yet accepted by the maintainer. **No key below exists in `GlobalConfigSchema` or
-`ProjectConfigSchema` today**: the strict parse rejects each as an unknown key, and each lands with the unit named in
-the tables. The behaviour a setting switches is owned by the page named beside it ([instruction files](../cli/instruction-files.md),
+`GlobalConfigSchema` accepts the two prompt-cache preferences on `development`. Explicit cache activation follows
+the prerequisites of ADR-0150. The remaining keys land with the units named in the tables. The behaviour a setting
+switches is owned by the page named beside it ([instruction files](../cli/instruction-files.md),
 [Notes](../cli/notes.md), [skills](../cli/skills.md), [command permissions](../cli/command-permissions.md),
 [the seam](../shared-core/llm-provider-seam.md); the reviewer's behaviour is ADR-0158's and its unit plan's); this section
 owns only the key, its type, default and bounds, and who may set it.

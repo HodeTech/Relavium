@@ -45,7 +45,7 @@ describe('actual host instance collection, independent of UI selection', () => {
         await f.hosts.construct((owner) => {
           expect(f.registry.activeOwners).toBe(index + 2);
           return owner.build(async (workOwner) => ({
-            ...(await buildChatSession({ ...options(), workOwner })),
+            ...(await buildChatSession({ requestContext: 'none', ...options(), workOwner })),
             closeMcp: close,
           }));
         }),
@@ -75,7 +75,11 @@ describe('actual host instance collection, independent of UI selection', () => {
       f.hosts
         .construct((owner) =>
           owner.build(async (workOwner) => {
-            const built = await buildChatSession({ ...options(), workOwner });
+            const built = await buildChatSession({
+              requestContext: 'none',
+              ...options(),
+              workOwner,
+            });
             const close = vi.fn(
               () => cleanup[index]?.promise ?? Promise.reject(new Error('missing fixture gate')),
             );
@@ -118,7 +122,7 @@ describe('actual host instance collection, independent of UI selection', () => {
     const opening = f.hosts
       .construct(async (owner) => {
         await owner.build(async (workOwner) => ({
-          ...(await buildChatSession({ ...options(), workOwner })),
+          ...(await buildChatSession({ requestContext: 'none', ...options(), workOwner })),
           closeMcp: close,
         }));
         throw cause;

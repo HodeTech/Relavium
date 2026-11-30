@@ -41,6 +41,11 @@ import type {
   EffectDispatchPort,
 } from '@relavium/shared';
 import {
+  canUseExplicitPromptCache,
+  estimateRequestTokens,
+  estimateTextTokens,
+} from '@relavium/llm';
+import {
   RelaviumError,
   SessionInterruptionSchema,
   createSessionToolCallId,
@@ -52,6 +57,14 @@ import { collectAgentCeilingIssues, collectTurnLimitIssues } from '../limits.js'
 import { markUntrusted, unwrapUntrusted, type Untrusted } from '../tools/untrusted.js';
 import { authoredSystemPrompt, type AuthoredSystemPrompt } from './authored-system-prompt.js';
 import { buildTurnMessages } from './turn-messages.js';
+import {
+  renderHostNotice,
+  renderTail,
+  snapshotRequestContext,
+  type RequestContextCapture,
+  type RequestContextInput,
+  type RequestContextSource,
+} from './request-context.js';
 import {
   admitSuppliedSpans,
   receiptsFromToolHistory,
@@ -248,6 +261,14 @@ export type SessionStreamEvent =
   | NodeStreamEvent
   | SessionApprovalStreamEvent;
 
+export interface RequestComposition {
+  readonly totalTokens: number;
+  readonly regionTokens: number;
+  readonly systemTokens: number;
+  readonly memoryNone: boolean;
+  readonly cacheEnabled: boolean;
+}
+
 /** The injected emission port. 1.V emits through it; 1.W implements it over the shared `RunEventBus`. */
 export type SessionEventSink = (event: SessionStreamEvent) => void;
 
@@ -263,6 +284,7 @@ export type SessionEventSink = (event: SessionStreamEvent) => void;
  * regime (the workflow author-trust floor).
  */
 export interface SessionTurnPolicy {
+  readonly hostLabel?: string;
   readonly onToolLiveEvent?: import('../tools/types.js').ToolLiveObserver;
   /**
    * Which of the agent's granted tools to **advertise** to the model this turn (the mode advertise-filter):
@@ -354,6 +376,10 @@ export interface SessionDeps {
    * issuing a key; max_turns retains its reconstructed count. Required even on a text-only turn.
    */
   readonly reserveEffectTurnKey: (sessionId: string) => number;
+  readonly requestContext: RequestContextSource;
+  readonly onRequestContextFault?: () => void;
+  readonly onRequestContextSent?: () => void;
+  readonly promptCache?: { readonly enabled: boolean };
   /** The workflow-wide tool policy threaded into dispatch (default `{}` ⇒ deny-all for gated tools). */
   readonly toolPolicy?: ToolPolicy;
   /**
@@ -610,6 +636,10 @@ export class AgentSession {
   readonly #messages: LlmMessage[] = [];
   readonly #completedTurnSpans: CompletedTurnSpan[] = [];
   #pendingUser: LlmMessage | undefined;
+  #requestContext: RequestContextCapture | undefined;
+  #requestSuffix: readonly string[] = [];
+  #cacheMarks: { readonly regionIndex?: number; readonly pending: boolean } | undefined;
+  #lastRequestComposition: RequestComposition | undefined;
   /**
    * Turns where a provider actually engaged — a success, or a failed canonical outcome that observed
    * provider content/an actual attempt. Error type and positive token counts are not engagement proxies.
@@ -961,6 +991,7 @@ export class AgentSession {
     this.#failedTurnAccounting = undefined;
     this.#lastEngagedUsage = undefined;
     let lifecycleObserverFailure: { readonly error: unknown } | undefined;
+    let completedRequestContext: RequestContextCapture | undefined;
     try {
       this.#reserveEffectTurnKey();
       const result = await this.#runTurn(abort.signal, turnPolicy);
@@ -1058,6 +1089,7 @@ export class AgentSession {
       // idle in the `finally`). Set ONLY on this clean-success path — never on an error/abort/cancel/cap exit
       // (those return before here or from the catch, so a failed turn never triggers compaction).
       this.#autoCompactPending = true;
+      completedRequestContext = this.#requestContext;
     } catch (err) {
       // The turn did not complete. Unless it is RETAINED as an interrupted turn (ADR-0119, below), the user message
       // is rolled back so the transcript holds only COMPLETED exchanges on every such exit, including a
@@ -1101,6 +1133,9 @@ export class AgentSession {
     } finally {
       this.#failedTurnAccounting = undefined;
       this.#pendingUser = undefined;
+      this.#requestContext = undefined;
+      this.#requestSuffix = [];
+      this.#cacheMarks = undefined;
       this.#effectTurnKey = undefined; // consumed even by an errored, aborted or crashed turn
       this.#userCommandSeq = 0;
       this.#abort = undefined;
@@ -1113,7 +1148,15 @@ export class AgentSession {
     // "turn running" indicator naturally covers the summarisation moment and the caller awaits it.
     const pending = this.#autoCompactPending;
     this.#autoCompactPending = false;
-    if (pending) await this.#maybeAutoCompact();
+    if (!pending) return;
+    if ((completedRequestContext?.tokens ?? 0) > 0) {
+      try {
+        this.#deps.onRequestContextSent?.();
+      } catch {
+        // The disclosure is advisory and cannot reopen a completed turn.
+      }
+    }
+    await this.#maybeAutoCompact(completedRequestContext);
   }
 
   /**
@@ -1180,6 +1223,15 @@ export class AgentSession {
       }
     }
     if (presentation !== undefined) {
+      const regionTokens = this.#requestContext?.tokens ?? 0;
+      if (presentation.code === 'context_overflow' && regionTokens > 0) {
+        presentation = {
+          ...presentation,
+          message:
+            presentation.message +
+            ` Workspace context adds about ${regionTokens} tokens. See /cost for its share.`,
+        };
+      }
       const interruption =
         observerFailure === undefined ? this.#interruptionFor(presentation.code) : undefined;
       if (interruption === undefined) {
@@ -1533,12 +1585,107 @@ export class AgentSession {
     return authoredSystemPrompt({ kind: 'agent', agent: this.#agent });
   }
 
-  /** The messages for one request — the transcript with the summary projected in (ADR-0081 §3). */
-  #turnMessages(): LlmMessage[] {
-    return buildTurnMessages(this.#compactionSummary, this.#messages, {
+  #captureRequestContext(
+    operation: RequestContextInput['operation'],
+    turnPolicy: SessionTurnPolicy | undefined,
+  ): void {
+    if (this.#memory?.type === 'none') return;
+    let fault = false;
+    try {
+      const capture = snapshotRequestContext(this.#deps.requestContext({ operation, turnPolicy }));
+      const tail = capture.tail === undefined ? undefined : renderTail(capture.tail);
+      this.#requestSuffix = (capture.notices ?? []).flatMap(
+        (notice) => renderHostNotice(notice) ?? [],
+      );
+      if (tail !== undefined) this.#requestSuffix = [...this.#requestSuffix, tail];
+      this.#requestContext = capture;
+      fault = capture.tail !== undefined && tail === undefined;
+    } catch {
+      this.#requestContext = undefined;
+      this.#requestSuffix = [];
+      fault = true;
+    }
+    if (fault) {
+      try {
+        this.#deps.onRequestContextFault?.();
+      } catch {
+        // The content-free surface notice is advisory and cannot make a turn fail.
+      }
+    }
+  }
+
+  lastRequestComposition(): RequestComposition | undefined {
+    return this.#lastRequestComposition;
+  }
+
+  #markCachePrefix(params: AgentTurnParams): boolean {
+    if (
+      this.#memory?.type === 'none' ||
+      this.#deps.promptCache?.enabled !== true ||
+      !params.planEntries.some((entry) =>
+        canUseExplicitPromptCache(
+          {
+            model: entry.model,
+            provider: entry.provider.id,
+            endpoint: entry.provider.customEndpoint === true ? 'custom' : 'official',
+          },
+          this.#deps.resolvePrice,
+        ),
+      )
+    )
+      return false;
+    const shape = {
+      system: params.system ?? '',
+      ...(params.tools === undefined ? {} : { tools: params.tools }),
+    };
+    const context = this.#requestContext;
+    const prefixCount = context === undefined ? 0 : context.stableCount || context.sections.length;
+    const fixedTokens = estimateRequestTokens({ ...shape, messages: [] });
+    const throughRegion = (context?.sectionTokens.slice(0, prefixCount) ?? []).reduce(
+      (sum, count) => sum + count,
+      fixedTokens,
+    );
+    const suffixTokens = this.#requestSuffix.reduce(
+      (sum, text) => sum + estimateTextTokens(JSON.stringify({ type: 'text', text })),
+      0,
+    );
+    const throughPending =
+      estimateRequestTokens({ ...shape, messages: params.messages }) - suffixTokens;
+    this.#cacheMarks = {
+      ...(prefixCount > 0 && throughRegion >= 2_048 ? { regionIndex: prefixCount - 1 } : {}),
+      pending: throughPending >= 2_048,
+    };
+    return true;
+  }
+
+  /** One projection for egress, compaction estimates, and the irreducible context floor. */
+  #turnMessages({
+    summary = this.#compactionSummary,
+    messages = this.#messages,
+    spans = this.#completedTurnSpans,
+    context = this.#requestContext,
+  }: {
+    readonly summary?: Untrusted<string>;
+    readonly messages?: readonly LlmMessage[];
+    readonly spans?: readonly CompletedTurnSpan[];
+    readonly context?: RequestContextCapture | undefined;
+  } = {}): LlmMessage[] {
+    return buildTurnMessages(summary, messages, {
       ...(this.#memory === undefined ? {} : { memory: this.#memory }),
-      completedTurnSpans: this.#completedTurnSpans,
+      completedTurnSpans: spans,
       ...(this.#pendingUser === undefined ? {} : { pendingUser: this.#pendingUser }),
+      ...(context === undefined
+        ? {}
+        : {
+            region: {
+              parts: context.sections,
+              ...(this.#cacheMarks?.regionIndex === undefined
+                ? {}
+                : { markIndex: this.#cacheMarks.regionIndex }),
+            },
+            pendingSuffix: this.#requestSuffix,
+          }),
+      ...(this.#cacheMarks?.pending === true ? { markPendingText: true } : {}),
     });
   }
 
@@ -1587,8 +1734,11 @@ export class AgentSession {
     if (!plan.ok) return { kind: 'failed', message: plan.message };
     const abort = this.#armTurnController();
     try {
+      this.#captureRequestContext('idle', this.#turnPolicy);
       return await this.#compactInner(reason, abort.signal, false);
     } finally {
+      this.#requestContext = undefined;
+      this.#requestSuffix = [];
       this.#abort = undefined;
       this.#abortingTurn = false;
       if (this.#statusIs('running')) this.#status = 'idle';
@@ -1772,10 +1922,10 @@ export class AgentSession {
       const summary = unwrapUntrusted(running);
       const tokensAfter = this.#estimateTokens(
         this.#systemPrompt(),
-        buildTurnMessages(running, split.kept, {
-          ...(this.#memory === undefined ? {} : { memory: this.#memory }),
-          completedTurnSpans: this.#rebasedHistorySpans(split.kept.length),
-          ...(this.#pendingUser === undefined ? {} : { pendingUser: this.#pendingUser }),
+        this.#turnMessages({
+          summary: running,
+          messages: split.kept,
+          spans: this.#rebasedHistorySpans(split.kept.length),
         }),
       );
       checkCancelled();
@@ -1915,7 +2065,7 @@ export class AgentSession {
   }
 
   /** The next exact construction drives after-turn compaction; billed/cache/tool-round usage does not. */
-  async #maybeAutoCompact(): Promise<void> {
+  async #maybeAutoCompact(context: RequestContextCapture | undefined): Promise<void> {
     if (
       !this.automaticCompactionAllowed ||
       this.#deps.afterTurnCompaction === false ||
@@ -1925,9 +2075,9 @@ export class AgentSession {
     let trigger = false;
     try {
       const controller = this.#deps.newAbortController();
-      const params = this.#turnParams(controller.signal, this.#turnPolicy, false);
+      const params = this.#turnParams(controller.signal, this.#turnPolicy, false, context);
       const prepared = prepareAgentTurnRequest(params);
-      trigger = this.#compactionDecision(prepared, params) === 'compact';
+      trigger = this.#compactionDecision(prepared, params, context) === 'compact';
     } catch {
       return;
     } // This whole preparation is best-effort after a committed turn, including request ownership and
@@ -1957,6 +2107,7 @@ export class AgentSession {
   #compactionDecision(
     prepared: PreparedAgentTurnRequest,
     params: AgentTurnParams,
+    context = this.#requestContext,
   ): 'none' | 'skip' | 'compact' {
     if (!this.automaticCompactionAllowed) return 'none';
     const first = prepared.firstEntry;
@@ -1975,15 +2126,12 @@ export class AgentSession {
     const floor = prepareAgentTurnRequest({
       ...params,
       ...(prepared.request.tools === undefined ? {} : { tools: prepared.request.tools }),
-      messages: buildTurnMessages(
-        markUntrusted('S'.repeat(COMPACTION_MAX_SUMMARY_TOKENS * 4)),
-        split.kept,
-        {
-          ...(this.#memory === undefined ? {} : { memory: this.#memory }),
-          completedTurnSpans: this.#rebasedHistorySpans(split.kept.length),
-          ...(this.#pendingUser === undefined ? {} : { pendingUser: this.#pendingUser }),
-        },
-      ),
+      messages: this.#turnMessages({
+        summary: markUntrusted('S'.repeat(COMPACTION_MAX_SUMMARY_TOKENS * 4)),
+        messages: split.kept,
+        spans: this.#rebasedHistorySpans(split.kept.length),
+        context,
+      }),
     });
     return assertMeasuredInput(floor) +
       preparedOutputReservation(floor, first, this.#maxTokensEstimate) <=
@@ -2030,6 +2178,7 @@ export class AgentSession {
     signal: AbortSignalLike,
     turnPolicy: SessionTurnPolicy | undefined,
     notifyEffort = true,
+    context = this.#requestContext,
   ): AgentTurnParams {
     const plan = this.#resolvePlan();
     if (!plan.ok) {
@@ -2071,7 +2220,7 @@ export class AgentSession {
     const reasoningEffort = effortToSend(effortGate);
     return {
       system: this.#systemPrompt(),
-      messages: this.#turnMessages(),
+      messages: this.#turnMessages({ context }),
       ...(llmTools.length > 0 ? { tools: llmTools } : {}),
       planEntries: plan.entries,
       chainCapabilities: this.#chainCapabilities(),
@@ -2105,8 +2254,23 @@ export class AgentSession {
     signal: AbortSignalLike,
     turnPolicy: SessionTurnPolicy | undefined,
   ): Promise<AgentTurnResult> {
-    const params = this.#turnParams(signal, turnPolicy);
+    this.#captureRequestContext('turn', turnPolicy);
+    const initial = this.#turnParams(signal, turnPolicy);
+    const params: AgentTurnParams = this.#markCachePrefix(initial)
+      ? {
+          ...initial,
+          messages: this.#turnMessages(),
+          cache: { enabled: true },
+        }
+      : initial;
     let prepared = prepareAgentTurnRequest(params);
+    this.#lastRequestComposition = Object.freeze({
+      totalTokens: prepared.inputTokensEstimate,
+      regionTokens: this.#requestContext?.tokens ?? 0,
+      systemTokens: estimateTextTokens(params.system ?? ''),
+      memoryNone: this.#memory?.type === 'none',
+      cacheEnabled: params.cache?.enabled === true,
+    });
     const compactionDecision = this.#compactionDecision(prepared, params);
     let suppressRecovery = compactionDecision === 'skip';
     const handleCompaction = (result: CompactionResult): void => {

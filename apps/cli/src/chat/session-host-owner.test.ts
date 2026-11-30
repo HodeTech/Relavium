@@ -47,6 +47,7 @@ function invocationFixture() {
 
 function options(): BuildChatSessionOptions {
   return {
+    requestContext: 'none',
     chat: resolveConfig({}).chat,
     agentRef: undefined,
     cwd: '/tmp',

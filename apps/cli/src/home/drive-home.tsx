@@ -64,6 +64,11 @@ import {
   type BuiltChatSession,
   type ChatBudgetWarning,
 } from '../chat/session-host.js';
+import {
+  REQUEST_CONTEXT_FAULT_NOTICE,
+  REQUEST_CONTEXT_SENT_NOTICE,
+  type ChatRequestContext,
+} from '../chat/request-context-port.js';
 import { assembleDoctorProbes } from '../chat/doctor-host.js';
 import { onceEffortNotice } from '../chat/effort-notice.js';
 import { reconcileResumedSessionEffects, type NoticeFlush } from '../engine/effect-retention.js';
@@ -1155,9 +1160,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         persister.start();
         // Open a FRESH session; a RESUMED session already landed at idle inside AgentSession.resume — start() would
         // throw and re-emitting session:started would double a terminal-less lifecycle event.
-        if (opts.open) {
-          built.session.start();
-        }
+        if (opts.open) built.session.start();
+        else built.announceContextLoaded?.();
         // The `@`-mention completion reader (2.5.D, ADR-0061): a READ-ONLY fs jail at the session's fs-scope tier, from the one factory the
         // Home's own prompts use too (`mention-reader.ts`).
         const mentionReader = scopedMentionReader({
@@ -1216,6 +1220,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           shouldStop,
           stopReason,
           sessionId: built.sessionId,
+          ...(built.requestContextState === undefined
+            ? {}
+            : { requestContextState: built.requestContextState }),
           provider: built.agent.provider,
           teardown,
           onActivated: (isActive: () => boolean) => {
@@ -1385,6 +1392,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const boundAgent = boundAgentOptions(bound, resolvedAgent);
         const build = (workOwner?: SessionWorkOwner) =>
           (deps.buildSession ?? buildChatSession)({
+            requestContext: 'chat',
+            onRequestContextFault: () => store.notice(REQUEST_CONTEXT_FAULT_NOTICE),
+            onRequestContextSent: () => store.notice(REQUEST_CONTEXT_SENT_NOTICE),
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
             operatorHomeDir: homeDir,
@@ -1504,6 +1514,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       initialRestore = false,
       preloaded?: ReturnType<OpenedSessionStore['store']['loadFull']>,
       restoreSignal?: AbortSignal,
+      contextState?: ChatRequestContext,
     ): Promise<HomeChatSession> =>
       constructRestoredChat(restoreSignal, async (host) => {
         let start = startingModes.resolve(deps.global.cwd);
@@ -1545,6 +1556,10 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           noteToStore(budgetWarningText(warning));
         const build = (workOwner?: SessionWorkOwner) =>
           (deps.buildResumedSession ?? buildResumedChatSession)({
+            requestContext: 'chat',
+            ...(contextState === undefined ? {} : { requestContextState: contextState }),
+            onRequestContextFault: () => noteToStore(REQUEST_CONTEXT_FAULT_NOTICE),
+            onRequestContextSent: () => noteToStore(REQUEST_CONTEXT_SENT_NOTICE),
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
             operatorHomeDir: homeDir,
@@ -1660,7 +1675,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       sessionId: string,
       target: ReseatTarget,
       transcript: readonly TranscriptEntry[],
-    ) => restoreChat(sessionId, target, transcript);
+      contextState?: ChatRequestContext,
+    ) => restoreChat(sessionId, target, transcript, false, undefined, undefined, contextState);
     /** The `/resume` popup while the controller holds it open ({@link resumeFrame}): the picker and the restore are its two stages. */
     let resumeFlow: FramedFlow | undefined;
     /**

@@ -33,6 +33,7 @@ import type {
 } from './types.js';
 import { catalogModel } from './catalog/lookup.js';
 import { acceptedTiers } from './reasoning-wire.js';
+import { canUseExplicitPromptCache, type PricingOverlay } from './cost-tracker.js';
 import {
   deriveOwnedRequestMessages,
   ownLlmRequest,
@@ -41,6 +42,7 @@ import {
   outputCapPlanForRequest,
   selectOwnedRequest,
   withOwnedRequestSignal,
+  withoutOwnedRequestCache,
   withoutOwnedRequestEffort,
   type OwnedLlmRequest,
   type RequestCandidate,
@@ -235,6 +237,7 @@ export type AttemptRecord = Omit<InternalAttemptRecord, 'providerInvoked' | 'usa
  */
 export interface PreAttemptInfo extends OutputCapIdentity {
   readonly outputCapPlan: PreparedOutputCapPlan;
+  readonly cacheWritePossible?: true;
 }
 
 export type PreAttemptHook = (info: PreAttemptInfo) => void | Promise<void>;
@@ -256,6 +259,7 @@ export interface FallbackChainOptions {
    * needed an `as unknown as CostTracker` to stand in for a class it was never pretending to be.
    */
   readonly costTracker?: Pick<CostTracker, 'record'>;
+  readonly cachePricing?: PricingOverlay;
   /** Visibility hook fired once per attempt (succeeded / failed / skipped). */
   readonly onAttempt?: (record: AttemptRecord) => void;
   /** Late pricing fault after public completion; latch host money health without reopening the terminal. */
@@ -651,7 +655,11 @@ export class FallbackChain {
 
   #beginEntry(entry: FallbackPlanEntry, run: ChainRun): SelectedChainRequest {
     try {
-      return { ok: true, request: run.beginEntry(entry) };
+      const request = run.beginEntry(entry);
+      const omitCache =
+        request.cache?.enabled === true &&
+        !canUseExplicitPromptCache(candidateFor(entry), this.#options.cachePricing);
+      return { ok: true, request: omitCache ? withoutOwnedRequestCache(request) : request };
     } catch (error) {
       return { ok: false, error: this.#errorOf(error, entry.provider.id) };
     }
@@ -896,7 +904,11 @@ export class FallbackChain {
         entry.provider.id,
         record.customEndpoint ? 'custom' : 'official',
       );
-      const info: PreAttemptInfo = Object.freeze({ ...plan, outputCapPlan: plan });
+      const info: PreAttemptInfo = Object.freeze({
+        ...plan,
+        outputCapPlan: plan,
+        ...(entryReq.cache?.enabled === true ? { cacheWritePossible: true as const } : {}),
+      });
       record = { ...record, preAttemptInfo: info };
       await this.#options.preAttempt?.(info);
       const coverage = await this.#options.beginUsageInvocation?.(info);
@@ -1249,7 +1261,11 @@ export class FallbackChain {
         entry.provider.id,
         record.customEndpoint ? 'custom' : 'official',
       );
-      const info: PreAttemptInfo = Object.freeze({ ...plan, outputCapPlan: plan });
+      const info: PreAttemptInfo = Object.freeze({
+        ...plan,
+        outputCapPlan: plan,
+        ...(entryReq.cache?.enabled === true ? { cacheWritePossible: true as const } : {}),
+      });
       record = { ...record, preAttemptInfo: info };
       await this.#options.preAttempt?.(info);
       const coverage = await this.#options.beginUsageInvocation?.(info);

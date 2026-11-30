@@ -553,6 +553,9 @@ export function reduceSessionEvent(
       };
     }
 
+    case 'session:context_loaded':
+      return base;
+
     case 'session:turn_started':
       return {
         ...base,

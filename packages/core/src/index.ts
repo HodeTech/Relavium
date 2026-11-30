@@ -326,6 +326,7 @@ export {
 } from './engine/agent-session.js';
 export type {
   SessionDeps,
+  RequestComposition,
   AgentSessionParams,
   SessionEventSink,
   SessionStreamEvent,
@@ -415,6 +416,13 @@ export type {
 } from './tools/ask-user.js';
 export { DEFAULT_TOOL_RESULT_LIMITS } from './tools/types.js';
 export { markUntrusted, unwrapUntrusted, isUntrusted } from './tools/untrusted.js';
+export {
+  noRequestContext,
+  type HostNotice,
+  type RequestContextCapture,
+  type RequestContextSource,
+  type TailObservation,
+} from './engine/request-context.js';
 export {
   ToolDispatchError,
   UnknownToolError,

@@ -43,6 +43,7 @@ it('latches a failed conservative commitment and refuses a cached-key command ef
   let id = 0;
   const now = () => 1_790_900_000_000;
   const built = await buildChatSession({
+    requestContext: 'none',
     chat,
     agentRef: undefined,
     cwd: '/workspace',
@@ -139,6 +140,7 @@ it.each(['conservative', 'realized'] as const)(
     let id = 0;
     const now = () => 1_790_900_000_000;
     const built = await buildChatSession({
+      requestContext: 'none',
       chat,
       agentRef: undefined,
       cwd: '/workspace',

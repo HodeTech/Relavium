@@ -166,6 +166,7 @@ describe('an ask_user question and its answer survive a resume (ADR-0133)', () =
     ask: AskUserDelegate,
   ) {
     const built = await buildChatSession({
+      requestContext: 'none',
       chat: CHAT,
       agentRef: undefined,
       cwd,
@@ -186,6 +187,7 @@ describe('an ask_user question and its answer survive a resume (ADR-0133)', () =
     const full = store.loadFull('ask-resume-session');
     if (full === undefined) throw new Error('the session was not persisted');
     const built = await buildResumedChatSession({
+      requestContext: 'none',
       chat: CHAT,
       record: full.session,
       messages: full.messages,
@@ -267,6 +269,7 @@ describe('an ask_user question and its answer survive a resume (ADR-0133)', () =
     const firstExchange = persisted?.messages ?? [];
     const resumedRequests: LlmRequest[] = [];
     const built = await buildResumedChatSession({
+      requestContext: 'none',
       chat: CHAT,
       record:
         persisted?.session ??

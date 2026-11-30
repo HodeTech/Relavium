@@ -79,3 +79,7 @@ export function estimateRequestTokens(input: EstimateTokensInput): number {
   }
   return tokens;
 }
+/** Estimate one already-rendered text block with the same heuristic as a request. */
+export function estimateTextTokens(text: string): number {
+  return Math.ceil(text.length / CHARS_PER_TOKEN);
+}

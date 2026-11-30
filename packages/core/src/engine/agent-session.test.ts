@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import type {
   CapabilityFlags,
   EstimateTokensInput,
@@ -177,6 +178,7 @@ function harness(
     resolveProvider: () => provider,
     registry,
     tools: [],
+    requestContext: noRequestContext,
     reserveEffectTurnKey: (() => {
       let key = 0;
       return () => ++key;
@@ -380,6 +382,7 @@ describe('AgentSession — the effect correlation advances with the turn (ADR-00
         },
       };
       const { deps, events } = harness([], {
+        requestContext: noRequestContext,
         reserveEffectTurnKey: () => key,
         resolveProvider: () => provider,
       });
@@ -404,6 +407,7 @@ describe('AgentSession — the effect correlation advances with the turn (ADR-00
       },
     };
     const { deps, events } = harness([], {
+      requestContext: noRequestContext,
       reserveEffectTurnKey: () => 1,
       resolveProvider: () => provider,
     });
@@ -416,6 +420,7 @@ describe('AgentSession — the effect correlation advances with the turn (ADR-00
       error: { code: 'internal', message: 'session effect identity could not be reserved' },
     });
     const broken = harness([], {
+      requestContext: noRequestContext,
       reserveEffectTurnKey: () => {
         throw new Error('private-cause-sentinel');
       },
@@ -543,6 +548,7 @@ describe('AgentSession (1.V) — multi-turn entry point over the shared turn cor
       resolveProvider: () => provider,
       registry: echoRegistry,
       tools: [],
+      requestContext: noRequestContext,
       reserveEffectTurnKey: (() => {
         let key = 0;
         return () => ++key;
@@ -754,6 +760,7 @@ describe('AgentSession (1.V) — multi-turn entry point over the shared turn cor
       resolveProvider: () => undefined, // a fixed wiring gap — every turn fails pre-egress, none engages
       registry: noToolRegistry,
       tools: [],
+      requestContext: noRequestContext,
       reserveEffectTurnKey: (() => {
         let key = 0;
         return () => ++key;
@@ -922,6 +929,7 @@ describe('AgentSession (1.V) — multi-turn entry point over the shared turn cor
       resolveProvider: () => undefined, // a host-wiring gap — no adapter for the agent's provider
       registry: noToolRegistry,
       tools: [],
+      requestContext: noRequestContext,
       reserveEffectTurnKey: (() => {
         let key = 0;
         return () => ++key;
@@ -1073,6 +1081,7 @@ describe('AgentSession → createSessionEventSink → RunEventBus → SessionHan
       resolveProvider: () => scriptedProvider([textTurn('hello back')]),
       registry: noToolRegistry,
       tools: [],
+      requestContext: noRequestContext,
       reserveEffectTurnKey: (() => {
         let key = 0;
         return () => ++key;
@@ -1713,6 +1722,7 @@ describe('AgentSession.runUserCommand — the `!`-shell escape (2.5.D, ADR-0061)
     const { deps, events } = harness(
       [call('provider-secret-1'), call('provider-secret-2'), textTurn('done')],
       {
+        requestContext: noRequestContext,
         reserveEffectTurnKey: () => ++allocations,
         effects: (correlation) => journal.for(correlation),
         toolPolicy: { allowedCommands: ['ls'] },
@@ -1936,6 +1946,7 @@ describe('a server-supplied tool description carries its provenance to the model
           resolveProvider: () => provider,
           registry: noToolRegistry,
           tools: [def],
+          requestContext: noRequestContext,
           reserveEffectTurnKey: (() => {
             let key = 0;
             return () => ++key;
@@ -2023,6 +2034,7 @@ function compactHarness(
     resolveProvider: () => provider,
     registry: noToolRegistry,
     tools: [],
+    requestContext: noRequestContext,
     reserveEffectTurnKey: (() => {
       let key = 0;
       return () => ++key;
@@ -2661,6 +2673,7 @@ describe('AgentSession — a restored compaction summary stays out of `system` (
           resolveProvider: () => provider,
           registry: echoRegistry,
           tools: BUILTIN_TOOLS.filter((t) => t.id === 'echo'),
+          requestContext: noRequestContext,
           reserveEffectTurnKey: (() => {
             let key = 0;
             return () => ++key;
@@ -2715,6 +2728,7 @@ describe('AgentSession — a restored compaction summary stays out of `system` (
             resolveProvider: () => provider,
             registry: echoRegistry,
             tools: BUILTIN_TOOLS,
+            requestContext: noRequestContext,
             reserveEffectTurnKey: (() => {
               let key = 0;
               return () => ++key;

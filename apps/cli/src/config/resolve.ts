@@ -28,6 +28,7 @@ type ChatConfig = NonNullable<ProjectConfig['chat']>;
  * host falls back to its engine defaults (e.g. an absent `maxTurns` ⇒ `SessionDeps`'s built-in 50).
  */
 export interface ResolvedChatConfig {
+  readonly promptCache?: { readonly mode: 'auto' | 'off'; readonly ttl: '5m' | '1h' };
   /** Strict project > workspace > operator > ask starting preference (ADR-0116). */
   readonly defaultMode: ChatMode;
   readonly defaultModeSource: 'project' | 'workspace' | 'global' | 'fallback';
@@ -252,11 +253,16 @@ function resolveChat(
     defaultModel = undefined;
     defaultProvider = undefined;
   }
+  const cacheMode = global?.preferences?.prompt_cache;
+  const cacheTtl = global?.preferences?.prompt_cache_ttl;
   return {
     defaultModel,
     defaultProvider,
     defaultMode: p?.default_mode ?? w?.default_mode ?? global?.preferences?.default_mode ?? 'ask',
     defaultModeSource: startingModeSource(p, w, global),
+    ...(cacheMode === undefined && cacheTtl === undefined
+      ? {}
+      : { promptCache: { mode: cacheMode ?? 'auto', ttl: cacheTtl ?? '5m' } }),
     fsScope: p?.fs_scope ?? w?.fs_scope,
     extraRoots: p?.extra_roots ?? w?.extra_roots,
     maxTurns: resolveChatLimit('max_turns', p, w, global),

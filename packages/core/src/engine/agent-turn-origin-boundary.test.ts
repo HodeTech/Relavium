@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { describe, expect, it } from 'vitest';
 import type { LlmProvider, StreamChunk } from '@relavium/llm';
 import { LlmProviderError, makeLlmError, type LlmResult, type ModelPricing } from '@relavium/llm';
@@ -198,6 +199,7 @@ describe('actual callers retain later-round observer boundary', () => {
           sleep: () => Promise.resolve(),
           now: () => 0,
           newAbortController: createAbortController,
+          requestContext: noRequestContext,
           reserveEffectTurnKey: () => ++key,
           effects: (c) => journal.for(c),
           autoCompact: false,
@@ -341,6 +343,7 @@ function compactFixture(
       sleep: () => Promise.resolve(),
       now: () => 0,
       newAbortController: createAbortController,
+      requestContext: noRequestContext,
       reserveEffectTurnKey: () => ++key,
       effects: (c) => journal.for(c),
       autoCompact: false,

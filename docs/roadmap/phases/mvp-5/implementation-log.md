@@ -31,3 +31,61 @@ A fresh, synthetic 12-turn conversation ran with the ordinary, memoryless and th
 | Three-turn window | 8,994 to 9,072 | 1,013 / 1,105 | 1,061 / 2,504 |
 
 These are one sweep of the synthetic fixture. The real default-chat arm, PTY startup measurements and cache-policy comparisons remain U1 evidence work. Use this baseline to confirm deterministic request equivalence. Confirm relative timing budgets with repeated same-machine A/B runs.
+
+
+### Request foundation in progress
+
+- The provider usage conformance tests and the Anthropic write-counter mutation ran offline. The mutation failed the exact-counter test.
+- Commit `aad4d35f` adds migration 0024. The full DB package passed 1,328 tests, and `pnpm db:sync-check` confirmed the committed schema. The upgrade test preserves the legacy row, legacy writer, unique index and the three usage triggers.
+- Commit `7409d866` carries tier write rates through the catalog normaliser, CLI DB projection, money fingerprint and tracker. The strict-cap fixture refuses a request whose write premium alone crosses the cap. The allowance quote uses the same bound. The budget-replay smoke passed in a PTY with six offline workers and no provider calls.
+- The live catalog guard requires a maintainer decision for 15 newly published tier cache-write rates. The previous input, output and cache-read rates are unchanged. The shipped snapshot is unchanged pending the decision. The Anthropic adapter does not yet lower the cache hint. This is the ADR-0150 P1 gate.
+- Fresh and resumed JSON delivery, tool-detail ordering, model reseat and native shutdown acknowledgement passed 21 targeted CLI checks. The first-use notice is delivered after the completed turn, which preserves one copy of the reply in inline Ink.
+- The synthetic arm B drives the same 15 attempts and adds exactly 12 active-turn captures for the ordinary and three-turn-window runs. The memoryless arm captures zero times and simulates zero explicit writes.
+
+| Scenario | Stable policy simulated read / write | Full policy simulated read / write | Pre-send p50 / p95 (µs) |
+|---|---:|---:|---:|
+| Ordinary | 123,619 / 25,074 | 125,647 / 23,046 | 1,496 / 2,273 |
+| Memoryless | 0 / 0 | 0 / 0 | 758 / 866 |
+| Three-turn window | 123,581 / 23,697 | 123,665 / 23,613 | 1,120 / 1,390 |
+
+The ordinary scenario's modeled net benefit against no explicit cache was 52,494,300 µ¢ for the stable policy and
+53,660,400 µ¢ for the full policy over the same 15 attempts. These are synthetic estimates calculated with the
+committed catalog. The first three requests, the independent minimum and the expiry and twenty-position boundaries
+have deterministic assertions. The manual-compaction request has a separate canary test for context omission.
+
+The full-suite run observed worker scheduling delays in the pre-send samples. The harness test deadline
+remains the CI hang guard. Isolated repeated comparisons still own the relative timing acceptance budget.
+
+A real headless default chat built through the CLI measured 1,627 estimated tokens for its system prompt
+and five offered tools. The first request, including the region and observation, measured 1,845 tokens.
+This short request does not meet the 2,048-token engine marker floor.
+
+The interactive default-chat and startup benchmarks, receipt churn and cache resume comparisons, remaining per-surface wire acceptance,
+native lowering and the independent review rounds remain part of U1 acceptance.
+
+### Catalog approval evidence
+
+The models.dev sync proposed the following additions to the published catalog. The table shows the
+new write rate per million tokens above the existing context threshold. The additions use the 5-minute Anthropic and 30-minute OpenAI write rates. The on-disk catalog still uses its
+prior rates pending approval.
+
+| Model | Threshold | Cache write USD per million tokens |
+|---|---:|---:|
+| `claude-haiku-5-5` | 100,000 | 0.625 |
+| `gpt-5.6` | 272,000 | 10 |
+| `gpt-5.6-luna` | 272,000 | 0.5 |
+| `gpt-5.6-sol` | 272,000 | 10 |
+| `gpt-5.6-terra` | 272,000 | 5 |
+| `gpt-6-astra` | 272,000 | 25 |
+| `gpt-6-luna` | 272,000 | 0.25 |
+| `gpt-6-sol` | 272,000 | 5 |
+| `gpt-6.1-sol` | 272,000 | 5 |
+| `gpt-6.1-terra` | 272,000 | 2.5 |
+| `gpt-6.2-astra` | 272,000 | 20 |
+| `gpt-6.2-astra-healthcare` | 272,000 | 20 |
+| `gpt-6.2-sol` | 272,000 | 5 |
+| `gpt-6.2-sol-healthcare` | 272,000 | 5 |
+| `gpt-daybreak-blue-latest` | 272,000 | 10 |
+
+Primary references for the write classes are [Claude Haiku 5.5 pricing](https://platform.claude.com/docs/en/models/haiku-5-5/overview)
+and [OpenAI API pricing](https://developers.openai.com/api/docs/pricing). The proposed alias rates above are the values returned by models.dev.

@@ -67,6 +67,7 @@ async function withheldNote(noticeSurface?: 'shell' | 'tui'): Promise<string> {
   let tick = Date.parse('2026-06-25T00:00:00.000Z');
   const notes: string[] = [];
   const built = await buildChatSession({
+    requestContext: 'none',
     chat: CHAT,
     agentRef: undefined,
     cwd: '/workspace',

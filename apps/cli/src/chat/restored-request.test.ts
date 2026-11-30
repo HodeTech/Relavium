@@ -109,6 +109,7 @@ describe('restored archive and actual authored model request', () => {
           { start: 1, end: 3, receipts: ambiguous },
         ]);
         built = await buildResumedChatSession({
+          requestContext: 'none',
           now: () => Date.parse(timestamp),
           record,
           messages,

@@ -1,3 +1,4 @@
+import { noRequestContext } from './request-context.js';
 import { describe, expect, it } from 'vitest';
 import {
   FallbackChain,
@@ -199,6 +200,7 @@ describe('R11 independent deadline disposal outcome accounting', () => {
           setTimer: () => () => {
             throw marker;
           },
+          requestContext: noRequestContext,
           reserveEffectTurnKey: () => ++turn,
           tools: [],
           registry: createToolRegistry({ tools: [], host: {} }),

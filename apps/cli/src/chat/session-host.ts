@@ -1,6 +1,7 @@
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import { combineMcpConnectSignals } from './mcp-connect-signal.js';
 import {
+  noRequestContext,
   type AgentDefinition,
   AgentSession,
   MoneyDurability,
@@ -99,6 +100,7 @@ import { sourceLabel } from '../process/source-label.js';
 import type { SessionWorkOwner } from './session-work-owner.js';
 import type { SessionHostOwner } from './session-host-owner.js';
 import { ownSessionNotification } from './session-presentation.js';
+import { createChatRequestContext, type ChatRequestContext } from './request-context-port.js';
 
 const SESSION_DURABILITY_FAILURE =
   'this session could not be saved, so it will not send anything further — the transcript and cost on disk are behind what you see';
@@ -115,6 +117,9 @@ const SESSION_DURABILITY_FAILURE =
  */
 
 export interface BuildChatSessionOptions {
+  readonly requestContext: 'chat' | 'none';
+  readonly onRequestContextFault?: () => void;
+  readonly onRequestContextSent?: () => void;
   /** CLI-private resolved start; its invocation authority is never persisted in session state. */
   readonly startingMode?: ChatModeSelection;
   /**
@@ -291,6 +296,9 @@ export interface SessionUsageWriter {
 }
 
 export interface BuiltChatSession {
+  readonly longCacheTtlRequested?: boolean;
+  readonly requestContextState?: ChatRequestContext;
+  readonly announceContextLoaded?: () => void;
   readonly startingMode?: ChatModeSelection;
   /** Private trusted host input for model filesystem guards; never part of SessionContext/history. */
   readonly operatorHomeDir?: string;
@@ -401,6 +409,9 @@ const DEFAULT_FS_SCOPE = 'sandboxed' as const;
 type SessionRuntimeOptions = Pick<
   BuildChatSessionOptions,
   | 'startingMode'
+  | 'requestContext'
+  | 'onRequestContextFault'
+  | 'onRequestContextSent'
   | 'askUser'
   | 'checkpoint'
   | 'chat'
@@ -438,10 +449,11 @@ type SessionRuntimeOptions = Pick<
  * — host-side static assembly with zero engine change ([ADR-0052](../../../docs/decisions/0052-inbound-mcp-client-package-lifecycle-registration.md) §3).
  */
 function buildSessionRuntime(
-  opts: SessionRuntimeOptions,
+  opts: SessionRuntimeOptions & { readonly requestContextState?: ChatRequestContext },
   sessionId: string,
   mcp: McpClient | undefined,
   context: SessionContext,
+  memoryless: boolean,
   outputStore?: SessionOutputStore,
 ): {
   attachUsageWriter: (writer: SessionUsageWriter) => void;
@@ -451,6 +463,8 @@ function buildSessionRuntime(
   emit: SessionEventSink;
   host: ToolHost;
   governor: GovernorWiring | undefined;
+  requestContextState: ChatRequestContext | undefined;
+  announceContextLoaded: () => void;
   /**
    * Attach the durable effect journal (ADR-0080), late-bound because the journal is owned by the persister,
    * which is built AFTER the session — the same constraint `attachConservativeWriter` has for money.
@@ -625,6 +639,58 @@ function buildSessionRuntime(
   // The session event sink (1.W): a draft → bus → stamped sequenceNumber/timestamp. Hoisted so a SURFACE
   // event (the in-REPL `/export`'s `session:exported`, 2.Q) can ride the same monotonic per-session counter.
   const emit = createSessionEventSink(bus, sessionId);
+  let contextBuildFault = false;
+  let requestContextState: ChatRequestContext | undefined;
+  if (opts.requestContext === 'chat' && !memoryless) {
+    try {
+      requestContextState =
+        opts.requestContextState ?? createChatRequestContext(context.workingDir, opts.now);
+    } catch {
+      contextBuildFault = true;
+    }
+  }
+  const ownedContextFault =
+    opts.onRequestContextFault === undefined
+      ? undefined
+      : ownSessionNotification(opts.workOwner, opts.onRequestContextFault);
+  const contextFault =
+    ownedContextFault === undefined ? undefined : () => ownedContextFault(undefined);
+  const contextSent =
+    opts.onRequestContextSent === undefined
+      ? undefined
+      : ownSessionNotification(opts.workOwner, opts.onRequestContextSent);
+  let contextAnnounced = false;
+  const announceContextLoaded = (): void => {
+    if (contextAnnounced || opts.requestContext !== 'chat') return;
+    contextAnnounced = true;
+    const tokens = requestContextState?.environmentTokens ?? 0;
+    refreshAccounting();
+    const empty = {
+      sources: 0,
+      tokens: 0,
+      truncated: 0,
+      skipped: 0,
+      autoAccepted: 0,
+      consent: 'none',
+    } as const;
+    emit({
+      type: 'session:context_loaded',
+      ...accountingFields(),
+      instructions: empty,
+      rules: empty,
+      skills: { catalog: 0, tokens: 0, omitted: 0 },
+      notes: { global: 0, project: 0, tokens: 0, inbox: 0 },
+      environment: { tokens },
+      totalTokens: tokens,
+    });
+    if (contextBuildFault) {
+      try {
+        contextFault?.();
+      } catch {
+        // Context is advisory, including its unavailability notice.
+      }
+    }
+  };
 
   // Late-bound by `attachEffectJournal`: the journal is owned by the persister, which is built AFTER the
   // session — the same constraint the commitment writer has.
@@ -796,6 +862,15 @@ function buildSessionRuntime(
         ? hostWork.invoke(() => work())
         : opts.workOwner.work.retainWork(() => hostWork.invoke(() => work())),
     ...(opts.maxTokensEstimate === undefined ? {} : { maxTokensEstimate: opts.maxTokensEstimate }),
+    requestContext: requestContextState?.source ?? noRequestContext,
+    ...(contextFault === undefined ? {} : { onRequestContextFault: contextFault }),
+    ...(contextSent === undefined
+      ? {}
+      : {
+          onRequestContextSent: () => {
+            if (requestContextState?.claimFirstSend() === true) contextSent(undefined);
+          },
+        }),
     reserveEffectTurnKey: (id) => {
       if (effectTurnAllocator === undefined)
         throw new Error('session effect allocator is not attached');
@@ -875,6 +950,7 @@ function buildSessionRuntime(
     newAbortController: () => new AbortController(),
     emit: (event) => {
       if (event.type === 'session:turn_started') {
+        announceContextLoaded();
         turnClaims = new Set();
         turnDisclosed = false;
         turnActive = true;
@@ -895,6 +971,7 @@ function buildSessionRuntime(
       }
       if (event.type.startsWith('session:')) refreshAccounting();
       emit({ ...event, ...accountingFields() });
+      if (event.type === 'session:started') announceContextLoaded();
     },
     // The chat-default `ToolPolicy` comes from the factory (ADR-0055's single source), not an implicit engine
     // default: today it is `{}` (gated tools deny-all; nothing pre-approved via an empty allowedCommands — a
@@ -998,6 +1075,8 @@ function buildSessionRuntime(
     emit,
     host,
     governor,
+    requestContextState,
+    announceContextLoaded,
     attachEffectTurnAllocator: (allocator) => {
       effectTurnAllocator = allocator;
     },
@@ -1226,7 +1305,16 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       attachDurabilityProbe,
       attachEffectJournal,
       attachEffectTurnAllocator,
-    } = buildSessionRuntime({ ...opts, providers }, sessionId, mcp, context, outputStore);
+      requestContextState,
+      announceContextLoaded,
+    } = buildSessionRuntime(
+      { ...opts, providers },
+      sessionId,
+      mcp,
+      context,
+      agent.memory?.type === 'none',
+      outputStore,
+    );
     // The session runs against the EFFECTIVE agent: its grant unioned with the discovered MCP tool ids (2.R)
     // and then narrowed by the 2.5.A advertise-filter to the tools whose ToolHost arm is actually wired (an
     // unwired tool is never offered). The ORIGINAL `agent` is what we return + persist (see {@link BuiltChatSession.agent}).
@@ -1272,6 +1360,9 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       handle,
       sessionId,
       agent,
+      ...(requestContextState === undefined ? {} : { requestContextState }),
+      ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
+      announceContextLoaded,
       wiredTools: sessionAgent.tools ?? [],
       ...(mcpArtifact === undefined
         ? {}
@@ -1430,6 +1521,9 @@ export interface BuiltResumedChatSession extends BuiltChatSession {
 export interface BuildResumedChatSessionOptions extends Pick<
   BuildChatSessionOptions,
   | 'startingMode'
+  | 'requestContext'
+  | 'onRequestContextFault'
+  | 'onRequestContextSent'
   | 'askUser'
   | 'checkpoint'
   | 'afterTurnCompaction'
@@ -1441,6 +1535,7 @@ export interface BuildResumedChatSessionOptions extends Pick<
   | 'workOwner'
   | 'deadlineTimer'
 > {
+  readonly requestContextState?: ChatRequestContext;
   /** The resolved `[chat]` block (turn cap, cost cap) — applied to the resumed session's deps. */
   readonly chat: ResolvedChatConfig;
   readonly maxTokensEstimate?: number;
@@ -1591,7 +1686,16 @@ export async function buildResumedChatSession(
       attachDurabilityProbe,
       attachEffectJournal,
       attachEffectTurnAllocator,
-    } = buildSessionRuntime({ ...opts, providers }, record.id, mcp, context, outputStore);
+      requestContextState,
+      announceContextLoaded,
+    } = buildSessionRuntime(
+      { ...opts, providers },
+      record.id,
+      mcp,
+      context,
+      agent.memory?.type === 'none',
+      outputStore,
+    );
     // The same late-bound producer-await slot as the fresh-session path (`CR-30`), declared again because
     // this is a separate function. A resumed session streams exactly like a new one, so leaving it out
     // would have shipped the bound on one of the two ways a chat starts.
@@ -1634,6 +1738,9 @@ export async function buildResumedChatSession(
       handle,
       sessionId: record.id,
       agent,
+      ...(requestContextState === undefined ? {} : { requestContextState }),
+      ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
+      announceContextLoaded,
       wiredTools: sessionAgent.tools ?? [],
       context,
       ...sessionBuildMetadata(opts),

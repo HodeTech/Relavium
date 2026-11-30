@@ -548,6 +548,9 @@ export const MediaPartSchema = z.object({
 export type MediaPart = z.infer<typeof MediaPartSchema>;
 
 const textPartSchema = z.object({ type: z.literal('text'), text: z.string() });
+const inFlightTextPartSchema = textPartSchema.extend({
+  cacheBreakpoint: z.literal(true).optional(),
+});
 
 const toolCallPartSchema = z.object({
   type: z.literal('tool_call'),
@@ -616,7 +619,7 @@ const reasoningPartSchema = z.object({
  * contract. The `media` arm is the ADR-0031 amendment.
  */
 export const ContentPartSchema = z.discriminatedUnion('type', [
-  textPartSchema,
+  inFlightTextPartSchema,
   toolCallPartSchema,
   toolResultPartSchema,
   reasoningPartSchema,

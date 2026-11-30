@@ -88,6 +88,7 @@ afterEach(async () => {
 /** An interactive chat over a real session, store and persister, its announcements bound as the host binds them. */
 async function made(): Promise<Rig> {
   const built = await buildChatSession({
+    requestContext: 'none',
     chat: resolveConfig({}).chat,
     outputStoreFactory: () => Promise.resolve(undefined),
     agentRef: undefined,
