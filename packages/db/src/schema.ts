@@ -647,6 +647,8 @@ export const sessionCosts = sqliteTable(
     modelCatalogId: text('model_catalog_id').references(() => modelCatalog.id),
     inputTokens: tokenCount('input_tokens'),
     outputTokens: tokenCount('output_tokens'),
+    cacheReadTokens: tokenCount('cache_read_tokens'),
+    cacheWriteTokens: tokenCount('cache_write_tokens'),
     costMicrocents: microcents('cost_microcents'),
     // ADR-0074 §4's per-model conservative attribution, keyed by the SAME `(session_id, model, is_legacy)` unique
     // index as the realized figure — so the two are joinable per model with no second key to keep in step. Kept

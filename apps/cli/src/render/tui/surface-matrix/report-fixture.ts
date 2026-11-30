@@ -66,6 +66,8 @@ const row = (over: Partial<SessionCostRow> & { model: string }): SessionCostRow 
   modelCatalogId: undefined,
   inputTokens: 1200,
   outputTokens: 800,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
   conservativeMicrocents: 0,
   costMicrocents: 12_000,
   callCount: 3,

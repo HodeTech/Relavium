@@ -205,6 +205,8 @@ describe('the Home snapshot’s reads and their order', () => {
       modelCatalogId: undefined,
       inputTokens: 0,
       outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
       costMicrocents: 0,
       conservativeMicrocents: 0,
       callCount: unpricedCalls,

@@ -648,6 +648,8 @@ function costReading(held: boolean): CostReading {
         modelCatalogId: undefined,
         inputTokens: 1200,
         outputTokens: 800,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
         conservativeMicrocents: held ? 450 : 0,
         costMicrocents: 12_000,
         callCount: 3,

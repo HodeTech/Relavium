@@ -390,6 +390,8 @@ export interface SessionCostEntry {
   readonly modelCatalogId?: string | undefined;
   readonly inputTokens: number;
   readonly outputTokens: number;
+  readonly cacheReadTokens?: number;
+  readonly cacheWriteTokens?: number;
   /** The PER-ATTEMPT increment — never a running cumulative. The store adds it to both sides of the invariant. */
   readonly costMicrocents: number;
   /** `false` when the model could not be priced: the egress still spent real tokens, but `costMicrocents` is 0. A
@@ -424,6 +426,8 @@ export interface SessionCostRow {
   readonly modelCatalogId: string | undefined;
   readonly inputTokens: number;
   readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
   readonly costMicrocents: number;
   /**
    * ADR-0074 §4's per-model CONSERVATIVE attribution — an estimate the provider may already have billed, kept
@@ -756,6 +760,8 @@ export function createSessionStore(db: Db): SessionStore {
         modelCatalogId: r.modelCatalogId ?? undefined,
         inputTokens: r.inputTokens,
         outputTokens: r.outputTokens,
+        cacheReadTokens: r.cacheReadTokens,
+        cacheWriteTokens: r.cacheWriteTokens,
         costMicrocents: r.costMicrocents,
         conservativeMicrocents: r.conservativeMicrocents,
         callCount: r.callCount,
@@ -842,6 +848,8 @@ export function createSessionStore(db: Db): SessionStore {
             modelCatalogId: entry.modelCatalogId ?? null,
             inputTokens: entry.inputTokens,
             outputTokens: entry.outputTokens,
+            cacheReadTokens: entry.cacheReadTokens ?? 0,
+            cacheWriteTokens: entry.cacheWriteTokens ?? 0,
             costMicrocents: entry.costMicrocents,
             // Every egress counts once, priced or not; `unpricedCalls` is the SUBSET that could not be priced,
             // which is what lets `/cost` say "price unknown for N of M calls".
@@ -860,6 +868,8 @@ export function createSessionStore(db: Db): SessionStore {
             set: {
               inputTokens: sql`${sessionCosts.inputTokens} + ${entry.inputTokens}`,
               outputTokens: sql`${sessionCosts.outputTokens} + ${entry.outputTokens}`,
+              cacheReadTokens: sql`${sessionCosts.cacheReadTokens} + ${entry.cacheReadTokens ?? 0}`,
+              cacheWriteTokens: sql`${sessionCosts.cacheWriteTokens} + ${entry.cacheWriteTokens ?? 0}`,
               costMicrocents: sql`${sessionCosts.costMicrocents} + ${entry.costMicrocents}`,
               callCount: sql`${sessionCosts.callCount} + 1`,
               unpricedCalls: sql`${sessionCosts.unpricedCalls} + ${entry.priced ? 0 : 1}`,
