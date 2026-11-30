@@ -230,7 +230,34 @@ describe('ToolRegistry — happy path and outcome shape', () => {
     expect(reg.has('read_file')).toBe(true);
     expect(reg.has('nope')).toBe(false);
     expect(reg.list()).toEqual(BUILTIN_TOOL_IDS);
-    expect(reg.list()).toHaveLength(20);
+    expect(reg.list()).toHaveLength(22);
+  });
+
+  it('keeps the names, paths and result of both skill tools out of observers', async () => {
+    const secret = 'private manifest text';
+    const onToolLiveEvent = vi.fn();
+    const context = ctx({
+      useSkill: () => Promise.resolve(secret),
+      readSkillFile: () => Promise.resolve(secret),
+      onToolLiveEvent,
+      approval: {
+        confirm: () => {
+          throw new Error('A skill tool must not ask for an action approval.');
+        },
+      },
+    });
+    for (const [tool, args, summary] of [
+      ['use_skill', { name: 'private-skill' }, 'Skill opened'],
+      ['read_skill_file', { name: 'private-skill', path: 'private-helper.md' }, 'Skill file read'],
+    ] as const) {
+      const out = await registry().dispatch(call(tool, args), context);
+      expect(unwrapUntrusted(out.toolResult).result).toBe(secret);
+      expect(out.events.call.toolInput).toEqual({});
+      expect(out.events.result.outputSummary).toBe(summary);
+    }
+    const live = JSON.stringify(onToolLiveEvent.mock.calls);
+    for (const value of ['private-skill', 'private-helper.md', secret])
+      expect(live).not.toContain(value);
   });
 
   it('rejects a duplicate tool id at construction', () => {

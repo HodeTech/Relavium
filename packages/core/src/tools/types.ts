@@ -26,6 +26,7 @@ import type {
 } from '@relavium/shared';
 
 import type { NotesToolTurn } from '../notes/tools.js';
+import type { SkillToolTurn } from '../skills/tools.js';
 
 import type { AskUserDelegate, AskUserTurnState } from './ask-user.js';
 import type { Untrusted } from './untrusted.js';
@@ -664,7 +665,7 @@ export interface ToolApprovalContext {
   readonly emitApprovalRequested?: (request: ToolApprovalRequest) => void;
 }
 
-export interface ToolDispatchContext extends NotesToolTurn {
+export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   readonly onToolLiveEvent?: ToolLiveObserver;
   /** Fresh per agent tool loop, released on every completion/failure; never persisted. */
   readonly readScope?: ToolReadScope;
@@ -780,7 +781,9 @@ export type ToolDelegateName =
   | 'mediaRead'
   | 'askUser'
   | 'noteProposal'
-  | 'noteRecall';
+  | 'noteRecall'
+  | 'useSkill'
+  | 'readSkillFile';
 
 export interface ToolDef<Args = unknown, Result = unknown> {
   /** Closed pure field selection; absent means name-only, never enumerate effective arguments. */

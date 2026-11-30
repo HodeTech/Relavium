@@ -28,6 +28,7 @@
  */
 
 import { isNotesTool } from '../notes/tools.js';
+import { isPrivateContextTool } from '../skills/tools.js';
 
 import type {
   AbortSignalLike,
@@ -892,7 +893,7 @@ function throwMappedChainError(
   const privateRequest =
     params.privateContext === true ||
     request.messages.some(({ content }) =>
-      content.some((part) => part.type === 'tool_call' && isNotesTool(part.name)),
+      content.some((part) => part.type === 'tool_call' && isPrivateContextTool(part.name)),
     );
   let message = error.message;
   if (privateRequest)
@@ -1146,7 +1147,7 @@ function sessionToolHistoryEntry(
   outcome: SessionToolHistoryEntry['result']['outcome'] = result.isError === true ? 'error' : 'ok',
   ask?: SessionAskRecord,
 ): SessionToolHistoryEntry {
-  const privatePayload = isNotesTool(resolvedName);
+  const privatePayload = isPrivateContextTool(resolvedName);
   const parsed = SessionToolHistoryEntrySchema.safeParse({
     call: {
       type: 'tool_call',
@@ -1209,8 +1210,10 @@ function toolFailureMessage(
   if (err instanceof ToolDispatchError && isRecoverableToolError(err, params.limits)) {
     // A refusal a person (or the mode) decided is shown as ONE fixed text per class (ADR-0117 §2), never as the
     // free-form error message; every other recoverable failure keeps its own reason-only message.
-    const text = isNotesTool(toolId)
-      ? 'The Notes tool request was refused.'
+    const text = isPrivateContextTool(toolId)
+      ? isNotesTool(toolId)
+        ? 'The Notes tool request was refused.'
+        : 'The skill tool request was refused.'
       : err instanceof ToolDeniedByUserError
         ? deniedResultText(err)
         : err.message;
@@ -1234,8 +1237,10 @@ function toolFailureMessage(
       : { code: 'internal' as const, retryable: false };
   throw new AgentTurnError(
     code,
-    isNotesTool(toolId)
-      ? 'The Notes tool request failed.'
+    isPrivateContextTool(toolId)
+      ? isNotesTool(toolId)
+        ? 'The Notes tool request failed.'
+        : 'The skill tool request failed.'
       : err instanceof Error
         ? err.message
         : 'tool dispatch failed',
@@ -1643,7 +1648,7 @@ function unfinishedToolHistoryEntry(
   call: ToolCallPart,
   outcome: SessionToolHistoryEntry['result']['outcome'],
 ): SessionToolHistoryEntry {
-  const privatePayload = isNotesTool(resolvedName);
+  const privatePayload = isPrivateContextTool(resolvedName);
   const parsed = SessionToolHistoryEntrySchema.safeParse({
     call: {
       type: 'tool_call',

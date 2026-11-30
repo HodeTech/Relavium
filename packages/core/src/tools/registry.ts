@@ -24,12 +24,8 @@ import {
   quoteCommandLine,
 } from '@relavium/shared';
 
-import {
-  NOTE_PROPOSAL_RESULTS,
-  PROPOSE_NOTE,
-  isNotesTool,
-  noteProposalSummary,
-} from '../notes/tools.js';
+import { NOTE_PROPOSAL_RESULTS, PROPOSE_NOTE, noteProposalSummary } from '../notes/tools.js';
+import { isPrivateContextTool } from '../skills/tools.js';
 
 import {
   boundForModel,
@@ -507,7 +503,7 @@ async function dispatch(
 ): Promise<ToolDispatchOutcome> {
   throwIfAborted(ctx, undefined);
   const def = resolveGrantedTool(tools, toolCall, ctx);
-  const notes = def.source === 'builtin' && isNotesTool(def.id);
+  const privatePayload = def.source === 'builtin' && isPrivateContextTool(def.id);
   if (def.source === 'builtin' && def.id === PROPOSE_NOTE && ctx.noteProposal?.admit() === false) {
     const result = NOTE_PROPOSAL_RESULTS.limit;
     return {
@@ -705,7 +701,9 @@ async function dispatch(
         events: {
           call: {
             toolId: def.id,
-            toolInput: notes ? {} : sanitizeInput(def, effective, ctx.secretArgKeys, 'display'),
+            toolInput: privatePayload
+              ? {}
+              : sanitizeInput(def, effective, ctx.secretArgKeys, 'display'),
           },
           result: { toolId: def.id, success: true, outputSummary: bounded.summary },
         },

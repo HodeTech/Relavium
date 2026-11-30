@@ -18,7 +18,7 @@
  * reasoning signatures are excluded by `SessionContentPart`. User-authored text can still be sensitive.
  */
 
-import { isNotesTool } from '../notes/tools.js';
+import { isPrivateContextTool } from '../skills/tools.js';
 
 import {
   SCHEMA_VERSION,
@@ -80,7 +80,9 @@ function toolsUsedIn(content: readonly SessionContentPart[]): string[] {
         part.type === 'tool_call',
     )
     .map((part) => part.name)
-    .filter((name) => name !== 'unknown_tool' && name !== 'ask_user' && !isNotesTool(name));
+    .filter(
+      (name) => name !== 'unknown_tool' && name !== 'ask_user' && !isPrivateContextTool(name),
+    );
 }
 
 /**

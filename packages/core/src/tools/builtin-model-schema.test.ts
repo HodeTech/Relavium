@@ -62,6 +62,8 @@ const SHAPES: readonly Shape[] = [
     required: ['scope', 'summary', 'quote'],
   },
   { id: 'recall_note', properties: ['id', 'query'], required: [] },
+  { id: 'use_skill', properties: ['name'], required: ['name'] },
+  { id: 'read_skill_file', properties: ['name', 'path'], required: ['name', 'path'] },
 ];
 
 function builtin(id: string): ToolDef {

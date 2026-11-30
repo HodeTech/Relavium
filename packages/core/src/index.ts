@@ -557,6 +557,15 @@ export {
   type NotesToolTurn,
 } from './notes/tools.js';
 export {
+  READ_SKILL_FILE,
+  SKILL_FILE_TOO_LARGE,
+  SKILL_FILE_UNAVAILABLE,
+  SKILL_UNAVAILABLE,
+  USE_SKILL,
+  type SkillSessionPort,
+  type SkillToolTurn,
+} from './skills/tools.js';
+export {
   parseRuleHeader,
   parseSkillHeader,
   type RuleHeader,

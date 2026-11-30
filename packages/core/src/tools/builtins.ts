@@ -20,6 +20,7 @@ import {
   utf8ByteLength,
   extractHttpsHost,
   quoteCommandLine,
+  SkillNameSchema,
 } from '@relavium/shared';
 import { z } from 'zod';
 
@@ -34,6 +35,14 @@ import {
   type NoteProposal,
   type NoteRecall,
 } from '../notes/tools.js';
+import {
+  READ_SKILL_FILE,
+  SKILL_FILE_UNAVAILABLE,
+  SKILL_UNAVAILABLE,
+  USE_SKILL,
+  skillOpenSummary,
+  skillReadSummary,
+} from '../skills/tools.js';
 
 import {
   ASK_USER_DESCRIPTION,
@@ -1434,7 +1443,7 @@ const recallShape = z
   .object({ id: z.string().max(40).optional(), query: z.string().max(800).optional() })
   .strict();
 
-function noteArgs<A>(schema: z.ZodType<A, z.ZodTypeDef, unknown>) {
+function privateArgs<A>(schema: z.ZodType<A, z.ZodTypeDef, unknown>) {
   return z.unknown().transform((raw) => {
     const parsed = schema.safeParse(raw);
     return parsed.success ? parsed.data : null;
@@ -1445,7 +1454,7 @@ const proposeNoteTool = defineBuiltin<NoteProposal | null>({
   id: PROPOSE_NOTE,
   description:
     'Propose a lasting preference or fact the user stated. State it plainly, quote the user’s own words exactly, and avoid tool failures or limitations.',
-  args: noteArgs(proposalShape),
+  args: privateArgs(proposalShape),
   llmVisibleParams: {
     type: 'object',
     additionalProperties: false,
@@ -1482,7 +1491,7 @@ const proposeNoteTool = defineBuiltin<NoteProposal | null>({
 const recallNoteTool = defineBuiltin<NoteRecall | null>({
   id: RECALL_NOTE,
   description: 'Find a current project or global note. Supply exactly one note ID or search query.',
-  args: noteArgs(recallShape),
+  args: privateArgs(recallShape),
   llmVisibleParams: {
     type: 'object',
     additionalProperties: false,
@@ -1501,6 +1510,65 @@ const recallNoteTool = defineBuiltin<NoteRecall | null>({
       return Promise.resolve(ctx.noteRecall(args));
     } catch {
       return Promise.resolve(NOTE_RECALL_UNAVAILABLE);
+    }
+  },
+});
+
+const skillShape = z.object({ name: SkillNameSchema }).strict();
+const skillFileShape = skillShape.extend({ path: z.string().min(1).max(512) });
+const skillNameParameter = {
+  type: 'string',
+  pattern: '^[a-z0-9-]{1,64}$',
+  description: 'The name shown in the skills catalog.',
+};
+
+const useSkillTool = defineBuiltin<z.infer<typeof skillShape> | null>({
+  id: USE_SKILL,
+  description: 'Open an available skill by name before applying its guidance.',
+  args: privateArgs(skillShape),
+  llmVisibleParams: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['name'],
+    properties: { name: skillNameParameter },
+  },
+  policy: MEDIA_POLICY,
+  requiresDelegate: 'useSkill',
+  displaySummary: skillOpenSummary,
+  dispatch: async (args, _host, ctx) => {
+    if (ctx.useSkill === undefined) throw new ToolUnavailableError(USE_SKILL, 'useSkill');
+    try {
+      return await ctx.useSkill(args?.name ?? null, ctx.signal);
+    } catch {
+      return SKILL_UNAVAILABLE;
+    }
+  },
+});
+
+const readSkillFileTool = defineBuiltin<z.infer<typeof skillFileShape> | null>({
+  id: READ_SKILL_FILE,
+  description: 'Read a plain-text file inside an available skill folder, using a relative path.',
+  args: privateArgs(skillFileShape),
+  llmVisibleParams: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['name', 'path'],
+    properties: {
+      name: skillNameParameter,
+      path: { type: 'string', description: 'A relative path of at most 256 characters.' },
+    },
+  },
+  policy: MEDIA_POLICY,
+  requiresDelegate: 'readSkillFile',
+  displaySummary: skillReadSummary,
+  dispatch: async (args, _host, ctx) => {
+    if (ctx.readSkillFile === undefined)
+      throw new ToolUnavailableError(READ_SKILL_FILE, 'readSkillFile');
+    if (args === null) return SKILL_FILE_UNAVAILABLE;
+    try {
+      return await ctx.readSkillFile(args.name, args.path, ctx.signal);
+    } catch {
+      return SKILL_FILE_UNAVAILABLE;
     }
   },
 });
@@ -1538,6 +1606,8 @@ export const BUILTIN_TOOLS: readonly ToolDef[] = [
   askUserTool,
   proposeNoteTool,
   recallNoteTool,
+  useSkillTool,
+  readSkillFileTool,
 ] as readonly ToolDef[];
 
 /** The built-in tool ids (sorted), for grant construction and tests. */
