@@ -331,16 +331,16 @@ The catalog is the `skills catalog` section of the region (order: instructions, 
 3. **P2:** clipped to **80**.
 4. **P3:** names only (`- <name>`).
 5. **P4:** names only, with entries dropped **from the end of the order** (global first, then the farthest directory) until the list **plus the marker** fits, and **one marker line** in their place: `[relavium: <n> more skills are not listed because of the catalog budget; the user can see them with /skills]`. The marker counts in the budget.
-6. The model sees the marker; `/context` shows `skills <listed> listed · <omitted> omitted`. **Nothing is dropped without a trace on either side.** An omitted skill stays usable by the person (`/skills <name>`), and `use_skill` accepts any valid approved name (a model can only know a name that was listed or that a body or the user named).
+6. The model sees the omission marker and a separate marker when descriptions were clipped or omitted. Both markers count toward the budget. `/context` shows the listed, shortened and omitted counts. An omitted skill stays usable by the person (`/skills <name>`). The `use_skill` tool accepts any valid approved name.
 
-Worked examples (synthetic skills: the first 14 real-looking names, then `skill-NNN-tool`; description lengths cycle through 420, 380, 300, 260, 240, 200, 180, 160, 150, 120, 100, 90, 70, 60 characters; tokens are `ceil(characters / 4)` over the lines and the marker; computed by a throwaway script, not by the product):
+The [catalog fixture](../../../../packages/core/src/skills/catalog.test.ts) generates the four examples and pins the fitted text. It uses fourteen fixed names followed by numbered names. The estimator counts the rendered lines and markers.
 
 | Case | Window | Budget | Skills | P0 | P1 | P2 | P3 | Result |
 |---|---|---|---|---|---|---|---|---|
-| A | 40,000 (1% is 400, floor 500) | 500 | 14 | 738 | 589 | **331** | | P2: all 14 listed, descriptions at 80 |
-| B | 40,000 | 500 | 60 | 3,344 | 2,610 | 1,457 | **244** | P3: all 60 names, no descriptions |
-| C | 40,000 | 500 | 140 | 7,479 | 5,992 | 3,409 | 584 | P4: **113 listed**, 27 omitted, 496 tokens with the marker |
-| D | 200,000 (1% is 2,000) | 2,000 | 31 | **1,776** | | | | P0: all as written |
+| A | 40,000 (1% is 400, floor 500) | 500 | 14 | 742 | 608 | **348** | | P2: all 14 listed, descriptions at 80 |
+| B | 40,000 | 500 | 60 | 3,348 | 2,624 | 1,464 | **264** | P3: all 60 names and the shortening marker |
+| C | 40,000 | 500 | 140 | 7,483 | 5,999 | 3,400 | 605 | P4: **109 listed**, 31 omitted, 500 tokens with both markers |
+| D | 200,000 (1% is 2,000) | 2,000 | 31 | **1,780** | | | | P0: all as written |
 
 Automatic budgets: 32k window gives 500; 128k gives 1,280; 200k gives 2,000; 1M gives 3,000 (the cap). The harness (unit 1) re-runs these four cases byte for byte against the real builder.
 
@@ -398,7 +398,7 @@ Keep handlers thin; validate input with the shared schemas.
 | `paths: []` | **manual only**: never activates itself; the user starts it from `/skills` |
 | anything else invalid (a YAML error, `paths` not a list of strings, more than 16 patterns, a pattern over 256 characters, an unsupported glob, any other key) | **skipped with a visible warning** in `/context`, `/skills` and `/doctor`; **an invalid header never turns into always-on** (fail closed) |
 
-The rule fault set: `bad_yaml`, `unknown_key`, `paths_not_list`, `bad_glob` (with the `GlobError` in words), `too_many_globs`, `glob_too_long`, `too_large`. Whether a harmless display-only `description` key may be allowed (the reference page and the ADR allow `paths` only) is OD-U5-3.
+Rule faults are `bad_yaml`, `unknown_key`, `paths_not_list`, `bad_glob` (with the `GlobError` in words), `too_many_globs`, `glob_too_long` and `too_large`. The strict header accepts `paths` alone (OD-U5-3).
 
 **The `[a]` approval step** in `/skills` (chat only; a user-started step, so a popup, answered by the `Ctrl+Y` chord through the popup host's chord guard and shown on an acknowledged frame; `/context` has `[r]` to ask again and `[a]` for an auto-accepted text, unit 3): it lists the file or the skill's files by name, the sanitiser's findings (hidden characters, links, command lines) and, for a changed item, the diff of `SKILL.md`; the line `Approving a skill lets the model read it. Commands it suggests still ask.`; and `[Ctrl+Y] Approve · Esc back`. The answer writes an `approved` ledger entry (`how: "trust_command"`) and a baseline copy (unit 3) for that file; `Esc` and `Ctrl+C` never approve. This is the second path for a source the person skipped at the sheet or that arrived at a reload.
 
