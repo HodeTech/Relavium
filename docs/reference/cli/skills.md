@@ -259,7 +259,7 @@ Status words in the list: `ready`, `shadowed`, `skipped · not approved`, `skipp
 | `/skills <name>` for an unknown name | `No skill named "<name>". Open /skills to see the list.` (proposed — OD-S11) | notification |
 | `/skills <name>` at the Home's landing | `/skills takes no arguments at the Home. Use a skill in a chat.` ([commands.md](commands.md)) | the landing's answer |
 | `/skills` on the Home | the read-only popup's line `Start a chat to use a skill.` | the popup |
-| `/skills` with nothing to list | `No skills or rules found. A skill is a folder with a SKILL.md under .agents/skills; a rule is a Markdown file under .relavium/rules.` | the popup's empty state |
+| `/skills` with nothing to list | `No skills found. Add a folder with SKILL.md under .agents/skills.` or `No rules found. Add a Markdown file under .relavium/rules.` | the selected tab's empty state |
 | the model asks for an unavailable skill or file | `That skill is not available.` · `That file is not available.` · `That file is larger than 128 KiB and was not read.` | tool result |
 | the catalog omitted skills | `[relavium: N more skills are not listed because of the catalog budget; the user can see them with /skills]` | the region, and `/context` as `skills 41 listed · 12 omitted` |
 | an include cannot be honoured | `[relavium: include not loaded: <reason>]` | the region |
@@ -330,7 +330,9 @@ A repository layer naming either key fails the strict-config check. The scan bou
 
 - Project containment uses native canonical components and a checked descriptor. The global reader binds the declared operator-owned skills root and the selected skill folder. Helper publication revalidates the manifest and reads a regular private-route file with one link. Scope and route details remain local on failure.
 - Shared discovery stops after 8,192 visited names. Each root remains limited to 1,000 names. Rules use an aggregate 16 MiB budget in addition to their per-file limit. Skill name precedence is determined before checking approval, so an invalid or declined nearest manifest retains its shadowing position.
-- On an explicit invocation with arguments, the selected body must fit the first request with the other admitted context. The host keeps the arguments ready for the user and provides a visible failure if the required frame would be shed.
+- An explicit invocation with arguments retains the selected body before optional omission frames. The host checks the composed first request and output reservation for each candidate with an authoritative window. An unknown or custom window follows ADR-0149's ordinary overflow handling. If the required frame still cannot fit, the host stops before sending the arguments and the terminal's Up Arrow recalls the command.
+- The startup sheet discloses each new checked include alongside its includer and saves a separate approval for each source. A manual approval in Skills uses the same file identities and exposes each new include on its own review pages. `/context` can withdraw an include before its parent is activated.
+- The context report marks an active item omitted when its frame does not fit. The active-set entry persists for later requests.
 - The model may read the privately projected body or helper text during its current turn. The event, receipt and persistence boundaries keep the tool identifier and its fixed structural outcome. Runtime output cannot spill these private results into an ordinary durable output file.
 - A stopped rule stays suppressed until the person restores it, within the current conversation. The active-set persistence policy keeps that choice across disk resume and reseat. The user starts a fresh matching set with `/clear`.
 
