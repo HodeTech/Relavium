@@ -102,6 +102,9 @@ export function estimateResolvedRequestCost(
   let amount =
     Math.round((inputTokensEstimate * inputRate) / TOKENS_PER_MTOK) +
     Math.round((outputTokensReservation * selected.rates.output) / TOKENS_PER_MTOK);
+  // Realized usage rounds the net, read and write classes separately. Their sum can be
+  // one microcent above rounding the same prompt once, even at the maximum input rate.
+  if (cacheWritePossible && inputTokensEstimate >= 2 && inputRate > 0) amount += 1;
   for (const entry of volumes) {
     const rate = pricing.mediaOutputRates?.[entry.modality];
     if (rate === undefined || !Number.isFinite(rate) || rate < 0) {

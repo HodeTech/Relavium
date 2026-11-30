@@ -1,4 +1,5 @@
 import {
+  cost,
   prepareOutputCapPlan,
   type LlmProvider,
   type LlmRequest,
@@ -96,7 +97,7 @@ describe('ADR-0150 cache-write admission and quotes', () => {
     expect(quoteFor(provider)).toMatchObject({
       kind: 'quoted',
       quote: {
-        amount: { kind: 'representable', microcents: 21 },
+        amount: { kind: 'representable', microcents: 22 },
       },
     });
     expect(quoteFor({ ...provider, customEndpoint: true })).toMatchObject({
@@ -105,5 +106,39 @@ describe('ADR-0150 cache-write admission and quotes', () => {
         amount: { kind: 'representable', microcents: 11 },
       },
     });
+  });
+
+  it('covers the independently rounded prompt classes even when estimated counts are exact', async () => {
+    const basePrice = prices.get(model);
+    if (basePrice === undefined) throw new Error('missing fixture price');
+    const overlay = new Map([
+      [
+        model,
+        {
+          ...basePrice,
+          inputPerMtokMicrocents: 500_000,
+          cacheWritePerMtokMicrocents: 500_100,
+        },
+      ],
+    ]);
+    const settled = cost(
+      model,
+      {
+        inputTokens: 1,
+        outputTokens: 1,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 2047,
+      },
+      overlay,
+    ).microcents;
+    expect(settled).toBe(1026);
+    const governor = new BudgetGovernor({
+      budget: { max_cost_microcents: settled - 1, on_exceed: 'fail', strict_cost_cap: true },
+      resolvePrice: overlay,
+      emit: () => Promise.resolve(),
+    });
+    await expect(
+      governor.checkPreEgress({ ...info, inputTokensEstimate: 2048, cacheWritePossible: true }),
+    ).rejects.toBeInstanceOf(BudgetExceededError);
   });
 });

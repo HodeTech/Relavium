@@ -151,7 +151,7 @@ describe('ADR-0150 cache write pricing', () => {
     });
     expect(estimateResolvedRequestCost(model, 1_000_000, 0, [], pricing, true)).toMatchObject({
       kind: 'priced',
-      microcents: 900,
+      microcents: 901,
       basis: { inputRateKind: 'non_cached', inputPerMtokMicrocents: 900 },
     });
   });
