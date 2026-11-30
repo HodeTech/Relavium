@@ -56,7 +56,8 @@ Under the claim, validate the opened hashes, deduplication, note and inbox bound
 Use one bounded `.pending.json` intent. Its locations are typed relative routes composed of an
 approved scope, validated note ID or fixed metadata name, and an operation-owned stage ID. Each
 record holds its expected old digest or absence and its staged new digest or deletion. A complete
-adoption preflights all destination IDs and note caps before publishing this manifest. Journal and
+adoption preflights all destination IDs and the total, inbox and untouched auto-save caps before
+publishing this manifest. The intent also identifies the emptied source scope to remove. Journal and
 staged files are private and flushed before making any authoritative change. Flush their directory
 entries where supported. Move and adopt publish new names before removing old names. Dismiss
 publishes the new scope metadata before deleting the pending note. Counter changes use the same
@@ -64,8 +65,10 @@ intended-value protocol.
 
 Recovery revalidates each location and accepts the expected pre-image or exact completed state.
 If any route or digest differs from both, retain the journal and report the store unavailable.
-Recovery verifies staged bytes before publication, flushes each affected directory where supported,
-and removes the manifest after all effects settle. A revised index is derived under the same claim.
+Recovery flushes the checked manifest's directory before replay, verifies staged bytes before
+publication, and flushes each affected directory where supported. For adoption it removes the
+empty source and flushes the projects directory before clearing the manifest. A revised index is
+derived under the same claim.
 Cleanup skips stages referenced by a pending manifest. The scope binds to the canonical operator
 home, and paths never follow aliases. Windows uses the operator-profile ACL and the same process
 interruption recovery protocol. Directory-entry durability across sudden power loss depends on
@@ -478,7 +481,8 @@ Review remains available through the local save notice and Notes popup.
 `recall_note` requires exactly one valid ID or a query of 3 to 200 code points and at most
 eight terms. An invalid request returns a fixed shape result. Recall omits stale and pending
 entries and never includes the evidence quote. The result is bounded to 2,048 bytes including
-its omission marker. It prints complete entries only.
+its omission marker. It prints complete entries. If the first matching body cannot fit by
+itself with the label, the lookup returns its complete summary marked `[summary only]`.
 
 ### Design references
 

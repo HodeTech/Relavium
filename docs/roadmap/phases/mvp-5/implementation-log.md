@@ -803,4 +803,30 @@ region and 1.89 ms for lookup. The additional 400-note cohort measured 4.16 ms w
 cold. In separate publication fixtures, p95 was 64.21 ms for first publication (25 runs), 37.01 ms
 for an automatic save in an initialized store (40 runs), and 29.15 ms for a later Inbox save (40
 runs). These samples include the safety gate, file and directory flushes, and snapshot refresh.
-The proposed change to the 25 ms publication budget awaits a maintainer decision.
+The maintainer approved a 45 ms p95 limit in an initialized store and an 80 ms p95 limit
+on first publication on 2026-11-30, with the recovery and flush requirements preserved.
+
+### U4 second independent review
+
+Three new reviewers examined `8f12f9eb..5e1610a7`. Twelve independent first-save pairs preserved
+both writes. In twelve same-digest edit pairs, one write settled and the other reported a conflict.
+Actual process interruption immediately after the manifest rename exposed a missing durability
+barrier before recovery publication. Interrupting adoption after the destination rename recovered
+the note and left the empty source scope. Recovery now flushes the manifest directory first and
+includes source-scope cleanup in the committed adoption. Adoption checks the untouched auto-save
+cap, and absent-store, directory-type, oversized-index and cache-stage cases have regression tests.
+
+The terminal and engine reviewers confirmed a manual save could escape its selected project,
+an explicit reload omitted the auto-save review count, and editing a picked filename could turn
+host text into quote evidence. A fitted no-instructions request could also disagree with its
+initial event. Direct lookup of a maximum-sized note now returns its marked summary when the body
+cannot fit. Plain and JSON chats allow the operator's explicit local save and expose neither
+Notes tools nor Notes context to their providers. The session archive keeps only tool names and
+structural outcomes from direct Notes calls. Ordinary user and model messages follow the existing
+history policy.
+
+The opt-in isolated macOS harness recorded p95 of 2.382 ms warm load and 13.394 ms cold load for
+200 notes across two scopes, 0.006 ms memoised capture, 2.311 ms lookup, 0.740 ms for the content
+gate, 64.519 ms first publication, 40.218 ms initialized automatic publication and 29.045 ms
+initialized Inbox publication. The 45 ms and 80 ms publication budgets were both met. The exact
+second-round starting head also passed the acceptance-tool test lane under the local gate.

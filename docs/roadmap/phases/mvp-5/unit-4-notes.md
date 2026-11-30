@@ -641,7 +641,7 @@ Floor: **S1** repository-origin text is data (a note is the user's or the assist
 | Notes load, 200 notes in two scopes, warm | at most 5 ms (index + one directory read + `stat`), p95 |
 | Notes load, cold | at most 15 ms |
 | Region section build | at most 1 ms per capture, memoised for the turn; the estimator is called once per note per session |
-| `propose_note` dispatch, including the gate and `fsync` | at most 25 ms p95; the quote search is linear in 64 KiB; the gate (sanitiser, address and command detectors, lead-in lists over at most 720 code points) at most 1 ms |
+| `propose_note` dispatch, including the gate, intent publication and file and directory flushes | at most 45 ms p95 in an initialized store and 80 ms p95 on first publication. The maintainer approved separate budgets on 2026-11-30 after two independent measurements. The quote search stays linear in 64 KiB and the content gate takes at most 1 ms over at most 720 code points |
 | `recall_note` | at most 5 ms |
 | `/notes` open to first paint | popup work off the render path; at most 30 ms for 200 notes |
 | Render paths | no disk read, no hash, no `stat`; the status count is a cached integer |
