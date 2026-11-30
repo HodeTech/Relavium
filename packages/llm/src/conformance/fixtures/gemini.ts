@@ -9,12 +9,13 @@ import type { ConformanceFixtures } from '../spec.js';
  * with no vendor import. **Regenerate, don't hand-edit, once a live key records fresh ones.**
  */
 
-const textResponse = JSON.stringify({
+const textWireReply = {
   candidates: [
     { content: { role: 'model', parts: [{ text: 'Hello, world!' }] }, finishReason: 'STOP' },
   ],
   usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 7, totalTokenCount: 19 },
-});
+};
+const textResponse = JSON.stringify(textWireReply);
 
 const toolResponse = JSON.stringify({
   candidates: [
@@ -150,6 +151,19 @@ const modelsListDrift = JSON.stringify([
 ]);
 
 export const GEMINI_FIXTURES: ConformanceFixtures = {
+  cacheUsage: {
+    status: 200,
+    body: JSON.stringify({
+      ...textWireReply,
+      usageMetadata: {
+        promptTokenCount: 12,
+        candidatesTokenCount: 7,
+        totalTokenCount: 19,
+        cachedContentTokenCount: 4,
+        thoughtsTokenCount: 0,
+      },
+    }),
+  },
   textGenerate: { status: 200, body: textResponse },
   toolGenerate: { status: 200, body: toolResponse },
   textStream: { status: 200, body: textStream },
@@ -168,6 +182,10 @@ export const GEMINI_FIXTURES: ConformanceFixtures = {
     expected: { toolName: 'get_weather', finalText: 'Hello, world!' },
   },
   expected: {
+    cacheUsage: {
+      kind: 'complete',
+      usage: { inputTokens: 8, outputTokens: 7, cacheReadTokens: 4, reasoningTokens: 0 },
+    },
     textGenerate: {
       stopReason: 'stop',
       text: 'Hello, world!',
