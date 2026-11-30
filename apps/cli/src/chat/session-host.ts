@@ -124,8 +124,8 @@ const SESSION_DURABILITY_FAILURE =
 
 export interface BuildChatSessionOptions {
   readonly requestContext: 'chat' | 'none';
-  readonly onRequestContextFault?: (notice: string) => void;
-  readonly onRequestContextSent?: (notice: string) => void;
+  readonly onRequestContextFault?: (notice: string) => undefined;
+  readonly onRequestContextSent?: (notice: string) => undefined;
   /** CLI-private resolved start; its invocation authority is never persisted in session state. */
   readonly startingMode?: ChatModeSelection;
   /**
@@ -663,10 +663,11 @@ function buildSessionRuntime(
   const contextFault: SessionDeps['onRequestContextFault'] =
     ownedContextFault === undefined
       ? undefined
-      : (kind) =>
+      : (kind) => {
           ownedContextFault(
             kind === 'tail' ? REQUEST_CONTEXT_TAIL_FAULT_NOTICE : REQUEST_CONTEXT_FAULT_NOTICE,
           );
+        };
   const contextSent =
     opts.onRequestContextSent === undefined
       ? undefined
@@ -891,6 +892,7 @@ function buildSessionRuntime(
               requestContextState?.claimShortCacheLifetime() === true
             )
               contextSent(SHORT_PROMPT_CACHE_LIFETIME_NOTICE);
+            return undefined;
           },
         }),
     reserveEffectTurnKey: (id) => {

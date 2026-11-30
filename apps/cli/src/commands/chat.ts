@@ -809,7 +809,7 @@ function liveNoticeSinkFor(
 
 /** Emit a session-side notice through the live view-store (renders in the transcript, survives the alt buffer) when an
  *  interactive session is live, else the raw-`io` fallback (primary buffer / the plain + `--json` streams). */
-function emitLiveNotice(io: CliIo, text: string): void {
+function emitLiveNotice(io: CliIo, text: string): undefined {
   if (liveSessionNotice !== undefined) liveSessionNotice(text);
   else io.writeErr(`${text}\n`);
 }

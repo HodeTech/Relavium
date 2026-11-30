@@ -283,6 +283,12 @@ public observer field stays inert on both direct methods. `32808b2c` keeps eligi
 exact once the integer product exceeds the JavaScript safe range. The high-rate regression verifies
 that 7,897,683,434,661,007 microcents reserved covers 7,897,683,434,661,005 microcents settled.
 
+`a46a0e6e` uses native Promise observation without reading a caller's `catch` or `then` property.
+`1ef132ee` binds settlement precision to the same admitted cache hint on success, failure and late
+receipts. Without the hint, the operator-price fixture reserves and settles 288,231,185,623 microcents
+with the prior calculation. The host's U1 notification contracts require a synchronous return through
+the session, turn, chain and CLI builder boundaries. The compile-time tests pin that contract.
+
 ### Catalog approval evidence
 
 The models.dev sync proposed the following additions to the published catalog. The table shows the

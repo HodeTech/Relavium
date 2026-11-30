@@ -281,7 +281,7 @@ export interface AgentTurnParams {
   readonly onRequestInvoked?: (info: {
     readonly totalTokens: number;
     readonly cacheEnabled: boolean;
-  }) => void;
+  }) => undefined;
   /** The id stamped on emitted events (a workflow vertex id on the run path; a synthetic id on a session). */
   readonly nodeId: string;
   /**

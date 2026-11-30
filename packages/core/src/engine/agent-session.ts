@@ -377,8 +377,9 @@ export interface SessionDeps {
    */
   readonly reserveEffectTurnKey: (sessionId: string) => number;
   readonly requestContext: RequestContextSource;
-  readonly onRequestContextFault?: (kind: 'capture' | 'tail') => void;
-  readonly onRequestContextSent?: (cacheEnabled: boolean) => void;
+  /** Context notices are synchronous. The host handles any work it starts while rendering them. */
+  readonly onRequestContextFault?: (kind: 'capture' | 'tail') => undefined;
+  readonly onRequestContextSent?: (cacheEnabled: boolean) => undefined;
   readonly promptCache?: { readonly enabled: boolean };
   /** The workflow-wide tool policy threaded into dispatch (default `{}` ⇒ deny-all for gated tools). */
   readonly toolPolicy?: ToolPolicy;

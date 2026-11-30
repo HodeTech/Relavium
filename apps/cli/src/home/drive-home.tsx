@@ -1389,8 +1389,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const build = (workOwner?: SessionWorkOwner) =>
           (deps.buildSession ?? buildChatSession)({
             requestContext: 'chat',
-            onRequestContextFault: (notice) => store.notice(notice),
-            onRequestContextSent: (notice) => store.notice(notice),
+            onRequestContextFault: (notice) => {
+              store.notice(notice);
+            },
+            onRequestContextSent: (notice) => {
+              store.notice(notice);
+            },
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
             operatorHomeDir: homeDir,
@@ -1545,7 +1549,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const storeRef: { current?: ChatStoreController } = {};
         const askPort = createAskUserPort();
         const pendingNotes: string[] = [];
-        const noteToStore = (text: string): void => {
+        const noteToStore = (text: string): undefined => {
           if (storeRef.current !== undefined) storeRef.current.notice(text);
           else pendingNotes.push(text);
         };

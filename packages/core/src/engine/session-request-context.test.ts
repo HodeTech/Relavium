@@ -1,11 +1,11 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { LlmProviderError, makeLlmError, type LlmProvider, type LlmRequest } from '@relavium/llm';
 import { AgentSchema, type Agent } from '@relavium/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import { markUntrusted } from '../tools/untrusted.js';
 import type { ToolDef } from '../tools/types.js';
-import { AgentSession, type SessionStreamEvent } from './agent-session.js';
+import { AgentSession, type SessionDeps, type SessionStreamEvent } from './agent-session.js';
 import { createAbortController } from './execution-host.js';
 import type { RequestContextSource } from './request-context.js';
 
@@ -34,9 +34,9 @@ function fixture(
   requestContext: RequestContextSource,
   opts: {
     readonly memory?: Agent['memory'];
-    readonly failNotice?: (kind: 'capture' | 'tail') => void;
+    readonly failNotice?: (kind: 'capture' | 'tail') => undefined;
     readonly failProvider?: true;
-    readonly sentNotice?: (events: readonly SessionStreamEvent[]) => void;
+    readonly sentNotice?: (events: readonly SessionStreamEvent[]) => undefined;
     readonly tools?: readonly ToolDef[];
     readonly beforeReply?: () => Promise<void>;
   } = {},
@@ -124,6 +124,12 @@ function fixture(
 
 describe('session request context projection', () => {
   it('keeps a single production call site for the request projection', () => {
+    expectTypeOf<
+      NonNullable<SessionDeps['onRequestContextSent']>
+    >().returns.toEqualTypeOf<undefined>();
+    expectTypeOf<
+      NonNullable<SessionDeps['onRequestContextFault']>
+    >().returns.toEqualTypeOf<undefined>();
     const files = readdirSync(new URL('.', import.meta.url)).filter(
       (file) => file.endsWith('.ts') && !file.includes('.test.') && file !== 'turn-messages.ts',
     );
@@ -222,7 +228,9 @@ describe('session request context projection', () => {
     const notices: (SessionStreamEvent | undefined)[] = [];
     const { session, requests } = fixture(capture, {
       failProvider: true,
-      sentNotice: (events) => notices.push(events.at(-1)),
+      sentNotice: (events) => {
+        notices.push(events.at(-1));
+      },
     });
     await session.sendMessage('The attempt sends context before the provider refuses.');
     expect(requests).toHaveLength(1);
@@ -244,7 +252,9 @@ describe('session request context projection', () => {
         entered();
         return blocked;
       },
-      sentNotice: () => notices.push('context'),
+      sentNotice: () => {
+        notices.push('context');
+      },
     });
     const running = session.sendMessage('cancel after invocation');
     try {
@@ -301,7 +311,11 @@ describe('session request context projection', () => {
           timeZone: 'UTC',
         },
       }),
-      { failNotice: (kind) => faults.push(kind) },
+      {
+        failNotice: (kind) => {
+          faults.push(kind);
+        },
+      },
     );
     await session.sendMessage('Preserve the authorized context.');
     const wire = JSON.stringify(requests[0]?.messages);

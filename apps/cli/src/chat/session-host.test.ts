@@ -244,7 +244,9 @@ describe('buildChatSession', () => {
     const built = await build({
       requestContext: 'chat',
       chat: { ...EMPTY_CHAT, promptCache: { mode: 'auto', ttl: '1h' } },
-      onRequestContextSent: (notice) => notices.push(notice),
+      onRequestContextSent: (notice) => {
+        notices.push(notice);
+      },
       providers: scriptedResolver([textTurn('one'), textTurn('two')], 'anthropic', (request) =>
         requests.push(request),
       ),
