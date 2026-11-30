@@ -1,4 +1,5 @@
 import { invocationFixture } from '../process/invocation.test-support.js';
+import { noInstructions } from '../instructions/options.js';
 import type { CliInvocation } from '../process/invocation.js';
 import { InvocationWorkOwner } from '../process/invocation-work-owner.js';
 import {
@@ -449,6 +450,7 @@ describe('secret workspace admission before canonical persistence', () => {
       await expect(
         buildChatSession({
           requestContext: 'none',
+          instructions: noInstructions,
           chat,
           fsPolicy: policy,
           cwd: workspace,
@@ -463,6 +465,7 @@ describe('secret workspace admission before canonical persistence', () => {
       await expect(
         buildResumedChatSession({
           requestContext: 'none',
+          instructions: noInstructions,
           chat,
           fsPolicy: policy,
           record: loaded.session,

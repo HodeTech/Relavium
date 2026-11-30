@@ -139,7 +139,20 @@ function deepSectionLabel(ageMs: number): string {
 
 /** The checks step's content: a list of every row under the heading of what they add up to. */
 export function checksContent(view: DoctorView): PopupContent {
-  const rows: PopupListRow[] = view.quick.map((check) => rowOf('quick', check));
+  const rows: PopupListRow[] = [];
+  let instructions = false;
+  for (const check of view.quick) {
+    if (!instructions && check.id.startsWith('instructions-')) {
+      rows.push({
+        id: 'instruction-section',
+        label: 'Instructions',
+        section: true,
+        enabled: false,
+      });
+      instructions = true;
+    }
+    rows.push(rowOf('quick', check));
+  }
   const deep = view.deep;
   if (deep !== undefined) {
     rows.push({

@@ -80,6 +80,35 @@ function freezeData<T>(value: T): T {
   return value;
 }
 
+const CHAT_INSTRUCTION_OPTIONS: readonly AuthoredOption[] = [
+  {
+    binding: 'instructions',
+    spellings: ['--no-instructions'],
+    deprecatedSpellings: [],
+    arity: 'none',
+    type: 'boolean',
+    repetition: 'single',
+    negated: true,
+    required: false,
+    description: 'skip instruction discovery for this chat',
+    conflicts: ['trustInstructions'],
+    model: false,
+  },
+  {
+    binding: 'trustInstructions',
+    spellings: ['--trust-instructions'],
+    deprecatedSpellings: [],
+    arity: 'none',
+    type: 'boolean',
+    repetition: 'single',
+    negated: false,
+    required: false,
+    description: 'load checked instruction files for this chat without saving approval',
+    conflicts: ['instructions'],
+    model: false,
+  },
+];
+
 /** Single authored authority. Future canonical aliases/options are staged until Step 10 integration. */
 export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
   {
@@ -180,6 +209,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         conflicts: ['agent'],
         model: false,
       },
+      ...CHAT_INSTRUCTION_OPTIONS,
     ],
     executorId: 'chat',
     legacyModelOrder: 1,
@@ -207,7 +237,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         description: 'the session to resume',
       },
     ],
-    options: [],
+    options: CHAT_INSTRUCTION_OPTIONS,
     executorId: 'chat-resume',
     legacyModelOrder: 2,
   },

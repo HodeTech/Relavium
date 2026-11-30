@@ -1,0 +1,134 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createInstructionSession } from '../chat/instruction-session.js';
+import { createChatRequestContext } from '../chat/request-context-port.js';
+import { resolveConfig } from '../config/resolve.js';
+import type { InstructionConsentDelegate } from '../instructions/loader.js';
+import { instructionsOptionFor } from '../instructions/options.js';
+import type { ClipboardWriter } from '../render/clipboard.js';
+import { createContextPort } from './context-port.js';
+import { CONTEXT_STEP } from './context-popup.js';
+import { reportRig, settleWork } from './report.test-support.js';
+
+const ORIGINAL = 'Read fixture version A.\nKeep the example small.\nUse the regular test setup.\n';
+const UPDATED = ORIGINAL.replace('version A', 'version B');
+const now = () => Date.UTC(2026, 10, 30);
+
+describe('/context over the session’s real instruction and consent state', () => {
+  let temporary: string;
+  let cwd: string;
+  let home: string;
+  let file: string;
+
+  beforeEach(() => {
+    temporary = realpathSync.native(mkdtempSync(join(tmpdir(), 'relavium-context-report-')));
+    cwd = join(temporary, 'project');
+    home = join(temporary, 'operator');
+    file = join(cwd, 'AGENTS.md');
+    mkdirSync(cwd);
+    mkdirSync(home);
+    writeFileSync(file, ORIGINAL);
+  });
+  afterEach(() => rmSync(temporary, { recursive: true, force: true }));
+
+  function start(rig: ReturnType<typeof reportRig>, confirm: InstructionConsentDelegate) {
+    const session = createInstructionSession({
+      cwd,
+      home,
+      now,
+      option: instructionsOptionFor(resolveConfig({}).instructions, {}, confirm),
+      context: createChatRequestContext(cwd, now, home, 'UTC'),
+      signal: new AbortController().signal,
+      onFault: () => {
+        throw new Error('Test instruction session failed');
+      },
+    });
+    const publish = vi.fn();
+    const port = createContextPort(session, publish);
+    if (port === undefined) throw new Error('Missing context port');
+    const clipboard = vi.fn<ClipboardWriter>((text) => ({
+      kind: 'written',
+      characters: text.length,
+    }));
+    return {
+      session,
+      publish,
+      clipboard,
+      open: async () => {
+        expect(rig.open({ context: port, clipboard }, { kind: 'context' }).opened).toBe(true);
+        await vi.waitFor(() => expect(rig.content().kind).not.toBe('loading'));
+        rig.show();
+        rig.clock.advance(600);
+      },
+    };
+  }
+
+  it('shows held state and a numbered diff, and copies only report data', async () => {
+    const rig = reportRig();
+    const app = start(rig, () => Promise.resolve('approve'));
+    await app.session.ready();
+    writeFileSync(file, UPDATED);
+    await app.open();
+    expect(rig.words()).toContain('approved · changed on disk');
+    rig.press('r');
+    await vi.waitFor(() => expect(rig.words()).toContain('auto-accepted +1 −1'));
+    expect(app.publish).toHaveBeenCalledTimes(1);
+    rig.show();
+    rig.clock.advance(600);
+    rig.press('c');
+    await settleWork();
+    expect(app.clipboard).toHaveBeenCalledOnce();
+    const copied = String(app.clipboard.mock.lastCall?.[0] ?? '');
+    expect(copied).toContain('AGENTS.md');
+    expect(copied).not.toContain('fixture version');
+    rig.clock.advance(600);
+    rig.press('', { return: true });
+    expect(rig.step()).toBe(CONTEXT_STEP.detail);
+    expect(rig.words()).toContain('1  - Read fixture version A.');
+    expect(rig.words()).toContain('1  + Read fixture version B.');
+    expect(rig.words()).not.toContain('Use the regular test setup.');
+  });
+
+  it('withdraws only after the measured second step has settled and drops the next projection', async () => {
+    const rig = reportRig();
+    const app = start(rig, () => Promise.resolve('approve'));
+    await app.open();
+    rig.press('t');
+    expect(rig.step()).toBe(CONTEXT_STEP.withdraw);
+    rig.press('', { return: true });
+    expect(app.session.facts().instructions.sources).toBe(1);
+    // An early Enter disarms the confirmation line, as in /permissions.
+    expect(rig.step()).toBe(CONTEXT_STEP.list);
+    rig.show();
+    rig.clock.advance(2_100);
+    rig.press('t');
+    expect(rig.step()).toBe(CONTEXT_STEP.withdraw);
+    rig.show();
+    rig.clock.advance(900);
+    rig.press('', { return: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('withdrawn · asks next time'));
+    expect(app.session.facts().instructions.sources).toBe(0);
+    expect(app.publish).toHaveBeenCalledTimes(1);
+  });
+
+  it('releases the report before requesting changed text consent and refreshes the held projection on skip', async () => {
+    const rig = reportRig();
+    const confirm = vi
+      .fn<InstructionConsentDelegate>()
+      .mockResolvedValueOnce('approve')
+      .mockImplementationOnce(() => {
+        expect(rig.host.getSnapshot().open).toBe(false);
+        return Promise.resolve('skip');
+      });
+    const app = start(rig, confirm);
+    await app.open();
+    writeFileSync(file, ORIGINAL + 'New notes at https://example.org/guide.\n');
+    rig.press('r');
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(app.session.facts().instructions.sources).toBe(0));
+    expect(rig.host.getSnapshot().open).toBe(false);
+  });
+});

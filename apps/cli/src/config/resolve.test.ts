@@ -29,9 +29,54 @@ describe('resolveConfig', () => {
         allowedCommands: undefined,
         allowedCommandGlobs: undefined,
       },
+      instructions: {
+        enabled: true,
+        loadGlobal: true,
+        maxTokens: 8_000,
+        maxFileTokens: 4_000,
+        extraFiles: [],
+        silentDriftLines: 40,
+        reconfirmDays: 90,
+      },
       variables: {},
       mcpServers: [],
     });
+  });
+
+  it('narrows the instruction budget while retaining operator preferences', () => {
+    const global = {
+      instructions: {
+        enabled: false,
+        load_global: false,
+        max_tokens: 5_000,
+        max_file_tokens: 3_000,
+        extra_files: ['guides/checks.md'],
+        silent_drift_lines: 0,
+        reconfirm_days: 0,
+      },
+    };
+    const workspace = { instructions: { max_tokens: 2_500 } };
+    const project = { instructions: { max_tokens: 1_000 } };
+    expect(resolveConfig({ global, workspace, project }).instructions).toEqual({
+      enabled: false,
+      loadGlobal: false,
+      maxTokens: 1_000,
+      maxFileTokens: 1_000,
+      extraFiles: ['guides/checks.md'],
+      silentDriftLines: 0,
+      reconfirmDays: 0,
+    });
+    expect(resolveConfig({ global, workspace }).instructions.maxTokens).toBe(2_500);
+  });
+
+  it('refuses an over-limit instruction budget in either repository layer, even when shadowed', () => {
+    const global = { instructions: { max_tokens: 3_000 } };
+    const over = { instructions: { max_tokens: 3_001 } };
+    const below = { instructions: { max_tokens: 2_000 } };
+    expect(() => resolveConfig({ global, project: over })).toThrow(/project config/);
+    expect(() => resolveConfig({ global, workspace: over, project: below })).toThrow(
+      /workspace config/,
+    );
   });
 
   it('resolves the [chat] `!`-shell allowlist as a COUPLED unit — a project that sets EITHER field owns the whole policy (ADR-0061)', () => {

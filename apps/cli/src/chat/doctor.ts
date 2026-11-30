@@ -126,6 +126,7 @@ export interface DoctorProbes {
   readonly config: () => void;
   readonly toolHost: ToolHost;
   readonly globalArtifacts?: () => string | undefined;
+  readonly instructions?: () => Promise<readonly DoctorCheck[]>;
   /** `--deep`: validate each configured provider key with a minimal live request (redacted on failure). */
   readonly deepProviders?: () => Promise<readonly DoctorCheck[]>;
   /** `--deep`: probe each declared MCP server (bounded timeout, closed immediately). */
@@ -150,6 +151,19 @@ export async function runDoctorChecks(deep: boolean, probes: DoctorProbes): Prom
   if (git !== undefined) checks.push(git);
   if (artifacts !== undefined)
     checks.push(warnCheck('global-artifacts', 'global artifacts', artifacts));
+  if (probes.instructions !== undefined) {
+    try {
+      checks.push(...(await probes.instructions()));
+    } catch {
+      checks.push(
+        warnCheck(
+          'instructions-sources',
+          'Instruction sources',
+          'the local files could not be inspected',
+        ),
+      );
+    }
+  }
   if (deep) {
     // Run the two deep tiers CONCURRENTLY (each is itself a `Promise.all` over its targets), so the worst case is
     // the slower tier, not their sum. The output order (providers, then MCP) is preserved.

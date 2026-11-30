@@ -32,10 +32,12 @@ describe('the ask-user port (ADR-0132 §7)', () => {
     const first = {
       requestQuestion: vi.fn(() => Promise.resolve(answer)),
       requestCheckpoint: vi.fn(() => Promise.resolve('stop' as const)),
+      requestInstructionConsent: vi.fn(() => Promise.resolve('skip' as const)),
     };
     const second = {
       requestQuestion: vi.fn(() => Promise.resolve(answer)),
       requestCheckpoint: vi.fn(() => Promise.resolve('stop' as const)),
+      requestInstructionConsent: vi.fn(() => Promise.resolve('skip' as const)),
     };
     const port = createAskUserPort();
     const delegate = port.delegate; // stable: the session holds this reference for its whole life
@@ -69,6 +71,7 @@ describe('the ask-user port (ADR-0132 §7)', () => {
     const host = {
       requestQuestion: vi.fn(() => Promise.resolve({ kind: 'skipped' } as const)),
       requestCheckpoint: vi.fn(() => Promise.resolve('continue' as const)),
+      requestInstructionConsent: vi.fn(() => Promise.resolve('skip' as const)),
     };
     const port = createAskUserPort();
     const hook = port.checkpoint; // stable for the session's life
@@ -79,5 +82,25 @@ describe('the ask-user port (ADR-0132 §7)', () => {
       { rounds: 32, interval: 32 },
       controller.signal,
     );
+  });
+
+  it('delivers a build-time instruction card once its owner binds and cancels an unbound card', async () => {
+    const port = createAskUserPort();
+    const request = { purpose: 'load', questions: [], ledgerUnreadable: false } as const;
+    const abandoned = new AbortController();
+    const cancelled = port.instructions(request, abandoned.signal);
+    abandoned.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+
+    const active = new AbortController();
+    const answer = port.instructions(request, active.signal);
+    const host = {
+      requestQuestion: vi.fn(() => Promise.resolve({ kind: 'skipped' } as const)),
+      requestCheckpoint: vi.fn(() => Promise.resolve('continue' as const)),
+      requestInstructionConsent: vi.fn(() => Promise.resolve('approve' as const)),
+    };
+    port.bind(host);
+    await expect(answer).resolves.toBe('approve');
+    expect(host.requestInstructionConsent).toHaveBeenCalledExactlyOnceWith(request, active.signal);
   });
 });

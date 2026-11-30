@@ -60,6 +60,16 @@ import {
 import { costReadFailedContent } from '../../../../popups/cost-session.js';
 import { helpContent, helpSpec } from '../../../../popups/help-popup.js';
 import { copyControlsFor } from '../../../../popups/popup-copy.js';
+import {
+  CONTEXT_CONTROLS,
+  CONTEXT_STEP,
+  contextDetail,
+  contextDetailControls,
+  contextList,
+  contextSpec,
+  withdrawInstructionLine,
+} from '../../../../popups/context-popup.js';
+import { contextSurfacePort } from '../../surface-matrix/instruction-fixture.js';
 import type { CostReading } from '../../../../popups/report-port.js';
 import {
   workflowsContent,
@@ -106,6 +116,11 @@ import type { LegendExit, LegendItem } from '../../legend.js';
  * through the real frame model, at 80 columns, without colour and with it.
  */
 export const POPUP_PRODUCERS: readonly Producer[] = [
+  {
+    id: 'context-popup',
+    file: 'popups/context-popup.ts',
+    describe: 'the instruction report’s loading, list, detail and guarded withdrawal steps',
+  },
   {
     id: 'popup-frame-legend',
     file: 'popups/popup-reducer.ts',
@@ -1036,7 +1051,40 @@ const recordMode: Recorder = (): StateRows => {
   };
 };
 
+const recordContext: Recorder = async () => {
+  const initial = openFrame(contextSpec('chat'), 1);
+  const reading = await contextSurfacePort.read();
+  const row = reading.rows[0];
+  if (row === undefined || row.entry.source.kind !== 'source')
+    throw new Error('Missing instruction row');
+  const list = withContent(
+    initial,
+    CONTEXT_STEP.list,
+    contextList(reading),
+    CONTEXT_CONTROLS,
+    'details',
+  );
+  const detail = withContent(
+    list,
+    CONTEXT_STEP.detail,
+    contextDetail(row, reading),
+    contextDetailControls(row),
+  );
+  const withdraw = withContent(
+    list,
+    CONTEXT_STEP.withdraw,
+    withdrawInstructionLine(row.entry.source),
+  );
+  return {
+    ...frameStates('loading', initial),
+    ...frameStates('list', list),
+    ...frameStates('details', { ...detail, stepIndex: CONTEXT_STEP.detail }),
+    ...frameStates('withdrawal', { ...withdraw, stepIndex: CONTEXT_STEP.withdraw }),
+  };
+};
+
 export const POPUP_RECORDERS: Readonly<Record<string, Recorder>> = {
+  'context-popup': recordContext,
   'popup-frame-legend': recordFrameLegend,
   'popup-native-legend': recordNativeLegend,
   'popup-native-framed': recordNativeFramed,

@@ -533,3 +533,60 @@ growth signal applies at every file size. URL comparison preserves distinct dest
 host. The consent store reserves room for withdrawal and verifies its result before reporting success.
 The [unit 3 plan](unit-3-instruction-files.md) records the inspection spike, source and ledger work,
 request projection, write floor, surfaces and their verification in one implementation unit.
+
+### U3 inspection spike and design security sitting
+
+The 80×24 and 100×30 experiments mounted a read-only `details` projection in the existing
+tool-review container. Both showed the escaped U+200B finding, offered no approval control,
+ignored `Ctrl+Y`, and went back on `Esc`. The instruction sheet owns the read-only inspection
+and its return. The production adapter must acknowledge actual displayed disclosures and give
+the returned sheet a fresh frame. The host waits for the loader before first send and keeps
+the landed U1 per-turn capture synchronous (OD-U3-13 and OD-U3-15).
+
+The independent design security sitting preceded the ledger work. It required a strict complete
+ledger fold, a single cross-process claim for admission and confirmed withdrawal, sufficient
+tombstone capacity under that claim, durable baseline-before-approval ordering and a generation
+check on auto acceptance. Discovery binds the canonical root and the opened descriptor, checks
+both lexical and physical routes, and revalidates every name used to account for multiple hard
+links. The Node reader retains the reviewed middle-directory race from the unit plan. Windows
+owner storage relies on the operator profile ACL under the existing at-rest posture. The final
+separate sitting will review these controls on the integrated implementation.
+
+### U3 implementation checks
+
+The implementation keeps raw snapshots in the instruction loader and passes a display projection
+to the consent store. The standalone terminal experiment showed that scheduling discovery on the
+next macrotask could still place risk evaluation ahead of the first painted frame. Startup now
+waits for the first standalone terminal frame to flush before scheduling discovery. The shared
+send path separately waits for the accepted snapshot before it admits a turn.
+
+The offline two-turn provider fixture waits for consent, changes the file while the card is open,
+and approves the held version. Both requests contain the same instruction frame. The user history
+and system prompt stay free of the fixture body. The real terminal-host checks exercise the
+required disclosure, resize invalidation, the fresh answer guard and the small-terminal skip.
+The Home's `/init` test reviews the native preview before creating the file in a temporary project
+and writes its exact approval under a separate temporary operator home.
+
+The discovery and ledger benchmark uses 30 runs in each of 27 cohorts, crossing 1, 3 and 10 files
+with depths 1, 4 and 8 and source sizes of 2, 64 and 256 KiB. The warm sample is a second call in
+the same process. The cold sample is the first call of a fresh process over ordinary OS file
+caches. Collection and report work occur outside the renderer. Times are in milliseconds.
+
+| Work | Largest cohort p95 | Budget |
+| --- | ---: | ---: |
+| Discovery and hash, warm | 5.281 | 15 |
+| Discovery and hash, cold | 7.243 | 40 |
+| Session instruction load with a ledger near 256 KiB | 12.835 | 25 |
+| Constructor and started promise | 0.175 | 1 |
+| Fold of a 261,888-byte ledger | 3.872 | 5 |
+| Fold of a 4,194,300-byte ledger | 42.444 | Measured |
+| Risk evaluation at 5,000 lines and edit distance 80 | 1.814 | 10 |
+| Token budget projection | 0.095 | 0.2 |
+| `/context` report data read | 4.883 | 50 for the first frame |
+
+The [Windows runbook](../../../runbooks/windows-interrupt-evidence.md#repository-instructions-mvp-5-unit-3)
+has terminal rows for the sheet and report. The initial implementation evidence is from macOS.
+
+The initial implementation passed all 24 workspace lint, type-check and test tasks, with 29,890
+passing CLI tests and 15 skips, and all six workspace build tasks. The review and final acceptance
+evidence follow the subsequent changes.

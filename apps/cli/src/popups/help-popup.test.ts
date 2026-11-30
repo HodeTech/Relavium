@@ -188,6 +188,7 @@ const STANDALONE_COMMANDS = [
   'effort',
   'thinking',
   'permissions',
+  'context',
   'trim',
   'compact',
   'cost',

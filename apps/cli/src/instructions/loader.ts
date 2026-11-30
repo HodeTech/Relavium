@@ -1,0 +1,462 @@
+import { setImmediate as waitForImmediate } from 'node:timers/promises';
+
+import { resolveWorkRoot, type WorkRoot } from '../config/work-root.js';
+import { budgetInstructions, type InstructionBudget } from './budget.js';
+import {
+  discoverInstructions,
+  type DiscoveredInstructionPath,
+  type InstructionSkipReason,
+  type InstructionSource,
+  type SkippedInstruction,
+} from './discover.js';
+import {
+  InstructionLedger,
+  savedInstructionConsent,
+  sourceConsentKey,
+  type InstructionLedgerRead,
+  type RecordInstructionResult,
+} from './ledger.js';
+import { instructionLedgerKey } from './ledger-records.js';
+import { diffInstructionLines, type InstructionLineDiff } from './line-diff.js';
+import type { InstructionsOption } from './options.js';
+import { evaluateInstruction, type InstructionVerdict } from './risk.js';
+import { decodeInstructionText } from './text.js';
+
+type AskVerdict = Extract<InstructionVerdict, { kind: 'needs_consent' }>;
+type LoadedVerdict = Exclude<InstructionVerdict, { kind: 'skipped' | 'needs_consent' }>;
+
+export interface InstructionQuestion {
+  readonly source: InstructionSource;
+  readonly verdict: AskVerdict;
+  readonly tokensRead?: number;
+}
+
+export interface InstructionConsentRequest {
+  readonly questions: readonly InstructionQuestion[];
+  readonly purpose: 'load' | 'approve_current';
+  readonly ledgerUnreadable: boolean;
+}
+
+export type InstructionConsentDelegate = (
+  request: InstructionConsentRequest,
+  signal: AbortSignal,
+) => Promise<'approve' | 'skip'>;
+
+export type InstructionEntry =
+  | {
+      readonly status: 'loaded';
+      readonly source: InstructionSource;
+      readonly verdict: LoadedVerdict;
+    }
+  | {
+      readonly status: 'skipped';
+      readonly source: InstructionSource | SkippedInstruction;
+      readonly reason: InstructionSkipReason;
+    };
+
+export type InstructionNoticeFact =
+  | {
+      readonly kind:
+        | 'trust_flag'
+        | 'no_project'
+        | 'global_changed'
+        | 'unreadable'
+        | 'full'
+        | 'unavailable';
+    }
+  | {
+      readonly kind: 'auto_accepted';
+      readonly changes: readonly { path: string; added: number; removed: number }[];
+    }
+  | { readonly kind: 'headless_skip'; readonly paths: readonly string[] }
+  | { readonly kind: 'declined'; readonly count: number }
+  | { readonly kind: 'cut'; readonly paths: readonly string[] };
+
+export interface InstructionSnapshot {
+  readonly root: WorkRoot | undefined;
+  readonly off: Extract<InstructionsOption, { mode: 'off' }>['reason'] | undefined;
+  readonly entries: readonly InstructionEntry[];
+  readonly paths: readonly DiscoveredInstructionPath[];
+  readonly notices: readonly InstructionNoticeFact[];
+  readonly budget: InstructionBudget | undefined;
+  readonly chainCut: boolean;
+  readonly ledger: InstructionLedgerRead | undefined;
+  readonly consent: 'none' | 'ledger' | 'trust_flag' | 'declined';
+}
+
+const MAX_PROCESS_SKIPS = 2_048;
+const processSkips = new Map<string, string>();
+
+function sourceVersion(source: InstructionSource): string {
+  return `${instructionLedgerKey(sourceConsentKey(source))}\0${source.realDigest}\0${source.sha256}`;
+}
+
+function skipForProcess(source: InstructionSource): void {
+  processSkips.set(sourceVersion(source), source.rootKey);
+  if (processSkips.size > MAX_PROCESS_SKIPS) {
+    const oldest = processSkips.keys().next().value;
+    if (oldest !== undefined) processSkips.delete(oldest);
+  }
+}
+
+export function measureInstructions(
+  snapshot: InstructionSnapshot | undefined,
+  shed: ReadonlySet<number>,
+) {
+  const parts = snapshot?.budget?.parts ?? [];
+  let tokens = 0;
+  let truncated = shed.size;
+  const kept = new Set<InstructionSource>();
+  for (const [index, part] of parts.entries()) {
+    if (shed.has(index)) continue;
+    tokens += part.grant;
+    if (part.cut) truncated += 1;
+    kept.add(part.source);
+  }
+  return {
+    tokens,
+    truncated,
+    sources: kept.size,
+    skipped: (snapshot?.entries.length ?? 0) - kept.size - shed.size,
+    autoAccepted:
+      snapshot?.entries.filter(
+        (entry) =>
+          entry.status === 'loaded' &&
+          entry.verdict.kind === 'auto_accepted' &&
+          kept.has(entry.source),
+      ).length ?? 0,
+    consent: snapshot?.consent ?? 'none',
+  } as const;
+}
+
+function planBudget(
+  entries: readonly InstructionEntry[],
+  config: Extract<InstructionsOption, { config: unknown }>['config'],
+) {
+  return budgetInstructions(
+    entries.flatMap((entry) => (entry.status === 'loaded' ? [entry.source] : [])),
+    config,
+  );
+}
+
+/** This instance holds a checked snapshot, including across a model reseat. A view supplies each new prompt. */
+export class InstructionLoader {
+  private snapshot: InstructionSnapshot | undefined;
+  private flight: Promise<InstructionSnapshot> | undefined;
+  private readonly ledger: InstructionLedger;
+  private readonly cwd: string;
+  private readonly home: string;
+  private readonly now: () => number;
+
+  constructor(cwd: string, home: string, now: () => number) {
+    this.cwd = cwd;
+    this.home = home;
+    this.now = now;
+    this.ledger = new InstructionLedger(home, now);
+  }
+
+  current(): InstructionSnapshot | undefined {
+    return this.snapshot;
+  }
+
+  /** No filesystem work runs synchronously on the first-paint or render call path. */
+  load(
+    option: InstructionsOption,
+    signal: AbortSignal,
+    reload = false,
+  ): Promise<InstructionSnapshot> {
+    if (!reload && this.snapshot !== undefined) return Promise.resolve(this.snapshot);
+    if (this.flight !== undefined) return this.flight;
+    const flight = this.loadOnce(option, signal, reload)
+      .then((snapshot) => {
+        signal.throwIfAborted();
+        this.snapshot = snapshot;
+        return snapshot;
+      })
+      .finally(() => {
+        this.flight = undefined;
+      });
+    this.flight = flight;
+    return flight;
+  }
+
+  private async loadOnce(
+    option: InstructionsOption,
+    signal: AbortSignal,
+    reload: boolean,
+  ): Promise<InstructionSnapshot> {
+    if (option.mode === 'off')
+      return {
+        root: undefined,
+        off: option.reason,
+        entries: [],
+        paths: [],
+        notices: [],
+        budget: undefined,
+        chainCut: false,
+        ledger: undefined,
+        consent: 'none',
+      };
+    await waitForImmediate(undefined, { signal });
+    const root = resolveWorkRoot(this.cwd, this.home);
+    if (reload) {
+      for (const [version, key] of processSkips) if (key === root.key) processSkips.delete(version);
+    }
+    const files = discoverInstructions(root, this.home, option.config);
+    const hasSources = files.files.some(({ kind }) => kind === 'source');
+    let ledger = option.mode === 'trust_flag' || !hasSources ? undefined : this.ledger.read();
+    const notices: InstructionNoticeFact[] = [];
+    const warnings = new Set<'full' | 'unavailable'>();
+    if (ledger?.kind === 'unavailable') notices.push({ kind: 'unreadable' });
+    if (root.via === 'none') notices.push({ kind: 'no_project' });
+    if (option.mode === 'trust_flag') notices.push({ kind: 'trust_flag' });
+    const slots: Array<InstructionEntry | InstructionQuestion> = [];
+    const questions: InstructionQuestion[] = [];
+    const autoAccepted: Array<{ path: string; added: number; removed: number }> = [];
+    const headlessSkips: string[] = [];
+    let ledgerWritten = false;
+    for (const source of files.files) {
+      signal.throwIfAborted();
+      if (source.kind === 'skipped') {
+        slots.push({ status: 'skipped', source, reason: source.reason });
+        continue;
+      }
+      const saved = ledger === undefined ? undefined : savedInstructionConsent(ledger, source);
+      let verdict = evaluateInstruction(source, {
+        mode: option.mode,
+        config: option.config,
+        saved,
+        now: this.now(),
+        readBaseline: (hash) => this.ledger.readBaseline(hash),
+      });
+      if (
+        option.mode === 'interactive' &&
+        verdict.kind === 'notify_only' &&
+        saved?.lastNotice?.sha256 !== source.sha256
+      ) {
+        if (saved?.lastNotice !== undefined) notices.push({ kind: 'global_changed' });
+        const recorded = this.ledger.recordNotice(source);
+        if (recorded === 'saved') ledgerWritten = true;
+        if (recorded === 'full' || recorded === 'unavailable') warnings.add(recorded);
+      }
+      if (
+        option.mode === 'interactive' &&
+        verdict.kind === 'auto_accepted' &&
+        verdict.diff?.kind === 'known'
+      ) {
+        const recorded = this.ledger.autoAccept(source, verdict.baselineId, verdict.changed);
+        if (recorded === 'saved') ledgerWritten = true;
+        if (recorded === 'full' || recorded === 'unavailable') warnings.add(recorded);
+        if (recorded !== 'saved') ledger = this.ledger.read();
+        if (
+          recorded === 'stale' ||
+          (recorded !== 'saved' &&
+            (ledger === undefined ||
+              savedInstructionConsent(ledger, source)?.baseline?.id !== verdict.baselineId))
+        )
+          verdict = { kind: 'needs_consent', reasons: ['new'] };
+        else if (verdict.diff.kind === 'known')
+          autoAccepted.push({
+            path: source.path,
+            added: verdict.diff.added.length,
+            removed: verdict.diff.removed,
+          });
+      }
+      if (verdict.kind === 'skipped') {
+        slots.push({ status: 'skipped', source, reason: verdict.reason });
+        headlessSkips.push(source.path);
+      } else if (verdict.kind === 'needs_consent') {
+        if (processSkips.has(sourceVersion(source)))
+          slots.push({ status: 'skipped', source, reason: 'by_choice' });
+        else {
+          const question = { source, verdict };
+          questions.push(question);
+          slots.push(question);
+        }
+      } else slots.push({ status: 'loaded', source, verdict });
+    }
+
+    const ifApproved =
+      questions.length === 0
+        ? undefined
+        : planBudget(
+            slots.map((slot) =>
+              'status' in slot
+                ? slot
+                : { status: 'loaded', source: slot.source, verdict: { kind: 'approved' } },
+            ),
+            option.config,
+          );
+    const anticipated = new Map(ifApproved?.parts.map((part) => [part.source, part.grant]));
+    const choice =
+      questions.length === 0 || option.mode !== 'interactive'
+        ? 'skip'
+        : await option.confirm(
+            {
+              questions: questions.map((question) => ({
+                ...question,
+                tokensRead: anticipated.get(question.source) ?? 0,
+              })),
+              purpose: 'load',
+              ledgerUnreadable: ledger?.kind === 'unavailable',
+            },
+            signal,
+          );
+    signal.throwIfAborted();
+    if (choice === 'approve') {
+      const recorded = this.ledger.approve(
+        questions.map(({ source }) => source),
+        'sheet',
+      );
+      if (recorded === 'saved') ledgerWritten = true;
+      if (recorded === 'full' || recorded === 'unavailable') warnings.add(recorded);
+    }
+    const entries = slots.map((slot): InstructionEntry => {
+      if ('status' in slot) return slot;
+      if (choice === 'approve')
+        return { status: 'loaded', source: slot.source, verdict: { kind: 'approved' } };
+      skipForProcess(slot.source);
+      return { status: 'skipped', source: slot.source, reason: 'by_choice' };
+    });
+    const declined = entries.filter(
+      (entry) => entry.status === 'skipped' && entry.reason === 'by_choice',
+    ).length;
+    const budget =
+      choice === 'approve' && ifApproved !== undefined
+        ? ifApproved
+        : planBudget(entries, option.config);
+    const cut = [
+      ...budget.parts.filter((part) => part.cut).map(({ source }) => source.path),
+      ...budget.omitted.map(({ path }) => path),
+    ];
+    if (autoAccepted.length !== 0) notices.push({ kind: 'auto_accepted', changes: autoAccepted });
+    if (declined !== 0) notices.push({ kind: 'declined', count: declined });
+    if (headlessSkips.length !== 0) notices.push({ kind: 'headless_skip', paths: headlessSkips });
+    if (cut.length !== 0) notices.push({ kind: 'cut', paths: cut });
+    for (const kind of warnings) notices.push({ kind });
+    return {
+      root,
+      off: undefined,
+      entries,
+      paths: files.paths,
+      chainCut: files.chainCut,
+      budget,
+      notices,
+      ledger: ledgerWritten ? this.ledger.read() : ledger,
+      consent:
+        option.mode === 'trust_flag'
+          ? 'trust_flag'
+          : declined !== 0 || headlessSkips.length !== 0
+            ? 'declined'
+            : entries.some((entry) => entry.status === 'loaded')
+              ? 'ledger'
+              : 'none',
+    };
+  }
+
+  /** The report can inspect disk without granting, withdrawing, or replacing a loaded snapshot. */
+  diskVersions(option: InstructionsOption): ReadonlyMap<string, string> {
+    const root = this.snapshot?.root;
+    if (option.mode === 'off' || root === undefined) return new Map();
+    const discovered = discoverInstructions(root, this.home, option.config);
+    return new Map(
+      discovered.files.flatMap((file) =>
+        file.kind === 'source' ? [[file.path, sourceVersion(file)]] : [],
+      ),
+    );
+  }
+
+  changedOnDisk(source: InstructionSource, disk: ReadonlyMap<string, string>): boolean {
+    return disk.get(source.path) !== sourceVersion(source);
+  }
+
+  compareApproved(
+    source: InstructionSource,
+    digest: string,
+    limit: number,
+  ): InstructionLineDiff | undefined {
+    const bytes = this.ledger.readBaseline(digest, false);
+    const baseline = bytes === undefined ? undefined : decodeInstructionText(bytes);
+    return baseline === undefined
+      ? undefined
+      : diffInstructionLines(baseline, source.normalizedText, limit);
+  }
+
+  async approveCurrent(
+    source: InstructionSource,
+    option: InstructionsOption,
+    confirm: InstructionConsentDelegate,
+    signal: AbortSignal,
+  ): Promise<RecordInstructionResult> {
+    const snapshot = this.snapshot;
+    if (option.mode !== 'interactive' || snapshot === undefined || this.flight !== undefined)
+      return 'stale';
+    const entry = snapshot.entries.find((entry) => entry.source === source);
+    if (
+      entry?.status !== 'loaded' ||
+      (entry.verdict.kind !== 'auto_accepted' && entry.verdict.kind !== 'notify_only')
+    )
+      return 'stale';
+    if (this.changedOnDisk(source, this.diskVersions(option))) return 'stale';
+    const choice = await confirm(
+      {
+        questions: [
+          {
+            source,
+            verdict: {
+              kind: 'needs_consent',
+              reasons: [],
+              ...(entry.verdict.kind === 'auto_accepted' && entry.verdict.diff !== undefined
+                ? { diff: entry.verdict.diff }
+                : {}),
+            },
+          },
+        ],
+        purpose: 'approve_current',
+        ledgerUnreadable: this.ledger.read().kind === 'unavailable',
+      },
+      signal,
+    );
+    signal.throwIfAborted();
+    if (
+      choice !== 'approve' ||
+      this.snapshot !== snapshot ||
+      this.flight !== undefined ||
+      this.changedOnDisk(source, this.diskVersions(option))
+    )
+      return 'stale';
+    const result = this.ledger.approve([source], 'trust_command');
+    if (result === 'saved')
+      this.snapshot = {
+        ...snapshot,
+        ledger: this.ledger.read(),
+        entries: snapshot.entries.map((item) =>
+          item === entry && source.layer !== 'global'
+            ? { status: 'loaded', source, verdict: { kind: 'approved' } }
+            : item,
+        ),
+      };
+    return result;
+  }
+
+  withdraw(source: InstructionSource, option: InstructionsOption): boolean {
+    const snapshot = this.snapshot;
+    if (option.mode !== 'interactive' || snapshot === undefined || this.flight !== undefined)
+      return false;
+    if (!snapshot.entries.some((entry) => entry.source === source)) return false;
+    if (this.ledger.withdraw(sourceConsentKey(source)) !== 'withdrawn') return false;
+    const entries: InstructionEntry[] = snapshot.entries.map((entry) =>
+      entry.source === source && source.layer !== 'global'
+        ? { status: 'skipped', source, reason: 'revoked' }
+        : entry,
+    );
+    this.snapshot = {
+      ...snapshot,
+      entries,
+      budget: planBudget(entries, option.config),
+      ledger: this.ledger.read(),
+      notices: [],
+    };
+    return true;
+  }
+}

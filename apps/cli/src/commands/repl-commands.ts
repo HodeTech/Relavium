@@ -64,6 +64,8 @@ export interface ReplCommandContext {
   readonly toggleReasoning: () => void | Promise<void>;
   /** Open the interactive, read-only list of this instance's recent tool calls. */
   readonly openDetails: () => void | Promise<void>;
+  /** The counts a plain chat prints when there is no /context popup host. */
+  readonly showContext?: () => void | Promise<void>;
   /**
    * `/permissions` where there is no popup to open ([ADR-0137](../../../../docs/decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md)
    * §2, ADR-0148 §10): a plain, `--json` or one-shot chat, which has no store and no one to ask. The interactive hosts route the command to
@@ -522,6 +524,18 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       group: 'inspect',
       rank: 20,
       description: 'Inspect recent tool calls and their available previews.',
+      surface: 'popup',
+    }),
+  },
+  {
+    name: 'context',
+    label: 'Context',
+    effect: 'read',
+    run: (ctx) => ctx.showContext?.(),
+    placements: inChats({
+      group: 'context',
+      rank: 0,
+      description: 'Inspect the instructions loaded in this chat.',
       surface: 'popup',
     }),
   },

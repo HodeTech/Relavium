@@ -1002,6 +1002,32 @@
   "question-card-model": {
     "multiple choice, own answer typed and saved": "Saved. Press Enter to continue, or keep picking."
   },
+  "instruction-consent": {
+    "columns=80 hidden=false held=false [1]": "[Ctrl+Y] Approve · [Ctrl+N] Skip this session · [v] read the text ·",
+    "columns=80 hidden=false held=false [2]": "Esc skips this session",
+    "columns=80 hidden=false preview=true [1]": "Tab next file · ↑/↓, PgUp/PgDn scroll · [p] code points · [c] copy page ·",
+    "columns=80 hidden=false preview=true [2]": "[b] / Esc back",
+    "columns=80 hidden=false held=true [1]": "[Ctrl+Y] Approve (wait) · [Ctrl+N] Skip this session · [v] read the text ·",
+    "columns=80 hidden=false held=true [2]": "Esc skips this session",
+    "columns=80 hidden=true held=false [1]": "[Ctrl+N] Skip this session · [v] review details · Esc skips this session",
+    "columns=80 hidden=true preview=true [1]": "Tab next file · ↑/↓ page · [p] read text · [b] / Esc back",
+    "columns=80 hidden=true held=false completed=true [1]": "[Ctrl+Y] Approve anyway · [Ctrl+N] Skip this session · [v] read the text ·",
+    "columns=80 hidden=true held=false completed=true [2]": "Esc skips this session",
+    "columns=80 hidden=true held=true [1]": "[Ctrl+N] Skip this session · [v] review details · Esc skips this session",
+    "columns=80 hidden=true held=true completed=true [1]": "[Ctrl+Y] Approve anyway (wait) · [Ctrl+N] Skip this session ·",
+    "columns=80 hidden=true held=true completed=true [2]": "[v] read the text · Esc skips this session",
+    "columns=100 hidden=false held=false [1]": "[Ctrl+Y] Approve · [Ctrl+N] Skip this session · [v] read the text · Esc skips this session",
+    "columns=100 hidden=false preview=true [1]": "Tab next file · ↑/↓, PgUp/PgDn scroll · [p] code points · [c] copy page · [b] / Esc back",
+    "columns=100 hidden=false held=true [1]": "[Ctrl+Y] Approve (wait) · [Ctrl+N] Skip this session · [v] read the text ·",
+    "columns=100 hidden=false held=true [2]": "Esc skips this session",
+    "columns=100 hidden=true held=false [1]": "[Ctrl+N] Skip this session · [v] review details · Esc skips this session",
+    "columns=100 hidden=true preview=true [1]": "Tab next file · ↑/↓ page · [p] read text · [b] / Esc back",
+    "columns=100 hidden=true held=false completed=true [1]": "[Ctrl+Y] Approve anyway · [Ctrl+N] Skip this session · [v] read the text ·",
+    "columns=100 hidden=true held=false completed=true [2]": "Esc skips this session",
+    "columns=100 hidden=true held=true [1]": "[Ctrl+N] Skip this session · [v] review details · Esc skips this session",
+    "columns=100 hidden=true held=true completed=true [1]": "[Ctrl+Y] Approve anyway (wait) · [Ctrl+N] Skip this session · [v] read the text ·",
+    "columns=100 hidden=true held=true completed=true [2]": "Esc skips this session"
+  },
   "tab-host-legend": {
     "items=TAB_HOST_KEYS [1]": "←/→ tab",
     "items=TAB_HOST_KEYS [2]": "Tab cycle",
@@ -1496,6 +1522,16 @@
   },
   "agent-run-stdin-note": {
     "stderr line (source literal)": "reading the prompt from stdin — finish with [Ctrl+D] ([Ctrl+Z], Enter on Windows); for an interactive session run `relavium`"
+  },
+  "context-popup": {
+    "loading colour=off [1]": " Esc cancel",
+    "loading colour=on [1]": " ⟦bold: Esc⟧⟦dim:  cancel⟧",
+    "list colour=off [1]": " ↑/↓ select · Enter details · [r] reload · Esc close",
+    "list colour=on [1]": " ⟦bold: ↑/↓⟧⟦dim:  select · ⟧⟦bold: Enter⟧⟦dim:  details · ⟧⟦bold: [r]⟧⟦dim:  reload · ⟧⟦bold: Esc⟧⟦dim:  close⟧",
+    "details colour=off [1]": " [c] copy report · [t] withdraw · [Ctrl+C] close · Esc back",
+    "details colour=on [1]": " ⟦bold: [c]⟧⟦dim:  copy report · ⟧⟦bold: [t]⟧⟦dim:  withdraw · ⟧⟦bold: [Ctrl+C]⟧⟦dim:  close · ⟧⟦bold: Esc⟧⟦dim:  back⟧",
+    "withdrawal colour=off [1]": " Esc cancel",
+    "withdrawal colour=on [1]": " ⟦bold: Esc⟧⟦dim:  cancel⟧"
   },
   "popup-frame-legend": {
     "step=list enter=apply control=c colour=off [1]": " ↑/↓ select · Enter apply · [c] copy · Esc close",

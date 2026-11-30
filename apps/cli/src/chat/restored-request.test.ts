@@ -1,4 +1,5 @@
 import { reconstructSessionState } from '@relavium/core';
+import { noInstructions } from '../instructions/options.js';
 import {
   createClient,
   createSessionStore,
@@ -110,6 +111,7 @@ describe('restored archive and actual authored model request', () => {
         ]);
         built = await buildResumedChatSession({
           requestContext: 'none',
+          instructions: noInstructions,
           now: () => Date.parse(timestamp),
           record,
           messages,

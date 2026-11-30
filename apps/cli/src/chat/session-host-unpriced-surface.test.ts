@@ -1,4 +1,5 @@
 import { createInMemoryEffectJournal } from '@relavium/core';
+import { noInstructions } from '../instructions/options.js';
 import { describe, expect, it } from 'vitest';
 
 import type { ResolvedChatConfig } from '../config/resolve.js';
@@ -34,6 +35,7 @@ async function unpricedNote(noticeSurface?: 'shell' | 'tui'): Promise<string> {
   const notes: string[] = [];
   const built = await buildFreshSession({
     requestContext: 'none',
+    instructions: noInstructions,
     chat: CAP,
     agentRef: undefined,
     cwd: '/workspace',

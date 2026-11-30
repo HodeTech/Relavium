@@ -21,6 +21,7 @@ import {
 import type { GrantStanding } from '../permissions/command-grants.js';
 
 import type { DisplayPathRoots } from '../render/notation.js';
+import type { InstructionWriteFloor } from '../instructions/write-floor.js';
 import { commandCardFacts, type CommandCardFacts } from './command-facts.js';
 import {
   classifyCommand,
@@ -418,6 +419,7 @@ export interface TurnPolicyDeps {
    */
   readonly commandPaths: DisplayPathRoots | undefined;
   readonly decisionLog: ApprovalDecisionLog | undefined;
+  readonly instructionFloor: InstructionWriteFloor | undefined;
   /** Where a note for the person goes (a Remember that could not be written). Never given a command. */
   readonly notify?: (message: string) => void;
   /**
@@ -674,13 +676,18 @@ async function askAboutCommand(
   const savedResult = live?.preview.kind === 'saved-result';
   const inAuto = trace.mode === 'auto';
   const filesChanged = inAuto && deps.cache.wrote;
-  const prior = savedResult ? undefined : personCommandApproval(classification, argv, deps, inAuto);
+  const cwd = request.preparedCommand?.cwd ?? deps.commandCwd ?? '';
+  const instructionPath = deps.instructionFloor?.namesCommand(argv, cwd, signal) === true;
+  const prior =
+    savedResult || instructionPath
+      ? undefined
+      : personCommandApproval(classification, argv, deps, inAuto);
   if (prior !== undefined) {
     trace.scope = prior;
     return { outcome: 'approve' };
   }
   const grants = deps.commandGrants;
-  const onceOnly = forcesOnce(classification);
+  const onceOnly = instructionPath || forcesOnce(classification);
   const standingNow = onceOnly ? 'none' : grantStanding(grants, argv);
   // The same rule `askPerson` has (#W15-12): no remembered answer over a preview reduced to redaction markers or a delivered saved result.
   const shown = live?.preview.kind !== 'saved-result' && !isBlankPreview(request.preview);
@@ -693,9 +700,9 @@ async function askAboutCommand(
     // Only `auto` consults a grant, so only there does an outdated one say why it asks; `ask` and `accept-edits` ask about everything.
     autoAsks: inAuto,
     filesChanged,
-    cwd: request.preparedCommand?.cwd ?? deps.commandCwd ?? '',
+    cwd,
     ...(deps.commandPaths === undefined ? {} : { paths: deps.commandPaths }),
-    sessionOffered: deps.commandSessionGrants === true && shown,
+    sessionOffered: !instructionPath && deps.commandSessionGrants === true && shown,
     rememberAvailable:
       !onceOnly &&
       deps.commandSessionGrants === true &&
@@ -703,7 +710,9 @@ async function askAboutCommand(
       grants?.remember !== undefined &&
       grants.canRemember?.(argv).ok === true,
   });
-  const why = commandWhy(trace, classification, deps.cache, facts, savedResult);
+  const why = instructionPath
+    ? 'instruction_file'
+    : commandWhy(trace, classification, deps.cache, facts, savedResult);
   const answer = await promptDecision(
     deps,
     trace,
@@ -824,6 +833,13 @@ function modeDecision(
   if (trace.mode === 'plan')
     return { outcome: 'reject', denialClass: 'mode', reason: PLAN_REFUSAL };
   if (argv !== undefined) return askAboutCommand(request, argv, deps, trace, signal, live);
+  if (
+    request.action === 'fs_write' &&
+    deps.instructionFloor?.namesWrite(request, live, signal) === true
+  )
+    return promptDecision(deps, trace, 'instruction_file', request, false, signal, live).then(
+      (answer) => toDecision(answer, request, deps.cache, false),
+    );
 
   const ordinaryWrite =
     request.action === 'fs_write' &&

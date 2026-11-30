@@ -17,6 +17,7 @@ import {
   type ReportsPort,
 } from './report-port.js';
 import { reportRig } from './report.test-support.js';
+import { contextSurfacePort } from '../render/tui/surface-matrix/instruction-fixture.js';
 
 describe('parseReportLine', () => {
   it.each([
@@ -25,6 +26,7 @@ describe('parseReportLine', () => {
     ['/cost --release', { kind: 'cost', release: true }],
     ['/workflows', { kind: 'workflows' }],
     ['/help', { kind: 'help' }],
+    ['/context', { kind: 'context' }],
     ['  /agent  ', { kind: 'agent' }],
     ['\t/cost\t--release\t', { kind: 'cost', release: true }],
     ['/cost   --release', { kind: 'cost', release: true }],
@@ -45,6 +47,7 @@ describe('parseReportLine', () => {
     '/workflows list',
     '/help me',
     '/help --deep',
+    '/context --reload',
     '/doctor',
     '/AGENT',
     'agent',
@@ -58,7 +61,7 @@ describe('parseReportLine', () => {
   });
 
   it('only a /cost line carries release', () => {
-    for (const kind of ['agent', 'workflows', 'help'] as const)
+    for (const kind of ['agent', 'workflows', 'help', 'context'] as const)
       expect(parseReportLine(`/${kind}`)).not.toHaveProperty('release');
   });
 });
@@ -70,6 +73,7 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
       ['cost', '/cost', true],
       ['workflows', '/workflows', false],
       ['help', '/help', false],
+      ['context', '/context', false],
       // `/export`'s confirmation popup (ADR-0148 §10, MVP-11 unit 6): routed and opened as the reports are
       ['export', '/export', false],
     ]);
@@ -88,6 +92,7 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
         cost: { read: () => new Promise(() => undefined), release: vi.fn() },
         workflows: { read: () => new Promise(() => undefined) },
         help: { keys: [] },
+        context: contextSurfacePort,
         export: {
           prepare: () => ({ target: '.relavium/workflows/hello.relavium.yaml', overwrites: false }),
           commit: () => ({ target: '.relavium/workflows/hello.relavium.yaml' }),
@@ -111,14 +116,15 @@ describe('reportAvailable', () => {
     cost: { read: vi.fn(), release: vi.fn() },
     workflows: { read: vi.fn() },
     help: { keys: [] },
+    context: contextSurfacePort,
   };
 
-  it.each(['agent', 'cost', 'workflows', 'help'] as const)(
+  it.each(['agent', 'cost', 'workflows', 'help', 'context'] as const)(
     'a report is a popup only where its own member is wired: %s',
     (kind: ReportKind) => {
       expect(reportAvailable(full, kind)).toBe(true);
       expect(reportAvailable({ surface: 'standalone-chat' }, kind)).toBe(false);
-      for (const other of ['agent', 'cost', 'workflows', 'help'] as const) {
+      for (const other of ['agent', 'cost', 'workflows', 'help', 'context'] as const) {
         if (other === kind) continue;
         const only: ReportsPort = { surface: 'home-chat', [other]: full[other] };
         expect(reportAvailable(only, kind)).toBe(false);

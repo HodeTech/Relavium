@@ -62,6 +62,8 @@ export interface OverlayFlags {
   readonly question: boolean;
   /** A continue-checkpoint card is open (the chat store's). */
   readonly checkpoint: boolean;
+  /** An instruction consent sheet or its read-only inspection owns the chat's keys. */
+  readonly instructionConsent: boolean;
 }
 
 /** Nothing owns the keyboard: the base a host builds on, and what a test sets one flag over. */
@@ -79,6 +81,7 @@ export const NO_OVERLAYS: OverlayFlags = {
   review: false,
   question: false,
   checkpoint: false,
+  instructionConsent: false,
 };
 
 /**
@@ -177,6 +180,7 @@ const GATES: Readonly<Record<keyof OverlayFlags, readonly Gate[]>> = {
   review: ['pointer'],
   question: ['pointer'],
   checkpoint: ['pointer'],
+  instructionConsent: ['pointer', 'scrollKeys', 'screenSlot', 'stripPause'],
 };
 
 function isOverlayKind(key: string): key is keyof OverlayFlags {
@@ -240,7 +244,7 @@ export function pasteFlagsFrom(flags: OverlayFlags): OverlayPasteFlags {
     paletteOpen: flags.palette,
     searchOpen: flags.search,
     mentionOpen: flags.mention,
-    approvalPending: flags.approval || flags.review,
+    approvalPending: flags.approval || flags.review || flags.instructionConsent,
   };
 }
 
@@ -306,7 +310,10 @@ export function holdsCustody(flags: OverlayFlags): boolean {
 }
 
 /** The four cards, which a store snapshot sets. */
-export type CardFlags = Pick<OverlayFlags, 'approval' | 'review' | 'question' | 'checkpoint'>;
+export type CardFlags = Pick<
+  OverlayFlags,
+  'approval' | 'review' | 'question' | 'checkpoint' | 'instructionConsent'
+>;
 
 /** The cards a chat store's snapshot holds (`undefined` with no chat): each is the presence of its field. */
 export function cardFlagsFrom(
@@ -316,6 +323,7 @@ export function cardFlagsFrom(
         readonly review: unknown;
         readonly question: unknown;
         readonly checkpoint: unknown;
+        readonly instructionConsent?: unknown;
       }
     | undefined,
 ): CardFlags {
@@ -324,5 +332,6 @@ export function cardFlagsFrom(
     review: snapshot?.review !== undefined,
     question: snapshot?.question !== undefined,
     checkpoint: snapshot?.checkpoint !== undefined,
+    instructionConsent: snapshot?.instructionConsent !== undefined,
   };
 }

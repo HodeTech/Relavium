@@ -1,0 +1,80 @@
+import { sanitizeModelBoundText } from '@relavium/shared';
+
+import type { InstructionSource } from '../../../instructions/discover.js';
+import { measureInstructions, type InstructionSnapshot } from '../../../instructions/loader.js';
+import type { ContextPort } from '../../../popups/context-port.js';
+import { prepareInstructionCard } from '../instruction-consent-card.js';
+
+const body = 'Use a small local test fixture.\n';
+const source: InstructionSource = {
+  kind: 'source',
+  layer: 'project',
+  rootKey: 'a'.repeat(64),
+  path: 'AGENTS.md',
+  ledgerPath: 'AGENTS.md',
+  depth: 0,
+  aliases: [],
+  bytes: Buffer.from(body),
+  normalizedText: body,
+  sha256: 'b'.repeat(64),
+  realDigest: 'c'.repeat(64),
+  linkTarget: undefined,
+  model: sanitizeModelBoundText(body),
+  tokens: 8,
+};
+
+export function instructionRequest(hidden = false) {
+  const inspected = hidden ? 'Use a small local fi\u200Bxture.\n' : body;
+  return prepareInstructionCard({
+    questions: [
+      {
+        source: hidden
+          ? {
+              ...source,
+              bytes: Buffer.from(inspected),
+              normalizedText: inspected,
+              model: sanitizeModelBoundText(inspected),
+            }
+          : source,
+        verdict: { kind: 'needs_consent', reasons: hidden ? ['new', 'invisible'] : ['new'] },
+      },
+    ],
+    purpose: 'load',
+    ledgerUnreadable: false,
+  });
+}
+
+const entry = { status: 'loaded', source, verdict: { kind: 'approved' } } as const;
+const snapshot: InstructionSnapshot = {
+  root: undefined,
+  off: undefined,
+  entries: [entry],
+  paths: [],
+  notices: [],
+  budget: {
+    parts: [{ source, text: body, grant: 8, shedPriority: 0, cut: false }],
+    omitted: [],
+    footer: undefined,
+    tokens: 8,
+  },
+  chainCut: false,
+  ledger: undefined,
+  consent: 'ledger',
+};
+
+export const contextSurfacePort: ContextPort = {
+  read: () =>
+    Promise.resolve({
+      snapshot,
+      rows: [
+        { entry, changed: false, cut: false, omitted: false, mayApprove: false, mayWithdraw: true },
+      ],
+      budget: 8_000,
+      driftLimit: 40,
+      reconfirmDays: 90,
+      totals: measureInstructions(snapshot, new Set()),
+    }),
+  reload: () => Promise.resolve(),
+  approve: () => Promise.resolve('stale'),
+  withdraw: () => false,
+};

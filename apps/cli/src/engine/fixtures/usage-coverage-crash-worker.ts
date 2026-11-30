@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { noInstructions } from '../../instructions/options.js';
 import { writeSync } from 'node:fs';
 import { WorkflowEngine, createAgentNodeExecutor, parseWorkflow } from '@relavium/core';
 import {
@@ -275,6 +276,7 @@ async function runSession() {
   };
   const built = await buildChatSession({
     requestContext: 'none',
+    instructions: noInstructions,
     chat,
     agent,
     agentRef: undefined,

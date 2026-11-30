@@ -55,6 +55,7 @@ export interface ChatModeEnv {
   readonly commandSessionGrants?: boolean;
   readonly verifyScripts?: readonly string[];
   readonly decisionLog?: TurnPolicyDeps['decisionLog'];
+  readonly instructionFloor: TurnPolicyDeps['instructionFloor'];
   /** The directory a command runs in (the session workspace), shown on its card and the anchor of its protected-path check. */
   readonly commandCwd: string;
   /** What the card shortens that directory against (the project and the home); `undefined` ⇒ the card draws it as it is. A required key: see {@link TurnPolicyDeps.commandPaths}. */
@@ -83,6 +84,7 @@ export interface MakeChatModeEnvOptions {
   readonly commandSessionGrants?: boolean;
   readonly verifyScripts?: readonly string[];
   readonly decisionLog?: TurnPolicyDeps['decisionLog'];
+  readonly instructionFloor: TurnPolicyDeps['instructionFloor'];
   /** Where a note for the person goes (a Remember that could not be written). */
   readonly notify?: (message: string) => void;
 }
@@ -105,6 +107,7 @@ export function makeChatModeEnv(opts: MakeChatModeEnvOptions): ChatModeEnv {
       : { commandSessionGrants: opts.commandSessionGrants }),
     ...(opts.verifyScripts === undefined ? {} : { verifyScripts: [...opts.verifyScripts] }),
     decisionLog: opts.decisionLog,
+    instructionFloor: opts.instructionFloor,
     commandCwd: opts.workspaceDir,
     commandPaths: opts.commandPaths,
     ...(opts.notify === undefined ? {} : { notify: opts.notify }),
@@ -163,6 +166,7 @@ export function applyChatMode(
     decisionLog: env.decisionLog,
     commandCwd: env.commandCwd,
     commandPaths: env.commandPaths,
+    instructionFloor: env.instructionFloor,
     ...(env.notify === undefined ? {} : { notify: env.notify }),
     canAsk: interactive, // no TTY / no approver ⇒ the governed tools are hidden, as in plan
   });

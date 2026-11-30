@@ -161,9 +161,14 @@ describe.skipIf(process.platform === 'win32')(
             nativeCloseDelivered: true,
             nativeAcknowledged: true,
             activeOwners: 0,
-            stderr: plainChat
-              ? 'Workspace context sent · no project in this directory · /cost\n'
-              : '',
+            stderr: [
+              ...(mode.startsWith('agent-')
+                ? []
+                : ['Not a project folder: only your global files apply\n']),
+              ...(plainChat
+                ? ['Workspace context sent · no project in this directory · /cost\n']
+                : []),
+            ].join(''),
           });
           confirmedNativeClose = true;
           if (!mode.startsWith('agent-')) {

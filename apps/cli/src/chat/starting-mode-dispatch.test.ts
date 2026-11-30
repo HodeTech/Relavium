@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { noInstructions } from '../instructions/options.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -74,6 +75,7 @@ describe('starting auto at the real captured-turn final dispatch gate', () => {
     let discards = 0;
     const built = await buildChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       startingMode: authority.resolve(() => auto),
       chat: resolveConfig({}).chat,
       operatorHomeDir: workspace,

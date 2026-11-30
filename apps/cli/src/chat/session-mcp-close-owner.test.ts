@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { noInstructions } from '../instructions/options.js';
 import { resolveConfig } from '../config/resolve.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { buildChatSession } from './session-host.js';
@@ -23,6 +24,7 @@ async function fixture(refuseCore = false) {
   const built = await owner.build(async (workOwner) => {
     const actual = await buildChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       workOwner,
       chat: resolveConfig({}).chat,
       agentRef: undefined,

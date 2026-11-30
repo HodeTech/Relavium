@@ -11,6 +11,7 @@ import {
 } from './common.js';
 import { validateDeclaredEnv } from './declared-env.js';
 import { FS_ROOT_LIMITS } from './fs-root-limits.js';
+import { foldPathComponent } from './fs-path-component.js';
 export { FS_ROOT_LIMITS } from './fs-root-limits.js';
 import {
   CHAT_MODES,
@@ -160,12 +161,63 @@ export const McpServerRegistrationSchema = z
   });
 export type McpServerRegistration = z.infer<typeof McpServerRegistrationSchema>;
 
+export const INSTRUCTION_DEFAULTS = Object.freeze({
+  maxTokens: 8_000,
+  maxFileTokens: 4_000,
+  silentDriftLines: 40,
+  reconfirmDays: 90,
+});
+
+const InstructionBudgetSchema = z.number().int().min(256).max(32_000);
+const ExtraInstructionPathSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .refine(
+    (path) =>
+      !/[\\:\p{Cc}\p{Cf}]/u.test(path) &&
+      path.split('/').every((part) => foldPathComponent(part) !== ''),
+    'use a relative POSIX path with nonempty components',
+  )
+  .refine((path) => {
+    const folded = path.split('/').map(foldPathComponent).join('/');
+    return folded !== 'agents.md' && folded !== 'agents.local.md';
+  }, 'the standard instruction filenames are loaded separately');
+
+const OperatorInstructionsSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    load_global: z.boolean().optional(),
+    max_tokens: InstructionBudgetSchema.optional(),
+    max_file_tokens: z.number().int().min(200).max(32_000).optional(),
+    extra_files: z
+      .array(ExtraInstructionPathSchema)
+      .max(8)
+      .refine(
+        (paths) =>
+          new Set(paths.map((path) => path.split('/').map(foldPathComponent).join('/'))).size ===
+          paths.length,
+        'instruction filenames must be distinct',
+      )
+      .optional(),
+    silent_drift_lines: z.number().int().min(0).max(1_000).optional(),
+    reconfirm_days: z.number().int().min(0).max(365).optional(),
+  })
+  .strict()
+  .refine(
+    ({ max_tokens, max_file_tokens }) =>
+      max_file_tokens === undefined ||
+      max_file_tokens <= (max_tokens ?? INSTRUCTION_DEFAULTS.maxTokens),
+    { path: ['max_file_tokens'], message: 'max_file_tokens must not exceed max_tokens' },
+  );
+
 /** `~/.relavium/config.toml` — global preferences + MCP registrations.
  *  `.strict()`: a typo in a committed config key fails loudly rather than being silently dropped —
  *  config files are strict too per ADR-0033 (which amends ADR-0023's config carve-out). */
 export const GlobalConfigSchema = z
   .object({
     update_channel: UpdateChannelSchema.optional(),
+    instructions: OperatorInstructionsSchema.optional(),
     /**
      * The model-metadata catalog ([ADR-0071](../../../docs/decisions/0071-models-dev-as-the-model-metadata-source.md) §4).
      *
@@ -391,6 +443,7 @@ export const ProjectConfigSchema = z
       .optional(),
     variables: z.record(z.string(), z.string()).optional(),
     chat: ChatConfigSchema,
+    instructions: z.object({ max_tokens: InstructionBudgetSchema.optional() }).strict().optional(),
     // Project-scoped MCP registrations merge with the global ones (config-spec.md §resolution).
     mcp_servers: z.array(McpServerRegistrationSchema).optional(),
   })

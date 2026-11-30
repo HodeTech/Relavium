@@ -1,0 +1,132 @@
+import { estimateTextTokens } from '@relavium/llm';
+import { sanitizeModelBoundText } from '@relavium/shared';
+
+import type { ResolvedInstructionsConfig } from '../config/resolve.js';
+import { addedInstructionCommand, findInstructionAddresses } from './detection-rules.js';
+import type { InstructionSource } from './discover.js';
+import type { SavedInstructionConsent } from './ledger-records.js';
+import { diffInstructionLines, type InstructionLineDiff } from './line-diff.js';
+import { decodeInstructionText } from './text.js';
+
+const DAY_MS = 86_400_000;
+
+export type InstructionRiskReason =
+  | 'new'
+  | 'invisible'
+  | 'url'
+  | 'command'
+  | 'drift'
+  | 'growth'
+  | 'symlink'
+  | 'age'
+  | 'baseline_missing';
+
+export type InstructionVerdict =
+  | { readonly kind: 'trusted_by_flag' | 'notify_only' | 'approved' }
+  | { readonly kind: 'skipped'; readonly reason: 'not_approved' }
+  | {
+      readonly kind: 'auto_accepted';
+      readonly changed: number;
+      readonly baselineId: string;
+      readonly diff?: InstructionLineDiff;
+    }
+  | {
+      readonly kind: 'needs_consent';
+      readonly reasons: readonly InstructionRiskReason[];
+      readonly diff?: InstructionLineDiff;
+      readonly newTargets?: readonly string[];
+      readonly approvedAt?: string;
+    };
+
+interface Evaluation {
+  readonly mode: 'headless' | 'interactive' | 'trust_flag';
+  readonly saved: SavedInstructionConsent | undefined;
+  readonly now: number;
+  readonly config: Pick<ResolvedInstructionsConfig, 'silentDriftLines' | 'reconfirmDays'>;
+  readonly readBaseline: (hash: string) => Uint8Array | undefined;
+}
+
+function additions(lines: readonly string[], changed: readonly number[], original: string) {
+  const added = changed.map((index) => lines[index] ?? '').join('\n');
+  const proposed = findInstructionAddresses(added);
+  const old = proposed.size === 0 ? undefined : findInstructionAddresses(original);
+  const newTargets = [...proposed].filter((address) => old?.has(address) !== true);
+  const reasons: InstructionRiskReason[] = [];
+  if (sanitizeModelBoundText(added).findings.length !== 0) reasons.push('invisible');
+  if (newTargets.length > 0) reasons.push('url');
+  if (addedInstructionCommand(lines, new Set(changed))) reasons.push('command');
+  return { reasons, newTargets };
+}
+
+export function evaluateInstruction(
+  source: InstructionSource,
+  evidence: Evaluation,
+): InstructionVerdict {
+  const { mode, saved, config } = evidence;
+  if (mode === 'trust_flag') return { kind: 'trusted_by_flag' };
+  const exact =
+    saved?.approvals.some(
+      ({ sha256, real }) => sha256 === source.sha256 && real === source.realDigest,
+    ) === true;
+  if (mode === 'headless')
+    return exact ? { kind: 'approved' } : { kind: 'skipped', reason: 'not_approved' };
+  if (source.layer === 'global') return { kind: 'notify_only' };
+
+  const baseline = saved?.baseline;
+  if (baseline === undefined) {
+    const lines = source.normalizedText.split('\n');
+    const signals = additions(
+      lines,
+      lines.map((_, index) => index),
+      '',
+    );
+    return {
+      kind: 'needs_consent',
+      reasons: ['new', ...signals.reasons],
+      newTargets: signals.newTargets,
+    };
+  }
+  if (
+    config.reconfirmDays > 0 &&
+    evidence.now - Date.parse(baseline.ts) > config.reconfirmDays * DAY_MS
+  )
+    return { kind: 'needs_consent', reasons: ['age'], approvedAt: baseline.ts };
+  if (exact) return { kind: 'approved' };
+
+  const exactAuto = saved?.autoAcceptances.findLast(
+    ({ sha256, real }) => sha256 === source.sha256 && real === source.realDigest,
+  );
+  if (exactAuto !== undefined)
+    return { kind: 'auto_accepted', changed: exactAuto.drift, baselineId: baseline.id };
+  if (
+    baseline.real !== source.realDigest ||
+    saved?.approvals.some(({ sha256 }) => sha256 === source.sha256) === true ||
+    saved?.autoAcceptances.some(({ sha256 }) => sha256 === source.sha256) === true
+  )
+    return { kind: 'needs_consent', reasons: ['symlink'] };
+
+  const prior = evidence.readBaseline(baseline.sha256);
+  const previous = prior === undefined ? undefined : decodeInstructionText(prior);
+  if (prior === undefined || previous === undefined)
+    return { kind: 'needs_consent', reasons: ['baseline_missing'] };
+  const diff = diffInstructionLines(previous, source.normalizedText, config.silentDriftLines);
+  const { reasons, newTargets } =
+    diff.kind === 'known'
+      ? additions(diff.lines, diff.added, previous)
+      : { reasons: [], newTargets: [] };
+  if (
+    diff.kind === 'unknown' ||
+    config.silentDriftLines === 0 ||
+    diff.changed > config.silentDriftLines
+  )
+    reasons.push('drift');
+  const previousTokens = estimateTextTokens(sanitizeModelBoundText(previous).text);
+  if (
+    source.bytes.length * 4 > prior.length * 5 ||
+    (source.bytes.length >= prior.length && source.tokens - previousTokens > 1_500)
+  )
+    reasons.push('growth');
+  if (reasons.length !== 0 || diff.kind === 'unknown')
+    return { kind: 'needs_consent', reasons, diff, newTargets, approvedAt: baseline.ts };
+  return { kind: 'auto_accepted', changed: diff.changed, baselineId: baseline.id, diff };
+}

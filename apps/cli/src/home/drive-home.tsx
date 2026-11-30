@@ -1,5 +1,6 @@
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { runHomeProjectInit } from './project-init.js';
+import { prepareInstructionInit } from '../instructions/init.js';
 import {
   RESUME_ANOTHER_DIRECTORY,
   RESUME_RESTORING,
@@ -140,6 +141,7 @@ import {
 import type { KeychainStore } from '../secrets/keychain.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import { askUserOption, createAskUserPort } from '../chat/ask-user-port.js';
+import { instructionsOptionFor } from '../instructions/options.js';
 import { assertRenderStoreAgree, type TranscriptEntry } from '../render/tui/session-view-model.js';
 import { lazyMentionReader, scopedMentionReader } from './mention-reader.js';
 import {
@@ -848,6 +850,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         readConfig: () => {
           startingModes.read(deps.global.cwd);
         },
+        instructions: {
+          cwd: deps.global.cwd,
+          home: homeDir,
+          config: () => startingModes.read(deps.global.cwd).config.instructions,
+        },
         operatorHomeDir: homeDir,
         ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
         cwd: deps.global.cwd,
@@ -1012,6 +1019,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             noticeSurface: noticeSurfaceOf('home-chat'), // the Home-hosted chat is read in the TUI
             readConfig: () => {
               startingModes.read(built.context.workingDir);
+            },
+            instructions: {
+              cwd: built.context.workingDir,
+              home: homeDir,
+              config: () => config.instructions,
+              session: built.instructions,
             },
             operatorHomeDir: homeDir,
             ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
@@ -1389,6 +1402,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const build = (workOwner?: SessionWorkOwner) =>
           (deps.buildSession ?? buildChatSession)({
             requestContext: 'chat',
+            instructions: instructionsOptionFor(
+              start.loaded.config.instructions,
+              {},
+              askPort.instructions,
+            ),
             onRequestContextFault: (notice) => {
               store.notice(notice);
             },
@@ -1558,6 +1576,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const build = (workOwner?: SessionWorkOwner) =>
           (deps.buildResumedSession ?? buildResumedChatSession)({
             requestContext: 'chat',
+            instructions: instructionsOptionFor(
+              start.loaded.config.instructions,
+              {},
+              askPort.instructions,
+            ),
             ...(contextState === undefined ? {} : { requestContextState: contextState }),
             onRequestContextFault: noteToStore,
             onRequestContextSent: noteToStore,
@@ -2343,6 +2366,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ui: nativePrompt.ui,
             flushVisible,
             assertAdmitting: assertHomeAdmitting,
+            prepareInstructions: () => prepareInstructionInit(deps.global.cwd, homeDir, now),
           });
         },
         providerSetup: {

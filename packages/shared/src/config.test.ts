@@ -5,6 +5,42 @@ import { GlobalConfigSchema, McpServerRegistrationSchema, ProjectConfigSchema } 
 import { MCP_CONNECT_TIMEOUT_CEILING_MS } from './constants.js';
 
 describe('config schemas', () => {
+  it('keeps instruction preferences operator-owned except for a repository token budget', () => {
+    const instructions = {
+      enabled: false,
+      load_global: false,
+      max_tokens: 256,
+      max_file_tokens: 200,
+      extra_files: ['guides/build.md', 'notes with spaces.md'],
+      silent_drift_lines: 0,
+      reconfirm_days: 0,
+    };
+    expect(GlobalConfigSchema.safeParse({ instructions }).success).toBe(true);
+    expect(ProjectConfigSchema.safeParse({ instructions }).success).toBe(false);
+    expect(ProjectConfigSchema.safeParse({ instructions: { max_tokens: 256 } }).success).toBe(true);
+    expect(
+      GlobalConfigSchema.safeParse({ instructions: { max_tokens: 256, max_file_tokens: 257 } })
+        .success,
+    ).toBe(false);
+  });
+
+  it.each(
+    [
+      ['../handbook.md'],
+      ['/handbook.md'],
+      ['C:/handbook.md'],
+      ['docs\\handbook.md'],
+      ['docs//handbook.md'],
+      ['agents.md'],
+      ['AGENTS.local.md'],
+      ['docs/handbook.md', 'Docs/HANDBOOK.md.'],
+      ['x'.repeat(129)],
+      Array.from({ length: 9 }, (_, index) => `handbook-${String(index)}.md`),
+    ].map((extra_files) => ({ extra_files })),
+  )('rejects invalid instruction extras $extra_files', (instructions) => {
+    expect(GlobalConfigSchema.safeParse({ instructions }).success).toBe(false);
+  });
+
   it('keeps verify scripts and the attention bell owned by the operator', () => {
     const preferences = { verify_scripts: ['test', 'check:types'], attention_bell: false };
     expect(GlobalConfigSchema.safeParse({ preferences }).success).toBe(true);

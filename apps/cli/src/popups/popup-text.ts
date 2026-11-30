@@ -10,8 +10,7 @@
  * Nothing here is loaded until the person first opens a popup (`doctor-port.ts`, `report-port.ts`).
  */
 
-import { inertLegendText } from '../render/tui/legend.js';
-import { authorLine } from '../render/tui/run-card-model.js';
+import { scrubConsentText } from '../render/tui/run-card-model.js';
 import { clipLine } from '../render/tui/sheet-frame.js';
 import { displayWidth, wrapWords } from '../render/tui/viewport.js';
 import { POPUP_FLOOR, POPUP_NOTICE_MAX_COLUMNS, popupInnerWidth } from './geometry.js';
@@ -25,7 +24,7 @@ export const POPUP_TEXT_COLUMNS = popupInnerWidth(POPUP_FLOOR.columns, 'standard
  * server or a catalog wrote, wherever it is drawn or copied.
  */
 export function scrubPopupText(text: string): string {
-  return inertLegendText(authorLine(text));
+  return scrubConsentText(text);
 }
 
 /**

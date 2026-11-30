@@ -46,6 +46,7 @@ function isDirectory(path: string): boolean {
 export function findProjectConfigDir(
   startCwd: string,
   home: string = homedir(),
+  maxDirectories = Number.POSITIVE_INFINITY,
 ): string | undefined {
   const allowed = projectBoundary(home);
   if (allowed === undefined)
@@ -54,7 +55,7 @@ export function findProjectConfigDir(
       'The global configuration directory could not be resolved safely. Check directory access and symbolic links before retrying.',
     );
   let current = resolve(startCwd);
-  for (;;) {
+  for (let visited = 0; visited < maxDirectories; visited += 1) {
     // Stop at home, including canonical aliases, and never walk out of global state.
     if (!allowed(current)) return undefined;
     const candidate = join(current, '.relavium');
@@ -67,6 +68,7 @@ export function findProjectConfigDir(
     }
     current = parent;
   }
+  return undefined;
 }
 
 /** Resolve existing ancestors with Node's realpath primitive; an unresolved link is never evidence of safety. */

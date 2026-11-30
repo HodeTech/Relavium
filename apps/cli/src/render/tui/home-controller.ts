@@ -466,7 +466,12 @@ export function homeNativeActionRefusal(
   const cards = cardFlagsFrom(next.session?.store.getSnapshot());
   return popupRefusal({
     starting: next.mode === 'loading',
-    cards: cards.approval || cards.review || cards.question || cards.checkpoint,
+    cards:
+      cards.approval ||
+      cards.review ||
+      cards.question ||
+      cards.checkpoint ||
+      cards.instructionConsent,
     sheet: next.exitGuard !== undefined || next.screen?.kind === 'gate-card',
     turn: homeTurnFacts(next),
     armed: next.interruptArmed,

@@ -140,6 +140,7 @@ async function outcomeOf(
     prompt,
     cache,
     commandPaths: undefined,
+    instructionFloor: undefined,
     decisionLog: undefined,
     commandGrants: { matches: () => standing !== 'none', standing: () => standing },
   });

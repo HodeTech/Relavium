@@ -1096,6 +1096,13 @@ describe('every /command a TUI string names exists, and is offered where the str
     for (const [file, scan] of FILES) {
       if (isShellOnly(file)) continue;
       for (const literal of scan.literals) {
+        // Closing marker for the provider request protocol. It never appears in a CLI help surface.
+        if (
+          file === 'chat/request-context-port.ts' &&
+          (literal.text.startsWith('</relavium-context:') ||
+            literal.text.startsWith('&lt;/relavium-context:'))
+        )
+          continue;
         // A literal that is the command alone (`'/exit'`, a unit suffix `'/s'`) is a key or a table cell, not a sentence.
         if (/^\/[a-z-]*$/u.test(literal.text)) continue;
         for (const match of literal.text.matchAll(SLASH_COMMAND)) {

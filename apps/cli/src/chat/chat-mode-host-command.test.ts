@@ -27,6 +27,7 @@ function wire(options: {
   const policies: unknown[] = [];
   const env = makeChatModeEnv({
     commandPaths: undefined,
+    instructionFloor: undefined,
     session: { setTurnPolicy: (policy) => void policies.push(policy) },
     tools: [],
     workspaceDir: '/work/project',
@@ -89,6 +90,7 @@ describe('where no one can answer, run_command is not advertised (ADR-0118 §4)'
     const policies: { advertise?: (id: string) => boolean }[] = [];
     const env = makeChatModeEnv({
       commandPaths: undefined,
+      instructionFloor: undefined,
       interactive: false,
       session: { setTurnPolicy: (policy) => void policies.push(policy as never) },
       tools: [

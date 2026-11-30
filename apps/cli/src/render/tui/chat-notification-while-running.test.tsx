@@ -1,5 +1,6 @@
 import './force-color.js';
 
+import { noInstructions } from '../../instructions/options.js';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -146,6 +147,7 @@ describe.each(HOSTS)(
       dirs.push(workspace);
       const built = await buildChatSession({
         requestContext: 'none',
+        instructions: noInstructions,
         chat: resolveConfig({}).chat,
         operatorHomeDir: workspace,
         outputStoreFactory: () => Promise.resolve(undefined),

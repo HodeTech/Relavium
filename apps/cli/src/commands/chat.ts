@@ -77,6 +77,7 @@ import { formatDoctorReport, runDoctorChecks, type DoctorProbes } from '../chat/
 import type { DoctorPort } from '../popups/doctor-port.js';
 import type { Announce } from '../popups/notifications.js';
 import type { ReportMembers, ReportsPort, WorkflowsReading } from '../popups/report-port.js';
+import { createContextPort } from '../popups/context-port.js';
 import {
   effortAnnouncement,
   type ModelsSettingsPort,
@@ -231,6 +232,11 @@ import { agentNotice } from '../chat/agent-notice.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import { withGlyphForm } from '../render/tui/glyphs.js';
 import { askUserOption, createAskUserPort } from '../chat/ask-user-port.js';
+import {
+  assertInstructionFlags,
+  instructionsOptionFor,
+  type InstructionFlags,
+} from '../instructions/options.js';
 import { createMentionReader, type MentionReader } from '../render/tui/mention.js';
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import { sanitizeUntrustedInline, stringifyJsonLine } from '../render/sanitize.js';
@@ -249,7 +255,7 @@ import {
  * canonical **exit code 4**. Pre-session faults (config / unknown agent) throw a typed `CliError` (exit 2).
  */
 
-export interface ChatCommandArgs {
+export interface ChatCommandArgs extends InstructionFlags {
   /** `--agent <ref>` (path or bare id); `undefined` ⇒ the built-in default agent over `[chat].default_model`. */
   readonly agent: string | undefined;
 }
@@ -605,7 +611,7 @@ export interface ChatCommandDeps {
   readonly uuid?: () => string;
 }
 
-export interface ChatResumeCommandArgs {
+export interface ChatResumeCommandArgs extends InstructionFlags {
   /** The persisted session to reload + continue (`relavium chat-resume <sessionId>`). */
   readonly sessionId: string | undefined;
   readonly continueLatest?: true;
@@ -888,6 +894,7 @@ async function chatCommandBody(
   deps: ChatCommandDeps,
   ownership?: SessionChatLifetime,
 ): Promise<ExitCode> {
+  assertInstructionFlags(args);
   const effectAttention = createChatEffectAttention(
     deps.io,
     chatIsInteractive(deps.io, deps.global),
@@ -974,6 +981,12 @@ async function chatCommandBody(
       const build = (workOwner?: SessionWorkOwner) =>
         (deps.buildSession ?? buildChatSession)({
           requestContext: 'chat',
+          deferInstructionsUntilPaint: true,
+          instructions: instructionsOptionFor(
+            config.instructions,
+            args,
+            chatIsInteractive(deps.io, deps.global) ? askPort.instructions : undefined,
+          ),
           onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
           ...(deps.global.json
             ? {}
@@ -1111,6 +1124,12 @@ async function chatCommandBody(
           readConfig: () => {
             startingModes.read(built.context.workingDir);
           },
+          instructions: {
+            cwd: built.context.workingDir,
+            home: homeDir,
+            config: () => config.instructions,
+            session: built.instructions,
+          },
           operatorHomeDir: homeDir,
           ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
           cwd: deps.global.cwd,
@@ -1126,6 +1145,7 @@ async function chatCommandBody(
       // verbatim, invariant across swaps), MCP reconnected, store/totals empty, over the SHARED db. The contract is
       // shared with `chat-resume` via createClearRebuild so it cannot drift.
       const rebuild = createClearRebuild({
+        instructionFlags: args,
         onEffectAttention: effectAttention.note,
         startingModes,
         homeDir,
@@ -1156,6 +1176,7 @@ async function chatCommandBody(
       // The `/models` reseat rebuild (ADR-0059) — a NEW-model session carrying the transcript. It reloads the
       // just-ended session from the SHARED db, so it does not close over `built.agent` (the reseat swaps the model).
       const reseatRebuild = createReseatRebuild({
+        instructionFlags: args,
         onEffectAttention: effectAttention.note,
         startingModes,
         homeDir,
@@ -1248,6 +1269,7 @@ async function chatResumeCommandBody(
   deps: ChatResumeCommandDeps,
   ownership?: SessionChatLifetime,
 ): Promise<ExitCode> {
+  assertInstructionFlags(args);
   const effectAttention = createChatEffectAttention(
     deps.io,
     chatIsInteractive(deps.io, deps.global),
@@ -1498,6 +1520,12 @@ async function chatResumeCommandBody(
       const build = (workOwner?: SessionWorkOwner) =>
         (deps.buildResumedSession ?? buildResumedChatSession)({
           requestContext: 'chat',
+          deferInstructionsUntilPaint: true,
+          instructions: instructionsOptionFor(
+            config.instructions,
+            args,
+            chatIsInteractive(deps.io, deps.global) ? askPort.instructions : undefined,
+          ),
           onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
           ...(deps.global.json
             ? {}
@@ -1614,6 +1642,12 @@ async function chatResumeCommandBody(
         readConfig: () => {
           startingModes.read(built.context.workingDir);
         },
+        instructions: {
+          cwd: built.context.workingDir,
+          home: homeDir,
+          config: () => config.instructions,
+          session: built.instructions,
+        },
         operatorHomeDir: homeDir,
         ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
         cwd: deps.global.cwd,
@@ -1628,6 +1662,7 @@ async function chatResumeCommandBody(
     // The `/clear` (ADR-0062 §7) re-drive rebuild: a FRESH session (NOT a re-resume) bound to the resumed agent —
     // `built.agent` is the frozen snapshot agent (no on-disk ref), passed verbatim. Same shared contract as `chat`.
     const rebuild = createClearRebuild({
+      instructionFlags: args,
       onEffectAttention: effectAttention.note,
       startingModes,
       homeDir,
@@ -1657,6 +1692,7 @@ async function chatResumeCommandBody(
     // The `/models` reseat rebuild (ADR-0059) — a NEW-model session carrying the transcript, over the SHARED db.
     // Reloads the just-ended session (which may itself already be a resume), so it needs no captured agent.
     const reseatRebuild = createReseatRebuild({
+      instructionFlags: args,
       onEffectAttention: effectAttention.note,
       startingModes,
       homeDir,
@@ -1690,7 +1726,10 @@ async function chatResumeCommandBody(
         store,
         persister,
         doctorProbes,
-        startSession: () => built.announceContextLoaded?.(),
+        startSession: () => {
+          if (!chatIsInteractive(deps.io, deps.global) || built.instructions?.option.mode === 'off')
+            built.announceContextLoaded?.();
+        },
         ...(missingKey === undefined ? {} : { sendGuard: missingKeyGuard(providers, missingKey) }),
         onActivated: (isActive, flushNotice) => {
           if (missingKey !== undefined) store.notice(resumeMissingKeyNotice(providers, missingKey));
@@ -1923,6 +1962,7 @@ export function createChatModeControl(
     | 'startingMode'
     | 'verifyScripts'
     | 'attentionBell'
+    | 'instructionFloor'
   >,
   store: ChatStoreController,
   opts: {
@@ -1970,6 +2010,7 @@ export function createChatModeControl(
     tools: built.tools,
     workspaceDir: built.context.workingDir,
     commandPaths: opts.commandPaths,
+    instructionFloor: built.instructionFloor,
     decisionLog: opts.decisionLog,
     ...(built.verifyScripts === undefined ? {} : { verifyScripts: built.verifyScripts }),
     ...(built.fsPolicy === undefined ? {} : { fsPolicy: built.fsPolicy }),
@@ -2514,6 +2555,23 @@ export function createChatLineHandler(
     managePermissions: () => {
       emitOutput(PERMISSIONS_NOT_AVAILABLE);
     },
+    showContext: async () => {
+      if ((await built.instructions?.ready()) === false) return;
+      const facts = built.instructions?.facts().instructions;
+      const snapshot = built.instructions?.loader.current();
+      if (snapshot?.off === 'by_choice' || snapshot?.off === 'disabled') {
+        emitOutput('Instructions are off for this chat.');
+      } else if (
+        facts === undefined ||
+        (facts.sources === 0 && facts.skipped === 0 && facts.truncated === 0)
+      ) {
+        emitOutput('Instructions · none found');
+      } else {
+        emitOutput(
+          `Instructions · ${String(facts.sources)} loaded · ${String(facts.tokens)} estimated tokens · ${String(facts.skipped)} skipped · ${String(facts.truncated)} cut`,
+        );
+      }
+    },
     showCost: (release = false) => {
       // `--release` FIRST, so the panel below renders the post-release state rather than the amount the user
       // just cleared (#W15-3). Both halves, in this order: the durable columns (which is what a resumed
@@ -2828,6 +2886,7 @@ export function createChatLineHandler(
       emitOutput(refusal);
       return;
     }
+    if ((await built.instructions?.ready()) === false || stop) return;
     // `display` is the COMPACT transcript form (prose + chip note) when a message carried `@`/`!` attachments; the
     // model + the durable transcript get the full framed `line` (resume fidelity), the live transcript the compact one.
     store.appendUser(display ?? line);
@@ -2900,6 +2959,9 @@ export function createChatLineHandler(
             },
           },
           help: { keys: Object.values(CHAT_KEYS) },
+          context: createContextPort(built.instructions, built.publishContextLoaded, (text) =>
+            announcer?.(text),
+          ),
           // `/export` asks first (ADR-0148 §10, OD-10): where the scaffold would go, worked out and not written, then this session's own
           // `/export` write at the answer, the file named project-relative and a fault in the product's words. Nothing reaches the transcript.
           export: {
@@ -2977,6 +3039,7 @@ export function createChatLineHandler(
  * function's to close — the caller's outer {@link runReplLoop} finally owns it across every swap.
  */
 interface FreshChatWiringDeps {
+  readonly instructionFlags: InstructionFlags;
   readonly startingModes: StartingModeRuntime;
   readonly homeDir: string;
   readonly chat: BuildChatSessionOptions['chat'];
@@ -3025,6 +3088,12 @@ async function buildFreshChatWiring(
   const build = (workOwner?: SessionWorkOwner) =>
     deps.buildSession({
       requestContext: 'chat',
+      deferInstructionsUntilPaint: true,
+      instructions: instructionsOptionFor(
+        start.loaded.config.instructions,
+        deps.instructionFlags,
+        chatIsInteractive(deps.io, deps.global) ? askPort.instructions : undefined,
+      ),
       onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
       ...(deps.global.json
         ? {}
@@ -3139,6 +3208,12 @@ async function buildFreshChatWiring(
     readConfig: () => {
       deps.startingModes.read(built.context.workingDir);
     },
+    instructions: {
+      cwd: built.context.workingDir,
+      home: deps.homeDir,
+      config: () => start.loaded.config.instructions,
+      session: built.instructions,
+    },
     operatorHomeDir: deps.homeDir,
     ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
     cwd: deps.cwd,
@@ -3177,6 +3252,7 @@ async function buildFreshChatWiring(
  * the {@link clearedNotice} saying the prior (still-resumable) session is saved.
  */
 function createClearRebuild(params: {
+  readonly instructionFlags: InstructionFlags;
   readonly onEffectAttention: NonNullable<BuildChatSessionOptions['onEffectAttention']>;
   readonly startingModes: StartingModeRuntime;
   readonly homeDir: string;
@@ -3201,6 +3277,7 @@ function createClearRebuild(params: {
   readonly altScreen?: boolean | undefined;
 }): () => Promise<ReplWiring> {
   const wiringDeps: FreshChatWiringDeps = {
+    instructionFlags: params.instructionFlags,
     startingModes: params.startingModes,
     homeDir: params.homeDir,
     chat: params.chat,
@@ -3317,6 +3394,7 @@ function seedResumedWiring(
  *  over the SHARED db. Mirrors {@link FreshChatWiringDeps} but RESUMES (carries the transcript) instead of starting
  *  fresh, and swaps the bound model (so it has no fixed `agent` — the agent is loaded from the just-ended record). */
 interface ReseatWiringDeps {
+  readonly instructionFlags: InstructionFlags;
   readonly startingModes: StartingModeRuntime;
   readonly homeDir: string;
   readonly chat: BuildChatSessionOptions['chat'];
@@ -3398,6 +3476,12 @@ async function buildReseatWiring(
   const build = (workOwner?: SessionWorkOwner) =>
     deps.buildResumedSession({
       requestContext: 'chat',
+      deferInstructionsUntilPaint: true,
+      instructions: instructionsOptionFor(
+        start.loaded.config.instructions,
+        deps.instructionFlags,
+        chatIsInteractive(deps.io, deps.global) ? askPort.instructions : undefined,
+      ),
       ...(contextState === undefined ? {} : { requestContextState: contextState }),
       onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
       ...(deps.global.json
@@ -3471,6 +3555,12 @@ async function buildReseatWiring(
     readConfig: () => {
       deps.startingModes.read(resumed.context.workingDir);
     },
+    instructions: {
+      cwd: resumed.context.workingDir,
+      home: deps.homeDir,
+      config: () => start.loaded.config.instructions,
+      session: resumed.instructions,
+    },
     operatorHomeDir: deps.homeDir,
     ...(resumed.workOwner === undefined ? {} : { workOwner: resumed.workOwner }),
     cwd: deps.global.cwd,
@@ -3493,7 +3583,10 @@ async function buildReseatWiring(
     doctorProbes,
     // A resumed session already landed at idle inside AgentSession.resume; start() would throw + re-emitting
     // session:started would double a lifecycle event. Wait for the reseated driver's live notice sink.
-    startSession: () => resumed.announceContextLoaded?.(),
+    startSession: () => {
+      if (!chatIsInteractive(deps.io, deps.global) || resumed.instructions?.option.mode === 'off')
+        resumed.announceContextLoaded?.();
+    },
     onActivated: (isActive, flushNotice) =>
       reconcileResumedSessionEffects({
         io: deps.io,
@@ -3530,6 +3623,7 @@ async function buildReseatWiring(
  * under a new-model agent over the SHARED db.
  */
 function createReseatRebuild(params: {
+  readonly instructionFlags: InstructionFlags;
   readonly onEffectAttention: NonNullable<BuildChatSessionOptions['onEffectAttention']>;
   readonly startingModes: StartingModeRuntime;
   readonly homeDir: string;
@@ -3557,6 +3651,7 @@ function createReseatRebuild(params: {
   contextState?: ChatRequestContext,
 ) => Promise<ReplWiring> {
   const wiringDeps: ReseatWiringDeps = {
+    instructionFlags: params.instructionFlags,
     startingModes: params.startingModes,
     homeDir: params.homeDir,
     chat: params.chat,
@@ -3761,6 +3856,16 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
         }
       : undefined;
     await wiring.onActivated?.(isActive, flushNotice);
+    if (
+      interactive &&
+      built.instructions !== undefined &&
+      built.instructions.option.mode !== 'off' &&
+      flushNotice !== undefined &&
+      isActive()
+    ) {
+      await flushNotice();
+      if (isActive()) built.announceContextLoaded?.();
+    }
     if (
       interactive &&
       runtime !== undefined &&

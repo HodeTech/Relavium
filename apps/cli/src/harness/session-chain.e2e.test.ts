@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { noInstructions } from '../instructions/options.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -122,6 +123,7 @@ describe('session chain e2e (2.5.I S4) — Home→chat→resume→export over a 
     try {
       const built = await buildChatSession({
         requestContext: 'none',
+        instructions: noInstructions,
         chat: EMPTY_CHAT,
         agentRef: undefined,
         cwd: dir,
@@ -176,6 +178,7 @@ describe('session chain e2e (2.5.I S4) — Home→chat→resume→export over a 
       const capture = capturingResolver('reply from the resumed session');
       const resumed = await buildResumedChatSession({
         requestContext: 'none',
+        instructions: noInstructions,
         chat: EMPTY_CHAT,
         record: loaded.session,
         messages: loaded.messages,

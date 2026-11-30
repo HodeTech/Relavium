@@ -16,6 +16,7 @@ import { applyChatMode, makeChatModeEnv } from '../chat/chat-mode-host.js';
 import { cassetteResolver, loadCassette } from '../chat/fixture.js';
 import { onceEffortNotice } from '../chat/effort-notice.js';
 import { buildChatSession, type BuiltChatSession } from '../chat/session-host.js';
+import { noInstructions } from '../instructions/options.js';
 import { createConsentGate } from '../engine/mcp-consent-gate.js';
 
 import type { StdioConsentGate } from '../engine/mcp-servers.js';
@@ -167,6 +168,7 @@ async function agentRunOwned(
     const built = await hostOwner.build((workOwner) =>
       (deps.buildSession ?? buildChatSession)({
         requestContext: 'none',
+        instructions: noInstructions,
         workOwner,
         operatorHomeDir: homeDir,
         ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
@@ -489,6 +491,7 @@ async function runOneShotTurn(
       workspaceDir: built.context.workingDir,
       // No card is drawn in a one-shot, so there is no path to shorten.
       commandPaths: undefined,
+      instructionFloor: undefined,
       decisionLog: undefined,
       ...(built.fsPolicy === undefined ? {} : { fsPolicy: built.fsPolicy }),
       // The one canonical no-TTY fail-closed policy (Step 14) — a one-shot has no user to approve, so every

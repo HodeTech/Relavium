@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { noInstructions } from '../instructions/options.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -74,6 +75,7 @@ export async function realModeControl(options?: {
   const workspace = mkdtempSync(join(tmpdir(), 'relavium-mode-control-'));
   const built = await buildChatSession({
     requestContext: 'none',
+    instructions: noInstructions,
     chat: resolveConfig({}).chat,
     operatorHomeDir: workspace,
     outputStoreFactory: () => Promise.resolve(undefined),

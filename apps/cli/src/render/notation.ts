@@ -16,6 +16,12 @@
 
 import { displayWidth, fitColumns } from './tui/viewport.js';
 
+const lineCount = new Intl.NumberFormat('en-US');
+
+export function formatLineChanges(added: number, removed: number): string {
+  return `+${lineCount.format(added)} −${lineCount.format(removed)}`;
+}
+
 /** USD × 100,000,000: the canonical integer unit of money ([database-schema.md](../../../../docs/reference/shared-core/database-schema.md)). */
 export const MICROCENTS_PER_USD = 100_000_000;
 
@@ -122,6 +128,22 @@ export function formatPricePair(inputMicrocents: number, outputMicrocents: numbe
   return input === AMOUNT_UNAVAILABLE || output === AMOUNT_UNAVAILABLE
     ? AMOUNT_UNAVAILABLE
     : `$${input} / $${output} per M`;
+}
+
+/** An estimated token count for a narrow surface. Always round down against the budget. */
+export function formatTokensCompact(tokens: number): string {
+  if (!isAmount(tokens)) return AMOUNT_UNAVAILABLE;
+  if (tokens < 1_000) return String(tokens);
+  if (tokens >= 1_000_000_000) return '999M+';
+  const millions = tokens >= 1_000_000;
+  const unit = millions ? 1_000_000 : 1_000;
+  const suffix = millions ? 'M' : 'k';
+  const remainder = tokens % unit;
+  const whole = (tokens - remainder) / unit;
+  if (whole >= 10) return `${whole}${suffix}`;
+  const step = unit / 10;
+  const tenth = (remainder - (remainder % step)) / step;
+  return tenth === 0 ? `${whole}${suffix}` : `${whole}.${tenth}${suffix}`;
 }
 
 // ── time ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

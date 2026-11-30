@@ -118,7 +118,7 @@ describe('the chat’s palette opens above the prompt, and its first row is the 
     ).toBe(false);
   });
 
-  it('lists the 20 entries of a chat, /help among them, with a blank row between the groups when the rows allow', async () => {
+  it('lists the chat commands in order, with a blank row between groups when the rows allow', async () => {
     const { h, frame } = mountChat();
     await waitFor(() => (h.lastFrame() ?? '').length > 0);
     h.stdin.write('/');
@@ -176,7 +176,7 @@ describe('`/` then `Enter` in a chat', () => {
     expect(submitted).toEqual(['/exit']);
   });
 
-  it('runs the best match of a typed query, not an earlier row: `c` is /cost, and never /clear, /cancel or /compact', async () => {
+  it('runs the best match of a typed query: `c` opens /context before the other matching commands', async () => {
     const { h, submitted } = mountChat();
     await waitFor(() => (h.lastFrame() ?? '').length > 0);
     h.stdin.write('/');
@@ -186,8 +186,7 @@ describe('`/` then `Enter` in a chat', () => {
     await settleFrames();
     h.stdin.write('\r');
     await waitFor(() => submitted.length > 0);
-    // `c` starts cost, copy, compact, clear and cancel: the commands that end a session or spend tokens come after the others.
-    expect(submitted).toEqual(['/cost']);
+    expect(submitted).toEqual(['/context']);
   });
 
   it('keeps a bracketed paste out of the palette filter (the palette owns the keyboard)', async () => {

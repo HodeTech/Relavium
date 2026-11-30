@@ -5,6 +5,7 @@
  * nothing; a typed `/mode` for the mode already in force says it once and writes no row; and the line a widening whose row could not be written
  * says is the product's own wording, short enough to be read whole beside a popup's way back.
  */
+import { noInstructions } from '../instructions/options.js';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -89,6 +90,7 @@ afterEach(async () => {
 async function made(): Promise<Rig> {
   const built = await buildChatSession({
     requestContext: 'none',
+    instructions: noInstructions,
     chat: resolveConfig({}).chat,
     outputStoreFactory: () => Promise.resolve(undefined),
     agentRef: undefined,

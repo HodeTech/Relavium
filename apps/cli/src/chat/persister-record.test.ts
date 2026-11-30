@@ -5,6 +5,7 @@
  * maps through, writes it in a usage-acknowledged transaction (ADR-0104), and reports a failed write by its return value WITHOUT the
  * durability latch (the session keeps its egress).
  */
+import { noInstructions } from '../instructions/options.js';
 import {
   createClient,
   createSessionStore,
@@ -63,6 +64,7 @@ async function setup(turns: number) {
   let deliver: ((event: SessionStreamHandleEvent) => void) | undefined;
   const built = await buildChatSession({
     requestContext: 'none',
+    instructions: noInstructions,
     chat: EMPTY_CHAT,
     agentRef: undefined,
     cwd: '/workspace',

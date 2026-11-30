@@ -63,6 +63,11 @@ const ALLOWED: readonly Allowance[] = [
       'a character a PATTERN matches (the minus sign among the dashes of a key, the Mac control sign of a chord token) or a figure in a message (`≥1`); none is drawn as a marker',
   },
   {
+    characters: /−/u,
+    files: ['render/notation.ts'],
+    reason: 'the arithmetic sign of a removed line count, displayed next to an added count',
+  },
+  {
     characters: /[\u2800-\u28FF]/u,
     files: ['render/tui/format.ts'],
     reason:

@@ -1,4 +1,5 @@
 import { createCliInvocation } from '../process/invocation.js';
+import { noInstructions } from '../instructions/options.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { witnessNativeToolProcess } from './native-forwarding.test-support.js';
 import { appendGrant, fingerprint, resolveStdioSpawn } from '../engine/mcp-consent.js';
@@ -1805,6 +1806,7 @@ describe('chatCommand', () => {
           applyChatMode(
             makeChatModeEnv({
               commandPaths: undefined,
+              instructionFloor: undefined,
               session: built.session,
               tools: built.tools,
               workspaceDir: built.context.workingDir,
@@ -1958,6 +1960,7 @@ describe('chatCommand', () => {
             applyChatMode(
               makeChatModeEnv({
                 commandPaths: undefined,
+                instructionFloor: undefined,
                 session: built.session,
                 tools: built.tools,
                 workspaceDir: built.context.workingDir,
@@ -2125,6 +2128,7 @@ describe('chatCommand', () => {
             applyChatMode(
               makeChatModeEnv({
                 commandPaths: undefined,
+                instructionFloor: undefined,
                 session: built.session,
                 tools: built.tools,
                 workspaceDir: built.context.workingDir,
@@ -4532,6 +4536,7 @@ describe('drivePlain', () => {
   async function plainCtx(stdin: NodeJS.ReadableStream) {
     const built = await buildChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       agentRef: undefined,
       cwd: tmpdir(),
@@ -4879,6 +4884,7 @@ describe('selectChatDriver', () => {
   async function ctxWith(stdoutIsTty: boolean, json: boolean): Promise<ChatDriveContext> {
     const built = await buildChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       agentRef: undefined,
       cwd: tmpdir(),
@@ -4925,6 +4931,7 @@ describe('driveJson (2.Q)', () => {
   ) {
     const built = await buildChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       agentRef: undefined,
       cwd: tmpdir(),

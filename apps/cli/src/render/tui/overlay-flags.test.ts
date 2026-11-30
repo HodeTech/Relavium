@@ -156,6 +156,14 @@ const EXPECTED = {
   review: { ...OPEN, pasteBlocked: true, pointer: true },
   question: { ...OPEN, pointer: true },
   checkpoint: { ...OPEN, pointer: true },
+  instructionConsent: {
+    ...OPEN,
+    screenSlot: true,
+    scrollKeys: true,
+    pointer: true,
+    pasteBlocked: true,
+    stripPause: true,
+  },
 } satisfies Record<keyof OverlayFlags, Gates>;
 
 /** No work in flight, so the paste gate sees only the overlay half. */
@@ -326,18 +334,26 @@ describe('the cards, read from a chat store', () => {
       review: false,
       question: false,
       checkpoint: false,
+      instructionConsent: false,
     });
     const field = {
       approval: undefined,
       review: undefined,
       question: undefined,
       checkpoint: undefined,
+      instructionConsent: undefined,
     };
     expect(cardFlagsFrom({ ...field, approval: {} })).toMatchObject({ approval: true });
     expect(cardFlagsFrom({ ...field, review: {} })).toMatchObject({ review: true });
     expect(cardFlagsFrom({ ...field, question: {} })).toMatchObject({ question: true });
     expect(cardFlagsFrom({ ...field, checkpoint: {} })).toMatchObject({ checkpoint: true });
-    for (const kind of ['approval', 'review', 'question', 'checkpoint'] as const) {
+    for (const kind of [
+      'approval',
+      'review',
+      'question',
+      'checkpoint',
+      'instructionConsent',
+    ] as const) {
       const flags = cardFlagsFrom({ ...field, [kind]: {} });
       expect(Object.values(flags).filter(Boolean)).toHaveLength(1);
     }
@@ -350,6 +366,7 @@ describe('the cards, read from a chat store', () => {
       review: false,
       question: false,
       checkpoint: false,
+      instructionConsent: false,
     });
     const pending = store.requestApproval(
       { toolId: 'write_file', action: 'fs_write', preview: { path: 'notes.md' } } as const,
@@ -441,9 +458,18 @@ describe("the Home's own record is built from its state in one place", () => {
 const CUSTODY_SITES: Readonly<Record<string, readonly ('record' | 'relay' | 'popup-own')[]>> = {
   // the chat region's three cards relay the host's `reviewCustody`; the landing's frame (the exit guard, the strip's Enter); a gate or budget
   // card; the popup's own; the `reviewCustody` the host hands the chat region (review, question, checkpoint)
-  'render/tui/home-app.tsx': ['relay', 'relay', 'relay', 'record', 'record', 'popup-own', 'record'],
+  'render/tui/home-app.tsx': [
+    'relay',
+    'relay',
+    'relay',
+    'relay',
+    'record',
+    'record',
+    'popup-own',
+    'record',
+  ],
   // the approval card, the question card, the checkpoint card; the popup's own
-  'render/tui/chat-ink.tsx': ['popup-own', 'record', 'record', 'record'],
+  'render/tui/chat-ink.tsx': ['popup-own', 'record', 'record', 'record', 'record'],
 };
 
 /** The initializer text of every `hasCustody` / `reviewCustody` property or JSX attribute in `file`, in source order. */

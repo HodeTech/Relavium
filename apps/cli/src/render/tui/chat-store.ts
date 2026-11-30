@@ -46,6 +46,13 @@ import {
 } from './question-card-model.js';
 import { questionTranscriptText } from './question-card-record.js';
 import { reduceCheckpointKey, type CheckpointCardState } from './checkpoint-card.js';
+import type { InstructionConsentHost } from '../../chat/ask-user-port.js';
+import {
+  openInstructionCard,
+  reduceInstructionKey,
+  type InstructionCardFrame,
+  type InstructionCardState,
+} from './instruction-consent-card.js';
 import type { CommandCardFacts } from '../../chat/command-facts.js';
 import type { ChatKey } from './chat-input.js';
 import { sanitizeUntrustedInline } from '../sanitize.js';
@@ -174,6 +181,8 @@ export interface ChatStoreSnapshot {
    * §4), if the turn has used its interval of tool rounds and is waiting for the person. Host-authored fixed text and numbers only.
    */
   readonly checkpoint: CheckpointCardState | undefined;
+  readonly instructionConsent?: InstructionCardState;
+  readonly instructionFrame?: object;
   /** Identity of the frame the checkpoint card is showing: fresh when it opens and when the terminal is resized or resumed. */
   readonly checkpointFrame: object | undefined;
   readonly toolDisplays: ReadonlyMap<string, ToolDisplay>;
@@ -300,6 +309,9 @@ export interface ChatStoreController extends ChatStore {
   bindCheckpointVisibility: (visible: (() => boolean) | undefined) => void;
   /** The host flushed the checkpoint card's exact `frame`: from now the dwell before `Ctrl+Y` counts. A stale frame is ignored. */
   acknowledgeCheckpointFrame: (frame: object) => void;
+  requestInstructionConsent: InstructionConsentHost['requestInstructionConsent'];
+  bindInstructionVisibility: (visible: (() => boolean) | undefined) => void;
+  acknowledgeInstructionFrame: (frame: object, content: InstructionCardFrame) => void;
   /**
    * The host's report that the open question's frame is on screen: the settle before a choosing key counts runs from here (ADR-0132 §3).
    * A frame that is not the current one (a stale acknowledgement) is ignored.
@@ -414,6 +426,22 @@ export function createChatStore(
   let checkpointFrame: object | undefined;
   // When the checkpoint's current frame was acknowledged (monotonic), `undefined` while it has not been: `Ctrl+Y` waits for it.
   let checkpointShownAt: number | undefined;
+  let instructionConsent: InstructionCardState | undefined;
+  let instructionFrame: object | undefined;
+  let instructionShownAt: number | undefined;
+  let instructionVisible: (() => boolean) | undefined;
+  let instructionFrameContent: InstructionCardFrame | undefined;
+  let pendingInstruction:
+    | {
+        readonly resolve: (answer: 'approve' | 'skip') => void;
+        readonly reject: (error: Error) => void;
+      }
+    | undefined;
+  const resetInstructionFrame = (): void => {
+    instructionFrame = {};
+    instructionShownAt = undefined;
+    instructionFrameContent = undefined;
+  };
   let review: ToolReviewState | undefined;
   let markApprovalShown: (() => void) | undefined;
   // What makes an affirmative approval key a DELIBERATE one (PR #99 security sitting E1 and the corrective sitting G1): the
@@ -458,7 +486,10 @@ export function createChatStore(
     now - alwaysAsk.at <= APPROVAL_CONFIRM_MAX_MS;
   // A card is open and the turn waits for the person (ADR-0147 §2): the store's tick has nothing of its own to repaint then.
   const waitingOnPerson = (): boolean =>
-    approval !== undefined || question !== undefined || checkpoint !== undefined;
+    approval !== undefined ||
+    question !== undefined ||
+    checkpoint !== undefined ||
+    instructionConsent !== undefined;
   // The frame last flushed still asks the confirmation of a wider grant, which lapses with time: the tick repaints until it is gone.
   const confirmationShown = (): boolean => snapshot.alwaysConfirm || snapshot.rememberConfirm;
   let toolDisplays = new Map<string, ToolDisplay>();
@@ -493,7 +524,8 @@ export function createChatStore(
     now: () => performance.now(),
     schedule: options?.lockSchedule ?? unrefTimeout,
     until: () =>
-      (approval !== undefined || checkpoint !== undefined) && approvalGuard.lockoutMs > 0
+      (approval !== undefined || checkpoint !== undefined || instructionConsent !== undefined) &&
+      approvalGuard.lockoutMs > 0
         ? keyHistory.lastResolvedAt + approvalGuard.lockoutMs
         : Number.NEGATIVE_INFINITY,
   });
@@ -515,6 +547,9 @@ export function createChatStore(
       questionFrame,
       checkpoint,
       checkpointFrame,
+      ...(instructionConsent === undefined || instructionFrame === undefined
+        ? {}
+        : { instructionConsent, instructionFrame }),
       toolDisplays,
       tick: tickCount,
       color,
@@ -525,6 +560,18 @@ export function createChatStore(
       listener();
     }
     dirty = false;
+  };
+
+  const closeInstructionCard = () => {
+    const previous = pendingInstruction;
+    pendingInstruction = undefined;
+    instructionConsent = undefined;
+    instructionFrame = undefined;
+    instructionShownAt = undefined;
+    instructionFrameContent = undefined;
+    state = { ...approvalClosed(state, Date.now()), instructionsPending: false };
+    flush();
+    return previous;
   };
 
   const copyReviewPage = (): void => {
@@ -693,10 +740,11 @@ export function createChatStore(
         clearCheckpoint();
         rejecting.reject(abortError());
       }
+      if (pendingInstruction !== undefined) closeInstructionCard()?.reject(abortError());
       flush();
     },
     openDetails: () => {
-      if (!sealed && approval === undefined) {
+      if (!sealed && approval === undefined && instructionConsent === undefined) {
         // The list opens on the newest call: the one the person has just seen happen is the one they are asking about.
         const ids = [...toolDisplays.keys()];
         review = {
@@ -725,6 +773,11 @@ export function createChatStore(
       if (checkpoint !== undefined) {
         checkpointFrame = {};
         checkpointShownAt = undefined;
+        flush();
+      }
+      if (instructionConsent !== undefined) {
+        instructionConsent = { ...instructionConsent, inspected: new Set(), page: 0 };
+        resetInstructionFrame();
         flush();
       }
       if (review !== undefined) {
@@ -765,6 +818,62 @@ export function createChatStore(
       const now = performance.now();
       const previousKeyAt = keyHistory.previousKeyAt;
       keyHistory.previousKeyAt = now;
+      if (instructionConsent !== undefined) {
+        const action = reduceInstructionKey(
+          instructionConsent,
+          instructionFrameContent,
+          input,
+          key,
+        );
+        if (action.kind === 'skip' || action.kind === 'interrupt') {
+          keyHistory.lastResolvedAt = now;
+          closeInstructionCard()?.resolve('skip');
+          return action.kind === 'interrupt' ? 'stop-answered' : 'handled';
+        }
+        if (action.kind === 'approve') {
+          const refusal = approvalKeyRefusal(approvalGuard, {
+            now,
+            shownAt: instructionShownAt,
+            previousKeyAt,
+            lastForeignKeyAt: keyHistory.lastForeignKeyAt,
+            lastResolvedAt: keyHistory.lastResolvedAt,
+          });
+          if (
+            refusal === undefined &&
+            instructionVisible?.() === true &&
+            instructionFrameContent !== undefined &&
+            instructionFrameContent.required.every(
+              (id) => instructionConsent?.inspected.has(id) === true,
+            )
+          ) {
+            keyHistory.lastResolvedAt = now;
+            closeInstructionCard()?.resolve('approve');
+          } else if (
+            approvalGuard.lockoutMs > 0 &&
+            now - keyHistory.lastResolvedAt < approvalGuard.lockoutMs
+          ) {
+            keyHistory.lastResolvedAt = now;
+            answerLock.sync();
+          }
+          return 'handled';
+        }
+        if (action.kind === 'navigate') {
+          instructionConsent = action.next;
+          resetInstructionFrame();
+          flush();
+        } else {
+          keyHistory.lastForeignKeyAt = now;
+          if (
+            action.kind === 'copy' &&
+            instructionVisible?.() === true &&
+            instructionFrameContent?.review?.valid === true
+          )
+            void reviewClipboard?.(instructionFrameContent.review.maskedRows.join('\n')).catch(
+              () => false,
+            );
+        }
+        return 'handled';
+      }
       // An open question card owns the keyboard (ADR-0132 §3): the stop keys abort the turn, a choosing key is applied only
       // once the card's exact frame has been acknowledged visible, and every other key is consumed.
       if (question !== undefined) {
@@ -1154,6 +1263,7 @@ export function createChatStore(
           sealed ||
           settleApproval !== undefined ||
           pendingQuestion !== undefined ||
+          pendingInstruction !== undefined ||
           pendingCheckpoint !== undefined
         ) {
           reject(abortError());
@@ -1235,6 +1345,7 @@ export function createChatStore(
           sealed ||
           settleApproval !== undefined ||
           pendingQuestion !== undefined ||
+          pendingInstruction !== undefined ||
           pendingCheckpoint !== undefined
         ) {
           reject(abortError());
@@ -1298,6 +1409,7 @@ export function createChatStore(
           sealed ||
           settleApproval !== undefined ||
           pendingQuestion !== undefined ||
+          pendingInstruction !== undefined ||
           pendingCheckpoint !== undefined
         ) {
           reject(abortError());
@@ -1343,6 +1455,47 @@ export function createChatStore(
       if (checkpoint === undefined || frame !== checkpointFrame || checkpointShownAt !== undefined)
         return;
       checkpointShownAt = performance.now();
+    },
+    requestInstructionConsent: (request, signal) =>
+      new Promise<'approve' | 'skip'>((resolve, reject) => {
+        if (sealed || signal.aborted || waitingOnPerson()) {
+          reject(abortError());
+          return;
+        }
+        const abort = (): void => {
+          closeInstructionCard()?.reject(abortError());
+        };
+        signal.addEventListener('abort', abort, { once: true });
+        pendingInstruction = {
+          resolve: (answer) => {
+            signal.removeEventListener('abort', abort);
+            resolve(answer);
+          },
+          reject: (cause) => {
+            signal.removeEventListener('abort', abort);
+            reject(cause);
+          },
+        };
+        if (review?.kind === 'details') review = undefined;
+        instructionConsent = openInstructionCard(request);
+        resetInstructionFrame();
+        state = { ...approvalOpened(state, Date.now()), instructionsPending: true };
+        flush();
+      }),
+    bindInstructionVisibility: (visible) => {
+      instructionVisible = visible;
+    },
+    acknowledgeInstructionFrame: (frame, content) => {
+      if (frame !== instructionFrame || instructionConsent === undefined) return;
+      instructionShownAt ??= performance.now();
+      instructionFrameContent = content;
+      if (content.disclosed !== undefined && !instructionConsent.inspected.has(content.disclosed)) {
+        instructionConsent = {
+          ...instructionConsent,
+          inspected: new Set([...instructionConsent.inspected, content.disclosed]),
+        };
+        flush();
+      }
     },
     acknowledgeQuestionFrame: (frame) => {
       if (question === undefined || frame !== questionFrame || questionShownAt !== undefined)

@@ -1,4 +1,5 @@
 import type { PreEgressInfo } from '@relavium/core';
+import { noInstructions } from '../instructions/options.js';
 import { prepareOutputCapPlan } from '@relavium/llm';
 import { describe, expect, it } from 'vitest';
 
@@ -68,6 +69,7 @@ async function withheldNote(noticeSurface?: 'shell' | 'tui'): Promise<string> {
   const notes: string[] = [];
   const built = await buildChatSession({
     requestContext: 'none',
+    instructions: noInstructions,
     chat: CHAT,
     agentRef: undefined,
     cwd: '/workspace',

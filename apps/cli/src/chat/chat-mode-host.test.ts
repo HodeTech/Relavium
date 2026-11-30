@@ -41,6 +41,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
       workspaceDir: workspace,
       prompt,
       commandPaths: undefined,
+      instructionFloor: undefined,
     });
     applyChatMode(env, 'plan');
     expect(policies).toHaveLength(1);
@@ -58,6 +59,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
       workspaceDir: workspace,
       prompt,
       commandPaths: undefined,
+      instructionFloor: undefined,
     });
     applyChatMode(env, 'ask');
     expect(policies[0]?.advertise).toBeUndefined();
@@ -72,6 +74,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
       workspaceDir: workspace,
       prompt,
       commandPaths: undefined,
+      instructionFloor: undefined,
     });
     applyChatMode(env, 'ask');
     applyChatMode(env, 'accept-edits');
@@ -88,6 +91,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
       workspaceDir: workspace,
       prompt,
       commandPaths: undefined,
+      instructionFloor: undefined,
     });
     applyChatMode(env, 'accept-edits');
     env.cache.rememberAlways('write_file');
@@ -115,6 +119,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
       workspaceDir: workspace,
       prompt,
       commandPaths: undefined,
+      instructionFloor: undefined,
     });
     expect(env.isProtectedTarget(req({ path: '.git/config' }))).toBe(true);
     expect(env.isProtectedTarget(req({ path: '.ssh/authorized_keys' }))).toBe(true);
@@ -131,6 +136,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
       workspaceDir: workspace,
       prompt,
       commandPaths: undefined,
+      instructionFloor: undefined,
     });
     // Exactly the collapse a whole-string scrub produces on this path: the display copy has lost its `.ssh`
     // segment entirely. Reading `preview` here would return false and silently auto-approve; reading `target`
@@ -150,6 +156,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
     const promptSpy = vi.fn<ApprovalPrompt>(() => Promise.resolve({ outcome: 'reject' }));
     const env = makeChatModeEnv({
       commandPaths: undefined,
+      instructionFloor: undefined,
       session,
       tools: BUILTIN_TOOLS,
       workspaceDir: workspace,

@@ -1,5 +1,6 @@
 import {
   CHAT_LIMITS,
+  INSTRUCTION_DEFAULTS,
   type ChatLimitKey,
   type ChatMode,
   type GlobalConfig,
@@ -108,6 +109,7 @@ export interface ResolvedConfig {
   readonly mediaGcGraceMs: number | undefined;
   /** The resolved `[chat]` block (agent-first chat defaults, ADR-0024) — see {@link ResolvedChatConfig}. */
   readonly chat: ResolvedChatConfig;
+  readonly instructions: ResolvedInstructionsConfig;
   /** `[preferences].alt_screen` (2.6.F, ADR-0068 §e) — the full-screen alt-screen renderer opt-in/out. A GLOBAL-only
    *  preference (no project/workspace layer — it is a per-user UX choice, not a per-repo default), so it reads
    *  straight from the global config. `undefined` ⇒ the phase default in `resolveRenderMode`. */
@@ -137,6 +139,16 @@ export interface ConfigLayers {
   readonly project?: ProjectConfig | undefined;
 }
 
+export interface ResolvedInstructionsConfig {
+  readonly enabled: boolean;
+  readonly loadGlobal: boolean;
+  readonly maxTokens: number;
+  readonly maxFileTokens: number;
+  readonly extraFiles: readonly string[];
+  readonly silentDriftLines: number;
+  readonly reconfirmDays: number;
+}
+
 export function resolveConfig(layers: ConfigLayers): ResolvedConfig {
   const { global, workspace, project } = layers;
   return {
@@ -151,12 +163,48 @@ export function resolveConfig(layers: ConfigLayers): ResolvedConfig {
       project?.defaults?.media_cost_estimate ?? workspace?.defaults?.media_cost_estimate,
     mediaGcGraceMs: resolveGraceMs(project, workspace),
     chat: resolveChat(project, workspace, global),
+    instructions: resolveInstructions(layers),
     altScreen: global?.preferences?.alt_screen,
     mouse: global?.preferences?.mouse,
     copyOnSelect: global?.preferences?.copy_on_select,
     showBanner: global?.preferences?.show_banner,
     variables: { ...workspace?.variables, ...project?.variables },
     mcpServers: mergeMcpServers(global?.mcp_servers, workspace?.mcp_servers, project?.mcp_servers),
+  };
+}
+
+function resolveInstructions({
+  global,
+  project,
+  workspace,
+}: ConfigLayers): ResolvedInstructionsConfig {
+  const operator = global?.instructions;
+  const base = operator?.max_tokens ?? INSTRUCTION_DEFAULTS.maxTokens;
+  const projectBudget = project?.instructions?.max_tokens;
+  const workspaceBudget = workspace?.instructions?.max_tokens;
+  for (const [layer, value] of [
+    ['project', projectBudget],
+    ['workspace', workspaceBudget],
+  ] as const) {
+    if (value !== undefined && value > base)
+      throw new CliError(
+        'invalid_invocation',
+        `[instructions].max_tokens is ${String(value)} in the ${layer} config, above this machine's limit of ${String(base)}. ` +
+          'A repository can only lower a limit; raise it in your own global config under [instructions] max_tokens.',
+      );
+  }
+  const maxTokens = projectBudget ?? workspaceBudget ?? base;
+  return {
+    enabled: operator?.enabled ?? true,
+    loadGlobal: operator?.load_global ?? true,
+    maxTokens,
+    maxFileTokens: Math.min(
+      operator?.max_file_tokens ?? INSTRUCTION_DEFAULTS.maxFileTokens,
+      maxTokens,
+    ),
+    extraFiles: Object.freeze([...(operator?.extra_files ?? [])]),
+    silentDriftLines: operator?.silent_drift_lines ?? INSTRUCTION_DEFAULTS.silentDriftLines,
+    reconfirmDays: operator?.reconfirm_days ?? INSTRUCTION_DEFAULTS.reconfirmDays,
   };
 }
 

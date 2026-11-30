@@ -59,6 +59,7 @@ const CHAT_ORDER = [
   'thinking',
   'permissions',
   // context
+  'context',
   'trim',
   'compact',
   // inspect
@@ -139,6 +140,7 @@ const CLASSES: Readonly<Record<string, Partial<Record<'home' | 'chat', SurfaceCl
   details: { chat: 'popup' },
   compact: { chat: 'instant' },
   permissions: { home: 'popup', chat: 'popup' },
+  context: { chat: 'popup' },
   trim: { chat: 'instant' },
   clear: { home: 'instant', chat: 'instant' },
   models: { home: 'popup', chat: 'popup' },
@@ -203,10 +205,13 @@ const POPUP_NOT_BUILT_YET: readonly string[] = [
  * The popup placements that ARE BUILT: `surface:name` to the module (relative to `apps/cli/src`) that implements the popup. Empty until the
  * popup host exists (Step 4a); the first popup built moves its placements here from {@link POPUP_NOT_BUILT_YET}. The module has to exist.
  */
-const POPUP_MODULES: Readonly<Record<string, string>> = {};
+const POPUP_MODULES: Readonly<Record<string, string>> = {
+  'standalone-chat:context': 'popups/context-session.ts',
+  'home-chat:context': 'popups/context-session.ts',
+};
 
 /** The increment of MVP-11 Step 4 (or Step 5b) that builds each command's popup (`docs/roadmap/phases/mvp-11.md`, Step 4 and Appendix A). */
-const BUILT_BY: Readonly<Record<string, '4b' | '4c' | '4d' | '5b' | '8'>> = {
+const BUILT_BY: Readonly<Record<string, '4b' | '4c' | '4d' | '5b' | '8' | 'MVP-5 unit 3'>> = {
   // 4b · reports
   doctor: '4b',
   agent: '4b',
@@ -230,6 +235,7 @@ const BUILT_BY: Readonly<Record<string, '4b' | '4c' | '4d' | '5b' | '8'>> = {
   details: '5b',
   // 8 · the Home's management popups (MVP-11 unit 8): `/agents` is a popup of the Home only
   agents: '8',
+  context: 'MVP-5 unit 3',
 };
 
 describe('the command table: one definition per name, with the fields every command declares', () => {
@@ -339,16 +345,16 @@ describe('the order of each surface is the contract (ADR-0145 §7.3)', () => {
     expect(HOME_ORDER).toHaveLength(15);
   });
 
-  it('a stand-alone chat: Model, Context, Inspect, Take away, End (20 entries)', () => {
+  it('a stand-alone chat: Model, Context, Inspect, Take away, End (21 entries)', () => {
     expect(names(commandDefinitionsOf('standalone-chat'))).toEqual(CHAT_ORDER);
     expect(names(REPL_COMMANDS)).toEqual(CHAT_ORDER);
-    expect(CHAT_ORDER).toHaveLength(20);
+    expect(CHAT_ORDER).toHaveLength(21);
   });
 
-  it('the chat the Home hosts: a chat’s list with /resume first in End, without /providers and /init (21 entries)', () => {
+  it('the chat the Home hosts: a chat’s list with /resume first in End, without /providers and /init (22 entries)', () => {
     expect(names(commandDefinitionsOf('home-chat'))).toEqual(HOME_CHAT_ORDER);
     expect(names(HOME_CHAT_PALETTE_COMMANDS)).toEqual(HOME_CHAT_ORDER);
-    expect(HOME_CHAT_ORDER).toHaveLength(21);
+    expect(HOME_CHAT_ORDER).toHaveLength(22);
     expect(HOME_CHAT_ORDER.slice(-4)).toEqual(['resume', 'clear', 'cancel', 'exit']);
     for (const home of ['providers', 'init', 'import', 'pricing', 'run', 'agents'])
       expect(HOME_CHAT_ORDER, `/${home} is the Home's`).not.toContain(home);

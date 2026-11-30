@@ -61,7 +61,7 @@ import { blankHostGlyphs, glyph, toneOf, type StatusGlyphRole } from './glyphs.j
 import { formatUsdExact } from '../notation.js';
 import { deadlinePassed, expiryLabel } from './home-deadline.js';
 import { homeFitsTerminal, tooSmallMessage } from './home-floor.js';
-import { exitKey, legend, waitMark, type LegendItem } from './legend.js';
+import { exitKey, inertLegendText, legend, waitMark, type LegendItem } from './legend.js';
 import type { NativePromptFlow } from './native-prompt-channel.js';
 import type { ApprovalGuard } from './tool-review-model.js';
 import { screenText } from './screen-text.js';
@@ -719,6 +719,11 @@ export function authorLine(text: string): string {
     CHORD_TOKENS,
     '[chord]',
   );
+}
+
+/** The same author-text floor for review surfaces that also carry live keyboard legends. */
+export function scrubConsentText(text: string): string {
+  return inertLegendText(authorLine(text));
 }
 
 /** The author's message as rows of `width` columns, each one a row of author text, with nothing cut. */

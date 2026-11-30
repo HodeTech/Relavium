@@ -1,0 +1,344 @@
+import { randomBytes } from 'node:crypto';
+import type { BigIntStats } from 'node:fs';
+import { join } from 'node:path';
+
+import type { TextFinding } from '@relavium/shared';
+import Database from 'better-sqlite3';
+
+import {
+  collectInstructionBaselines,
+  publishInstructionBaseline,
+  readInstructionBaseline,
+  removeCorruptInstructionBaseline,
+} from './baselines.js';
+import type { InstructionSource } from './discover.js';
+import {
+  compareInstructionTimes,
+  foldInstructionLedger,
+  frameInstructionRecord,
+  instructionLedgerKey,
+  INSTRUCTION_WITHDRAWAL_BYTES,
+  MAX_INSTRUCTION_LEDGER_BYTES,
+  type FoldedInstructionLedger,
+  type InstructionApproval,
+  type InstructionLedgerKey,
+  type InstructionLedgerRecord,
+  type SavedInstructionConsent,
+} from './ledger-records.js';
+import {
+  appendStateFile,
+  assertStateFilePath,
+  instructionStateDirectory,
+  readStateFile,
+  sameStateFileSnapshot,
+  withStateFile,
+  type StateFile,
+} from './owned-state.js';
+
+const LEDGER_FILE = 'instruction-consent.ndjson';
+const CLAIM_FILE = 'instruction-consent.lock';
+const EMPTY_FOLD: FoldedInstructionLedger = {
+  byKey: new Map(),
+  usedIds: new Set(),
+  withdrawableCount: 0,
+};
+
+export type InstructionLedgerRead =
+  | { readonly kind: 'ready'; readonly state: FoldedInstructionLedger; readonly bytes: number }
+  | { readonly kind: 'unavailable' };
+
+export type RecordInstructionResult = 'saved' | 'full' | 'unavailable' | 'stale';
+export type WithdrawInstructionResult = 'withdrawn' | 'unconfirmed';
+
+type FindingCounts = NonNullable<InstructionApproval['san']>;
+
+function findingGroup(finding: TextFinding): keyof FindingCounts {
+  if (finding.kind === 'tag_removed') return 'tag';
+  if (finding.kind !== 'invisible_escaped') return 'control';
+  const cp = finding.codePoint;
+  if (
+    cp === 0x061c ||
+    cp === 0x200e ||
+    cp === 0x200f ||
+    (cp !== undefined && ((cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069)))
+  )
+    return 'bidi';
+  if (cp === 0x200b || cp === 0x200c || cp === 0x200d || cp === 0x2060 || cp === 0xfeff)
+    return 'zero_width';
+  return 'format';
+}
+
+export function instructionFindingCounts(findings: readonly TextFinding[]): FindingCounts {
+  const counts: FindingCounts = {};
+  for (const finding of findings) {
+    const key = findingGroup(finding);
+    counts[key] = (counts[key] ?? 0) + finding.count;
+  }
+  return counts;
+}
+
+export function sourceConsentKey(source: InstructionSource): InstructionLedgerKey {
+  return { root: source.rootKey, path: source.ledgerPath };
+}
+
+export function savedInstructionConsent(
+  ledger: InstructionLedgerRead,
+  source: InstructionSource,
+): SavedInstructionConsent | undefined {
+  return ledger.kind === 'ready'
+    ? ledger.state.byKey.get(instructionLedgerKey(sourceConsentKey(source)))
+    : undefined;
+}
+
+function sourceRecord(source: InstructionSource, id: string, ts: string) {
+  const san = instructionFindingCounts(source.model.findings);
+  return {
+    v: 1,
+    id,
+    ts,
+    layer: source.layer,
+    root: source.rootKey,
+    path: source.ledgerPath,
+    sha256: source.sha256,
+    bytes: source.bytes.length,
+    real: source.realDigest,
+    ...(source.model.findings.length === 0 ? {} : { san }),
+  } as const;
+}
+
+function newId(used: Set<string>): string {
+  for (let attempt = 0; attempt < 64; attempt += 1) {
+    const id = `c-${randomBytes(4).toString('hex')}`;
+    if (!used.has(id)) {
+      used.add(id);
+      return id;
+    }
+  }
+  throw new Error('An instruction approval ID could not be allocated.');
+}
+
+function collectReferenced(state: FoldedInstructionLedger): ReadonlySet<string> {
+  const hashes = new Set<string>();
+  for (const { approvals } of state.byKey.values()) {
+    for (const { sha256 } of approvals) hashes.add(sha256);
+  }
+  return hashes;
+}
+
+function appendFrames(
+  file: StateFile,
+  stat: BigIntStats,
+  records: readonly InstructionLedgerRecord[],
+  outstanding: number,
+  prepare?: () => boolean,
+): RecordInstructionResult {
+  if (records.length === 0) return 'saved';
+  const frames: Uint8Array[] = [];
+  let size = Number(stat.size) + outstanding * INSTRUCTION_WITHDRAWAL_BYTES;
+  for (const line of records) {
+    const frame = frameInstructionRecord(line);
+    if (frame === undefined) return 'unavailable';
+    frames.push(frame);
+    size += frame.length;
+  }
+  if (size > MAX_INSTRUCTION_LEDGER_BYTES) return 'full';
+  if (prepare !== undefined && !prepare()) return 'unavailable';
+  appendStateFile(file, stat, frames);
+  return 'saved';
+}
+
+/** Only the caller that can answer consent creates a writer. Plain/headless callers use read(). */
+export class InstructionLedger {
+  private lastCollectionCheck = -Infinity;
+  private memo: { readonly stat: BigIntStats; readonly read: InstructionLedgerRead } | undefined;
+  private readonly home: string;
+  private readonly now: () => number;
+
+  constructor(home: string, now: () => number = Date.now) {
+    this.home = home;
+    this.now = now;
+  }
+
+  read(): InstructionLedgerRead {
+    try {
+      const folder = instructionStateDirectory(this.home, false);
+      const read =
+        folder === undefined
+          ? undefined
+          : withStateFile(folder, LEDGER_FILE, 'read', (file) => {
+              if (this.memo !== undefined && sameStateFileSnapshot(file.stat, this.memo.stat))
+                return this.memo.read;
+              const { bytes, stat } = readStateFile(file, MAX_INSTRUCTION_LEDGER_BYTES);
+              const state = foldInstructionLedger(bytes);
+              const read: InstructionLedgerRead =
+                state === undefined
+                  ? { kind: 'unavailable' }
+                  : { kind: 'ready', state, bytes: bytes.length };
+              this.memo = { stat, read };
+              return read;
+            });
+      return read ?? { kind: 'ready', state: EMPTY_FOLD, bytes: 0 };
+    } catch {
+      return { kind: 'unavailable' };
+    }
+  }
+
+  /** Comparison only. The exact headless shortcut never opens a baseline. */
+  readBaseline(sha256: string, touch = true): Uint8Array | undefined {
+    try {
+      const folder = instructionStateDirectory(this.home, false);
+      if (folder === undefined) return undefined;
+      let corrupt = false;
+      const bytes = readInstructionBaseline(folder, sha256, touch ? this.now() : undefined, () => {
+        corrupt = true;
+      });
+      if (touch && corrupt)
+        this.write(undefined, (file) => removeCorruptInstructionBaseline(file.folder, sha256));
+      return bytes;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private write<T>(
+    failure: T,
+    run: (file: StateFile, stat: BigIntStats, state: FoldedInstructionLedger) => T,
+  ): T {
+    try {
+      const folder = instructionStateDirectory(this.home, true);
+      if (folder === undefined) return failure;
+      const prepared = withStateFile(folder, CLAIM_FILE, 'append', (file) => {
+        if (file.stat.size !== 0n) return undefined;
+        if (file.created) appendStateFile(file, file.stat, []);
+        return file.stat;
+      });
+      if (prepared === undefined) return failure;
+      const path = join(folder.path, CLAIM_FILE);
+      // Reuse SQLite's kernel-backed cross-process exclusion. This file holds zero data bytes.
+      // No other process-local descriptor for the coordinator is opened while SQLite owns it.
+      const lock = new Database(path, { fileMustExist: true, timeout: 0 });
+      try {
+        lock.exec('BEGIN EXCLUSIVE');
+        if (!sameStateFileSnapshot(prepared, assertStateFilePath(folder, path, prepared)))
+          return failure;
+        return (
+          withStateFile(folder, LEDGER_FILE, 'append', (file) => {
+            const { bytes, stat } = readStateFile(file, MAX_INSTRUCTION_LEDGER_BYTES);
+            const state = foldInstructionLedger(bytes);
+            if (state === undefined) return failure;
+            const now = this.now();
+            if (now - this.lastCollectionCheck >= 86_400_000) {
+              this.lastCollectionCheck = now;
+              try {
+                collectInstructionBaselines(file.folder, collectReferenced(state), now);
+              } catch {
+                // Optional maintenance may fail without interrupting a consent decision.
+              }
+            }
+            return run(file, stat, state);
+          }) ?? failure
+        );
+      } finally {
+        lock.close();
+      }
+    } catch {
+      return failure;
+    }
+  }
+
+  approve(
+    sources: readonly InstructionSource[],
+    how: InstructionApproval['how'],
+  ): RecordInstructionResult {
+    return this.write<RecordInstructionResult>('unavailable', (file, stat, state) => {
+      const used = new Set(state.usedIds);
+      const now = new Date(this.now()).toISOString();
+      const records: InstructionApproval[] = [];
+      for (const source of sources) {
+        const prior = state.byKey.get(instructionLedgerKey(sourceConsentKey(source)))?.baseline?.ts;
+        const ts = prior !== undefined && compareInstructionTimes(prior, now) > 0 ? prior : now;
+        records.push({ ...sourceRecord(source, newId(used), ts), kind: 'approved', how });
+      }
+      const referenced = collectReferenced(state);
+      const keep = new Set(sources.map(({ sha256 }) => sha256));
+      return appendFrames(file, stat, records, state.withdrawableCount + records.length, () =>
+        sources.every((source) =>
+          publishInstructionBaseline(file.folder, source.sha256, source.bytes, keep, referenced),
+        ),
+      );
+    });
+  }
+
+  autoAccept(
+    source: InstructionSource,
+    baselineId: string,
+    drift: number,
+  ): RecordInstructionResult {
+    return this.write<RecordInstructionResult>('unavailable', (file, stat, state) => {
+      const consent = state.byKey.get(instructionLedgerKey(sourceConsentKey(source)));
+      const baseline = consent?.baseline;
+      if (
+        baseline === undefined ||
+        baseline.id !== baselineId ||
+        baseline.real !== source.realDigest
+      )
+        return 'stale';
+      const last = consent?.autoAcceptances.at(-1);
+      if (last?.sha256 === source.sha256 && last.real === source.realDigest) return 'saved';
+      const now = new Date(this.now()).toISOString();
+      const ts = compareInstructionTimes(baseline.ts, now) > 0 ? baseline.ts : now;
+      return appendFrames(
+        file,
+        stat,
+        [
+          {
+            ...sourceRecord(source, newId(new Set(state.usedIds)), ts),
+            kind: 'auto_accept',
+            base: baseline.sha256,
+            drift,
+          },
+        ],
+        state.withdrawableCount + 1,
+      );
+    });
+  }
+
+  recordNotice(source: InstructionSource): RecordInstructionResult {
+    return this.write<RecordInstructionResult>('unavailable', (file, stat, state) => {
+      const consent = state.byKey.get(instructionLedgerKey(sourceConsentKey(source)));
+      if (consent?.lastNotice?.sha256 === source.sha256) return 'saved';
+      const now = new Date(this.now()).toISOString();
+      const previous = consent?.lastNotice?.ts;
+      const ts =
+        previous !== undefined && compareInstructionTimes(previous, now) > 0 ? previous : now;
+      return appendFrames(
+        file,
+        stat,
+        [
+          {
+            ...sourceRecord(source, newId(new Set(state.usedIds)), ts),
+            kind: 'notify_only',
+          },
+        ],
+        state.withdrawableCount,
+      );
+    });
+  }
+
+  withdraw(key: InstructionLedgerKey): WithdrawInstructionResult {
+    return this.write<WithdrawInstructionResult>('unconfirmed', (file, stat, state) => {
+      const index = instructionLedgerKey(key);
+      const ids = state.byKey.get(index)?.withdrawableIds ?? [];
+      const now = new Date(this.now()).toISOString();
+      const records = ids.map((revoked) => ({ v: 1, kind: 'revoke', ts: now, revoked }) as const);
+      if (appendFrames(file, stat, records, state.withdrawableCount - records.length) !== 'saved')
+        return 'unconfirmed';
+      const verified = foldInstructionLedger(
+        readStateFile(file, MAX_INSTRUCTION_LEDGER_BYTES).bytes,
+      );
+      if (verified === undefined || (verified.byKey.get(index)?.withdrawableIds.length ?? 0) !== 0)
+        return 'unconfirmed';
+      return 'withdrawn';
+    });
+  }
+}

@@ -2,6 +2,7 @@ import type { ToolDisplay } from './tool-display.js';
 import { ToolReviewHost } from './tool-review-view.js';
 import { QuestionCardHost } from './question-card-view.js';
 import { CheckpointCardHost } from './checkpoint-card-view.js';
+import { InstructionConsentHost } from './instruction-consent-view.js';
 import { waitClockForm } from './wait-clock.js';
 import { NativePromptHost } from './native-prompt-host.js';
 import { ownSessionSubscriber } from '../../chat/session-presentation.js';
@@ -909,11 +910,13 @@ function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
     );
   }
   // The status line is fitted to what the terminal leaves right of the margin (the Home's budget: `W` would drop `used` and the turns at 80 columns).
-  const status = chatStatusLine(
-    props.state,
-    { mode: props.mode, reasoningEffort: props.reasoningEffort, provider: props.provider },
-    grid.columns,
-    grid.margin,
+  const status = withGlyphForm(!color, () =>
+    chatStatusLine(
+      props.state,
+      { mode: props.mode, reasoningEffort: props.reasoningEffort, provider: props.provider },
+      grid.columns,
+      grid.margin,
+    ),
   );
   const showsHint = props.promptShown || props.running;
   return (
@@ -1587,9 +1590,10 @@ export function composerEditor(editor: EditorState, drawing: SlotDrawing | undef
  * popup is drawn over the view with its own legend row, so neither is among them.
  */
 export function dockedCardOpen(
-  flags: Pick<OverlayFlags, 'approval' | 'question' | 'checkpoint'>,
+  flags: Pick<OverlayFlags, 'approval' | 'question' | 'checkpoint'> &
+    Partial<Pick<OverlayFlags, 'instructionConsent'>>,
 ): boolean {
-  return flags.approval || flags.question || flags.checkpoint;
+  return flags.approval || flags.question || flags.checkpoint || flags.instructionConsent === true;
 }
 
 /**
@@ -1621,7 +1625,7 @@ export function chatSheetSources(
     present: () => {
       const cards = cardFlagsFrom(store.getSnapshot());
       return {
-        card: cards.approval || cards.question || cards.checkpoint,
+        card: dockedCardOpen(cards),
         native: native?.getSnapshot().active === true,
       };
     },
@@ -1648,7 +1652,7 @@ export function chatPopupRefusal(facts: {
 }): PopupRefusal | undefined {
   const { overlays } = facts;
   return popupRefusal({
-    cards: overlays.approval || overlays.review || overlays.question || overlays.checkpoint,
+    cards: overlays.review || dockedCardOpen(overlays),
     sheet: overlays.nativePrompt,
     turn: facts.turn,
     armed: facts.interruptArmed,
@@ -2827,6 +2831,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     renderedOverlays.review ||
     renderedOverlays.question ||
     renderedOverlays.checkpoint ||
+    renderedOverlays.instructionConsent ||
     renderedOverlays.nativePrompt ||
     renderedOverlays.replacesBody ||
     (popupSnapshot.frame !== undefined &&
@@ -2972,6 +2977,15 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             hasCustody={() => acceptsInput() && props.suspendPort?.isSuspended() !== true}
             color={color}
             waitClock={waitClock}
+          />
+          <InstructionConsentHost
+            store={props.store}
+            size={{ cols: windowSize.columns, rows: windowSize.rows }}
+            hasCustody={() => acceptsInput() && props.suspendPort?.isSuspended() !== true}
+            color={color}
+            waitClock={waitClock}
+            canCopy={props.reviewClipboard !== undefined}
+            writeControl={props.writeApprovalControl}
           />
           {/* The history search and the `@` completion list are host-drawn rows below the prompt that show stored names (a history line, a file
               name): they stand in the content column of the grid like the prompt block above them, never in the margin (unit 9). */}

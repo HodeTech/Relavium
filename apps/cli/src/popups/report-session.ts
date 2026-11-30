@@ -15,6 +15,7 @@
 
 import { agentContent, agentSpec, agentUnreadableContent } from './agent-popup.js';
 import { openCostPopup } from './cost-session.js';
+import { openContextPopup } from './context-session.js';
 import { openExportPopup } from './export-session.js';
 import type { PopupContent } from './frame-model.js';
 import { helpContent, helpSpec } from './help-popup.js';
@@ -113,12 +114,18 @@ function openExport(request: ReportOpenRequest): PopupOpenResult {
   return port === undefined ? MISSING : openExportPopup(request, port);
 }
 
+function openContext(request: ReportOpenRequest): PopupOpenResult {
+  const context = request.port.context;
+  return context === undefined ? MISSING : openContextPopup(request, context);
+}
+
 /** What opens each report: the one table of this file, typed over every kind of the port, so a kind without an opener does not compile. */
 const OPENERS: Readonly<Record<ReportKind, (request: ReportOpenRequest) => PopupOpenResult>> = {
   agent: openAgent,
   cost: openCost,
   workflows: openWorkflows,
   help: openHelp,
+  context: openContext,
   export: openExport,
 };
 

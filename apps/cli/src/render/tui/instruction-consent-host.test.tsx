@@ -1,0 +1,183 @@
+import { sanitizeModelBoundText } from '@relavium/shared';
+import { render } from 'ink';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { InstructionQuestion } from '../../instructions/loader.js';
+import { OwnedTtyInput, OwnedTtyOutput } from '../../test-support.js';
+import { ChatApp } from './chat-ink.js';
+import { createChatStore } from './chat-store.js';
+import { prepareInstructionCard } from './instruction-consent-card.js';
+import { FULLSCREEN_TRANSCRIPT_BOUND, INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
+
+const CTRL_Y = '\x19';
+const CTRL_N = '\x0e';
+const ESC = '\x1b';
+const resources: Array<() => void> = [];
+
+afterEach(() => {
+  for (const close of resources.splice(0)) close();
+});
+
+function question(body: string, path = 'AGENTS.md', linkTarget?: string): InstructionQuestion {
+  return {
+    source: {
+      kind: 'source',
+      layer: 'project',
+      rootKey: 'a'.repeat(64),
+      path,
+      ledgerPath: path,
+      depth: 0,
+      aliases: [],
+      bytes: Buffer.from(body),
+      normalizedText: body,
+      sha256: 'b'.repeat(64),
+      realDigest: 'c'.repeat(64),
+      linkTarget,
+      model: sanitizeModelBoundText(body),
+      tokens: 20,
+    },
+    verdict: { kind: 'needs_consent', reasons: ['new'] },
+  };
+}
+
+function mount(cols: number, rows: number, alternateScreen: boolean) {
+  const input = new OwnedTtyInput();
+  const output = new OwnedTtyOutput();
+  const stderr = new OwnedTtyOutput();
+  output.columns = cols;
+  output.rows = rows;
+  const store = createChatStore(
+    false,
+    undefined,
+    alternateScreen ? FULLSCREEN_TRANSCRIPT_BOUND : INLINE_TRANSCRIPT_BOUND,
+  );
+  const onSubmit = vi.fn(() => Promise.resolve());
+  const onError = vi.fn();
+  const app = render(
+    <ChatApp
+      store={store}
+      onSubmit={onSubmit}
+      onError={onError}
+      onExit={() => undefined}
+      onModeChange={() => undefined}
+      shouldStop={() => false}
+      alternateScreen={alternateScreen}
+    />,
+    {
+      stdin: input,
+      stdout: output,
+      stderr,
+      interactive: true,
+      exitOnCtrlC: false,
+      patchConsole: false,
+      alternateScreen,
+    },
+  );
+  const owner = new AbortController();
+  resources.push(() => {
+    owner.abort();
+    store.sealToolPreviews();
+    app.unmount();
+    input.destroy();
+    output.destroy();
+    stderr.destroy();
+  });
+  return {
+    press: async (sequence: string) => {
+      input.push(sequence);
+      await new Promise<void>((resolve) => setTimeout(resolve, 40));
+    },
+    store,
+    onError,
+    onSubmit,
+    text: () => output.frames.join(''),
+    settle: () => new Promise<void>((resolve) => setTimeout(resolve, 1_650)),
+    request: (questions: readonly InstructionQuestion[]) =>
+      store.requestInstructionConsent(
+        prepareInstructionCard({ purpose: 'load', questions, ledgerUnreadable: false }),
+        owner.signal,
+      ),
+    resize: (width: number, height: number) => {
+      output.columns = width;
+      output.rows = height;
+      output.emit('resize');
+    },
+  };
+}
+
+describe.each([
+  [80, 24, true],
+  [100, 30, true],
+  [80, 24, false],
+] as const)('instruction consent at %i×%i, alternate screen %s', (cols, rows, alternate) => {
+  it('requires the visible disclosure and a fresh deliberate approval chord', async () => {
+    const f = mount(cols, rows, alternate);
+    const answer = f.request([question('Use the test fi\u200Bxture.')]);
+    void answer.catch(() => undefined);
+    await f.press(CTRL_Y);
+    await vi.waitFor(() =>
+      expect(f.text()).toContain('Review the listed details before approving.'),
+    );
+    await f.settle();
+    await f.press('y');
+    await f.press('\r');
+    await f.press(CTRL_Y);
+    expect(f.store.getSnapshot().instructionConsent).toBeDefined();
+    await f.press('v');
+    await vi.waitFor(() => expect(f.text()).toContain('<U+200B>'));
+    await vi.waitFor(() =>
+      expect(f.store.getSnapshot().instructionConsent?.inspected.has('0/0')).toBe(true),
+    );
+    expect(f.text()).not.toContain('\u200B');
+    await f.press('b');
+    await f.press(CTRL_Y);
+    await vi.waitFor(() => expect(f.text()).toContain('[Ctrl+Y] Approve anyway'));
+    expect(f.store.getSnapshot().instructionConsent).toBeDefined();
+    await f.settle();
+    await f.press(CTRL_Y);
+    await vi.waitFor(() => expect(f.store.getSnapshot().instructionConsent).toBeUndefined());
+    expect(await answer).toBe('approve');
+    expect(f.onSubmit).not.toHaveBeenCalled();
+    expect(f.onError).not.toHaveBeenCalled();
+  });
+});
+
+it('discards disclosure evidence on resize and permits a skip below the terminal floor', async () => {
+  const f = mount(100, 30, true);
+  const answer = f.request([
+    question('Read the build notes.', 'docs/AGENTS.md', 'notes/' + 'x'.repeat(100)),
+  ]);
+  void answer.catch(() => undefined);
+  await vi.waitFor(() => expect(f.text()).toContain('Review the listed details before approving.'));
+  await f.press('v');
+  await vi.waitFor(() =>
+    expect(f.store.getSnapshot().instructionConsent?.inspected.has('0/0')).toBe(true),
+  );
+  await f.press('b');
+  f.resize(62, 20);
+  await vi.waitFor(() => expect(f.text()).toContain('Terminal too small'));
+  expect(f.store.getSnapshot().instructionConsent?.inspected.size).toBe(0);
+  await f.settle();
+  await f.press(CTRL_Y);
+  expect(f.store.getSnapshot().instructionConsent).toBeDefined();
+  await f.press(CTRL_N);
+  await vi.waitFor(() => expect(f.store.getSnapshot().instructionConsent).toBeUndefined());
+  expect(await answer).toBe('skip');
+});
+
+it('returns from a plain inspection without entering its keystrokes into chat', async () => {
+  const f = mount(80, 24, true);
+  const answer = f.request([question('Read the build notes.')]);
+  void answer.catch(() => undefined);
+  await vi.waitFor(() => expect(f.text()).toContain('Files give advice'));
+  await f.press('v');
+  await vi.waitFor(() => expect(f.text()).toContain('Read the build notes.'));
+  await f.press(CTRL_Y);
+  expect(f.store.getSnapshot().instructionConsent?.screen).toBe('text');
+  await f.press(ESC);
+  await vi.waitFor(() => expect(f.store.getSnapshot().instructionConsent?.screen).toBe('sheet'));
+  await f.press(CTRL_N);
+  await vi.waitFor(() => expect(f.store.getSnapshot().instructionConsent).toBeUndefined());
+  expect(await answer).toBe('skip');
+  expect(f.onSubmit).not.toHaveBeenCalled();
+});

@@ -3801,8 +3801,17 @@ workflow:
         if (props === undefined) throw new Error('render was not invoked');
         type(props, 'first');
         props.controller.handleKey('', ENTER);
-        await flush();
-        if (resizeRows !== undefined)
+        // The first provider call waits for the instruction snapshot. Seed the effect journal
+        // only after the first turn completes, including when the host has no real renderer.
+        await vi.waitFor(
+          () => {
+            const chat = props.controller.getSnapshot();
+            expect(chat.session?.store.getSnapshot().state.turnCount).toBe(1);
+            expect(chat.submitBusy).toBe(false);
+          },
+          { timeout: WAIT_MS },
+        );
+        if (actualInk)
           await vi.waitFor(
             () => expect(stdout.frames.some((frame) => frame.includes('first reply'))).toBe(true),
             { timeout: WAIT_MS },
@@ -4370,6 +4379,7 @@ workflow:
     applyChatMode(
       makeChatModeEnv({
         commandPaths: undefined,
+        instructionFloor: undefined,
         session: built.session,
         tools: built.tools,
         workspaceDir: built.context.workingDir,
@@ -4571,6 +4581,7 @@ workflow:
         applyChatMode(
           makeChatModeEnv({
             commandPaths: undefined,
+            instructionFloor: undefined,
             session: built.session,
             tools: built.tools,
             workspaceDir: built.context.workingDir,

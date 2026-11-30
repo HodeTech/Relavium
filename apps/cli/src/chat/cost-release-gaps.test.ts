@@ -4,6 +4,7 @@
  * of exactly ONE micro-cent is a release. The store records its row, so the persister adopts the slot (the sequence number the row took), and the
  * next turn follows the row instead of colliding with it.
  */
+import { noInstructions } from '../instructions/options.js';
 import {
   createClient,
   createSessionStore,
@@ -57,6 +58,7 @@ async function setup() {
   let id = 0;
   const built = await buildChatSession({
     requestContext: 'none',
+    instructions: noInstructions,
     chat: EMPTY_CHAT,
     agentRef: undefined,
     cwd: '/workspace',

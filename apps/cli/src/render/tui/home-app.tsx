@@ -2,6 +2,7 @@ import { createMeasuredFrameAcknowledgement } from './measured-frame-acknowledge
 import { ToolReviewHost } from './tool-review-view.js';
 import { QuestionCardHost } from './question-card-view.js';
 import { CheckpointCardHost } from './checkpoint-card-view.js';
+import { InstructionConsentHost } from './instruction-consent-view.js';
 import { CliError } from '../../process/cli-error.js';
 import { NativePromptView } from './native-prompt-view.js';
 import { bindPopupHost, type PopupSheetSources } from '../../popups/popup-bind.js';
@@ -263,6 +264,7 @@ function ChatRegion(
     approval,
     question,
     checkpoint,
+    instructionConsent,
   } = useSyncExternalStore(props.store.subscribe, props.store.getSnapshot);
   // Whether a sheet is docked, read from the store this region renders (ADR-0147 §1: the sheet takes the prompt block's place). The host's own
   // flags are computed when the HOME renders, which a card that the store publishes on its own does not cause, so they can be a frame behind it.
@@ -270,6 +272,7 @@ function ChatRegion(
     approval: approval !== undefined,
     question: question !== undefined,
     checkpoint: checkpoint !== undefined,
+    instructionConsent: instructionConsent !== undefined,
   });
   // Read the clock in THIS per-frame component (see the `now` prop doc) so the elapsed advances live.
   const nowMs = props.now();
@@ -359,6 +362,15 @@ function ChatRegion(
         hasCustody={props.reviewCustody}
         color={color}
         waitClock={waitClock}
+      />
+      <InstructionConsentHost
+        store={props.store}
+        size={props.reviewSize}
+        hasCustody={props.reviewCustody}
+        color={color}
+        waitClock={waitClock}
+        canCopy={props.reviewClipboard !== undefined}
+        writeControl={props.writeApprovalControl}
       />
       {/* The history search and the `@` completion list are host-drawn rows below the prompt that show stored names (a history line, a file name):
           they stand in the content column of the grid like the prompt block above them, never in the margin (unit 9). */}
@@ -1448,7 +1460,7 @@ export function homePopupRefusal(
   const cards = cardFlagsFrom(state.session?.store.getSnapshot());
   return popupRefusal({
     starting: state.mode === 'loading',
-    cards: cards.approval || cards.review || cards.question || cards.checkpoint,
+    cards: cards.review || dockedCardOpen(cards),
     sheet:
       native?.active === true ||
       state.exitGuard !== undefined ||
@@ -1475,7 +1487,7 @@ export function homeSheetSources(
       const state = controller.getSnapshot();
       const cards = cardFlagsFrom(state.session?.store.getSnapshot());
       return {
-        card: cards.approval || cards.question || cards.checkpoint,
+        card: dockedCardOpen(cards),
         native: native?.getSnapshot().active === true,
         exitGuard: state.exitGuard !== undefined,
         gateCard: state.screen?.kind === 'gate-card',
@@ -1533,7 +1545,7 @@ function notificationHeld(
   size: { readonly cols: number; readonly rows: number },
 ): boolean {
   const cards = cardFlagsFrom(state.session?.store.getSnapshot());
-  if (cards.approval || cards.review || cards.question || cards.checkpoint) return true;
+  if (cards.review || dockedCardOpen(cards)) return true;
   if (prompt.active || state.exitGuard !== undefined || state.screen !== undefined) return true;
   if (popup.frame !== undefined && currentStep(popup.frame).spec.holds !== undefined) return true;
   if (flags.replacesBody || state.mode === 'loading' || !homeFitsTerminal(size.cols, size.rows))

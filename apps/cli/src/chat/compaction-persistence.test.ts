@@ -1,4 +1,5 @@
 import { createSessionUsageStore } from '@relavium/db';
+import { noInstructions } from '../instructions/options.js';
 import { describe, expect, it } from 'vitest';
 import { AgentSchema, type AgentSessionRecord, type SessionMessage } from '@relavium/shared';
 import { createClient, createSessionStore, runMigrations } from '@relavium/db';
@@ -101,6 +102,7 @@ describe('W7 native SQLite compaction boundaries across active turns and resume'
         };
         const built = await buildResumedChatSession({
           requestContext: 'none',
+          instructions: noInstructions,
           chat,
           record,
           messages,

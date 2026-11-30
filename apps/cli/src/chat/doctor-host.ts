@@ -11,6 +11,8 @@ import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { buildProviderProbe, mcpSessionChecks } from './doctor-deep.js';
 import type { DoctorProbes } from './doctor.js';
+import type { ResolvedInstructionsConfig } from '../config/resolve.js';
+import type { InstructionSession } from './instruction-session.js';
 import type { ProviderProbeDeps } from './doctor-deep.js';
 
 /**
@@ -39,6 +41,12 @@ export interface DoctorHostInputs {
   readonly configPath?: string;
   /** A live chat supplies its pinned invocation reader so every observation can revoke startup auto. */
   readonly readConfig?: () => void;
+  readonly instructions?: {
+    readonly cwd: string;
+    readonly home: string;
+    readonly config: () => ResolvedInstructionsConfig;
+    readonly session?: InstructionSession | undefined;
+  };
   /** The provider seam — the `--deep` probe validates each provider whose key resolves (keychain ∪ env). */
   readonly resolver: ProviderResolver;
   /** The bound agent's declared `mcp_servers` — the `--deep` MCP tier REPORTS these (all connected in a live
@@ -51,6 +59,7 @@ export interface DoctorHostInputs {
 }
 
 export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
+  const instructions = inputs.instructions;
   return {
     // The invocation's own operator home when it was handed one (a test, an embedding), never `os.homedir()` behind its back.
     globalArtifacts: () => globalArtifactsNotice(inputs.operatorHomeDir, inputs.noticeSurface),
@@ -90,6 +99,14 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
     }),
     deepMcp: () =>
       Promise.resolve(mcpSessionChecks(inputs.agentMcpServers ?? [], inputs.mcpSkipped ?? [])),
+    ...(instructions === undefined
+      ? {}
+      : {
+          instructions: async () => {
+            const { checkInstructions } = await import('../instructions/doctor.js');
+            return checkInstructions({ ...instructions, config: instructions.config() });
+          },
+        }),
     // A reference, never a call: the popup reads presence and the pinned destinations through it, in the work it starts.
     providers: inputs.resolver,
   };

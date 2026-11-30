@@ -1,0 +1,211 @@
+import { homedir } from 'node:os';
+
+import { scrubSecrets } from '@relavium/llm';
+import { sanitizeModelBoundText } from '@relavium/shared';
+
+import {
+  InstructionLoader,
+  measureInstructions,
+  type InstructionConsentDelegate,
+  type InstructionNoticeFact,
+  type InstructionSnapshot,
+} from '../instructions/loader.js';
+import type { InstructionSource } from '../instructions/discover.js';
+import type { InstructionsOption } from '../instructions/options.js';
+import { formatLineChanges } from '../render/notation.js';
+import { sanitizeUntrustedInline } from '../render/sanitize.js';
+import type { ChatRequestContext } from './request-context-port.js';
+
+interface InstructionSessionOptions {
+  readonly cwd: string;
+  readonly home: string | undefined;
+  readonly now: () => number;
+  readonly option: InstructionsOption;
+  readonly context: ChatRequestContext;
+  readonly signal: AbortSignal;
+  readonly onFault: () => void;
+}
+
+type ContextFit = ReturnType<ChatRequestContext['fitInstructions']>;
+const retainedLoaders = new WeakMap<ChatRequestContext, InstructionLoader>();
+
+/** Per-surface custody of a loader and its current model projection. The loader itself can be reseated. */
+export function createInstructionSession(opts: InstructionSessionOptions) {
+  const { option, context, signal } = opts;
+  const retained = retainedLoaders.get(context);
+  const loader = retained ?? new InstructionLoader(opts.cwd, opts.home ?? homedir(), opts.now);
+  retainedLoaders.set(context, loader);
+  let window: number | undefined;
+  let initial: Promise<boolean> | undefined;
+  let reloading: Promise<void> | undefined;
+  let fit: ContextFit | undefined;
+  let suppressRetainedNotices = retained?.current() !== undefined;
+  let notifiedSnapshot: InstructionSnapshot | undefined;
+  const disablesRetainedInstructions =
+    option.mode === 'off' && retained?.current()?.budget !== undefined;
+  if (disablesRetainedInstructions) context.fitInstructions(undefined, undefined);
+
+  function project(snapshot: InstructionSnapshot): void {
+    fit = context.fitInstructions(snapshot.budget, window);
+  }
+
+  function resolve(snapshot: InstructionSnapshot): void {
+    signal.throwIfAborted();
+    project(snapshot);
+  }
+
+  function prepare(): Promise<boolean> {
+    initial ??= loader
+      .load(option, signal, disablesRetainedInstructions)
+      .then((snapshot) => {
+        resolve(snapshot);
+        return true;
+      })
+      .catch(() => {
+        if (signal.aborted) return false;
+        // A missing consent UI or an unexpected loader fault does not publish any instruction content.
+        fit = context.fitInstructions(undefined, window);
+        opts.onFault();
+        return true;
+      });
+    return initial;
+  }
+
+  return {
+    option,
+    loader,
+    ready: async (): Promise<boolean> => {
+      if (reloading !== undefined) await reloading;
+      if (signal.aborted) return false;
+      const prepared = await prepare();
+      return prepared && !signal.aborted;
+    },
+    bindWindow: (tokens: number | undefined) => {
+      window = tokens;
+    },
+    facts: () => ({
+      instructions: measureInstructions(
+        fit === undefined ? undefined : loader.current(),
+        fit?.shed ?? new Set(),
+      ),
+      environmentTokens: fit?.environmentTokens ?? context.environmentTokens,
+      totalTokens: fit?.totalTokens ?? context.environmentTokens,
+    }),
+    claimNotices: (): readonly InstructionNoticeFact[] => {
+      const current = loader.current();
+      if (current === notifiedSnapshot) return [];
+      notifiedSnapshot = current;
+      const facts = suppressRetainedNotices ? [] : (current?.notices ?? []);
+      suppressRetainedNotices = false;
+      const shed = fit?.shed;
+      if (shed === undefined || shed.size === 0 || current?.budget === undefined) return facts;
+      const paths = current.budget.parts.flatMap(({ source }, index) =>
+        shed.has(index) ? [source.path] : [],
+      );
+      const cuts = facts.find((fact) => fact.kind === 'cut');
+      return [
+        ...facts.filter((fact) => fact.kind !== 'cut'),
+        { kind: 'cut', paths: [...new Set([...(cuts?.paths ?? []), ...paths])] },
+      ];
+    },
+    reload: (beforeConsent?: () => void): Promise<void> => {
+      const reloadOption: InstructionsOption =
+        option.mode === 'interactive' && beforeConsent !== undefined
+          ? {
+              ...option,
+              confirm: (request, active) => {
+                beforeConsent();
+                return option.confirm(request, active);
+              },
+            }
+          : option;
+      reloading ??= prepare()
+        .then(async (active) => {
+          if (active && !signal.aborted) resolve(await loader.load(reloadOption, signal, true));
+        })
+        .catch((cause: unknown) => {
+          if (!signal.aborted) throw cause;
+        })
+        .finally(() => {
+          reloading = undefined;
+        });
+      return reloading;
+    },
+    approveCurrent: async (source: InstructionSource, confirm: InstructionConsentDelegate) => {
+      const result = await loader
+        .approveCurrent(source, option, confirm, signal)
+        .catch((cause: unknown) => {
+          if (signal.aborted) return 'stale' as const;
+          throw cause;
+        });
+      const next = loader.current();
+      if (result === 'saved' && next !== undefined) project(next);
+      return result;
+    },
+    withdraw: (source: InstructionSource): boolean => {
+      if (signal.aborted || !loader.withdraw(source, option)) return false;
+      const next = loader.current();
+      if (next !== undefined) project(next);
+      return true;
+    },
+    wasShed: (source: InstructionSource): boolean =>
+      loader
+        .current()
+        ?.budget?.parts.some(
+          (part, index) => part.source === source && fit?.shed.has(index) === true,
+        ) ?? false,
+  };
+}
+
+export type InstructionSession = ReturnType<typeof createInstructionSession>;
+
+function safePath(path: string): string {
+  const escaped = sanitizeModelBoundText(scrubSecrets(path), { singleLine: true }).text;
+  const chars = [...sanitizeUntrustedInline(escaped)];
+  return chars.length <= 120 ? chars.join('') : `${chars.slice(0, 119).join('')}…`;
+}
+
+export function instructionNotices(
+  fact: InstructionNoticeFact,
+  interactive: boolean,
+): readonly string[] {
+  const tip = interactive ? ' · /context' : '';
+  switch (fact.kind) {
+    case 'trust_flag':
+      return ['Instructions loaded without asking (--trust-instructions).'];
+    case 'no_project':
+      return [`Not a project folder: only your global files apply${tip}`];
+    case 'global_changed':
+      return [`Your global instructions changed since the last chat${tip}`];
+    case 'unreadable':
+      return [
+        'Instruction approvals could not be read: ~/.relavium/instruction-consent.ndjson. Every instruction file will ask again. Delete the file or move it aside to start a new log.',
+      ];
+    case 'full':
+      return ['Instruction approval could not be remembered: the approval log is full.'];
+    case 'unavailable':
+      return [
+        'Instruction approval could not be remembered: the approval log could not be written.',
+      ];
+    case 'declined':
+      return [`Instructions not loaded: ${String(fact.count)} need your approval${tip}`];
+    case 'headless_skip':
+      return fact.paths.map(
+        (path) =>
+          `Instructions not loaded: ${safePath(path)} has no approval for its current content. --trust-instructions loads it for this run.`,
+      );
+    case 'auto_accepted':
+      return fact.changes.length > 3
+        ? [
+            `Instructions changed since you approved them: ${String(fact.changes.length)} files${tip}`,
+          ]
+        : fact.changes.map(
+            ({ path, added, removed }) =>
+              `Instructions changed since you approved them: ${safePath(path)} ${formatLineChanges(added, removed)}${tip}`,
+          );
+    case 'cut':
+      return [
+        `Instructions cut to fit the budget: ${fact.paths.length === 1 ? safePath(fact.paths[0] ?? '') : `${String(fact.paths.length)} files`}${tip}`,
+      ];
+  }
+}

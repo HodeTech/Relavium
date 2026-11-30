@@ -4,6 +4,7 @@
  * has not started never touches the store for a record; a slot is never handed out once the persister has closed; and adopting a slot never moves
  * the sequence backwards (a slot older than the sequence, as when the write that holds it appended rows of its own).
  */
+import { noInstructions } from '../instructions/options.js';
 import {
   createClient,
   createSessionStore,
@@ -58,6 +59,7 @@ async function setup() {
   let id = 0;
   const built = await buildChatSession({
     requestContext: 'none',
+    instructions: noInstructions,
     chat: EMPTY_CHAT,
     agentRef: undefined,
     cwd: '/workspace',

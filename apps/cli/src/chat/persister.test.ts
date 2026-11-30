@@ -1,4 +1,5 @@
 import { prepareOutputCapPlan } from '@relavium/llm';
+import { noInstructions } from '../instructions/options.js';
 import { DEFAULT_CHAT_MODEL } from './default-agent.js';
 import type { PreEgressInfo, SessionStreamHandleEvent } from '@relavium/core';
 import { reconstructSessionState, unwrapUntrusted } from '@relavium/core';
@@ -90,6 +91,7 @@ describe('createSessionPersister', () => {
     let msgId = 0;
     const built = await buildChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       agentRef: undefined,
       cwd: '/workspace',
@@ -307,6 +309,7 @@ describe('createSessionPersister', () => {
     let msgId = 0;
     const built = await buildChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       agentRef: undefined,
       cwd: '/workspace',
@@ -1032,6 +1035,7 @@ describe('createSessionPersister', () => {
     let msgId = 0;
     const built = await buildChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       agentRef: undefined,
       cwd: '/workspace',
@@ -1650,6 +1654,7 @@ describe('createSessionPersister', () => {
     // boundary-mapping from the SAME projection (excluding u4).
     const built = await buildResumedChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: rec,
       messages,

@@ -9,6 +9,12 @@ import { CheckpointCardHost } from '../../checkpoint-card-view.js';
 import { projectCheckpointCard } from '../../checkpoint-card.js';
 import { createChatStore } from '../../chat-store.js';
 import {
+  openInstructionCard,
+  projectInstructionCard,
+  reduceInstructionKey,
+} from '../../instruction-consent-card.js';
+import { instructionRequest } from '../../surface-matrix/instruction-fixture.js';
+import {
   initialQuestionCard,
   reduceQuestionKey,
   type QuestionCardState,
@@ -59,6 +65,11 @@ export const QUESTION_PRODUCERS: readonly Producer[] = [
     id: 'question-card-model',
     file: 'render/tui/question-card-model.ts',
     describe: 'the hint the model puts under a saved multi-select answer',
+  },
+  {
+    id: 'instruction-consent',
+    file: 'render/tui/instruction-consent-card.ts',
+    describe: 'instruction approval, lockout, required disclosure and read-only text inspection',
   },
 ];
 
@@ -271,6 +282,39 @@ const questionModel: Recorder = () => {
   return { 'multiple choice, own answer typed and saved': saved.hint ?? '' };
 };
 
+const instructionConsent: Recorder = () => {
+  const states: Record<string, readonly string[]> = {};
+  for (const size of [
+    { cols: 80, rows: 24 },
+    { cols: 100, rows: 30 },
+  ]) {
+    for (const hidden of [false, true]) {
+      const card = openInstructionCard(instructionRequest(hidden));
+      for (const held of [false, true]) {
+        const frame = projectInstructionCard(card, size, held);
+        states[label({ columns: size.cols, hidden, held })] = frame.keys;
+        const inspection = reduceInstructionKey(card, frame, 'v', {});
+        if (inspection.kind !== 'navigate') throw new Error('Instruction preview did not open');
+        states[label({ columns: size.cols, hidden, preview: true })] = projectInstructionCard(
+          inspection.next,
+          size,
+          false,
+          true,
+        ).keys;
+        if (hidden) {
+          states[label({ columns: size.cols, hidden, held, completed: true })] =
+            projectInstructionCard(
+              { ...card, inspected: new Set(frame.required) },
+              size,
+              held,
+            ).keys;
+        }
+      }
+    }
+  }
+  return states;
+};
+
 export const CARDS_PRODUCERS: readonly Producer[] = QUESTION_PRODUCERS;
 export const CARDS_RECORDERS = {
   'question-card-keys': questionKeys,
@@ -279,4 +323,5 @@ export const CARDS_RECORDERS = {
   'checkpoint-card': checkpointCard,
   'checkpoint-card-view': checkpointView,
   'question-card-model': questionModel,
+  'instruction-consent': instructionConsent,
 } as const satisfies Readonly<Record<string, Recorder>>;

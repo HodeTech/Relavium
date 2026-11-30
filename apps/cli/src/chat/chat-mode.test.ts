@@ -141,6 +141,7 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
     prompt: vi.fn<ApprovalPrompt>(() => Promise.resolve({ outcome: 'approve', scope: 'once' })),
     cache: new ApprovalCache(),
     commandPaths: undefined,
+    instructionFloor: undefined,
     decisionLog: undefined,
     ...over,
   });
@@ -588,6 +589,7 @@ describe('accept-edits — file edits are applied without a card, everything els
     cache: new ApprovalCache(),
     prompt: vi.fn<ApprovalPrompt>(() => Promise.resolve({ outcome: 'reject', reason: 'asked' })),
     commandPaths: undefined,
+    instructionFloor: undefined,
     decisionLog: undefined,
     ...over,
   });
@@ -667,6 +669,7 @@ describe('provisional always decisions', () => {
     cache: new ApprovalCache(),
     prompt: vi.fn<ApprovalPrompt>(() => Promise.resolve({ outcome: 'approve', scope: 'once' })),
     commandPaths: undefined,
+    instructionFloor: undefined,
     decisionLog: undefined,
     ...over,
   });

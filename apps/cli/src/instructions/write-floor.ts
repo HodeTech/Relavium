@@ -1,0 +1,205 @@
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+
+import type { ToolApprovalLiveContext, ToolApprovalRequest } from '@relavium/core';
+import { foldPathComponent, type AbortSignalLike } from '@relavium/shared';
+
+import { namedCommandPathOperands } from '../chat/command-facts.js';
+import { isAtOrBelowPolicyRoot, resolveWorkRoot, type WorkRoot } from '../config/work-root.js';
+import { isWithinFsRoot } from '../engine/tool-host/fs-policy.js';
+import {
+  instructionIdentity,
+  LOCAL_INSTRUCTION_FILE,
+  PROJECT_INSTRUCTION_FILE,
+  type DiscoveredInstructionPath,
+} from './discover.js';
+
+export const INSTRUCTION_PATH_NAMES = {
+  files: [foldPathComponent(PROJECT_INSTRUCTION_FILE), foldPathComponent(LOCAL_INSTRUCTION_FILE)],
+  skills: ['.agents', 'skills'],
+} as const;
+const MAX_COMMAND_PROBES = 16;
+const MAX_ROUTE_STEPS = 128;
+
+function foldedParts(path: string): readonly string[] {
+  return path.replaceAll('\\', '/').split('/').map(foldPathComponent);
+}
+
+export function namesInstructionPath(
+  path: string,
+  workRoot: string | undefined,
+  extras: readonly string[],
+): boolean {
+  const parts = foldedParts(path);
+  if (INSTRUCTION_PATH_NAMES.files.some((name) => parts.at(-1) === name)) return true;
+  const [first, second] = INSTRUCTION_PATH_NAMES.skills;
+  if (parts.some((part, index) => part === first && parts[index + 1] === second)) return true;
+  if (workRoot === undefined || path === workRoot || !isAtOrBelowPolicyRoot(workRoot, path))
+    return false;
+  const relativeParts = parts.slice(foldedParts(workRoot).length);
+  return extras.some((extra) => {
+    const suffix = foldedParts(extra);
+    if (suffix.length > relativeParts.length) return false;
+    const start = relativeParts.length - suffix.length;
+    return suffix.every((name, index) => relativeParts[start + index] === name);
+  });
+}
+
+type FloorView =
+  | { readonly kind: 'failed' | 'absent' }
+  | { readonly kind: 'checked'; readonly real: string; readonly identity?: string };
+
+export type InstructionFloorProbe = (
+  absolute: string,
+  includeMissing: boolean,
+  commandRoot?: string,
+) => FloorView;
+
+/** Inspect a command path without traversing an out-of-scope link, even at an intermediate component. */
+function commandRoute(absolute: string, root: string): string | FloorView {
+  let current = root;
+  let pending = relative(root, absolute).split(sep).filter(Boolean);
+  for (let steps = 0; pending.length !== 0; steps += 1) {
+    if (steps === MAX_ROUTE_STEPS) return { kind: 'failed' };
+    const part = pending.shift() ?? '';
+    current = join(current, part);
+    const stat = lstatSync(current, { throwIfNoEntry: false });
+    if (stat === undefined) return { kind: 'absent' };
+    if (!stat.isSymbolicLink()) continue;
+    const target = resolve(dirname(current), readlinkSync(current));
+    if (!isWithinFsRoot(root, target)) return { kind: 'failed' };
+    pending = relative(root, target).split(sep).filter(Boolean).concat(pending);
+    current = root;
+  }
+  return current;
+}
+
+function probe(absolute: string, includeMissing: boolean, commandRoot?: string): FloorView {
+  try {
+    if (commandRoot !== undefined) {
+      const candidate = commandRoute(absolute, commandRoot);
+      if (typeof candidate !== 'string') return candidate;
+      absolute = candidate;
+    }
+    const visible = lstatSync(absolute, { bigint: true, throwIfNoEntry: false });
+    if (visible === undefined)
+      return includeMissing
+        ? {
+            kind: 'checked',
+            real: join(realpathSync.native(dirname(absolute)), basename(absolute)),
+          }
+        : { kind: 'absent' };
+    const real = realpathSync.native(absolute);
+    if (commandRoot !== undefined && !isWithinFsRoot(commandRoot, real)) return { kind: 'failed' };
+    const info =
+      real === absolute && !visible.isSymbolicLink() ? visible : lstatSync(real, { bigint: true });
+    return { kind: 'checked', real, identity: instructionIdentity(info, real) };
+  } catch {
+    return { kind: 'failed' };
+  }
+}
+
+function ensureActive(signal: AbortSignalLike | undefined): void {
+  if (signal?.aborted === true)
+    throw new DOMException('Instruction path inspection was cancelled.', 'AbortError');
+}
+
+function matchingPath(path: string, other: string): boolean {
+  return foldedParts(path).join('/') === foldedParts(other).join('/');
+}
+
+export interface InstructionWriteFloor {
+  readonly namesWrite: (
+    request: ToolApprovalRequest,
+    live: ToolApprovalLiveContext | undefined,
+    signal: AbortSignalLike | undefined,
+  ) => boolean;
+  readonly namesCommand: (
+    argv: readonly string[],
+    cwd: string,
+    signal: AbortSignalLike | undefined,
+  ) => boolean;
+}
+
+/** This is an approval floor. Filesystem admission and the eventual write remain in the file host. */
+export function createInstructionWriteFloor(options: {
+  readonly cwd: string;
+  readonly home: string;
+  readonly extras: readonly string[];
+  readonly discovery: () =>
+    | { readonly root: WorkRoot | undefined; readonly paths: readonly DiscoveredInstructionPath[] }
+    | undefined;
+  readonly probe?: InstructionFloorProbe;
+}): InstructionWriteFloor {
+  const inspect = options.probe ?? probe;
+  let fallback: WorkRoot | undefined;
+  const rootFor = (current: ReturnType<typeof options.discovery>): string | undefined => {
+    const candidate = current?.root ?? (fallback ??= resolveWorkRoot(options.cwd, options.home));
+    return candidate.via === 'none' ? undefined : candidate.root;
+  };
+
+  function matches(absolute: string, root: string | undefined): boolean {
+    return namesInstructionPath(absolute, root, options.extras);
+  }
+
+  function inspected(
+    view: FloorView,
+    root: string | undefined,
+    paths: readonly DiscoveredInstructionPath[],
+  ): boolean {
+    if (view.kind === 'failed') return true;
+    if (view.kind !== 'checked') return false;
+    return (
+      matches(view.real, root) ||
+      paths.some(
+        ({ absolutePath, realPath, identity }) =>
+          (view.identity !== undefined && view.identity === identity) ||
+          matchingPath(view.real, realPath ?? absolutePath),
+      )
+    );
+  }
+
+  return {
+    namesWrite: (request, live, signal) => {
+      ensureActive(signal);
+      const raw = request.unredactedPreview?.path ?? request.preview.path;
+      const target = live?.preview.target;
+      const names = [
+        ...new Set(
+          [raw, target].flatMap((path) => (path === undefined ? [] : [resolve(options.cwd, path)])),
+        ),
+      ];
+      const current = options.discovery();
+      const root = rootFor(current);
+      if (names.length === 0) return true;
+      if (names.some((name) => matches(name, root))) return true;
+      for (const name of names) {
+        ensureActive(signal);
+        const view = inspect(name, true);
+        ensureActive(signal);
+        if (inspected(view, root, current?.paths ?? [])) return true;
+      }
+      return false;
+    },
+    namesCommand: (argv, cwd, signal) => {
+      ensureActive(signal);
+      const current = options.discovery();
+      const root = rootFor(current);
+      const paths = new Set<string>();
+      for (const raw of namedCommandPathOperands(argv)) {
+        const path = resolve(cwd, raw);
+        if (matches(path, root)) return true;
+        if (root !== undefined && isWithinFsRoot(root, path)) paths.add(path);
+      }
+      let remaining = MAX_COMMAND_PROBES;
+      for (const path of paths) {
+        ensureActive(signal);
+        if (remaining-- === 0) return true;
+        const view = inspect(path, false, root);
+        ensureActive(signal);
+        if (inspected(view, root, current?.paths ?? [])) return true;
+      }
+      return false;
+    },
+  };
+}

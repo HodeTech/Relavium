@@ -41,6 +41,8 @@ const CHAT_ROWS: readonly (readonly [string, string])[] = [
   ['approval-command', 'the approval card of a command'],
   ['question-card', 'the agent’s question card (ask_user)'],
   ['continue-checkpoint', 'the continue checkpoint card'],
+  ['instruction-consent', 'repository instruction consent'],
+  ['report-context', 'the /context report with a loaded instruction'],
   ['full-view', 'the approval card’s full view'],
   ['details-list', 'the /details list of tool calls'],
   ['details-view', 'one tool call in the details view'],

@@ -10,6 +10,7 @@
  * calls and its `processLine` a typed line takes), and `createChatLineHandler` over a real session, store and persister for what the host
  * binds with `setAnnouncer`.
  */
+import { noInstructions } from '../instructions/options.js';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -361,6 +362,7 @@ describe('createChatLineHandler over a real session, store and persister: what t
   async function rig(interactive = true): Promise<Rig> {
     const built = await buildChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: resolveConfig({}).chat,
       outputStoreFactory: () => Promise.resolve(undefined),
       agentRef: undefined,

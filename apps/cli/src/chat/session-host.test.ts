@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { noInstructions } from '../instructions/options.js';
 import type { StdioNativeLifetime } from '@relavium/mcp';
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import { resolveStdioSpawn } from '../engine/mcp-consent.js';
@@ -209,6 +210,7 @@ async function build(overrides: Partial<Parameters<typeof buildChatSession>[0]> 
   const { now, uuid } = deterministicIds();
   const built = await buildChatSession({
     requestContext: 'none',
+    instructions: noInstructions,
     chat: EMPTY_CHAT,
     agentRef: undefined,
     cwd: '/workspace',
@@ -376,6 +378,7 @@ describe('buildChatSession', () => {
               tools: built.tools,
               workspaceDir: repo,
               commandPaths: undefined,
+              instructionFloor: undefined,
               commandSessionGrants: true,
               prompt,
               decisionLog: {
@@ -465,6 +468,7 @@ describe('buildChatSession', () => {
     const notices: string[] = [];
     const built = await build({
       requestContext: 'chat',
+      instructions: noInstructions,
       chat: { ...EMPTY_CHAT, promptCache: { mode: 'auto', ttl: '1h' } },
       onRequestContextSent: (notice) => {
         notices.push(notice);
@@ -605,6 +609,7 @@ describe('buildChatSession', () => {
       applyChatMode(
         makeChatModeEnv({
           commandPaths: undefined,
+          instructionFloor: undefined,
           session: built.session,
           tools: built.tools,
           workspaceDir: workspace,
@@ -1323,6 +1328,7 @@ describe('buildResumedChatSession (2.N)', () => {
     const operatorHomeDir = '/private-restored-home-canary';
     const built = await buildResumedChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: record(),
       messages: [],
@@ -1368,6 +1374,7 @@ describe('buildResumedChatSession (2.N)', () => {
   function resume(messages: readonly SessionMessage[], rec: AgentSessionRecord = record()) {
     return buildResumedChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: rec,
       messages,
@@ -1383,6 +1390,7 @@ describe('buildResumedChatSession (2.N)', () => {
     await expect(
       buildResumedChatSession({
         requestContext: 'none',
+        instructions: noInstructions,
         chat: EMPTY_CHAT,
         record: record(),
         messages: [],
@@ -1404,6 +1412,7 @@ describe('buildResumedChatSession (2.N)', () => {
       }));
       const built = await buildResumedChatSession({
         requestContext: 'none',
+        instructions: noInstructions,
         chat: EMPTY_CHAT,
         record: record(
           reseat
@@ -1445,6 +1454,7 @@ describe('buildResumedChatSession (2.N)', () => {
       const { providers, requests } = capturingResolver([textTurn('continued')]);
       const built = await buildResumedChatSession({
         requestContext: 'none',
+        instructions: noInstructions,
         chat: EMPTY_CHAT,
         record: record(),
         messages: [],
@@ -1464,6 +1474,7 @@ describe('buildResumedChatSession (2.N)', () => {
   it('forwards the same configured fallback into the resumed session and its governor', async () => {
     const built = await buildResumedChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: { ...EMPTY_CHAT, maxCostMicrocents: 100_000_000, onExceed: 'fail' },
       maxTokensEstimate: 17,
       record: record(),
@@ -1511,6 +1522,7 @@ describe('buildResumedChatSession (2.N)', () => {
       };
       const built = await buildResumedChatSession({
         requestContext: 'none',
+        instructions: noInstructions,
         chat: EMPTY_CHAT,
         record: record({
           context: { workingDir: repo, fsScopeTier: 'project' },
@@ -1559,6 +1571,7 @@ describe('buildResumedChatSession (2.N)', () => {
     let seenAtOpener: unknown;
     const built = await buildResumedChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: record({
         agentSnapshot: {
@@ -1597,6 +1610,7 @@ describe('buildResumedChatSession (2.N)', () => {
     const workspace = mkdtempSync(join(tmpdir(), 'relavium-ws-'));
     const built = await buildResumedChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: record({
         agentSnapshot: { ...RESUME_AGENT, tools: ['write_file'] },
@@ -1710,6 +1724,7 @@ describe('buildResumedChatSession (2.N)', () => {
     const workspace = mkdtempSync(join(tmpdir(), 'relavium-ws-'));
     const built = await buildResumedChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: record({
         agentSnapshot: { ...RESUME_AGENT, tools: ['write_file'] },
@@ -1822,6 +1837,7 @@ describe('buildResumedChatSession (2.N)', () => {
     // Without that seeding the carried spend would be invisible and the first turn would slip past the cap.
     const built = await buildResumedChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: { ...EMPTY_CHAT, maxCostMicrocents: 1, onExceed: 'fail' },
       record: record({ totalCostMicrocents: 999_999 }),
       messages: [message(0, 'user', 'hi'), message(1, 'assistant', 'hello')],
@@ -1853,6 +1869,7 @@ describe('buildResumedChatSession (2.N)', () => {
     // headroom, and the turn goes through: the bypass ADR-0074 §4 exists to close.
     const built = await buildResumedChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: { ...EMPTY_CHAT, maxCostMicrocents: 1_000_000_000, onExceed: 'fail' },
       record: record({ totalCostMicrocents: 0, totalConservativeMicrocents: 999_999_999 }),
       messages: [message(0, 'user', 'hi'), message(1, 'assistant', 'hello')],
@@ -1899,6 +1916,7 @@ describe('buildResumedChatSession (2.N)', () => {
       };
       const built = await buildResumedChatSession({
         requestContext: 'none',
+        instructions: noInstructions,
         chat: EMPTY_CHAT,
         record: record({ agentSnapshot: mcpSnapshot }),
         messages: [message(0, 'user', 'hi'), message(1, 'assistant', 'hello')],
@@ -1947,6 +1965,7 @@ describe('buildResumedChatSession (2.N)', () => {
       };
       const building = buildResumedChatSession({
         requestContext: 'none',
+        instructions: noInstructions,
         chat: EMPTY_CHAT,
         record: record({ agentSnapshot: mcpSnapshot }),
         messages: [message(0, 'user', 'hi'), message(1, 'assistant', 'hello')],
@@ -2260,6 +2279,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
     // scripted model calls it anyway, so the confirm floor is what denies it).
     const env = makeChatModeEnv({
       commandPaths: undefined,
+      instructionFloor: undefined,
       session: built.session,
       tools: built.tools,
       workspaceDir: workspace,
@@ -2813,6 +2833,7 @@ it('reads the attached initial usage snapshot once across a streamed turn', asyn
   chunks.push(stop());
   const built = await buildFreshSession({
     requestContext: 'none',
+    instructions: noInstructions,
     chat: EMPTY_CHAT,
     agentRef: undefined,
     cwd: '/workspace',
@@ -2967,6 +2988,7 @@ describe('owned session MCP startup cancellation', () => {
           surface === 'fresh'
             ? buildFreshSession({
                 requestContext: 'none',
+                instructions: noInstructions,
                 ...common,
                 agent,
                 agentRef: undefined,
@@ -2974,7 +2996,13 @@ describe('owned session MCP startup cancellation', () => {
                 projectConfigDir: undefined,
                 uuid: () => 'fault-fresh',
               })
-            : buildRestoredSession({ requestContext: 'none', ...common, record, messages: [] }),
+            : buildRestoredSession({
+                requestContext: 'none',
+                instructions: noInstructions,
+                ...common,
+                record,
+                messages: [],
+              }),
         )
         .then(
           (value) => {
@@ -3110,6 +3138,7 @@ describe('owned session MCP startup cancellation', () => {
         surface === 'fresh'
           ? buildFreshSession({
               requestContext: 'none',
+              instructions: noInstructions,
               ...common,
               agent,
               agentRef: undefined,
@@ -3117,7 +3146,13 @@ describe('owned session MCP startup cancellation', () => {
               projectConfigDir: undefined,
               uuid: () => 'signal-fresh',
             })
-          : buildRestoredSession({ requestContext: 'none', ...common, record, messages: [] }),
+          : buildRestoredSession({
+              requestContext: 'none',
+              instructions: noInstructions,
+              ...common,
+              record,
+              messages: [],
+            }),
       )
       .then(
         (value) => {
@@ -3231,6 +3266,7 @@ describe('session MCP native owner forwarding during pending startup', () => {
         surface === 'fresh'
           ? buildFreshSession({
               requestContext: 'none',
+              instructions: noInstructions,
               ...common,
               agent,
               agentRef: undefined,
@@ -3238,7 +3274,13 @@ describe('session MCP native owner forwarding during pending startup', () => {
               projectConfigDir: undefined,
               uuid: () => 'pending-fresh',
             })
-          : buildRestoredSession({ requestContext: 'none', ...common, record, messages: [] });
+          : buildRestoredSession({
+              requestContext: 'none',
+              instructions: noInstructions,
+              ...common,
+              record,
+              messages: [],
+            });
       const outcome = opening.catch((error: unknown) => error);
       try {
         await vi.waitFor(() =>
@@ -3387,6 +3429,7 @@ describe('the interactive output default (MVP-A7, ADR-0101 amendment of 2026-11-
     const resumedWire = capturingResolver([textTurn('hi')]);
     const restored = await buildResumedChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: {
         id: 'sess-cap',
@@ -3476,6 +3519,7 @@ describe('the default model follows the stored key (MVP-A4)', () => {
     const startMcpClient = vi.fn(() => Promise.reject(new Error('must not start')));
     const resumed = buildResumedChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: {
         id: 'sess-mcp',
@@ -3506,6 +3550,7 @@ describe('the default model follows the stored key (MVP-A4)', () => {
     const agent = buildDefaultChatAgent('claude-sonnet-4-6');
     const resumed = buildResumedChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: {
         id: 'sess-k',
@@ -3530,6 +3575,7 @@ describe('the default model follows the stored key (MVP-A4)', () => {
     // An interactive resume defers it: the session builds and names the provider, so `/models` can still rescue it.
     const deferred = await buildResumedChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: EMPTY_CHAT,
       record: {
         id: 'sess-k',
@@ -3929,6 +3975,7 @@ describe('what the /agent sheet is told of the session: the tools the host wires
       const { providers, requests } = capturingResolver([textTurn('continued')]);
       const built = await buildResumedChatSession({
         requestContext: 'none',
+        instructions: noInstructions,
         chat: EMPTY_CHAT,
         record: {
           id: 'sess-r',

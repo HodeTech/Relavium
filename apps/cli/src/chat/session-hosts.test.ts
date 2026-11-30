@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { noInstructions } from '../instructions/options.js';
 import { resolveConfig } from '../config/resolve.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { buildChatSession } from './session-host.js';
@@ -45,7 +46,12 @@ describe('actual host instance collection, independent of UI selection', () => {
         await f.hosts.construct((owner) => {
           expect(f.registry.activeOwners).toBe(index + 2);
           return owner.build(async (workOwner) => ({
-            ...(await buildChatSession({ requestContext: 'none', ...options(), workOwner })),
+            ...(await buildChatSession({
+              requestContext: 'none',
+              instructions: noInstructions,
+              ...options(),
+              workOwner,
+            })),
             closeMcp: close,
           }));
         }),
@@ -77,6 +83,7 @@ describe('actual host instance collection, independent of UI selection', () => {
           owner.build(async (workOwner) => {
             const built = await buildChatSession({
               requestContext: 'none',
+              instructions: noInstructions,
               ...options(),
               workOwner,
             });
@@ -122,7 +129,12 @@ describe('actual host instance collection, independent of UI selection', () => {
     const opening = f.hosts
       .construct(async (owner) => {
         await owner.build(async (workOwner) => ({
-          ...(await buildChatSession({ requestContext: 'none', ...options(), workOwner })),
+          ...(await buildChatSession({
+            requestContext: 'none',
+            instructions: noInstructions,
+            ...options(),
+            workOwner,
+          })),
           closeMcp: close,
         }));
         throw cause;

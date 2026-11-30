@@ -26,6 +26,7 @@ import { openSessionStore } from '../history/session-open.js';
 import { refreshCatalog, type CatalogRefreshResult } from '../engine/catalog-refresh.js';
 import { persistCatalogToDb, syncCatalogFromDb } from '../engine/catalog-metadata.js';
 import { CliError, toCliError } from '../process/errors.js';
+import { assertInstructionFlags, type InstructionFlags } from '../instructions/options.js';
 import { type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import { selectChatDriver } from '../render/tui/chat-ink.js';
@@ -156,7 +157,16 @@ export function buildRunArgs(input: CommandInput): RunCommandArgs {
 export function buildChatArgs(input: CommandInput): ChatCommandArgs {
   if (boolFlag(input.options['continue']) && optString(input.options['agent']) !== undefined)
     throw new CliError('invalid_invocation', '--continue cannot be combined with --agent.');
-  return { agent: optString(input.options['agent']) };
+  return { agent: optString(input.options['agent']), ...instructionFlags(input) };
+}
+
+function instructionFlags(input: CommandInput): InstructionFlags {
+  const flags = {
+    ...(input.options['instructions'] === false ? { noInstructions: true } : {}),
+    ...(boolFlag(input.options['trustInstructions']) ? { trustInstructions: true } : {}),
+  };
+  assertInstructionFlags(flags);
+  return flags;
 }
 
 export function buildChatExportArgs(input: CommandInput): ChatExportCommandArgs {
@@ -436,13 +446,16 @@ const executeChat: CommandExecutor = (input, ctx) => {
     drive: selectChatDriver,
   };
   return boolFlag(input.options['continue'])
-    ? chatResumeCommand({ sessionId: undefined, continueLatest: true }, runtime)
+    ? chatResumeCommand(
+        { sessionId: undefined, continueLatest: true, ...instructionFlags(input) },
+        runtime,
+      )
     : chatCommand(args, runtime);
 };
 
 const executeChatResume: CommandExecutor = (input, ctx) =>
   chatResumeCommand(
-    { sessionId: input.positionals[0] },
+    { sessionId: input.positionals[0], ...instructionFlags(input) },
     {
       io: ctx.io,
       global: ctx.global,

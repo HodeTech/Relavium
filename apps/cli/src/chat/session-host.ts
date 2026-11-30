@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import { combineMcpConnectSignals } from './mcp-connect-signal.js';
 import {
@@ -79,6 +81,11 @@ import {
   type SessionOutputStore,
 } from '../engine/tool-host/session-output-store.js';
 import { assertChatWorkspaceAdmission } from '../engine/tool-host/fs-admission.js';
+import type { InstructionsOption } from '../instructions/options.js';
+import {
+  createInstructionWriteFloor,
+  type InstructionWriteFloor,
+} from '../instructions/write-floor.js';
 import {
   fsPolicyScopeRoots,
   fsPolicyWorkspace,
@@ -108,6 +115,11 @@ import {
   type ChatRequestContext,
 } from './request-context-port.js';
 import { SHORT_PROMPT_CACHE_LIFETIME_NOTICE } from './repl-info.js';
+import {
+  createInstructionSession,
+  instructionNotices,
+  type InstructionSession,
+} from './instruction-session.js';
 
 const SESSION_DURABILITY_FAILURE =
   'this session could not be saved, so it will not send anything further — the transcript and cost on disk are behind what you see';
@@ -125,6 +137,9 @@ const SESSION_DURABILITY_FAILURE =
 
 export interface BuildChatSessionOptions {
   readonly requestContext: 'chat' | 'none';
+  readonly instructions: InstructionsOption;
+  /** A new standalone view schedules disk work after its first frame. */
+  readonly deferInstructionsUntilPaint?: boolean;
   readonly onRequestContextFault?: (notice: string) => undefined;
   readonly onRequestContextSent?: (notice: string) => undefined;
   /** CLI-private resolved start; its invocation authority is never persisted in session state. */
@@ -307,7 +322,10 @@ export interface BuiltChatSession {
   readonly attentionBell?: boolean;
   readonly longCacheTtlRequested?: boolean;
   readonly requestContextState?: ChatRequestContext;
+  readonly instructions?: InstructionSession;
+  readonly instructionFloor?: InstructionWriteFloor;
   readonly announceContextLoaded?: () => void;
+  readonly publishContextLoaded?: () => void;
   readonly startingMode?: ChatModeSelection;
   /** Private trusted host input for model filesystem guards; never part of SessionContext/history. */
   readonly operatorHomeDir?: string;
@@ -419,6 +437,8 @@ type SessionRuntimeOptions = Pick<
   BuildChatSessionOptions,
   | 'startingMode'
   | 'requestContext'
+  | 'instructions'
+  | 'deferInstructionsUntilPaint'
   | 'onRequestContextFault'
   | 'onRequestContextSent'
   | 'askUser'
@@ -473,7 +493,10 @@ function buildSessionRuntime(
   host: ToolHost;
   governor: GovernorWiring | undefined;
   requestContextState: ChatRequestContext | undefined;
+  instructions: InstructionSession | undefined;
+  instructionFloor: InstructionWriteFloor | undefined;
   announceContextLoaded: () => void;
+  publishContextLoaded: () => void;
   /**
    * Attach the durable effect journal (ADR-0080), late-bound because the journal is owned by the persister,
    * which is built AFTER the session — the same constraint `attachConservativeWriter` has for money.
@@ -675,11 +698,47 @@ function buildSessionRuntime(
     opts.onRequestContextSent === undefined
       ? undefined
       : ownSessionNotification(opts.workOwner, opts.onRequestContextSent);
+  const instructionCancel = new AbortController();
+  const instructionSignal =
+    opts.workOwner === undefined
+      ? instructionCancel.signal
+      : AbortSignal.any([opts.workOwner.signal, instructionCancel.signal]);
+  const instructions =
+    requestContextState === undefined
+      ? undefined
+      : createInstructionSession({
+          cwd: context.workingDir,
+          home: opts.operatorHomeDir,
+          now: opts.now,
+          option: opts.instructions,
+          context: requestContextState,
+          signal: instructionSignal,
+          onFault: () => {
+            contextFault?.('capture');
+          },
+        });
+  const announceAfterPaint =
+    opts.deferInstructionsUntilPaint === true &&
+    noticeSurface === 'tui' &&
+    instructions !== undefined &&
+    instructions.option.mode !== 'off';
+  const instructionFloor =
+    opts.requestContext === 'chat'
+      ? createInstructionWriteFloor({
+          cwd: context.workingDir,
+          home: opts.operatorHomeDir ?? homedir(),
+          extras:
+            opts.instructions.mode === 'off'
+              ? (opts.instructions.extraFiles ?? [])
+              : opts.instructions.config.extraFiles,
+          discovery: () => instructions?.loader.current(),
+        })
+      : undefined;
   let contextAnnounced = false;
-  const announceContextLoaded = (): void => {
-    if (contextAnnounced || opts.requestContext !== 'chat') return;
-    contextAnnounced = true;
-    const tokens = requestContextState?.environmentTokens ?? 0;
+  const publishContextLoaded = (): void => {
+    if (opts.requestContext !== 'chat' || instructionSignal.aborted) return;
+    const facts = instructions?.facts();
+    const tokens = facts?.environmentTokens ?? requestContextState?.environmentTokens ?? 0;
     refreshAccounting();
     const empty = {
       sources: 0,
@@ -692,19 +751,37 @@ function buildSessionRuntime(
     emit({
       type: 'session:context_loaded',
       ...accountingFields(),
-      instructions: empty,
+      instructions: facts?.instructions ?? empty,
       rules: empty,
       skills: { catalog: 0, tokens: 0, omitted: 0 },
       notes: { global: 0, project: 0, tokens: 0, inbox: 0 },
       environment: { tokens },
-      totalTokens: tokens,
+      totalTokens: facts?.totalTokens ?? tokens,
     });
+    for (const fact of instructions?.claimNotices() ?? []) {
+      for (const line of instructionNotices(fact, noticeSurface === 'tui'))
+        ownedContextFault?.(line);
+    }
     if (contextBuildFault) {
       try {
         contextFault?.('capture');
       } catch {
         // Context is advisory, including its unavailability notice.
       }
+    }
+  };
+  const announceContextLoaded = (): void => {
+    if (contextAnnounced || opts.requestContext !== 'chat' || instructionSignal.aborted) return;
+    contextAnnounced = true;
+    if (instructions === undefined || instructions.option.mode === 'off') publishContextLoaded();
+    else {
+      const load = async (): Promise<void> => {
+        if (await instructions.ready()) publishContextLoaded();
+      };
+      const work = opts.workOwner === undefined ? load() : opts.workOwner.enter(load);
+      void work.catch(() => {
+        if (!instructionSignal.aborted) onListenerError?.(REQUEST_CONTEXT_FAULT_NOTICE);
+      });
     }
   };
 
@@ -976,6 +1053,7 @@ function buildSessionRuntime(
     // Node's AbortController satisfies the engine's structural AbortControllerLike (abort() + signal).
     newAbortController: () => new AbortController(),
     emit: (event) => {
+      if (event.type === 'session:cancelled') instructionCancel.abort();
       if (event.type === 'session:turn_started') {
         announceContextLoaded();
         turnClaims = new Set();
@@ -998,7 +1076,7 @@ function buildSessionRuntime(
       }
       if (event.type.startsWith('session:')) refreshAccounting();
       emit({ ...event, ...accountingFields() });
-      if (event.type === 'session:started') announceContextLoaded();
+      if (event.type === 'session:started' && !announceAfterPaint) announceContextLoaded();
     },
     // The chat-default `ToolPolicy` comes from the factory (ADR-0055's single source), not an implicit engine
     // default: today it is `{}` (gated tools deny-all; nothing pre-approved via an empty allowedCommands — a
@@ -1103,7 +1181,10 @@ function buildSessionRuntime(
     host,
     governor,
     requestContextState,
+    instructions,
+    instructionFloor,
     announceContextLoaded,
+    publishContextLoaded,
     attachEffectTurnAllocator: (allocator) => {
       effectTurnAllocator = allocator;
     },
@@ -1333,7 +1414,10 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       attachEffectJournal,
       attachEffectTurnAllocator,
       requestContextState,
+      instructions,
+      instructionFloor,
       announceContextLoaded,
+      publishContextLoaded,
     } = buildSessionRuntime(
       { ...opts, providers },
       sessionId,
@@ -1363,6 +1447,8 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       opts.oneShot === true
         ? wired
         : withChatOutputDefault(wired, chatOutputSettings(opts.chat), officialEndpointOf(deps));
+    const contextWindowTokens = sessionContextWindow(agent, deps);
+    instructions?.bindWindow(contextWindowTokens);
     const session = new AgentSession({
       sessionId,
       agentRef: agent.id,
@@ -1388,15 +1474,18 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       sessionId,
       agent,
       ...(requestContextState === undefined ? {} : { requestContextState }),
+      ...(instructions === undefined ? {} : { instructions }),
+      ...(instructionFloor === undefined ? {} : { instructionFloor }),
       ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
       announceContextLoaded,
+      publishContextLoaded,
       wiredTools: sessionAgent.tools ?? [],
       ...(mcpArtifact === undefined
         ? {}
         : { agentSourceLabel: sourceLabel(opts.cwd, mcpArtifact) }),
       context,
       ...sessionBuildMetadata(opts),
-      contextWindowTokens: sessionContextWindow(agent, deps),
+      contextWindowTokens,
       tools: deps.tools,
       emitSessionEvent: emit,
       mcpSkipped: mcp?.skipped ?? [],
@@ -1555,6 +1644,8 @@ export interface BuildResumedChatSessionOptions extends Pick<
   BuildChatSessionOptions,
   | 'startingMode'
   | 'requestContext'
+  | 'instructions'
+  | 'deferInstructionsUntilPaint'
   | 'onRequestContextFault'
   | 'onRequestContextSent'
   | 'askUser'
@@ -1720,7 +1811,10 @@ export async function buildResumedChatSession(
       attachEffectJournal,
       attachEffectTurnAllocator,
       requestContextState,
+      instructions,
+      instructionFloor,
       announceContextLoaded,
+      publishContextLoaded,
     } = buildSessionRuntime(
       { ...opts, providers },
       record.id,
@@ -1743,6 +1837,8 @@ export async function buildResumedChatSession(
       chatOutputSettings(opts.chat),
       officialEndpointOf(deps),
     );
+    const contextWindowTokens = sessionContextWindow(agent, deps);
+    instructions?.bindWindow(contextWindowTokens);
     const session = AgentSession.resume(
       {
         sessionId: record.id,
@@ -1777,12 +1873,15 @@ export async function buildResumedChatSession(
       sessionId: record.id,
       agent,
       ...(requestContextState === undefined ? {} : { requestContextState }),
+      ...(instructions === undefined ? {} : { instructions }),
+      ...(instructionFloor === undefined ? {} : { instructionFloor }),
       ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
       announceContextLoaded,
+      publishContextLoaded,
       wiredTools: sessionAgent.tools ?? [],
       context,
       ...sessionBuildMetadata(opts),
-      contextWindowTokens: sessionContextWindow(agent, deps),
+      contextWindowTokens,
       tools: deps.tools,
       emitSessionEvent: emit,
       resumeState,

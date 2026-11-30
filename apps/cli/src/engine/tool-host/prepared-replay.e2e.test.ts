@@ -333,6 +333,7 @@ describe('actual registry and CLI provisional approval cache', () => {
           governed: new Set(['write_file']),
           cache,
           commandPaths: undefined,
+          instructionFloor: undefined,
           decisionLog: undefined,
           prompt,
         });

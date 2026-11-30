@@ -78,7 +78,31 @@ const cases: readonly Case[] = [
     options: { agent: 'helper' },
   },
   { id: 'chat', argv: ['chat', '--continue'], positionals: [], options: { continue: true } },
+  {
+    id: 'chat',
+    argv: ['chat', '--no-instructions'],
+    positionals: [],
+    options: { instructions: false },
+  },
+  {
+    id: 'chat',
+    argv: ['chat', '--continue', '--trust-instructions'],
+    positionals: [],
+    options: { continue: true, trustInstructions: true },
+  },
   { id: 'chat-resume', argv: ['chat-resume', 's1'], positionals: ['s1'], options: {} },
+  {
+    id: 'chat-resume',
+    argv: ['chat', 'resume', 's1', '--no-instructions'],
+    positionals: ['s1'],
+    options: { instructions: false },
+  },
+  {
+    id: 'chat-resume',
+    argv: ['chat', 'resume', 's1', '--trust-instructions'],
+    positionals: ['s1'],
+    options: { trustInstructions: true },
+  },
   { id: 'chat-list', argv: ['chat-list'], positionals: [], options: {} },
   {
     id: 'chat-export',
@@ -422,9 +446,14 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
       ['gate', 'allowMcpStdio'],
       ['budget.resume', 'allowMcpStdio'],
     ]);
+    expect(options.filter((option) => option.optional || option.hasDefault)).toEqual([]);
     expect(
-      options.filter((option) => option.optional || option.negate || option.hasDefault),
-    ).toEqual([]);
+      options.filter((option) => option.negate).map((option) => [option.path, option.binding]),
+    ).toEqual([
+      ['chat', 'instructions'],
+      ['chat.resume', 'instructions'],
+      ['chat-resume', 'instructions'],
+    ]);
     expect(
       nodes
         .find((node) => node.path === 'gate')

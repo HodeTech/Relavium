@@ -182,6 +182,12 @@ export interface SessionViewState {
   readonly contextWindowTokens?: number;
   /** Bound by the shipping host; prevents a catalog lookup from replacing unknown service capacity. */
   readonly contextWindowResolved?: boolean;
+  readonly instructionUsage?: {
+    readonly sources: number;
+    readonly tokens: number;
+    readonly partial: boolean;
+  };
+  readonly instructionsPending?: boolean;
   /** The last observed `sequenceNumber`, for gap detection. */
   readonly lastSequenceNumber?: number;
   /** Set once a `sequenceNumber` gap/anomaly is observed (the live stream is no-drop, so a gap is a defect). */
@@ -554,7 +560,14 @@ export function reduceSessionEvent(
     }
 
     case 'session:context_loaded':
-      return base;
+      return {
+        ...base,
+        instructionUsage: {
+          sources: event.instructions.sources,
+          tokens: event.instructions.tokens,
+          partial: event.instructions.skipped > 0 || event.instructions.truncated > 0,
+        },
+      };
 
     case 'session:turn_started':
       return {

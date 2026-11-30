@@ -31,6 +31,7 @@ import {
   type ReportState,
 } from './report-fixture.js';
 import { chatExportSurface } from './export-fixture.js';
+import { contextSurfacePort, instructionRequest } from './instruction-fixture.js';
 import {
   driveSettings,
   settingsPopupBox,
@@ -673,6 +674,43 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
     open: async (m) => {
       m.store.requestCheckpoint({ rounds: 32, interval: 32 }).catch(() => undefined);
       await m.until(() => m.text().includes('Continue for 32 more?'));
+    },
+  },
+  {
+    name: 'instruction-consent',
+    title: 'Repository instruction consent',
+    exitKey: 'Esc',
+    landmark: 'instruction file needs your approval',
+    belowFloor: /terminal too small/iu,
+    open: async (m) => {
+      const signal = new AbortController().signal;
+      void m.store.requestInstructionConsent(instructionRequest(), signal).catch(() => undefined);
+      await m.until(
+        () =>
+          m.text().includes('instruction file needs your approval') ||
+          m.text().includes('Terminal too small'),
+      );
+    },
+  },
+  {
+    name: 'report-context',
+    title: 'The /context report with a loaded instruction',
+    exitKey: 'Esc',
+    landmark: 'Instructions · 1 loaded',
+    belowFloor: /too small for this popup/iu,
+    popup: reportPopupBox,
+    setup: () => ({
+      seed: SHORT_CONVERSATION,
+      reports: { surface: 'standalone-chat', context: contextSurfacePort },
+    }),
+    open: async (m) => {
+      recordBaseline(m);
+      await m.typeLine('/context');
+      await m.until(
+        () =>
+          m.text().includes('Instructions · 1 loaded') ||
+          m.text().includes('too small for this popup'),
+      );
     },
   },
   {

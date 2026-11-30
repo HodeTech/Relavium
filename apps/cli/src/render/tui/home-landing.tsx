@@ -4,7 +4,7 @@ import { useMemo, type ReactElement, type ReactNode } from 'react';
 import type { HomeStatusFacts } from '../../home/home-status-facts.js';
 import type { EditorState } from './chat-input.js';
 import { EmphText } from './emphasis-view.js';
-import { glyphOf } from './glyphs.js';
+import { glyphOf, withGlyphForm } from './glyphs.js';
 import {
   exampleText,
   homeMargin,
@@ -154,8 +154,11 @@ function LandingTitle(props: Readonly<{ color: boolean }>): ReactElement {
 function FactsRow(
   props: Readonly<{ facts: HomeStatusFacts; cols: number; color: boolean }>,
 ): ReactElement {
-  const { facts, cols } = props;
-  const text = useMemo(() => statusLine({ surface: 'home', ...facts }, cols).text, [facts, cols]);
+  const { facts, cols, color } = props;
+  const text = useMemo(
+    () => withGlyphForm(!color, () => statusLine({ surface: 'home', ...facts }, cols).text),
+    [facts, cols, color],
+  );
   return (
     <Text {...colorProps(props.color, 'gray')} wrap="truncate-end">
       {text}

@@ -1,0 +1,263 @@
+import { createHash } from 'node:crypto';
+import { realpathSync, type BigIntStats } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+
+import { estimateTextTokens } from '@relavium/llm';
+import { foldPathComponent, sanitizeModelBoundText, type ModelBoundResult } from '@relavium/shared';
+
+import { globalConfigDir } from '../config/paths.js';
+import type { ResolvedInstructionsConfig } from '../config/resolve.js';
+import { workRootChain, type WorkRoot } from '../config/work-root.js';
+import {
+  inspectInstructionPath,
+  inspectProjectJail,
+  readCheckedInstruction,
+  type CheckedInstructionRoute,
+  type InstructionJail,
+  type InstructionReadFailure,
+  type InstructionRoute,
+} from '../permissions/instruction-file-state.js';
+import { decodeInstructionText } from './text.js';
+
+export const INSTRUCTION_LAYERS = [
+  'project',
+  'local',
+  'extra',
+  'rules',
+  'global',
+  'skill',
+  'rule',
+  'nested',
+] as const;
+export type InstructionLayer = (typeof INSTRUCTION_LAYERS)[number];
+export const PROJECT_INSTRUCTION_FILE = 'AGENTS.md';
+export const LOCAL_INSTRUCTION_FILE = 'AGENTS.local.md';
+export const GLOBAL_INSTRUCTION_PATH = '~/.relavium/AGENTS.md';
+export const GLOBAL_INSTRUCTION_ROOT = '0'.repeat(64);
+export const MAX_LEDGER_PATH_LENGTH = 512;
+
+export type InstructionSkipReason =
+  | InstructionReadFailure
+  | 'by_choice'
+  | 'not_approved'
+  | 'revoked'
+  | 'not_text'
+  | 'empty'
+  | 'bad_header'
+  | 'over_budget'
+  | 'off';
+
+interface InstructionLocation {
+  readonly layer: InstructionLayer;
+  readonly path: string;
+  readonly depth: number;
+  readonly aliases: readonly string[];
+}
+
+export interface InstructionSource extends InstructionLocation {
+  readonly kind: 'source';
+  readonly rootKey: string;
+  readonly ledgerPath: string;
+  readonly realDigest: string;
+  readonly linkTarget: string | undefined;
+  readonly bytes: Uint8Array;
+  readonly normalizedText: string;
+  readonly sha256: string;
+  readonly model: ModelBoundResult;
+  readonly tokens: number;
+}
+
+export interface SkippedInstruction extends InstructionLocation {
+  readonly kind: 'skipped';
+  readonly reason: InstructionSkipReason;
+}
+
+export interface DiscoveredInstructionPath {
+  readonly absolutePath: string;
+  readonly realPath?: string;
+  readonly identity?: string;
+}
+
+export interface DiscoveredInstructions {
+  readonly files: readonly (InstructionSource | SkippedInstruction)[];
+  /** Every source path we found, independently of consent, dedupe, or budget. */
+  readonly paths: readonly DiscoveredInstructionPath[];
+  readonly chainCut: boolean;
+}
+
+interface Candidate extends Omit<InstructionLocation, 'aliases'> {
+  readonly absolutePath: string;
+  readonly jail: InstructionJail;
+  readonly route: Exclude<InstructionRoute, { kind: 'absent' }>;
+}
+
+function relativeLabel(root: string, absolute: string): string {
+  return relative(root, absolute).split(sep).join('/');
+}
+
+/** Escape control-bearing names losslessly for the on-disk key. The display uses the source path. */
+function ledgerPath(path: string): string {
+  return path.replace(/[%\\:\p{Cc}\p{Cf}]/gu, (part) => encodeURIComponent(part));
+}
+
+export function instructionIdentity(stat: BigIntStats, canonicalPath: string): string {
+  if (stat.ino !== 0n) return `${String(stat.dev)}:${String(stat.ino)}`;
+  // The pathname fallback is for Windows stores that do not report a native file ID.
+  return process.platform === 'win32'
+    ? canonicalPath.split(sep).map(foldPathComponent).join(sep)
+    : canonicalPath;
+}
+
+function projectCandidates(
+  root: WorkRoot,
+  directories: readonly string[],
+  extras: readonly string[],
+  add: (
+    layer: InstructionLayer,
+    absolute: string,
+    label: string,
+    depth: number,
+    jail: InstructionJail,
+  ) => void,
+): void {
+  if (directories.length === 0) return;
+  const jail = inspectProjectJail(root.root);
+  if (jail === undefined) return;
+  const names = [
+    ['project', PROJECT_INSTRUCTION_FILE],
+    ['local', LOCAL_INSTRUCTION_FILE],
+    ...extras.map((extra) => ['extra', extra] as const),
+  ] as const;
+  for (const directory of directories) {
+    const prefix = relativeLabel(root.root, directory);
+    const depth = prefix === '' ? 0 : prefix.split('/').length;
+    for (const [layer, name] of names) {
+      const absolute = join(directory, name);
+      add(layer, absolute, relativeLabel(root.root, absolute), depth, jail);
+    }
+  }
+}
+
+function loadCandidate(
+  candidate: Candidate,
+  aliases: readonly string[],
+  rootKey: string,
+  checkedNames: ReadonlyMap<string, CheckedInstructionRoute> | undefined,
+  modelByHash: Map<string, { model: ModelBoundResult; tokens: number }>,
+): InstructionSource | SkippedInstruction {
+  const { route, path, layer, depth, jail } = candidate;
+  const location = { path, layer, depth, aliases };
+  if (route.kind === 'skipped') return { ...location, ...route };
+  const keyPath = ledgerPath(path);
+  if (keyPath.length > MAX_LEDGER_PATH_LENGTH)
+    return { ...location, kind: 'skipped', reason: 'unreadable' };
+  const links = route.stat.nlink > 1n ? [...(checkedNames?.values() ?? [])] : [];
+  const read = readCheckedInstruction(route, jail, links);
+  if (read.kind === 'skipped') return { ...location, ...read };
+  const { bytes } = read;
+  const text = decodeInstructionText(bytes);
+  if (text === undefined) return { ...location, kind: 'skipped', reason: 'not_text' };
+  if (text.trim() === '') return { ...location, kind: 'skipped', reason: 'empty' };
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  let projection = modelByHash.get(sha256);
+  if (projection === undefined) {
+    const model = sanitizeModelBoundText(text);
+    projection = { model, tokens: estimateTextTokens(model.text) };
+    modelByHash.set(sha256, projection);
+  }
+  const realDigest = createHash('sha256')
+    .update('relavium-instruction-target-v1\0')
+    .update(route.linked ? 'link\0' : 'file\0')
+    .update(route.real)
+    .digest('hex');
+  return {
+    ...location,
+    kind: 'source',
+    rootKey,
+    ledgerPath: keyPath,
+    realDigest,
+    linkTarget:
+      route.linked && jail.kind === 'project' ? relativeLabel(jail.root, route.real) : undefined,
+    bytes,
+    normalizedText: text,
+    sha256,
+    ...projection,
+  };
+}
+
+/** Exact-name discovery in candidate order. A skipped candidate never aborts the other reads. */
+export function discoverInstructions(
+  root: WorkRoot,
+  home: string,
+  config: Pick<ResolvedInstructionsConfig, 'extraFiles' | 'loadGlobal'>,
+): DiscoveredInstructions {
+  const { directories, cut } = workRootChain(root);
+  const candidates: Candidate[] = [];
+  const add = (
+    layer: InstructionLayer,
+    absolutePath: string,
+    path: string,
+    depth: number,
+    jail: InstructionJail,
+  ): void => {
+    const route = inspectInstructionPath(absolutePath, jail);
+    if (route.kind !== 'absent') candidates.push({ layer, path, depth, absolutePath, jail, route });
+  };
+  projectCandidates(root, directories, config.extraFiles, add);
+  if (config.loadGlobal) {
+    let operatorDir: string | undefined;
+    try {
+      operatorDir = globalConfigDir(realpathSync.native(home));
+    } catch {
+      // No checked home. The project walk has its own boundary and outcomes.
+    }
+    if (operatorDir !== undefined)
+      add('global', join(operatorDir, PROJECT_INSTRUCTION_FILE), GLOBAL_INSTRUCTION_PATH, -1, {
+        kind: 'global',
+        operatorDir,
+      });
+  }
+
+  const paths: DiscoveredInstructionPath[] = [];
+  const groups = new Map<
+    string,
+    { names: Map<string, CheckedInstructionRoute>; aliases: string[] }
+  >();
+  for (const { route, absolutePath, path } of candidates) {
+    if (route.kind === 'skipped') {
+      paths.push({ absolutePath });
+      continue;
+    }
+    const identity = instructionIdentity(route.stat, route.real);
+    paths.push({ absolutePath, realPath: route.real, identity });
+    const group = groups.get(identity);
+    if (group === undefined)
+      groups.set(identity, { names: new Map([[route.real, route]]), aliases: [] });
+    else {
+      if (!group.names.has(route.real)) group.names.set(route.real, route);
+      group.aliases.push(path);
+    }
+  }
+
+  const files: (InstructionSource | SkippedInstruction)[] = [];
+  const seen = new Set<string>();
+  const modelByHash = new Map<string, { model: ModelBoundResult; tokens: number }>();
+  for (const candidate of candidates) {
+    const { route, layer } = candidate;
+    const identity =
+      route.kind === 'checked' ? instructionIdentity(route.stat, route.real) : undefined;
+    if (identity !== undefined && seen.has(identity)) continue;
+    if (identity !== undefined) seen.add(identity);
+    const group = identity === undefined ? undefined : groups.get(identity);
+    files.push(
+      loadCandidate(
+        candidate,
+        group?.aliases ?? [],
+        layer === 'global' ? GLOBAL_INSTRUCTION_ROOT : root.key,
+        group?.names,
+        modelByHash,
+      ),
+    );
+  }
+  return { files, paths, chainCut: cut };
+}

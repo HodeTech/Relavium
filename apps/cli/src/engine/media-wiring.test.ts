@@ -12,43 +12,11 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { globalConfigDir } from '../config/paths.js';
-import type { ResolvedConfig } from '../config/resolve.js';
+import { resolveConfig } from '../config/resolve.js';
 import { CHAT_TEXT_CAPABILITY_FLAGS, GENERATIVE_IMAGE_CAPABILITY_FLAGS } from '../test-support.js';
 import { buildMediaEngineWiring } from './media-wiring.js';
 
-const EMPTY_CONFIG: ResolvedConfig = {
-  updateChannel: undefined,
-  catalogAutoRefresh: false,
-  defaultModel: undefined,
-  fsScope: undefined,
-  maxTokensEstimate: undefined,
-  mediaCostEstimate: undefined,
-  mediaGcGraceMs: undefined,
-  chat: {
-    defaultMode: 'ask',
-    defaultModeSource: 'fallback',
-    defaultModel: undefined,
-    defaultProvider: undefined,
-    fsScope: undefined,
-    maxTurns: undefined,
-    maxMessages: undefined,
-    autoCompact: undefined,
-    compactThreshold: undefined,
-    maxCostMicrocents: undefined,
-    maxTokens: undefined,
-    onExceed: undefined,
-    strictCostCap: false,
-    allowedCommands: undefined,
-    allowedCommandGlobs: undefined,
-    reasoningEffort: undefined,
-  },
-  altScreen: undefined,
-  mouse: undefined,
-  copyOnSelect: undefined,
-  showBanner: undefined,
-  variables: {},
-  mcpServers: [],
-};
+const EMPTY_CONFIG = resolveConfig({});
 
 describe('buildMediaEngineWiring (2.S — the shared run/gate media wiring)', () => {
   let client: DbClient;

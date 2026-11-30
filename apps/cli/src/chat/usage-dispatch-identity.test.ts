@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { noInstructions } from '../instructions/options.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -98,6 +99,7 @@ it.each(cases)(
     let uuid = 0;
     const built = await buildChatSession({
       requestContext: 'none',
+      instructions: noInstructions,
       chat: {
         defaultMode: 'ask',
         defaultModeSource: 'fallback',

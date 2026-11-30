@@ -23,7 +23,7 @@ const HOME = { hasSession: false, hasKey: true, hasSavedSessions: true, turnRunn
 const CHAT = { hasSession: true, hasKey: true, turnRunning: false };
 
 describe('buildPaletteEntries: the registry’s order, with what each row can do now', () => {
-  it('lists 15, 20 and 21 entries in the surfaces’ order, with a group start where a group begins', () => {
+  it('lists 15, 21 and 22 entries in the surfaces’ order, with a group start where a group begins', () => {
     const home = buildPaletteEntries('home', HOME);
     expect(names(home)).toEqual([
       'resume', 'run', 'workflows', 'agents',
@@ -39,18 +39,18 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     ]);
 
     const chat = buildPaletteEntries('standalone-chat', CHAT);
-    expect(chat).toHaveLength(20);
+    expect(chat).toHaveLength(21);
     expect(groupStarts(chat), 'Model, Context, Inspect, Take away, End').toEqual([
       'models',
-      'trim',
+      'context',
       'cost',
       'copy',
       'clear',
     ]);
 
     const homeChat = buildPaletteEntries('home-chat', CHAT);
-    expect(homeChat).toHaveLength(21);
-    expect(groupStarts(homeChat)).toEqual(['models', 'trim', 'cost', 'copy', 'resume']);
+    expect(homeChat).toHaveLength(22);
+    expect(groupStarts(homeChat)).toEqual(['models', 'context', 'cost', 'copy', 'resume']);
   });
 
   it('carries the surface’s own words and group on each entry', () => {
@@ -117,7 +117,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
 
   it('ignores a surface inside the context: the surface is the argument', () => {
     const entries = buildPaletteEntries('standalone-chat', { ...CHAT, surface: 'home' });
-    expect(entries).toHaveLength(20);
+    expect(entries).toHaveLength(21);
   });
 });
 
@@ -199,8 +199,9 @@ describe('filterPaletteEntries ranks a typed query (ADR-0145 §7.6)', () => {
   });
 
   it('puts the commands that end a session or spend tokens after the others of the same tier', () => {
-    // `c` starts cost, copy, compact, clear and cancel (a name tier), and nothing else of a chat.
-    expect(names(filterPaletteEntries(chat, 'c')).slice(0, 5)).toEqual([
+    // `c` starts context, cost, copy, compact, clear and cancel (a name tier), and nothing else of a chat.
+    expect(names(filterPaletteEntries(chat, 'c')).slice(0, 6)).toEqual([
+      'context',
       'cost',
       'copy',
       'compact',

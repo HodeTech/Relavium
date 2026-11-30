@@ -148,6 +148,14 @@ export function codeCarrier(argv: readonly string[]): CodeCarrierKind | undefine
  * the file system and carries no probe oracle.
  */
 export function namesProtectedPath(argv: readonly string[], cwd: string): boolean {
+  for (const candidate of namedCommandPathOperands(argv)) {
+    if (isProtectedPath(resolve(cwd, candidate))) return true;
+  }
+  return false;
+}
+
+/** Literal path candidates for both the protected-path and instruction-path approval floors. */
+export function* namedCommandPathOperands(argv: readonly string[]): Iterable<string> {
   for (const [index, argument] of argv.entries()) {
     if (argument === '' || argument.includes('\0')) continue;
     for (const candidate of pathCandidates(argument)) {
@@ -159,10 +167,9 @@ export function namesProtectedPath(argv: readonly string[], cwd: string): boolea
         ((index === 0 && !/[\\/]/u.test(argument)) || argument.startsWith('-'))
       )
         continue;
-      if (isProtectedPath(resolve(cwd, candidate))) return true;
+      yield candidate;
     }
   }
-  return false;
 }
 
 /**
@@ -179,7 +186,7 @@ function pathCandidates(argument: string): readonly string[] {
       if (at >= 0) out.push(text.slice(at + 1));
     }
     if (text.startsWith('@')) out.push(text.slice(1));
-    if (/^-[A-Za-z][^A-Za-z-]/u.test(text)) out.push(text.slice(2));
+    if (/^(?:-[A-Za-z][^A-Za-z-]|-o[A-Za-z])/u.test(text)) out.push(text.slice(2));
     return out;
   };
   for (const first of peel(argument)) {
