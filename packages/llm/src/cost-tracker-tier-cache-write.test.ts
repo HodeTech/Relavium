@@ -1,0 +1,124 @@
+import { describe, expect, it } from 'vitest';
+
+import { catalogPricing } from './catalog/pricing.js';
+import { CATALOG_SNAPSHOT } from './catalog/snapshot.js';
+import { moneyFingerprint } from './catalog/snapshot-guard.js';
+import { canBillCacheWrites, cost } from './cost-tracker.js';
+import { estimateResolvedRequestCost } from './budget-estimator.js';
+import type { ModelPricing } from './pricing.js';
+
+const model = 'test-cache-pricing';
+const legacyTier = {
+  aboveContextTokens: 1_000_000,
+  inputPerMtokMicrocents: 400,
+  outputPerMtokMicrocents: 500,
+  cachedInputPerMtokMicrocents: 40,
+};
+const tier = { ...legacyTier, cacheWritePerMtokMicrocents: 600 };
+const basePrice: ModelPricing = {
+  provider: 'anthropic',
+  nativeId: model,
+  displayName: model,
+  contextWindowTokens: 2_000_000,
+  maxOutputTokens: 1024,
+  inputPerMtokMicrocents: 200,
+  outputPerMtokMicrocents: 300,
+  cachedInputPerMtokMicrocents: 20,
+  contextTiers: [tier],
+};
+const price = { ...basePrice, cacheWritePerMtokMicrocents: 250 };
+
+const overlay = (entry: ModelPricing) => new Map([[model, entry]]);
+
+describe('ADR-0150 cache write pricing', () => {
+  it('charges the published write rate above the actual prompt threshold', () => {
+    const write = { inputTokens: 0, outputTokens: 0, cacheWriteTokens: 1_000_000 };
+    expect(cost(model, write, overlay(price)).microcents).toBe(250);
+    expect(cost(model, { ...write, cacheReadTokens: 1 }, overlay(price)).microcents).toBe(600);
+  });
+
+  it('preserves older estimates for usage but suppresses explicit caching for missing tier rates', () => {
+    const legacy = {
+      ...price,
+      contextTiers: [legacyTier],
+    };
+    expect(
+      cost(model, { inputTokens: 1, outputTokens: 0, cacheWriteTokens: 1_000_000 }, overlay(legacy))
+        .microcents,
+    ).toBe(250);
+    expect(canBillCacheWrites(model, overlay(legacy))).toBe(false);
+  });
+
+  it('only admits candidates with safe known write rates and a read discount in every tier', () => {
+    expect(canBillCacheWrites(model)).toBe(false);
+    expect(canBillCacheWrites(model, overlay(price))).toBe(true);
+    expect(canBillCacheWrites(model, overlay(basePrice))).toBe(false);
+    expect(canBillCacheWrites(model, overlay({ ...price, cacheWritePerMtokMicrocents: 0 }))).toBe(
+      false,
+    );
+    expect(
+      canBillCacheWrites(
+        model,
+        overlay({ ...price, cachedInputPerMtokMicrocents: price.inputPerMtokMicrocents }),
+      ),
+    ).toBe(false);
+    expect(
+      canBillCacheWrites(
+        model,
+        overlay({
+          ...price,
+          contextTiers: [{ ...tier, cachedInputPerMtokMicrocents: tier.inputPerMtokMicrocents }],
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it('checks explicit caching eligibility across the shipped Anthropic snapshot', () => {
+    const models = Object.values(CATALOG_SNAPSHOT).filter(
+      (entry) => entry.provider === 'anthropic',
+    );
+    expect(models.length).toBeGreaterThan(0);
+    for (const entry of models) {
+      const priced = catalogPricing(entry.modelId);
+      const everyTierSpecified = (entry.contextTiers ?? []).every(
+        (tier) =>
+          tier.cacheWritePerMtokMicrocents !== undefined &&
+          tier.cachedInputPerMtokMicrocents !== undefined &&
+          tier.cachedInputPerMtokMicrocents < tier.inputPerMtokMicrocents,
+      );
+      expect(canBillCacheWrites(entry.modelId), entry.modelId).toBe(
+        priced !== undefined &&
+          (priced.cacheWritePerMtokMicrocents ?? 0) > 0 &&
+          priced.cachedInputPerMtokMicrocents < priced.inputPerMtokMicrocents &&
+          everyTierSpecified,
+      );
+    }
+  });
+
+  it('includes changed or newly declared tier write rates in the money fingerprint', () => {
+    const row = CATALOG_SNAPSHOT['claude-haiku-5-5'];
+    if (row === undefined) throw new Error('Expected a shipped Anthropic fixture');
+    expect(
+      moneyFingerprint({ ...row, contextTiers: [{ ...tier, cacheWritePerMtokMicrocents: 1 }] }),
+    ).not.toBe(
+      moneyFingerprint({ ...row, contextTiers: [{ ...tier, cacheWritePerMtokMicrocents: 2 }] }),
+    );
+  });
+
+  it('reserves a maximum across all cache-write tiers and keeps the legacy estimate when off', () => {
+    const pricing = overlay({
+      ...price,
+      contextTiers: [{ ...tier, aboveContextTokens: 10, cacheWritePerMtokMicrocents: 900 }, tier],
+    });
+    expect(estimateResolvedRequestCost(model, 1_000_000, 0, [], pricing)).toMatchObject({
+      kind: 'priced',
+      microcents: 400,
+      basis: { inputPerMtokMicrocents: 400 },
+    });
+    expect(estimateResolvedRequestCost(model, 1_000_000, 0, [], pricing, true)).toMatchObject({
+      kind: 'priced',
+      microcents: 900,
+      basis: { inputRateKind: 'non_cached', inputPerMtokMicrocents: 900 },
+    });
+  });
+});

@@ -15,6 +15,7 @@ export interface CatalogPriceTier {
   readonly inputPerMtokMicrocents: number;
   readonly outputPerMtokMicrocents: number;
   readonly cachedInputPerMtokMicrocents?: number;
+  readonly cacheWritePerMtokMicrocents?: number;
 }
 
 /**

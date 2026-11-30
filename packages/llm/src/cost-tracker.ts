@@ -3,7 +3,7 @@ import type { MediaBilledModality } from '@relavium/shared';
 import { catalogPricing, pricedModelIds } from './catalog/pricing.js';
 import { UnknownModelError } from './errors.js';
 import type { ModelPricing } from './pricing.js';
-import { UsageSchema, type MediaUnitsEntry, type Usage } from './types.js';
+import { UsageSchema, type MediaUnitsEntry, type ProviderId, type Usage } from './types.js';
 
 /**
  * Cost tracking Relavium owns, keyed on the canonical model id — never read from a provider
@@ -68,13 +68,68 @@ export function priceModel(modelId: string, overlay?: PricingOverlay): ModelPric
   throw new UnknownModelError(modelId, pricedModelIds());
 }
 
+function hasCachePrice(
+  input: number,
+  cached: number | undefined,
+  write: number | undefined,
+): boolean {
+  return (
+    Number.isSafeInteger(input) &&
+    cached !== undefined &&
+    Number.isSafeInteger(cached) &&
+    cached >= 0 &&
+    cached < input &&
+    write !== undefined &&
+    Number.isSafeInteger(write) &&
+    write > 0
+  );
+}
+
+/** Explicit caching needs a stated write price and a read discount at every available tier. */
+export function canBillCacheWrites(modelId: string, overlay?: PricingOverlay): boolean {
+  const price = overlay?.get(modelId) ?? catalogPricing(modelId);
+  return (
+    price !== undefined &&
+    hasCachePrice(
+      price.inputPerMtokMicrocents,
+      price.cachedInputPerMtokMicrocents,
+      price.cacheWritePerMtokMicrocents,
+    ) &&
+    (price.contextTiers ?? []).every((tier) =>
+      hasCachePrice(
+        tier.inputPerMtokMicrocents,
+        tier.cachedInputPerMtokMicrocents,
+        tier.cacheWritePerMtokMicrocents,
+      ),
+    )
+  );
+}
+
+/** Both the adapter's offline catalog and the session's effective price must admit explicit caching. */
+export function canUseExplicitPromptCache(
+  candidate: {
+    readonly model: string;
+    readonly provider: ProviderId;
+    readonly endpoint: 'official' | 'custom';
+  },
+  overlay?: PricingOverlay,
+): boolean {
+  return (
+    candidate.provider === 'anthropic' &&
+    candidate.endpoint === 'official' &&
+    canBillCacheWrites(candidate.model) &&
+    canBillCacheWrites(candidate.model, overlay)
+  );
+}
+
 const TOKENS_PER_MTOK = 1_000_000;
 
-/** The three input-side rates that a context tier can move. Output moves too; it rides alongside. */
+/** The four disjoint per-token rates for a price tier. */
 export interface Rates {
   readonly input: number;
   readonly output: number;
   readonly cachedInput: number;
+  readonly cacheWrite: number;
 }
 
 /**
@@ -88,11 +143,8 @@ export interface Rates {
  * All of it is context the model has to hold this turn, and it is a long conversation's cached history that pushes
  * it over the threshold in the first place.
  *
- * One gap, deliberately not papered over: **cache WRITES are billed at the flat rate**, never a tier's. The catalog's
- * tier carries `input`, `output` and `cache_read` only: `toPriceTiers` drops the `cache_write` models.dev has published
- * for some tiers since 2026-11 (24 rows, among them `claude-haiku-5-5`), and inventing one by scaling would be a guess on
- * a money path. Filed in deferred-tasks, with the date the trigger fired. The exposure today is none (no adapter sends
- * `cache_control`, so no request writes the cache); it becomes real with the first adapter that does.
+ * Older prices may lack a tier write rate. Preserve their historic flat rate for realized usage.
+ * Explicit caching separately requires a published rate for each tier (ADR-0150).
  */
 export interface RateBasis {
   readonly rates: Rates;
@@ -104,6 +156,7 @@ function rateBasisFor(p: ModelPricing, contextTokens: number): RateBasis {
     input: p.inputPerMtokMicrocents,
     output: p.outputPerMtokMicrocents,
     cachedInput: p.cachedInputPerMtokMicrocents,
+    cacheWrite: p.cacheWritePerMtokMicrocents ?? 0,
   };
   if (p.contextTiers === undefined || p.contextTiers.length === 0) return { rates: flat };
   let best: Rates = flat;
@@ -119,6 +172,7 @@ function rateBasisFor(p: ModelPricing, contextTokens: number): RateBasis {
         // what it costs. It does NOT carry the base tier's discount forward, and it does not need to: every shipped
         // model with a real base cache discount states one at the tier level too.
         cachedInput: tier.cachedInputPerMtokMicrocents ?? tier.inputPerMtokMicrocents,
+        cacheWrite: tier.cacheWritePerMtokMicrocents ?? flat.cacheWrite,
       };
     }
   }
@@ -229,7 +283,7 @@ function costSnapshot(modelId: string, usage: Usage, overlay?: PricingOverlay): 
       perClass(usage.inputTokens, rates.input) +
       perClass(usage.outputTokens, rates.output) +
       perClass(cacheReadTokens, rates.cachedInput) +
-      perClass(cacheWriteTokens, p.cacheWritePerMtokMicrocents ?? 0) +
+      perClass(cacheWriteTokens, rates.cacheWrite) +
       media.microcents,
     unpricedModalities: media.unpricedModalities,
   };

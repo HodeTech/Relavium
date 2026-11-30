@@ -67,6 +67,7 @@ export function estimateResolvedRequestCost(
   outputTokensReservation: number,
   mediaUnitsEstimate: readonly MediaUnitsEstimate[] = [],
   overlay?: PricingOverlay,
+  cacheWritePossible = false,
 ): ResolvedRequestEstimate {
   assertEstimate(inputTokensEstimate);
   assertEstimate(outputTokensReservation);
@@ -80,10 +81,26 @@ export function estimateResolvedRequestCost(
   const selected = worstCaseRateBasis(pricing);
   assertEstimate(selected.rates.input);
   assertEstimate(selected.rates.output);
+  let inputRate = selected.rates.input;
+  if (cacheWritePossible) {
+    inputRate = Math.max(
+      inputRate,
+      pricing.inputPerMtokMicrocents,
+      pricing.cacheWritePerMtokMicrocents ?? 0,
+    );
+    for (const tier of pricing.contextTiers ?? []) {
+      inputRate = Math.max(
+        inputRate,
+        tier.inputPerMtokMicrocents,
+        tier.cacheWritePerMtokMicrocents ?? 0,
+      );
+    }
+    assertEstimate(inputRate);
+  }
   const media: MediaEstimateBasis[] = [];
   const gaps = new Set<MediaBilledModality>();
   let amount =
-    Math.round((inputTokensEstimate * selected.rates.input) / TOKENS_PER_MTOK) +
+    Math.round((inputTokensEstimate * inputRate) / TOKENS_PER_MTOK) +
     Math.round((outputTokensReservation * selected.rates.output) / TOKENS_PER_MTOK);
   for (const entry of volumes) {
     const rate = pricing.mediaOutputRates?.[entry.modality];
@@ -102,7 +119,7 @@ export function estimateResolvedRequestCost(
     inputTokensEstimate,
     outputTokensReservation,
     inputRateKind: 'non_cached',
-    inputPerMtokMicrocents: selected.rates.input,
+    inputPerMtokMicrocents: inputRate,
     outputPerMtokMicrocents: selected.rates.output,
     ...(selected.aboveContextTokens === undefined
       ? {}

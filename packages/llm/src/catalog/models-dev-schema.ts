@@ -45,6 +45,7 @@ const CostTierSchema = z.object({
   input: UsdRate,
   output: UsdRate,
   cache_read: UsdRate.optional(),
+  cache_write: UsdRate.optional(),
   tier: z.object({ type: z.string(), size: z.number().finite().positive() }),
 });
 
@@ -231,6 +232,9 @@ function toPriceTiers(
     ...(tier.cache_read === undefined
       ? {}
       : { cachedInputPerMtokMicrocents: toMicrocents(tier.cache_read) }),
+    ...(tier.cache_write === undefined
+      ? {}
+      : { cacheWritePerMtokMicrocents: toMicrocents(tier.cache_write) }),
   }));
 }
 

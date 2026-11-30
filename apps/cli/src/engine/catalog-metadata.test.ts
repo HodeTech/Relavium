@@ -63,6 +63,7 @@ describe('catalog-metadata (ADR-0072 P4 — host projection + seed + install + p
             inputPerMtokMicrocents: 2_000_000,
             outputPerMtokMicrocents: 4_000_000,
             cachedInputPerMtokMicrocents: 250_000,
+            cacheWritePerMtokMicrocents: 2_500_000,
           },
         ],
         reasoning: { effortValues: ['low', 'high'] },
