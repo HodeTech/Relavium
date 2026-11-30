@@ -269,6 +269,8 @@ export interface FallbackChainOptions {
    * See {@link PreAttemptHook}.
    */
   readonly preAttempt?: PreAttemptHook;
+  /** Physical provider entry, after admission and credential resolution. Observational only. */
+  readonly onProviderInvoked?: (info: PreAttemptInfo) => void;
   readonly beginUsageInvocation?: (info: PreAttemptInfo) => Promise<UsageInvocation>;
   /** Execution-local lifetime entry before invoking a raw producer; never request data or admission. */
   readonly retainWork?: <T>(factory: () => Promise<T>) => Promise<T>;
@@ -935,24 +937,26 @@ export class FallbackChain {
         if (this.#aborted(request))
           throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
         record = { ...record, providerInvoked: true };
-        return generate(
-          request,
-          key,
-          this.#invocationOptions(
-            invocation,
-            info,
-            () => record,
-            (next) => {
-              record = next;
-            },
-            () => primaryClosed,
-            () => {
-              if (primaryClosed || this.#aborted(request))
-                throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
-            },
-            (failure) => {
-              nativeBoundaryFailure = failure;
-            },
+        return this.#callProvider(info, () =>
+          generate(
+            request,
+            key,
+            this.#invocationOptions(
+              invocation,
+              info,
+              () => record,
+              (next) => {
+                record = next;
+              },
+              () => primaryClosed,
+              () => {
+                if (primaryClosed || this.#aborted(request))
+                  throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
+              },
+              (failure) => {
+                nativeBoundaryFailure = failure;
+              },
+            ),
           ),
         );
       });
@@ -1299,24 +1303,26 @@ export class FallbackChain {
         if (this.#aborted(request))
           throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
         record = { ...record, providerInvoked: true };
-        const source = stream(
-          request,
-          key,
-          this.#invocationOptions(
-            invocation,
-            info,
-            () => record,
-            (next) => {
-              record = next;
-            },
-            () => primaryClosed,
-            () => {
-              if (primaryClosed || this.#aborted(request))
-                throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
-            },
-            (failure) => {
-              nativeBoundaryFailure = failure;
-            },
+        const source = this.#callProvider(info, () =>
+          stream(
+            request,
+            key,
+            this.#invocationOptions(
+              invocation,
+              info,
+              () => record,
+              (next) => {
+                record = next;
+              },
+              () => primaryClosed,
+              () => {
+                if (primaryClosed || this.#aborted(request))
+                  throw new LlmProviderError(this.#classifyDeadline(deadline, entry.provider.id));
+              },
+              (failure) => {
+                nativeBoundaryFailure = failure;
+              },
+            ),
           ),
         );
         const verified = verifyStreamGrammar(
@@ -1794,6 +1800,18 @@ export class FallbackChain {
           { retainWork: <T>(factory: () => Promise<T>) => this.#retainWork(factory) },
           request.signal,
         );
+  }
+
+  #callProvider<T>(info: PreAttemptInfo, invoke: () => T): T {
+    try {
+      return invoke();
+    } finally {
+      try {
+        this.#options.onProviderInvoked?.(info);
+      } catch {
+        // Observation cannot adopt or replace the provider's result, or influence accounting.
+      }
+    }
   }
 
   /** Register exact producer Promise before invoking it; host-entry failure cannot become failover. */
