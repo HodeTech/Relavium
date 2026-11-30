@@ -30,7 +30,16 @@ const maximumRows = SKILL_BOUNDS.visitedNames + SKILL_BOUNDS.activeItems;
 
 function readActiveContext(db: Db | TxDb, sessionId: string): SessionActiveContextItem[] {
   const records = db
-    .select()
+    .select({
+      kind: sessionActiveContext.kind,
+      relPath: sessionActiveContext.relPath,
+      rootKey: sessionActiveContext.rootKey,
+      sha256: sessionActiveContext.sha256,
+      realDigest: sessionActiveContext.realDigest,
+      state: sessionActiveContext.state,
+      activatedSeq: sessionActiveContext.activatedSeq,
+      activatedOrdinal: sessionActiveContext.activatedOrdinal,
+    })
     .from(sessionActiveContext)
     .where(eq(sessionActiveContext.sessionId, sessionId))
     .orderBy(
@@ -42,7 +51,7 @@ function readActiveContext(db: Db | TxDb, sessionId: string): SessionActiveConte
     .limit(maximumRows + 1)
     .all();
   if (records.length > maximumRows) throw new SessionActiveContextError('limit');
-  return records.map(({ sessionId: _session, ...item }) => item);
+  return records;
 }
 
 const keyOf = ({ kind, relPath }: SessionActiveContextItem): string => `${kind}\0${relPath}`;
