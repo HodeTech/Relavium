@@ -5,6 +5,19 @@ import { GlobalConfigSchema, McpServerRegistrationSchema, ProjectConfigSchema } 
 import { MCP_CONNECT_TIMEOUT_CEILING_MS } from './constants.js';
 
 describe('config schemas', () => {
+  it('keeps Skills operator-owned and bounds the catalog token override', () => {
+    for (const catalog_tokens of [0, 200, 8_000]) {
+      expect(
+        GlobalConfigSchema.safeParse({ skills: { enabled: false, catalog_tokens } }).success,
+      ).toBe(true);
+    }
+    for (const catalog_tokens of [-1, 1, 199, 200.5, 8_001, '200']) {
+      expect(GlobalConfigSchema.safeParse({ skills: { catalog_tokens } }).success).toBe(false);
+    }
+    expect(GlobalConfigSchema.safeParse({ skills: { extra: true } }).success).toBe(false);
+    expect(ProjectConfigSchema.safeParse({ skills: {} }).success).toBe(false);
+  });
+
   it('keeps instruction preferences operator-owned except for a repository token budget', () => {
     const instructions = {
       enabled: false,

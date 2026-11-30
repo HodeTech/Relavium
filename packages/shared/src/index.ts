@@ -49,6 +49,8 @@ export * from './run.js';
 export * from './config.js';
 export * from './notes.js';
 export * from './fs-path-component.js';
+export * from './glob.js';
+export * from './skills.js';
 export * from './usage-evidence.js';
 export * from './usage-coverage.js';
 

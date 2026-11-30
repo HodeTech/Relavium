@@ -27,6 +27,11 @@ describe('@relavium/shared public surface', () => {
       'RunSchema',
       'GlobalConfigSchema',
       'ProjectConfigSchema',
+      'OperatorSkillsSchema',
+      'SkillNameSchema',
+      'SKILL_BOUNDS',
+      'compileGlob',
+      'matchGlob',
       // ADR-0031 (1.AD) — the multimodal seam shapes owned by @relavium/shared.
       'ContentPartSchema',
       'DurableContentPartSchema',
