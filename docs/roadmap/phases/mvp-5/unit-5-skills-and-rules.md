@@ -1,6 +1,6 @@
 # MVP-5 unit 5 — Skills, scoped rules and lazy context
 
-> Last updated: 2026-12-01. Status: **Accepted design.** The maintainer approved [ADR-0152](../../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) and the decisions in [§10](#10-design-acceptance). Implementation and measurements are pending. The [Skills reference](../../../reference/cli/skills.md) owns the formats, bounds and user-facing copy.
+> Last updated: 2026-12-01. Status: **Accepted design.** The maintainer approved [ADR-0152](../../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) and the decisions in [§10](#10-design-acceptance). The implementation is in local review. The acceptance record will link the final evidence. The [Skills reference](../../../reference/cli/skills.md) owns the formats, bounds and user-facing copy.
 
 **Plan**: [MVP-5](../mvp-5.md) · **Order**: U1, U2, U3, U4, **U5**, U6, U8, U7, U9 · **Depends on**: [unit 3](unit-3-instruction-files.md) (the work root and chain, the reader, the consent ledger and sheet, `/context`, the write floor) and, for the popup tab strip, [unit 4](unit-4-notes.md) · **Tier**: D64 **rigor** plus a **separate security sitting** · **Decisions**: D86, D87, D92, D97 · **Security floor**: S1, S5 to S9, S14.
 
@@ -480,9 +480,9 @@ declare function matchGlob(glob: Extract<CompiledGlob, { ok: true }>, path: stri
 | `/src/**`, `src/../x`, `src//x`, `src/a**b`, `src\x`, `src/[ab].ts`, `!src/**`, `a:b/x`, an empty pattern | any | **invalid** (`leading_slash`, `segment`, `segment`, `double_star`, `char`, `char`, `negation`, `char`, `length`) |
 | `{a,b`, `{a}`, `{a,{b,c}}`, `src/{a/b,c}/x`, five brace groups of two | any | **invalid** (`brace`, `brace`, `brace`, `brace`, `expansions`) |
 
-### 3.12 `@include` (a cut-line candidate, OD-D)
+### 3.12 Bounded `@include` (OD-D)
 
-If it does not ship, a line `@include x` is literal text and nothing else in this unit depends on it. **Syntax:** a line consisting only of `@include <relative-path>` (one space, the path to the end of the line, trimmed), outside a fenced code block, in `AGENTS.md`, `AGENTS.local.md`, an extra file, a rule or a `SKILL.md`.
+a line consisting only of `@include <relative-path>` (one space, the path to the end of the line, trimmed), outside a fenced code block, in `AGENTS.md`, `AGENTS.local.md`, an extra file, a rule or a `SKILL.md`.
 
 **Limits:** depth at most **3** (the first file is depth 0); at most **8** includes per root file in total; each included file a regular text file of at most **64 KiB** with the extension `.md`, `.markdown` or `.txt`; resolved relative to the **including file's directory**; **inside the same tree** (the work root; a skill's own folder for a skill; the including file's tree for a global file); never under `.relavium` or `.git`; never a sensitive path (`isSensitiveReadPath`); each file once (`dev:ino`); a **cycle** is ignored at the repeat. Absolute paths, `..` that leaves the tree and symlinks that leave it are refused by the same canonical-path check as §3.7 step 3.
 

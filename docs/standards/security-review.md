@@ -1282,7 +1282,9 @@ traversal, a duty the pure engine delegates to each host**, **the CLI chat input
 read path, the `!`-shell `runUserCommand` boundary, the `[chat].allowed_commands` set, or the read-side
 confidentiality floor (`isSensitiveReadPath`) ([ADR-0061](../decisions/0061-cli-input-layer-file-injection-and-shell-escape.md)); the remembered-command grant store and the command card
 ([ADR-0118](../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md), [command-permissions.md](../reference/cli/command-permissions.md))**,
-node `tools:` narrowing or `secret`-typed input handling, prompt/tool-call construction, **the U1 model-bound
+node `tools:` narrowing or `secret`-typed input handling, prompt/tool-call construction, **the Skills reader,
+confinement and approval policy, the include and glob bounds, the active-context transaction, or the native file-touch proof**
+([ADR-0152](../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md)), **the U1 model-bound
 sanitiser and context carrier** ([review scope](#u1-model-bound-context)), **media byte delivery (`read_media` /
 Range / upload) and the media `url` carrier**, the DB encryption path, or a new dependency. For
 **managed mode**, also: the gateway authn/z path, key-pool selection, the metering/billing

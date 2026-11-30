@@ -910,16 +910,16 @@ Built-in tools execute inside `@relavium/core`. On the desktop the engine and it
 
 Because `@relavium/core` has **zero platform-specific imports**, the engine cannot itself touch the filesystem, spawn a process, or open a socket. It owns the tool **policy and dispatch** (registration, exact-match resolution, argument validation, the guardrails below, result bounding, untrusted-data tainting) and performs every side effect through a host-injected **`ToolHost`** capability seam — the same purity seam as the `read_file` interpolation filter ([ADR-0018](../../decisions/0018-desktop-execution-and-rust-egress.md)'s injected transport, generalized). The seam, the dispatch lifecycle, and the `ToolDef` shape are canonical in [tool-registry.md](tool-registry.md); the decision is [ADR-0037](../../decisions/0037-engine-tool-execution-boundary.md).
 
-## Proposed tools for notes, skills, git inspection and file structure — MVP-5
+## Notes, skills, Git inspection and planned file-structure tools — MVP-5
 
-Unit 2 adds `git_inspect` and hardens `git_status` on `development`. The catalog now has **18** built-ins. The remaining additions bring it to **25** when their units land. The
+Units 2, 4 and 5 bring the catalog to **22** built-ins on `development`. The planned structural tools bring it to **25** in Unit 6. The
 decisions are [ADR-0154 (the policy of asking in auto)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md)
 for `git_inspect` and the approval behaviour, [ADR-0153 (Relavium keeps project and global notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md)
 for the note tools, [ADR-0152 (skills are a catalog the model and the user can open)](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md)
 for the skill tools and [ADR-0155 (file changes are snapshotted and can be undone)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md)
 for the file-structure tools. The builds are MVP-5 units
 [2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md), [4](../../roadmap/phases/mvp-5/unit-4-notes.md),
-[5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md) and [6](../../roadmap/phases/mvp-5/unit-6-undo.md). The Git tool entries describe the implemented contract; the notes, skills and structural-tool entries describe their designs. This page is the catalog's home: the **registry rows** (id, grant, advertise rule, governance class,
+[5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md) and [6](../../roadmap/phases/mvp-5/unit-6-undo.md). The Git, Notes and Skills entries describe their implemented contracts. The structural-tool entries describe the Unit 6 design. This page is the catalog's home: the **registry rows** (id, grant, advertise rule, governance class,
 approval per mode), the argument schemas, the bounds and the fixed result texts of the note and skill tools. Their
 behaviour in full (the quote rule, the capture policy and the auto-save content gate, the confinement steps, the active-set
 caps) is owned by the [notes reference](../cli/notes.md) and the [skills reference](../cli/skills.md), which this page does

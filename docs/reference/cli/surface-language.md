@@ -42,18 +42,18 @@ The table holds **27 definitions**, one per name. A name offered on several surf
 
 | Placement | Entries | Popup | Screen | Instant |
 | --- | --- | --- | --- | --- |
-| `home` (the bare Home) | 15 | 13 | 0 | 2 |
-| `standalone-chat` (`relavium chat`) | 20 | 11 | 0 | 9 |
-| `home-chat` (the chat the Home hosts) | 21 | 12 | 0 | 9 |
+| `home` (the bare Home) | 17 | 15 | 0 | 2 |
+| `standalone-chat` (`relavium chat`) | 24 | 14 | 0 | 10 |
+| `home-chat` (the chat the Home hosts) | 25 | 15 | 0 | 10 |
 
 | Class and where | Commands |
 | --- | --- |
-| Popup, on the Home and in both chats | `/help`, `/workflows`, `/doctor`, `/mode`, `/permissions`, `/models` |
+| Popup, on the Home and in both chats | `/help`, `/workflows`, `/doctor`, `/mode`, `/permissions`, `/models`, `/notes`, `/skills` |
 | Popup, on the Home only | `/providers`, `/init`, `/import`, `/pricing`, `/run`, `/agents` |
 | Popup, on the Home and in the Home-hosted chat | `/resume` |
-| Popup, in both chats only | `/export`, `/agent`, `/cost`, `/effort`, `/details` |
+| Popup, in both chats only | `/export`, `/agent`, `/cost`, `/effort`, `/details`, `/context` |
 | Instant, on the Home and in both chats | `/exit`, `/clear` |
-| Instant, in both chats only | `/cancel`, `/thinking`, `/compact`, `/trim`, `/scrollback`, `/edit`, `/copy` |
+| Instant, in both chats only | `/cancel`, `/thinking`, `/compact`, `/trim`, `/scrollback`, `/edit`, `/copy`, `/remember` |
 
 A command is either `opener: 'home'` (`/providers`, `/init`, `/import`, `/pricing`, `/resume`, `/run`, `/agents`: no handler in the registry) or has a `run` over a chat's capabilities. The Home controller opens its own words, those seven and its `/workflows`, `/permissions` and `/mode`, from one record, `homeWords` in [`home-controller.ts`](../../../apps/cli/src/render/tui/home-controller.ts), and answers `/help`, `/exit`, `/doctor`, `/clear` and `/models` beside it. What a typed word gets at the landing is [home.md](home.md#typed-slash-words-and-help-at-the-landing-mvp-8-step-5-2026-11-23)'s.
 

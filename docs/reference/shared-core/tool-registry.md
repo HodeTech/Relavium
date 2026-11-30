@@ -995,7 +995,7 @@ a future feature, not an implemented or exercised mapping producer in this wave.
 
 The typed Git read capability, prepared process facts, decision labels and Notes delegates described here are
 implemented on `development`. The remaining additions follow their owning units. The tool arguments and approval behavior are in
-[built-in-tools.md](built-in-tools.md#proposed-tools-for-notes-skills-git-inspection-and-file-structure--mvp-5). The
+[built-in-tools.md](built-in-tools.md#notes-skills-git-inspection-and-planned-file-structure-tools--mvp-5). The
 decisions are [ADR-0155 (file changes are snapshotted and can be undone)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
 [ADR-0154 (the policy of asking in auto)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md),
 [ADR-0153 (Relavium keeps project and global notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md),
