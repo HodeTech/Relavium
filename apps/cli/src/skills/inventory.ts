@@ -50,6 +50,7 @@ export function settleSkillsScan(
   allowed: ReadonlySet<InstructionSource>,
 ): SkillsInventory {
   return {
+    paths: scan.paths,
     skillsLimited: scan.skillsLimited,
     rulesLimited: scan.rulesLimited,
     invalidSkillNames: scan.invalidSkillNames,

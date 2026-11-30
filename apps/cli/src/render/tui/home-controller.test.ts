@@ -2011,7 +2011,7 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       expect(
         d.getSnapshot().palette?.state.index,
         '/exit is the last row; /clear above it is dim',
-      ).toBe(15);
+      ).toBe(16);
       d.handleKey('', ENTER);
       expect(walked).toHaveBeenCalledTimes(1);
     });

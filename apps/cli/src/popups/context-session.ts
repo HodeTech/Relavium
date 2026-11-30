@@ -1,4 +1,4 @@
-import type { InstructionSource } from '../instructions/discover.js';
+import type { InstructionSubject } from '../instructions/discover.js';
 import { confirmInstructionInPopup } from './instruction-confirmation.js';
 import {
   CONTEXT_CONTROLS,
@@ -13,9 +13,11 @@ import {
   contextEnvironmentDetails,
   contextList,
   contextSpec,
+  managedContextControls,
+  managedContextDetails,
   withdrawInstructionLine,
 } from './context-popup.js';
-import type { ContextPort, ContextReading, ContextRow } from './context-port.js';
+import type { ContextPort, ContextReading, ContextRow, ManagedContextRow } from './context-port.js';
 import type { PopupListRow } from './frame-model.js';
 import { copyReport } from './popup-copy.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
@@ -30,10 +32,13 @@ export function openContextPopup(
   const pause = request.yieldToLoop ?? macrotask;
   let read: ContextReading | undefined;
   let detailed: ContextRow | undefined;
-  let armed: InstructionSource | undefined;
+  let managed: ManagedContextRow | undefined;
+  let armed: InstructionSubject | undefined;
   let loading = false;
   const find = (row: PopupListRow | undefined): ContextRow | undefined =>
     row === undefined ? undefined : read?.rows[Number(row.id)];
+  const findManaged = (row: PopupListRow | undefined): ManagedContextRow | undefined =>
+    row?.id.startsWith('managed-') === true ? read?.managed?.[Number(row.id.slice(8))] : undefined;
 
   function readFailed(context: PopupContext): void {
     if (!context.signal.aborted)
@@ -70,7 +75,11 @@ export function openContextPopup(
             CONTEXT_STEP.list,
             contextList(value),
             value.memoryOff === true ? [] : CONTEXT_CONTROLS,
-            value.rows.length === 0 && value.environment === undefined ? false : 'details',
+            value.rows.length === 0 &&
+              value.environment === undefined &&
+              (value.managed?.length ?? 0) === 0
+              ? false
+              : 'details',
           );
         } catch (cause) {
           if (cause !== context.signal.reason) throw cause;
@@ -85,6 +94,17 @@ export function openContextPopup(
   const opened = host.openForUser(contextSpec(origin), {
     enter: (context, row) => {
       if (read === undefined || context.stepIndex() !== CONTEXT_STEP.list) return;
+      const item = findManaged(row);
+      if (item !== undefined) {
+        managed = item;
+        context.setContent(
+          CONTEXT_STEP.detail,
+          managedContextDetails(item),
+          managedContextControls(item),
+        );
+        context.goToStep(CONTEXT_STEP.detail);
+        return;
+      }
       if (row?.id === CONTEXT_ENVIRONMENT && read.environment !== undefined) {
         context.setContent(
           CONTEXT_STEP.detail,
@@ -119,6 +139,13 @@ export function openContextPopup(
             context.close();
           }),
         );
+        return;
+      }
+      const active = step === CONTEXT_STEP.detail ? managed : findManaged(row);
+      if (key === 't' && active?.mayWithdraw === true) {
+        armed = active.source;
+        context.setContent(CONTEXT_STEP.withdraw, withdrawInstructionLine(armed));
+        context.goToStep(CONTEXT_STEP.withdraw);
         return;
       }
       const selected = step === CONTEXT_STEP.detail ? detailed : find(row);
@@ -185,7 +212,10 @@ export function openContextPopup(
     },
     stepChanged: (_context, from) => {
       if (from === CONTEXT_STEP.withdraw) armed = undefined;
-      if (from === CONTEXT_STEP.detail) detailed = undefined;
+      if (from === CONTEXT_STEP.detail) {
+        detailed = undefined;
+        managed = undefined;
+      }
     },
   });
   if (opened.opened) refresh(opened.context);

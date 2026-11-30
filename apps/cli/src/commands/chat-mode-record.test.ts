@@ -32,7 +32,7 @@ import { nextMode } from '../chat/chat-mode.js';
 import { MODE_NOT_RECORDED_NOTICE, modeChangedNotice } from '../chat/mode-effects.js';
 import { createSessionPersister, type SessionPersister } from '../chat/persister.js';
 import { buildChatSession } from '../chat/session-host.js';
-import { scriptedResolver, textTurn, toolUseTurn } from '../chat/test-support.js';
+import { scriptedProvider, scriptedResolver, textTurn, toolUseTurn } from '../chat/test-support.js';
 import { resolveConfig } from '../config/resolve.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { MODE_CHANGE_RUNNING_NOTICE } from '../render/tui/chat-input.js';
@@ -209,6 +209,12 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
       `---\nname: release\ndescription: Review before release.\n---\n${guidance}\n`,
     );
     const requests: LlmRequest[] = [];
+    const provider = {
+      ...scriptedProvider([textTurn('Reviewed.'), textTurn('Continued.')], 'anthropic', (request) =>
+        requests.push(request),
+      ),
+      contextLimit: () => 200_000,
+    };
     const run = deps(async (ctx) => {
       ctx.startSession();
       await ctx.onActivated?.(() => !ctx.shouldStop());
@@ -220,11 +226,10 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
       { agent: undefined, trustInstructions: true },
       {
         ...run,
-        providers: scriptedResolver(
-          [textTurn('Reviewed.'), textTurn('Continued.')],
-          'anthropic',
-          (request) => requests.push(request),
-        ),
+        providers: {
+          resolveProvider: (id) => (id === provider.id ? provider : undefined),
+          keyFor: () => 'test-key',
+        },
       },
     );
     expect(requests).toHaveLength(2);

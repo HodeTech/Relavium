@@ -160,7 +160,7 @@ describe.each([
     expect(frame.at(-1)).toBe(FOOTER);
     // The palette is half the terminal, as a chat's is (12 rows at 24): the prompt row, the rule, the legend and a window of nine lines, eight
     // entries and the marker. (OB72: 13 entries and `v 2 more` fitted when the full-screen head gave its gap up; page 1 now stays where it is.)
-    expect(markersOf(frame)).toEqual(['  v 8 more']);
+    expect(markersOf(frame)).toEqual(['  v 9 more']);
     expect(entriesOf(frame)).toEqual(
       HOME_PALETTE_COMMANDS.slice(0, 8).map((command) => command.name),
     );
@@ -212,7 +212,7 @@ describe.each([
     expect(entriesOf(frame)).toEqual(
       HOME_PALETTE_COMMANDS.slice(0, 8).map((command) => command.name),
     );
-    expect(markersOf(frame), '/clear and /exit are behind the marker').toEqual(['  v 8 more']);
+    expect(markersOf(frame), '/clear and /exit are behind the marker').toEqual(['  v 9 more']);
     expect(
       highlightedOf(frame),
       'there is something to resume, so /resume is the default row',
@@ -268,7 +268,7 @@ describe.each([
     expect(entriesOf(frame)).toEqual(
       HOME_PALETTE_COMMANDS.slice(0, 11).map((command) => command.name),
     );
-    expect(markersOf(frame)).toEqual(['  v 5 more']);
+    expect(markersOf(frame)).toEqual(['  v 6 more']);
     expect(frame.at(-1)).toBe(FOOTER);
     expect(gapsOf(frame), 'no room for a gap: the entries are windowed').toBe(0);
     // `/exit` is the farthest entry: reachable with ↓ (below) and by typing `/ex`.
@@ -280,16 +280,18 @@ describe.each([
 
   // All or none (MVP-11 Step 2 review, C9c): a list with one group set apart and the others run together says nothing about the groups. The three
   // blank rows are drawn when ALL of them fit and not at all otherwise, and a gap never costs an entry its row. The palette is half the terminal
-  // (the budget of a chat's), so the fifteen entries, their three gaps and the chrome (21 rows) fit from 42 rows; at 40 and 41 the fifteen entries
-  // are all drawn, with no gap. (Before OB72 the gaps fitted from 28 rows, with the head moved out of their way.)
+  // (the budget of a chat's), so the seventeen entries, three gaps and chrome (23 rows) fit from 46 rows. At 40 through 45 every entry fits
+  // without any gaps.
   it.each([
     [40, 0],
     [41, 0],
     [42, 0],
     [43, 0],
-    [44, 3],
+    [44, 0],
+    [45, 0],
+    [46, 3],
   ])(
-    'at 80×%i the gaps are all or nothing, never an entry: %i of the three blank rows are drawn (the palette is asked for 22 rows, gaps first to go)',
+    'at 80×%i the gaps are all or nothing, never an entry: %i of the three blank rows are drawn (the palette is asked for 23 rows, gaps first to go)',
     async (rows, gaps) => {
       const m = mount({ cols: 80, rows }, 0, alternateScreen);
       await openPalette(m);

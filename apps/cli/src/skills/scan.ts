@@ -13,6 +13,8 @@ import { workRootChain, type WorkRoot } from '../config/work-root.js';
 import { isProtectedPath, isSensitiveReadPath } from '../engine/tool-host/fs.js';
 import {
   checkedInstructionSource,
+  instructionIdentity,
+  type DiscoveredInstructionPath,
   GLOBAL_INSTRUCTION_ROOT,
   type InstructionSkipReason,
   type InstructionSource,
@@ -79,6 +81,7 @@ export interface SkillsScan {
   readonly skillsLimited: boolean;
   readonly rulesLimited: boolean;
   readonly invalidSkillNames: number;
+  readonly paths: readonly DiscoveredInstructionPath[];
 }
 
 function within(root: string, path: string): boolean {
@@ -173,6 +176,7 @@ export function scanSkills(work: WorkRoot, home: string): SkillsScan {
     skillRoots.push({ scope: 'global', directory: global.root, depth: 0, jail: global });
 
   const skills: ScannedSkill[] = [];
+  const paths: DiscoveredInstructionPath[] = [];
   const nearest = new Map<string, string>();
   const skillBudget = { bytes: SKILL_BOUNDS.manifestScanBytes };
   let namesLeft: number = SKILL_BOUNDS.visitedNames;
@@ -204,6 +208,15 @@ export function scanSkills(work: WorkRoot, home: string): SkillsScan {
       const manifest = join(directory, name.data, 'SKILL.md');
       const route = inspectInstructionPath(manifest, jail);
       if (route.kind === 'absent') continue;
+      paths.push(
+        route.kind === 'checked'
+          ? {
+              absolutePath: manifest,
+              realPath: route.real,
+              identity: instructionIdentity(route.stat, route.real),
+            }
+          : { absolutePath: manifest },
+      );
       const path =
         scope === 'global'
           ? `~/.agents/skills/${name.data}/SKILL.md`
@@ -338,5 +351,5 @@ export function scanSkills(work: WorkRoot, home: string): SkillsScan {
       }
     }
   }
-  return { skills, rules, skillsLimited, rulesLimited, invalidSkillNames };
+  return { skills, rules, skillsLimited, rulesLimited, invalidSkillNames, paths };
 }

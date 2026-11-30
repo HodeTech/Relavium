@@ -11,7 +11,11 @@ import {
   type InstructionNoticeFact,
   type InstructionSnapshot,
 } from '../instructions/loader.js';
-import { readNestedInstruction, type InstructionSource } from '../instructions/discover.js';
+import {
+  readNestedInstruction,
+  type InstructionSource,
+  type InstructionSubject,
+} from '../instructions/discover.js';
 import type { InstructionsOption } from '../instructions/options.js';
 import { formatLineChanges } from '../render/notation.js';
 import { redactSourceExcerpt } from '../render/sanitize.js';
@@ -49,6 +53,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
   let fit: ContextFit | undefined;
   let suppressRetainedNotices = retained?.current() !== undefined;
   let notifiedSnapshot: InstructionSnapshot | undefined;
+  let projectedSnapshot: InstructionSnapshot | undefined;
   const notifiedSheds = new Set<number>();
   if (option.mode === 'off') context.fitInstructions(undefined, undefined);
 
@@ -79,7 +84,9 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
           : undefined;
       },
       (source, body, skill) => loader.projectActiveIncludes(source, body, option, skill),
+      projectedSnapshot !== snapshot,
     );
+    projectedSnapshot = snapshot;
     fit = context.fitInstructions(snapshot.budget, window, snapshot.root);
   }
 
@@ -113,6 +120,13 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
   return {
     option,
     loader,
+    activeSources: () => context.skills?.projection() ?? [],
+    readNestedForReport: (path: string): InstructionSource | undefined => {
+      const root = loader.current()?.root;
+      return root === undefined || option.mode === 'off'
+        ? undefined
+        : readNestedInstruction(root, opts.home ?? homedir(), path, option.config.extraFiles);
+    },
     touchFile: async (canonical: string, sameTurn: boolean, callerSignal?: AbortSignal) => {
       const current = loader.current();
       const actor = context.skills;
@@ -243,8 +257,18 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
       if (result === 'saved' && snapshot !== undefined) project(snapshot);
       return result;
     },
-    withdraw: (source: InstructionSource): boolean => {
-      if (signal.aborted || !loader.withdraw(source, option)) return false;
+    withdraw: (source: InstructionSubject): boolean => {
+      const belongs = (item: InstructionSubject) =>
+        item.rootKey === source.rootKey &&
+        item.ledgerPath === source.ledgerPath &&
+        item.layer === source.layer;
+      const active =
+        context.skills
+          ?.projection()
+          .some(
+            (item) => belongs(item) || item.included.some(({ subject }) => belongs(subject)),
+          ) === true;
+      if (signal.aborted || !loader.withdraw(source, option, active)) return false;
       const next = loader.current();
       if (next !== undefined) project(next);
       return true;

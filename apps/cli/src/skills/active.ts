@@ -3,13 +3,13 @@ import { sanitizeModelBoundText } from '@relavium/shared';
 import type { SessionActiveContextItem } from '@relavium/db';
 
 import { clipInstructionText } from '../instructions/budget.js';
-import type { InstructionSource } from '../instructions/discover.js';
+import type { InstructionSource, InstructionSubject } from '../instructions/discover.js';
 
 import type { CheckedRuleEntry, CheckedSkillEntry } from './files.js';
 
 export type ActiveKind = SessionActiveContextItem['kind'];
 
-export interface ActiveSource {
+export interface ActiveSource extends InstructionSubject {
   readonly kind: ActiveKind;
   readonly label: string;
   readonly relPath: string;
@@ -29,6 +29,9 @@ export interface ActiveBody extends ActiveSource {
     readonly text: string;
     readonly tokens: number;
     readonly cut: boolean;
+    readonly subject: InstructionSubject;
+    readonly sha256: string;
+    readonly realDigest: string;
   }[];
 }
 
@@ -42,6 +45,16 @@ export function activeSource(
   return {
     kind: 'manifest' in entry ? 'skill' : 'file' in entry ? 'rule' : 'nested_instruction',
     label: 'name' in entry ? entry.name : 'modelLabel' in entry ? entry.modelLabel : entry.path,
+    path: entry.path,
+    layer:
+      'layer' in entry
+        ? entry.layer
+        : 'scope' in entry
+          ? entry.scope === 'global'
+            ? 'global'
+            : 'skill'
+          : 'rule',
+    ledgerPath: entry.ledgerPath,
     relPath: entry.ledgerPath,
     rootKey: entry.rootKey,
     sha256: entry.sha256,
@@ -68,6 +81,15 @@ export function activeBody(
       text: part.text,
       tokens: part.textTokens,
       cut: part.cut,
+      subject: {
+        path: child.path,
+        layer: child.layer,
+        rootKey: child.rootKey,
+        ledgerPath: child.ledgerPath,
+        ...(child.includedFrom === undefined ? {} : { includedFrom: child.includedFrom }),
+      },
+      sha256: child.sha256,
+      realDigest: child.realDigest,
     };
   });
   return {

@@ -1,5 +1,5 @@
 import type { InstructionSession } from '../chat/instruction-session.js';
-import type { InstructionSource } from '../instructions/discover.js';
+import type { InstructionSource, InstructionSubject } from '../instructions/discover.js';
 import { savedInstructionConsent } from '../instructions/ledger.js';
 import type { InstructionApproval } from '../instructions/ledger-records.js';
 import type { InstructionLineDiff } from '../instructions/line-diff.js';
@@ -9,6 +9,7 @@ import {
   type InstructionEntry,
   type InstructionSnapshot,
 } from '../instructions/loader.js';
+import { activeSource, sameActiveVersion } from '../skills/active.js';
 
 export const MEMORY_OFF_CONTEXT = 'Memory is off for this chat. No workspace context is sent.';
 
@@ -44,6 +45,15 @@ export interface ContextReading {
   readonly driftLimit: number | undefined;
   readonly reconfirmDays: number;
   readonly totals: ReturnType<InstructionSession['facts']>['instructions'];
+  readonly managed?: readonly ManagedContextRow[];
+}
+
+export interface ManagedContextRow {
+  readonly source: InstructionSubject;
+  readonly status: 'active' | 'on request' | 'on a match' | 'not approved';
+  readonly tokens: number | undefined;
+  readonly changed: boolean;
+  readonly mayWithdraw: boolean;
 }
 
 export interface ContextPort {
@@ -54,7 +64,69 @@ export interface ContextPort {
     confirm: InstructionConsentDelegate,
     signal: AbortSignal,
   ) => ReturnType<InstructionSession['approveCurrent']>;
-  readonly withdraw: (source: InstructionSource) => boolean;
+  readonly withdraw: (source: InstructionSubject) => boolean;
+}
+
+function managedSources(
+  session: InstructionSession,
+  snapshot: InstructionSnapshot | undefined,
+  disk: ReadonlyMap<string, InstructionSource>,
+): readonly ManagedContextRow[] {
+  if (snapshot?.skills === undefined) return [];
+  const active = session.activeSources();
+  const byPath = new Map(active.map((item) => [item.path, item]));
+  const consent = session.loader.readConsent();
+  const mayWithdraw = (source: InstructionSubject) =>
+    session.option.mode === 'interactive' &&
+    ((savedInstructionConsent(consent, source)?.withdrawableIds.length ?? 0) > 0 ||
+      session.loader.withdrawalPending(source));
+  const rows: ManagedContextRow[] = [];
+  for (const item of [...snapshot.skills.skills, ...snapshot.skills.rules]) {
+    if (!('manifest' in item) && (!('file' in item) || item.header.mode === 'always')) continue;
+    const source = activeSource(item);
+    const held = byPath.get(item.path);
+    const observed = disk.get(item.path);
+    rows.push({
+      source,
+      status:
+        held !== undefined
+          ? 'active'
+          : item.status === 'not_approved'
+            ? 'not approved'
+            : 'file' in item && item.header.mode === 'scoped'
+              ? 'on a match'
+              : 'on request',
+      tokens: held?.tokens,
+      changed: observed === undefined || !sameActiveVersion(source, observed),
+      mayWithdraw: mayWithdraw(source),
+    });
+  }
+  for (const item of active) {
+    if (item.kind === 'nested_instruction') {
+      const observed = disk.get(item.path);
+      rows.push({
+        source: item,
+        status: 'active',
+        tokens: item.tokens,
+        changed: observed === undefined || !sameActiveVersion(item, observed),
+        mayWithdraw: mayWithdraw(item),
+      });
+    }
+    for (const fragment of item.included) {
+      const observed = disk.get(fragment.subject.path);
+      rows.push({
+        source: fragment.subject,
+        status: 'active',
+        tokens: fragment.tokens,
+        changed:
+          observed === undefined ||
+          observed.sha256 !== fragment.sha256 ||
+          observed.realDigest !== fragment.realDigest,
+        mayWithdraw: mayWithdraw(fragment.subject),
+      });
+    }
+  }
+  return rows;
 }
 
 export function createContextPort(
@@ -88,7 +160,12 @@ export function createContextPort(
       await session.ready();
       const snapshot = loader.current();
       const included = new Map(snapshot?.budget?.parts.map((part) => [part.source, part]) ?? []);
-      const disk = loader.diskSources(option);
+      const nested = session.activeSources().flatMap((entry) => {
+        if (entry.kind !== 'nested_instruction') return [];
+        const source = session.readNestedForReport(entry.path);
+        return source === undefined ? [] : [source];
+      });
+      const disk = loader.diskSources(option, nested);
       const entries = [...(snapshot?.entries ?? [])].sort(
         (a, b) => b.source.depth - a.source.depth,
       );
@@ -165,6 +242,7 @@ export function createContextPort(
         driftLimit: option.mode === 'off' ? undefined : option.config.silentDriftLines,
         reconfirmDays: option.mode === 'off' ? 0 : option.config.reconfirmDays,
         totals: facts.instructions,
+        managed: managedSources(session, snapshot, disk),
       };
     },
     reload: async (beforeConsent) => {

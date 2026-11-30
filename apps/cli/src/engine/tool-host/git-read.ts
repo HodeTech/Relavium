@@ -10,6 +10,7 @@ import { throwIfAborted } from './errors.js';
 import {
   assertFsPolicyPath,
   fsPolicyFloorPaths,
+  fsPolicyOperatorSkillPath,
   fsPolicyScopeRoots,
   fsPolicyWorkspace,
   isWithinFsRoot,
@@ -170,7 +171,9 @@ function outputPath(value: string): boolean {
 }
 
 function pathVisible(target: string, policy: FsPathPolicy): boolean {
-  return !fsPolicyFloorPaths(policy, target).some(isSensitiveReadPath);
+  return !fsPolicyFloorPaths(policy, target).some(
+    (path) => isSensitiveReadPath(path) || fsPolicyOperatorSkillPath(policy, path),
+  );
 }
 
 /**

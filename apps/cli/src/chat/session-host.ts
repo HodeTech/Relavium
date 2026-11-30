@@ -657,6 +657,8 @@ function buildSessionRuntime(
             );
         },
       });
+      if (skills?.claimLimitNotice() === true)
+        ownedContextFault?.('Active context is full. Stop an item in /skills.');
       for (const path of nativeFileTouches(outcome.output)) {
         if (ctx.signal?.aborted === true) break;
         try {
@@ -668,6 +670,20 @@ function buildSessionRuntime(
           if (result !== undefined && result.limited > 0) {
             ownedContextFault?.(
               `${result.limited} workspace context sources did not fit the activation limits.`,
+            );
+          }
+          if (result !== undefined && result.activated > 0) {
+            ownedContextFault?.(
+              `Workspace sources queued for the next turn: ${result.activated} · /context`,
+            );
+          }
+          if (
+            result !== undefined &&
+            result.skipped > 0 &&
+            instructions?.option.mode === 'headless'
+          ) {
+            ownedContextFault?.(
+              `Workspace sources skipped without approval: ${result.skipped} · /context`,
             );
           }
         } catch {

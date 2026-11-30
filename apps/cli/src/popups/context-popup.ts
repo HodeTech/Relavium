@@ -1,4 +1,4 @@
-import { INSTRUCTION_SKIP_LABEL, type InstructionSource } from '../instructions/discover.js';
+import { INSTRUCTION_SKIP_LABEL, type InstructionSubject } from '../instructions/discover.js';
 import type { InstructionConsentRequest } from '../instructions/loader.js';
 import { formatTokensCompact } from '../render/notation.js';
 import {
@@ -10,7 +10,12 @@ import {
   instructionModelPreview,
   instructionSize,
 } from '../render/tui/instruction-consent-card.js';
-import { MEMORY_OFF_CONTEXT, type ContextReading, type ContextRow } from './context-port.js';
+import {
+  MEMORY_OFF_CONTEXT,
+  type ContextReading,
+  type ContextRow,
+  type ManagedContextRow,
+} from './context-port.js';
 import type { PopupContent, PopupListRow, PopupOrigin } from './frame-model.js';
 import { POPUP_FLOOR, popupInnerWidth } from './geometry.js';
 import type { PopupSpec, PopupStep } from './popup-reducer.js';
@@ -28,6 +33,32 @@ const COPY = { key: 'c', verb: 'copy report' } as const;
 const APPROVE = { key: 'a', verb: 'approve this text', short: 'approve' } as const;
 const WITHDRAW = { key: 't', verb: 'withdraw approval', short: 'withdraw' } as const;
 const NUMBER = new Intl.NumberFormat('en-US');
+
+function managedStatus(item: ManagedContextRow): string {
+  return [
+    item.status,
+    ...(item.tokens === undefined ? [] : [`~${formatTokensCompact(item.tokens)} tokens`]),
+    ...(item.changed ? ['changed on disk'] : []),
+  ].join(' · ');
+}
+
+export function managedContextControls(item: ManagedContextRow) {
+  return [COPY, ...(item.mayWithdraw ? [WITHDRAW] : [])];
+}
+
+export function managedContextDetails(item: ManagedContextRow): PopupContent {
+  return {
+    kind: 'report',
+    page: true,
+    lines: [
+      instructionDisplayPath(item.source.path),
+      managedStatus(item),
+      ...(item.source.includedFrom === undefined
+        ? []
+        : ['Included from ' + instructionDisplayPath(item.source.includedFrom)]),
+    ].flatMap((line) => wrapPopupText(line)),
+  };
+}
 
 export function contextHeading(reading: ContextReading): string {
   if (reading.memoryOff === true) return MEMORY_OFF_CONTEXT;
@@ -150,6 +181,15 @@ export function contextList(reading: ContextReading): PopupContent {
       section: true,
       enabled: false,
     });
+  for (const [index, item] of (reading.managed ?? []).entries()) {
+    rows.push({
+      id: 'managed-' + index,
+      label: instructionDisplayPath(item.source.path),
+      detail: managedStatus(item),
+      enterVerb: 'details',
+      controls: [RELOAD, ...managedContextControls(item)],
+    });
+  }
   if (reading.environment !== undefined)
     rows.push({
       id: CONTEXT_ENVIRONMENT,
@@ -184,6 +224,9 @@ export function contextCopy(reading: ContextReading): readonly string[] {
       const sent = row.modelTokens === undefined ? '' : ` · ${NUMBER.format(row.modelTokens)} sent`;
       return `${instructionDisplayPath(source.path)} · ${statusSuffix(row)}${identifier}${sent}`;
     }),
+    ...(reading.managed ?? []).map(
+      (item) => `${instructionDisplayPath(item.source.path)} · ${managedStatus(item)}`,
+    ),
     ...(reading.environment === undefined
       ? []
       : [`Environment · ${NUMBER.format(reading.environment.tokens)} estimated tokens`]),
@@ -313,7 +356,7 @@ export function contextApprovalSpec(
   };
 }
 
-export function withdrawInstructionLine(source: InstructionSource): PopupContent {
+export function withdrawInstructionLine(source: InstructionSubject): PopupContent {
   const width = popupInnerWidth(POPUP_FLOOR.columns, 'standard');
   return {
     kind: 'report',

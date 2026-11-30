@@ -26,6 +26,7 @@ import {
   type DiscoveredInstructionPath,
   type InstructionSkipReason,
   type InstructionSource,
+  type InstructionSubject,
   type SkippedInstruction,
 } from './discover.js';
 import {
@@ -272,14 +273,33 @@ export class InstructionLoader {
   canRestoreAdditional(source: InstructionSource, option: InstructionsOption): boolean {
     if (option.mode === 'off') return false;
     if (option.mode === 'trust_flag') return true;
+    return this.hasCurrentApproval(source, option.mode, option.config, this.ledger.read());
+  }
+
+  private hasCurrentApproval(
+    source: InstructionSource,
+    mode: 'interactive' | 'headless',
+    config: Extract<InstructionsOption, { readonly config: unknown }>['config'],
+    ledger: InstructionLedgerRead,
+  ): boolean {
+    if (
+      this.pendingWithdrawals.has(instructionLedgerKey(sourceConsentKey(source))) ||
+      (mode === 'interactive' && processSkips.has(sourceVersion(source)))
+    )
+      return false;
     const verdict = evaluateInstruction(source, {
-      mode: 'headless',
-      config: option.config,
-      saved: savedInstructionConsent(this.ledger.read(), source),
+      mode,
+      config,
+      saved: savedInstructionConsent(ledger, source),
       now: this.now(),
+      // Exact accepted drift reaches its verdict before any baseline read. A
+      // restore does not acquire approval for new content or make a new grant.
       readBaseline: () => undefined,
     });
-    return verdict.kind === 'approved';
+    return (
+      verdict.kind === 'approved' ||
+      (verdict.kind === 'auto_accepted' && verdict.diff === undefined)
+    );
   }
 
   async admitTouched(
@@ -324,26 +344,29 @@ export class InstructionLoader {
     );
     if (tree === undefined) return undefined;
     const ledger = option.mode === 'trust_flag' ? undefined : this.ledger.read();
-    return projectIncludes(
-      tree,
-      (source) =>
-        option.mode === 'trust_flag' ||
-        snapshot.approvedIncludes?.has(sourceVersion(source)) === true ||
-        this.additionalIncludes.has(sourceVersion(source)) ||
+    return projectIncludes(tree, (source) => {
+      if (option.mode === 'trust_flag') return true;
+      const key = instructionLedgerKey(sourceConsentKey(source));
+      const version = sourceVersion(source);
+      if (
+        this.pendingWithdrawals.has(key) ||
+        (option.mode === 'interactive' && processSkips.has(version))
+      )
+        return false;
+      return (
+        snapshot.approvedIncludes?.has(version) === true ||
+        this.additionalIncludes.has(version) ||
         (ledger !== undefined &&
-          savedInstructionConsent(ledger, source)?.approvals.some(
-            ({ sha256, real }) => sha256 === source.sha256 && real === source.realDigest,
-          ) === true),
-    );
+          this.hasCurrentApproval(source, option.mode, option.config, ledger))
+      );
+    });
   }
 
-  private async expandIncludes(
-    entries: readonly InstructionEntry[],
+  private findIncludeTrees(
+    sources: readonly InstructionSource[],
     scan: SkillsScan | undefined,
-    option: InstructionsOption,
     root: WorkRoot,
-    onDemand: ReadonlySet<InstructionSource>,
-    signal: AbortSignal,
+    signal?: AbortSignal,
   ) {
     const budget = newIncludeBudget();
     const authored = new Map<InstructionSource, { offset: number; skill?: CheckedSkillEntry }>();
@@ -357,10 +380,9 @@ export class InstructionLoader {
       if (entry.status === 'checked')
         authored.set(entry.source, { offset: entry.header.bodyOffset });
     const trees = new Map<InstructionSource, NonNullable<ReturnType<typeof discoverIncludes>>>();
-    for (const entry of entries) {
-      signal.throwIfAborted();
-      if (entry.status !== 'loaded' || !entry.source.normalizedText.includes('@include ')) continue;
-      const source = entry.source;
+    for (const source of sources) {
+      signal?.throwIfAborted();
+      if (!source.normalizedText.includes('@include ')) continue;
       const shape = authored.get(source);
       const body =
         shape === undefined
@@ -370,6 +392,23 @@ export class InstructionLoader {
       const tree = discoverIncludes(source, body, root, this.home, budget, shape?.skill);
       if (tree !== undefined) trees.set(source, tree);
     }
+    return trees;
+  }
+
+  private async expandIncludes(
+    entries: readonly InstructionEntry[],
+    scan: SkillsScan | undefined,
+    option: InstructionsOption,
+    root: WorkRoot,
+    onDemand: ReadonlySet<InstructionSource>,
+    signal: AbortSignal,
+  ) {
+    const trees = this.findIncludeTrees(
+      entries.flatMap((entry) => (entry.status === 'loaded' ? [entry.source] : [])),
+      scan,
+      root,
+      signal,
+    );
     if (trees.size === 0) return undefined;
     const sources = [...trees.values()].flatMap(includedSources);
     const allowed = await this.admitAdditional(sources, option, signal);
@@ -698,7 +737,7 @@ export class InstructionLoader {
       ...(includes === undefined
         ? {}
         : { approvedIncludes: includes.approved, includeIssues: includes.issues }),
-      paths: files.paths,
+      paths: [...files.paths, ...(skillScan?.paths ?? [])],
       chainCut: files.chainCut,
       budget,
       notices,
@@ -720,16 +759,26 @@ export class InstructionLoader {
   }
 
   /** The report can inspect disk without granting, withdrawing, or replacing a loaded snapshot. */
-  diskSources(option: InstructionsOption): ReadonlyMap<string, InstructionSource> {
+  diskSources(
+    option: InstructionsOption,
+    extra: readonly InstructionSource[] = [],
+  ): ReadonlyMap<string, InstructionSource> {
     const root = this.snapshot?.root;
     if (option.mode === 'off' || root === undefined) return new Map();
     const discovered = discoverInstructions(root, this.home, option.config, this.estimates);
-    const skills = option.skills?.enabled === true ? scanSources(scanSkills(root, this.home)) : [];
-    return new Map(
-      [...discovered.files, ...skills].flatMap((file) =>
-        file.kind === 'source' ? [[file.path, file]] : [],
-      ),
-    );
+    const scan = option.skills?.enabled === true ? scanSkills(root, this.home) : undefined;
+    const sources = [
+      ...discovered.files.filter((file) => file.kind === 'source'),
+      ...scanSources(scan),
+      ...extra,
+    ];
+    const current = new Map(sources.map((file) => [file.path, file]));
+    if (scan !== undefined) {
+      const trees = this.findIncludeTrees(sources, scan, root);
+      for (const source of [...trees.values()].flatMap(includedSources))
+        if (!current.has(source.path)) current.set(source.path, source);
+    }
+    return current;
   }
 
   changedOnDisk(source: InstructionSource, disk: ReadonlyMap<string, InstructionSource>): boolean {
@@ -754,12 +803,13 @@ export class InstructionLoader {
     const root = snapshot.root;
     const current = () => {
       const scan = scanSkills(root, this.home);
-      return [...scan.skills, ...scan.rules].find(
+      const entry = [...scan.skills, ...scan.rules].find(
         (entry) => entry.status === 'checked' && entry.path === path,
       );
+      return { entry, paths: scan.paths };
     };
     signal.throwIfAborted();
-    const entry = current();
+    const { entry } = current();
     if (entry?.status !== 'checked') return 'stale';
     const source = entry.source;
     const ledger = this.ledger.read();
@@ -800,12 +850,13 @@ export class InstructionLoader {
     signal.throwIfAborted();
     if (choice !== 'approve') return 'skipped';
     if (this.snapshot !== snapshot || this.flight !== undefined) return 'stale';
-    const next = current();
+    const { entry: next, paths } = current();
     if (next?.status !== 'checked' || sourceVersion(next.source) !== sourceVersion(source))
       return 'stale';
     const result = this.ledger.approve([source], 'trust_command');
     if (result !== 'saved') return result;
     processSkips.delete(sourceVersion(source));
+    const refreshed = new Set(paths.map(({ absolutePath }) => absolutePath));
     const skills: SkillsInventory = {
       ...snapshot.skills,
       skills: snapshot.skills.skills.map((item) =>
@@ -828,6 +879,10 @@ export class InstructionLoader {
       ...snapshot,
       skills,
       entries,
+      paths: [...snapshot.paths.filter((old) => !refreshed.has(old.absolutePath)), ...paths],
+      ...('folder' in next
+        ? { skillFolders: [...new Set([...(snapshot.skillFolders ?? []), next.folder.path])] }
+        : {}),
       budget: planBudget(entries, option.config),
       ledger: this.ledger.read(),
     };
@@ -903,11 +958,31 @@ export class InstructionLoader {
     return result;
   }
 
-  withdraw(source: InstructionSource, option: InstructionsOption): boolean {
+  readConsent(): InstructionLedgerRead {
+    return this.ledger.read();
+  }
+
+  withdraw(source: InstructionSubject, option: InstructionsOption, active = false): boolean {
     const snapshot = this.snapshot;
     if (option.mode !== 'interactive' || snapshot === undefined || this.flight !== undefined)
       return false;
-    if (!snapshot.entries.some((entry) => entry.source === source)) return false;
+    const matches = (candidate: InstructionSubject) =>
+      candidate.rootKey === source.rootKey &&
+      candidate.ledgerPath === source.ledgerPath &&
+      candidate.layer === source.layer;
+    const onDemand = [...(snapshot.skills?.skills ?? []), ...(snapshot.skills?.rules ?? [])].find(
+      (item) =>
+        ('manifest' in item || 'file' in item) &&
+        item.path === source.path &&
+        item.rootKey === source.rootKey &&
+        item.ledgerPath === source.ledgerPath,
+    );
+    if (
+      !active &&
+      onDemand === undefined &&
+      !snapshot.entries.some((entry) => entry.source.kind === 'source' && matches(entry.source))
+    )
+      return false;
     const confirmed = this.ledger.withdraw(sourceConsentKey(source)) === 'withdrawn';
     const ledger = this.ledger.read();
     const key = instructionLedgerKey(sourceConsentKey(source));
@@ -917,23 +992,51 @@ export class InstructionLoader {
       return false;
     }
     this.pendingWithdrawals.delete(key);
+    for (const version of this.additionalIncludes)
+      if (version.startsWith(key + '\0')) this.additionalIncludes.delete(version);
+    const ownsContent = source.layer !== 'global' || source.includedFrom !== undefined;
     const entries: InstructionEntry[] = snapshot.entries.map((entry) =>
-      entry.source === source && source.layer !== 'global'
-        ? { status: 'skipped', source, reason: 'revoked' }
+      entry.source.kind === 'source' && matches(entry.source) && ownsContent
+        ? { status: 'skipped', source: entry.source, reason: 'revoked' }
         : entry,
     );
+    const inventory = snapshot.skills;
+    const skills =
+      onDemand === undefined || inventory === undefined || !ownsContent
+        ? inventory
+        : {
+            ...inventory,
+            skills: inventory.skills.map((entry) =>
+              'manifest' in entry && entry === onDemand
+                ? { ...entry, status: 'not_approved' as const }
+                : entry,
+            ),
+            rules: inventory.rules.map((entry) =>
+              'file' in entry && entry === onDemand
+                ? { ...entry, status: 'not_approved' as const }
+                : entry,
+            ),
+          };
     this.snapshot = {
       ...snapshot,
       entries,
       budget: planBudget(entries, option.config),
       ledger,
       notices: [],
-      consent: source.layer === 'global' ? snapshot.consent : 'declined',
+      ...(skills === undefined ? {} : { skills }),
+      ...(snapshot.approvedIncludes === undefined
+        ? {}
+        : {
+            approvedIncludes: new Set(
+              [...snapshot.approvedIncludes].filter((version) => !version.startsWith(key + '\0')),
+            ),
+          }),
+      consent: ownsContent ? 'declined' : snapshot.consent,
     };
     return true;
   }
 
-  withdrawalPending(source: InstructionSource): boolean {
+  withdrawalPending(source: InstructionSubject): boolean {
     return this.pendingWithdrawals.has(instructionLedgerKey(sourceConsentKey(source)));
   }
 }

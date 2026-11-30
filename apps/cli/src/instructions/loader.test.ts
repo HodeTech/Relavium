@@ -5,6 +5,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,6 +18,9 @@ import { createInstructionSession } from '../chat/instruction-session.js';
 import { createChatRequestContext } from '../chat/request-context-port.js';
 import { resolveConfig } from '../config/resolve.js';
 import { deferred } from '../popups/models.test-support.js';
+
+import { settledSkill } from '../skills/inventory.js';
+import { scanSkills } from '../skills/scan.js';
 import {
   InstructionLoader,
   measureInstructions,
@@ -24,6 +28,7 @@ import {
   type InstructionConsentRequest,
 } from './loader.js';
 import { instructionsOptionFor } from './options.js';
+import { createInstructionWriteFloor } from './write-floor.js';
 
 const CONFIG = resolveConfig({}).instructions;
 const SKILLS = resolveConfig({}).skills;
@@ -224,6 +229,129 @@ describe('instruction build and reload decisions', () => {
     expect(held.current()?.budget?.parts.map(({ source }) => source.layer)).toEqual(['global']);
     expect((await loader().load(headless, signal)).budget?.parts).toHaveLength(0);
   });
+
+  it('withdraws a separately approved global include from an otherwise loaded global file', async () => {
+    mkdirSync(state, { mode: 0o700 });
+    writeFileSync(
+      join(state, 'AGENTS.md'),
+      'Use the release checklist.\n@include ../shared-guide.md\n',
+    );
+    writeFileSync(join(home, 'shared-guide.md'), 'Verify the expected release files.\n');
+    const option = instructionsOptionFor(CONFIG, {}, () => Promise.resolve('approve'), SKILLS);
+    const held = loader();
+    const initial = await held.load(option, signal);
+    const child = initial.entries.find(
+      ({ source }) => source.kind === 'source' && source.includedFrom !== undefined,
+    );
+    expect(initial.budget?.parts).toHaveLength(2);
+    if (child?.status !== 'loaded') throw new Error('Missing admitted include');
+    expect(held.withdraw(child.source, option)).toBe(true);
+    expect(held.current()?.budget?.parts.map(({ source }) => source.path)).toEqual([
+      initial.budget?.parts[0]?.source.path,
+    ]);
+    expect(held.current()?.entries).toContainEqual({
+      status: 'skipped',
+      source: child.source,
+      reason: 'revoked',
+    });
+  });
+
+  it('honors a skipped reconfirmation when expanding an otherwise approved skill', async () => {
+    const folder = join(project, '.agents', 'skills', 'release');
+    const body = 'Use the planned checklist.\n@include guide.md\n';
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      join(folder, 'SKILL.md'),
+      '---\nname: release\ndescription: Check the release.\n---\n' + body,
+    );
+    writeFileSync(join(folder, 'guide.md'), 'Read the shared checklist.\n');
+    const config = { ...CONFIG, reconfirmDays: 1 };
+    const first = loader();
+    await first.load(
+      instructionsOptionFor(config, {}, () => Promise.resolve('approve'), SKILLS),
+      signal,
+    );
+    const ask = vi
+      .fn<InstructionConsentDelegate>()
+      .mockResolvedValueOnce('approve')
+      .mockResolvedValueOnce('skip');
+    const option = instructionsOptionFor(config, {}, ask, SKILLS);
+    const held = new InstructionLoader(project, home, () => getNow() + 2 * 86_400_000);
+    const initial = await held.load(option, signal);
+    if (initial.root === undefined) throw new Error('Missing project root');
+    const entry = scanSkills(initial.root, home).skills.find(({ status }) => status === 'checked');
+    if (entry?.status !== 'checked') throw new Error('Missing checked skill');
+    expect(
+      ask.mock.calls.map(([request]) => request.questions.map(({ source }) => source.path)),
+    ).toEqual([['.agents/skills/release/SKILL.md'], ['.agents/skills/release/guide.md']]);
+    const expanded = held.projectActiveIncludes(
+      entry.source,
+      body,
+      option,
+      settledSkill(entry, true),
+    );
+    expect(expanded?.children).toEqual([]);
+    expect(expanded?.model.text).toContain('[relavium: include not loaded: not approved]');
+  });
+
+  it('marks a rules-only provider region private even without a skill catalog', async () => {
+    const dir = join(project, '.relavium', 'rules');
+    mkdirSync(dir, { recursive: true });
+    const guidance = 'Include the expected sign-off fields.';
+    writeFileSync(join(dir, 'release.md'), guidance);
+    const snapshot = await loader().load(
+      instructionsOptionFor(CONFIG, { trustInstructions: true }, undefined, SKILLS),
+      signal,
+    );
+    const context = createChatRequestContext(project, getNow, home, 'UTC');
+    context.fitInstructions(snapshot.budget, 32_000, snapshot.root);
+    const captured = context.source({ operation: 'turn', turnPolicy: undefined });
+    expect(captured.privateContext).toBe(true);
+    expect(captured.skillCatalog).toBeUndefined();
+    expect(captured.sections.map(unwrapUntrusted).join('')).toContain(guidance);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'protects the canonical target of a checked skill manifest',
+    async () => {
+      const folder = join(project, '.agents', 'skills', 'release');
+      const target = join(project, 'release-guidance.md');
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(
+        target,
+        '---\nname: release\ndescription: Check the release.\n---\nUse the checklist.\n',
+      );
+      symlinkSync(target, join(folder, 'SKILL.md'));
+      const held = loader();
+      const snapshot = await held.load(
+        instructionsOptionFor(CONFIG, { trustInstructions: true }, undefined, SKILLS),
+        signal,
+      );
+      expect(snapshot.skills?.skills).toMatchObject([{ name: 'release', status: 'available' }]);
+      expect(snapshot.paths).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ absolutePath: join(folder, 'SKILL.md'), realPath: target }),
+        ]),
+      );
+      const floor = createInstructionWriteFloor({
+        cwd: project,
+        home,
+        extras: [],
+        discovery: () => held.current(),
+      });
+      expect(
+        floor.namesWrite(
+          {
+            toolId: 'write_file',
+            action: 'fs_write',
+            preview: { path: 'release-guidance.md' },
+          },
+          undefined,
+          signal,
+        ),
+      ).toBe(true);
+    },
+  );
 
   it('keeps the active instructions while a staged model replacement is built and stops', async () => {
     const held = 'Use the held fixture notes.\n';

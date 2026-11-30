@@ -3019,14 +3019,22 @@ export function createChatLineHandler(
           return;
         }
       }
+      let addedContext = 0;
+      let skippedContext = 0;
       for (const path of source?.fileTouches ?? []) {
         try {
-          await built.instructions?.touchFile(path, true);
+          const touched = await built.instructions?.touchFile(path, true);
+          addedContext += touched?.activated ?? 0;
+          skippedContext += touched?.skipped ?? 0;
         } catch {
           emitOutput(REQUEST_CONTEXT_FAULT_NOTICE);
         }
       }
       if (stop) return;
+      if (addedContext > 0)
+        emitOutput(`Workspace sources added to this request: ${addedContext} · /context`);
+      if (skippedContext > 0 && built.instructions?.option.mode === 'headless')
+        emitOutput(`Workspace sources skipped without approval: ${skippedContext} · /context`);
       store.appendUser(display ?? line);
       persister.beginUserTurn(line, display);
       await built.session.sendMessage(line);

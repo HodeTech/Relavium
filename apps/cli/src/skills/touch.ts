@@ -25,12 +25,14 @@ interface NestedHint {
 export class SkillTouches {
   readonly #startup: ReadonlySet<string>;
   readonly #directories = new Map<string, readonly NestedHint[]>();
+  readonly #work: WorkRoot;
+  readonly #home: string;
+  readonly #extraFiles: readonly string[];
 
-  constructor(
-    private readonly work: WorkRoot,
-    private readonly home: string,
-    private readonly extraFiles: readonly string[],
-  ) {
+  constructor(work: WorkRoot, home: string, extraFiles: readonly string[]) {
+    this.#work = work;
+    this.#home = home;
+    this.#extraFiles = extraFiles;
     this.#startup = new Set([...workRootChain(work).directories, work.root]);
   }
 
@@ -40,16 +42,16 @@ export class SkillTouches {
     sameTurn: boolean,
     signal: AbortSignal,
     admit: (sources: readonly InstructionSource[]) => Promise<ReadonlySet<InstructionSource>>,
-  ): Promise<{ limited: number; skipped: number }> {
-    const path = relative(this.work.root, canonical).split(sep).join('/').normalize('NFC');
+  ): Promise<{ limited: number; skipped: number; activated: number }> {
+    const path = relative(this.#work.root, canonical).split(sep).join('/').normalize('NFC');
     if (
-      this.work.via === 'none' ||
+      this.#work.via === 'none' ||
       path === '' ||
       isAbsolute(path) ||
       path === '..' ||
       path.startsWith('../')
     )
-      return { limited: 0, skipped: 0 };
+      return { limited: 0, skipped: 0, activated: 0 };
     signal.throwIfAborted();
     let remaining = maxNewPerTouch;
     let limited = 0;
@@ -75,12 +77,16 @@ export class SkillTouches {
     const nested = this.#nested(actor, canonical, path, remaining, signal);
     const approved = await admit(nested.sources);
     signal.throwIfAborted();
+    let activated = maxNewPerTouch - remaining;
     for (const source of approved) {
-      if (actor.stageNested(source, sameTurn) === 'limit') limited++;
+      const outcome = actor.stageNested(source, sameTurn);
+      if (outcome === 'limit') limited++;
+      if (outcome === 'active') activated++;
     }
     return {
       limited: limited + nested.limited,
       skipped: nested.sources.length - approved.size,
+      activated,
     };
   }
 
@@ -114,21 +120,21 @@ export class SkillTouches {
             limited++;
             continue;
           }
-          const source = readNestedInstruction(this.work, this.home, hint.path, this.extraFiles);
+          const source = readNestedInstruction(this.#work, this.#home, hint.path, this.#extraFiles);
           if (source !== undefined) sources.push(source);
         }
       } else if (this.#directories.size < SKILL_BOUNDS.visitedNames) {
         const found = discoverNestedInstructions(
-          this.work,
-          this.home,
+          this.#work,
+          this.#home,
           folder,
-          this.extraFiles,
+          this.#extraFiles,
           remaining - sources.length,
         );
         const files = found.files.filter((entry) => entry.kind === 'source');
         const checked = found.paths.flatMap(({ absolutePath, realPath }) => {
           if (realPath === undefined) return [];
-          const relativePath = relative(this.work.root, absolutePath).split(sep).join('/');
+          const relativePath = relative(this.#work.root, absolutePath).split(sep).join('/');
           return [{ path: relativePath, ledgerPath: instructionLedgerPath(relativePath) }];
         });
         if (sources.length + files.length >= remaining)

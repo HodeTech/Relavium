@@ -170,6 +170,9 @@ const ANSWERS: Readonly<Record<string, (home: Home) => void | Promise<void>>> = 
       'Remembered commands are not available here.',
     );
   },
+  skills: (home) => {
+    expect(home.controller.getSnapshot().notice).toBe('Skills are unavailable for this folder.');
+  },
   notes: (home) => {
     expect(home.controller.getSnapshot().notice).toBe('Notes are not available here.');
   },

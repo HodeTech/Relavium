@@ -23,10 +23,10 @@ const HOME = { hasSession: false, hasKey: true, hasSavedSessions: true, turnRunn
 const CHAT = { hasSession: true, hasKey: true, turnRunning: false };
 
 describe('buildPaletteEntries: the registry’s order, with what each row can do now', () => {
-  it('lists 16, 23 and 24 entries in the surfaces’ order, with a group start where a group begins', () => {
+  it('lists 17, 24 and 25 entries in the surfaces’ order, with a group start where a group begins', () => {
     const home = buildPaletteEntries('home', HOME);
     expect(names(home)).toEqual([
-      'resume', 'run', 'workflows', 'agents', 'notes',
+      'resume', 'run', 'workflows', 'agents', 'skills', 'notes',
       'providers', 'models', 'mode', 'permissions', 'pricing', 'init', 'import',
       'doctor', 'help',
       'clear', 'exit',
@@ -39,7 +39,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     ]);
 
     const chat = buildPaletteEntries('standalone-chat', CHAT);
-    expect(chat).toHaveLength(23);
+    expect(chat).toHaveLength(24);
     expect(groupStarts(chat), 'Model, Context, Inspect, Take away, End').toEqual([
       'models',
       'context',
@@ -49,7 +49,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     ]);
 
     const homeChat = buildPaletteEntries('home-chat', CHAT);
-    expect(homeChat).toHaveLength(24);
+    expect(homeChat).toHaveLength(25);
     expect(groupStarts(homeChat)).toEqual(['models', 'context', 'cost', 'copy', 'resume']);
   });
 
@@ -97,9 +97,9 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
 
   it('puts /providers FIRST on the Home with no key, as a group of its own, and changes nothing else', () => {
     const keyless = buildPaletteEntries('home', { ...HOME, hasKey: false });
-    expect(keyless).toHaveLength(16);
+    expect(keyless).toHaveLength(17);
     expect(names(keyless)[0]).toBe('providers');
-    expect(new Set(names(keyless)).size, 'no row is listed twice').toBe(16);
+    expect(new Set(names(keyless)).size, 'no row is listed twice').toBe(17);
     expect(names(keyless).slice(1)).toEqual(
       names(buildPaletteEntries('home', HOME)).filter((name) => name !== 'providers'),
     );
@@ -117,7 +117,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
 
   it('ignores a surface inside the context: the surface is the argument', () => {
     const entries = buildPaletteEntries('standalone-chat', { ...CHAT, surface: 'home' });
-    expect(entries).toHaveLength(23);
+    expect(entries).toHaveLength(24);
   });
 });
 

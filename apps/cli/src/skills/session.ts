@@ -63,15 +63,26 @@ export class ChatSkills implements SkillSessionPort {
   #hydrated = false;
   #catalog: { window: number | undefined; value: SkillCatalog } | undefined;
   #changed: string[] = [];
+  #limitNotice = false;
   #restoreNested: ((item: SessionActiveContextItem) => InstructionSource | undefined) | undefined;
   #includeProjection: ActiveIncludeProjector | undefined;
 
+  readonly sessionId: string;
+  readonly #config: Pick<ResolvedInstructionsConfig, 'maxFileTokens' | 'maxTokens'>;
+  readonly #catalogTokens: number;
+  readonly #frame: (body: ActiveBody) => string;
+
   constructor(
-    readonly sessionId: string,
-    private readonly config: Pick<ResolvedInstructionsConfig, 'maxFileTokens' | 'maxTokens'>,
-    private readonly catalogTokens: number,
-    private readonly frame: (body: ActiveBody) => string,
-  ) {}
+    sessionId: string,
+    config: Pick<ResolvedInstructionsConfig, 'maxFileTokens' | 'maxTokens'>,
+    catalogTokens: number,
+    frame: (body: ActiveBody) => string,
+  ) {
+    this.sessionId = sessionId;
+    this.#config = config;
+    this.#catalogTokens = catalogTokens;
+    this.#frame = frame;
+  }
 
   get inventory(): SkillsInventory | undefined {
     return this.#inventory;
@@ -81,10 +92,14 @@ export class ChatSkills implements SkillSessionPort {
     inventory: SkillsInventory | undefined,
     restoreNested?: (item: SessionActiveContextItem) => InstructionSource | undefined,
     projectIncludes?: ActiveIncludeProjector,
+    revalidate = false,
   ): void {
     this.#restoreNested = restoreNested;
     this.#includeProjection = projectIncludes;
-    if (inventory === this.#inventory) return;
+    if (inventory === this.#inventory) {
+      if (inventory !== undefined && revalidate) this.#restoreSafely();
+      return;
+    }
     this.#inventory = inventory;
     this.#catalog = undefined;
     this.#skills = new Map();
@@ -145,7 +160,7 @@ export class ChatSkills implements SkillSessionPort {
           : entry === undefined || !sameActiveVersion(item, entry)
             ? undefined
             : this.#read(entry);
-      if (body === undefined || tokens + body.totalTokens > this.config.maxTokens) {
+      if (body === undefined || tokens + body.totalTokens > this.#config.maxTokens) {
         dropped.push(entry === undefined ? item.relPath : activeSource(entry).label);
         continue;
       }
@@ -163,6 +178,12 @@ export class ChatSkills implements SkillSessionPort {
 
   claimChanged(): readonly string[] {
     return this.#changed.splice(0);
+  }
+
+  claimLimitNotice(): boolean {
+    const limited = this.#limitNotice;
+    this.#limitNotice = false;
+    return limited;
   }
 
   #read(entry: CheckedEntry): ActiveBody | undefined {
@@ -183,7 +204,7 @@ export class ChatSkills implements SkillSessionPort {
           );
     return body === undefined
       ? undefined
-      : activeBody(source, body, this.config.maxFileTokens, projection);
+      : activeBody(source, body, this.#config.maxFileTokens, projection);
   }
 
   #readNested(item: SessionActiveContextItem): ActiveBody | undefined {
@@ -197,7 +218,7 @@ export class ChatSkills implements SkillSessionPort {
     return activeBody(
       activeSource(source),
       source.normalizedText,
-      this.config.maxFileTokens,
+      this.#config.maxFileTokens,
       this.#includeProjection?.(source, source.normalizedText),
     );
   }
@@ -207,7 +228,7 @@ export class ChatSkills implements SkillSessionPort {
     const approved = [...this.#skills.values()].flatMap((entry) =>
       entry.status === 'available' ? [entry.header] : [],
     );
-    const value = buildSkillCatalog(approved, window, this.catalogTokens);
+    const value = buildSkillCatalog(approved, window, this.#catalogTokens);
     this.#catalog = { window, value };
     return value;
   }
@@ -318,7 +339,7 @@ export class ChatSkills implements SkillSessionPort {
     if (
       items.length > SKILL_BOUNDS.activeItems ||
       items.filter(({ kind }) => kind === 'rule').length > SKILL_BOUNDS.activeRules ||
-      items.reduce((total, item) => total + item.totalTokens, 0) > this.config.maxTokens
+      items.reduce((total, item) => total + item.totalTokens, 0) > this.#config.maxTokens
     )
       return 'limit';
     stage.set(key, { body, sameTurn });
@@ -395,6 +416,7 @@ export class ChatSkills implements SkillSessionPort {
         if (++uses > SKILL_BOUNDS.usesPerTurn || name === null || signal?.aborted === true)
           return Promise.resolve(SKILL_UNAVAILABLE);
         const outcome = this.stageSkill(name, false);
+        if (outcome === 'limit') this.#limitNotice = true;
         const entry = this.#skills.get(name);
         if (entry === undefined || (outcome !== 'active' && outcome !== 'already_active'))
           return Promise.resolve(SKILL_UNAVAILABLE);
@@ -405,7 +427,7 @@ export class ChatSkills implements SkillSessionPort {
           .map(({ path }) => sanitizeModelBoundText(path, { singleLine: true }).text)
           .join(', ');
         return Promise.resolve(
-          this.frame(body) + 'Files in this skill folder: ' + (helpers || 'none'),
+          this.#frame(body) + 'Files in this skill folder: ' + (helpers || 'none'),
         );
       },
       readSkillFile: (name, path, signal) => {

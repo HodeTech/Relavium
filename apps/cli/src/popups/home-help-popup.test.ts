@@ -22,7 +22,7 @@ describe('the page', () => {
     expect(lines.join('\n')).toMatch(/Ctrl\+C\s+twice to exit/u);
     const commands = lines.slice(lines.findIndex((line) => line.startsWith('Commands')) + 1);
     expect(commands[0]).toMatch(
-      /^ {2}Work\s+\/resume {2}\/run {2}\/workflows {2}\/agents {2}\/notes$/u,
+      /^ {2}Work\s+\/resume {2}\/run {2}\/workflows {2}\/agents {2}\/skills {2}\/notes$/u,
     );
     expect(commands.join('\n')).toMatch(/Set up\s+\/providers/u);
     expect(commands.join('\n')).toMatch(/Check\s+\/doctor/u);

@@ -88,6 +88,11 @@ export interface InstructionSource extends InstructionLocation {
   readonly includedFrom?: string;
 }
 
+export type InstructionSubject = Pick<
+  InstructionSource,
+  'path' | 'layer' | 'rootKey' | 'ledgerPath' | 'includedFrom'
+>;
+
 export interface SkippedInstruction extends InstructionLocation {
   readonly kind: 'skipped';
   readonly reason: InstructionSkipReason;

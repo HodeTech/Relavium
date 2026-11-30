@@ -231,7 +231,9 @@ export function frameRequestContext(
   const from =
     options.includedFrom === undefined
       ? ''
-      : ' included-from="' + frameAttribute(options.includedFrom) + '"';
+      : ' included-from="' +
+        frameAttribute(scrubSecrets(redactSourceExcerpt(options.includedFrom))) +
+        '"';
   const layer = options.layer === undefined ? '' : ' layer="' + options.layer + '"';
   const safeBody = escapeContextDelimiters(body, nonce);
   return (
@@ -356,19 +358,26 @@ function sectionContent(text: string): SectionContent {
   return { text: markUntrusted(text), tokens: estimateTextTokens(text) };
 }
 
-function frameActive(
-  nonce: string,
-  body: ActiveBody,
-  origin: 'skill' | 'active context',
-  first = false,
-): string {
+function activeFrameOrigin(kind: ActiveBody['kind']): 'skill' | 'rule file' | 'instruction file' {
+  if (kind === 'skill') return 'skill';
+  return kind === 'rule' ? 'rule file' : 'instruction file';
+}
+
+function frameActive(nonce: string, body: ActiveBody, first = false): string {
   const attrs = body.kind === 'skill' ? { name: body.label } : { path: body.label };
   return (
-    frameRequestContext(nonce, origin, body.text, instructionAdvisory, body.tokens, {
-      ...attrs,
-      first,
-      cut: body.cut ? 'partial' : false,
-    }) +
+    frameRequestContext(
+      nonce,
+      activeFrameOrigin(body.kind),
+      body.text,
+      instructionAdvisory,
+      body.tokens,
+      {
+        ...attrs,
+        first,
+        cut: body.cut ? 'partial' : false,
+      },
+    ) +
     body.included
       .map((part) =>
         frameRequestContext(
@@ -588,9 +597,13 @@ export function createChatRequestContext(
         skillSections.push({
           origin: 'active context',
           ...(body === required ? { required: true } : {}),
-          normal: sectionContent(frameActive(nonce, body, 'active context', first)),
+          normal: sectionContent(frameActive(nonce, body, first)),
           cut: sectionContent(
-            frameRequestContext(nonce, 'active context', '', '', 0, { ...attrs, first, cut: true }),
+            frameRequestContext(nonce, activeFrameOrigin(body.kind), '', '', 0, {
+              ...attrs,
+              first,
+              cut: true,
+            }),
           ),
         });
       }
@@ -702,11 +715,16 @@ export function createChatRequestContext(
         limited:
           skills?.inventory?.skillsLimited === true || skills?.inventory?.rulesLimited === true,
       };
-      privateSkillContext = catalogFrameTokens > 0 || activeShown > 0;
-      if (
-        projectedSections.some((section) => 'parentId' in section && section.parentId !== undefined)
-      )
-        privateSkillContext = true;
+      const selected = new Set(stable.sections);
+      privateSkillContext =
+        catalogFrameTokens > 0 ||
+        activeShown > 0 ||
+        projectedSections.some(
+          (section) =>
+            (section.origin === 'rules' ||
+              ('parentId' in section && section.parentId !== undefined)) &&
+            selected.has(section.normal.text),
+        );
       environmentTokens = env.tokens;
       return { shed, totalTokens: stable.tokens, environmentTokens };
     };
@@ -719,7 +737,7 @@ export function createChatRequestContext(
         skills = value;
         fit(window);
       },
-      frameSkill: (body) => frameActive(nonce, body, 'skill'),
+      frameSkill: (body) => frameActive(nonce, body),
       skillFacts: () => {
         if (
           skills?.catalog(window) !== lastCatalog ||
@@ -794,6 +812,7 @@ export function createChatRequestContext(
           ...stable,
           ...(shown.tokens > 0 || privateSkillContext ? { privateContext: true } : {}),
           ...(hasRequiredContext ? { requiredContext: true } : {}),
+          ...(skillFacts.catalog > 0 ? { skillCatalog: true } : {}),
           tail,
         };
       },

@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { SessionActiveContextItem } from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createInstructionSession } from '../chat/instruction-session.js';
@@ -10,6 +11,7 @@ import { checkInstructions } from '../instructions/doctor.js';
 import type { InstructionConsentDelegate } from '../instructions/loader.js';
 import { instructionsOptionFor } from '../instructions/options.js';
 import type { ClipboardWriter } from '../render/clipboard.js';
+import { ChatSkills } from '../skills/session.js';
 import { createContextPort } from './context-port.js';
 import { CONTEXT_STEP } from './context-popup.js';
 import { reportRig, settleWork } from './report.test-support.js';
@@ -35,13 +37,37 @@ describe('/context over the session’s real instruction and consent state', () 
   });
   afterEach(() => rmSync(temporary, { recursive: true, force: true }));
 
-  function start(rig: ReturnType<typeof reportRig>, confirm: InstructionConsentDelegate) {
+  function start(
+    rig: ReturnType<typeof reportRig>,
+    confirm: InstructionConsentDelegate,
+    skills = false,
+  ) {
+    const context = createChatRequestContext(cwd, now, home, 'UTC');
+    const config = resolveConfig({});
+    const actor = skills
+      ? new ChatSkills('skills-fixture', config.instructions, 0, context.frameSkill)
+      : undefined;
+    if (actor !== undefined) {
+      let rows: readonly SessionActiveContextItem[] = [];
+      actor.bindStore({
+        load: () => rows,
+        commitIdle: ({ next }) => {
+          rows = next;
+        },
+      });
+      context.bindSkills(actor);
+    }
     const session = createInstructionSession({
       cwd,
       home,
       now,
-      option: instructionsOptionFor(resolveConfig({}).instructions, {}, confirm),
-      context: createChatRequestContext(cwd, now, home, 'UTC'),
+      option: instructionsOptionFor(
+        config.instructions,
+        {},
+        confirm,
+        skills ? config.skills : undefined,
+      ),
+      context,
       signal: new AbortController().signal,
       onFault: () => {
         throw new Error('Test instruction session failed');
@@ -56,6 +82,7 @@ describe('/context over the session’s real instruction and consent state', () 
     }));
     return {
       session,
+      actor,
       port,
       publish,
       clipboard,
@@ -223,6 +250,46 @@ describe('/context over the session’s real instruction and consent state', () 
       detail: '1 found, 0 loaded, 1 skipped (AGENTS.md · approval withdrawn)',
     });
     expect(app.publish).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the user withdraw an active skill after its file is removed and copies only its status', async () => {
+    unlinkSync(file);
+    const folder = join(cwd, '.agents', 'skills', 'release');
+    mkdirSync(folder, { recursive: true });
+    const manifest = join(folder, 'SKILL.md');
+    const privateText = 'Use the prepared sign-off fixtures.';
+    writeFileSync(
+      manifest,
+      '---\nname: release\ndescription: Review the release.\n---\n' + privateText,
+    );
+    const rig = reportRig();
+    const app = start(rig, () => Promise.resolve('approve'), true);
+    await app.session.ready();
+    if (app.actor === undefined) throw new Error('Missing skill actor');
+    app.actor.prepareTurn();
+    expect(app.actor.stageSkill('release', true)).toBe('active');
+    app.actor.commitIdle(0);
+    unlinkSync(manifest);
+    await app.open();
+    expect(rig.words()).toContain('changed on disk');
+    const managing = (await app.port.read()).managed;
+    expect(managing).toMatchObject([{ status: 'active', changed: true, mayWithdraw: true }]);
+    expect(managing?.[0]?.tokens).toBeGreaterThan(0);
+    rig.press('c');
+    await settleWork();
+    expect(app.clipboard.mock.lastCall?.[0]).toContain('.agents/skills/release/SKILL.md');
+    expect(app.clipboard.mock.lastCall?.[0]).not.toContain(privateText);
+    rig.clock.advance(900);
+    rig.press('t');
+    expect(rig.step()).toBe(CONTEXT_STEP.withdraw);
+    rig.show();
+    rig.clock.advance(900);
+    rig.press('', { return: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('not approved'));
+    expect(app.session.activeSources()).toEqual([]);
+    expect((await app.port.read()).managed).toMatchObject([
+      { status: 'not approved', mayWithdraw: false },
+    ]);
   });
 
   it('releases the report before requesting changed text consent and refreshes the held projection on skip', async () => {

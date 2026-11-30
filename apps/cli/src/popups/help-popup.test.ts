@@ -196,6 +196,7 @@ const STANDALONE_COMMANDS = [
   'cost',
   'details',
   'agent',
+  'skills',
   'workflows',
   'doctor',
   'help',

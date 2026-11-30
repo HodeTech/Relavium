@@ -103,13 +103,15 @@ export function instructionFindingCounts(findings: readonly TextFinding[]): Find
   return counts;
 }
 
-export function sourceConsentKey(source: InstructionSource): InstructionLedgerKey {
+export function sourceConsentKey(
+  source: Pick<InstructionSource, 'rootKey' | 'ledgerPath'>,
+): InstructionLedgerKey {
   return { root: source.rootKey, path: source.ledgerPath };
 }
 
 export function savedInstructionConsent(
   ledger: InstructionLedgerRead,
-  source: InstructionSource,
+  source: Pick<InstructionSource, 'rootKey' | 'ledgerPath'>,
 ): SavedInstructionConsent | undefined {
   return ledger.kind === 'ready'
     ? ledger.state.byKey.get(instructionLedgerKey(sourceConsentKey(source)))

@@ -40,6 +40,20 @@ function words(
   }
 }
 
+function listDetail(entry: SkillPopupRow): string | undefined {
+  const facts: string[] = [];
+  if ('scope' in entry) facts.push(entry.scope);
+  if ('manifest' in entry) facts.push(instructionDisplayText(entry.header.description));
+  if ('file' in entry && entry.header.mode === 'scoped')
+    facts.push('Matches ' + entry.header.paths.map(instructionDisplayText).join(', '));
+  if (entry.status === 'shadowed') facts.push('Uses ' + instructionDisplayPath(entry.nearer));
+  if (entry.status === 'skipped' && entry.fault !== undefined)
+    facts.push(
+      (typeof entry.fault === 'string' ? entry.fault : entry.fault.fault).replaceAll('_', ' '),
+    );
+  return facts.length === 0 ? undefined : facts.join(' · ');
+}
+
 function describe(entry: SkillPopupRow, status: string): string[] {
   const lines = [instructionDisplayPath(entry.path), status];
   if (entry.status === 'shadowed')
@@ -98,14 +112,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
     const rows: PopupListRow[] = visible.map((entry, index) => ({
       id: String(index),
       label: 'name' in entry ? entry.name : instructionDisplayPath(entry.path),
-      ...('name' in entry
-        ? {
-            detail: [
-              entry.scope,
-              ...('header' in entry ? [instructionDisplayText(entry.header.description)] : []),
-            ].join(' · '),
-          }
-        : {}),
+      detail: listDetail(entry),
       tag: status(entry),
       controls: controls(entry, false),
     }));
