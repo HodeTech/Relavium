@@ -512,7 +512,7 @@ flowchart TD
   R -- a signal --> NC3[needs consent: the reasons]
   R -- none --> AUTO[auto-accept: append auto_accept]
 ```
-In an **interactive** load every `needs_consent` source goes into one sheet; `Ctrl+Y` writes the baseline then one `approved` line per source and loads them; a skip loads none of them. In a **headless** load (no consent delegate) only `approved`, `notify_only` and `trusted_by_flag` load; a source whose bytes equal the accepted sha, or that would be auto-accepted, is `skipped · not approved (headless)` and **no line is ever appended** (never auto-accept drift without a person). `/context [r]` re-runs the whole procedure.
+In an **interactive** load every `needs_consent` source goes into one sheet; `Ctrl+Y` writes the baseline then one `approved` line per source and loads them; a skip loads none of them. In a **headless** load (no consent delegate) only exact `approved` or `trusted_by_flag` sources load, including global sources; a source whose bytes equal the accepted sha, or that would be auto-accepted, is `skipped · not approved (headless)` and **no line is ever appended** (never auto-accept drift without a person). `/context [r]` re-runs the whole procedure.
 
 ### 3.10 The sheet's wiring, copied from the checkpoint
 
@@ -655,7 +655,7 @@ if (mode !== 'plan' && request.action === 'fs_write'
 *(The full shape of [sse-event-schema.md](../../../reference/contracts/sse-event-schema.md): every field is required. Here unit 1 has filled `environment.tokens` and `totalTokens` and this unit fills `instructions`; `rules`, `skills` and `notes` carry zeros, and `consent: "none"` for `rules`, until units 5 and 4 fill them. `totalTokens` is the estimated size of the whole region as sent, wrappers included, so it can exceed the sum of the group figures.)*
 `consent` (in `instructions` and in `rules`) is the event's closed set: `none` (nothing discovered, or instructions off), `ledger` (every loaded source matched a ledger entry: an approval by the person, including one just answered on the sheet, or a silent auto-accept), `trust_flag` (`--trust-instructions`) or `declined` (at least one source was skipped for want of consent, counted in `skipped`); the first that applies in the order `trust_flag`, `declined`, `ledger`, `none` (*OD-U3-5*). This unit fills `instructions` (and `totalTokens` with unit 1); the schema is complete from unit 1 on, so no later unit changes it. No migration: this unit writes nothing to the database.
 
-**The global file** is the operator's own, in the one directory the model cannot touch, so it is loaded without a question; its integrity line only tells the person when it changed outside a session (a command, another program), as the notice `Your global instructions changed since the last chat · /context`, and never blocks (S4, threat 13).
+**In interactive chat the global file** is the operator's own, in the one directory the model cannot touch, so it is loaded without a question; its integrity line only tells the person when it changed outside a session (a command, another program), as the notice `Your global instructions changed since the last chat · /context`, and never blocks (S4, threat 13).
 
 ### 3.16 `/context` in the registry
 

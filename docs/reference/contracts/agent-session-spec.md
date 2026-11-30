@@ -986,12 +986,12 @@ A typed block of **seven** host facts, section 6 of the region. **This section i
 | `shellFamily` | `shell` | `posix`, `powershell`, `cmd`, `other`, `unknown` | a family only: never a path or a version |
 | `runner` | `runner` | `local`, `wsl`, `container`, `ssh`, `unknown` | where the host runs |
 | `timeZone` | `timezone` | as in the tail | the stable copy; the tail repeats it with the offset |
-| `workspaceRoot` | `workspace` | a `~`-relative display path of the work root | `~/…` (or `~`) when the work root is under the home directory; a path under **another user's** home prefix shows that segment as `<other-user>`; **any other absolute path is shown as it is and can contain a name** (for example `/srv/alice/project`); passes the sanitiser |
+| `workspaceLabel` | `workspace` | final component of the work root | sanitize, scrub and bound the rendered label to 160 code points. `unknown` on an unreadable root, home, an ancestor of home or a filesystem root |
 | `workingDirectory` | `directory` | the working directory relative to the work root, POSIX form | `.` at the root; passes the sanitiser, bounded like the root |
 
-**The host never reads** a username, a hostname, an environment variable's value, a process or network listing or a version string for the block. A home-prefixed path is rendered `~`-relative (so the home prefix and the person's name are not in it) or with `<other-user>`; the host does **not** look for names inside any other path, so the block promises that it reads no username, not that no name can appear in a path.
+The host reads the basename of `$SHELL` to identify a shell family, normalising `.exe` and case on Windows. Runner markers are presence-only. Raw values, absolute and parent paths, usernames, machine inventory and versions stay outside the block. The first interactive request that carries the block shows `Workspace context sent · /cost`. `--json` uses the content-free event and plain output sends the notice to stderr.
 
-**Rendered form.** The block's body prints one `key: value` line per field, in the order of the table, under the **rendered keys** of its second column; the typed names (`shellFamily`, `timeZone`, `workspaceRoot`, `workingDirectory`) are never printed. The frame around it is the region's, with `origin="host environment"`.
+**Rendered form.** The block's body prints one `key: value` line per field, in the order of the table, under the **rendered keys** of its second column; the typed names (`shellFamily`, `timeZone`, `workspaceLabel`, `workingDirectory`) are never printed. The frame around it is the region's, with `origin="host environment"`.
 
 ### What is never persisted
 

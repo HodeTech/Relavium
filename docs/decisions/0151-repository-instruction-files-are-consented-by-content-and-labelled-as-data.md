@@ -101,9 +101,13 @@ Markers are model-visible *and* shown to the person (never silent): `[relavium: 
 
 **The baseline store.** `~/.relavium/instruction-baselines-v1/<sha256>`: the raw bytes of an approved version, mode `0600`, content-addressed (the file name is the digest and **a copy whose bytes do not hash to its name is deleted and read as missing**). At most 256 KiB each, at most **128 entries**, evicted least-recently-used (the mtime is touched on use), and garbage-collected first when no live `approved` entry references them. The copy is written (temporary file, `wx`, rename) **before** its ledger line, so a crash leaves an orphan, never an approval without a baseline. Baselines hold repository text under `~/.relavium`, outside git and outside `history.db` (S6); they exist so the sheet and `/context` can show a diff since approval and so drift can be measured.
 
-**The global file.** `~/.relavium/AGENTS.md` is the operator's: no sheet, no block. Each session records a `notify_only` line when its hash changes and shows one transcript line, `Your global instructions changed since the last chat · /context`, never a question. It cannot be written by the model (`.relavium` is protected) and a command that names it asks; the notice is how an edit by anything else is not silent.
+**The global file.** Interactive chat loads the operator's regular `~/.relavium/AGENTS.md` with a notice when it changes. Each interactive session records a `notify_only` line when its hash changes and shows one transcript line, `Your global instructions changed since the last chat · /context`, never a question. It cannot be written by the model (`.relavium` is protected) and a command that names it asks; the notice is how an edit by anything else is not silent.
 
 **Revocation.** `/context` `[t]` withdraws a source: it appends a tombstone (`revoke`) for every live `approved` and `auto_accept` entry of the key. The source is "new" at the next load and asks again. Withdrawing narrows authority, so it needs no chord (ADR-0148 §6), but it is a **guarded two-step** against a stray key: `[t]`, then `Enter` between 0.8 and 10 seconds later ([ADR-0137](0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md)'s form; `Esc` cancels), and the row says `withdrawn · asks next time`.
+
+
+
+Headless loads a global source only with a live approval matching its hash and target, or with the explicit trust flag. An interactive operator can approve the exact text in the source's popup. Headless writes no ledger entries.
 
 ### 8. The risk-gated re-consent rule (R3, D87)
 

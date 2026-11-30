@@ -494,7 +494,7 @@ file tools can ever be cardless ([ADR-0155](../../decisions/0155-file-changes-ar
 
 | Row (first match wins) | Matches | `runs_project_code` | `writes_workspace` | `writes_git` |
 |------------------------|---------|---------------------|--------------------|--------------|
-| Inert | `ls`, `cat`, `head`, `tail`, `wc`, `grep`, `rg`, `fd`, `tree`, `stat`, `file`, `du`, `df`, `pwd`, `echo`, `which`, `date`, `uname`, `whoami`, `diff`, `cmp`, `sort`, `uniq`, `cut`, `jq`; `git` with `status`, `log`, `show`, `diff`, `blame`, `ls-files`, `rev-parse`, `describe` or `shortlog` | no | no | no |
+| Proven inert argv | A named read form whose complete argv matches the closed inert grammar. Executable extensions, redirects or output-file flags, unrecognised options and unchecked argument shapes leave this row. For an unrecognised form the conservative unknown row applies. | no | no | no |
 | Git, refs only | `git tag`, `git branch` (create or list; a delete is C3) | no | no | yes |
 | Git, history | `git add`, `git commit` (hooks and clean filters run: the repository's code) | yes | no | yes |
 | Git, tree and history | `git merge`, `cherry-pick`, `revert`, `am`, `stash` (hooks, filters and merge drivers) | yes | yes | yes |

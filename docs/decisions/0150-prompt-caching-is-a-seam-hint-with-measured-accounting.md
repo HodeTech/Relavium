@@ -1,12 +1,12 @@
 # ADR-0150: Prompt caching is a seam hint with measured accounting
 
-- **Status**: Proposed
+- **Status**: Accepted 2026-11-30
 - **Date**: 2026-11-29
 - **Decides**: that the intent to cache is one provider-neutral request field (`cache`) and one engine-only marker on a text part (`cacheBreakpoint`), lowered by the Anthropic adapter and ignored by the others; the order of work (the money path and the measurement come before any directive is sent); the engine's marker policy and its 2,048-token floor; the TTL rule and the one-hour caveat; when the hint is enabled; the accounting fields on `cost:updated` and `session_costs` and their migration; the offline baseline harness, the scripted-provider acceptance test and the churn measurement; and what is not decided.
 - **Amends**: [ADR-0011](0011-internal-llm-abstraction.md) (the Consequences line that puts prompt caching "out of the common interface by default; surfaced only through `providerOptions`": the caching intent, and only it, becomes a common-path request field; vendor shapes still never cross the seam). It applies [ADR-0030](0030-llm-seam-shape-amendment-reasoning-response-format-provider-executed.md)'s promotion rule and additive-amendment form and does not edit its body. It extends [ADR-0071](0071-models-dev-as-the-model-metadata-source.md) §11 (the context-tier rates gain a tier cache-write rate). It accepts, as an obligation, the measurement that [ADR-0128](0128-content-free-tool-receipts-ground-later-chat-turns.md) §Negative asks MVP-5's caching work to make.
 - **Related**: [ADR-0149](0149-the-model-request-has-a-labelled-context-region.md) (the region this hint keeps stable, the tail and notices that change every turn), [ADR-0011](0011-internal-llm-abstraction.md), [ADR-0028](0028-workflow-resource-governance.md) (the pre-egress budget hook), [ADR-0070](0070-durable-per-model-session-cost-attribution.md) (`session_costs`), [ADR-0096](0096-a-request-is-measured-before-it-is-sent.md) (the estimator), [ADR-0102](0102-a-measured-request-owns-its-inert-data-through-egress.md) (request ownership), [ADR-0104](0104-unknown-provider-usage-is-durable-cost-uncertainty.md) (usage evidence), [ADR-0015](0015-managed-mode-data-handling-and-compliance.md) (managed-mode data handling), [ADR-0158](0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) (the reviewer: its calls are attributed by purpose, see §7), the [seam contract](../reference/shared-core/llm-provider-seam.md#proposed-prompt-cache-hint--mvp-5) (the field rules, the adapter obligations and the conformance list live there), [event reference](../reference/contracts/sse-event-schema.md#proposed-context-loaded-undo-and-cache-accounting-events--mvp-5), [database schema](../reference/shared-core/database-schema.md), [MVP-5 plan](../roadmap/phases/mvp-5.md), [unit 1 plan](../roadmap/phases/mvp-5/unit-1-request-foundation.md), the deferred-tasks entry "Cache WRITES are billed at the flat rate, never a context tier's" in [deferred-tasks.md](../roadmap/deferred-tasks.md), and the Phase 2.5.5 register items `#172`, `#188` and `#189` in [phase-2.5.5](../roadmap/phases/phase-2.5.5-hardening-and-remediation.md).
 
-> **Draft.** The maintainer accepts; nothing downstream starts until Accepted.
+> **Implementation.** U1 carries the accepted design. The [working record](../roadmap/phases/mvp-5/implementation-log.md) records test and release evidence.
 
 ## Context
 
@@ -28,23 +28,24 @@
 flowchart LR
   P1["P1 tier cache-write rate"] --> P2["P2 write rate stated, or no hint"]
   P2 --> P3["P3 cache-aware pre-egress estimate"]
-  P3 --> P4["P4 accounting: event, columns, migration"]
-  P4 --> P5["P5 conformance for cacheWriteTokens"]
-  P5 --> P6["P6 baseline harness recorded"]
-  P6 --> P7["P7 seam fields and Anthropic lowering"]
+  P3 --> P7["P7 seam fields and Anthropic lowering"]
+  P4["P4 accounting: event, columns, migration"] --> P7
+  P5["P5 conformance for cacheWriteTokens"] --> P7
+  P6["P6 baseline harness recorded"] --> P1
+  P6 --> P7
 ```
 
 ### 1. The order of work is part of the decision
 
-No adapter sends any cache directive before P1 to P6 are in and tested; the unit's commits are ordered so, and a reviewer can check the order from the log.
+Record P6 against the pre-unit request before changing product code. P1–P6 are prerequisites for lowering a cache directive. The implementation log records when each prerequisite passed. See the [U1 work steps](../roadmap/phases/mvp-5/unit-1-request-foundation.md#7-work-steps) for commit order.
 
 | Step | What | Done when |
 |---|---|---|
 | P1 | **Tier cache-write rate.** `CostTierSchema` accepts `cache_write`; `toPriceTiers` carries it; `CatalogPriceTier` gains `cacheWritePerMtokMicrocents?`; `Rates` gains a write rate; `rateBasisFor` uses the tier's. The snapshot is regenerated through the existing money guard of ADR-0071 §9, and its money fingerprint covers the tier write rate. | A test costs a write above a tier threshold at the tier's rate (and fails on the flat-rate code); `pnpm sync:models` is green on the regenerated snapshot; the deferred-tasks entry is closed. |
-| P2 | **A write rate stated, or no hint.** Cache control is lowered only for a model whose row states a write rate and, where it has tiers, a tier write rate; otherwise the request goes out without it whatever `cache` says. The engine applies the rule with the user-pricing overlay in view; the Anthropic adapter applies it again against the catalog as a defence for a fallback entry. | A model with no write rate gets no `cache_control`; a tiered model with one tier lacking a rate gets none *(a choice of the drafting pass, 2026-11-29, OD-C2)*. |
-| P3 | **A cache-aware pre-egress estimate.** When a request enables the hint, the estimator prices the input side at the larger of the input rate and the write rate of the worst-case tier. The basis keeps `inputRateKind: 'non_cached'` (a cache-read rate is never assumed) and records the higher rate in `inputPerMtokMicrocents`, so **no durable literal widens**: the allowance and checkpoint schemas that pin the literal are untouched. The estimator takes one optional input, "this request may write the cache" (the signature is the unit's); the same input reaches the frozen allowance quote and its re-check, which compare `inputPerMtokMicrocents`, so a quote frozen with the hint never refuses on its own re-estimate. This is the mechanism; unit 1 does not raise the token estimate instead. | A strict-cap test where the write premium alone crosses the cap refuses the turn; an `enabled: false` request is estimated exactly as today. |
-| P4 | **Accounting** (section 7). | The event fields, the columns and the migration are in and a scripted two-request session shows read tokens on the second. |
-| P5 | **Conformance.** `ConformanceExpectations` gains `cacheWriteTokens` (`#188`), and the wire matrix gains the scenarios in the seam page. | A mutation that swaps or drops the write count fails the conformance suite. |
+| P2 | **Priced writes and discounted reads.** A candidate must declare write rates and read rates below its input rates for the base and each context tier. Check the effective overlay and the Anthropic adapter's catalog. | Iterate over the current catalog, including newly added models. Missing or non-discounted reads and missing tier writes suppress explicit directives. |
+| P3 | **Cache-aware admission.** The owned request determines optional `cacheWritePossible` on `TextPreEgressInfo`, per candidate. Price input at the maximum of base and all tiers' input and write rates, retaining the durable `non_cached` literal. Prepared quotes use the same helper. Workflow quotes and their early cross-process re-check carry no cache hint. | A strict cap refuses when only the write premium crosses the cap. Cache-off estimates and workflow replay stay identical. |
+| P4 | **Accounting** (section 7). | Verify the columns, upgrade and event fold using a scripted provider before enabling native lowering. |
+| P5 | **Usage conformance.** `ConformanceExpectations` gains the cache-usage scenario (`#188`). P7 adds the request-side wire cases from the seam page. | A mutation that swaps or drops the write count fails the usage conformance suite. |
 | P6 | **The baseline harness** (section 8) has produced its "before" numbers. | The report for the unmarked request shape is recorded in the unit log. |
 | P7 | **The seam fields and the Anthropic lowering** (sections 2 to 6). | The seam page's conformance list passes. |
 
@@ -72,7 +73,7 @@ The seam page owns the rules (a strict object and a closed enum, `true` or absen
 
 | Provider | With `cache.enabled` |
 |---|---|
-| Anthropic | The provider's prefix order is tools, then system, then messages, so a marker's prefix includes everything before it in that order and nothing needs marking on `system` or the tools. Sends the top-level automatic `cache_control` and lowers each marked text part to a text block carrying the same directive, with the TTL only when it is `'1h'` (and see section 5). Never on an empty block; at most the provider's published per-request limit of markers (four when this was written, not re-verified here; the adapter owns the number); the canonical fields win over `providerOptions`. If the pinned SDK's request type lacks the top-level field, the adapter uses the SDK's documented extra-body route, or the unit upgrades the SDK under ADR-0011's adapter-reversibility; a recorded fixture, not an assumption, proves it. |
+| Anthropic | The [seam contract](../reference/shared-core/llm-provider-seam.md#adapter-obligations) defines the automatic directive, the block mapping, the marker limit and the `providerOptions` precedence. The pinned SDK exposes the top-level field on its create-request type. The wire fixture verifies the lowering. |
 | OpenAI and DeepSeek (the shared adapter, a custom base URL included) | Ignore `cache` and every marker. No cache key, retention or routing parameter is sent. Implicit prefix caching applies and the existing usage parser reads its counters. |
 | Gemini | Ignores both. No cached-content resource is created. Implicit caching, when applied, is reported and parsed as today. |
 
@@ -96,7 +97,7 @@ At most two explicit markers and the automatic one, three in all. The seam page'
 
 This relies on the provider matching an entry at a block boundary inside its published lookback (about twenty blocks when this was written, not re-verified here). The scripted provider of section 8 models that assumption; the live sample corrects it; if the harness shows marker 2 gains nothing, it is dropped. The policy of two explicit markers is a proposal of the drafting pass (OD-C3, 2026-11-29); the seam page and the unit plans state the same, and a later cut of marker 2 rests on the harness's data only.
 
-**The 2,048 floor is an engine constant, not a provider fact.** A prefix shorter than a provider's own minimum is simply not cached and costs no premium; the floor exists so that a boundary just above a provider's minimum is not marked for a prefix too small to be re-read profitably. The unit confirms it per model against the harness.
+**The 2,048-token floor applies to Relavium's explicit markers.** The provider independently applies its own model-specific minimum at each cache position, including the automatic marker. The harness exercises minimums below, at and above the engine's floor. [Anthropic cache limitations](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#cache-limitations)
 
 **What defeats a prefix, said now so that nobody discovers it later**, and each measured, not avoided: a **mode switch that changes the advertised tool set** (the set is filtered per mode by ADR-0057, for example into or out of `plan`, and tools come first in the provider's order, so such a switch is a full miss on the next request); a **reasoning-effort or model change**; a **change to any head section** (a note saved, a skill activated, a reload) and a **compaction**; **receipt eviction** in a saturated session; and a **`window` memory policy**, whose sliding window moves the first retained turn every turn so nothing after the head can be reused. A pause longer than the TTL expires every entry.
 
@@ -106,14 +107,14 @@ This relies on the provider matching an entry at a block boundary inside its pub
 
 ### 6. When the hint is enabled
 
-`cache.enabled` is set on a chat request when **all** hold: the session is an `AgentSession` built with `requestContext: 'chat'` (ADR-0149 §4.3: workflow `agent` nodes, `relavium agent run`, which passes `'none'`, and side requests such as the reviewer call of ADR-0158, made through its narrow engine entry, send no hint in MVP-5; the one-shot `-p` of unit 7 is a chat-like session and gets the hint like a chat); `[preferences].prompt_cache` is `"auto"` (the default; `"off"` omits the field and the wire is byte-identical to today's); and the primary entry's pricing, resolved with the user overlay, states a write rate (P2). Setting it for an entry whose adapter ignores it is harmless, and at worst the estimator of P3 over-states the cost for such a request, which is the safe direction. Where the preference is read is the CLI's: the operator key reaches `SessionDeps` through each build call site, and a test per call site shows the field on the request.
+The CLI supplies optional `SessionDeps.promptCache` settings for its `'chat'` builder choice. The engine omits the hint when the settings are absent or disabled, or under `memory: none`. The hint requires a priced eligible candidate under P2. Each attempt checks eligibility and reserves spend per candidate, including on fallback. Workflow nodes, `agent run`, compaction and reviewer requests omit the hint. Chat-like `-p` uses the chat rules. Five minutes is the applied lifetime under §5.
 
 ### 7. Accounting
 
-- **`Usage` and `CostTracker` are unchanged.** `CostUpdate` gains `cacheReadTokens?` and `cacheWriteTokens?`, present exactly when the usage evidence carried that count as known, including an explicit zero; absent means not reported (the OpenAI chat dialect has no write counter and says nothing).
+- **The public usage and tracker shapes stay compatible.** P1 updates the tracker's selection of write rates. `CostUpdate` gains `cacheReadTokens?` and `cacheWriteTokens?`, present exactly when the usage evidence carried that count as known, including an explicit zero; absent means not reported (the OpenAI chat dialect has no write counter and says nothing).
 - **`cost:updated`** gains the same two optional, additive, non-negative integers. `inputTokens` stays net, so one attempt's prompt total is `inputTokens + cacheReadTokens + cacheWriteTokens` and its hit share is the read tokens over that total. Old readers ignore the fields; the event reference owns the row. The `--json` stream carries them like every event. Nothing leaves the machine (floor S15): the data is local and contributor-only.
-- **`session_costs`** gains `cache_read_tokens` and `cache_write_tokens` (`tokenCount`: integer, NOT NULL, default 0), folded in the same transaction as the money and keyed like the net columns. The migration is the next free number **at landing** (0024 for whichever of units 1, 2 and 5 lands first), never shared with another unit's migration, generated by `pnpm --filter @relavium/db db:generate`, checked by `pnpm db:sync-check`, with the database page updated and an upgrade test. **The money invariant is untouched**: `SUM(cost_microcents)` already includes cache classes, and the new columns are observation.
-- **A zero is not proof.** A row written before the migration, and a row whose attempts never reported a class, both read 0; `/cost` therefore shows a hit rate only where the model's rows could report it and says "not reported" otherwise. Whether an aggregate needs a reported-calls counter to make that exact is the unit's design review *(OD-C4)*. `run_costs` is unchanged: the event carries the fields, recording them for workflow runs is not decided here.
+- **`session_costs`** gains `cache_read_tokens` and `cache_write_tokens` (`tokenCount`: integer, NOT NULL, default 0), folded in the same transaction as the money and keyed like the net columns. The migration is the next free number **at landing** on `development`, never shared with another unit's migration, generated by `pnpm --filter @relavium/db db:generate`, checked by `pnpm db:sync-check`, with the database page updated and an upgrade test. **The money invariant is untouched**: `SUM(cost_microcents)` already includes cache classes, and the new columns are observation.
+- **OD-C4 resolved.** `/cost` shows the recorded classes and their share of recorded input. When both totals are zero it says `Cache: no cache tokens recorded`. Legacy and unreported totals share that state. Keep the current durable totals and test mixed legacy rows, partial evidence and fallback. `run_costs` is unchanged.
 - **Calls made for another purpose** (the reviewer of [ADR-0158](0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)) ride the same per-model attribution and need **no new column** *(proposed, OD-C6)*. The reviewer call is an ordinary seam request made through the narrow engine entry that [ADR-0158](0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) §11 owns (the canonical statement of the call path); its usage is folded by the same `recordSessionCost` into the `(session, model)` row of the model it ran on and announced by an ordinary `cost:updated` (no new event field), so the session total, the budget caps, the money invariant and the cache columns need no change. The host tags the call `purpose = 'reviewer'` in a **process-level in-memory tally** (it reads "this run" after a resume; OD-U9-5 of ADR-0158) (calls, tokens, cost) beside the call, and `/cost` shows its own Reviewer line from that tally (a part of the per-model rows' total, never added to it). The tally is not durable: a resumed session shows the line from its first reviewer call in that process, like the workspace-context line, while the total and the per-model rows stay complete. A durable per-purpose breakdown would need a purpose column on `session_costs` and a change of its unique key; it is not proposed here.
 
 ### 8. Measurement
@@ -141,26 +142,26 @@ The report holds, per request, the bytes and the estimated tokens of tools, syst
 
 **8.4 Real providers.** A live sample against a real provider is a contributor-run, opt-in measurement whose result (date, model, token classes) is recorded in the unit log. Nothing in a document or in the product states a hit rate, a latency gain or a percentage saved.
 
-**8.5 The net figure.** The report computes, from the catalog rates of the model in use, `reads x (input - cache read) - writes x (write - input)` and its sign, so a session in which caching lost money is visible as a loss. What `/cost` shows (the cache columns and the net) is the unit's presentation; it uses these fields.
+**8.5 The net figure.** The harness computes `reads × (input − cache read) − writes × (write − input)` per attempt and sums it per policy. Drop marker 2 if stable-plus-automatic matches or exceeds the full policy's net benefit across the scripted reuse scenarios. `/cost` reports recorded token classes.
 
 ### 9. What is not decided
 
 Any cache key, retention or routing parameter for OpenAI-family providers, and any cached-content resource for Gemini (stateful and billed storage: its own decision); caching for workflow `agent` nodes (it changes the cost profile of unattended runs); sharing a prefix across sessions (ADR-0149's per-session nonce prevents it; a content-keyed nonce is the refinement); a one-hour write price source; keeping the tool list constant across modes to preserve the prefix (it changes what the model can do); a refinement of receipt eviction; recording cache tokens in `run_costs`; automatic disabling of the hint on a measured net loss (the `pause` scenario will show whether it is needed); any statement of a hit rate or a saving. No provider-specific field is added to a Relavium type under this ADR: [ADR-0011](0011-internal-llm-abstraction.md) and the project's non-negotiable rule 4 (no vendor SDK type crosses the `@relavium/llm` seam) stand.
 
-**Open decisions.** Each is a proposal of the drafting pass, not a maintainer ruling; the unit plan records its recommendation.
+**Review dispositions.** The OD identifiers remain stable for cross-references.
 
-| Id | Question | Proposal |
+| Id | Question | Disposition |
 |---|---|---|
 | OD-C1 | A one-hour write is priced differently from a five-minute one, and the catalog has one write rate | the engine never sends `'1h'` until a rate that prices it exists; the setting resolves to `'5m'` and the host says so once (§5) |
-| OD-C2 | Which models may receive cache control | only a model whose row states a write rate and, where it has tiers, a tier write rate (P2, §1) |
+| OD-C2 | Which models may receive cache control | require known write rates and discounted read rates in the base and every tier (P2, §1) |
 | OD-C3 | How many explicit markers | two plus the automatic one; marker 2 is dropped if the harness shows it gains nothing (§4) |
-| OD-C4 | Whether `/cost` needs a reported-calls counter to tell "not reported" from zero exactly | the unit's design review decides (§7) |
+| OD-C4 | Whether `/cost` needs a reported-calls counter to tell "not reported" from zero exactly | use the recorded-cache wording and existing totals (§7) |
 | OD-C5 | Where marker 1 sits when no stable section exists | the last text part of the region (§4) |
 | OD-C6 | How a side request's cost is attributed (the reviewer of ADR-0158) | the per-model rows plus an in-memory per-process tally, no column and no event field (§7) |
 
 ### 10. The amendment notes
 
-Drafted here, added as dated blockquotes when this ADR is Accepted:
+Recorded as dated blockquotes when this ADR is Accepted:
 
 - **ADR-0011**, under Consequences / Negative: *Amended by ADR-0150. The caching intent, and only it, is a first-class request field (`cache`) and an engine-only text-part marker; provider vocabulary (`cache_control`, cached-content resources, cache keys) still never crosses the seam, and the other provider-specific features in that list stay in `providerOptions`.*
 - **ADR-0071**, under §11: *Extended by ADR-0150. A context tier also carries a cache-write rate where the catalog publishes one, and cache control is lowered only for a model whose write rate, and each tier's, is stated.*
@@ -173,11 +174,11 @@ Drafted here, added as dated blockquotes when this ADR is Accepted:
 - A provider-neutral hint with a closed vocabulary, lowered where it means something and ignored where it does not, so the seam shape does not bend around one vendor and no vendor type appears in a Relavium type.
 - The money path is fixed first: a write is priceable per tier, an unpriceable write is never sent, and the cost cap sees the write premium.
 - The saving is a measured, per-session number from data the product already has, and the harness gives every later unit a "before".
-- A request that disables the feature is byte-identical to today's, so `prompt_cache = "off"` is a complete kill switch.
+- Setting `prompt_cache = "off"` disables Relavium's explicit cache directives. The model receives the same prompt with either setting.
 
 ### Negative
 
-- **A cache write is a bet.** A session that pauses beyond the TTL, switches mode often or compacts often pays the write premium without the reads. Mitigation: the 2,048 floor, the net figure in `/cost`, the `pause` and `modeswitch` scenarios, and the kill switch; automatic disabling is left to the data.
+- **A cache write is a bet.** A session that pauses beyond the TTL, switches mode often or compacts often pays the write premium without the reads. Mitigation: the 2,048 floor, the net figure in the harness, the `pause` and `modeswitch` scenarios, and the explicit cache preference; automatic disabling is left to the data.
 - **Marker 2 (the turn) rests on a provider behaviour (boundary matching inside a lookback) that the offline harness can only assume.** Mitigation: it is stated, the live sample corrects it, and the marker is dropped if it gains nothing.
 - **More moving parts on the money path**: a tier rate, an eligibility rule, a changed estimate. Mitigation: each is a numbered prerequisite with its own test, and the order is checked.
 - **The hint's reach depends on a pinned SDK** that must expose the top-level directive. Mitigation: a recorded fixture, and the SDK route is the unit's decision.

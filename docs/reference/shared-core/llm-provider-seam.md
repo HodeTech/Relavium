@@ -1721,11 +1721,11 @@ tracks W7's final acceptance and approved limits. The
 
 ## Proposed prompt-cache hint — MVP-5
 
-**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** The decision is
+**Accepted design, unshipped — 2026-11-30.** The decision is
 [ADR-0150 (prompt caching is a seam hint with measured accounting)](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md)
 and the stable prefix it asks the provider to keep is the context region of
 [ADR-0149 (the model request has a labelled context region)](../../decisions/0149-the-model-request-has-a-labelled-context-region.md);
-both are Proposed. The build is
+both are Accepted. The build is
 [MVP-5 unit 1](../../roadmap/phases/mvp-5/unit-1-request-foundation.md). Nothing below is in code: until that unit
 lands no adapter sends any cache control, and every section above stays the shipped contract. No number below was
 measured; the 90% read target and the 2,048-token marking floor are design targets that the unit's offline harness
@@ -1754,14 +1754,14 @@ type TextPart = { type: 'text'; text: string; cacheBreakpoint?: true };
 
 | # | Rule |
 |---|------|
-| 1 | `cache` absent, or `enabled: false`, means no cache control of any kind is sent. The wire body is then byte-identical to the one the same request produces today. |
+| 1 | `cache` absent, or `enabled: false`, means no cache control of any kind is sent. Equivalent requests without a pre-existing native cache directive preserve the same body. |
 | 2 | `cache` is a strict object and `ttl` a closed two-value enum. Any other value is refused at the seam boundary by the Zod schema; it is never clamped, mapped or passed through. |
 | 3 | `cacheBreakpoint` is `true` or absent; `false` is refused. It reads "the stable prefix of this request ends after this block". The prefix is everything that precedes the block in the provider's own order (for Anthropic: `tools`, then `system`, then messages) plus the block itself. It is a hint: it takes effect only while `cache.enabled` is `true` and only on an adapter that has something to do with it. A marker with caching disabled is ignored, not an error. |
 | 4 | Only the engine's per-request projection sets the marker, at send time. It is never authored in YAML, never produced by a tool result or a provider response (`mapContent` never emits it), and never written to a session row, an event payload, an export or a checkpoint. |
 | 5 | The marker exists on the text arm only. A reasoning, tool, media or any other part cannot carry one: the field is not representable there. |
 | 6 | `system` stays a plain string and gains nothing. A marked block is a message text part (a part of the user-role region of ADR-0149, or the person's own text), so the hint creates no path for repository-origin text into `system`; [ADR-0081](../../decisions/0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md) is untouched. |
 | 7 | The marker adds nothing to `estimateRequestTokens` and travels through the owned-request factory ([ADR-0102](../../decisions/0102-a-measured-request-owns-its-inert-data-through-egress.md)) as an ordinary inert boolean. `cache` is traversed like every other request field. |
-| 8 | Neither field is provider-specific. On a collision between `cache` and a `providerOptions` key that names the same provider control, the canonical field wins, the precedence `reasoningEffort` already has. |
+| 8 | Canonical lowering owns the native directives. The Anthropic adapter filters directives out of `providerOptions`, including nested native options and when cache is absent or ineligible. Typed content such as tool argument JSON and schema keys stays data. |
 
 ### Where the marker may and may not exist
 
@@ -1780,7 +1780,7 @@ durable unions reuse would make the strict session union accept it, so the unit 
 
 | Provider | Obligation |
 |----------|-----------|
-| Anthropic | While `cache.enabled` is `true`: send the top-level automatic marker `cache_control: { type: 'ephemeral' }` on the create request (the pinned SDK documents it as applying to "the last cacheable block in the request"), adding `ttl: '1h'` only when `cache.ttl` is `'1h'`. Lower each text part that carries `cacheBreakpoint: true` to a text block carrying the same `cache_control` object. Never place it on an empty text block. Adjacent same-role messages are merged today (parallel tool results); the marker belongs to its block and survives the merge in place. The adapter never sends more markers than the provider accepts per request, counting the automatic one (the provider's published limit was four when this was written and was not re-verified here; the adapter owns the number); beyond that it drops later explicit markers first. The engine marks at most two (three with the automatic one), so this is a defensive rule. A marker never moves `tools` or `system`: the prefix includes them by the provider's own ordering. The canonical fields win over `providerOptions` (the adapter already spreads `providerOptions` before the canonical body). |
+| Anthropic | For eligible requests with `cache.enabled = true`, send top-level `cache_control: { type: 'ephemeral' }` on the create request, adding `ttl: '1h'` when `cache.ttl` is `'1h'`. The automatic directive applies to the last cacheable block. Lower each marked non-empty text part to a block carrying the same directive and keep it on that block through same-role merging. The provider allows four markers including the automatic one. Drop excess explicit markers from the end. The provider's prefix order is tools, system, then messages. [Anthropic prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) |
 | OpenAI and DeepSeek (the shared OpenAI-compatible adapter, including a custom base URL) | Ignore `cache` and every marker. Lowering reads only `text`; no cache key, retention or other cache parameter is sent. The providers' implicit prefix caching applies, and the usage rules of [§6 Usage](#6-usage) already parse its counters (`cached_tokens`; DeepSeek's hit and miss counts). A media-free user message is lowered by joining its text parts with no separator, so part boundaries do not survive on this wire; whatever separates region sections must be prose inside the text (ADR-0149). |
 | Gemini | Ignore `cache` and every marker. No cached-content resource is created or managed. Implicit caching, when the service applies it, is reported in `cachedContentTokenCount` and parsed by the existing usage rules. |
 
@@ -1799,9 +1799,8 @@ Owned by ADR-0150, restated only so the conformance tests below are well defined
   the request: `auto` sets `cache: { enabled: true, ttl }`, `off` omits the field
   ([config-spec.md](../contracts/config-spec.md) owns the keys).
 - The engine marks **at most two text parts, and relies on the provider's automatic marker for tool rounds** (three markers in all). The region is ordered stable-first: instructions, rules and the skills catalog form the **stable block**, and active skills and rules, Notes and the environment follow it. **Marker 1** is the last text part of the stable block (the last part of the region when no stable section exists), so the prefix `tools + system + stable block` stays readable when something after it changes. **Marker 2** is the last text part of the person's own text in the pending user message, before any host notice and the tail: the tail observation is projection-only (absent from that message in the next request), so a lone automatic marker would write an entry ending in bytes the next turn no longer sends and history would never be read. The automatic marker covers the rounds inside one turn.
-- The engine marks a part only when its own estimate of the prefix through it is at least 2,048 tokens. This floor is a design
-  target (a prefix shorter than a provider's minimum cacheable length is not cached at all); the unit confirms the number
-  per model.
+- The engine's 2,048-token floor applies to explicit markers. Anthropic independently checks its model-specific minimum
+  at every marker. The simulator covers thresholds on both sides of the engine floor. [Anthropic cache limitations](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#cache-limitations)
 - What the prefix contains must be byte-stable between turns: volatile facts (the date, the time, the mode) ride the
   projection-only tail observation of ADR-0149 and never the marked region.
 
@@ -1848,7 +1847,8 @@ All offline; none touches a network. Existing homes are named so the tests land 
 - **Anthropic wire** (a new scenario in the canonical installed-SDK matrix, `conformance/canonical-wire.test.ts`):
   `cache: { enabled: true }` plus one marked part puts exactly one top-level `cache_control` and one block-level
   `cache_control` on the body; `ttl: '1h'` puts the TTL on both; `enabled: false` or no `cache` leaves no
-  `cache_control` anywhere in the JSON body (a recursive scan, not a path check).
+  `cache_control` anywhere in the JSON body. Use the same recursive assertion when `providerOptions` requests caching
+  but the canonical field disables it, is absent, or the candidate is ineligible.
 - **Ignoring adapters.** For OpenAI, DeepSeek and Gemini, generate and stream: the request body with `cache` and markers
   is byte-equal to the body of the same request without them.
 - **Usage.** A recorded Anthropic response with both cache counts yields complete evidence with the four classes

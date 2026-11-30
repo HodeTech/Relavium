@@ -324,7 +324,7 @@ The raw bytes of an **approved** version, mode `0600`, content-addressed: the fi
 
 ### The global file
 
-`~/.relavium/AGENTS.md` is the operator's: no sheet, no block, in a headless run too. Each session writes a `notify_only` entry when its hash changes and shows `Your global instructions changed since the last chat · /context`, never a question. The model cannot write it (`.relavium` is protected) and a command naming it asks; the notice is how an edit by anything else is not silent.
+Interactive chat loads the regular global file without a sheet and writes `notify_only` on a change. `/context` lets the operator approve the exact global text for headless use. The headless rule in §8 applies to this source.
 
 ## 7. Notices
 

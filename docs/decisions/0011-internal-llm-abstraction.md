@@ -112,3 +112,5 @@ The Phase-1 provider seam intentionally changes result, stop, accountable-error 
 
 See [ADR-0104](0104-unknown-provider-usage-is-durable-cost-uncertainty.md) and the
 [canonical usage contract](../reference/shared-core/llm-provider-seam.md#6-usage).
+
+> Amended 2026-11-30: [ADR-0150](0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) adds a first-class cache intent and an ephemeral text marker. Provider-native cache directives stay adapter-owned.

@@ -5382,8 +5382,8 @@ flowchart LR
 | 14 | *(new)* | `subworkflow` node + **`schema_version` 1.1** additive migration (the first versioned-schema bump — additive/opt-in, subworkflow-only not `loop`; the nested-run event namespace; the recorded deferral of dynamic `invoke_workflow`) | Drafted when 2.6.P starts | 2.6.P |
 | 15 | [ADR-0071][] | models.dev as the model-metadata source | **Accepted** | 2.6.Q |
 | 15b | [ADR-0072][] | Model metadata in the DB behind a generated offline floor | **Accepted** | 2.6.Q |
-| 16 | [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) | The model request has a labelled context region (user-role carrier, environment block, tail observation, model-bound sanitiser) | Proposed 2026-11-29 | MVP-5 U1 |
-| 16b | [ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) | Prompt caching is a seam hint with measured accounting | Proposed 2026-11-29 | MVP-5 U1 |
+| 16 | [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) | The model request has a labelled context region (user-role carrier, environment block, tail observation, model-bound sanitiser) | Accepted 2026-11-30 | MVP-5 U1 |
+| 16b | [ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) | Prompt caching is a seam hint with measured accounting | Accepted 2026-11-30 | MVP-5 U1 |
 | 17 | [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) | Repository instruction files are consented by content and labelled as data (MVP-A16) | Proposed 2026-11-29 | MVP-5 U3 |
 | 17b | [ADR-0152](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) | Skills are a catalog the model and the user can open | Proposed 2026-11-29 | MVP-5 U5 |
 | 17c | [ADR-0153](../../decisions/0153-relavium-keeps-project-and-global-notes.md) | Relavium keeps project and global Notes | Proposed 2026-11-29 | MVP-5 U4 |

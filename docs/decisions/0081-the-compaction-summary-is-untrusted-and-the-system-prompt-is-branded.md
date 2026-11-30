@@ -264,3 +264,5 @@ and that is the pattern this list exists to prevent:
   wrapper the seam would have to unwrap — buys no guarantee a reviewer reading a suppression would miss.
 - **The separator costs its own length in input tokens on every turn**, exactly as ADR-0062's preamble did.
   Same cost, new position; it is named here so the move does not read as free.
+
+> Amended 2026-11-30: [ADR-0149](0149-the-model-request-has-a-labelled-context-region.md) defines the untrusted-content carrier from §5 as a labelled user-role region. The authored system boundary stays in force.
