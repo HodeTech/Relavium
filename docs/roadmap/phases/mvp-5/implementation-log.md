@@ -830,3 +830,17 @@ The opt-in isolated macOS harness recorded p95 of 2.382 ms warm load and 13.394 
 gate, 64.519 ms first publication, 40.218 ms initialized automatic publication and 29.045 ms
 initialized Inbox publication. The 45 ms and 80 ms publication budgets were both met. The exact
 second-round starting head also passed the acceptance-tool test lane under the local gate.
+
+### U4 closing corrections
+
+The closing reviewers tested `61030a72`, including real disposable stores and the real terminal
+controller. The popup acknowledgement now credits the same rows the renderer draws, including
+when a scroll marker hides an evidence row. The picker checks the insertion boundary again when
+an asynchronous read returns. Doctor reports an unsafe scope or index while showing the counts
+it could read. Reopen cleans abandoned root stages, and popup maintenance refreshes the reviewed
+project's `lastSeen` once per local day.
+
+The compiled CLI ran in macOS pseudoterminals with provider discovery stubbed and network
+requests blocked. Home painted the disclosure and all three Notes tabs at 80×24 and 100×30.
+Standalone chat saved an explicit note and displayed it in the Project tab at 80×24 in both
+the alternate screen and inline renderer. These runs do not cover native Windows terminals.
