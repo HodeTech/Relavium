@@ -1001,6 +1001,7 @@ async function chatCommandBody(
             config.instructions,
             args,
             chatIsInteractive(deps.io, deps.global) ? askPort.instructions : undefined,
+            start.loaded.config.skills,
           ),
           onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
           ...(deps.global.json
@@ -1541,6 +1542,7 @@ async function chatResumeCommandBody(
             config.instructions,
             args,
             chatIsInteractive(deps.io, deps.global) ? askPort.instructions : undefined,
+            start.loaded.config.skills,
           ),
           onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
           ...(deps.global.json
@@ -3196,6 +3198,7 @@ async function buildFreshChatWiring(
         start.loaded.config.instructions,
         deps.instructionFlags,
         chatIsInteractive(deps.io, deps.global) ? askPort.instructions : undefined,
+        start.loaded.config.skills,
       ),
       onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
       ...(deps.global.json
@@ -3585,6 +3588,7 @@ async function buildReseatWiring(
         start.loaded.config.instructions,
         deps.instructionFlags,
         chatIsInteractive(deps.io, deps.global) ? askPort.instructions : undefined,
+        start.loaded.config.skills,
       ),
       ...(contextState === undefined ? {} : { requestContextState: contextState }),
       onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),

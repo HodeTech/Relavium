@@ -44,6 +44,10 @@ interface Evaluation {
   readonly now: number;
   readonly config: Pick<ResolvedInstructionsConfig, 'silentDriftLines' | 'reconfirmDays'>;
   readonly readBaseline: (hash: string) => Uint8Array | undefined;
+  readonly catalogDescription?: {
+    readonly current: string;
+    readonly readPrior: (bytes: Uint8Array) => string | undefined;
+  };
 }
 
 function additions(lines: readonly string[], changed: readonly number[], original: string) {
@@ -56,6 +60,21 @@ function additions(lines: readonly string[], changed: readonly number[], origina
   if (newTargets.length > 0) reasons.push('url');
   if (addedInstructionCommand(lines, new Set(changed))) reasons.push('command');
   return { reasons, newTargets };
+}
+
+function addCatalogFindings(
+  signals: ReturnType<typeof additions>,
+  description: Evaluation['catalogDescription'],
+  prior?: Uint8Array,
+): ReturnType<typeof additions> {
+  if (description === undefined) return signals;
+  const previous = prior === undefined ? '' : (description.readPrior(prior) ?? '');
+  if (previous === description.current) return signals;
+  const decoded = additions([description.current], [0], previous);
+  return {
+    reasons: [...new Set([...signals.reasons, ...decoded.reasons])],
+    newTargets: [...new Set([...signals.newTargets, ...decoded.newTargets])],
+  };
 }
 
 export function evaluateInstruction(
@@ -75,10 +94,13 @@ export function evaluateInstruction(
   const baseline = saved?.baseline;
   if (baseline === undefined) {
     const lines = source.normalizedText.split('\n');
-    const signals = additions(
-      lines,
-      lines.map((_, index) => index),
-      '',
+    const signals = addCatalogFindings(
+      additions(
+        lines,
+        lines.map((_, index) => index),
+        '',
+      ),
+      evidence.catalogDescription,
     );
     return {
       kind: 'needs_consent',
@@ -110,10 +132,13 @@ export function evaluateInstruction(
   if (prior === undefined || previous === undefined)
     return { kind: 'needs_consent', reasons: ['baseline_missing'] };
   const diff = diffInstructionLines(previous, source.normalizedText, config.silentDriftLines);
-  const { reasons, newTargets } =
+  const { reasons, newTargets } = addCatalogFindings(
     diff.kind === 'known'
       ? additions(diff.lines, diff.added, previous)
-      : { reasons: [], newTargets: [] };
+      : { reasons: [], newTargets: [] },
+    evidence.catalogDescription,
+    prior,
+  );
   if (
     diff.kind === 'unknown' ||
     config.silentDriftLines === 0 ||

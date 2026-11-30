@@ -1,4 +1,4 @@
-import type { ResolvedInstructionsConfig } from '../config/resolve.js';
+import type { ResolvedInstructionsConfig, ResolvedSkillsConfig } from '../config/resolve.js';
 import { CliError } from '../process/cli-error.js';
 import type { InstructionConsentDelegate } from './loader.js';
 
@@ -12,8 +12,13 @@ export type InstructionsOption =
       readonly mode: 'interactive';
       readonly config: ResolvedInstructionsConfig;
       readonly confirm: InstructionConsentDelegate;
+      readonly skills?: ResolvedSkillsConfig;
     }
-  | { readonly mode: 'headless' | 'trust_flag'; readonly config: ResolvedInstructionsConfig };
+  | {
+      readonly mode: 'headless' | 'trust_flag';
+      readonly config: ResolvedInstructionsConfig;
+      readonly skills?: ResolvedSkillsConfig;
+    };
 
 export const noInstructions = {
   mode: 'off',
@@ -37,12 +42,14 @@ export function instructionsOptionFor(
   config: ResolvedInstructionsConfig,
   flags: InstructionFlags,
   confirm: InstructionConsentDelegate | undefined,
+  skills?: ResolvedSkillsConfig,
 ): InstructionsOption {
   assertInstructionFlags(flags);
   if (flags.noInstructions === true)
     return { mode: 'off', reason: 'by_choice', extraFiles: config.extraFiles };
   if (!config.enabled) return { mode: 'off', reason: 'disabled', extraFiles: config.extraFiles };
-  if (flags.trustInstructions === true) return { mode: 'trust_flag', config };
-  if (confirm === undefined) return { mode: 'headless', config };
-  return { mode: 'interactive', config, confirm };
+  const settings = { config, ...(skills === undefined ? {} : { skills }) };
+  if (flags.trustInstructions === true) return { mode: 'trust_flag', ...settings };
+  if (confirm === undefined) return { mode: 'headless', ...settings };
+  return { mode: 'interactive', ...settings, confirm };
 }

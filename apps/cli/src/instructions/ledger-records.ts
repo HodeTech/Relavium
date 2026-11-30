@@ -1,3 +1,4 @@
+import { SkillNameSchema } from '@relavium/shared';
 import { z } from 'zod';
 
 import { HEX_DIGEST, ISO_TIME } from '../permissions/file-state.js';
@@ -48,6 +49,20 @@ const grantFields = {
     .strict()
     .optional(),
 };
+
+function isGlobalSourceKey(path: string): boolean {
+  if (path === GLOBAL_INSTRUCTION_PATH) return true;
+  const [home, agents, skills, name, ...parentsAndFile] = path.split('/');
+  const file = parentsAndFile.at(-1);
+  return (
+    home === '~' &&
+    agents === '.agents' &&
+    skills === 'skills' &&
+    SkillNameSchema.safeParse(name).success &&
+    file !== undefined &&
+    /\.(?:md|markdown|txt)$/u.test(file)
+  );
+}
 const record = z
   .discriminatedUnion('kind', [
     z.object({ ...grantFields, kind: z.literal('approved'), how }).strict(),
@@ -67,7 +82,7 @@ const record = z
     const global = line.layer === 'global';
     if (
       global !== (line.root === GLOBAL_INSTRUCTION_ROOT) ||
-      (global && line.path !== GLOBAL_INSTRUCTION_PATH) ||
+      (global && !isGlobalSourceKey(line.path)) ||
       (global && line.kind === 'auto_accept') ||
       (!global && line.kind === 'notify_only')
     ) {

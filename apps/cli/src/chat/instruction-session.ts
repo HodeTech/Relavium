@@ -212,6 +212,10 @@ export function instructionNotices(
       return [`Not a project folder: only your global files apply${tip}`];
     case 'global_changed':
       return [`Your global instructions changed since the last chat${tip}`];
+    case 'global_skills_changed':
+      return [
+        `${fact.count} global ${fact.count === 1 ? 'skill' : 'skills'} changed since your last chat`,
+      ];
     case 'unreadable':
       return [
         'Instruction approvals could not be read: ~/.relavium/instruction-consent.ndjson. Every instruction file will ask again. Delete the file or move it aside to start a new log.',

@@ -167,6 +167,7 @@ export function checkedInstructionSource(
     readonly bytes: Uint8Array;
     readonly text: string;
     readonly linkRoot?: string | undefined;
+    readonly modelText?: string | undefined;
   },
   modelByHash?: Map<string, { model: ModelBoundResult; tokens: number }>,
   estimates?: Map<string, number>,
@@ -180,7 +181,7 @@ export function checkedInstructionSource(
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   let projection = modelByHash?.get(sha256);
   if (projection === undefined) {
-    const model = sanitizeModelBoundText(text);
+    const model = sanitizeModelBoundText(input.modelText ?? text);
     let tokens = estimates?.get(sha256);
     if (tokens === undefined) {
       tokens = estimateTextTokens(model.text);

@@ -1,6 +1,11 @@
 import { setImmediate as waitForImmediate } from 'node:timers/promises';
 
+import { parseSkillHeader } from '@relavium/core';
+import { estimateTextTokens } from '@relavium/llm';
+
 import { resolveWorkRoot, type WorkRoot } from '../config/work-root.js';
+import { settleSkillsScan, type SkillsInventory } from '../skills/inventory.js';
+import { scanSkills, type SkillsScan } from '../skills/scan.js';
 import { budgetInstructions, type InstructionBudget } from './budget.js';
 import {
   discoverInstructions,
@@ -20,7 +25,7 @@ import { instructionLedgerKey } from './ledger-records.js';
 import { diffInstructionLines, type InstructionLineDiff } from './line-diff.js';
 import type { InstructionsOption } from './options.js';
 import { evaluateInstruction, type InstructionVerdict } from './risk.js';
-import { decodeInstructionText } from './text.js';
+import { decodeInstructionBytes, decodeInstructionText } from './text.js';
 
 type AskVerdict = Extract<InstructionVerdict, { kind: 'needs_consent' }>;
 type LoadedVerdict = Exclude<InstructionVerdict, { kind: 'skipped' | 'needs_consent' }>;
@@ -72,12 +77,14 @@ export type InstructionNoticeFact =
     }
   | { readonly kind: 'headless_skip'; readonly paths: readonly string[] }
   | { readonly kind: 'declined'; readonly count: number }
+  | { readonly kind: 'global_skills_changed'; readonly count: number }
   | { readonly kind: 'cut'; readonly paths: readonly string[] };
 
 export interface InstructionSnapshot {
   readonly root: WorkRoot | undefined;
   readonly off: Extract<InstructionsOption, { mode: 'off' }>['reason'] | undefined;
   readonly entries: readonly InstructionEntry[];
+  readonly skills?: SkillsInventory;
   readonly paths: readonly DiscoveredInstructionPath[];
   readonly notices: readonly InstructionNoticeFact[];
   readonly budget: InstructionBudget | undefined;
@@ -134,10 +141,19 @@ export function measureInstructions(
 function planBudget(
   entries: readonly InstructionEntry[],
   config: Extract<InstructionsOption, { config: unknown }>['config'],
+  onDemand?: ReadonlySet<InstructionSource>,
 ) {
   return budgetInstructions(
-    entries.flatMap((entry) => (entry.status === 'loaded' ? [entry.source] : [])),
+    entries.flatMap((entry) =>
+      entry.status === 'loaded' && onDemand?.has(entry.source) !== true ? [entry.source] : [],
+    ),
     config,
+  );
+}
+
+function scanSources(scan: SkillsScan | undefined): InstructionSource[] {
+  return [...(scan?.skills ?? []), ...(scan?.rules ?? [])].flatMap((entry) =>
+    entry.status === 'checked' ? [entry.source] : [],
   );
 }
 
@@ -212,7 +228,20 @@ export class InstructionLoader {
       for (const [version, key] of processSkips) if (key === root.key) processSkips.delete(version);
     }
     const files = discoverInstructions(root, this.home, option.config, this.estimates);
-    const hasSources = files.files.some(({ kind }) => kind === 'source');
+    const skillScan = option.skills?.enabled === true ? scanSkills(root, this.home) : undefined;
+    const sources = [...files.files, ...scanSources(skillScan)];
+    const skillHeaders = new Map(
+      (skillScan?.skills ?? []).flatMap((entry) =>
+        entry.status === 'checked' ? [[entry.source, entry.header] as const] : [],
+      ),
+    );
+    const onDemand = new Set([
+      ...skillHeaders.keys(),
+      ...(skillScan?.rules ?? []).flatMap((entry) =>
+        entry.status === 'checked' && entry.header.mode !== 'always' ? [entry.source] : [],
+      ),
+    ]);
+    const hasSources = sources.some(({ kind }) => kind === 'source');
     let ledger = option.mode === 'trust_flag' || !hasSources ? undefined : this.ledger.read();
     const notices: InstructionNoticeFact[] = [];
     const warnings = new Set<'full' | 'unavailable'>();
@@ -224,10 +253,12 @@ export class InstructionLoader {
     const autoAccepted: Array<{ path: string; added: number; removed: number }> = [];
     const headlessSkips: string[] = [];
     let ledgerWritten = false;
-    const evaluated = files.files.map((source) => {
+    let globalSkillsChanged = 0;
+    const evaluated = sources.map((source) => {
       signal.throwIfAborted();
       if (source.kind === 'skipped') return { source, verdict: undefined, saved: undefined };
       const saved = ledger === undefined ? undefined : savedInstructionConsent(ledger, source);
+      const header = skillHeaders.get(source);
       return {
         source,
         saved,
@@ -237,6 +268,19 @@ export class InstructionLoader {
           saved,
           now: this.now(),
           readBaseline: (hash) => this.ledger.readBaseline(hash),
+          ...(header === undefined
+            ? {}
+            : {
+                catalogDescription: {
+                  current: header.description,
+                  readPrior: (bytes: Uint8Array) => {
+                    const raw = decodeInstructionBytes(bytes);
+                    if (raw === undefined) return undefined;
+                    const parsed = parseSkillHeader(raw, header.name);
+                    return parsed.ok ? parsed.description : undefined;
+                  },
+                },
+              }),
         }),
       };
     });
@@ -266,7 +310,10 @@ export class InstructionLoader {
         verdict.kind === 'notify_only' &&
         saved?.lastNotice?.sha256 !== source.sha256
       ) {
-        if (saved?.lastNotice !== undefined) notices.push({ kind: 'global_changed' });
+        if (saved?.lastNotice !== undefined) {
+          if (skillHeaders.has(source)) globalSkillsChanged++;
+          else notices.push({ kind: 'global_changed' });
+        }
         const recorded = this.ledger.recordNotice(source);
         if (recorded === 'saved') ledgerWritten = true;
         if (recorded === 'full' || recorded === 'unavailable') warnings.add(recorded);
@@ -317,6 +364,7 @@ export class InstructionLoader {
                 : { status: 'loaded', source: slot.source, verdict: { kind: 'approved' } },
             ),
             option.config,
+            onDemand,
           );
     const shed = ifApproved === undefined ? undefined : previewRead?.(ifApproved, root);
     const anticipated = new Map(
@@ -330,10 +378,15 @@ export class InstructionLoader {
         ? 'skip'
         : await option.confirm(
             {
-              questions: questions.map((question) => ({
-                ...question,
-                tokensRead: anticipated.get(question.source) ?? 0,
-              })),
+              questions: questions.map((question) => {
+                const header = skillHeaders.get(question.source);
+                return {
+                  ...question,
+                  tokensRead:
+                    anticipated.get(question.source) ??
+                    (header === undefined ? 0 : estimateTextTokens(header.description)),
+                };
+              }),
               purpose: 'load',
               ledgerUnreadable: ledger?.kind === 'unavailable',
             },
@@ -361,12 +414,14 @@ export class InstructionLoader {
     const budget =
       choice === 'approve' && ifApproved !== undefined
         ? ifApproved
-        : planBudget(entries, option.config);
+        : planBudget(entries, option.config, onDemand);
     const cut = [
       ...budget.parts.filter((part) => part.cut).map(({ source }) => source.path),
       ...budget.omitted.map(({ path }) => path),
     ];
     if (autoAccepted.length !== 0) notices.push({ kind: 'auto_accepted', changes: autoAccepted });
+    if (globalSkillsChanged !== 0)
+      notices.push({ kind: 'global_skills_changed', count: globalSkillsChanged });
     if (declined !== 0) notices.push({ kind: 'declined', count: declined });
     if (headlessSkips.length !== 0) notices.push({ kind: 'headless_skip', paths: headlessSkips });
     if (cut.length !== 0) notices.push({ kind: 'cut', paths: cut });
@@ -374,7 +429,19 @@ export class InstructionLoader {
     return {
       root,
       off: undefined,
-      entries,
+      entries: entries.filter(
+        (entry) => entry.source.kind !== 'source' || !onDemand.has(entry.source),
+      ),
+      ...(skillScan === undefined
+        ? {}
+        : {
+            skills: settleSkillsScan(
+              skillScan,
+              new Set(
+                entries.flatMap((entry) => (entry.status === 'loaded' ? [entry.source] : [])),
+              ),
+            ),
+          }),
       paths: files.paths,
       chainCut: files.chainCut,
       budget,
@@ -398,8 +465,11 @@ export class InstructionLoader {
     const root = this.snapshot?.root;
     if (option.mode === 'off' || root === undefined) return new Map();
     const discovered = discoverInstructions(root, this.home, option.config, this.estimates);
+    const skills = option.skills?.enabled === true ? scanSources(scanSkills(root, this.home)) : [];
     return new Map(
-      discovered.files.flatMap((file) => (file.kind === 'source' ? [[file.path, file]] : [])),
+      [...discovered.files, ...skills].flatMap((file) =>
+        file.kind === 'source' ? [[file.path, file]] : [],
+      ),
     );
   }
 

@@ -171,7 +171,7 @@ export function scanSkills(work: WorkRoot, home: string): SkillsScan {
   const skills: ScannedSkill[] = [];
   const nearest = new Map<string, string>();
   const skillBudget = { bytes: SKILL_BOUNDS.manifestScanBytes };
-  let namesLeft = SKILL_BOUNDS.visitedNames;
+  let namesLeft: number = SKILL_BOUNDS.visitedNames;
   let invalidSkillNames = 0;
   let skillsLimited = false;
   for (const { scope, directory, depth, jail } of skillRoots) {
@@ -311,6 +311,7 @@ export function scanSkills(work: WorkRoot, home: string): SkillsScan {
           rootKey: work.key,
           bytes: read.bytes,
           text: normalizeInstructionText(read.text),
+          modelText: read.text.slice(header.bodyOffset).replaceAll('\r\n', '\n'),
         });
         if (source.kind === 'skipped') {
           rules.push({ status: 'skipped', path, reason: source.reason });

@@ -1441,6 +1441,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               start.loaded.config.instructions,
               {},
               askPort.instructions,
+              start.loaded.config.skills,
             ),
             onRequestContextFault: (notice) => {
               store.notice(notice);
@@ -1617,6 +1618,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               start.loaded.config.instructions,
               {},
               askPort.instructions,
+              start.loaded.config.skills,
             ),
             ...(contextState === undefined ? {} : { requestContextState: contextState }),
             onRequestContextFault: noteToStore,
