@@ -948,6 +948,19 @@ eleven popup tests passed. Real macOS pseudoterminal runs at `604da09d` showed t
 the selection marker and the Notes disclosure at 80×24 and 100×30. Empty tabs now use a text row
 with no disabled-action suffix.
 
+The cumulative and separate security reviews cleared `ac0c8987`. The cumulative review passed
+88 focused cases and used a compiled macOS CLI at 80×24 in both terminal modes. The separate
+review used an 80×24 terminal to edit and discard a Global draft, verify the scope disclosure,
+and check that cancellation and early confirmation left the draft intact.
+
+The first still-tree gate at `97c3584c` caught three integration regressions. The notice now
+uses the shared consent text scrub directly, so opening an ordinary session keeps the popup
+module lazy. A Notes disclosure from unreadable live settings remains conservative and lets
+the model replacement reach its existing strict settings check and visible refusal. The native
+stage prefix and old reviewed-text temporary names stay behind the existing fatal file floor.
+The exact staging directory remains in the lexical floor. Both mounted configuration refusal
+cases and the 161 focused filesystem, lazy-load and popup tests passed after these corrections.
+
 ### U5 design acceptance
 
 The maintainer approved [ADR-0152](../../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md)
