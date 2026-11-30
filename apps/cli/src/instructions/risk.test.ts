@@ -250,15 +250,15 @@ describe('the instruction consent signals', () => {
 });
 
 describe('the bounded diff', () => {
-  it('retains unnormalized added lines and their indexes', () => {
+  it('retains both source sides and the indexes of the changed lines', () => {
     expect(
       diffInstructionLines('One  \nTwo\nThree\n', 'One\nOther\uFEFF\nThree\nFour\n', 40),
     ).toEqual({
       kind: 'known',
+      previousLines: ['One  ', 'Two', 'Three'],
       lines: ['One', 'Other\uFEFF', 'Three', 'Four'],
       added: [1, 3],
-      removed: 1,
-      removedLines: [{ index: 1, text: 'Two' }],
+      removed: [1],
       changed: 2,
     });
   });
@@ -291,7 +291,7 @@ describe('the bounded diff', () => {
         const diff = diffInstructionLines(old.join('\n'), next.join('\n'), 40);
         if (diff.kind !== 'known') throw new Error('Unexpected diff refusal');
         expect(diff.changed).toBe(Math.max(old.length - common, next.length - common));
-        expect(diff.removed).toBe(old.length - common);
+        expect(diff.removed).toHaveLength(old.length - common);
         expect(diff.added).toHaveLength(next.length - common);
       }
   });

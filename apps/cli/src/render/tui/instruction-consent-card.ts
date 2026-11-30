@@ -1,11 +1,13 @@
 import { sanitizeModelBoundText } from '@relavium/shared';
-import { scrubSecrets } from '@relavium/llm';
+import { secretMaskRanges } from '@relavium/llm/scrub-secrets';
 
 import type { InstructionConsentRequest } from '../../instructions/loader.js';
 import type { InstructionSource } from '../../instructions/discover.js';
+import { findInstructionAddresses } from '../../instructions/detection-rules.js';
 import type { InstructionLineDiff } from '../../instructions/line-diff.js';
 import type { InstructionRiskReason } from '../../instructions/risk.js';
 import { formatLineChanges } from '../notation.js';
+import { sanitizeUntrusted } from '../sanitize.js';
 import type { ChatKey } from './chat-input.js';
 import { exitKey, legendRows, waitMark } from './legend.js';
 import { scrubConsentText } from './run-card-model.js';
@@ -45,7 +47,6 @@ interface InstructionCardQuestion {
   readonly changes: string | undefined;
   readonly approvedAt: string | undefined;
   readonly previouslyApproved: boolean;
-  readonly diffRows: readonly string[];
   readonly readText: () => ToolReviewState;
   readonly readChanges?: () => ToolReviewState;
 }
@@ -89,18 +90,18 @@ export function instructionDisplayText(text: string): string {
   return scrubConsentText(sanitizeModelBoundText(text, { singleLine: true }).text);
 }
 
-function displayPath(path: string): string {
-  // The generic terminal scrub folds ordinary whitespace. Make ambiguous path
-  // spacing visible for consent and keep literal backslashes distinguishable.
+export function instructionDisplayPath(path: string): string {
+  // Keep ambiguous spacing, stripped tags, and literal escape text distinguishable.
   return instructionDisplayText(
     path
       .replaceAll('\\', '\\\\')
-      .replace(/^ +| +$| {2,}/gu, (spaces) => '\\u0020'.repeat(spaces.length)),
+      .replace(/^ +| +$| {2,}/gu, (spaces) => '\\u0020'.repeat(spaces.length))
+      .replace(/[\u{E0000}-\u{E007F}]/gu, (tag) => `\\u{${tag.codePointAt(0)?.toString(16)}}`),
   );
 }
 
 function sourceName(source: InstructionSource): string {
-  return displayPath(
+  return instructionDisplayPath(
     source.layer !== 'global' && source.path.startsWith('~') ? `./${source.path}` : source.path,
   );
 }
@@ -112,15 +113,38 @@ export function instructionSize(bytes: number): string {
 export function instructionDiffCount(
   diff: Extract<InstructionLineDiff, { kind: 'known' }>,
 ): string {
-  return formatLineChanges(diff.added.length, diff.removed);
+  return formatLineChanges(diff.added.length, diff.removed.length);
+}
+
+/** Mask the complete source before selecting changed rows. A credential can straddle an unchanged
+ * line, and retaining each newline keeps visible line numbers tied to the held source. */
+export function instructionReviewText(original: string, end = original.length): string {
+  const replacement = '[REDACTED]';
+  const prefix = original.slice(0, end);
+  if (sanitizeUntrusted(original) === replacement) return prefix.replace(/[^\n]+/gu, replacement);
+  const masks = secretMaskRanges(original);
+  if (masks.length === 0) return prefix;
+  let redacted = '';
+  let cursor = 0;
+  for (const mask of masks) {
+    if (mask.start >= end) break;
+    const { start } = mask;
+    const stop = Math.min(end, mask.end);
+    redacted += original.slice(cursor, start);
+    redacted += original.slice(start, stop).replace(/[^\n]+/gu, replacement);
+    cursor = stop;
+  }
+  return redacted + original.slice(cursor, end);
 }
 
 export function instructionDiffRows(
   diff: Extract<InstructionLineDiff, { kind: 'known' }>,
 ): readonly string[] {
+  const before = instructionReviewText(diff.previousLines.join('\n')).split('\n');
+  const current = instructionReviewText(diff.lines.join('\n')).split('\n');
   const edits = [
-    ...diff.removedLines.map(({ index, text }) => ({ index, text, mark: '-' })),
-    ...diff.added.map((index) => ({ index, text: diff.lines[index] ?? '', mark: '+' })),
+    ...diff.removed.map((index) => ({ index, text: before[index] ?? '', mark: '-' })),
+    ...diff.added.map((index) => ({ index, text: current[index] ?? '', mark: '+' })),
   ].sort((a, b) => a.index - b.index);
   return edits.map(
     ({ index, text, mark }) => `${String(index + 1)}  ${mark} ${instructionDisplayText(text)}`,
@@ -144,13 +168,16 @@ function findings(source: InstructionSource): readonly string[] {
 }
 
 function disclosures(question: InstructionCardQuestion, width: number): readonly string[] {
-  const lines = [`File ${question.name}`];
+  const { tokens, tokensRead } = question;
+  const estimate = `${instructionSize(question.size)} · ${COUNT.format(tokens)} estimated tokens`;
+  const read =
+    tokensRead === undefined || tokensRead >= tokens ? '' : ` · ${COUNT.format(tokensRead)} read`;
+  const lines = [`File ${question.name}`, estimate + read];
   if (question.link !== undefined) lines.push(`Resolves to ${question.link}`);
   if (question.reasons.length > 0) lines.push(`Why it asks: ${question.reasons.join(', ')}`);
   for (const target of question.targets) lines.push(`New address: ${target}`);
   lines.push(...question.findings);
-  if (question.changes !== undefined)
-    lines.push(`Since approval: ${question.changes}`, ...question.diffRows);
+  if (question.changes !== undefined) lines.push(`Since approval: ${question.changes}`);
   return lines.flatMap((line) => wrapWords(line, width));
 }
 
@@ -196,11 +223,15 @@ function textScreen(
   };
 }
 
-function containsHiddenPath(source: InstructionSource): boolean {
-  const values = source.linkTarget === undefined ? [source.path] : [source.path, source.linkTarget];
-  return values.some(
-    (value) => sanitizeModelBoundText(value, { singleLine: true }).findings.length > 0,
-  );
+function pathFindings(source: InstructionSource): readonly string[] {
+  const hasFindings = (value: string) =>
+    sanitizeModelBoundText(value, { singleLine: true }).findings.length > 0;
+  return [
+    ...(hasFindings(source.path) ? ['The file path contains hidden characters.'] : []),
+    ...(source.linkTarget !== undefined && hasFindings(source.linkTarget)
+      ? ['The linked target contains hidden characters.']
+      : []),
+  ];
 }
 
 /** The view store sees display material only. Raw consent snapshots stay with the loader. */
@@ -210,34 +241,45 @@ export function prepareInstructionCard(request: InstructionConsentRequest): Inst
     questions: request.questions.map(({ source, verdict, tokensRead }) => {
       const name = sourceName(source);
       const diff = verdict.diff?.kind === 'known' ? verdict.diff : undefined;
-      const diffRows = diff === undefined ? [] : instructionDiffRows(diff);
+      const identityFindings = pathFindings(source);
+      const targets = verdict.newTargets ?? [];
+      const visibleTargets =
+        targets.length === 0
+          ? undefined
+          : findInstructionAddresses(instructionReviewText(source.normalizedText));
       return {
         name,
-        link: source.linkTarget === undefined ? undefined : displayPath(source.linkTarget),
+        link:
+          source.linkTarget === undefined ? undefined : instructionDisplayPath(source.linkTarget),
         size: source.bytes.length,
         tokens: source.tokens,
         tokensRead,
-        hidden: source.model.findings.length > 0 || containsHiddenPath(source),
-        findings: findings(source),
+        hidden: source.model.findings.length > 0 || identityFindings.length > 0,
+        findings: [...identityFindings, ...findings(source)],
         reasons: verdict.reasons.map((reason) => WHY[reason]),
-        targets: (verdict.newTargets ?? []).map(instructionDisplayText),
+        targets: [
+          ...new Set(
+            targets.map((target) =>
+              visibleTargets?.has(target) === true ? instructionDisplayText(target) : '[REDACTED]',
+            ),
+          ),
+        ],
         changes: diff === undefined ? undefined : instructionDiffCount(diff),
         approvedAt: verdict.approvedAt,
         previouslyApproved: !verdict.reasons.includes('new'),
-        diffRows,
         readText: prepareTextReview(name, () =>
-          scrubSecrets(source.model.text)
+          instructionReviewText(source.model.text)
             .split('\n')
             .map((line, index) => ({
               name: String(index + 1),
               value: instructionDisplayText(line),
             })),
         ),
-        ...(diffRows.length === 0
+        ...(diff === undefined || diff.changed === 0
           ? {}
           : {
               readChanges: prepareTextReview(name, () =>
-                diffRows.map((row) => ({ name: 'change', value: row })),
+                instructionDiffRows(diff).map((row) => ({ name: 'change', value: row })),
               ),
             }),
       };
@@ -252,13 +294,7 @@ export function instructionApprovalDisclosure(
 ): readonly string[] {
   const question = prepareInstructionCard(request).questions[0];
   if (question === undefined) return [];
-  return [
-    ...disclosures({ ...question, diffRows: [] }, width),
-    ...wrapWords(
-      instructionSize(question.size) + ' · ' + COUNT.format(question.tokens) + ' estimated tokens',
-      width,
-    ),
-  ];
+  return disclosures(question, width);
 }
 
 export function openInstructionCard(request: InstructionCardRequest): InstructionCardState {
@@ -384,15 +420,15 @@ export function projectInstructionCard(
     const needsRows = link === undefined ? 1 : 2;
     const shown = rows.length + needsRows <= summaryLimit;
     const tag = changes === undefined ? reasons[0] : `changed ${changes}`;
-    const reason = tag === undefined ? '' : ` · ${tag}`;
+    const summaryLine = tag === undefined ? summary : `${summary} · ${tag}`;
     if (shown) {
-      rows.push(clip(`${summary}${reason}`, width));
+      rows.push(clip(summaryLine, width));
       if (link !== undefined) rows.push(clip(link, width));
     } else omitted += 1;
     if (
       !shown ||
       question.hidden ||
-      displayWidth(name) >= width ||
+      displayWidth(summaryLine) > width ||
       (link !== undefined && displayWidth(link) > width)
     ) {
       required.push(...requiredPages(index, disclosures(question, width).length, bodyRows));

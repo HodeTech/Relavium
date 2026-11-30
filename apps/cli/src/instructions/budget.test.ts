@@ -85,6 +85,22 @@ describe('instruction budget and stable request framing', () => {
     expect(estimateTextTokens(cut)).toBeLessThanOrEqual(200);
   });
 
+  it('keeps the reservation separate from the body and marker actually included', () => {
+    const body = 'Short line.\n' + 'x'.repeat(20_000);
+    const source = file('AGENTS.md', 'project', 0, estimateTextTokens(body));
+    const part = budgetInstructions(
+      [{ ...source, model: { text: body, findings: [], truncated: false } }],
+      CONFIG,
+    ).parts[0];
+    expect(part).toMatchObject({
+      grant: 4_000,
+      bodyLength: 'Short line.'.length,
+      bodyTokens: estimateTextTokens('Short line.'),
+    });
+    expect(part?.textTokens).toBe(estimateTextTokens(part?.text ?? ''));
+    expect(part?.textTokens).toBeLessThan(40);
+  });
+
   it('fragments are stable and labeled and the ceiling has a separate shed order', () => {
     const root = file('AGENTS.md', 'project', 0, 100);
     const leaf = file('web/AGENTS.local.md', 'local', 1, 1_000);

@@ -24,11 +24,14 @@ export interface ContextRow {
   readonly baseline?: InstructionApproval | undefined;
   readonly diff?: InstructionLineDiff | undefined;
   readonly modelText?: string | undefined;
+  readonly modelBodyLength?: number | undefined;
+  readonly modelTokens?: number | undefined;
   readonly diskDiff?: () => InstructionLineDiff | undefined;
 }
 
 export interface ContextReading {
   readonly memoryOff?: true | undefined;
+  readonly environment?: { readonly body: string; readonly tokens: number } | undefined;
   readonly snapshot: InstructionSnapshot | undefined;
   readonly rows: readonly ContextRow[];
   readonly budget: number | undefined;
@@ -93,6 +96,7 @@ export function createContextPort(
             mayWithdraw: false,
           };
         const part = included.get(source);
+        const shed = session.wasShed(source);
         const changed = loader.changedOnDisk(source, disk);
         const saved =
           snapshot?.ledger === undefined
@@ -115,7 +119,7 @@ export function createContextPort(
         return {
           entry,
           changed,
-          cut: part?.cut === true || session.wasShed(source),
+          cut: part?.cut === true || shed,
           omitted: entry.status === 'loaded' && part === undefined,
           mayApprove:
             option.mode === 'interactive' &&
@@ -131,7 +135,9 @@ export function createContextPort(
           exact,
           baseline,
           diff,
-          modelText: session.wasShed(source) ? undefined : part?.text,
+          modelText: shed ? undefined : part?.text,
+          modelBodyLength: shed ? undefined : part?.bodyLength,
+          modelTokens: shed ? undefined : part?.textTokens,
           ...(changed && activeApproval !== undefined && changedSource !== undefined
             ? {
                 diskDiff: () =>
@@ -140,13 +146,15 @@ export function createContextPort(
             : {}),
         };
       });
+      const facts = session.facts();
       return {
         snapshot,
         rows,
+        environment: { body: session.environmentBody, tokens: facts.environmentTokens },
         budget: option.mode === 'off' ? undefined : option.config.maxTokens,
         driftLimit: option.mode === 'off' ? undefined : option.config.silentDriftLines,
         reconfirmDays: option.mode === 'off' ? 0 : option.config.reconfirmDays,
-        totals: session.facts().instructions,
+        totals: facts.instructions,
       };
     },
     reload: async (beforeConsent) => {

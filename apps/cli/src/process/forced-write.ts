@@ -161,6 +161,26 @@ export function createExclusive(path: string, content: string): void {
   writeFileSync(path, content, { encoding: 'utf8', flag: 'wx' });
 }
 
+/** Revalidate a reviewed directory on both sides of exclusive open and write through the held file. */
+export function createReviewedExclusive(
+  path: string,
+  content: string,
+  guard: DirectoryGuard,
+): FileIdentity {
+  guard();
+  const fd = openSync(path, 'wx');
+  try {
+    const identity = identityOfDescriptor(fd);
+    verifyPlaced(path, identity, guard);
+    writeFileSync(fd, content, 'utf8');
+    fsyncSync(fd);
+    verifyPlaced(path, identity, guard);
+    return identity;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /**
  * Give a replacement file the old file's permission bits and, as far as it can, its group (the umask narrows what `open` creates, and the
  * new file starts in the process's or the directory's group). Best effort and never a throw: when the group cannot be carried over (the

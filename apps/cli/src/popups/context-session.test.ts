@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createInstructionSession } from '../chat/instruction-session.js';
 import { createChatRequestContext } from '../chat/request-context-port.js';
 import { resolveConfig } from '../config/resolve.js';
+import { checkInstructions } from '../instructions/doctor.js';
 import type { InstructionConsentDelegate } from '../instructions/loader.js';
 import { instructionsOptionFor } from '../instructions/options.js';
 import type { ClipboardWriter } from '../render/clipboard.js';
@@ -26,10 +27,10 @@ describe('/context over the session’s real instruction and consent state', () 
   beforeEach(() => {
     temporary = realpathSync.native(mkdtempSync(join(tmpdir(), 'relavium-context-report-')));
     cwd = join(temporary, 'project');
-    home = join(temporary, 'operator');
+    home = join(temporary, 'users', 'operator');
     file = join(cwd, 'AGENTS.md');
     mkdirSync(cwd);
-    mkdirSync(home);
+    mkdirSync(home, { recursive: true });
     writeFileSync(file, ORIGINAL);
   });
   afterEach(() => rmSync(temporary, { recursive: true, force: true }));
@@ -101,6 +102,47 @@ describe('/context over the session’s real instruction and consent state', () 
     expect(rig.words().split('Model-bound text')[1]).toContain('Use the regular test setup.');
   });
 
+  it('shows which environment fields the provider receives even with no instruction files', async () => {
+    unlinkSync(file);
+    const rig = reportRig();
+    const app = start(rig, () => Promise.resolve('approve'));
+    await app.open();
+    expect(rig.words()).toContain('Instructions · none found');
+    expect(rig.words()).toContain('Environment');
+    rig.press('', { return: true });
+    expect(rig.step()).toBe(CONTEXT_STEP.detail);
+    expect(rig.words()).toContain(
+      'These host facts travel with the request to your model provider.',
+    );
+    expect(rig.words()).toContain('workspace: project');
+    expect(rig.words()).toContain('directory: .');
+    expect(rig.words()).not.toContain(temporary);
+    rig.press('', { escape: true });
+    rig.show();
+    rig.clock.advance(600);
+    rig.press('c');
+    await settleWork();
+    expect(app.clipboard.mock.lastCall?.[0]).toContain('Environment');
+    expect(app.clipboard.mock.lastCall?.[0]).not.toContain('workspace: project');
+  });
+
+  it('reports the bytes-derived estimate when a file is cut well below its reservation', async () => {
+    writeFileSync(file, 'Read this.\n' + 'x'.repeat(20_000));
+    const rig = reportRig();
+    const ask = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+    const app = start(rig, ask);
+    await app.open();
+    expect(ask.mock.lastCall?.[0].questions[0]?.tokensRead).toBe(3);
+    const facts = app.session.facts();
+    expect(facts.instructions).toMatchObject({ sources: 1, truncated: 1, skipped: 0 });
+    expect(facts.instructions.tokens).toBeLessThan(40);
+    expect(facts.instructions.tokens).toBeLessThan(facts.totalTokens);
+    expect(rig.words()).toContain(`${String(facts.instructions.tokens)} / 8,000`);
+    rig.press('', { return: true });
+    expect(rig.words()).toContain('Model-bound text\nRead this.');
+    expect(rig.words()).not.toContain('x'.repeat(120));
+  });
+
   it('withdraws only after the measured second step has settled and drops the next projection', async () => {
     const rig = reportRig();
     const app = start(rig, () => Promise.resolve('approve'));
@@ -123,7 +165,22 @@ describe('/context over the session’s real instruction and consent state', () 
     rig.clock.advance(900);
     rig.press('', { return: true });
     await vi.waitFor(() => expect(rig.words()).toContain('withdrawn · asks next time'));
-    expect(app.session.facts().instructions.sources).toBe(0);
+    expect(app.session.facts().instructions).toMatchObject({
+      sources: 0,
+      skipped: 1,
+      consent: 'declined',
+    });
+    expect(
+      checkInstructions({
+        cwd,
+        home,
+        config: resolveConfig({}).instructions,
+        session: app.session,
+      }).find(({ id }) => id === 'instructions-sources'),
+    ).toMatchObject({
+      status: 'warn',
+      detail: '1 found, 0 loaded, 1 skipped (AGENTS.md · approval withdrawn)',
+    });
     expect(app.publish).toHaveBeenCalledTimes(1);
   });
 
@@ -142,6 +199,17 @@ describe('/context over the session’s real instruction and consent state', () 
     rig.press('r');
     await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(app.session.facts().instructions.sources).toBe(0));
+    expect(
+      checkInstructions({
+        cwd,
+        home,
+        config: resolveConfig({}).instructions,
+        session: app.session,
+      }).find(({ id }) => id === 'instructions-sources'),
+    ).toMatchObject({
+      status: 'warn',
+      detail: '1 found, 0 loaded, 1 skipped (AGENTS.md · by choice)',
+    });
     expect(rig.host.getSnapshot().open).toBe(false);
   });
 

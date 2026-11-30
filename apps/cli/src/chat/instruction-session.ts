@@ -13,7 +13,7 @@ import {
 import type { InstructionSource } from '../instructions/discover.js';
 import type { InstructionsOption } from '../instructions/options.js';
 import { formatLineChanges } from '../render/notation.js';
-import { sanitizeUntrustedInline } from '../render/sanitize.js';
+import { scrubConsentText } from '../render/tui/run-card-model.js';
 import type { ChatRequestContext } from './request-context-port.js';
 
 interface InstructionSessionOptions {
@@ -77,6 +77,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
   return {
     option,
     loader,
+    environmentBody: context.environmentBody,
     canCapture: () => fit !== undefined && reloading === undefined && !signal.aborted,
     ready: async (): Promise<boolean> => {
       if (reloading !== undefined) await reloading;
@@ -181,7 +182,7 @@ export type InstructionSession = ReturnType<typeof createInstructionSession>;
 
 function safePath(path: string): string {
   const escaped = sanitizeModelBoundText(scrubSecrets(path), { singleLine: true }).text;
-  const chars = [...sanitizeUntrustedInline(escaped)];
+  const chars = [...scrubConsentText(escaped)];
   return chars.length <= 120 ? chars.join('') : `${chars.slice(0, 119).join('')}…`;
 }
 

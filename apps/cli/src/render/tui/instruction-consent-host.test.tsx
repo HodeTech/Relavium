@@ -8,6 +8,7 @@ import { OwnedTtyInput, OwnedTtyOutput } from '../../test-support.js';
 import { ChatApp } from './chat-ink.js';
 import { createChatStore } from './chat-store.js';
 import {
+  instructionReviewText,
   openInstructionCard,
   prepareInstructionCard,
   reduceInstructionKey,
@@ -175,6 +176,76 @@ it('opens the changes first for a changed source and can switch to all held text
   await f.press('t');
   await vi.waitFor(() => expect(f.text()).toContain('Use the ordinary fixture.'));
   expect(f.store.getSnapshot().instructionConsent?.textKind).toBe('full');
+  await f.press('b');
+  await f.press(CTRL_N);
+  expect(await answer).toBe('skip');
+});
+
+it('masks changed rows whose credential label is on an unchanged line', async () => {
+  const f = mount(80, 24, false);
+  const oldToken = 'fixture-only-old-value';
+  const newToken = 'fixture-only-new-value';
+  const before = `x-api-key:\n${oldToken}\nRead the old guide.\n`;
+  const after = `x-api-key:\n${newToken}\nRead the new guide.\n`;
+  const answer = f.request([
+    {
+      ...question(after),
+      verdict: {
+        kind: 'needs_consent',
+        reasons: ['drift'],
+        diff: diffInstructionLines(before, after, 20),
+      },
+    },
+  ]);
+  void answer.catch(() => undefined);
+  await vi.waitFor(() => expect(f.text()).toContain('read the changes'));
+  await f.press('v');
+  await vi.waitFor(() => expect(f.text()).toContain('Read the new guide.'));
+  expect(f.text()).toContain('[REDACTED]');
+  expect(f.text()).toContain('Read the old guide.');
+  expect(f.text()).not.toContain(oldToken);
+  expect(f.text()).not.toContain(newToken);
+  await f.press('t');
+  await vi.waitFor(() => expect(f.text()).toContain('x-api-key:'));
+  expect(f.text()).not.toContain(newToken);
+  await f.press('b');
+  await f.press(CTRL_N);
+  expect(await answer).toBe('skip');
+});
+
+it('retains the scrub when the shown prefix ends inside a multiline credential', () => {
+  const head = 'Read the fixture.\nsk-ant-api03-fixtureprefixabc';
+  const original = head + '\nfixture-proof-tail9876\n';
+  expect(instructionReviewText(original, head.length)).not.toContain('fixtureprefixabc');
+});
+
+it('requires disclosure when a readable filename pushes the change summary off screen', async () => {
+  const f = mount(80, 24, false);
+  const name = `${'fixture-'.repeat(7)}/AGENTS.md`;
+  const removedTag = String.fromCodePoint(0xe0061);
+  const body = 'Read the guide.';
+  const answer = f.request([
+    {
+      ...question(body, name),
+      verdict: {
+        kind: 'needs_consent',
+        approvedAt: '2026-11-30T09:00:00Z',
+        reasons: ['drift'],
+        diff: diffInstructionLines('Prior text.', body, 20),
+      },
+    },
+    question(body, `notes${removedTag}/AGENTS.md`),
+  ]);
+  void answer.catch(() => undefined);
+  await vi.waitFor(() => expect(f.text()).toContain('Review the listed details before approving.'));
+  await f.press(CTRL_Y);
+  expect(f.store.getSnapshot().instructionConsent).toBeDefined();
+  await f.press('v');
+  await vi.waitFor(() => expect(f.text()).toContain('Why it asks: changed beyond the drift limit'));
+  await f.press('\t');
+  await vi.waitFor(() => expect(f.text()).toContain('notes\\u{e0061}/AGENTS.md'));
+  expect(f.text()).toContain('The file path contains hidden characters.');
+  expect(f.text()).not.toContain(removedTag);
   await f.press('b');
   await f.press(CTRL_N);
   expect(await answer).toBe('skip');

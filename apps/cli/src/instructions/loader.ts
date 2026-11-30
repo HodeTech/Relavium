@@ -109,7 +109,7 @@ export function measureInstructions(
   const kept = new Set<InstructionSource>();
   for (const [index, part] of parts.entries()) {
     if (shed.has(index)) continue;
-    tokens += part.grant;
+    tokens += part.textTokens;
     if (part.cut) truncated += 1;
     kept.add(part.source);
   }
@@ -286,7 +286,7 @@ export class InstructionLoader {
           autoAccepted.push({
             path: source.path,
             added: verdict.diff.added.length,
-            removed: verdict.diff.removed,
+            removed: verdict.diff.removed.length,
           });
       }
       if (verdict.kind === 'skipped') {
@@ -314,7 +314,7 @@ export class InstructionLoader {
             ),
             option.config,
           );
-    const anticipated = new Map(ifApproved?.parts.map((part) => [part.source, part.grant]));
+    const anticipated = new Map(ifApproved?.parts.map((part) => [part.source, part.bodyTokens]));
     const choice =
       questions.length === 0 || option.mode !== 'interactive'
         ? 'skip'
@@ -490,6 +490,7 @@ export class InstructionLoader {
       budget: planBudget(entries, option.config),
       ledger,
       notices: [],
+      consent: source.layer === 'global' ? snapshot.consent : 'declined',
     };
     return true;
   }

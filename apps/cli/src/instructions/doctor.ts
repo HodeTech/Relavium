@@ -15,6 +15,7 @@ import { compileIgnore } from '../render/tui/gitignore.js';
 import {
   discoverInstructions,
   GLOBAL_INSTRUCTION_ROOT,
+  INSTRUCTION_SKIP_LABEL,
   type InstructionSource,
 } from './discover.js';
 import { InstructionLedger } from './ledger.js';
@@ -107,14 +108,21 @@ export function checkInstructions(options: {
   const files = discoverInstructions(root, home, config).files;
   const sources = files.filter((file) => file.kind === 'source');
   const skipped = files.filter((file) => file.kind === 'skipped');
+  const snapshot = session?.loader.current();
+  const found = snapshot?.entries.length ?? files.length;
+  const sessionSkipped =
+    snapshot?.entries.flatMap((entry) =>
+      entry.status === 'skipped' ? [{ path: entry.source.path, reason: entry.reason }] : [],
+    ) ?? skipped;
+  const firstSkipped = sessionSkipped[0];
   const loaded = session?.facts().instructions.sources;
   const items: DoctorCheck[] = [
     check(
       'sources',
-      skipped.length > 0 ? 'warn' : 'ok',
-      files.length === 0
+      firstSkipped === undefined ? 'ok' : 'warn',
+      found === 0
         ? 'none found'
-        : `${String(files.length)} found${loaded === undefined ? '' : `, ${String(loaded)} loaded`}${skipped.length === 0 ? '' : `, ${String(skipped.length)} skipped (${safe(skipped[0]?.path ?? '')})`}`,
+        : `${String(found)} found${loaded === undefined ? '' : `, ${String(loaded)} loaded`}${firstSkipped === undefined ? '' : `, ${String(sessionSkipped.length)} skipped (${safe(firstSkipped.path)} · ${INSTRUCTION_SKIP_LABEL[firstSkipped.reason]})`}`,
     ),
   ];
 

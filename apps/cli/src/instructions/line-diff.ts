@@ -6,10 +6,10 @@ export type InstructionLineDiff =
   | { readonly kind: 'unknown' }
   | {
       readonly kind: 'known';
+      readonly previousLines: readonly string[];
       readonly lines: readonly string[];
       readonly added: readonly number[];
-      readonly removed: number;
-      readonly removedLines: readonly { readonly index: number; readonly text: string }[];
+      readonly removed: readonly number[];
       readonly changed: number;
     };
 
@@ -120,13 +120,10 @@ export function diffInstructionLines(
   const { added, removed } = changes(trace, deleted, inserted);
   return {
     kind: 'known',
+    previousLines: original,
     lines: raw,
     added: added.map((index) => index + start),
-    removed: removed.length,
-    removedLines: removed.map((index) => ({
-      index: index + start,
-      text: original[index + start] ?? '',
-    })),
+    removed: removed.map((index) => index + start),
     changed: Math.max(added.length, removed.length),
   };
 }

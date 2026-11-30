@@ -9,8 +9,12 @@ const CUT_MESSAGE_TOKENS = 40;
 
 export interface BudgetedInstruction {
   readonly source: InstructionSource;
-  /** A cut file consumes its grant including space reserved for the visible marker. */
+  /** Reserved selection budget, including space for the cut marker. */
   readonly grant: number;
+  /** Estimates of the retained file body, and of the body plus its cut marker. */
+  readonly bodyTokens: number;
+  readonly bodyLength: number;
+  readonly textTokens: number;
   readonly shedPriority: number;
   readonly cut: boolean;
   readonly text: string;
@@ -71,11 +75,26 @@ export function budgetInstructions(
       continue;
     }
     let text = source.model.text;
+    let bodyLength = text.length;
+    let bodyTokens = source.tokens;
+    let textTokens = bodyTokens;
     if (cut) {
       const body = cutBody(text, grant - CUT_MESSAGE_TOKENS);
-      text = `${body}\n[relavium: this file was cut after ${String(estimateTextTokens(body))} of ${String(source.tokens)} estimated tokens; the rest was not sent]`;
+      bodyLength = body.length;
+      bodyTokens = estimateTextTokens(body);
+      text = `${body}\n[relavium: this file was cut after ${String(bodyTokens)} of ${String(source.tokens)} estimated tokens; the rest was not sent]`;
+      textTokens = estimateTextTokens(text);
     }
-    parts.push({ source, grant, shedPriority: parts.length, cut, text });
+    parts.push({
+      source,
+      grant,
+      bodyTokens,
+      bodyLength,
+      textTokens,
+      shedPriority: parts.length,
+      cut,
+      text,
+    });
     remaining -= grant;
   }
   parts.sort(

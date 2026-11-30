@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -103,6 +104,21 @@ describe('the Home instruction template and quick doctor', () => {
     writeFileSync(join(project, 'AGENTS.md'), 'Use the repository guide.\n');
     expect(prepareInstructionInit(child, home)).toBeUndefined();
     expect(prepareInstructionInit(home, home)).toBeUndefined();
+  });
+
+  it('refuses approval when the reviewed directory has changed identity', () => {
+    const offer = prepareInstructionInit(child, home);
+    if (offer === undefined) throw new Error('Expected an instruction offer');
+    const moved = join(project, 'original');
+    expect(
+      offer.publish(() => {
+        renameSync(child, moved);
+        mkdirSync(child);
+      }),
+    ).toBe('changed');
+    expect(existsSync(join(child, 'AGENTS.md'))).toBe(false);
+    expect(existsSync(join(moved, 'AGENTS.md'))).toBe(false);
+    expect(existsSync(join(home, '.relavium'))).toBe(false);
   });
 
   it('runs ten local checks without writing approvals or executing a project command', () => {

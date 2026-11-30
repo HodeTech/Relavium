@@ -2,6 +2,7 @@ import type { InstructionSource } from '../instructions/discover.js';
 import type { InstructionConsentDelegate } from '../instructions/loader.js';
 import {
   CONTEXT_CONTROLS,
+  CONTEXT_ENVIRONMENT,
   CONTEXT_LOADING,
   CONTEXT_RETRY,
   CONTEXT_STEP,
@@ -9,6 +10,7 @@ import {
   contextApprovalSpec,
   contextDetail,
   contextDetailControls,
+  contextEnvironmentDetails,
   contextList,
   contextSpec,
   withdrawInstructionLine,
@@ -68,7 +70,7 @@ export function openContextPopup(
             CONTEXT_STEP.list,
             contextList(value),
             value.memoryOff === true ? [] : CONTEXT_CONTROLS,
-            value.rows.length === 0 ? false : 'details',
+            value.rows.length === 0 && value.environment === undefined ? false : 'details',
           );
         } catch (cause) {
           if (cause !== context.signal.reason) throw cause;
@@ -115,9 +117,18 @@ export function openContextPopup(
 
   const opened = host.openForUser(contextSpec(origin), {
     enter: (context, row) => {
-      const selected = find(row);
-      if (selected === undefined || read === undefined || context.stepIndex() !== CONTEXT_STEP.list)
+      if (read === undefined || context.stepIndex() !== CONTEXT_STEP.list) return;
+      if (row?.id === CONTEXT_ENVIRONMENT && read.environment !== undefined) {
+        context.setContent(
+          CONTEXT_STEP.detail,
+          contextEnvironmentDetails(read.environment),
+          contextDetailControls(),
+        );
+        context.goToStep(CONTEXT_STEP.detail);
         return;
+      }
+      const selected = find(row);
+      if (selected === undefined) return;
       detailed = selected;
       context.setContent(
         CONTEXT_STEP.detail,

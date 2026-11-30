@@ -13,6 +13,7 @@ import {
 import { estimateTextTokens, scrubSecrets } from '@relavium/llm';
 import { sanitizeModelBoundText } from '@relavium/shared';
 
+import { resolveWorkRoot } from '../config/work-root.js';
 import { instructionLabel, type InstructionBudget } from '../instructions/budget.js';
 import type { InstructionLayer } from '../instructions/discover.js';
 
@@ -111,7 +112,10 @@ function boundedWorkspaceLabel(cwd: string, home: string): string {
   ) {
     return '<other-user>';
   }
-  const name = basename(cwd);
+  return boundedWorkspacePath(basename(cwd));
+}
+
+function boundedWorkspacePath(name: string): string {
   if (name === '') return 'unknown';
   const scrubbed = scrubSecrets(
     sanitizeModelBoundText(scrubSecrets(name), { singleLine: true }).text,
@@ -267,6 +271,7 @@ function tailObservation(
 
 export interface ChatRequestContext {
   readonly source: RequestContextSource;
+  readonly environmentBody: string;
   readonly environmentTokens: number;
   readonly fork: () => ChatRequestContext;
   readonly claimFirstSend: () => string | undefined;
@@ -287,7 +292,7 @@ function sectionContent(text: string): SectionContent {
 
 function instructionSections(nonce: string, budget: InstructionBudget): RequestContextSection[] {
   const sections: RequestContextSection[] = budget.parts.map(
-    ({ source, text, cut, shedPriority }, index) => {
+    ({ source, text, textTokens, cut, shedPriority }, index) => {
       const rule = source.layer === 'rule' || source.layer === 'rules';
       const origin = rule ? 'rule file' : 'instruction file';
       const attrs = { first: index === 0, path: instructionLabel(source), layer: source.layer };
@@ -300,17 +305,10 @@ function instructionSections(nonce: string, budget: InstructionBudget): RequestC
         instructionIndex: index,
         shedPriority,
         normal: sectionContent(
-          frameRequestContext(
-            nonce,
-            origin,
-            text,
-            advisory,
-            cut ? estimateTextTokens(text) : source.tokens,
-            {
-              ...attrs,
-              cut: cut ? 'partial' : false,
-            },
-          ),
+          frameRequestContext(nonce, origin, text, advisory, textTokens, {
+            ...attrs,
+            cut: cut ? 'partial' : false,
+          }),
         ),
         cut: sectionContent(frameRequestContext(nonce, origin, '', '', 0, { ...attrs, cut: true })),
       };
@@ -363,16 +361,24 @@ export function createChatRequestContext(
       ? zone
       : 'unknown';
   const physicalHome = resolvedHome(home);
+  const project = isAbsolute(cwd) ? resolveWorkRoot(cwd, home) : undefined;
   const noProject =
-    isAbsolute(cwd) && (isNoProjectDirectory(cwd, home) || isNoProjectDirectory(cwd, physicalHome));
+    project?.via === 'none' ||
+    (isAbsolute(cwd) &&
+      (isNoProjectDirectory(cwd, home) || isNoProjectDirectory(cwd, physicalHome)));
+  const directory =
+    project === undefined || noProject
+      ? '.'
+      : relative(project.root, project.cwd).split(sep).join('/') || '.';
   const body = [
     'os: ' + os,
     'arch: ' + arch,
     'shell: ' + shellFamily(process.env['SHELL']),
     'runner: ' + runner(),
     'timezone: ' + resolvedTimeZone,
-    'workspace: ' + (noProject ? 'unknown' : boundedWorkspaceLabel(cwd, physicalHome)),
-    'directory: .',
+    'workspace: ' +
+      (noProject ? 'unknown' : boundedWorkspaceLabel(project?.root ?? cwd, physicalHome)),
+    'directory: ' + boundedWorkspacePath(directory),
   ].join('\n');
   const nonce = randomBytes(8).toString('hex');
   const bodyTokens = estimateTextTokens(body);
@@ -394,6 +400,7 @@ export function createChatRequestContext(
     stable: RequestContextCapture,
   ): ChatRequestContext {
     return {
+      environmentBody: body,
       environmentTokens,
       // A staged model switch shares the nonce and held frames while leaving the active view alone.
       fork: () => projection(projectedBudget, projectedSections, stable),

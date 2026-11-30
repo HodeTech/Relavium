@@ -89,6 +89,28 @@ describe('the host request-context boundary', () => {
     expect(host.claimFirstSend()).toBeUndefined();
   });
 
+  it('reports the work root and relative directory without their absolute ancestors', () => {
+    const root = mkdtempSync(join(tmpdir(), 'relavium-context-root-'));
+    try {
+      const home = join(root, 'users', 'operator');
+      const project = join(root, 'fixture-repository');
+      const directory = join(project, 'packages', 'test-fixture');
+      mkdirSync(home, { recursive: true });
+      mkdirSync(join(project, '.git'), { recursive: true });
+      mkdirSync(directory, { recursive: true });
+      const host = createChatRequestContext(directory, Date.now, home, 'UTC');
+      expect(host.environmentBody).toContain(
+        'workspace: fixture-repository\ndirectory: packages/test-fixture',
+      );
+      expect(host.environmentBody).not.toContain(root);
+      const [section] = host.source({ operation: 'idle', turnPolicy: undefined }).sections;
+      if (section === undefined) throw new Error('Expected an environment frame');
+      expect(unwrapUntrusted(section)).toContain(host.environmentBody);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('escapes a source name without admitting new attributes', () => {
     const frame = frameRequestContext(
       '0123456789abcdef',

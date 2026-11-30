@@ -2,9 +2,15 @@ import { createHash } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { writeAuthoredFile } from '../authoring/authoring.js';
 import { resolveWorkRoot, workRootChain, type WorkRoot } from '../config/work-root.js';
 import { inspectProjectJail } from '../permissions/instruction-file-state.js';
+import {
+  DIRECTORY_CHANGED,
+  WRITTEN_ELSEWHERE,
+  createReviewedExclusive,
+  verifyPlaced,
+  type FileIdentity,
+} from '../process/forced-write.js';
 import { discoverInstructions, PROJECT_INSTRUCTION_FILE } from './discover.js';
 import { InstructionLedger } from './ledger.js';
 import { projectFacts, type ProjectFacts } from './project-facts.js';
@@ -153,25 +159,33 @@ export function prepareInstructionInit(
   const content = instructionSkeleton(projectFacts(root.cwd, home));
   const sha256 = createHash('sha256').update(content, 'utf8').digest('hex');
   const path = join(root.cwd, PROJECT_INSTRUCTION_FILE);
+  const guard = () => {
+    const current = inspectProjectJail(root.cwd, home);
+    if (
+      current === undefined ||
+      current.directory.dev !== pinned.directory.dev ||
+      current.directory.ino !== pinned.directory.ino
+    )
+      throw new Error(DIRECTORY_CHANGED);
+  };
 
   return {
     content,
     publish: (admit) => {
       admit();
+      let created: FileIdentity;
       try {
         const checked = resolveWorkRoot(cwd, home);
-        const current = inspectProjectJail(root.cwd, home);
+        if (checked.key !== root.key || checked.cwd !== root.cwd) return 'changed';
+        guard();
+        if (hasProjectInstructions(checked)) return 'exists';
+        created = createReviewedExclusive(path, content, guard);
+      } catch (cause) {
         if (
-          checked.key !== root.key ||
-          checked.cwd !== root.cwd ||
-          current === undefined ||
-          current.directory.dev !== pinned.directory.dev ||
-          current.directory.ino !== pinned.directory.ino
+          cause instanceof Error &&
+          (cause.message === DIRECTORY_CHANGED || cause.message === WRITTEN_ELSEWHERE)
         )
           return 'changed';
-        if (hasProjectInstructions(checked)) return 'exists';
-        writeAuthoredFile(path, PROJECT_INSTRUCTION_FILE, content, false, { pinDirectory: true });
-      } catch (cause) {
         return errno(cause) === 'EEXIST' ? 'exists' : 'failed';
       }
       const captured = discoverInstructions(root, home, {
@@ -186,6 +200,11 @@ export function prepareInstructionInit(
           source.sha256 === sha256,
       );
       if (captured?.kind !== 'source') return 'changed';
+      try {
+        verifyPlaced(path, created, guard);
+      } catch {
+        return 'changed';
+      }
       return new InstructionLedger(home, now).approve([captured], 'init') === 'saved'
         ? 'saved'
         : 'session_only';

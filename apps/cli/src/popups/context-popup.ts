@@ -1,13 +1,13 @@
-import { scrubSecrets } from '@relavium/llm';
-
-import type { InstructionSkipReason, InstructionSource } from '../instructions/discover.js';
+import { INSTRUCTION_SKIP_LABEL, type InstructionSource } from '../instructions/discover.js';
 import type { InstructionConsentRequest } from '../instructions/loader.js';
 import { formatTokensCompact } from '../render/notation.js';
 import {
   instructionApprovalDisclosure,
   instructionDiffCount,
   instructionDiffRows,
+  instructionDisplayPath,
   instructionDisplayText,
+  instructionReviewText,
   instructionSize,
 } from '../render/tui/instruction-consent-card.js';
 import { MEMORY_OFF_CONTEXT, type ContextReading, type ContextRow } from './context-port.js';
@@ -23,26 +23,11 @@ export const CONTEXT_LOADING: PopupContent = {
 };
 const RELOAD = { key: 'r', verb: 'reload' } as const;
 export const CONTEXT_RETRY = [RELOAD];
+export const CONTEXT_ENVIRONMENT = 'environment';
 const COPY = { key: 'c', verb: 'copy report' } as const;
 const APPROVE = { key: 'a', verb: 'approve this text', short: 'approve' } as const;
 const WITHDRAW = { key: 't', verb: 'withdraw approval', short: 'withdraw' } as const;
 const NUMBER = new Intl.NumberFormat('en-US');
-
-const SKIPPED: Readonly<Record<InstructionSkipReason, string>> = {
-  by_choice: 'by choice',
-  not_approved: 'not approved (headless)',
-  revoked: 'revoked',
-  unreadable: 'unreadable',
-  not_regular: 'not a regular file',
-  too_large: 'too large',
-  not_text: 'not text',
-  outside_root: 'outside project',
-  empty: 'empty',
-  changed_while_reading: 'changed while reading',
-  bad_header: 'bad header',
-  over_budget: 'no room in the budget',
-  off: 'off',
-};
 
 export function contextHeading(reading: ContextReading): string {
   if (reading.memoryOff === true) return MEMORY_OFF_CONTEXT;
@@ -63,7 +48,7 @@ function sourceStatus(row: ContextRow): string {
   if (row.entry.status === 'skipped') {
     return row.entry.reason === 'revoked'
       ? 'withdrawn · asks next time'
-      : `skipped · ${SKIPPED[row.entry.reason]}`;
+      : `skipped · ${INSTRUCTION_SKIP_LABEL[row.entry.reason]}`;
   }
   if (row.omitted) return 'skipped · no room in the budget';
   const { verdict } = row.entry;
@@ -96,7 +81,7 @@ export function contextList(reading: ContextReading): PopupContent {
   const header = contextHeading(reading);
   const location =
     reading.snapshot?.root?.via === 'none' ? 'This is not a project folder.' : undefined;
-  if (reading.rows.length === 0)
+  if (reading.rows.length === 0 && reading.environment === undefined)
     return { kind: 'report', lines: location === undefined ? [header] : [header, location] };
   const rows: PopupListRow[] = [{ id: 'header', label: header, section: true, enabled: false }];
   if (location !== undefined)
@@ -113,19 +98,34 @@ export function contextList(reading: ContextReading): PopupContent {
     const controls = [RELOAD, ...contextDetailControls(row)];
     rows.push({
       id: String(index),
-      label: instructionDisplayText(source.path),
-      detail: statusSuffix(row),
+      label: instructionDisplayPath(source.path),
+      detail:
+        row.modelTokens === undefined
+          ? statusSuffix(row)
+          : `${statusSuffix(row)} · ~${formatTokensCompact(row.modelTokens)} tokens`,
       enterVerb: 'details',
       controls,
     });
   }
+  if (reading.environment !== undefined)
+    rows.push({
+      id: CONTEXT_ENVIRONMENT,
+      label: 'Environment',
+      detail: `~${formatTokensCompact(reading.environment.tokens)} tokens`,
+      enterVerb: 'details',
+      controls: [RELOAD, COPY],
+    });
   return { kind: 'list', rows };
 }
 
 export const CONTEXT_CONTROLS = [RELOAD, COPY] as const;
 
-export function contextDetailControls(row: ContextRow) {
-  return [COPY, ...(row.mayApprove ? [APPROVE] : []), ...(row.mayWithdraw ? [WITHDRAW] : [])];
+export function contextDetailControls(row?: ContextRow) {
+  return [
+    COPY,
+    ...(row?.mayApprove === true ? [APPROVE] : []),
+    ...(row?.mayWithdraw === true ? [WITHDRAW] : []),
+  ];
 }
 
 export function contextCopy(reading: ContextReading): readonly string[] {
@@ -138,21 +138,40 @@ export function contextCopy(reading: ContextReading): readonly string[] {
         source.kind === 'source'
           ? ` · ${source.sha256} · ${NUMBER.format(source.tokens)} estimated tokens`
           : '';
-      return `${instructionDisplayText(source.path)} · ${statusSuffix(row)}${identifier}`;
+      const sent = row.modelTokens === undefined ? '' : ` · ${NUMBER.format(row.modelTokens)} sent`;
+      return `${instructionDisplayPath(source.path)} · ${statusSuffix(row)}${identifier}${sent}`;
     }),
+    ...(reading.environment === undefined
+      ? []
+      : [`Environment · ${NUMBER.format(reading.environment.tokens)} estimated tokens`]),
   ];
+}
+
+export function contextEnvironmentDetails(environment: NonNullable<ContextReading['environment']>) {
+  return {
+    kind: 'report',
+    lines: [
+      `Environment · ${NUMBER.format(environment.tokens)} estimated tokens`,
+      'These host facts travel with the request to your model provider.',
+      ...environment.body
+        .split('\n')
+        .flatMap((line) => wrapPopupText(instructionDisplayText(line))),
+    ],
+  } as const satisfies PopupContent;
 }
 
 export function contextDetail(row: ContextRow, reading: ContextReading): PopupContent {
   const { source } = row.entry;
-  const lines = [instructionDisplayText(source.path), statusSuffix(row)];
+  const lines = [instructionDisplayPath(source.path), statusSuffix(row)];
   if (source.kind === 'source') {
     if (source.linkTarget !== undefined)
-      lines.push(`Resolves to ${instructionDisplayText(source.linkTarget)}`);
+      lines.push(`Resolves to ${instructionDisplayPath(source.linkTarget)}`);
     lines.push(
       `SHA-256 ${source.sha256.slice(0, 12)}`,
       `${instructionSize(source.bytes.length)} · ${NUMBER.format(source.tokens)} estimated tokens`,
     );
+    if (row.modelTokens !== undefined && row.cut)
+      lines.push(`Sent ${NUMBER.format(row.modelTokens)} estimated tokens after the cut`);
     const approval = row.exact ?? row.baseline;
     if (approval !== undefined) {
       lines.push(`Approved ${approval.ts.slice(0, 10)} · ${approval.sha256.slice(0, 12)}`);
@@ -180,8 +199,10 @@ export function contextDetail(row: ContextRow, reading: ContextReading): PopupCo
       lines.push('Disk text since approval', ...instructionDiffRows(diskDiff));
     else if (row.changed && diskDiff?.kind === 'unknown')
       lines.push('Disk edits exceed the bounded comparison.');
-    if (row.modelText !== undefined) {
-      lines.push('', 'Model-bound text', ...scrubSecrets(row.modelText).split('\n'));
+    if (row.modelText !== undefined && row.modelBodyLength !== undefined) {
+      const body = instructionReviewText(source.model.text, row.modelBodyLength);
+      const marker = row.modelText.slice(row.modelBodyLength);
+      lines.push('', 'Model-bound text', ...(body + marker).split('\n'));
     } else if (row.entry.status === 'loaded') {
       lines.push('This file’s text is outside the current request budget.');
     }
@@ -242,7 +263,7 @@ export function withdrawInstructionLine(source: InstructionSource): PopupContent
   return {
     kind: 'report',
     lines: [
-      instructionDisplayText(source.path),
+      instructionDisplayPath(source.path),
       source.layer === 'global'
         ? 'Future headless runs will ask for a fresh approval. Interactive chats still use your global instructions.'
         : 'This chat will drop the file before its next turn. A new load will ask for approval.',

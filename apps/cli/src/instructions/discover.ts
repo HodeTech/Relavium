@@ -48,6 +48,22 @@ export type InstructionSkipReason =
   | 'over_budget'
   | 'off';
 
+export const INSTRUCTION_SKIP_LABEL: Readonly<Record<InstructionSkipReason, string>> = {
+  by_choice: 'by choice',
+  not_approved: 'not approved (headless)',
+  revoked: 'approval withdrawn',
+  unreadable: 'unreadable',
+  not_regular: 'not a regular file',
+  too_large: 'too large',
+  not_text: 'not text',
+  outside_root: 'outside project',
+  empty: 'empty',
+  changed_while_reading: 'changed while reading',
+  bad_header: 'bad header',
+  over_budget: 'no room in the budget',
+  off: 'off',
+};
+
 interface InstructionLocation {
   readonly layer: InstructionLayer;
   readonly path: string;

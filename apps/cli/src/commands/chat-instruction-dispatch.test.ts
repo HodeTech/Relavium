@@ -72,7 +72,10 @@ it.each([false, true])(
         '    max_attempts: 1',
       ].join('\n'),
     );
-    writeFileSync(join(cwd, 'AGENTS.md'), (HELD + '\n').repeat(160));
+    writeFileSync(
+      join(cwd, 'AGENTS.md'),
+      send ? (HELD + '\n').repeat(160) : `${HELD}\n${'x'.repeat(20_000)}`,
+    );
     vi.stubEnv('HOME', home);
     vi.stubEnv('USERPROFILE', home);
     const client = createClient(':memory:');
@@ -133,7 +136,7 @@ it.each([false, true])(
       expect(contextEvents).toHaveLength(send ? 2 : 1);
       expect(contextEvents[0]?.instructions).toMatchObject({
         sources: 1,
-        truncated: 0,
+        truncated: send ? 0 : 1,
         skipped: 0,
       });
       if (send) {
@@ -147,6 +150,7 @@ it.each([false, true])(
         expect(region(requests[0])).not.toContain(HELD);
       } else {
         expect(requests).toEqual([]);
+        expect(contextEvents[0]?.instructions?.tokens).toBeLessThan(60);
       }
       expect(out()).not.toContain(HELD);
     } finally {

@@ -1,5 +1,6 @@
 import { sanitizeModelBoundText } from '@relavium/shared';
 
+import { budgetInstructions } from '../../../instructions/budget.js';
 import type { InstructionSource } from '../../../instructions/discover.js';
 import {
   measureInstructions,
@@ -55,12 +56,7 @@ const snapshot: InstructionSnapshot = {
   entries: [entry],
   paths: [],
   notices: [],
-  budget: {
-    parts: [{ source, text: body, grant: 8, shedPriority: 0, cut: false }],
-    omitted: [],
-    footer: undefined,
-    tokens: 8,
-  },
+  budget: budgetInstructions([source], { maxTokens: 8_000, maxFileTokens: 4_000 }),
   chainCut: false,
   ledger: undefined,
   consent: 'ledger',
@@ -81,6 +77,7 @@ export const contextSurfacePort: ContextPort = {
   read: () =>
     Promise.resolve({
       snapshot,
+      environment: { body: 'workspace: fixture\ndirectory: .', tokens: 140 },
       rows: [
         { entry, changed: false, cut: false, omitted: false, mayApprove: false, mayWithdraw: true },
       ],
