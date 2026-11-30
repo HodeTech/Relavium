@@ -245,7 +245,15 @@ describe('canonical wire matrix through installed SDK HTTP (W8 Step 3)', () => {
           canonicalWireExchange(provider, method, 'cache', false),
         ]);
         try {
-          const instance = adapter(provider, replay);
+          const bodies: Uint8Array[] = [];
+          const instance = adapter(provider, {
+            ...replay,
+            async fetch(input, init) {
+              const request = new Request(input, init);
+              bodies.push(new Uint8Array(await request.clone().arrayBuffer()));
+              return replay.fetch(request);
+            },
+          });
           for (const enabled of [true, false]) {
             const result = await call(
               instance,
@@ -256,18 +264,26 @@ describe('canonical wire matrix through installed SDK HTTP (W8 Step 3)', () => {
                   {
                     role: 'user',
                     content: [
-                      { type: 'text', text: 'Prefix. ', cacheBreakpoint: true },
+                      {
+                        type: 'text',
+                        text: 'Prefix. ',
+                        ...(enabled || provider === 'anthropic'
+                          ? { cacheBreakpoint: true as const }
+                          : {}),
+                      },
                       { type: 'text', text: 'Return JSON.' },
                     ],
                   },
                 ],
-                cache: { enabled },
+                ...(enabled || provider === 'anthropic' ? { cache: { enabled } } : {}),
               },
               method,
             );
             expect(result.content).toEqual([{ type: 'text', text: '{"ok":true}' }]);
             assertUsage(provider, result);
           }
+          expect(bodies).toHaveLength(2);
+          if (provider !== 'anthropic') expect(bodies[0]).toEqual(bodies[1]);
         } finally {
           assertConsumed(replay);
         }
