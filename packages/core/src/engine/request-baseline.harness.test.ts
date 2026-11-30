@@ -79,6 +79,7 @@ interface Scenario {
   readonly memory?: Agent['memory'];
   readonly afterTwoTurns?: 'resume' | 'pause' | 'compact';
   readonly saturateReceipts?: true;
+  readonly notesChange?: true;
   readonly seedTurns?: number;
 }
 
@@ -152,21 +153,20 @@ async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
   const source: RequestContextSource = ({ operation }) => {
     captures += 1;
     const frame = resumed ? region + 'New synthetic capture after resume.' : region;
-    const regionTokens = estimateTextTokens(frame);
-    if (operation === 'idle') {
-      return {
-        sections: [markUntrusted(frame)],
-        sectionTokens: [regionTokens],
-        stableCount: 1,
-        tokens: regionTokens,
-      };
-    }
+    const sections = [frame];
+    if (scenario.notesChange === true)
+      sections.push(`Notes fixture version ${activeTurn < 3 ? 'one' : 'two'}.`);
+    const sectionTokens = sections.map(estimateTextTokens);
+    const context = {
+      sections: sections.map(markUntrusted),
+      sectionTokens,
+      stableCount: 1,
+      tokens: sectionTokens.reduce((sum, value) => sum + value, 0),
+    };
+    if (operation === 'idle') return context;
     captureTime.push((performance.now() - accepted) * 1_000);
     return {
-      sections: [markUntrusted(frame)],
-      sectionTokens: [regionTokens],
-      stableCount: 1,
-      tokens: regionTokens,
+      ...context,
       tail: {
         date: '2026-11-30',
         weekday: 'Monday',
@@ -429,6 +429,7 @@ async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
     const sameTurn = requestTurns[index] === requestTurns[index - 1];
     const toolsChanged = request.tools?.length !== previousRequest?.tools?.length;
     const resume = scenario.afterTwoTurns === 'resume' && index === 2;
+    const notesChanged = scenario.notesChange === true && !sameTurn && requestTurns[index] === 3;
     const receiptNoticeChanged = receiptNotice !== previousReceiptNotice;
     previousReceiptNotice = receiptNotice;
     if (arm === 'B' && sameTurn && !summarize && previousRequest !== undefined)
@@ -438,6 +439,7 @@ async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
       !sameTurn &&
       !summarize &&
       !resume &&
+      !notesChanged &&
       !toolsChanged &&
       !receiptNoticeChanged &&
       !receiptGap &&
@@ -452,6 +454,7 @@ async function measureBaseline(scenario: Scenario, arm: 'A' | 'B' = 'A') {
       [previousRequest === undefined, 'first request'],
       [summarize, 'compaction'],
       [resume, 'context rebuilt on resume'],
+      [notesChanged, 'Notes changed'],
       [toolsChanged, 'advertised tools'],
       [receiptNoticeChanged, 'receipt notice'],
       [sameTurn, 'tool round'],
@@ -612,6 +615,19 @@ it.skipIf(timingsPath === undefined)(
   },
   30_000,
 );
+
+it('simulates exactly one history cache miss when Notes change after an unchanged stable block', async () => {
+  const report = await measureBaseline({ label: 'notes change', notesChange: true }, 'B');
+  const full = report.cacheSim.find(({ policy }) => policy === 'full');
+  if (full === undefined) throw new Error('The full cache policy is required');
+  expect(report.providerPrefixes.filter(({ reason }) => reason === 'Notes changed')).toHaveLength(
+    1,
+  );
+  expect(full.read[1]).toBeGreaterThan(report.throughRegion);
+  expect(full.read[2]).toBe(report.throughRegion);
+  expect(full.written[2]).toBeGreaterThan(0);
+  expect(full.read[3]).toBeGreaterThan(report.throughRegion);
+});
 
 it('simulates stable and history reads for the first three real session requests', async () => {
   const cases = [];
