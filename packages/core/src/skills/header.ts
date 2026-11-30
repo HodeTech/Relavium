@@ -41,6 +41,7 @@ export type RuleHeader =
   | {
       readonly ok: true;
       readonly mode: RuleMode;
+      readonly paths: readonly string[];
       readonly patterns: readonly LoadedGlob[];
       readonly bodyOffset: number;
     }
@@ -149,6 +150,7 @@ export function parseRuleHeader(text: string): RuleHeader {
     return {
       ok: true,
       mode: 'always',
+      paths: [],
       patterns: [],
       bodyOffset: text.startsWith('\uFEFF') ? 1 : 0,
     };
@@ -158,7 +160,7 @@ export function parseRuleHeader(text: string): RuleHeader {
   if (Object.keys(mapping.record).some((key) => key !== 'paths'))
     return { ok: false, fault: 'unknown_key' };
   if (!Object.hasOwn(mapping.record, 'paths'))
-    return { ok: true, mode: 'always', patterns: [], bodyOffset: header.bodyOffset };
+    return { ok: true, mode: 'always', paths: [], patterns: [], bodyOffset: header.bodyOffset };
 
   const paths = Paths.safeParse(mapping.record['paths']);
   if (!paths.success) return { ok: false, fault: 'paths_not_list' };
@@ -176,6 +178,7 @@ export function parseRuleHeader(text: string): RuleHeader {
   return {
     ok: true,
     mode: patterns.length === 0 ? 'manual' : 'scoped',
+    paths: paths.data,
     patterns,
     bodyOffset: header.bodyOffset,
   };

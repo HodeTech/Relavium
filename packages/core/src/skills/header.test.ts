@@ -61,6 +61,7 @@ describe('rule header', () => {
     expect(parseRuleHeader('\uFEFFUse short examples.')).toEqual({
       ok: true,
       mode: 'always',
+      paths: [],
       patterns: [],
       bodyOffset: 1,
     });

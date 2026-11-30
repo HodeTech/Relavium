@@ -396,6 +396,8 @@ export interface SessionDeps {
   readonly askUser?: AskUserDelegate;
   readonly notes?: NotesSessionPort;
   readonly skills?: SkillSessionPort;
+  /** Whether this submission explicitly requires its selected host context at egress. */
+  readonly requiresRequestContext?: () => boolean;
   /** Within-turn tool-loop bounds passed to the turn core (default {@link DEFAULT_AGENT_TURN_LIMITS}). */
   readonly limits?: AgentTurnLimits;
   /** The session hard turn cap (default {@link DEFAULT_SESSION_MAX_TURNS}); absent ⇒ the default. An integer 1 to 1,000: a value outside the bounds (0 included) is refused at construction, never clamped (ADR-0136 §1). */
@@ -2290,6 +2292,15 @@ export class AgentSession {
                 windowTokens: authoritativeContextWindow(first),
               });
             }
+            if (
+              this.#deps.requiresRequestContext?.() === true &&
+              this.#requestContext?.requiredContext !== true
+            )
+              throw new AgentTurnError(
+                'validation',
+                'The requested context does not fit. No message was sent.',
+                false,
+              );
             cacheEnabled = this.#proposeCacheMarks(plan.entries);
             return this.#decorateMessages(this.#requestContext);
           }

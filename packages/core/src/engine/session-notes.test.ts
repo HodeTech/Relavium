@@ -38,6 +38,7 @@ function rig(
   memoryless = false,
   errorEcho?: string,
   context: RequestContextSource = noRequestContext,
+  requireContext = false,
 ) {
   const events: SessionStreamEvent[] = [];
   const requests: LlmRequest[] = [];
@@ -97,6 +98,7 @@ function rig(
       tools: BUILTIN_TOOLS,
       limits: DEFAULT_AGENT_TURN_LIMITS,
       requestContext: context,
+      ...(requireContext ? { requiresRequestContext: () => true } : {}),
       reserveEffectTurnKey: () => ++key,
       keyFor: () => 'inert-fixture-key',
       sleep: () => Promise.resolve(),
@@ -201,6 +203,24 @@ describe('Notes at the session boundary', () => {
     expect(JSON.stringify(events)).not.toContain(region);
     expect(events.find(({ type }) => type === 'session:turn_completed')).toMatchObject({
       error: { code: 'validation', message: 'The request may exceed the model context window.' },
+    });
+  });
+
+  it('does not send a submission whose explicitly requested context is absent', async () => {
+    const { session, requests, events } = rig(
+      {},
+      false,
+      undefined,
+      () => ({ sections: [], sectionTokens: [], tokens: 0, stableCount: 0 }),
+      true,
+    );
+    await session.sendMessage('This action requires the selected context.');
+    expect(requests).toEqual([]);
+    expect(events.find(({ type }) => type === 'session:turn_completed')).toMatchObject({
+      error: {
+        code: 'validation',
+        message: 'The requested context does not fit. No message was sent.',
+      },
     });
   });
 });
