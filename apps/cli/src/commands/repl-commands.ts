@@ -67,6 +67,7 @@ export interface ReplCommandContext {
   /** The counts a plain chat prints when there is no /context popup host. */
   readonly showContext?: () => void | Promise<void>;
   readonly showNotes?: () => void;
+  readonly showSkills?: (input: string) => void | Promise<void>;
   readonly remember?: (text: string, global: boolean) => void;
   /**
    * `/permissions` where there is no popup to open ([ADR-0137](../../../../docs/decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md)
@@ -400,6 +401,27 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       description: 'Show the agent this chat is bound to.',
       surface: 'popup',
     }),
+  },
+  {
+    name: 'skills',
+    label: 'Skills',
+    effect: 'read',
+    rest: true,
+    run: (ctx, args) => ctx.showSkills?.(args[0] ?? ''),
+    placements: {
+      home: {
+        group: 'work',
+        rank: 45,
+        description: 'Browse project and global skills and rules.',
+        surface: 'popup',
+      },
+      ...inChats({
+        group: 'inspect',
+        rank: 35,
+        description: 'Browse skills and rules, or use a skill by name.',
+        surface: 'popup',
+      }),
+    },
   },
   {
     name: 'workflows',

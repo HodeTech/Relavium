@@ -11,12 +11,13 @@ import {
   type InstructionNoticeFact,
   type InstructionSnapshot,
 } from '../instructions/loader.js';
-import type { InstructionSource } from '../instructions/discover.js';
+import { readNestedInstruction, type InstructionSource } from '../instructions/discover.js';
 import type { InstructionsOption } from '../instructions/options.js';
 import { formatLineChanges } from '../render/notation.js';
 import { redactSourceExcerpt } from '../render/sanitize.js';
 import { scrubConsentText } from '../render/tui/run-card-model.js';
 import type { ChatRequestContext } from './request-context-port.js';
+import { SkillTouches } from '../skills/touch.js';
 
 interface InstructionSessionOptions {
   readonly cwd: string;
@@ -31,6 +32,7 @@ interface InstructionSessionOptions {
 
 type ContextFit = ReturnType<ChatRequestContext['fitInstructions']>;
 const retainedLoaders = new WeakMap<ChatRequestContext, InstructionLoader>();
+const touchBySnapshot = new WeakMap<InstructionSnapshot, SkillTouches>();
 
 /** Per-surface custody of a loader and its current model projection. The loader itself can be reseated. */
 export function createInstructionSession(opts: InstructionSessionOptions) {
@@ -51,6 +53,33 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
   if (option.mode === 'off') context.fitInstructions(undefined, undefined);
 
   function project(snapshot: InstructionSnapshot): void {
+    context.skills?.setInventory(
+      snapshot.skills,
+      (item) => {
+        if (
+          snapshot.root === undefined ||
+          option.mode === 'off' ||
+          item.rootKey !== snapshot.root.key
+        )
+          return undefined;
+        let path: string;
+        try {
+          path = decodeURIComponent(item.relPath);
+        } catch {
+          return undefined;
+        }
+        const source = readNestedInstruction(
+          snapshot.root,
+          opts.home ?? homedir(),
+          path,
+          option.config.extraFiles,
+        );
+        return source !== undefined && loader.canRestoreAdditional(source, option)
+          ? source
+          : undefined;
+      },
+      (source, body, skill) => loader.projectActiveIncludes(source, body, option, skill),
+    );
     fit = context.fitInstructions(snapshot.budget, window, snapshot.root);
   }
 
@@ -84,6 +113,26 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
   return {
     option,
     loader,
+    touchFile: async (canonical: string, sameTurn: boolean, callerSignal?: AbortSignal) => {
+      const current = loader.current();
+      const actor = context.skills;
+      if (
+        current?.root === undefined ||
+        actor === undefined ||
+        option.mode === 'off' ||
+        signal.aborted
+      )
+        return undefined;
+      const active = callerSignal === undefined ? signal : AbortSignal.any([signal, callerSignal]);
+      let touches = touchBySnapshot.get(current);
+      if (touches === undefined) {
+        touches = new SkillTouches(current.root, opts.home ?? homedir(), option.config.extraFiles);
+        touchBySnapshot.set(current, touches);
+      }
+      return touches.touch(actor, canonical, sameTurn, active, (sources) =>
+        loader.admitTouched(sources, option, active),
+      );
+    },
     get environmentBody() {
       return context.environmentBody;
     },
@@ -111,8 +160,14 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
         fit === undefined ? undefined : loader.current(),
         fit?.shed ?? new Set(),
       ),
+      rules: measureInstructions(
+        fit === undefined ? undefined : loader.current(),
+        fit?.shed ?? new Set(),
+        true,
+      ),
       environmentTokens: context.environmentTokens,
       totalTokens: fit?.totalTokens ?? context.environmentTokens,
+      skills: context.skillFacts(),
     }),
     claimNotices: (): readonly InstructionNoticeFact[] => {
       const current = loader.current();
@@ -175,6 +230,17 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
         });
       const next = loader.current();
       if (result === 'saved' && next !== undefined) project(next);
+      return result;
+    },
+    approveSkillSource: async (
+      path: string,
+      confirm: InstructionConsentDelegate,
+      callerSignal: AbortSignal,
+    ) => {
+      const active = AbortSignal.any([signal, callerSignal]);
+      const result = await loader.approveSkillSource(path, option, confirm, active);
+      const snapshot = loader.current();
+      if (result === 'saved' && snapshot !== undefined) project(snapshot);
       return result;
     },
     withdraw: (source: InstructionSource): boolean => {

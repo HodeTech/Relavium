@@ -30,6 +30,7 @@ function spyContext(): { ctx: ReplCommandContext; calls: () => Map<string, numbe
     showCost: vi.fn(),
     showContext: vi.fn(),
     showNotes: vi.fn(),
+    showSkills: vi.fn(),
     remember: vi.fn(),
     managePermissions: vi.fn(),
     runDoctor: vi.fn(),
@@ -74,6 +75,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'cost',
       'details',
       'agent',
+      'skills',
       'workflows',
       'doctor',
       'help',
@@ -208,7 +210,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
 
   it('replCommandList renders the slash hint, formatReplHelp lists every command', () => {
     expect(replCommandList()).toBe(
-      '/models, /mode, /effort, /thinking, /permissions, /context, /remember, /notes, /trim, /compact, /cost, /details, /agent, /workflows, /doctor, /help, /copy, /export, /edit, /scrollback, /clear, /cancel, /exit',
+      '/models, /mode, /effort, /thinking, /permissions, /context, /remember, /notes, /trim, /compact, /cost, /details, /agent, /skills, /workflows, /doctor, /help, /copy, /export, /edit, /scrollback, /clear, /cancel, /exit',
     );
     const help = formatReplHelp();
     for (const command of REPL_COMMANDS) {
@@ -237,6 +239,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     "  /cost  Show this session's cumulative cost; --release clears held estimates.",
     '  /details  Inspect recent tool calls and their available previews.',
     '  /agent  Show the agent this chat is bound to.',
+    '  /skills  Browse skills and rules, or use a skill by name.',
     '  /workflows  List the workflows and agents discovered in this project.',
     '  /doctor  Check your setup; --deep also validates keys and MCP.',
     '  /help  List the available slash commands.',
@@ -281,6 +284,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'exit',
       'cancel',
       'agent',
+      'skills',
       'workflows',
       'cost',
       'permissions',
@@ -321,6 +325,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'cost',
       'details',
       'agent',
+      'skills',
       'workflows',
       'doctor',
       'help',
@@ -346,6 +351,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'run',
       'workflows',
       'agents',
+      'skills',
       'notes',
       'providers',
       'models',

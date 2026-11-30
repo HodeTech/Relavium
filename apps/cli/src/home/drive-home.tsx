@@ -1,6 +1,10 @@
 import type { NotesExportAttention } from '../notes/notices.js';
 import { ChatNotes } from '../notes/port.js';
 import { openNotes } from '../popups/notes-port.js';
+import { openSkills } from '../popups/skills-port.js';
+import { scanSkills } from '../skills/scan.js';
+import { settleSkillsScan } from '../skills/inventory.js';
+import { resolveWorkRoot } from '../config/work-root.js';
 import type { PopupWorkOwner } from '../popups/popup-work.js';
 import { EgressWorkScope } from '../engine/egress-work.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
@@ -872,6 +876,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           cwd: deps.global.cwd,
           home: homeDir,
           config: () => startingModes.read(deps.global.cwd).config.instructions,
+          skillsEnabled: () => startingModes.read(deps.global.cwd).config.skills.enabled,
         },
         operatorHomeDir: homeDir,
         ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
@@ -2165,6 +2170,24 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         },
         // `/agent`, `/cost`, `/workflows` and `/help` open their report popup on the Home's host (ADR-0148 §10) over the chat in front, with its
         // port.
+        openSkills: () => {
+          openOnHome((host) =>
+            openSkills({
+              host,
+              origin: 'home',
+              workOwner: notesPopupOwner,
+              turnInFlight: () => homeInputSealed || controller?.getSnapshot().mode !== 'home',
+              skills: {
+                read: () => {
+                  const current = startingModes.read(deps.global.cwd).config;
+                  if (!current.instructions.enabled || !current.skills.enabled) return undefined;
+                  const work = resolveWorkRoot(deps.global.cwd, homeDir);
+                  return settleSkillsScan(scanSkills(work, homeDir), new Set());
+                },
+              },
+            }),
+          );
+        },
         openNotes: () => {
           openOnHome(async (host) => {
             let fresh: typeof config.notes;

@@ -89,7 +89,21 @@ export function evaluateInstruction(
     ) === true;
   if (mode === 'headless')
     return exact ? { kind: 'approved' } : { kind: 'skipped', reason: 'not_approved' };
-  if (source.layer === 'global') return { kind: 'notify_only' };
+  if (source.layer === 'global') {
+    if (source.includedFrom === undefined) return { kind: 'notify_only' };
+    if (exact) return { kind: 'approved' };
+    const lines = source.normalizedText.split('\n');
+    const signals = additions(
+      lines,
+      lines.map((_, index) => index),
+      '',
+    );
+    return {
+      kind: 'needs_consent',
+      reasons: ['new', ...signals.reasons],
+      newTargets: signals.newTargets,
+    };
+  }
 
   const baseline = saved?.baseline;
   if (baseline === undefined) {

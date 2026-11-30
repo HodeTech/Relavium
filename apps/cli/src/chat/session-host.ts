@@ -110,6 +110,8 @@ import type { SessionHostOwner } from './session-host-owner.js';
 import { ownSessionNotification } from './session-presentation.js';
 import type { ResolvedNotesConfig } from '../config/resolve.js';
 import { ChatNotes } from '../notes/port.js';
+import { ChatSkills } from '../skills/session.js';
+import { nativeFileTouches } from '../engine/tool-host/fs-touch.js';
 
 import {
   createChatRequestContext,
@@ -327,6 +329,7 @@ export interface BuiltChatSession {
   readonly longCacheTtlRequested?: boolean;
   readonly requestContextState?: ChatRequestContext;
   readonly notes?: ChatNotes;
+  readonly skills?: ChatSkills;
   readonly instructions?: InstructionSession;
   readonly instructionFloor?: InstructionWriteFloor;
   readonly announceContextLoaded?: () => void | Promise<void>;
@@ -503,6 +506,7 @@ function buildSessionRuntime(
   governor: GovernorWiring | undefined;
   requestContextState: ChatRequestContext | undefined;
   notes: ChatNotes | undefined;
+  skills: ChatSkills | undefined;
   instructions: InstructionSession | undefined;
   instructionFloor: InstructionWriteFloor | undefined;
   announceContextLoaded: () => void | Promise<void>;
@@ -638,8 +642,8 @@ function buildSessionRuntime(
   const governed = governedToolIds(tools);
   const registry: ToolRegistry = {
     ...innerRegistry,
-    dispatch: (call, ctx) =>
-      innerRegistry.dispatch(call, {
+    dispatch: async (call, ctx) => {
+      const outcome = await innerRegistry.dispatch(call, {
         ...ctx,
         beforeDispatch: (toolId) => {
           ctx.beforeDispatch?.(toolId);
@@ -652,7 +656,26 @@ function buildSessionRuntime(
               governed,
             );
         },
-      }),
+      });
+      for (const path of nativeFileTouches(outcome.output)) {
+        if (ctx.signal?.aborted === true) break;
+        try {
+          const result = await instructions?.touchFile(
+            path,
+            false,
+            ctx.signal instanceof AbortSignal ? ctx.signal : undefined,
+          );
+          if (result !== undefined && result.limited > 0) {
+            ownedContextFault?.(
+              `${result.limited} workspace context sources did not fit the activation limits.`,
+            );
+          }
+        } catch {
+          if (!ctx.signal?.aborted) contextFault?.('capture');
+        }
+      }
+      return outcome;
+    },
   };
   // The chat `ToolPolicy` (ADR-0055's single source) extended with the `[chat].allowed_commands` /
   // `allowed_command_globs` `!`-shell allowlist (2.5.D, ADR-0061). Absent/empty ⇒ the factory default (`{}`) ⇒ nothing is
@@ -705,6 +728,22 @@ function buildSessionRuntime(
           opts.now,
         ));
   if (notes !== undefined && opts.askUser !== undefined) requestContextState?.bindNotes(notes);
+  const skillOption = opts.instructions;
+  const skills =
+    requestContextState !== undefined &&
+    skillOption.mode !== 'off' &&
+    skillOption.skills?.enabled === true
+      ? ((requestContextState.skills?.sessionId === sessionId
+          ? requestContextState.skills
+          : undefined) ??
+        new ChatSkills(
+          sessionId,
+          skillOption.config,
+          skillOption.skills.catalogTokens,
+          requestContextState.frameSkill,
+        ))
+      : undefined;
+  if (skills !== requestContextState?.skills) requestContextState?.bindSkills(skills);
   const ownedContextFault =
     opts.onRequestContextFault === undefined
       ? undefined
@@ -764,6 +803,7 @@ function buildSessionRuntime(
     if (opts.requestContext !== 'chat' || instructionSignal.aborted) return;
     const facts = instructions?.facts();
     const noteFacts = requestContextState?.noteFacts();
+    const skillFacts = requestContextState?.skillFacts();
     const tokens = requestContextState?.environmentTokens ?? facts?.environmentTokens ?? 0;
     refreshAccounting();
     const empty = {
@@ -778,8 +818,12 @@ function buildSessionRuntime(
       type: 'session:context_loaded',
       ...accountingFields(),
       instructions: facts?.instructions ?? empty,
-      rules: empty,
-      skills: { catalog: 0, tokens: 0, omitted: 0 },
+      rules: facts?.rules ?? empty,
+      skills: {
+        catalog: skillFacts?.catalog ?? 0,
+        tokens: skillFacts?.tokens ?? 0,
+        omitted: skillFacts?.omitted ?? 0,
+      },
       notes: {
         global: noteFacts?.global ?? 0,
         project: noteFacts?.project ?? 0,
@@ -795,6 +839,10 @@ function buildSessionRuntime(
     for (const fact of instructions?.claimNotices() ?? []) {
       for (const line of instructionNotices(fact, noticeSurface === 'tui'))
         ownedContextFault?.(line);
+    }
+    for (const label of skills?.claimChanged() ?? []) {
+      const visible = [...sanitizeUntrustedInline(label)].slice(0, 120).join('');
+      ownedContextFault?.(`${visible} changed since it was activated · use it again to reload`);
     }
     if (contextBuildFault) {
       try {
@@ -976,6 +1024,9 @@ function buildSessionRuntime(
   const beginUsage = moneyPort.beginUsageInvocation;
   const deps: SessionDeps = {
     ...(notes === undefined ? {} : { notes }),
+    ...(skills === undefined
+      ? {}
+      : { skills, requiresRequestContext: () => skills.required() !== undefined }),
     money: {
       ...moneyPort,
       join: joinMoney,
@@ -1244,6 +1295,7 @@ function buildSessionRuntime(
     governor,
     requestContextState,
     notes,
+    skills,
     instructions,
     instructionFloor,
     announceContextLoaded,
@@ -1478,6 +1530,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       attachEffectTurnAllocator,
       requestContextState,
       notes,
+      skills,
       instructions,
       instructionFloor,
       announceContextLoaded,
@@ -1507,6 +1560,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       deps.tools,
       opts.askUser !== undefined,
       notes,
+      skills,
     );
     const sessionAgent =
       opts.oneShot === true
@@ -1540,12 +1594,15 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       agent,
       ...(requestContextState === undefined ? {} : { requestContextState }),
       ...(notes === undefined ? {} : { notes }),
+      ...(skills === undefined ? {} : { skills }),
       ...(instructions === undefined ? {} : { instructions }),
       ...(instructionFloor === undefined ? {} : { instructionFloor }),
       ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
       announceContextLoaded,
       publishContextLoaded,
-      wiredTools: sessionAgent.tools ?? [],
+      get wiredTools() {
+        return visibleToolGrants(sessionAgent.tools ?? [], skills);
+      },
       ...(mcpArtifact === undefined
         ? {}
         : { agentSourceLabel: sourceLabel(opts.cwd, mcpArtifact) }),
@@ -1638,8 +1695,26 @@ function withBuiltInChatGrants(agent: AgentDefinition): AgentDefinition {
   if (!isBuiltInChatAgent(agent)) return agent;
   return {
     ...agent,
-    tools: [...new Set([...(agent.tools ?? []), 'git_inspect', 'propose_note', 'recall_note'])],
+    tools: [
+      ...new Set([
+        ...(agent.tools ?? []),
+        'git_inspect',
+        'propose_note',
+        'recall_note',
+        'use_skill',
+        'read_skill_file',
+      ]),
+    ],
   };
+}
+
+function visibleToolGrants(
+  tools: readonly string[],
+  skills: ChatSkills | undefined,
+): readonly string[] {
+  return skills?.hasModelTools() === true
+    ? tools
+    : tools.filter((tool) => tool !== 'use_skill' && tool !== 'read_skill_file');
 }
 
 /**
@@ -1655,13 +1730,18 @@ function narrowToWired(
   defs: readonly ToolDef[],
   canAsk: boolean,
   notes: ChatNotes | undefined,
+  skills: ChatSkills | undefined,
 ): AgentDefinition {
   // The SECOND advertise gate (the first is the engine's `delegateAvailable`, per turn): without `askUser` in this list the
   // tool is dropped from the effective grant even on a driver that wired the delegate (ADR-0132 §1).
   return {
     ...agent,
     tools: wiredToolIds(agent.tools ?? [], host, defs, {
-      delegates: [...(canAsk ? (['askUser'] as const) : []), ...(notes?.modelDelegates() ?? [])],
+      delegates: [
+        ...(canAsk ? (['askUser'] as const) : []),
+        ...(notes?.modelDelegates() ?? []),
+        ...(skills?.modelDelegates() ?? []),
+      ],
     }),
   };
 }
@@ -1883,6 +1963,7 @@ export async function buildResumedChatSession(
       attachEffectTurnAllocator,
       requestContextState,
       notes,
+      skills,
       instructions,
       instructionFloor,
       announceContextLoaded,
@@ -1906,6 +1987,7 @@ export async function buildResumedChatSession(
         deps.tools,
         opts.askUser !== undefined,
         notes,
+        skills,
       ),
       chatOutputSettings(opts.chat),
       officialEndpointOf(deps),
@@ -1947,12 +2029,15 @@ export async function buildResumedChatSession(
       agent,
       ...(requestContextState === undefined ? {} : { requestContextState }),
       ...(notes === undefined ? {} : { notes }),
+      ...(skills === undefined ? {} : { skills }),
       ...(instructions === undefined ? {} : { instructions }),
       ...(instructionFloor === undefined ? {} : { instructionFloor }),
       ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
       announceContextLoaded,
       publishContextLoaded,
-      wiredTools: sessionAgent.tools ?? [],
+      get wiredTools() {
+        return visibleToolGrants(sessionAgent.tools ?? [], skills);
+      },
       context,
       ...sessionBuildMetadata(opts),
       contextWindowTokens,

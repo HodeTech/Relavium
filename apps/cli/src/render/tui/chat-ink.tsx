@@ -142,6 +142,7 @@ import {
   fileAttachmentWarning,
   mentionMarker,
   MAX_PENDING_ATTACHMENTS,
+  withSubmittedFileTouches,
   type PendingAttachment,
 } from './attachments.js';
 import { AttachmentBar } from './attachment-bar.js';
@@ -2075,7 +2076,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (reader === undefined) return;
     const gen = submitGenRef.current; // capture: a submit since accept ⇒ the buffer moved on (drop the marker/attachment)
     void reader.read(path).then(
-      ({ content, sizeBytes }) => {
+      ({ content, sizeBytes, canonicalTouch }) => {
         if (!acceptsInput() || submitGenRef.current !== gen) return; // a sealed mount cannot publish late input
         const offset = editorRef.current.cursor;
         const marker = mentionMarker(path);
@@ -2085,7 +2086,13 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         });
         if (!noteMarkers.add(editorRef.current.text, offset, marker))
           noteEvidenceIneligible.current = true;
-        addAttachment({ kind: 'file', path, content, sizeBytes });
+        addAttachment({
+          kind: 'file',
+          path,
+          content,
+          sizeBytes,
+          ...(canonicalTouch === undefined ? {} : { canonicalTouch }),
+        });
         const warn = fileAttachmentWarning(path, content, sizeBytes);
         if (warn !== undefined) props.store.note(warn);
       },
@@ -2804,7 +2811,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         historyRef.current = recordHistory(historyRef.current, action.line); // history recalls the PROSE, not the frame
         applyAttachments(attachmentsRef.current.filter((a) => !consumed.includes(a)));
         applyEditor(() => emptyEditor());
-        submit(message, display, source);
+        submit(message, display, withSubmittedFileTouches(source, consumed));
         return;
       }
       case 'cycle-mode':

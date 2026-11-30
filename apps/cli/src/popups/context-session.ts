@@ -1,5 +1,5 @@
 import type { InstructionSource } from '../instructions/discover.js';
-import type { InstructionConsentDelegate } from '../instructions/loader.js';
+import { confirmInstructionInPopup } from './instruction-confirmation.js';
 import {
   CONTEXT_CONTROLS,
   CONTEXT_ENVIRONMENT,
@@ -82,39 +82,6 @@ export function openContextPopup(
     );
   }
 
-  function confirmIn(parent: PopupContext): InstructionConsentDelegate {
-    return (consent, signal) =>
-      new Promise<'approve' | 'skip'>((resolve) => {
-        const spec = contextApprovalSpec(consent, origin);
-        if (spec === undefined || signal.aborted) {
-          resolve('skip');
-          return;
-        }
-        let answer: 'approve' | 'skip' = 'skip';
-        const child = parent.openChild(spec, {
-          enter: (context) => {
-            const step = context.stepIndex();
-            if (step !== undefined) context.goToStep(step + 1);
-          },
-          chord: (context) => {
-            if (!signal.aborted && !turnInFlight()) answer = 'approve';
-            context.close();
-          },
-          chordDenied: (context) => context.close(),
-          closed: () => {
-            signal.removeEventListener('abort', close);
-            resolve(answer);
-          },
-        });
-        function close(): void {
-          if (child.opened) child.context.close();
-        }
-        if (!child.opened) resolve('skip');
-        else if (signal.aborted) close();
-        else signal.addEventListener('abort', close, { once: true });
-      });
-  }
-
   const opened = host.openForUser(contextSpec(origin), {
     enter: (context, row) => {
       if (read === undefined || context.stepIndex() !== CONTEXT_STEP.list) return;
@@ -171,7 +138,13 @@ export function openContextPopup(
             try {
               await pause();
               if (context.signal.aborted) return;
-              result = await contextPort.approve(source, confirmIn(context), context.signal);
+              result = await contextPort.approve(
+                source,
+                confirmInstructionInPopup(context, turnInFlight, (consent) =>
+                  contextApprovalSpec(consent, origin),
+                ),
+                context.signal,
+              );
             } catch (cause) {
               if (cause !== context.signal.reason) throw cause;
             } finally {

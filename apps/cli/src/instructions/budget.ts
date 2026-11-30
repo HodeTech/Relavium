@@ -39,6 +39,10 @@ function presentationRank(source: InstructionSource): number {
   return 1;
 }
 
+function ruleRank(source: InstructionSource): number {
+  return source.layer === 'rules' ? 1 : 0;
+}
+
 function cutBody(text: string, tokens: number): string {
   // U1's estimator counts UTF-16 code units in blocks of four. Don't cut a surrogate pair.
   let boundary = Math.min(text.length, tokens * 4);
@@ -48,13 +52,29 @@ function cutBody(text: string, tokens: number): string {
   return text.slice(0, whole <= 0 ? boundary : whole);
 }
 
+export function clipInstructionText(text: string, originalTokens: number, grant: number) {
+  const cut = grant < originalTokens;
+  const body = cut ? cutBody(text, Math.max(0, grant - CUT_MESSAGE_TOKENS)) : text;
+  const bodyTokens = cut ? estimateTextTokens(body) : originalTokens;
+  const clipped = cut
+    ? `${body}\n[relavium: this file was cut after ${String(bodyTokens)} of ${String(originalTokens)} estimated tokens; the rest was not sent]`
+    : body;
+  return {
+    text: clipped,
+    textTokens: cut ? estimateTextTokens(clipped) : originalTokens,
+    bodyTokens,
+    bodyLength: body.length,
+    cut,
+  };
+}
+
 /** Select by proximity and render by specificity. Input order breaks ties for operator extras. */
 export function budgetInstructions(
   sources: readonly InstructionSource[],
   config: Pick<ResolvedInstructionsConfig, 'maxTokens' | 'maxFileTokens'>,
 ): InstructionBudget {
   const selection = sources.toSorted(
-    (a, b) => b.depth - a.depth || selectionRank(a) - selectionRank(b),
+    (a, b) => ruleRank(a) - ruleRank(b) || b.depth - a.depth || selectionRank(a) - selectionRank(b),
   );
   const parts: BudgetedInstruction[] = [];
   const omitted: InstructionSource[] = [];
@@ -66,36 +86,58 @@ export function budgetInstructions(
       omitted.push(source);
       continue;
     }
-    let text = source.model.text;
-    let bodyLength = text.length;
-    let bodyTokens = source.tokens;
-    let textTokens = bodyTokens;
-    if (cut) {
-      const body = cutBody(text, grant - CUT_MESSAGE_TOKENS);
-      bodyLength = body.length;
-      bodyTokens = estimateTextTokens(body);
-      text = `${body}\n[relavium: this file was cut after ${String(bodyTokens)} of ${String(source.tokens)} estimated tokens; the rest was not sent]`;
-      textTokens = estimateTextTokens(text);
-    }
     parts.push({
       source,
       grant,
-      bodyTokens,
-      bodyLength,
-      textTokens,
+      ...clipInstructionText(source.model.text, source.tokens, grant),
       shedPriority: parts.length,
-      cut,
-      text,
     });
     remaining -= grant;
   }
   parts.sort(
     ({ source: a }, { source: b }) =>
-      a.depth - b.depth || presentationRank(a) - presentationRank(b),
+      ruleRank(a) - ruleRank(b) || a.depth - b.depth || presentationRank(a) - presentationRank(b),
   );
+  const grouped = orderIncludes(parts);
+  for (const part of grouped.orphaned) {
+    remaining += part.grant;
+    omitted.push(part.source);
+  }
   const footer =
     omitted.length === 0
       ? undefined
       : `[relavium: ${String(omitted.length)} more instruction files were not sent because the ${COUNT.format(config.maxTokens)}-token budget was reached: ${omitted.map(({ modelLabel }) => modelLabel).join(', ')}]`;
-  return { parts, omitted, footer, tokens: config.maxTokens - remaining };
+  return { parts: grouped.parts, omitted, footer, tokens: config.maxTokens - remaining };
+}
+
+function orderIncludes(parts: readonly BudgetedInstruction[]): {
+  readonly parts: readonly BudgetedInstruction[];
+  readonly orphaned: readonly BudgetedInstruction[];
+} {
+  if (parts.every(({ source }) => source.includedFrom === undefined))
+    return { parts, orphaned: [] };
+  const children = new Map<string, BudgetedInstruction[]>();
+  const top: BudgetedInstruction[] = [];
+  for (const part of parts) {
+    const from = part.source.includedFrom;
+    if (from === undefined) {
+      top.push(part);
+      continue;
+    }
+    const key = part.source.rootKey + '\0' + from;
+    const group = children.get(key) ?? [];
+    group.push(part);
+    children.set(key, group);
+  }
+  const ordered: BudgetedInstruction[] = [];
+  const seen = new Set<BudgetedInstruction>();
+  function append(part: BudgetedInstruction): void {
+    if (seen.has(part)) return;
+    seen.add(part);
+    ordered.push(part);
+    const source = part.source;
+    for (const child of children.get(source.rootKey + '\0' + source.path) ?? []) append(child);
+  }
+  for (const part of top) append(part);
+  return { parts: ordered, orphaned: parts.filter((part) => !seen.has(part)) };
 }

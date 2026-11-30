@@ -85,6 +85,7 @@ export interface InstructionSource extends InstructionLocation {
   readonly sha256: string;
   readonly model: ModelBoundResult;
   readonly tokens: number;
+  readonly includedFrom?: string;
 }
 
 export interface SkippedInstruction extends InstructionLocation {
@@ -116,7 +117,7 @@ function relativeLabel(root: string, absolute: string): string {
 }
 
 /** Escape control-bearing names losslessly for the on-disk key. The display uses the source path. */
-function ledgerPath(path: string): string {
+export function instructionLedgerPath(path: string): string {
   return path.replace(/[%\\:\p{Cc}\p{Cf}]/gu, (part) => encodeURIComponent(part));
 }
 
@@ -140,6 +141,7 @@ function projectCandidates(
     depth: number,
     jail: InstructionJail,
   ) => void,
+  nested = false,
 ): void {
   if (directories.length === 0) return;
   const jail = inspectProjectJail(root.root, home);
@@ -154,7 +156,7 @@ function projectCandidates(
     const depth = prefix === '' ? 0 : prefix.split('/').length;
     for (const [layer, name] of names) {
       const absolute = join(directory, name);
-      add(layer, absolute, relativeLabel(root.root, absolute), depth, jail);
+      add(nested ? 'nested' : layer, absolute, relativeLabel(root.root, absolute), depth, jail);
     }
   }
 }
@@ -182,7 +184,7 @@ export function checkedInstructionSource(
 ): InstructionSource | SkippedInstruction {
   const { location, route, rootKey, bytes, text, linkRoot } = input;
   const { path, layer } = location;
-  const keyPath = ledgerPath(path);
+  const keyPath = instructionLedgerPath(path);
   if (keyPath.length > MAX_LEDGER_PATH_LENGTH)
     return { ...location, kind: 'skipped', reason: 'unreadable' };
   if (text.trim() === '') return { ...location, kind: 'skipped', reason: 'empty' };
@@ -236,7 +238,7 @@ function loadCandidate(
   const { route, path, layer, depth, jail } = candidate;
   const location = { path, layer, depth, aliases };
   if (route.kind === 'skipped') return { ...location, ...route };
-  if (ledgerPath(path).length > MAX_LEDGER_PATH_LENGTH)
+  if (instructionLedgerPath(path).length > MAX_LEDGER_PATH_LENGTH)
     return { ...location, kind: 'skipped', reason: 'unreadable' };
   const links = route.stat.nlink > 1n ? [...(checkedNames?.values() ?? [])] : [];
   const read = readCheckedInstruction(route, jail, links);
@@ -265,6 +267,69 @@ export function discoverInstructions(
   estimates?: Map<string, number>,
 ): DiscoveredInstructions {
   const { directories, cut } = workRootChain(root);
+  return discoverInDirectories(root, home, config, estimates, directories, cut, false);
+}
+
+/** A lazy walk supplies only the checked project directories reached below the startup chain. */
+export function discoverNestedInstructions(
+  root: WorkRoot,
+  home: string,
+  directory: string,
+  extraFiles: readonly string[],
+  readLimit: number,
+): DiscoveredInstructions {
+  return discoverInDirectories(
+    root,
+    home,
+    { extraFiles, loadGlobal: false },
+    undefined,
+    [directory],
+    false,
+    true,
+    readLimit,
+  );
+}
+
+/** Read one known nested source again without walking any nearby directory. */
+export function readNestedInstruction(
+  root: WorkRoot,
+  home: string,
+  path: string,
+  extraFiles: readonly string[],
+): InstructionSource | undefined {
+  if (
+    root.via === 'none' ||
+    path.split('/').some((part) => part === '' || part === '.' || part === '..')
+  )
+    return undefined;
+  const names = [PROJECT_INSTRUCTION_FILE, LOCAL_INSTRUCTION_FILE, ...extraFiles];
+  if (!names.some((name) => path.endsWith('/' + name))) return undefined;
+  const jail = inspectProjectJail(root.root, home);
+  if (jail === undefined) return undefined;
+  const absolutePath = join(root.root, ...path.split('/'));
+  const route = inspectInstructionPath(absolutePath, jail);
+  if (route.kind !== 'checked') return undefined;
+  const source = loadCandidate(
+    { path, absolutePath, layer: 'nested', depth: path.split('/').length - 1, jail, route },
+    [],
+    root.key,
+    undefined,
+    new Map(),
+    undefined,
+  );
+  return source.kind === 'source' ? source : undefined;
+}
+
+function discoverInDirectories(
+  root: WorkRoot,
+  home: string,
+  config: Pick<ResolvedInstructionsConfig, 'extraFiles' | 'loadGlobal'>,
+  estimates: Map<string, number> | undefined,
+  directories: readonly string[],
+  cut: boolean,
+  nested: boolean,
+  readLimit = Number.POSITIVE_INFINITY,
+): DiscoveredInstructions {
   const candidates: Candidate[] = [];
   const add = (
     layer: InstructionLayer,
@@ -276,7 +341,7 @@ export function discoverInstructions(
     const route = inspectInstructionPath(absolutePath, jail);
     if (route.kind !== 'absent') candidates.push({ layer, path, depth, absolutePath, jail, route });
   };
-  projectCandidates(root, home, directories, config.extraFiles, add);
+  projectCandidates(root, home, directories, config.extraFiles, add, nested);
   if (config.loadGlobal) {
     let operatorDir: string | undefined;
     try {
@@ -316,6 +381,7 @@ export function discoverInstructions(
   const seen = new Set<string>();
   const modelByHash = new Map<string, { model: ModelBoundResult; tokens: number }>();
   for (const candidate of candidates) {
+    if (files.length >= readLimit) break;
     const { route, layer } = candidate;
     const identity =
       route.kind === 'checked' ? instructionIdentity(route.stat, route.real) : undefined;

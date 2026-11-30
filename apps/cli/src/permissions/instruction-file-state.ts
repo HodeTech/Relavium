@@ -44,7 +44,7 @@ export interface SkillFolderWitness extends DirectoryWitness {
 }
 
 interface SkillsJail {
-  readonly kind: 'global_skills' | 'rules';
+  readonly kind: 'global_skills' | 'global_include' | 'rules';
   readonly root: string;
   readonly anchors: readonly DirectoryWitness[];
 }
@@ -117,6 +117,17 @@ export function inspectGlobalSkillsJail(home: string): SkillsJail | undefined {
     return { kind: 'global_skills', root: root.path, anchors };
   } catch {
     // An unavailable or changing directory supplies no global skills.
+    return undefined;
+  }
+}
+
+/** Includes adjacent to the operator's configuration may only name owned home files. */
+export function inspectGlobalIncludeJail(home: string): SkillsJail | undefined {
+  try {
+    const operator = checkedDirectory(realpathSync.native(home));
+    if (operator === undefined || !operatorOwned(operator.stat)) return undefined;
+    return { kind: 'global_include', root: operator.path, anchors: [operator] };
+  } catch {
     return undefined;
   }
 }
@@ -232,7 +243,7 @@ export function inspectInstructionPath(path: string, jail: InstructionJail): Ins
   try {
     if (jail.kind === 'project' && !projectSourceAllowed(jail, path))
       return skipped('outside_root');
-    if ((jail.kind === 'rules' || jail.kind === 'global_skills') && !skillsRouteAllowed(jail, path))
+    if (jail.kind !== 'project' && jail.kind !== 'global' && !skillsRouteAllowed(jail, path))
       return skipped('outside_root');
     const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
     if (entry === undefined) return { kind: 'absent' };
@@ -269,10 +280,7 @@ export function inspectInstructionPath(path: string, jail: InstructionJail): Ins
     if (!stat.isFile()) return skipped('not_regular');
     if (!entry.isSymbolicLink() && !sameIdentity(entry, stat))
       return skipped('changed_while_reading');
-    if (
-      (jail.kind === 'rules' || jail.kind === 'global_skills') &&
-      !checkedSkillsRoute(jail, real, stat)
-    )
+    if (jail.kind !== 'project' && jail.kind !== 'global' && !checkedSkillsRoute(jail, real, stat))
       return skipped('outside_root');
     if (stat.nlink < 1n || (stat.nlink > 1n && stat.ino === 0n)) return skipped('outside_root');
     return { kind: 'checked', path, real, linked, stat };

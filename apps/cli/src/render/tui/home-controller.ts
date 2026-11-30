@@ -155,6 +155,7 @@ import {
   fileAttachmentWarning,
   mentionMarker,
   MAX_PENDING_ATTACHMENTS,
+  withSubmittedFileTouches,
   type PendingAttachment,
 } from './attachments.js';
 import {
@@ -878,6 +879,7 @@ export interface HomeControllerDeps {
    * at its answer. Absent ⇒ a chat's report lines are dispatched and print their text, as before.
    */
   readonly openNotes?: (() => void) | undefined;
+  readonly openSkills?: (() => void) | undefined;
   readonly openReport?:
     | ((request: {
         readonly line: ParsedReportLine;
@@ -3196,6 +3198,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       },
     ],
     [
+      'skills',
+      {
+        argsNotice: '/skills takes no arguments at the Home. Use a skill in a chat.',
+        unavailable: () =>
+          deps.openSkills === undefined ? 'Skills are unavailable for this folder.' : undefined,
+        open: () => deps.openSkills?.(),
+      },
+    ],
+    [
       'notes',
       {
         argsNotice: '/notes accepts no arguments.',
@@ -3529,8 +3540,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    */
   const startChatWith = (trimmed: string, draft: string): void => {
     const taken = state.attachments;
-    const { message, display } = outboundOf(trimmed);
-    const source = notesSource(draft);
+    const { message, display, consumed } = outboundOf(trimmed);
+    const source = withSubmittedFileTouches(notesSource(draft), consumed);
     submitEpoch += 1; // the draft is consumed: a `@` read still on its way must not splice its marker into the empty prompt
     // The message that starts the chat is recallable via Up in it (the input history is in memory only).
     history = recordHistory(history, trimmed);
@@ -3996,7 +4007,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const epoch = submitEpoch; // capture: a submit since accept ⇒ the buffer moved on (drop the inject)
     const stale = (): boolean => !owner.current() || submitEpoch !== epoch;
     void owner.reader.read(path).then(
-      ({ content, sizeBytes }) => {
+      ({ content, sizeBytes, canonicalTouch }) => {
         if (stale()) return; // the owner left or the buffer was submitted mid-read — drop it
         history = resetHistoryNav(history); // a real edit ends history navigation
         // Insert the compact `@path` marker (the inline reference) + queue the file as a pending attachment (its
@@ -4007,6 +4018,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           path,
           content,
           sizeBytes,
+          ...(canonicalTouch === undefined ? {} : { canonicalTouch }),
         });
         const offset = state.input.cursor;
         const marker = mentionMarker(path);
@@ -4323,14 +4335,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return;
     }
     // a message WITH attachments → expand into the outbound frame; the transcript shows the compact display.
-    const { message, display, remaining } = outboundOf(line);
+    const { message, display, remaining, consumed } = outboundOf(line);
     if (message.trim().length === 0) {
       set({ input: emptyEditor() }); // nothing to send (empty prose + no consumable attachment)
       return;
     }
     history = recordHistory(history, line); // history recalls the PROSE the user typed, not the framed message
     set({ input: emptyEditor(), historyEntries: history.entries, attachments: remaining });
-    sendChatLine(active, message, display, source);
+    sendChatLine(active, message, display, withSubmittedFileTouches(source, consumed));
   };
 
   /**
@@ -4345,9 +4357,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     readonly message: string;
     readonly display: string;
     readonly remaining: readonly PendingAttachment[];
+    readonly consumed: readonly PendingAttachment[];
   } => {
     const { message, display, consumed } = buildOutbound(line, state.attachments);
-    return { message, display, remaining: state.attachments.filter((a) => !consumed.includes(a)) };
+    return {
+      message,
+      display,
+      consumed,
+      remaining: state.attachments.filter((a) => !consumed.includes(a)),
+    };
   };
 
   // --- The one interrupt keymap (ADR-0115 §1) -------------------------------------------------------------------------

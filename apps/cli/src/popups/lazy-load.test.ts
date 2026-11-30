@@ -39,6 +39,8 @@ const LAZY = [
   'agent-popup',
   'help-popup',
   'workflows-popup',
+  'skills-session',
+  'instruction-confirmation',
   'popup-text',
   'popup-work',
   'popup-copy',

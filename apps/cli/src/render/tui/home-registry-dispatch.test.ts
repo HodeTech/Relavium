@@ -120,8 +120,8 @@ async function intoChat(m: Mounted): Promise<void> {
 describe('every command the registry places on the Home is handled by the Home’s dispatch', () => {
   const HOME_COMMANDS = commandDefinitionsOf('home').map((definition) => definition.name);
 
-  it('has the sixteen of the Home’s order', () => {
-    expect(HOME_COMMANDS).toHaveLength(16);
+  it('has the seventeen of the Home’s order', () => {
+    expect(HOME_COMMANDS).toHaveLength(17);
   });
 
   /**
@@ -140,6 +140,7 @@ describe('every command the registry places on the Home is handled by the Home�
     workflows: { notice: 'The project’s workflows are not available here.' },
     agents: { notice: 'The project’s agents are not available here.' },
     notes: { notice: 'Notes are not available here.' },
+    skills: { notice: 'Skills are unavailable for this folder.' },
     providers: { notified: 'Provider setup is unavailable in this session.' },
     models: { notice: '/models is unavailable here.' },
     mode: { notice: 'Startup mode settings are unavailable here.' },
@@ -248,6 +249,7 @@ describe('a word of the Home, with an argument, is refused with its own sentence
     workflows: '/workflows accepts no arguments.',
     agents: '/agents accepts no arguments.',
     notes: '/notes accepts no arguments.',
+    skills: '/skills takes no arguments at the Home. Use a skill in a chat.',
     providers: '/providers accepts no arguments.',
     models: '/models accepts no arguments here. Start a chat to use them.',
     mode: 'No conversation is active. Use /mode to set the startup default.',

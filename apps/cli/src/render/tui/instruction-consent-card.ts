@@ -47,6 +47,10 @@ interface InstructionCardQuestion {
   readonly changes: string | undefined;
   readonly approvedAt: string | undefined;
   readonly previouslyApproved: boolean;
+  readonly catalogGroup?: string;
+  readonly detailLines?: readonly string[];
+  readonly onDemand?: 'manual' | 'scoped';
+  readonly shadowsGlobal?: boolean;
   readonly readText: () => ToolReviewState;
   readonly readChanges?: () => ToolReviewState;
 }
@@ -174,6 +178,7 @@ function disclosures(question: InstructionCardQuestion, width: number): readonly
       ? ''
       : ` · ${COUNT.format(tokensRead)} at current limit`;
   const lines = [`File ${question.name}`, estimate + read];
+  lines.push(...(question.detailLines ?? []));
   if (read !== '') lines.push('The model used for a request can change the estimate.');
   if (question.link !== undefined) lines.push(`Resolves to ${question.link}`);
   if (question.reasons.length > 0) lines.push(`Why it asks: ${question.reasons.join(', ')}`);
@@ -240,52 +245,86 @@ function pathFindings(source: InstructionSource): readonly string[] {
 export function prepareInstructionCard(request: InstructionConsentRequest): InstructionCardRequest {
   return {
     ledgerUnreadable: request.ledgerUnreadable,
-    questions: request.questions.map(({ source, verdict, tokensRead }) => {
-      const name = sourceName(source);
-      const diff = verdict.diff?.kind === 'known' ? verdict.diff : undefined;
-      const identityFindings = pathFindings(source);
-      const targets = verdict.newTargets ?? [];
-      const visibleTargets =
-        targets.length === 0
-          ? undefined
-          : findInstructionAddresses(redactSourceExcerpt(source.normalizedText));
-      return {
-        name,
-        link:
-          source.linkTarget === undefined ? undefined : instructionDisplayPath(source.linkTarget),
-        size: source.bytes.length,
-        tokens: source.tokens,
-        tokensRead,
-        hidden: source.model.findings.length > 0 || identityFindings.length > 0,
-        findings: [...identityFindings, ...findings(source)],
-        reasons: verdict.reasons.map((reason) => WHY[reason]),
-        targets: [
-          ...new Set(
-            targets.map((target) =>
-              visibleTargets?.has(target) === true ? instructionDisplayText(target) : '[REDACTED]',
-            ),
+    questions: request.questions.map(
+      ({ source, verdict, tokensRead, catalog, onDemand, files }) => {
+        const name = sourceName(source);
+        const diff = verdict.diff?.kind === 'known' ? verdict.diff : undefined;
+        const identityFindings = pathFindings(source);
+        const targets = verdict.newTargets ?? [];
+        const decoded =
+          catalog === undefined
+            ? undefined
+            : sanitizeModelBoundText(catalog.description, { singleLine: true });
+        const visibleTargets =
+          targets.length === 0
+            ? undefined
+            : findInstructionAddresses(
+                redactSourceExcerpt(source.normalizedText + '\n' + (catalog?.description ?? '')),
+              );
+        const detailLines = [
+          ...(source.includedFrom === undefined
+            ? []
+            : ['Included from ' + instructionDisplayPath(source.includedFrom)]),
+          ...(decoded === undefined
+            ? []
+            : ['Catalog description · ' + instructionDisplayText(decoded.text)]),
+          ...(catalog?.shadowsGlobal === true ? ['This project skill shadows yours.'] : []),
+          ...(files ?? []).map(
+            (file) => (file.script ? 'Script · ' : 'File · ') + instructionDisplayPath(file.path),
           ),
-        ],
-        changes: diff === undefined ? undefined : instructionDiffCount(diff),
-        approvedAt: verdict.approvedAt,
-        previouslyApproved: !verdict.reasons.includes('new'),
-        readText: prepareTextReview(name, () =>
-          instructionModelPreview(source)
-            .split('\n')
-            .map((line, index) => ({
-              name: String(index + 1),
-              value: instructionDisplayText(line),
-            })),
-        ),
-        ...(diff === undefined || diff.changed === 0
-          ? {}
-          : {
-              readChanges: prepareTextReview(name, () =>
-                instructionDiffRows(diff).map((row) => ({ name: 'change', value: row })),
+        ];
+        return {
+          name,
+          link:
+            source.linkTarget === undefined ? undefined : instructionDisplayPath(source.linkTarget),
+          size: source.bytes.length,
+          tokens: source.tokens,
+          tokensRead,
+          hidden:
+            source.model.findings.length > 0 ||
+            identityFindings.length > 0 ||
+            (decoded?.findings.length ?? 0) > 0,
+          ...(catalog === undefined
+            ? {}
+            : {
+                catalogGroup: instructionDisplayPath(catalog.group),
+                shadowsGlobal: catalog.shadowsGlobal,
+              }),
+          ...(onDemand === undefined ? {} : { onDemand }),
+          detailLines,
+          findings: [...identityFindings, ...findings(source)],
+          reasons: verdict.reasons.map((reason) => WHY[reason]),
+          targets: [
+            ...new Set(
+              targets.map((target) =>
+                visibleTargets?.has(target) === true
+                  ? instructionDisplayText(target)
+                  : '[REDACTED]',
               ),
-            }),
-      };
-    }),
+            ),
+          ],
+          changes: diff === undefined ? undefined : instructionDiffCount(diff),
+          approvedAt: verdict.approvedAt,
+          previouslyApproved: !verdict.reasons.includes('new'),
+          readText: prepareTextReview(name, () =>
+            [...(decoded === undefined ? [] : [decoded.text]), instructionModelPreview(source)]
+              .join('\n')
+              .split('\n')
+              .map((line, index) => ({
+                name: String(index + 1),
+                value: instructionDisplayText(line),
+              })),
+          ),
+          ...(diff === undefined || diff.changed === 0
+            ? {}
+            : {
+                readChanges: prepareTextReview(name, () =>
+                  instructionDiffRows(diff).map((row) => ({ name: 'change', value: row })),
+                ),
+              }),
+        };
+      },
+    ),
   };
 }
 
@@ -411,15 +450,49 @@ export function projectInstructionCard(
   // Reserve two legend rows and one overflow row. Link targets of visible sources take their own row.
   const summaryLimit = Math.min(rows.length + 4, Math.max(2, size.rows - 5));
   let omitted = 0;
+  const groups = new Map<string, number[]>();
+  for (const [index, question] of questions.entries()) {
+    if (question.catalogGroup === undefined) continue;
+    const group = groups.get(question.catalogGroup) ?? [];
+    group.push(index);
+    groups.set(question.catalogGroup, group);
+  }
   const hidden = questions.some((question) => question.hidden);
   for (const [index, question] of questions.entries()) {
     const { name, size, tokens, tokensRead, changes, reasons } = question;
+    const group =
+      question.catalogGroup === undefined ? undefined : groups.get(question.catalogGroup);
+    if (group !== undefined && group.length > 1) {
+      if (group[0] !== index) continue;
+      const bytes = group.reduce((total, member) => total + (questions[member]?.size ?? 0), 0);
+      const estimated = group.reduce(
+        (total, member) => total + (questions[member]?.tokensRead ?? 0),
+        0,
+      );
+      const row = `${question.catalogGroup} · ${COUNT.format(group.length)} skills · ${instructionSize(bytes)} · ~${COUNT.format(estimated)} catalog tokens`;
+      if (rows.length < summaryLimit) rows.push(clip(row, width));
+      else omitted += group.length;
+      for (const member of group) {
+        const details = questions[member];
+        if (details !== undefined)
+          required.push(...requiredPages(member, disclosures(details, width).length, bodyRows));
+      }
+      continue;
+    }
     const estimate = `~${COUNT.format(tokens)} tokens`;
     const read =
       tokensRead === undefined || tokensRead >= tokens
         ? ''
         : `, ${COUNT.format(tokensRead)} at current limit`;
-    const summary = `${name} · ${instructionSize(size)} · ${estimate}${read}`;
+    const delivery =
+      question.catalogGroup !== undefined
+        ? `~${COUNT.format(tokensRead ?? 0)} catalog tokens`
+        : question.onDemand === 'manual'
+          ? 'on request'
+          : question.onDemand === 'scoped'
+            ? 'on a match'
+            : estimate + read;
+    const summary = `${name} · ${instructionSize(size)} · ${delivery}${question.shadowsGlobal === true ? ' · shadows yours' : ''}`;
     const link = question.link === undefined ? undefined : `  Resolves to ${question.link}`;
     const needsRows = link === undefined ? 1 : 2;
     const shown = rows.length + needsRows <= summaryLimit;

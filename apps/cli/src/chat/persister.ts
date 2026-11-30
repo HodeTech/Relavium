@@ -27,6 +27,8 @@ import {
   type UsageCoverageSnapshot,
 } from '@relavium/shared';
 
+import type { ChatSkills } from '../skills/session.js';
+
 import type { GovernorWiring, SessionUsageWriter } from './session-host.js';
 import type { SessionHostOwner } from './session-host-owner.js';
 import { deriveSessionTitle } from './session-title.js';
@@ -169,6 +171,7 @@ export interface SessionPersister {
   close(): void;
   /** Flush the best-effort approval measurements before releasing the session's database. */
   attachApprovalDecisionFlush?(flush: () => void): void;
+  attachActiveContext?(skills: ChatSkills): void;
 }
 
 export function createSessionPersister(
@@ -194,6 +197,7 @@ export function createSessionPersister(
   let pendingUserDisplayText: string | undefined;
   let hasSavedTurns = false;
   let flushApprovalDecisions: (() => void) | undefined;
+  let skills: ChatSkills | undefined;
   let assistantText = '';
   // ADR-0059: the CATALOG ID of the model that ACTUALLY produced the in-flight assistant turn — resolved from the
   // LAST `cost:updated.model` of the turn (failover-aware: the final billed egress is the model that produced the
@@ -392,13 +396,16 @@ export function createSessionPersister(
     }
     const nextInput = totalInputTokens + tokensUsed.input;
     const nextOutput = totalOutputTokens + tokensUsed.output;
+    const activeContext = interruption === undefined ? skills?.pending(sequenceNumber) : undefined;
     deps.store.writeTurn({
       messages: staged.map((message) => ({
         message,
         ...(message === user && userDisplayText !== undefined ? { meta: { userDisplayText } } : {}),
       })),
       session: record('active', { title: nextTitle, input: nextInput, output: nextOutput }),
+      ...(activeContext === undefined ? {} : { activeContext }),
     });
+    if (activeContext !== undefined) skills?.acknowledge(activeContext);
     // Committed. EVERY in-memory mutation for this turn happens here, AFTER the durable write returned —
     // never before it. The token totals in particular: the columns are deliberately not accumulated for
     // a turn whose messages did not persist (the same rule the comment above states for an errored or
@@ -530,6 +537,7 @@ export function createSessionPersister(
             deps.store.updateSession(record('active'));
           });
         }
+        skills?.discardTurn();
         pendingUserText = undefined;
         pendingUserDisplayText = undefined;
         assistantText = '';
@@ -779,8 +787,12 @@ export function createSessionPersister(
       flushApprovalDecisions?.();
       flushApprovalDecisions = flush;
     },
+    attachActiveContext(value): void {
+      if (!closed) skills = value;
+    },
     close(): void {
       closed = true;
+      skills?.discardTurn();
       flushApprovalDecisions?.();
       flushApprovalDecisions = undefined;
       for (const receipt of usageReceipts.values()) deps.usageStore.retire(receipt);

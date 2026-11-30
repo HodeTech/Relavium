@@ -54,6 +54,14 @@ function isGlobalSourceKey(path: string): boolean {
   if (path === GLOBAL_INSTRUCTION_PATH) return true;
   const [home, agents, skills, name, ...parentsAndFile] = path.split('/');
   const file = parentsAndFile.at(-1);
+  if (
+    home === '~' &&
+    agents !== '.relavium' &&
+    agents !== '.git' &&
+    /\.(?:md|markdown|txt)$/u.test(path) &&
+    (agents !== '.agents' || skills !== 'skills')
+  )
+    return true;
   return (
     home === '~' &&
     agents === '.agents' &&

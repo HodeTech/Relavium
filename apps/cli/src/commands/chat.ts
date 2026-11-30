@@ -55,7 +55,7 @@ import {
   type SessionStreamHandleEvent,
   type UserCommandOutcome,
 } from '@relavium/core';
-import { createApprovalDecisionStore } from '@relavium/db';
+import { createActiveContextStore, createApprovalDecisionStore } from '@relavium/db';
 import { batchApprovalDecisions } from '../chat/approval-decision-log.js';
 import type { ProviderId } from '@relavium/llm';
 import {
@@ -81,6 +81,12 @@ import type { DoctorPort } from '../popups/doctor-port.js';
 import type { Announce } from '../popups/notifications.js';
 import type { ReportMembers, ReportsPort, WorkflowsReading } from '../popups/report-port.js';
 import { createContextPort, MEMORY_OFF_CONTEXT } from '../popups/context-port.js';
+import {
+  parseSkillInvocation,
+  type SkillPopupRow,
+  type SkillsPort,
+} from '../popups/skills-port.js';
+import { activeSource } from '../skills/active.js';
 import {
   effortAnnouncement,
   type ModelsSettingsPort,
@@ -152,7 +158,10 @@ import {
   type BuiltResumedChatSession,
   type ChatBudgetWarning,
 } from '../chat/session-host.js';
-import { type ChatRequestContext } from '../chat/request-context-port.js';
+import {
+  REQUEST_CONTEXT_FAULT_NOTICE,
+  type ChatRequestContext,
+} from '../chat/request-context-port.js';
 import { faultForTranscript } from '../config/config-error-text.js';
 import { loadResolvedConfig, resolveHomeDir, type LoadedConfig } from '../config/load.js';
 import { findProjectConfigDir } from '../config/paths.js';
@@ -2323,6 +2332,10 @@ export function createChatLineHandler(
   deps: ChatReplDeps,
 ): ChatLineHandler {
   const { built, opened, store, persister, doctorProbes } = wiring;
+  if (built.skills !== undefined && persister.attachActiveContext !== undefined) {
+    built.skills.bindStore(createActiveContextStore(opened.db));
+    persister.attachActiveContext(built.skills);
+  }
   const decisions = batchApprovalDecisions(
     createApprovalDecisionStore(opened.db, BUILTIN_TOOL_IDS),
     built.sessionId,
@@ -2517,6 +2530,34 @@ export function createChatLineHandler(
       if (interactive) built.publishContextLoaded?.();
     },
     showNotes: () => emitOutput('Open /notes in an interactive terminal to review your notes.'),
+    showSkills: async (input) => {
+      const actor = built.skills;
+      if (actor === undefined) {
+        emitOutput('Skills are unavailable for this chat.');
+        return;
+      }
+      if ((await built.instructions?.ready()) === false || stop) return;
+      if (input === '') {
+        const listed = (actor.inventory?.skills ?? [])
+          .filter(({ status }) => status === 'available')
+          .map(({ name, scope }) => `${name} · ${scope}`);
+        emitOutput(listed.length === 0 ? 'No available skills.' : listed.join('\n'));
+        return;
+      }
+      const name = parseSkillInvocation(input)?.name;
+      const entry = actor.inventory?.skills.find((item) => item.name === name);
+      if (name === undefined || entry === undefined) {
+        emitOutput('No matching skill. Open /skills to see the list.');
+        return;
+      }
+      if (entry.status === 'not_approved') {
+        emitOutput('This skill needs approval. Open /skills to review it.');
+        return;
+      }
+      const args = input.slice(name.length).trimStart();
+      if (args === '') emitOutput(useSkillRow(entry));
+      else await sendUserTurn(args, '/skills ' + input, { text: args }, name);
+    },
     exit: () => {
       stop = true;
     },
@@ -2624,6 +2665,13 @@ export function createChatLineHandler(
         emitOutput(
           `Instructions · ${String(facts.sources)} loaded · ${String(facts.tokens)} estimated tokens · ${String(facts.skipped)} skipped · ${String(facts.truncated)} cut${location}`,
         );
+      }
+      if (built.skills !== undefined) {
+        const facts = built.requestContextState?.skillFacts();
+        if (facts !== undefined)
+          emitOutput(
+            `Skills · ${facts.catalog} listed · ${facts.shortened} shortened · ${facts.omitted} omitted · ${facts.active} active items`,
+          );
       }
     },
     showCost: (release = false) => {
@@ -2937,17 +2985,12 @@ export function createChatLineHandler(
     await command.run(replCtx, tokens); // may be async (/cost, /doctor); never fire-and-forget
   };
 
-  const processLine = async (
-    raw: string,
+  async function sendUserTurn(
+    line: string,
     display?: string,
     source?: SubmittedNoteSource,
-  ): Promise<void> => {
-    const line = raw.trim();
-    if (line.length === 0) return;
-    if (line.startsWith('/')) {
-      await handleSlashCommand(line);
-      return;
-    }
+    skillName?: string,
+  ): Promise<void> {
     const refusal = wiring.sendGuard?.();
     if (refusal !== undefined) {
       emitOutput(refusal);
@@ -2963,10 +3006,111 @@ export function createChatLineHandler(
     if (source !== undefined) built.notes?.recordSubmitted(source);
     // `display` is the COMPACT transcript form (prose + chip note) when a message carried `@`/`!` attachments; the
     // model + the durable transcript get the full framed `line` (resume fidelity), the live transcript the compact one.
-    store.appendUser(display ?? line);
-    persister.beginUserTurn(line, display);
-    await built.session.sendMessage(line);
+    built.skills?.prepareTurn();
+    try {
+      if (skillName !== undefined) {
+        const result = built.skills?.requireSkill(skillName);
+        if (result !== 'active' && result !== 'already_active') {
+          emitOutput(
+            result === 'limit'
+              ? 'Active context is full. Stop an item in /skills.'
+              : 'That skill is not available.',
+          );
+          return;
+        }
+      }
+      for (const path of source?.fileTouches ?? []) {
+        try {
+          await built.instructions?.touchFile(path, true);
+        } catch {
+          emitOutput(REQUEST_CONTEXT_FAULT_NOTICE);
+        }
+      }
+      if (stop) return;
+      store.appendUser(display ?? line);
+      persister.beginUserTurn(line, display);
+      await built.session.sendMessage(line);
+    } finally {
+      built.skills?.discardTurn();
+    }
+  }
+
+  const processLine = async (
+    raw: string,
+    display?: string,
+    source?: SubmittedNoteSource,
+  ): Promise<void> => {
+    const line = raw.trim();
+    if (line.length === 0) return;
+    if (line.startsWith('/')) await handleSlashCommand(line);
+    else await sendUserTurn(line, display, source);
   };
+
+  function useSkillRow(entry: SkillPopupRow): string {
+    const actor = built.skills;
+    if (actor === undefined || entry.status !== 'available') return 'This source is not available.';
+    const label = 'name' in entry ? entry.name : 'Rule';
+    const refused = wiring.sendGuard?.();
+    if (refused !== undefined) return refused;
+    actor.prepareTurn();
+    try {
+      const result =
+        'name' in entry ? actor.stageSkill(entry.name, true) : actor.stageRule(entry, true);
+      if (result === 'already_active') return `${label} is already active.`;
+      if (result !== 'active')
+        return result === 'limit'
+          ? 'Active context is full. Stop an item in /skills.'
+          : 'This source is not available.';
+      persister.withRecordSlot(
+        (slot) => actor.commitIdle(slot.sequenceNumber),
+        () => false,
+      );
+      return `${label} is active.`;
+    } catch {
+      return 'The activation could not be saved.';
+    } finally {
+      actor.discardTurn();
+    }
+  }
+
+  function skillsPort(): SkillsPort | undefined {
+    const actor = built.skills;
+    if (actor === undefined) return undefined;
+    return {
+      read: async () =>
+        (await built.instructions?.ready()) === false ? undefined : actor.inventory,
+      isActive: (entry) =>
+        ('manifest' in entry || 'file' in entry) && actor.isActive(activeSource(entry)),
+      isSuppressed: (entry) => 'file' in entry && actor.isSuppressed(activeSource(entry)),
+      use: useSkillRow,
+      needsApproval: (name) =>
+        actor.inventory?.skills.find((entry) => entry.name === name)?.status === 'not_approved',
+      invoke: (input) => replCtx.showSkills?.(input),
+      stop: (entry) => {
+        if (!('manifest' in entry) && !('file' in entry)) return 'This source is not active.';
+        try {
+          if (!actor.stopIdle(activeSource(entry))) return 'This source is not active.';
+          return 'Stopped. It will no longer be sent.';
+        } catch {
+          return 'The change could not be saved.';
+        }
+      },
+      approve: async (path, confirm, signal) => {
+        const result = await built.instructions?.approveSkillSource(path, confirm, signal);
+        if (result === 'saved') {
+          built.publishContextLoaded?.();
+          return { saved: true, text: 'Approved for use.' };
+        }
+        return {
+          saved: false,
+          text:
+            result === 'skipped'
+              ? 'Approval cancelled.'
+              : 'Approval could not be saved. Reopen Skills and review the current file.',
+        };
+      },
+    };
+  }
 
   return {
     resumeAfterFailedClear: () => {
@@ -3033,6 +3177,7 @@ export function createChatLineHandler(
             },
           },
           help: { keys: Object.values(CHAT_KEYS) },
+          skills: skillsPort(),
           ...(built.notes === undefined
             ? {}
             : {
@@ -3064,6 +3209,7 @@ export function createChatLineHandler(
                   },
                   facts: () => built.requestContextState?.noteFacts(),
                 },
+            built.skills === undefined ? undefined : () => built.requestContextState?.skillFacts(),
           ),
           // `/export` asks first (ADR-0148 §10, OD-10): where the scaffold would go, worked out and not written, then this session's own
           // `/export` write at the answer, the file named project-relative and a fault in the product's words. Nothing reaches the transcript.

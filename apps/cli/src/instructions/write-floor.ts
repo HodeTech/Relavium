@@ -169,7 +169,11 @@ export function createInstructionWriteFloor(options: {
   readonly home: string;
   readonly extras: readonly string[];
   readonly discovery: () =>
-    | { readonly root: WorkRoot | undefined; readonly paths: readonly DiscoveredInstructionPath[] }
+    | {
+        readonly root: WorkRoot | undefined;
+        readonly paths: readonly DiscoveredInstructionPath[];
+        readonly skillFolders?: readonly string[];
+      }
     | undefined;
   readonly probe?: InstructionFloorProbe;
 }): InstructionWriteFloor {
@@ -187,17 +191,18 @@ export function createInstructionWriteFloor(options: {
   function inspected(
     view: FloorView,
     root: string | undefined,
-    paths: readonly DiscoveredInstructionPath[],
+    current: ReturnType<typeof options.discovery>,
   ): boolean {
     if (view.kind === 'failed') return true;
     if (view.kind !== 'checked') return false;
     return (
       matches(view.real, root) ||
-      paths.some(
+      current?.skillFolders?.some((folder) => isAtOrBelowPolicyRoot(folder, view.real)) === true ||
+      current?.paths.some(
         ({ absolutePath, realPath, identity }) =>
           (view.identity !== undefined && view.identity === identity) ||
           matchingPath(view.real, realPath ?? absolutePath),
-      )
+      ) === true
     );
   }
 
@@ -219,7 +224,7 @@ export function createInstructionWriteFloor(options: {
         ensureActive(signal);
         const view = inspect(name, true);
         ensureActive(signal);
-        if (inspected(view, root, current?.paths ?? [])) return true;
+        if (inspected(view, root, current)) return true;
       }
       return false;
     },
@@ -248,7 +253,7 @@ export function createInstructionWriteFloor(options: {
         if (remaining-- === 0) return true;
         const view = inspect(path, false, root);
         ensureActive(signal);
-        if (inspected(view, root, current?.paths ?? [])) return true;
+        if (inspected(view, root, current)) return true;
       }
       return false;
     },

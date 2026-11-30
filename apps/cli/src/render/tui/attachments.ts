@@ -1,5 +1,7 @@
 import { scrubbedCommandDisplay } from '@relavium/core';
 
+import type { SubmittedNoteSource } from '../../notes/quote-sources.js';
+
 import { boundInjection, injectionNonce, INJECT_MAX_CHARS } from './injection.js';
 import {
   estimateTokens,
@@ -25,6 +27,7 @@ export type PendingAttachment =
       readonly path: string;
       readonly content: string;
       readonly sizeBytes: number;
+      readonly canonicalTouch?: string;
     }
   | {
       readonly kind: 'command';
@@ -140,6 +143,16 @@ export interface Outbound {
   readonly display: string;
   /** The attachments actually included — the caller clears exactly these (a file whose marker left the draft was already dropped at that edit). */
   readonly consumed: readonly PendingAttachment[];
+}
+
+export function withSubmittedFileTouches(
+  source: SubmittedNoteSource | undefined,
+  consumed: readonly PendingAttachment[],
+): SubmittedNoteSource | undefined {
+  const fileTouches = consumed.flatMap((item) =>
+    item.kind === 'file' && item.canonicalTouch !== undefined ? [item.canonicalTouch] : [],
+  );
+  return fileTouches.length === 0 ? source : { ...source, text: source?.text ?? '', fileTouches };
 }
 
 /**

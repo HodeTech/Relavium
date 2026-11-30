@@ -5,6 +5,7 @@ import type { FsScopeTier } from '@relavium/core';
 import { FS_ROOT_LIMITS } from '@relavium/shared/fs-root-limits';
 
 import { HostDeniedError } from './errors.js';
+import { foldPathComponent } from './fs-path-component.js';
 
 export class FsPolicyError extends HostDeniedError {
   constructor() {
@@ -41,6 +42,7 @@ interface PolicyData {
   readonly extra: readonly DirectoryPin[];
   readonly grants: readonly DirectoryPin[];
   readonly scratch: ScratchData | undefined;
+  readonly operatorSkills?: readonly string[];
 }
 
 const invocations = new WeakMap<InvocationFsGrants, readonly DirectoryPin[]>();
@@ -246,6 +248,40 @@ export function composeFsPathPolicyScratch(
   // silently authorize a replacement that appeared after original admission.
   policies.set(descriptor, Object.freeze({ ...data, scratch: attached }));
   return descriptor;
+}
+
+function foldedNativePath(path: string): string {
+  const normalized = process.platform === 'win32' ? path.replaceAll('\\', '/') : path;
+  return normalized.split('/').map(foldPathComponent).join('/');
+}
+
+/** A read floor can only narrow this descriptor. It supplies no filesystem roots. */
+export function composeFsPolicyOperatorSkills(
+  policy: FsPathPolicy,
+  home: string | undefined,
+): FsPathPolicy {
+  if (home === undefined) return policy;
+  const data = policyData(policy);
+  const lexicalHome = resolve(home);
+  const anchors = [lexicalHome];
+  try {
+    anchors.push(realpathSync.native(lexicalHome));
+  } catch {
+    // The lexical tree is still excluded if the operator home cannot be resolved.
+  }
+  const operatorSkills = [
+    ...new Set(anchors.map((root) => foldedNativePath(join(root, '.agents', 'skills')))),
+  ];
+  const descriptor: FsPathPolicy = Object.freeze({ kind: 'owned-fs-policy' });
+  policies.set(descriptor, Object.freeze({ ...data, operatorSkills }));
+  return descriptor;
+}
+
+export function fsPolicyOperatorSkillPath(policy: FsPathPolicy, path: string): boolean {
+  const roots = policyData(policy).operatorSkills;
+  if (roots === undefined || !/skill/iu.test(path)) return false;
+  const folded = foldedNativePath(path);
+  return roots.some((root) => folded === root || folded.startsWith(root + '/'));
 }
 
 /** Validate current root identities before every capability operation; no silent replacement grant. */

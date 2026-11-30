@@ -93,6 +93,38 @@ function capability(policy: FsPathPolicy, tier: FsScopeTier = 'project') {
   });
 }
 
+it.each(['sandboxed', 'project', 'full'] as const)(
+  'excludes the operator skill tree and its resolved aliases in %s without hiding a project skill',
+  async (tier) => {
+    const operator = join(base, 'operator');
+    const privateFolder = join(operator, '.agents', 'skills');
+    const projectFolder = join(workspace, '.agents', 'skills');
+    mkdirSync(privateFolder, { recursive: true });
+    mkdirSync(projectFolder, { recursive: true });
+    writeFileSync(join(privateFolder, 'operator-fixture.txt'), 'private skill data');
+    writeFileSync(join(projectFolder, 'project-fixture.txt'), 'project skill data');
+    symlinkSync(privateFolder, join(workspace, 'operator-alias'), 'junction');
+    const fs = createNodeFsCapability({
+      operatorHomeDir: operator,
+      tier,
+      workspaceDir: base,
+      readOnly: true,
+    });
+    await expect(fs.readFile(join(privateFolder, 'operator-fixture.txt'), {})).rejects.toThrow(
+      'operator skill store',
+    );
+    await expect(
+      fs.readFile(join(workspace, 'operator-alias', 'operator-fixture.txt'), {}),
+    ).rejects.toThrow('operator skill store');
+    await expect(fs.listDirectory(privateFolder, {})).rejects.toThrow('operator skill store');
+    expect((await fs.readFile(join(projectFolder, 'project-fixture.txt'), {})).content).toBe(
+      'project skill data',
+    );
+    expect((await fs.listDirectory(join(operator, '.agents'), {})).entries).toEqual([]);
+    expect(observed.open).not.toHaveBeenCalledWith(join(privateFolder, 'operator-fixture.txt'));
+  },
+);
+
 describe('invocation authority and owned native identities', () => {
   it('accepts the OS temporary-directory spelling through native root and tool resolution', async () => {
     // Windows runners may expose RUNNER~1 in TEMP; keep that original spelling at

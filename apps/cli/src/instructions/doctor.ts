@@ -11,6 +11,9 @@ import { resolveWorkRoot } from '../config/work-root.js';
 import { isWithinFsRoot } from '../engine/tool-host/fs-policy.js';
 import { redactSourceExcerpt, sanitizeUntrustedInline } from '../render/sanitize.js';
 import { compileIgnore } from '../render/tui/gitignore.js';
+import { scanSkills } from '../skills/scan.js';
+import { listSkillFiles } from '../skills/files.js';
+import { settledSkill } from '../skills/inventory.js';
 import {
   discoverInstructions,
   GLOBAL_INSTRUCTION_ROOT,
@@ -90,12 +93,52 @@ function missingReferences(
   return [...unknown];
 }
 
+function skillDiagnostics(
+  scanned: ReturnType<typeof scanSkills>,
+  session: InstructionSession | undefined,
+  maxFileTokens: number,
+): readonly string[] {
+  const results = [...scanned.skills, ...scanned.rules];
+  const invalid = results.filter(
+    (item) => item.status === 'skipped' && item.reason === 'bad_header',
+  );
+  const first = invalid[0];
+  const reason = first?.status === 'skipped' ? first.fault : undefined;
+  const label = typeof reason === 'string' ? reason : reason?.fault;
+  const count = invalid.length + scanned.invalidSkillNames;
+  const checked = scanned.skills.filter((entry) => entry.status === 'checked');
+  const shadowed = scanned.skills.filter((entry) => entry.status === 'shadowed').length;
+  const ignored = checked.filter(({ header }) => header.ignoredAllowedTools).length;
+  const large = results.filter(
+    (entry) => entry.status === 'checked' && entry.source.tokens > maxFileTokens * 0.7,
+  ).length;
+  const scripts = checked.some((entry) =>
+    listSkillFiles(settledSkill(entry, false)).some(({ script }) => script),
+  );
+  const facts = session?.facts().skills;
+  const includes = session?.loader.current()?.includeIssues ?? 0;
+  return [
+    ...(count === 0
+      ? []
+      : [`${count} invalid${label === undefined ? '' : ` (${label.replaceAll('_', ' ')})`}`]),
+    ...(shadowed === 0 ? [] : [`${shadowed} shadowed`]),
+    ...(ignored === 0 ? [] : [`allowed-tools ignored in ${ignored}`]),
+    ...(large === 0 ? [] : [`${large} near the per-file token limit`]),
+    ...(scripts ? ['skill scripts listed in /skills'] : []),
+    ...((facts?.shortened ?? 0) > 0 ? [`${facts?.shortened} descriptions shortened`] : []),
+    ...((facts?.omitted ?? 0) > 0 ? [`${facts?.omitted} catalog entries omitted`] : []),
+    ...(includes > 0 ? [`${includes} includes could not load`] : []),
+    ...(scanned.skillsLimited || scanned.rulesLimited ? ['scan limit reached'] : []),
+  ];
+}
+
 /** Quick /doctor work. It reads checked local files and never opens a consent prompt. */
 export function checkInstructions(options: {
   readonly cwd: string;
   readonly home: string;
   readonly config: ResolvedInstructionsConfig;
   readonly session?: InstructionSession | undefined;
+  readonly skillsEnabled?: boolean | undefined;
 }): readonly DoctorCheck[] {
   const { cwd, home, config, session } = options;
   if (!config.enabled || session?.option.mode === 'off')
@@ -256,7 +299,27 @@ export function checkInstructions(options: {
       missing ? 'an approved copy is missing or unreadable' : 'no missing approved copies found',
     ),
   );
-  items.push(check('headers', 'ok', 'no rule or skill headers to check'));
+  const enabled =
+    options.skillsEnabled ??
+    (session?.option.mode !== undefined ? session.option.skills?.enabled === true : true);
+  const inspected = enabled ? scanSkills(root, home) : undefined;
+  const any = (inspected?.skills.length ?? 0) + (inspected?.rules.length ?? 0);
+  const notes =
+    inspected === undefined ? [] : skillDiagnostics(inspected, session, config.maxFileTokens);
+  items.push(
+    check(
+      'headers',
+      notes.length > 0 ? 'warn' : 'ok',
+      !enabled
+        ? 'Skills and rules are off'
+        : any === 0 && notes.length === 0
+          ? 'no rule or skill headers to check'
+          : [
+              `${inspected?.skills.length ?? 0} skills · ${inspected?.rules.length ?? 0} rules`,
+              ...notes,
+            ].join(' · '),
+    ),
+  );
   if (log.kind === 'unavailable')
     items.push(check('consent-log', 'fail', 'the log could not be read'));
   else {

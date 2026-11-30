@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
+  createActiveContextStore,
   createClient,
   createSessionStore,
   createSessionUsageStore,
@@ -196,6 +197,57 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
       expect(savedText).not.toContain(sentinel);
     expect(savedText).toContain('Recorded for review.');
     expect(savedText).toContain(quote);
+  });
+
+  it('sends explicit skill arguments with a private context frame and commits only its version', async () => {
+    const folder = join(cwd, '.agents', 'skills', 'release');
+    mkdirSync(folder, { recursive: true });
+    const guidance = 'Private release guidance for the controlled fixture.';
+    const typed = '/skills release  Review the staging checklist.';
+    writeFileSync(
+      join(folder, 'SKILL.md'),
+      `---\nname: release\ndescription: Review before release.\n---\n${guidance}\n`,
+    );
+    const requests: LlmRequest[] = [];
+    const run = deps(async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      await ctx.processLine(typed);
+      await ctx.processLine('Continue with that task.');
+      return { kind: 'exit' };
+    });
+    await chatCommand(
+      { agent: undefined, trustInstructions: true },
+      {
+        ...run,
+        providers: scriptedResolver(
+          [textTurn('Reviewed.'), textTurn('Continued.')],
+          'anthropic',
+          (request) => requests.push(request),
+        ),
+      },
+    );
+    expect(requests).toHaveLength(2);
+    const first = JSON.stringify(requests[0]);
+    expect(first).toContain(guidance);
+    expect(first).toContain('Review the staging checklist.');
+    expect(first).not.toContain('/skills release');
+    expect(JSON.stringify(requests[1])).toContain(guidance);
+    const rows = store.loadMessages('mode-record-0');
+    expect(JSON.stringify(rows)).not.toContain(guidance);
+    expect(rows[0]).toMatchObject({
+      role: 'user',
+      content: [{ type: 'text', text: 'Review the staging checklist.' }],
+    });
+    expect(store.loadUserDisplayTexts('mode-record-0', [0]).get(0)).toBe(typed);
+    expect(createActiveContextStore(client.db).load('mode-record-0')).toMatchObject([
+      {
+        kind: 'skill',
+        relPath: '.agents/skills/release/SKILL.md',
+        state: 'active',
+        activatedSeq: 0,
+      },
+    ]);
   });
 
   it.each([false, true])(

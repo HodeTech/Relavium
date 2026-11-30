@@ -45,6 +45,7 @@ export interface DoctorHostInputs {
     readonly cwd: string;
     readonly home: string;
     readonly config: () => ResolvedInstructionsConfig;
+    readonly skillsEnabled?: () => boolean;
     readonly session?: InstructionSession | undefined;
   };
   /** The provider seam — the `--deep` probe validates each provider whose key resolves (keychain ∪ env). */
@@ -105,7 +106,11 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
       : {
           instructions: async () => {
             const { checkInstructions } = await import('../instructions/doctor.js');
-            return checkInstructions({ ...instructions, config: instructions.config() });
+            return checkInstructions({
+              ...instructions,
+              config: instructions.config(),
+              skillsEnabled: instructions.skillsEnabled?.(),
+            });
           },
         }),
     ...(home === undefined

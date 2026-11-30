@@ -1,0 +1,142 @@
+import { dirname, isAbsolute, relative, sep } from 'node:path';
+
+import { foldPathComponent, matchGlob, SKILL_BOUNDS } from '@relavium/shared';
+
+import { workRootChain, type WorkRoot } from '../config/work-root.js';
+import {
+  discoverNestedInstructions,
+  instructionLedgerPath,
+  readNestedInstruction,
+  type InstructionSource,
+} from '../instructions/discover.js';
+
+import { activeSource } from './active.js';
+import type { ChatSkills } from './session.js';
+
+const maxNewPerTouch = 4;
+const touchBudgetReached = new Error('Scoped rule matching reached its work limit.');
+
+interface NestedHint {
+  readonly path: string;
+  readonly ledgerPath: string;
+}
+
+/** Owned by the checked snapshot. A model reseat may reuse the directory cache. */
+export class SkillTouches {
+  readonly #startup: ReadonlySet<string>;
+  readonly #directories = new Map<string, readonly NestedHint[]>();
+
+  constructor(
+    private readonly work: WorkRoot,
+    private readonly home: string,
+    private readonly extraFiles: readonly string[],
+  ) {
+    this.#startup = new Set([...workRootChain(work).directories, work.root]);
+  }
+
+  async touch(
+    actor: ChatSkills,
+    canonical: string,
+    sameTurn: boolean,
+    signal: AbortSignal,
+    admit: (sources: readonly InstructionSource[]) => Promise<ReadonlySet<InstructionSource>>,
+  ): Promise<{ limited: number; skipped: number }> {
+    const path = relative(this.work.root, canonical).split(sep).join('/').normalize('NFC');
+    if (
+      this.work.via === 'none' ||
+      path === '' ||
+      isAbsolute(path) ||
+      path === '..' ||
+      path.startsWith('../')
+    )
+      return { limited: 0, skipped: 0 };
+    signal.throwIfAborted();
+    let remaining = maxNewPerTouch;
+    let limited = 0;
+    let work = 0;
+    const meter = () => {
+      if (++work > SKILL_BOUNDS.touchWork) throw touchBudgetReached;
+    };
+    try {
+      for (const entry of actor.inventory?.rules ?? []) {
+        if (entry.status !== 'available' || entry.header.mode !== 'scoped') continue;
+        const source = activeSource(entry);
+        if (actor.isActiveOrStaged(source) || actor.isSuppressed(source)) continue;
+        if (!entry.header.patterns.some((pattern) => matchGlob(pattern, path, meter))) continue;
+        signal.throwIfAborted();
+        const outcome = remaining > 0 ? actor.stageRule(entry, sameTurn) : 'limit';
+        if (outcome === 'active') remaining--;
+        if (outcome === 'limit') limited++;
+      }
+    } catch (cause) {
+      if (cause !== touchBudgetReached) throw cause;
+      limited++;
+    }
+    const nested = this.#nested(actor, canonical, path, remaining, signal);
+    const approved = await admit(nested.sources);
+    signal.throwIfAborted();
+    for (const source of approved) {
+      if (actor.stageNested(source, sameTurn) === 'limit') limited++;
+    }
+    return {
+      limited: limited + nested.limited,
+      skipped: nested.sources.length - approved.size,
+    };
+  }
+
+  #nested(
+    actor: ChatSkills,
+    canonical: string,
+    path: string,
+    remaining: number,
+    signal: AbortSignal,
+  ) {
+    if (path.split('/').some((part) => ['node_modules', '.git'].includes(foldPathComponent(part))))
+      return { sources: [], limited: 0 };
+    const newDirectories: string[] = [];
+    let directory = dirname(canonical);
+    while (
+      !this.#startup.has(directory) &&
+      newDirectories.length < SKILL_BOUNDS.nestedDirectories
+    ) {
+      newDirectories.push(directory);
+      directory = dirname(directory);
+    }
+    let limited = this.#startup.has(directory) ? 0 : 1;
+    const sources: InstructionSource[] = [];
+    for (const folder of newDirectories.reverse()) {
+      signal.throwIfAborted();
+      const known = this.#directories.get(folder);
+      if (known !== undefined) {
+        for (const hint of known) {
+          if (actor.hasBody('nested_instruction', hint.ledgerPath)) continue;
+          if (sources.length >= remaining) {
+            limited++;
+            continue;
+          }
+          const source = readNestedInstruction(this.work, this.home, hint.path, this.extraFiles);
+          if (source !== undefined) sources.push(source);
+        }
+      } else if (this.#directories.size < SKILL_BOUNDS.visitedNames) {
+        const found = discoverNestedInstructions(
+          this.work,
+          this.home,
+          folder,
+          this.extraFiles,
+          remaining - sources.length,
+        );
+        const files = found.files.filter((entry) => entry.kind === 'source');
+        const checked = found.paths.flatMap(({ absolutePath, realPath }) => {
+          if (realPath === undefined) return [];
+          const relativePath = relative(this.work.root, absolutePath).split(sep).join('/');
+          return [{ path: relativePath, ledgerPath: instructionLedgerPath(relativePath) }];
+        });
+        if (sources.length + files.length >= remaining)
+          limited += Math.max(0, checked.length - files.length);
+        this.#directories.set(folder, checked);
+        sources.push(...files);
+      } else limited++;
+    }
+    return { sources, limited };
+  }
+}

@@ -64,6 +64,7 @@ export type ScannedRule = { readonly path: string } & (
       readonly source: InstructionSource;
       readonly header: Extract<RuleHeader, { readonly ok: true }>;
       readonly file: string;
+      readonly jail: InstructionJail;
     }
   | {
       readonly status: 'skipped';
@@ -333,7 +334,7 @@ export function scanSkills(work: WorkRoot, home: string): SkillsScan {
           rules.push({ status: 'skipped', path, reason: source.reason });
           continue;
         }
-        rules.push({ status: 'checked', path, source, header, file });
+        rules.push({ status: 'checked', path, source, header, file, jail });
       }
     }
   }

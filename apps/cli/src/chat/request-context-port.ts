@@ -5,6 +5,8 @@ import { basename, dirname, isAbsolute, relative, sep, win32 } from 'node:path';
 
 import {
   markUntrusted,
+  SKILL_CATALOG_ADVISORY,
+  type SkillCatalog,
   type RequestContextCapture,
   type RequestContextSource,
   type TailObservation,
@@ -19,6 +21,8 @@ import type { InstructionLayer } from '../instructions/discover.js';
 import type { ChatNotes } from '../notes/port.js';
 import { NOTES_ADVISORY, type NotesSection } from '../notes/projection.js';
 import { redactSourceExcerpt } from '../render/sanitize.js';
+import type { ActiveBody } from '../skills/active.js';
+import type { ChatSkills } from '../skills/session.js';
 
 export const REQUEST_CONTEXT_FAULT_NOTICE =
   'Workspace context could not be loaded for this request.';
@@ -45,6 +49,9 @@ export type RequestContextSection =
       readonly cut: SectionContent;
       readonly instructionIndex?: number;
       readonly shedPriority?: number;
+      readonly required?: true;
+      readonly sourceId?: string;
+      readonly parentId?: string;
     };
 
 /** Preserve presentation order when applying the fixed section and proximity shed order. */
@@ -60,6 +67,28 @@ export function fitRequestContext(
       : Math.min(sectionBudget, Math.floor(contextWindowTokens / 4));
   const selected = sections.map(({ normal }) => normal);
   let tokens = selected.reduce((sum, section) => sum + section.tokens, 0);
+  const descendants = new Map<string, number[]>();
+  for (const [index, section] of sections.entries()) {
+    if (section.origin === 'host environment' || section.parentId === undefined) continue;
+    const group = descendants.get(section.parentId) ?? [];
+    group.push(index);
+    descendants.set(section.parentId, group);
+  }
+  function shed(index: number): void {
+    const section = sections[index];
+    if (
+      section === undefined ||
+      section.origin === 'host environment' ||
+      section.required === true ||
+      selected[index] === section.cut ||
+      section.cut.tokens >= section.normal.tokens
+    )
+      return;
+    selected[index] = section.cut;
+    tokens -= section.normal.tokens - section.cut.tokens;
+    onShed?.(section);
+    for (const child of descendants.get(section.sourceId ?? '') ?? []) shed(child);
+  }
   for (const origin of SHED_ORDER) {
     if (tokens <= budget) break;
     const candidates = [...sections.entries()].filter((entry) => entry[1].origin === origin);
@@ -70,11 +99,7 @@ export function fitRequestContext(
     );
     for (const [index, section] of candidates) {
       if (tokens <= budget) break;
-      if (section.origin === origin && section.cut.tokens < section.normal.tokens) {
-        selected[index] = section.cut;
-        tokens -= section.normal.tokens - section.cut.tokens;
-        onShed?.(section);
-      }
+      if (section.origin === origin) shed(index);
     }
   }
   const firstChanging = sections.findIndex(
@@ -159,9 +184,11 @@ type FrameOrigin =
   | 'host environment'
   | 'instructions'
   | 'instruction file'
+  | 'instruction include'
   | 'rules'
   | 'rule file'
   | 'skills catalog'
+  | 'skill'
   | 'active context'
   | 'notes';
 
@@ -189,6 +216,8 @@ export function frameRequestContext(
   options: {
     readonly first?: boolean;
     readonly path?: string;
+    readonly name?: string;
+    readonly includedFrom?: string;
     readonly cut?: boolean | 'partial';
     readonly layer?: InstructionLayer;
   } = {},
@@ -198,6 +227,11 @@ export function frameRequestContext(
   }
   const before = options.first === true ? firstFrame + '\n\n' : '';
   const path = options.path === undefined ? '' : ' path="' + frameAttribute(options.path) + '"';
+  const name = options.name === undefined ? '' : ' name="' + frameAttribute(options.name) + '"';
+  const from =
+    options.includedFrom === undefined
+      ? ''
+      : ' included-from="' + frameAttribute(options.includedFrom) + '"';
   const layer = options.layer === undefined ? '' : ' layer="' + options.layer + '"';
   const safeBody = escapeContextDelimiters(body, nonce);
   return (
@@ -209,6 +243,8 @@ export function frameRequestContext(
     origin +
     '"' +
     path +
+    name +
+    from +
     layer +
     ' tokens="' +
     tokens +
@@ -274,6 +310,19 @@ function tailObservation(
 
 export interface ChatRequestContext {
   readonly source: RequestContextSource;
+  readonly skills: ChatSkills | undefined;
+  readonly bindSkills: (skills: ChatSkills | undefined) => void;
+  readonly frameSkill: (body: ActiveBody) => string;
+  readonly skillFacts: () => {
+    readonly catalog: number;
+    readonly tokens: number;
+    readonly omitted: number;
+    readonly shortened: number;
+    readonly active: number;
+    readonly activeRules: number;
+    readonly invalid: number;
+    readonly limited: boolean;
+  };
   readonly notes: ChatNotes | undefined;
   readonly bindNotes: (notes: ChatNotes) => void;
   readonly lastSentNotesTokens: () => number | undefined;
@@ -307,18 +356,64 @@ function sectionContent(text: string): SectionContent {
   return { text: markUntrusted(text), tokens: estimateTextTokens(text) };
 }
 
+function frameActive(
+  nonce: string,
+  body: ActiveBody,
+  origin: 'skill' | 'active context',
+  first = false,
+): string {
+  const attrs = body.kind === 'skill' ? { name: body.label } : { path: body.label };
+  return (
+    frameRequestContext(nonce, origin, body.text, instructionAdvisory, body.tokens, {
+      ...attrs,
+      first,
+      cut: body.cut ? 'partial' : false,
+    }) +
+    body.included
+      .map((part) =>
+        frameRequestContext(
+          nonce,
+          'instruction include',
+          part.text,
+          instructionAdvisory,
+          part.tokens,
+          {
+            path: part.label,
+            includedFrom: part.from,
+            cut: part.cut ? 'partial' : false,
+          },
+        ),
+      )
+      .join('')
+  );
+}
+
 function instructionSections(nonce: string, budget: InstructionBudget): RequestContextSection[] {
   const sections: RequestContextSection[] = budget.parts.map(
     ({ source, text, textTokens, cut, shedPriority }, index) => {
       const rule = source.layer === 'rule' || source.layer === 'rules';
-      const origin = rule ? 'rule file' : 'instruction file';
-      const attrs = { first: index === 0, path: source.modelLabel, layer: source.layer };
+      const origin =
+        source.includedFrom !== undefined
+          ? 'instruction include'
+          : rule
+            ? 'rule file'
+            : 'instruction file';
+      const attrs = {
+        first: index === 0,
+        path: source.modelLabel,
+        layer: source.layer,
+        ...(source.includedFrom === undefined ? {} : { includedFrom: source.includedFrom }),
+      };
       const advisory =
         source.layer === 'global'
           ? `${instructionAdvisory}\nThis source is the operator's global file on this machine.`
           : instructionAdvisory;
       return {
         origin: rule ? 'rules' : 'instructions',
+        sourceId: source.rootKey + '\0' + source.path,
+        ...(source.includedFrom === undefined
+          ? {}
+          : { parentId: source.rootKey + '\0' + source.includedFrom }),
         instructionIndex: index,
         shedPriority,
         normal: sectionContent(
@@ -420,12 +515,28 @@ export function createChatRequestContext(
     stable: RequestContextCapture,
     environment: ReturnType<typeof buildEnvironment>,
     notes?: ChatNotes,
+    skills?: ChatSkills,
   ): ChatRequestContext {
     let window: number | undefined;
     let environmentTokens = environment.first.tokens;
     let capturedNotesTokens: number | undefined;
     let sentNotesTokens: number | undefined;
     let lastNotes: NotesSection | undefined;
+    let lastCatalog: SkillCatalog | undefined;
+    let lastActive: readonly ActiveBody[] | undefined;
+    let lastRequired: ActiveBody | undefined;
+    let skillFacts: ReturnType<ChatRequestContext['skillFacts']> = {
+      catalog: 0,
+      tokens: 0,
+      omitted: 0,
+      shortened: 0,
+      active: 0,
+      activeRules: 0,
+      invalid: 0,
+      limited: false,
+    };
+    let privateSkillContext = false;
+    let hasRequiredContext = false;
     let shown: ReturnType<ChatRequestContext['noteFacts']> = {
       global: 0,
       project: 0,
@@ -439,19 +550,64 @@ export function createChatRequestContext(
       window = contextWindowTokens;
       const note = notes?.projection();
       lastNotes = note;
+      const catalog = skills?.catalog(window);
+      const active = skills?.projection();
+      const required = skills?.required();
+      lastCatalog = catalog;
+      lastActive = active;
+      lastRequired = required;
+      hasRequiredContext = active?.some((body) => body === required) === true;
+      const skillSections: RequestContextSection[] = [];
+      const seen = projectedSections.length;
+      let listed = catalog?.listed ?? 0;
+      let catalogFrameTokens = 0;
+      if (catalog !== undefined && catalog.text !== '') {
+        const first = seen === 0;
+        const normal = sectionContent(
+          frameRequestContext(
+            nonce,
+            'skills catalog',
+            catalog.text,
+            SKILL_CATALOG_ADVISORY,
+            catalog.tokens,
+            { first },
+          ),
+        );
+        catalogFrameTokens = normal.tokens;
+        skillSections.push({
+          origin: 'skills catalog',
+          normal,
+          cut: sectionContent(
+            frameRequestContext(nonce, 'skills catalog', '', '', 0, { first, cut: true }),
+          ),
+        });
+      }
+      for (const body of active ?? []) {
+        const first = seen + skillSections.length === 0;
+        const attrs = body.kind === 'skill' ? { name: body.label } : { path: body.label };
+        skillSections.push({
+          origin: 'active context',
+          ...(body === required ? { required: true } : {}),
+          normal: sectionContent(frameActive(nonce, body, 'active context', first)),
+          cut: sectionContent(
+            frameRequestContext(nonce, 'active context', '', '', 0, { ...attrs, first, cut: true }),
+          ),
+        });
+      }
+      const prefix = [...projectedSections, ...skillSections];
+      let activeShown = active?.length ?? 0;
       const hasNotes = note !== undefined && note.body !== '';
       let notesShown = hasNotes;
-      let env =
-        projectedSections.length === 0 && !hasNotes ? environment.first : environment.following;
+      let env = prefix.length === 0 && !hasNotes ? environment.first : environment.following;
       const notesFrame = hasNotes
         ? sectionContent(
             frameRequestContext(nonce, 'notes', note.body, NOTES_ADVISORY, note.tokens, {
-              first: projectedSections.length === 0,
+              first: prefix.length === 0,
             }),
           )
         : undefined;
       const sections: RequestContextSection[] = [
-        ...projectedSections,
+        ...prefix,
         ...(notesFrame === undefined
           ? []
           : [
@@ -461,7 +617,7 @@ export function createChatRequestContext(
                 cut: sectionContent(
                   frameRequestContext(nonce, 'notes', '', '', 0, {
                     cut: true,
-                    first: projectedSections.length === 0,
+                    first: prefix.length === 0,
                   }),
                 ),
               },
@@ -475,6 +631,11 @@ export function createChatRequestContext(
         contextWindowTokens,
         ({ instructionIndex, origin }) => {
           if (origin === 'notes') notesShown = false;
+          if (origin === 'active context') activeShown--;
+          if (origin === 'skills catalog') {
+            listed = 0;
+            catalogFrameTokens = 0;
+          }
           if (instructionIndex !== undefined) shed.add(instructionIndex);
         },
       );
@@ -483,6 +644,10 @@ export function createChatRequestContext(
         stable.tokens > Math.floor(contextWindowTokens / 4)
       ) {
         notesShown = false;
+        activeShown = 0;
+        hasRequiredContext = false;
+        listed = 0;
+        catalogFrameTokens = 0;
         // When even empty per-file frames cannot all fit, retain one omission frame if there is room.
         for (const section of projectedSections) {
           if ('instructionIndex' in section && section.instructionIndex !== undefined)
@@ -492,7 +657,7 @@ export function createChatRequestContext(
           frameRequestContext(nonce, 'instructions', '', '', 0, { first: true, cut: true }),
         );
         if (
-          projectedSections.length > 0 &&
+          prefix.length > 0 &&
           omitted.tokens + env.tokens <= Math.floor(contextWindowTokens / 4)
         ) {
           stable = fitRequestContext(
@@ -522,11 +687,48 @@ export function createChatRequestContext(
           (note?.omitted ?? 0) + (notesShown ? 0 : (note?.global ?? 0) + (note?.project ?? 0)),
         form: notesShown ? (note?.form ?? 'none') : 'none',
       };
+      skillFacts = {
+        catalog: listed,
+        tokens: catalogFrameTokens,
+        omitted: (catalog?.omitted ?? 0) + (catalog?.listed ?? 0) - listed,
+        shortened: listed === 0 ? 0 : (catalog?.shortened ?? 0),
+        active: active?.length ?? 0,
+        activeRules: active?.filter(({ kind }) => kind === 'rule').length ?? 0,
+        invalid:
+          (skills?.inventory?.invalidSkillNames ?? 0) +
+          [...(skills?.inventory?.skills ?? []), ...(skills?.inventory?.rules ?? [])].filter(
+            (entry) => entry.status === 'skipped' && entry.reason === 'bad_header',
+          ).length,
+        limited:
+          skills?.inventory?.skillsLimited === true || skills?.inventory?.rulesLimited === true,
+      };
+      privateSkillContext = catalogFrameTokens > 0 || activeShown > 0;
+      if (
+        projectedSections.some((section) => 'parentId' in section && section.parentId !== undefined)
+      )
+        privateSkillContext = true;
       environmentTokens = env.tokens;
       return { shed, totalTokens: stable.tokens, environmentTokens };
     };
 
     return {
+      get skills() {
+        return skills;
+      },
+      bindSkills: (value) => {
+        skills = value;
+        fit(window);
+      },
+      frameSkill: (body) => frameActive(nonce, body, 'skill'),
+      skillFacts: () => {
+        if (
+          skills?.catalog(window) !== lastCatalog ||
+          skills?.projection() !== lastActive ||
+          skills?.required() !== lastRequired
+        )
+          fit(window);
+        return skillFacts;
+      },
       get notes() {
         return notes;
       },
@@ -548,7 +750,8 @@ export function createChatRequestContext(
         return environmentTokens;
       },
       // A staged model switch shares the nonce and held frames while leaving the active view alone.
-      fork: () => projection(projectedBudget, projectedSections, stable, environment, notes),
+      fork: () =>
+        projection(projectedBudget, projectedSections, stable, environment, notes, skills),
       fitInstructions: (budget, contextWindowTokens, workRoot) => {
         if (
           workRoot !== undefined &&
@@ -575,13 +778,24 @@ export function createChatRequestContext(
       },
       source: ({ operation, turnPolicy, firstAttempt }) => {
         const bound = firstAttempt === undefined ? window : firstAttempt.windowTokens;
-        if (notes !== undefined && (notes.projection() !== lastNotes || bound !== window))
+        if (
+          notes?.projection() !== lastNotes ||
+          skills?.catalog(bound) !== lastCatalog ||
+          skills?.projection() !== lastActive ||
+          skills?.required() !== lastRequired ||
+          bound !== window
+        )
           fit(bound);
         if (operation === 'idle') return stable;
         capturedNotesTokens = notes?.modelContextEnabled === true ? shown.tokens : undefined;
         const tail = tailObservation(now(), formatter, resolvedTimeZone, turnPolicy?.hostLabel);
         if (tail === undefined) throw new TypeError('Invalid host clock observation');
-        return { ...stable, ...(shown.tokens > 0 ? { privateContext: true } : {}), tail };
+        return {
+          ...stable,
+          ...(shown.tokens > 0 || privateSkillContext ? { privateContext: true } : {}),
+          ...(hasRequiredContext ? { requiredContext: true } : {}),
+          tail,
+        };
       },
     };
   }

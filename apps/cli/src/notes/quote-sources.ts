@@ -9,6 +9,8 @@ const MAX_BYTES = 65_536;
 export interface SubmittedNoteSource {
   readonly text: string;
   readonly fileMarkers?: readonly string[];
+  /** Host-private canonical paths of the file attachments that were sent. */
+  readonly fileTouches?: readonly string[];
 }
 
 export function oversizedNotePaste(text: string): boolean {

@@ -34,6 +34,7 @@ import {
 import { captureRequiredCreationMask } from './fs-creation-mask.js';
 import { nativeWriteAttentionFailure, runNativeStage } from './fs-native-write.js';
 import { foldPathComponent } from './fs-path-component.js';
+import { recordNativeFileTouch } from './fs-touch.js';
 import { literalFailureTable, scanLiteral } from './literal-search.js';
 import {
   captureFsStageInventory,
@@ -51,9 +52,11 @@ import {
 import {
   assertFsPolicyPath,
   composeFsPathPolicyScratch,
+  composeFsPolicyOperatorSkills,
   createFsPathPolicy,
   fsPolicyFloorPaths,
   fsPolicyLexicalFloorPaths,
+  fsPolicyOperatorSkillPath,
   fsPolicyScopeRoots,
   fsPolicyWorkspace,
   FsPolicyError,
@@ -194,10 +197,11 @@ export function createNodeFsEnvironment(input: NodeFsCapabilityConfig): {
   let config: NodeFsCapabilityConfig | undefined;
   let admissionError: FsPolicyError | undefined;
   try {
-    const pathPolicy =
+    const requested =
       snapshot.pathPolicy === undefined
         ? createFsPathPolicy(snapshot)
         : composeFsPathPolicyScratch(snapshot.pathPolicy, snapshot.scratch);
+    const pathPolicy = composeFsPolicyOperatorSkills(requested, snapshot.operatorHomeDir);
     fsPolicyScopeRoots(pathPolicy, snapshot.workspaceDir, snapshot.tier);
     config = Object.freeze({ ...snapshot, pathPolicy });
   } catch (error) {
@@ -239,6 +243,7 @@ export function createNodeFsEnvironment(input: NodeFsCapabilityConfig): {
         if (result.value.range !== undefined) Object.freeze(result.value.range);
         Object.freeze(result.value);
         if (result.evidence !== undefined) pending.set(result.value, result.evidence);
+        if (result.touched !== undefined) recordNativeFileTouch(result.value, result.touched);
         return result.value;
       }),
     acknowledgeReadResult: (scope, raw) => {
@@ -393,7 +398,7 @@ async function readOne(
   opts: FsReadOpts,
   signal: AbortSignalLike | undefined,
   stage: FsStageInventory,
-): Promise<{ value: FileRead; evidence?: ReadEvidence }> {
+): Promise<{ value: FileRead; evidence?: ReadEvidence; touched?: string }> {
   throwIfAborted(signal);
   if (opts.glob === true) {
     if (opts.range !== undefined)
@@ -456,6 +461,7 @@ async function readOne(
   };
   return {
     value,
+    touched: real,
     ...(result.digest === undefined
       ? {}
       : {
@@ -1108,6 +1114,7 @@ export function isSensitiveReadPath(absoluteTarget: string): boolean {
 /** Discovery prunes refused scratch descendants; explicit accesses still throw. Root identity is admitted separately. */
 function isSensitivePolicyReadPath(path: string, policy: FsPathPolicy | undefined): boolean {
   try {
+    if (policy !== undefined && fsPolicyOperatorSkillPath(policy, path)) return true;
     return (policy === undefined ? [path] : fsPolicyFloorPaths(policy, path)).some(
       isSensitiveReadPath,
     );
@@ -1119,6 +1126,10 @@ function isSensitivePolicyReadPath(path: string, policy: FsPathPolicy | undefine
 
 /** Deny a read of a secret/credential store (`.ssh`/`.relavium`, a git `config`, a credential dotfile). FATAL. */
 function assertNotSensitiveReadPath(absoluteTarget: string, policy?: FsPathPolicy): void {
+  if (policy !== undefined && fsPolicyOperatorSkillPath(policy, absoluteTarget))
+    throw new FsScopeDeniedError(
+      'refusing to read the operator skill store through filesystem tools',
+    );
   if (
     (policy === undefined ? [absoluteTarget] : fsPolicyFloorPaths(policy, absoluteTarget)).some(
       isSensitiveReadPath,
@@ -1619,13 +1630,15 @@ async function prepareWrite(
       creationMask: executionCreationMask,
       ...(executeSignal === undefined ? {} : { signal: executeSignal }),
     });
-    return {
+    const written = {
       path: relWorkspace(config, finalTarget),
       bytesWritten:
         request.kind === 'write'
           ? Buffer.byteLength(request.content, 'utf8')
           : Buffer.byteLength(after, 'utf8'),
     };
+    recordNativeFileTouch(written, finalTarget);
+    return written;
   };
   return Object.freeze({
     path: relWorkspace(config, intendedTarget),

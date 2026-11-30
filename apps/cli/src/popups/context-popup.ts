@@ -81,7 +81,12 @@ export function contextList(reading: ContextReading): PopupContent {
   const header = contextHeading(reading);
   const location =
     reading.snapshot?.root?.via === 'none' ? 'This is not a project folder.' : undefined;
-  if (reading.rows.length === 0 && reading.environment === undefined && reading.notes === undefined)
+  if (
+    reading.rows.length === 0 &&
+    reading.environment === undefined &&
+    reading.notes === undefined &&
+    reading.skills === undefined
+  )
     return { kind: 'report', lines: location === undefined ? [header] : [header, location] };
   const rows: PopupListRow[] = [{ id: 'header', label: header, section: true, enabled: false }];
   if (location !== undefined)
@@ -122,6 +127,29 @@ export function contextList(reading: ContextReading): PopupContent {
       enabled: false,
     });
   }
+  if (reading.skills !== undefined) {
+    const { catalog, shortened, omitted, active, activeRules, invalid, limited } = reading.skills;
+    rows.push({
+      id: 'skills',
+      label: `Skills · ${catalog} listed · ${active} active items`,
+      detail: [
+        ...(shortened > 0 ? [`${shortened} descriptions shortened`] : []),
+        ...(omitted > 0 ? [`${omitted} omitted`] : []),
+        ...(activeRules > 0 ? [`${activeRules} active rules`] : []),
+        ...(invalid > 0 ? [`${invalid} invalid`] : []),
+        ...(limited ? ['scan limit reached'] : []),
+        '/skills',
+      ].join(' · '),
+      enabled: false,
+    });
+  }
+  if ((reading.snapshot?.includeIssues ?? 0) > 0)
+    rows.push({
+      id: 'include-issues',
+      label: `${reading.snapshot?.includeIssues} includes could not be loaded.`,
+      section: true,
+      enabled: false,
+    });
   if (reading.environment !== undefined)
     rows.push({
       id: CONTEXT_ENVIRONMENT,
@@ -231,6 +259,7 @@ export function contextDetail(row: ContextRow, reading: ContextReading): PopupCo
 export function contextApprovalSpec(
   request: InstructionConsentRequest,
   origin: PopupOrigin,
+  skills = false,
 ): PopupSpec | undefined {
   const source = request.questions[0]?.source;
   if (
@@ -261,16 +290,27 @@ export function contextApprovalSpec(
     name: 'Approve',
     content: {
       kind: 'report',
-      lines: [
-        'Save approval for the exact file and target you reviewed.',
-        'Approval covers the whole file, including any budget cuts.',
-        'Headless runs can use this version without asking.',
-      ],
+      lines: skills
+        ? [
+            'Save approval for the exact file and target.',
+            'Headless runs can use this version.',
+            'Skills give guidance. Commands still ask.',
+          ]
+        : [
+            'Save approval for the exact file and target you reviewed.',
+            'Approval covers the whole file, including any budget cuts.',
+            'Headless runs can use this version without asking.',
+          ],
     },
     holds: 'chord',
     chord: { verb: 'approve', deny: 'cancel' },
   });
-  return { id: 'context-approve', title: 'Approve instructions', origin, steps };
+  return {
+    id: 'context-approve',
+    title: skills ? 'Approve Skills or rules' : 'Approve instructions',
+    origin,
+    steps,
+  };
 }
 
 export function withdrawInstructionLine(source: InstructionSource): PopupContent {

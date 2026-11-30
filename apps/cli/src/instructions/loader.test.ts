@@ -26,6 +26,7 @@ import {
 import { instructionsOptionFor } from './options.js';
 
 const CONFIG = resolveConfig({}).instructions;
+const SKILLS = resolveConfig({}).skills;
 const getNow = () => Date.parse('2026-11-30T14:00:00Z');
 
 describe('instruction build and reload decisions', () => {
@@ -50,6 +51,67 @@ describe('instruction build and reload decisions', () => {
   function loader(): InstructionLoader {
     return new InstructionLoader(project, home, getNow);
   }
+
+  it('requires an independent approval for each included source and preserves the parent on refusal', async () => {
+    const child = join(project, 'guide.md');
+    writeFileSync(file, 'Release guidance.\n@include guide.md\n');
+    writeFileSync(child, 'Check signed artifacts before publishing.\n');
+    const approveParent = vi
+      .fn<InstructionConsentDelegate>()
+      .mockResolvedValueOnce('approve')
+      .mockResolvedValueOnce('skip');
+    const held = await loader().load(
+      instructionsOptionFor(CONFIG, {}, approveParent, SKILLS),
+      signal,
+    );
+    expect(
+      approveParent.mock.calls.map(([request]) =>
+        request.questions.map(({ source }) => [source.path, source.includedFrom]),
+      ),
+    ).toEqual([[['AGENTS.md', undefined]], [['guide.md', 'AGENTS.md']]]);
+    expect(held.budget?.parts.map(({ text }) => text)).toEqual([
+      'Release guidance.\n[relavium: include not loaded: not approved]\n',
+    ]);
+    const approveChild = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+    const reloaded = await loader().load(
+      instructionsOptionFor(CONFIG, {}, approveChild, SKILLS),
+      signal,
+      true,
+    );
+    expect(reloaded.budget?.parts.map(({ source }) => source.path)).toEqual([
+      'AGENTS.md',
+      'guide.md',
+    ]);
+    const headless = instructionsOptionFor(CONFIG, {}, undefined, SKILLS);
+    expect(
+      (await loader().load(headless, signal)).budget?.parts.map(({ source }) => source.path),
+    ).toEqual(['AGENTS.md', 'guide.md']);
+    writeFileSync(child, 'Changed guidance requiring its own approval.\n');
+    const changed = await loader().load(headless, signal);
+    expect(changed.budget?.parts).toHaveLength(1);
+    expect(changed.budget?.parts[0]?.text).toContain('include not loaded: not approved');
+  });
+
+  it('leaves fenced examples literal, reports cycles and withholds rejected targets even with the trust flag', async () => {
+    writeFileSync(
+      file,
+      'Release notes.\n```text\n@include example.txt\n```\n@include guide.md\n@include ../private.txt\n@include .env.txt\n',
+    );
+    writeFileSync(join(project, 'guide.md'), 'General checklist.\n@include AGENTS.md\n');
+    writeFileSync(join(project, '.env.txt'), 'PRIVATE-SENTINEL');
+    writeFileSync(join(home, 'private.txt'), 'OUTSIDE-SENTINEL');
+    const snapshot = await loader().load(
+      instructionsOptionFor(CONFIG, { trustInstructions: true }, undefined, SKILLS),
+      signal,
+    );
+    const parts = snapshot.budget?.parts ?? [];
+    expect(parts.map(({ source }) => source.path)).toEqual(['AGENTS.md', 'guide.md']);
+    expect(parts[0]?.text).toContain('```text\n@include example.txt\n```');
+    expect(parts[0]?.text.match(/outside the project/g)).toHaveLength(2);
+    expect(parts[1]?.text).toContain('include not loaded: cycle or duplicate');
+    expect(parts.map(({ text }) => text).join('')).not.toMatch(/SENTINEL/u);
+    expect(existsSync(state)).toBe(false);
+  });
 
   it('does no work for an explicit skip and leaves a headless or trust-flag run read-only', async () => {
     writeFileSync(file, 'Read the development guide.\n');

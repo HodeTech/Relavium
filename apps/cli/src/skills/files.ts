@@ -20,9 +20,10 @@ import {
   recheckSkillFolder,
 } from '../permissions/instruction-file-state.js';
 
-import type { SkillInventoryEntry } from './inventory.js';
+import type { RuleInventoryEntry, SkillInventoryEntry } from './inventory.js';
 
 export type CheckedSkillEntry = Extract<SkillInventoryEntry, { readonly manifest: string }>;
+export type CheckedRuleEntry = Extract<RuleInventoryEntry, { readonly file: string }>;
 
 const deviceName = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/u;
 
@@ -77,6 +78,22 @@ export function loadSkillBody(entry: CheckedSkillEntry): string | undefined {
   const text = decodeInstructionBytes(read.bytes);
   if (text === undefined) return;
   return normalizeInstructionText(text.slice(entry.header.bodyOffset));
+}
+
+export function loadRuleBody(entry: CheckedRuleEntry): string | undefined {
+  if (entry.status !== 'available') return;
+  const route = inspectInstructionPath(entry.file, entry.jail);
+  if (route.kind !== 'checked' || instructionRouteDigest(route) !== entry.realDigest) return;
+  const read = readCheckedInstruction(route, entry.jail, [], SKILL_BOUNDS.ruleBytes);
+  if (
+    read.kind !== 'bytes' ||
+    createHash('sha256').update(read.bytes).digest('hex') !== entry.sha256
+  )
+    return;
+  const text = decodeInstructionBytes(read.bytes);
+  return text === undefined
+    ? undefined
+    : normalizeInstructionText(text.slice(entry.header.bodyOffset));
 }
 
 function checkHelperRoute(entry: CheckedSkillEntry, path: string) {

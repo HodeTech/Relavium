@@ -22,6 +22,7 @@ import { helpContent, helpSpec } from './help-popup.js';
 import { copyControlsFor, copyReport } from './popup-copy.js';
 import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
 import { openNotesPopup } from './notes-session.js';
+import { openSkillsPopup } from './skills-session.js';
 import { macrotask, startPopupWork } from './popup-work.js';
 import type { ReportKind, ReportOpenRequest, ReportsPort } from './report-port.js';
 import {
@@ -136,6 +137,17 @@ const OPENERS: Readonly<Record<ReportKind, (request: ReportOpenRequest) => Popup
           origin: request.origin,
           turnInFlight: request.turnInFlight,
           workOwner: request.port.workOwner,
+        }),
+  skills: (request) =>
+    request.port.skills === undefined
+      ? MISSING
+      : openSkillsPopup({
+          ...request.port,
+          host: request.host,
+          origin: request.origin,
+          turnInFlight: request.turnInFlight,
+          skills: request.port.skills,
+          ...(request.line.skill === undefined ? {} : { invocation: request.line.skill }),
         }),
   export: openExport,
 };

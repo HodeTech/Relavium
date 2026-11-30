@@ -30,6 +30,9 @@ export interface ContextRow {
 }
 
 export interface ContextReading {
+  readonly skills?:
+    | ReturnType<import('../chat/request-context-port.js').ChatRequestContext['skillFacts']>
+    | undefined;
   readonly notes?:
     | ReturnType<import('../chat/request-context-port.js').ChatRequestContext['noteFacts']>
     | undefined;
@@ -59,6 +62,7 @@ export function createContextPort(
   publish?: () => void,
   memoryOff?: boolean,
   notes?: { readonly reload: () => void; readonly facts: () => ContextReading['notes'] },
+  skills?: () => ContextReading['skills'],
 ): ContextPort | undefined {
   if (session === undefined)
     return memoryOff === true
@@ -153,6 +157,7 @@ export function createContextPort(
       const facts = session.facts();
       return {
         ...(notes === undefined ? {} : { notes: notes.facts() }),
+        ...(skills === undefined ? {} : { skills: skills() }),
         snapshot,
         rows,
         environment: { body: session.environmentBody, tokens: facts.environmentTokens },

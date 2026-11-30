@@ -78,6 +78,7 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
       ['help', '/help', false],
       ['context', '/context', false],
       ['notes', '/notes', false],
+      ['skills', '/skills', false],
       // `/export`'s confirmation popup (ADR-0148 §10, MVP-11 unit 6): routed and opened as the reports are
       ['export', '/export', false],
     ]);
@@ -97,6 +98,7 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
         workflows: { read: () => new Promise(() => undefined) },
         help: { keys: [] },
         context: contextSurfacePort,
+        skills: { read: () => undefined },
         notes: {
           notes: new ChatNotes('', '', NOTE_DEFAULTS, true, false),
           cwd: '',

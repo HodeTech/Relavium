@@ -34,6 +34,16 @@ function version(source: InstructionSource): SourceVersion {
   };
 }
 
+export function settledSkill(entry: CheckedSkill, available: boolean): SettledSource<CheckedSkill> {
+  const { source, ...facts } = entry;
+  return { ...facts, ...version(source), status: available ? 'available' : 'not_approved' };
+}
+
+export function settledRule(entry: CheckedRule, available: boolean): SettledSource<CheckedRule> {
+  const { source, ...facts } = entry;
+  return { ...facts, ...version(source), status: available ? 'available' : 'not_approved' };
+}
+
 /** Keep descriptions and route witnesses, and release the manifest bytes after the consent step. */
 export function settleSkillsScan(
   scan: SkillsScan,
@@ -45,21 +55,11 @@ export function settleSkillsScan(
     invalidSkillNames: scan.invalidSkillNames,
     skills: scan.skills.map((entry) => {
       if (entry.status !== 'checked') return entry;
-      const { source, ...facts } = entry;
-      return {
-        ...facts,
-        ...version(source),
-        status: allowed.has(source) ? 'available' : 'not_approved',
-      };
+      return settledSkill(entry, allowed.has(entry.source));
     }),
     rules: scan.rules.map((entry) => {
       if (entry.status !== 'checked') return entry;
-      const { source, ...facts } = entry;
-      return {
-        ...facts,
-        ...version(source),
-        status: allowed.has(source) ? 'available' : 'not_approved',
-      };
+      return settledRule(entry, allowed.has(entry.source));
     }),
   };
 }
