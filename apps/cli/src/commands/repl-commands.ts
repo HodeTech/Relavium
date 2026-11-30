@@ -66,6 +66,8 @@ export interface ReplCommandContext {
   readonly openDetails: () => void | Promise<void>;
   /** The counts a plain chat prints when there is no /context popup host. */
   readonly showContext?: () => void | Promise<void>;
+  readonly showNotes?: () => void;
+  readonly remember?: (text: string, global: boolean) => void;
   /**
    * `/permissions` where there is no popup to open ([ADR-0137](../../../../docs/decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md)
    * §2, ADR-0148 §10): a plain, `--json` or one-shot chat, which has no store and no one to ask. The interactive hosts route the command to
@@ -225,6 +227,8 @@ interface CommandBase {
   readonly rejectHint?: string;
   /** An optional single POSITIONAL value (e.g. `/mode plan`); `values` empty ⇒ any single token. */
   readonly positional?: { readonly name: string; readonly values: readonly string[] };
+  /** The first declared flag is optional. Everything after it is the original rest of the line. */
+  readonly rest?: true;
   readonly placements: Readonly<Partial<Record<PaletteSurface, Placement>>>;
 }
 
@@ -278,6 +282,8 @@ export interface ReplCommand {
    *  in `values` (in addition to any declared flags) and rejects anything else, so an invalid value is caught
    *  before `run`. The palette still submits the BARE `/<name>` (no positional), so `run` handles the empty arg. */
   readonly positional?: { readonly name: string; readonly values: readonly string[] };
+  /** The first declared flag is optional. Everything after it is the original rest of the line. */
+  readonly rest?: true;
   /** Run the command; receives the validated post-name arg tokens (empty for a zero-arg command). May be async
    *  (an awaited `Promise<void>`), so `/cost` / `/doctor` are safe. A {@link HomeOpenedCommand} has no handler to run: its `run` throws, so
    *  a route that reached it by mistake fails loudly instead of doing nothing. */
@@ -538,6 +544,40 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       description: 'Inspect the instructions loaded in this chat.',
       surface: 'popup',
     }),
+  },
+  {
+    name: 'remember',
+    label: 'Remember',
+    effect: 'write',
+    args: [{ flag: '--global', description: 'Save the note for every project.' }],
+    rest: true,
+    run: (ctx, args) => ctx.remember?.(args[0] ?? '', args[1] === '--global'),
+    placements: inChats({
+      group: 'context',
+      rank: 3,
+      description: 'Save a project note, or use --global to save it for every project.',
+      surface: 'instant',
+    }),
+  },
+  {
+    name: 'notes',
+    label: 'Notes',
+    effect: 'read',
+    run: (ctx) => ctx.showNotes?.(),
+    placements: {
+      home: {
+        group: 'work',
+        rank: 50,
+        description: 'Review pending, project and global notes.',
+        surface: 'popup',
+      },
+      ...inChats({
+        group: 'context',
+        rank: 6,
+        description: 'Review pending, project and global notes.',
+        surface: 'popup',
+      }),
+    },
   },
   {
     name: 'compact',

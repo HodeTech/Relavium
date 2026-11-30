@@ -16,6 +16,8 @@ import { sanitizeModelBoundText } from '@relavium/shared';
 import { resolveWorkRoot, type WorkRoot } from '../config/work-root.js';
 import type { InstructionBudget } from '../instructions/budget.js';
 import type { InstructionLayer } from '../instructions/discover.js';
+import type { ChatNotes } from '../notes/port.js';
+import { NOTES_ADVISORY, type NotesSection } from '../notes/projection.js';
 import { redactSourceExcerpt } from '../render/sanitize.js';
 
 export const REQUEST_CONTEXT_FAULT_NOTICE =
@@ -272,6 +274,14 @@ function tailObservation(
 
 export interface ChatRequestContext {
   readonly source: RequestContextSource;
+  readonly notes: ChatNotes | undefined;
+  readonly bindNotes: (notes: ChatNotes) => void;
+  readonly noteFacts: () => {
+    readonly global: number;
+    readonly project: number;
+    readonly tokens: number;
+    readonly inbox: number;
+  };
   readonly environmentBody: string;
   readonly environmentTokens: number;
   readonly fork: () => ChatRequestContext;
@@ -404,8 +414,108 @@ export function createChatRequestContext(
     projectedSections: readonly RequestContextSection[],
     stable: RequestContextCapture,
     environment: ReturnType<typeof buildEnvironment>,
+    notes?: ChatNotes,
   ): ChatRequestContext {
+    let window: number | undefined;
+    let lastNotes: NotesSection | undefined;
+    let shown = { global: 0, project: 0, tokens: 0, inbox: 0 };
+    const fit = (contextWindowTokens: number | undefined) => {
+      window = contextWindowTokens;
+      const note = notes?.projection();
+      lastNotes = note;
+      const hasNotes = note !== undefined && note.body !== '';
+      let notesShown = hasNotes;
+      let env =
+        projectedSections.length === 0 && !hasNotes ? environment.first : environment.following;
+      const notesFrame = hasNotes
+        ? sectionContent(
+            frameRequestContext(nonce, 'notes', note.body, NOTES_ADVISORY, note.tokens, {
+              first: projectedSections.length === 0,
+            }),
+          )
+        : undefined;
+      const sections: RequestContextSection[] = [
+        ...projectedSections,
+        ...(notesFrame === undefined
+          ? []
+          : [
+              {
+                origin: 'notes' as const,
+                normal: notesFrame,
+                cut: sectionContent(
+                  frameRequestContext(nonce, 'notes', '', '', 0, {
+                    cut: true,
+                    first: projectedSections.length === 0,
+                  }),
+                ),
+              },
+            ]),
+        { origin: 'host environment', normal: env },
+      ];
+      const shed = new Set<number>();
+      stable = fitRequestContext(
+        sections,
+        Number.POSITIVE_INFINITY,
+        contextWindowTokens,
+        ({ instructionIndex, origin }) => {
+          if (origin === 'notes') notesShown = false;
+          if (instructionIndex !== undefined) shed.add(instructionIndex);
+        },
+      );
+      if (
+        contextWindowTokens !== undefined &&
+        stable.tokens > Math.floor(contextWindowTokens / 4)
+      ) {
+        notesShown = false;
+        // When even empty per-file frames cannot all fit, retain one omission frame if there is room.
+        for (const section of projectedSections) {
+          if ('instructionIndex' in section && section.instructionIndex !== undefined)
+            shed.add(section.instructionIndex);
+        }
+        const omitted = sectionContent(
+          frameRequestContext(nonce, 'instructions', '', '', 0, { first: true, cut: true }),
+        );
+        if (
+          projectedSections.length > 0 &&
+          omitted.tokens + env.tokens <= Math.floor(contextWindowTokens / 4)
+        ) {
+          stable = fitRequestContext(
+            [
+              { origin: 'instructions', normal: omitted, cut: omitted },
+              { origin: 'host environment', normal: env },
+            ],
+            Number.POSITIVE_INFINITY,
+            contextWindowTokens,
+          );
+        } else {
+          env = environment.first;
+          stable = fitRequestContext(
+            [{ origin: 'host environment', normal: env }],
+            Number.POSITIVE_INFINITY,
+            contextWindowTokens,
+          );
+        }
+      }
+      shown = {
+        global: notesShown ? (note?.global ?? 0) : 0,
+        project: notesShown ? (note?.project ?? 0) : 0,
+        tokens: notesShown ? (notesFrame?.tokens ?? 0) : 0,
+        inbox: note?.inbox ?? 0,
+      };
+      return { shed, totalTokens: stable.tokens, environmentTokens: env.tokens };
+    };
+
     return {
+      get notes() {
+        return notes;
+      },
+      bindNotes: (value) => {
+        notes = value;
+      },
+      noteFacts: () => {
+        if (notes?.projection() !== lastNotes) fit(window);
+        return shown;
+      },
       get environmentBody() {
         return environment.body;
       },
@@ -413,7 +523,7 @@ export function createChatRequestContext(
         return environment.first.tokens;
       },
       // A staged model switch shares the nonce and held frames while leaving the active view alone.
-      fork: () => projection(projectedBudget, projectedSections, stable, environment),
+      fork: () => projection(projectedBudget, projectedSections, stable, environment, notes),
       fitInstructions: (budget, contextWindowTokens, workRoot) => {
         if (
           workRoot !== undefined &&
@@ -426,54 +536,7 @@ export function createChatRequestContext(
           projectedBudget = budget;
           projectedSections = budget === undefined ? [] : instructionSections(nonce, budget);
         }
-        let env = projectedSections.length === 0 ? environment.first : environment.following;
-        const sections: RequestContextSection[] = [
-          ...projectedSections,
-          { origin: 'host environment', normal: env },
-        ];
-        const shed = new Set<number>();
-        stable = fitRequestContext(
-          sections,
-          Number.POSITIVE_INFINITY,
-          contextWindowTokens,
-          ({ instructionIndex }) => {
-            if (instructionIndex !== undefined) shed.add(instructionIndex);
-          },
-        );
-        if (
-          contextWindowTokens !== undefined &&
-          stable.tokens > Math.floor(contextWindowTokens / 4)
-        ) {
-          // When even empty per-file frames cannot all fit, retain one omission frame if there is room.
-          for (const section of projectedSections) {
-            if ('instructionIndex' in section && section.instructionIndex !== undefined)
-              shed.add(section.instructionIndex);
-          }
-          const omitted = sectionContent(
-            frameRequestContext(nonce, 'instructions', '', '', 0, { first: true, cut: true }),
-          );
-          if (
-            projectedSections.length > 0 &&
-            omitted.tokens + env.tokens <= Math.floor(contextWindowTokens / 4)
-          ) {
-            stable = fitRequestContext(
-              [
-                { origin: 'instructions', normal: omitted, cut: omitted },
-                { origin: 'host environment', normal: env },
-              ],
-              Number.POSITIVE_INFINITY,
-              contextWindowTokens,
-            );
-          } else {
-            env = environment.first;
-            stable = fitRequestContext(
-              [{ origin: 'host environment', normal: env }],
-              Number.POSITIVE_INFINITY,
-              contextWindowTokens,
-            );
-          }
-        }
-        return { shed, totalTokens: stable.tokens, environmentTokens: env.tokens };
+        return fit(contextWindowTokens);
       },
       claimFirstSend: () => {
         if (sent) return undefined;
@@ -485,7 +548,10 @@ export function createChatRequestContext(
         shortCacheLifetimeReported = true;
         return true;
       },
-      source: ({ operation, turnPolicy }) => {
+      source: ({ operation, turnPolicy, firstAttempt }) => {
+        const bound = firstAttempt === undefined ? window : firstAttempt.windowTokens;
+        if (notes !== undefined && (notes.projection() !== lastNotes || bound !== window))
+          fit(bound);
         if (operation === 'idle') return stable;
         const tail = tailObservation(now(), formatter, resolvedTimeZone, turnPolicy?.hostLabel);
         if (tail === undefined) throw new TypeError('Invalid host clock observation');

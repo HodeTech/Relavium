@@ -108,6 +108,9 @@ import { sourceLabel } from '../process/source-label.js';
 import type { SessionWorkOwner } from './session-work-owner.js';
 import type { SessionHostOwner } from './session-host-owner.js';
 import { ownSessionNotification } from './session-presentation.js';
+import type { ResolvedNotesConfig } from '../config/resolve.js';
+import { ChatNotes } from '../notes/port.js';
+
 import {
   createChatRequestContext,
   REQUEST_CONTEXT_FAULT_NOTICE,
@@ -136,6 +139,7 @@ const SESSION_DURABILITY_FAILURE =
  */
 
 export interface BuildChatSessionOptions {
+  readonly notesConfig?: ResolvedNotesConfig;
   readonly requestContext: 'chat' | 'none';
   readonly instructions: InstructionsOption;
   /** A new standalone view schedules disk work after its first frame. */
@@ -322,6 +326,7 @@ export interface BuiltChatSession {
   readonly attentionBell?: boolean;
   readonly longCacheTtlRequested?: boolean;
   readonly requestContextState?: ChatRequestContext;
+  readonly notes?: ChatNotes;
   readonly instructions?: InstructionSession;
   readonly instructionFloor?: InstructionWriteFloor;
   readonly announceContextLoaded?: () => void | Promise<void>;
@@ -438,6 +443,7 @@ type SessionRuntimeOptions = Pick<
   | 'startingMode'
   | 'requestContext'
   | 'instructions'
+  | 'notesConfig'
   | 'deferInstructionsUntilPaint'
   | 'onRequestContextFault'
   | 'onRequestContextSent'
@@ -478,7 +484,10 @@ type SessionRuntimeOptions = Pick<
  * — host-side static assembly with zero engine change ([ADR-0052](../../../docs/decisions/0052-inbound-mcp-client-package-lifecycle-registration.md) §3).
  */
 function buildSessionRuntime(
-  opts: SessionRuntimeOptions & { readonly requestContextState?: ChatRequestContext },
+  opts: SessionRuntimeOptions & {
+    readonly requestContextState?: ChatRequestContext;
+    readonly openingFromDisk?: boolean;
+  },
   sessionId: string,
   mcp: McpClient | undefined,
   context: SessionContext,
@@ -493,6 +502,7 @@ function buildSessionRuntime(
   host: ToolHost;
   governor: GovernorWiring | undefined;
   requestContextState: ChatRequestContext | undefined;
+  notes: ChatNotes | undefined;
   instructions: InstructionSession | undefined;
   instructionFloor: InstructionWriteFloor | undefined;
   announceContextLoaded: () => void | Promise<void>;
@@ -682,6 +692,19 @@ function buildSessionRuntime(
       contextBuildFault = true;
     }
   }
+  const notes =
+    opts.oneShot === true || opts.askUser === undefined || opts.notesConfig === undefined
+      ? undefined
+      : (opts.requestContextState?.notes ??
+        new ChatNotes(
+          opts.operatorHomeDir ?? homedir(),
+          context.workingDir,
+          opts.notesConfig,
+          memoryless,
+          opts.openingFromDisk === true,
+          opts.now,
+        ));
+  if (notes !== undefined) requestContextState?.bindNotes(notes);
   const ownedContextFault =
     opts.onRequestContextFault === undefined
       ? undefined
@@ -721,8 +744,7 @@ function buildSessionRuntime(
   const announceAfterPaint =
     opts.deferInstructionsUntilPaint === true &&
     noticeSurface === 'tui' &&
-    instructions !== undefined &&
-    instructions.option.mode !== 'off';
+    (notes !== undefined || (instructions !== undefined && instructions.option.mode !== 'off'));
   const instructionFloor =
     opts.requestContext === 'chat'
       ? createInstructionWriteFloor({
@@ -757,9 +779,17 @@ function buildSessionRuntime(
       instructions: facts?.instructions ?? empty,
       rules: empty,
       skills: { catalog: 0, tokens: 0, omitted: 0 },
-      notes: { global: 0, project: 0, tokens: 0, inbox: 0 },
+      notes: requestContextState?.noteFacts() ?? {
+        global: 0,
+        project: 0,
+        tokens: 0,
+        inbox: notes?.projection().inbox ?? 0,
+      },
       environment: { tokens },
-      totalTokens: facts?.totalTokens ?? tokens,
+      totalTokens:
+        requestContextState?.source({ operation: 'idle', turnPolicy: undefined }).tokens ??
+        facts?.totalTokens ??
+        tokens,
     });
     for (const fact of instructions?.claimNotices() ?? []) {
       for (const line of instructionNotices(fact, noticeSurface === 'tui'))
@@ -777,6 +807,9 @@ function buildSessionRuntime(
     if (contextAnnounced || opts.requestContext !== 'chat' || instructionSignal.aborted)
       return contextLoad;
     contextAnnounced = true;
+    notes?.ready();
+    const noteNotice = notes?.unfinishedOnReload();
+    if (noteNotice !== undefined) ownedContextFault?.(noteNotice);
     if (instructions === undefined || instructions.option.mode === 'off') publishContextLoaded();
     else {
       const load = async (): Promise<void> => {
@@ -941,6 +974,7 @@ function buildSessionRuntime(
   };
   const beginUsage = moneyPort.beginUsageInvocation;
   const deps: SessionDeps = {
+    ...(notes === undefined ? {} : { notes }),
     money: {
       ...moneyPort,
       join: joinMoney,
@@ -1207,6 +1241,7 @@ function buildSessionRuntime(
     host,
     governor,
     requestContextState,
+    notes,
     instructions,
     instructionFloor,
     announceContextLoaded,
@@ -1440,6 +1475,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       attachEffectJournal,
       attachEffectTurnAllocator,
       requestContextState,
+      notes,
       instructions,
       instructionFloor,
       announceContextLoaded,
@@ -1464,10 +1500,11 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
     const whenReady = (): Promise<void> =>
       attached.handle?.whenConsumersReady() ?? Promise.resolve();
     const wired = narrowToWired(
-      withMcpGrant(opts.oneShot === true ? agent : withBuiltInGitGrant(agent), mcp),
+      withMcpGrant(opts.oneShot === true ? agent : withBuiltInChatGrants(agent), mcp),
       host,
       deps.tools,
       opts.askUser !== undefined,
+      notes,
     );
     const sessionAgent =
       opts.oneShot === true
@@ -1500,6 +1537,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       sessionId,
       agent,
       ...(requestContextState === undefined ? {} : { requestContextState }),
+      ...(notes === undefined ? {} : { notes }),
       ...(instructions === undefined ? {} : { instructions }),
       ...(instructionFloor === undefined ? {} : { instructionFloor }),
       ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
@@ -1594,9 +1632,12 @@ function withMcpGrant(agent: AgentDefinition, mcp: McpClient | undefined): Agent
 }
 
 /** Saved built-in grants retain their snapshot and gain the typed tool at runtime. */
-function withBuiltInGitGrant(agent: AgentDefinition): AgentDefinition {
-  if (agent.tools?.includes('git_inspect') === true || !isBuiltInChatAgent(agent)) return agent;
-  return { ...agent, tools: [...(agent.tools ?? []), 'git_inspect'] };
+function withBuiltInChatGrants(agent: AgentDefinition): AgentDefinition {
+  if (!isBuiltInChatAgent(agent)) return agent;
+  return {
+    ...agent,
+    tools: [...new Set([...(agent.tools ?? []), 'git_inspect', 'propose_note', 'recall_note'])],
+  };
 }
 
 /**
@@ -1611,13 +1652,14 @@ function narrowToWired(
   host: ToolHost,
   defs: readonly ToolDef[],
   canAsk: boolean,
+  notes: ChatNotes | undefined,
 ): AgentDefinition {
   // The SECOND advertise gate (the first is the engine's `delegateAvailable`, per turn): without `askUser` in this list the
   // tool is dropped from the effective grant even on a driver that wired the delegate (ADR-0132 §1).
   return {
     ...agent,
     tools: wiredToolIds(agent.tools ?? [], host, defs, {
-      delegates: canAsk ? ['askUser'] : [],
+      delegates: [...(canAsk ? (['askUser'] as const) : []), ...(notes?.modelDelegates() ?? [])],
     }),
   };
 }
@@ -1671,6 +1713,7 @@ export interface BuildResumedChatSessionOptions extends Pick<
   | 'startingMode'
   | 'requestContext'
   | 'instructions'
+  | 'notesConfig'
   | 'deferInstructionsUntilPaint'
   | 'onRequestContextFault'
   | 'onRequestContextSent'
@@ -1837,12 +1880,13 @@ export async function buildResumedChatSession(
       attachEffectJournal,
       attachEffectTurnAllocator,
       requestContextState,
+      notes,
       instructions,
       instructionFloor,
       announceContextLoaded,
       publishContextLoaded,
     } = buildSessionRuntime(
-      { ...opts, providers },
+      { ...opts, providers, openingFromDisk: true },
       record.id,
       mcp,
       context,
@@ -1855,10 +1899,11 @@ export async function buildResumedChatSession(
     const attached: { handle?: SessionHandle } = {};
     const sessionAgent = withChatOutputDefault(
       narrowToWired(
-        withMcpGrant(withBuiltInGitGrant(agent), mcp),
+        withMcpGrant(withBuiltInChatGrants(agent), mcp),
         host,
         deps.tools,
         opts.askUser !== undefined,
+        notes,
       ),
       chatOutputSettings(opts.chat),
       officialEndpointOf(deps),
@@ -1899,6 +1944,7 @@ export async function buildResumedChatSession(
       sessionId: record.id,
       agent,
       ...(requestContextState === undefined ? {} : { requestContextState }),
+      ...(notes === undefined ? {} : { notes }),
       ...(instructions === undefined ? {} : { instructions }),
       ...(instructionFloor === undefined ? {} : { instructionFloor }),
       ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),

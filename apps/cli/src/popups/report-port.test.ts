@@ -3,6 +3,8 @@
  * §10): which typed lines it recognises (and that every other form is left to the command's own dispatch), what a port has to hold for a report
  * to be a popup, and that the popups' code is loaded by a dynamic import and never by a static one.
  */
+import { NOTE_DEFAULTS } from '@relavium/shared';
+import { ChatNotes } from '../notes/port.js';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
@@ -27,6 +29,7 @@ describe('parseReportLine', () => {
     ['/workflows', { kind: 'workflows' }],
     ['/help', { kind: 'help' }],
     ['/context', { kind: 'context' }],
+    ['/notes', { kind: 'notes' }],
     ['  /agent  ', { kind: 'agent' }],
     ['\t/cost\t--release\t', { kind: 'cost', release: true }],
     ['/cost   --release', { kind: 'cost', release: true }],
@@ -74,6 +77,7 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
       ['workflows', '/workflows', false],
       ['help', '/help', false],
       ['context', '/context', false],
+      ['notes', '/notes', false],
       // `/export`'s confirmation popup (ADR-0148 §10, MVP-11 unit 6): routed and opened as the reports are
       ['export', '/export', false],
     ]);
@@ -93,6 +97,12 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
         workflows: { read: () => new Promise(() => undefined) },
         help: { keys: [] },
         context: contextSurfacePort,
+        notes: {
+          notes: new ChatNotes('', '', NOTE_DEFAULTS, true, false),
+          cwd: '',
+          home: '',
+          extraInstructions: [],
+        },
         export: {
           prepare: () => ({ target: '.relavium/workflows/hello.relavium.yaml', overwrites: false }),
           commit: () => ({ target: '.relavium/workflows/hello.relavium.yaml' }),

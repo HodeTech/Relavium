@@ -29,6 +29,8 @@ function spyContext(): { ctx: ReplCommandContext; calls: () => Map<string, numbe
     showAgent: vi.fn(),
     showCost: vi.fn(),
     showContext: vi.fn(),
+    showNotes: vi.fn(),
+    remember: vi.fn(),
     managePermissions: vi.fn(),
     runDoctor: vi.fn(),
     setMode: vi.fn(),
@@ -65,6 +67,8 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'thinking',
       'permissions',
       'context',
+      'remember',
+      'notes',
       'trim',
       'compact',
       'cost',
@@ -149,6 +153,8 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       ['cost', 'showCost'],
       ['permissions', 'managePermissions'],
       ['context', 'showContext'],
+      ['remember', 'remember'],
+      ['notes', 'showNotes'],
       ['doctor', 'runDoctor'],
       ['mode', 'setMode'],
       ['effort', 'setReasoningEffort'],
@@ -202,7 +208,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
 
   it('replCommandList renders the slash hint, formatReplHelp lists every command', () => {
     expect(replCommandList()).toBe(
-      '/models, /mode, /effort, /thinking, /permissions, /context, /trim, /compact, /cost, /details, /agent, /workflows, /doctor, /help, /copy, /export, /edit, /scrollback, /clear, /cancel, /exit',
+      '/models, /mode, /effort, /thinking, /permissions, /context, /remember, /notes, /trim, /compact, /cost, /details, /agent, /workflows, /doctor, /help, /copy, /export, /edit, /scrollback, /clear, /cancel, /exit',
     );
     const help = formatReplHelp();
     for (const command of REPL_COMMANDS) {
@@ -224,6 +230,8 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     '  /thinking  Show or hide the reasoning ("thinking") panel (or [Ctrl+T] to toggle).',
     '  /permissions  See the commands remembered for this project and approved for this session; [d] withdraws one.',
     '  /context  Inspect the instructions loaded in this chat.',
+    '  /remember  Save a project note, or use --global to save it for every project.',
+    '  /notes  Review pending, project and global notes.',
     '  /trim  Deterministically drop older messages (no LLM call); /trim [n], default [chat].max_messages.',
     '  /compact  Summarise the conversation so far to reclaim context (spends tokens).',
     "  /cost  Show this session's cumulative cost; --release clears held estimates.",
@@ -306,6 +314,8 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'thinking',
       'permissions',
       'context',
+      'remember',
+      'notes',
       'trim',
       'compact',
       'cost',
@@ -336,6 +346,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'run',
       'workflows',
       'agents',
+      'notes',
       'providers',
       'models',
       'mode',

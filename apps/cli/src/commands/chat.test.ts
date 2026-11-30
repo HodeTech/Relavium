@@ -1390,8 +1390,10 @@ describe('chatCommand', () => {
     // The zero-config model is the starter table's Anthropic entry since MVP-11 unit 6 (ADR-0146 §6, ruled: Haiku 5.5).
     expect(out).toMatch(new RegExp(`Model\\s+${DEFAULT_CHAT_MODEL}`, 'u'));
     // A headless chat has no question card, so the grant's `ask_user` is not offered and the notice says so (the count leads).
-    expect(out).toMatch(/Tools\s+\d+ of 9 offered: read_file, list_directory/u);
+    expect(out).toMatch(/Tools\s+8 of 11 offered:/u);
     expect(out).toContain(`ask_user ${NOT_WIRED_MARK}`);
+    expect(out).toContain(`propose_note ${NOT_WIRED_MARK}`);
+    expect(out).toContain(`recall_note ${NOT_WIRED_MARK}`);
     expect(out, 'a definition the host owns has no file to name').not.toMatch(/\bFile\s/u);
     expect(out).toMatch(/System prompt\s+You are Relavium's built-in chat assistant/u);
     expect(

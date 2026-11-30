@@ -1,4 +1,4 @@
-import type { GlobalConfig, ProjectConfig } from '@relavium/shared';
+import { ProjectConfigSchema, type GlobalConfig, type ProjectConfig } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
 import { CliError } from '../process/errors.js';
@@ -38,9 +38,22 @@ describe('resolveConfig', () => {
         silentDriftLines: 40,
         reconfirmDays: 90,
       },
+      notes: { capture: 'mode', indexTokens: 2_000, staleDays: 90, maxNotesPerScope: 200 },
       variables: {},
       mcpServers: [],
     });
+  });
+
+  it('keeps Notes controls in the operator settings and accepts explicit off values', () => {
+    expect(
+      resolveConfig({
+        global: {
+          notes: { capture: 'off', index_tokens: 0, stale_days: 0, max_notes_per_scope: 20 },
+        },
+      }).notes,
+    ).toEqual({ capture: 'off', indexTokens: 0, staleDays: 0, maxNotesPerScope: 20 });
+    expect(ProjectConfigSchema.safeParse({ notes: { capture: 'mode' } }).success).toBe(false);
+    expect(ProjectConfigSchema.safeParse({ notes: { index_tokens: 8_000 } }).success).toBe(false);
   });
 
   it('narrows the instruction budget while retaining operator preferences', () => {

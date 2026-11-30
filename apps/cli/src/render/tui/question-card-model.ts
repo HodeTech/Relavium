@@ -45,6 +45,7 @@ export interface QuestionEntry {
 }
 
 export interface QuestionCardState {
+  readonly noteEvidenceIneligible?: true;
   readonly request: AskUserRequest;
   /** The tab on screen: a question index, or — for a call with several questions — `questions.length`, the Review tab. */
   readonly index: number;
@@ -157,6 +158,7 @@ const codePoints = (text: string): number => [...text].length;
 export function buildAnswer(state: QuestionCardState): AskUserAnswer {
   return {
     kind: 'answered',
+    ...(state.noteEvidenceIneligible === true ? { noteEvidenceIneligible: true } : {}),
     answers: state.request.questions.map((question, index) => {
       const entry = state.entries[index];
       const labels = [...(entry?.ticked ?? [])]
@@ -421,8 +423,10 @@ export function pasteIntoQuestion(
   state: QuestionCardState,
   text: string,
   visible: boolean,
+  oversized = false,
 ): QuestionCardState {
   if (!visible || isReview(state)) return state;
+  if (oversized) state = { ...state, noteEvidenceIneligible: true };
   if (state.field === undefined) return openField(state, text);
   const insert = insertable(text);
   if (insert.length === 0) return state;

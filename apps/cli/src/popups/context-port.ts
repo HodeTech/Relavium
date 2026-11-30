@@ -30,6 +30,14 @@ export interface ContextRow {
 }
 
 export interface ContextReading {
+  readonly notes?:
+    | {
+        readonly global: number;
+        readonly project: number;
+        readonly inbox: number;
+        readonly tokens: number;
+      }
+    | undefined;
   readonly memoryOff?: true | undefined;
   readonly environment?: { readonly body: string; readonly tokens: number } | undefined;
   readonly snapshot: InstructionSnapshot | undefined;
@@ -55,6 +63,7 @@ export function createContextPort(
   session: InstructionSession | undefined,
   publish?: () => void,
   memoryOff?: boolean,
+  notes?: { readonly reload: () => void; readonly facts: () => ContextReading['notes'] },
 ): ContextPort | undefined {
   if (session === undefined)
     return memoryOff === true
@@ -148,6 +157,7 @@ export function createContextPort(
       });
       const facts = session.facts();
       return {
+        ...(notes === undefined ? {} : { notes: notes.facts() }),
         snapshot,
         rows,
         environment: { body: session.environmentBody, tokens: facts.environmentTokens },
@@ -158,6 +168,7 @@ export function createContextPort(
       };
     },
     reload: async (beforeConsent) => {
+      notes?.reload();
       await session.reload(beforeConsent);
       publish?.();
     },

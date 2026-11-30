@@ -79,6 +79,7 @@ describe('a line typed in the palette of the chat the Home hosts', () => {
     '/effort high',
     '/mode plan',
     '/exit now',
+    '/remember --global Write brief summaries',
   ])('%s reaches the chat’s own dispatch, with its arguments', async (line) => {
     const { c, lines } = await homeChat();
     c.handleKey('/', {});
@@ -90,7 +91,7 @@ describe('a line typed in the palette of the chat the Home hosts', () => {
     expect(c.getSnapshot().palette).toBeUndefined();
   });
 
-  it.each(['/sta', '/start', '/fr', '/fresh', '/summari', '/end', '/hom', '/leave', '/go', '/ini'])(
+  it.each(['/sta', '/start', '/fr', '/fresh', '/summari', '/hom', '/leave', '/go', '/ini'])(
     '%s, which no row is highlighted for, is dispatched as typed: nothing is run in its place',
     async (line) => {
       const { c, lines } = await homeChat();

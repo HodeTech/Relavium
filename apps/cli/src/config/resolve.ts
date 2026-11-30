@@ -1,6 +1,7 @@
 import {
   CHAT_LIMITS,
   INSTRUCTION_DEFAULTS,
+  NOTE_DEFAULTS,
   type ChatLimitKey,
   type ChatMode,
   type GlobalConfig,
@@ -110,6 +111,7 @@ export interface ResolvedConfig {
   /** The resolved `[chat]` block (agent-first chat defaults, ADR-0024) — see {@link ResolvedChatConfig}. */
   readonly chat: ResolvedChatConfig;
   readonly instructions: ResolvedInstructionsConfig;
+  readonly notes: ResolvedNotesConfig;
   /** `[preferences].alt_screen` (2.6.F, ADR-0068 §e) — the full-screen alt-screen renderer opt-in/out. A GLOBAL-only
    *  preference (no project/workspace layer — it is a per-user UX choice, not a per-repo default), so it reads
    *  straight from the global config. `undefined` ⇒ the phase default in `resolveRenderMode`. */
@@ -149,6 +151,13 @@ export interface ResolvedInstructionsConfig {
   readonly reconfirmDays: number;
 }
 
+export interface ResolvedNotesConfig {
+  readonly capture: NonNullable<NonNullable<GlobalConfig['notes']>['capture']>;
+  readonly indexTokens: number;
+  readonly staleDays: number;
+  readonly maxNotesPerScope: number;
+}
+
 export function resolveConfig(layers: ConfigLayers): ResolvedConfig {
   const { global, workspace, project } = layers;
   return {
@@ -164,6 +173,12 @@ export function resolveConfig(layers: ConfigLayers): ResolvedConfig {
     mediaGcGraceMs: resolveGraceMs(project, workspace),
     chat: resolveChat(project, workspace, global),
     instructions: resolveInstructions(layers),
+    notes: {
+      capture: global?.notes?.capture ?? NOTE_DEFAULTS.capture,
+      indexTokens: global?.notes?.index_tokens ?? NOTE_DEFAULTS.indexTokens,
+      staleDays: global?.notes?.stale_days ?? NOTE_DEFAULTS.staleDays,
+      maxNotesPerScope: global?.notes?.max_notes_per_scope ?? NOTE_DEFAULTS.maxNotesPerScope,
+    },
     altScreen: global?.preferences?.alt_screen,
     mouse: global?.preferences?.mouse,
     copyOnSelect: global?.preferences?.copy_on_select,

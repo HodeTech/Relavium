@@ -21,6 +21,7 @@ import type { PopupContent } from './frame-model.js';
 import { helpContent, helpSpec } from './help-popup.js';
 import { copyControlsFor, copyReport } from './popup-copy.js';
 import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
+import { openNotesPopup } from './notes-session.js';
 import { macrotask, startPopupWork } from './popup-work.js';
 import type { ReportKind, ReportOpenRequest, ReportsPort } from './report-port.js';
 import {
@@ -126,6 +127,16 @@ const OPENERS: Readonly<Record<ReportKind, (request: ReportOpenRequest) => Popup
   workflows: openWorkflows,
   help: openHelp,
   context: openContext,
+  notes: (request) =>
+    request.port.notes === undefined
+      ? MISSING
+      : openNotesPopup({
+          host: request.host,
+          notes: request.port.notes,
+          origin: request.origin,
+          turnInFlight: request.turnInFlight,
+          workOwner: request.port.workOwner,
+        }),
   export: openExport,
 };
 

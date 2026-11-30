@@ -1,6 +1,6 @@
 import type { ManagerSkippedTool } from '@relavium/mcp';
 import { globalArtifactsNotice } from '../authoring/global-artifacts.js';
-import type { McpServerRef } from '@relavium/shared';
+import { NOTE_DEFAULTS, type McpServerRef } from '@relavium/shared';
 
 import { faultForTranscript } from '../config/config-error-text.js';
 import { loadResolvedConfig } from '../config/load.js';
@@ -10,7 +10,7 @@ import { assembleToolEnv } from '../engine/tool-host/assemble.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { buildProviderProbe, mcpSessionChecks } from './doctor-deep.js';
-import type { DoctorProbes } from './doctor.js';
+import { okCheck, warnCheck, type DoctorProbes } from './doctor.js';
 import type { ResolvedInstructionsConfig } from '../config/resolve.js';
 import type { InstructionSession } from './instruction-session.js';
 import type { ProviderProbeDeps } from './doctor-deep.js';
@@ -60,6 +60,7 @@ export interface DoctorHostInputs {
 
 export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
   const instructions = inputs.instructions;
+  const home = inputs.operatorHomeDir;
   return {
     // The invocation's own operator home when it was handed one (a test, an embedding), never `os.homedir()` behind its back.
     globalArtifacts: () => globalArtifactsNotice(inputs.operatorHomeDir, inputs.noticeSurface),
@@ -105,6 +106,26 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
           instructions: async () => {
             const { checkInstructions } = await import('../instructions/doctor.js');
             return checkInstructions({ ...instructions, config: instructions.config() });
+          },
+        }),
+    ...(home === undefined
+      ? {}
+      : {
+          notes: async () => {
+            const { NotesStore } = await import('../notes/store.js');
+            const snapshot = new NotesStore(home, inputs.cwd, NOTE_DEFAULTS).read();
+            if (snapshot.kind === 'recovering')
+              return warnCheck('notes', 'Notes', 'a change is awaiting recovery');
+            if (snapshot.kind === 'unavailable')
+              return warnCheck('notes', 'Notes', 'the private Notes store could not be read');
+            const project = snapshot.project?.notes.length ?? 0;
+            const global = snapshot.global?.notes.length ?? 0;
+            const skipped =
+              (snapshot.project?.skipped.length ?? 0) + (snapshot.global?.skipped.length ?? 0);
+            const counts = `${project} project · ${global} global`;
+            return skipped > 0
+              ? warnCheck('notes', 'Notes', `${counts} · ${skipped} skipped`)
+              : okCheck('notes', 'Notes', counts);
           },
         }),
     // A reference, never a call: the popup reads presence and the pinned destinations through it, in the work it starts.

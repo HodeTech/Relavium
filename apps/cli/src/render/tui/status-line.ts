@@ -81,6 +81,7 @@ export type StatusPart =
   | 'turns'
   | 'context'
   | 'cost'
+  | 'notes'
   | 'instr'
   | 'instrTokens';
 
@@ -111,6 +112,7 @@ export interface ChatStatusInput {
   readonly cost: StatusCost;
   /** 0 to 100; absent when the model's window is unknown or no turn has completed (the segment is then not drawn). */
   readonly contextPercent?: number | undefined;
+  readonly notesInbox?: number | undefined;
   readonly instructionSources?: number | undefined;
   readonly instructionTokens?: number | undefined;
   readonly instructionsPartial?: boolean | undefined;
@@ -370,6 +372,7 @@ interface ChatShape {
   readonly qualified: boolean;
   readonly context: string | undefined;
   readonly instr: string | undefined;
+  readonly notes: string | undefined;
   readonly instrTokens: string | undefined;
 }
 
@@ -384,12 +387,14 @@ function chatText(shape: ChatShape): string {
     shape.context,
     shape.instr,
     shape.instr === undefined ? undefined : shape.instrTokens,
+    shape.notes,
   ]);
 }
 
 const CHAT_STEPS: readonly CutStep<ChatShape>[] = [
   { part: 'instrTokens', apply: (shape) => ({ ...shape, instrTokens: undefined }) },
   { part: 'instr', apply: (shape) => ({ ...shape, instr: undefined }) },
+  { part: 'notes', apply: (shape) => ({ ...shape, notes: undefined }) },
   { part: 'turns', apply: (shape) => ({ ...shape, turns: undefined }) },
   { part: 'context', apply: (shape) => ({ ...shape, context: undefined }) },
   {
@@ -437,7 +442,7 @@ const CHAT_STEPS: readonly CutStep<ChatShape>[] = [
  * The parts a chat line takes back after the ladder, in the order it tries them (OB7-L3): the reverse of the loss order (the turns go first, then the
  * context), so when only one fits it is the context, which the ADR's order values over the turns. Changing the order is this one line.
  */
-const RESTORE_ORDER = ['context', 'turns', 'instr', 'instrTokens'] as const;
+const RESTORE_ORDER = ['context', 'turns', 'notes', 'instr', 'instrTokens'] as const;
 
 /**
  * The ladder gives up the turns and then the context until the line fits, and is not minimal: it may drop both for the few columns it needs and
@@ -509,6 +514,10 @@ function chatStatus(input: ChatStatusInput, budget: number): StatusLine {
     shortCost: cost.short,
     qualified: input.cost.qualified,
     context: contextWord(input.contextPercent),
+    notes:
+      input.notesInbox !== undefined && input.notesInbox > 0
+        ? `notes +${input.notesInbox}`
+        : undefined,
     instr:
       sources > 0 || partial
         ? `instr ${String(sources)}${partial ? ` ${glyph('warning')}` : ''}`

@@ -1,3 +1,4 @@
+import { oversizedNotePaste, type SubmittedNoteSource } from '../../notes/quote-sources.js';
 import type { ToolDisplay } from './tool-display.js';
 import { ToolReviewHost } from './tool-review-view.js';
 import { QuestionCardHost } from './question-card-view.js';
@@ -309,7 +310,11 @@ interface ChatAppProps {
   /** Handle a submitted turn; resolves when it settles. `message` is the full framed text sent to the model +
    *  persisted; the optional `display` is the compact transcript form (prose + a `[📎 …]` note for carried
    *  command outputs). When `display` is absent the two are identical. */
-  readonly onSubmit: (message: string, display?: string) => Promise<void>;
+  readonly onSubmit: (
+    message: string,
+    display?: string,
+    source?: SubmittedNoteSource,
+  ) => Promise<void>;
   /** `true` once the session should end — the app unmounts via {@link onExit}. */
   readonly shouldStop: () => boolean;
   /** Called once the session has ended (clean exit) so the driver can unmount + finalize. */
@@ -1744,9 +1749,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // shadows) and mirrors the result into React state for render, so a same-chunk edit→edit→Return reads the fully
   // folded buffer, never a stale capture.
   const editorRef = useRef<EditorState>(emptyEditor());
+  const noteEvidenceIneligible = useRef(false);
   const applyEditor = (next: (current: EditorState) => EditorState): void => {
     const value = next(editorRef.current);
     editorRef.current = value;
+    if (value.text === '') noteEvidenceIneligible.current = false;
     setEditor(value);
     keepNamedAttachments(value.text);
   };
@@ -2203,7 +2210,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     });
   };
 
-  const submit = (message: string, display?: string): void => {
+  const submit = (message: string, display?: string, source?: SubmittedNoteSource): void => {
     if (!acceptsInput()) return;
     if (!activationReady.current && message !== '/cancel' && message !== '/exit') return;
     // `/doctor` (and `--deep`, ADR-0148 §8), `/agent`, `/cost` (and `--release`), `/workflows` and `/help` (§10) and the bare settings (`/effort`
@@ -2228,8 +2235,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     // Two-arm: a settled turn checks for exit; an UNEXPECTED rejection (the turn core's loud re-throw) goes to
     // onError so the driver always unblocks + tears down (else `exited` never settles and the REPL hangs). The
     // trailing .catch is defensive: a throw inside either callback still routes to onError, never silently lost.
-    void props
-      .onSubmit(message, display)
+    const submitted =
+      source === undefined || message.trim() === '' || message.trimStart().startsWith('/')
+        ? props.onSubmit(message, display)
+        : props.onSubmit(message, display, source);
+    void submitted
       .then(
         () => {
           applySubmitBusy(false);
@@ -2261,6 +2271,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (!acceptsInput()) return;
     if (!activationReady.current) return;
     // Line breaks normalised and control characters dropped, as a typed chunk is (`draftText`, MVP-11 unit 7 round 2: F6).
+    const oversized = oversizedNotePaste(text);
     const pasted = draftText(text);
     if (text.length === 0) return;
     disarmInterrupt();
@@ -2270,7 +2281,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const snap = props.store.getSnapshot();
     // An open `ask_user` card owns a paste (ADR-0132): it goes into the card's own-answer field or is dropped — never the composer.
     if (snap.question !== undefined) {
-      props.store.pasteIntoQuestion(pasted);
+      props.store.pasteIntoQuestion(pasted, oversized);
       return;
     }
     const editable = pasteIsEditable({
@@ -2280,6 +2291,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       ...pasteFlagsFrom(liveOverlays()),
     });
     if (!editable) return;
+    if (oversized) noteEvidenceIneligible.current = true;
     applyEditor((cur) => insertAtCursor(cur, pasted));
   });
 
@@ -2566,6 +2578,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           // The accepted entry becomes the live buffer, NOT a history-nav result — reset nav (idempotent) so a
           // subsequent Down doesn't clobber it with the stale pre-search draft, and a subsequent Up saves it fresh.
           historyRef.current = resetHistoryNav(historyRef.current);
+          noteEvidenceIneligible.current = true;
           return editorFromText(step.text); // load the matched entry (a replace, not a fold)
         });
         return;
@@ -2718,6 +2731,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
               : historyNext(historyRef.current);
           if (recall === null) return current;
           historyRef.current = recall.history;
+          noteEvidenceIneligible.current = true;
           return editorFromText(recall.text);
         });
         return;
@@ -2746,11 +2760,19 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           runShell(parsed); // a `!command` → the shell escape (carried outputs stay pending; a file goes with the line)
           return;
         }
+        const source: SubmittedNoteSource | undefined = noteEvidenceIneligible.current
+          ? undefined
+          : {
+              text: action.line,
+              fileMarkers: attachmentsRef.current.flatMap((item) =>
+                item.kind === 'file' ? [mentionMarker(item.path)] : [],
+              ),
+            };
         if (trimmed.startsWith('/') || attachmentsRef.current.length === 0) {
           // a slash command, or a plain message with no attachments — the simple path (message === display)
           historyRef.current = recordHistory(historyRef.current, action.line);
           applyEditor(() => emptyEditor());
-          submit(action.line, action.line);
+          submit(action.line, action.line, source);
           return;
         }
         // a message WITH attachments → expand into the outbound frame; the transcript shows the compact display.
@@ -2762,7 +2784,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         historyRef.current = recordHistory(historyRef.current, action.line); // history recalls the PROSE, not the frame
         applyAttachments(attachmentsRef.current.filter((a) => !consumed.includes(a)));
         applyEditor(() => emptyEditor());
-        submit(message, display);
+        submit(message, display, source);
         return;
       }
       case 'cycle-mode':

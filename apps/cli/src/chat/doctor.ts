@@ -126,6 +126,7 @@ export interface DoctorProbes {
   readonly config: () => void;
   readonly toolHost: ToolHost;
   readonly globalArtifacts?: () => string | undefined;
+  readonly notes?: () => Promise<DoctorCheck>;
   readonly instructions?: () => Promise<readonly DoctorCheck[]>;
   /** `--deep`: validate each configured provider key with a minimal live request (redacted on failure). */
   readonly deepProviders?: () => Promise<readonly DoctorCheck[]>;
@@ -162,6 +163,13 @@ export async function runDoctorChecks(deep: boolean, probes: DoctorProbes): Prom
           'the local files could not be inspected',
         ),
       );
+    }
+  }
+  if (probes.notes !== undefined) {
+    try {
+      checks.push(await probes.notes());
+    } catch {
+      checks.push(warnCheck('notes', 'Notes', 'the private Notes store could not be read'));
     }
   }
   if (deep) {

@@ -1,3 +1,5 @@
+import { ChatNotes } from '../notes/port.js';
+import { openNotes } from '../popups/notes-port.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { runHomeProjectInit } from './project-init.js';
 import { prepareInstructionInit } from '../instructions/init.js';
@@ -1140,6 +1142,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 inChat,
               );
             },
+            notesFlow: nativePrompt.flow,
             readStartupDefault: () => readStartupDefault(startingModes, built.context.workingDir),
           },
         );
@@ -1220,9 +1223,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           clear: () => startChat(built),
           resumeAfterFailedClear,
           store,
-          processLine: async (line, display) => {
+          processLine: async (line, display, source) => {
             try {
-              await processLine(line, display);
+              await processLine(line, display, source);
             } finally {
               if (persister?.hasSavedTurns === true) lastSavedSessionId = built.sessionId;
             }
@@ -1411,6 +1414,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const build = (workOwner?: SessionWorkOwner) =>
           (deps.buildSession ?? buildChatSession)({
             requestContext: 'chat',
+            notesConfig: start.loaded.config.notes,
             deferInstructionsUntilPaint: true,
             instructions: instructionsOptionFor(
               start.loaded.config.instructions,
@@ -1586,6 +1590,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const build = (workOwner?: SessionWorkOwner) =>
           (deps.buildResumedSession ?? buildResumedChatSession)({
             requestContext: 'chat',
+            notesConfig: start.loaded.config.notes,
             deferInstructionsUntilPaint: true,
             instructions: instructionsOptionFor(
               start.loaded.config.instructions,
@@ -2137,6 +2142,24 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         },
         // `/agent`, `/cost`, `/workflows` and `/help` open their report popup on the Home's host (ADR-0148 §10) over the chat in front, with its
         // port.
+        openNotes: () => {
+          const fresh = startingModes.read(deps.global.cwd).config;
+          openOnHome((host) =>
+            openNotes({
+              host,
+              notes: {
+                notes: new ChatNotes(homeDir, deps.global.cwd, fresh.notes, true, false, now),
+                cwd: deps.global.cwd,
+                home: homeDir,
+                extraInstructions: fresh.instructions.extraFiles,
+                flow: nativePrompt.flow,
+              },
+              origin: 'home',
+              workOwner: ownership?.surface.work,
+              turnInFlight: () => homeInputSealed || controller?.getSnapshot().mode !== 'home',
+            }),
+          );
+        },
         openReport: ({ line, chat, turnInFlight }) => {
           openOnHome((host) =>
             openReport({ host, port: chat, line, origin: 'chat', turnInFlight }),

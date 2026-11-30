@@ -401,12 +401,14 @@ describe('wiredToolIds (advertise-filter)', () => {
     expect(byId.get('invoke_agent')?.requiresDelegate).toBe('invokeAgent');
     expect(byId.get('read_media')?.requiresDelegate).toBe('mediaRead');
     expect(byId.get('ask_user')?.requiresDelegate).toBe('askUser');
+    expect(byId.get('propose_note')?.requiresDelegate).toBe('noteProposal');
+    expect(byId.get('recall_note')?.requiresDelegate).toBe('noteRecall');
     // And nothing else claims one — a stray declaration would silently un-advertise a working tool.
     expect(
       BUILTIN_TOOLS.filter((d) => d.requiresDelegate !== undefined)
         .map((d) => d.id)
         .sort(),
-    ).toEqual(['ask_user', 'invoke_agent', 'read_media']);
+    ).toEqual(['ask_user', 'invoke_agent', 'propose_note', 'read_media', 'recall_note']);
   });
 
   it('keeps os tools (read_clipboard/notify) even when host.os is absent — the EA1 backstop is their gate', () => {

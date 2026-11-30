@@ -142,7 +142,7 @@ describe('what the landing leaves a notice', () => {
     // [columns, rows, with nothing else, beside a hosted run's row, beside an open palette of twelve, both]
     [80, 24, 12, 11, 5, 4],
     [100, 30, 18, 17, 8, 7],
-    [120, 40, 28, 27, 16, 15],
+    [120, 40, 28, 27, 17, 16],
   ] as const)(
     'at %i×%i: %i rows; one less beside the hosted run’s row; the palette’s budget less beside an open palette',
     (cols, rows, plain, hosted, palette, both) => {

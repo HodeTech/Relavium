@@ -189,6 +189,8 @@ const STANDALONE_COMMANDS = [
   'thinking',
   'permissions',
   'context',
+  'remember',
+  'notes',
   'trim',
   'compact',
   'cost',

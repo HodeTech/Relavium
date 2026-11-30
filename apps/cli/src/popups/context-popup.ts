@@ -81,7 +81,7 @@ export function contextList(reading: ContextReading): PopupContent {
   const header = contextHeading(reading);
   const location =
     reading.snapshot?.root?.via === 'none' ? 'This is not a project folder.' : undefined;
-  if (reading.rows.length === 0 && reading.environment === undefined)
+  if (reading.rows.length === 0 && reading.environment === undefined && reading.notes === undefined)
     return { kind: 'report', lines: location === undefined ? [header] : [header, location] };
   const rows: PopupListRow[] = [{ id: 'header', label: header, section: true, enabled: false }];
   if (location !== undefined)
@@ -105,6 +105,15 @@ export function contextList(reading: ContextReading): PopupContent {
           : `${statusSuffix(row)} · ~${formatTokensCompact(row.modelTokens)} tokens`,
       enterVerb: 'details',
       controls,
+    });
+  }
+  if (reading.notes !== undefined) {
+    const { global, project, inbox, tokens } = reading.notes;
+    rows.push({
+      id: 'notes',
+      label: `Notes · ${project} project · ${global} global · ${inbox} waiting`,
+      detail: `~${formatTokensCompact(tokens)} tokens · /notes`,
+      enabled: false,
     });
   }
   if (reading.environment !== undefined)

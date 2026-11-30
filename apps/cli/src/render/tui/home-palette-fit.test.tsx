@@ -160,7 +160,7 @@ describe.each([
     expect(frame.at(-1)).toBe(FOOTER);
     // The palette is half the terminal, as a chat's is (12 rows at 24): the prompt row, the rule, the legend and a window of nine lines, eight
     // entries and the marker. (OB72: 13 entries and `v 2 more` fitted when the full-screen head gave its gap up; page 1 now stays where it is.)
-    expect(markersOf(frame)).toEqual(['  v 7 more']);
+    expect(markersOf(frame)).toEqual(['  v 8 more']);
     expect(entriesOf(frame)).toEqual(
       HOME_PALETTE_COMMANDS.slice(0, 8).map((command) => command.name),
     );
@@ -212,7 +212,7 @@ describe.each([
     expect(entriesOf(frame)).toEqual(
       HOME_PALETTE_COMMANDS.slice(0, 8).map((command) => command.name),
     );
-    expect(markersOf(frame), '/clear and /exit are behind the marker').toEqual(['  v 7 more']);
+    expect(markersOf(frame), '/clear and /exit are behind the marker').toEqual(['  v 8 more']);
     expect(
       highlightedOf(frame),
       'there is something to resume, so /resume is the default row',
@@ -268,7 +268,7 @@ describe.each([
     expect(entriesOf(frame)).toEqual(
       HOME_PALETTE_COMMANDS.slice(0, 11).map((command) => command.name),
     );
-    expect(markersOf(frame)).toEqual(['  v 4 more']);
+    expect(markersOf(frame)).toEqual(['  v 5 more']);
     expect(frame.at(-1)).toBe(FOOTER);
     expect(gapsOf(frame), 'no room for a gap: the entries are windowed').toBe(0);
     // `/exit` is the farthest entry: reachable with ↓ (below) and by typing `/ex`.
@@ -285,10 +285,11 @@ describe.each([
   it.each([
     [40, 0],
     [41, 0],
-    [42, 3],
-    [43, 3],
+    [42, 0],
+    [43, 0],
+    [44, 3],
   ])(
-    'at 80×%i the gaps are all or nothing, never an entry: %i of the three blank rows are drawn (the palette is asked for 21 rows, gaps first to go)',
+    'at 80×%i the gaps are all or nothing, never an entry: %i of the three blank rows are drawn (the palette is asked for 22 rows, gaps first to go)',
     async (rows, gaps) => {
       const m = mount({ cols: 80, rows }, 0, alternateScreen);
       await openPalette(m);

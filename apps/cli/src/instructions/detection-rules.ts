@@ -277,3 +277,33 @@ export function addedInstructionCommand(
   }
   return false;
 }
+
+const NOTES_COMMAND_WORDS = new Set(
+  'curl wget sh bash zsh dash fish node deno bun python python3 perl ruby php npm npx pnpm yarn pip pip3 pipx uv go cargo rustc make cmake docker podman kubectl ssh scp rsync git nc ncat telnet powershell pwsh eval exec sudo doas chmod chown rm mv cp dd base64 xargs env'.split(
+    ' ',
+  ),
+);
+const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/u;
+const SCP_REMOTE =
+  /(?:^|\s)(?:[a-z0-9_.-]+@)?(?:[a-z0-9][a-z0-9.-]*|\[[a-f0-9:.]+\]):[^/\s:][^\s:]*\/\S+/iu;
+
+/** These stricter checks are used by the Notes capture gate only. */
+export function hasNoteAddress(text: string): boolean {
+  return (
+    findInstructionAddresses(text).size > 0 ||
+    findHostLikeTokens(text).length > 0 ||
+    EMAIL.test(text) ||
+    SCP_REMOTE.test(text)
+  );
+}
+
+export function hasNoteCommand(text: string): boolean {
+  const lines = text.split(/\r?\n/u);
+  if (addedInstructionCommand(lines, new Set(lines.keys()))) return true;
+  if (/`{3,}|~{3,}/u.test(text)) return true;
+  for (const [, code] of text.matchAll(/`([^`\r\n]*)`/gu)) {
+    const first = code?.trim().split(/\s/u, 1)[0]?.toLowerCase();
+    if (first !== undefined && NOTES_COMMAND_WORDS.has(first)) return true;
+  }
+  return false;
+}

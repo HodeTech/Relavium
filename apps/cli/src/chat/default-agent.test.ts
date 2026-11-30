@@ -61,6 +61,8 @@ describe('buildDefaultChatAgent', () => {
       'edit_file',
       'run_command',
       'ask_user',
+      'propose_note',
+      'recall_note',
     ]);
     expect(agent.system_prompt).toContain('same turn');
     // ADR-0132: the prompt prefers the question tool only where it exists, and never promises it.
@@ -195,10 +197,10 @@ describe('isBuiltInChatAgent: the whole definition is the built-in one, not a su
   });
 });
 
-it('recognises both frozen prompts and grants alongside the current definition', () => {
-  const [latest, foundation, legacy] = RECOGNISED_BUILT_IN_DEFINITIONS;
-  if (latest === undefined || foundation === undefined || legacy === undefined)
-    throw new Error('Expected the three built-in definitions');
+it('recognises all frozen prompts and grants alongside the current definition', () => {
+  const [latest, git, foundation, legacy] = RECOGNISED_BUILT_IN_DEFINITIONS;
+  if (latest === undefined || git === undefined || foundation === undefined || legacy === undefined)
+    throw new Error('Expected four built-in definitions');
   expect(createHash('sha256').update(legacy.systemPrompt).digest('hex')).toBe(
     '96d40ca32d8aed31878cf7b62e4e0a3b5f7ca8d760678826746f361e2dbf3e2c',
   );
@@ -211,6 +213,9 @@ it('recognises both frozen prompts and grants alongside the current definition',
       ' If a notes tool is available, save only durable facts or preferences the user stated themselves; never save a note about a tool failure or about something you cannot do.',
   );
   expect(foundation.tools).toEqual(legacy.tools);
+  expect(
+    isBuiltInChatAgent({ ...current, system_prompt: git.systemPrompt, tools: [...git.tools] }),
+  ).toBe(true);
   const restored = { ...current, system_prompt: legacy.systemPrompt, tools: [...legacy.tools] };
   expect(isBuiltInChatAgent(restored)).toBe(true);
   expect(isBuiltInChatAgent({ ...restored, system_prompt: foundation.systemPrompt })).toBe(true);

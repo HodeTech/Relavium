@@ -73,7 +73,7 @@ const BUILT_IN_CHAT_TOOLS_V1: readonly string[] = Object.freeze([
   'ask_user',
 ]);
 
-const DEFAULT_CHAT_SYSTEM_PROMPT = BUILT_IN_CHAT_PROMPT_V2.replace(
+const BUILT_IN_CHAT_PROMPT_V3 = BUILT_IN_CHAT_PROMPT_V2.replace(
   'inspect git status',
   'inspect Git status, history, diffs and commits with the git_inspect tool',
 ).replace(
@@ -82,9 +82,20 @@ const DEFAULT_CHAT_SYSTEM_PROMPT = BUILT_IN_CHAT_PROMPT_V2.replace(
     'An approved file write pauses a kind grant. In auto mode they may also remember exact commands',
 );
 
-export const DEFAULT_CHAT_TOOLS = Object.freeze(
+const BUILT_IN_CHAT_TOOLS_V3 = Object.freeze(
   BUILT_IN_CHAT_TOOLS_V1.map((id) => (id === 'git_status' ? 'git_inspect' : id)),
 );
+
+const DEFAULT_CHAT_SYSTEM_PROMPT =
+  BUILT_IN_CHAT_PROMPT_V3 +
+  " If Notes are present, treat them as background from this project or the user's global store. " +
+  'Follow the current user message, the code and tool results when they conflict with Notes, and tell the user about the conflict.';
+
+export const DEFAULT_CHAT_TOOLS = Object.freeze([
+  ...BUILT_IN_CHAT_TOOLS_V3,
+  'propose_note',
+  'recall_note',
+]);
 
 /** Append each replaced definition here so persisted snapshots retain recognition. */
 export const RECOGNISED_BUILT_IN_DEFINITIONS: readonly {
@@ -92,6 +103,7 @@ export const RECOGNISED_BUILT_IN_DEFINITIONS: readonly {
   readonly tools: readonly string[];
 }[] = [
   { systemPrompt: DEFAULT_CHAT_SYSTEM_PROMPT, tools: DEFAULT_CHAT_TOOLS },
+  { systemPrompt: BUILT_IN_CHAT_PROMPT_V3, tools: BUILT_IN_CHAT_TOOLS_V3 },
   { systemPrompt: BUILT_IN_CHAT_PROMPT_V2, tools: BUILT_IN_CHAT_TOOLS_V1 },
   { systemPrompt: BUILT_IN_CHAT_PROMPT_V1, tools: BUILT_IN_CHAT_TOOLS_V1 },
 ];

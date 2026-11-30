@@ -116,7 +116,7 @@ export interface PopupStep {
         readonly verb: string;
         readonly key?: LineAnswerKey | undefined;
         /** For an Enter line, the specific control that arms it when the report has other controls. */
-        readonly armedBy?: string | undefined;
+        readonly armedBy?: string | readonly string[] | undefined;
         readonly deny?: string | undefined;
       }
     | undefined;
@@ -1139,7 +1139,10 @@ function stepItems(
   locked: boolean,
 ): LegendItem[] {
   const items: LegendItem[] = [];
-  if (state.content.kind === 'list') items.push(...listItems(state, page()));
+  if (state.content.kind === 'list') {
+    if (state.content.tabs !== undefined) items.push({ keys: POPUP_KEYS.adjust, verb: 'list' });
+    items.push(...listItems(state, page()));
+  }
   if (state.content.kind === 'report' && state.content.lines.length > page())
     items.push({ keys: POPUP_KEYS.scroll, verb: 'scroll' });
   if (state.content.kind === 'form') items.push(...formItems(state.content));

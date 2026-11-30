@@ -1513,7 +1513,7 @@ describe('buildResumedChatSession (2.N)', () => {
     const register = vi.spyOn(invocation.registry, 'register');
     try {
       execFileSync('git', ['init', '-q'], { cwd: repo });
-      const foundation = RECOGNISED_BUILT_IN_DEFINITIONS[1];
+      const foundation = RECOGNISED_BUILT_IN_DEFINITIONS[2];
       if (foundation === undefined) throw new Error('Missing frozen built-in grant');
       const snapshot = {
         ...RESUME_AGENT,

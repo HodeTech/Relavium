@@ -167,10 +167,11 @@ export function createReviewedExclusive(
   path: string,
   content: string,
   guard: DirectoryGuard,
+  mode?: number,
 ): FileIdentity {
   const temp = join(dirname(path), `.relavium-write-${randomUUID()}.tmp`);
   guard();
-  const fd = openSync(temp, 'wx');
+  const fd = openSync(temp, 'wx', mode);
   let identity: FileIdentity | undefined;
   try {
     identity = identityOfDescriptor(fd);

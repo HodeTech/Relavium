@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   closeSync,
   constants,
   fchmodSync,
@@ -68,8 +69,10 @@ function inspectDirectory(path: string, create: boolean): InstructionStateDirect
   let stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
   if (stat === undefined) {
     if (!create) return undefined;
+    let created = false;
     try {
       mkdirSync(path, { mode: DIR_MODE });
+      created = true;
     } catch (cause) {
       if (
         typeof cause !== 'object' ||
@@ -80,6 +83,12 @@ function inspectDirectory(path: string, create: boolean): InstructionStateDirect
         throw cause;
     }
     stat = lstatSync(path, { bigint: true });
+    if (created && stat.isDirectory() && canRepairMode(stat) && !owned(stat, DIR_MODE)) {
+      chmodSync(path, DIR_MODE);
+      const repaired = lstatSync(path, { bigint: true });
+      if (!sameObject(stat, repaired)) throw refused();
+      stat = repaired;
+    }
   }
   if (!stat.isDirectory() || !owned(stat, DIR_MODE)) throw refused();
   const canonical = realpathSync.native(path);

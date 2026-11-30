@@ -287,7 +287,7 @@ export interface ChatStoreController extends ChatStore {
    */
   requestQuestion: (request: AskUserRequest, signal?: AbortSignalLike) => Promise<AskUserAnswer>;
   /** Insert a bracketed paste into the open question's own-answer field; `true` when a question is open (the paste is consumed). */
-  pasteIntoQuestion: (text: string) => boolean;
+  pasteIntoQuestion: (text: string, oversized?: boolean) => boolean;
   /**
    * A paste reached the chat: it is typing, so it is a foreign key for the guards (a `Ctrl+Y` or `Ctrl+G` within the next second and a half is
    * not an answer), exactly as a typed key is when no card owns it. The paste itself goes wherever the host sends it.
@@ -1390,9 +1390,9 @@ export function createChatStore(
     noteForeignInput: () => {
       keyHistory.lastForeignKeyAt = performance.now();
     },
-    pasteIntoQuestion: (text) => {
+    pasteIntoQuestion: (text, oversized) => {
       if (question === undefined) return false;
-      const next = pasteIntoQuestion(question, text, questionAcceptsKeys());
+      const next = pasteIntoQuestion(question, text, questionAcceptsKeys(), oversized);
       if (next !== question) {
         question = next;
         flush();

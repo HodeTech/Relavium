@@ -182,6 +182,7 @@ export interface SessionViewState {
   readonly contextWindowTokens?: number;
   /** Bound by the shipping host; prevents a catalog lookup from replacing unknown service capacity. */
   readonly contextWindowResolved?: boolean;
+  readonly notesInbox?: number | undefined;
   readonly instructionUsage?: {
     readonly sources: number;
     readonly tokens: number;
@@ -562,6 +563,9 @@ export function reduceSessionEvent(
     case 'session:context_loaded':
       return {
         ...base,
+        ...(event.notes.inbox === 0 && base.notesInbox === undefined
+          ? {}
+          : { notesInbox: event.notes.inbox }),
         instructionUsage: {
           sources: event.instructions.sources,
           tokens: event.instructions.tokens,

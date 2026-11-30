@@ -232,6 +232,7 @@ export type PopupContent =
       readonly rows: readonly PopupListRow[];
       /** One line above the rows that says what they add up to (`⚠ doctor: 1 warning`), its glyph by role and its word beside it. */
       readonly heading?: PopupHeading | undefined;
+      readonly tabs?: string | undefined;
       /**
        * The row the highlight goes to when these rows land on a step that showed none before (a list read in the popup's own work, `/workflows`
        * reopened on the workflow it was left on): by id, and only for a row that can act. Once a list is in place the highlight stays on the row it
@@ -652,6 +653,7 @@ export function naturalBodyRows(
       return (
         filterRows +
         (content.heading === undefined ? 0 : 1) +
+        (content.tabs === undefined ? 0 : 1) +
         Math.min(cap, Math.max(1, content.rows.length)) +
         (room === 0 ? 0 : 1 + room)
       );
@@ -690,7 +692,8 @@ export function bodyPageRows(
       return Math.max(1, geometry.bodyRows - filterRows);
     case 'list': {
       const room = effectRoom(content.rows, geometry.innerWidth);
-      const above = filterRows + (content.heading === undefined ? 0 : 1);
+      const above =
+        filterRows + Number(content.heading !== undefined) + Number(content.tabs !== undefined);
       const free = Math.max(1, geometry.bodyRows - above - (room === 0 ? 0 : 1 + room));
       return content.page === true ? free : Math.min(geometry.listRows, free);
     }
@@ -957,6 +960,7 @@ export function popupBody(
       break;
     }
     case 'list': {
+      if (content.tabs !== undefined) lines.push(bodyLine('message', content.tabs, width));
       if (content.heading !== undefined)
         lines.push(bodyLine('message', headingText(content.heading), width));
       // The rows the filter leaves (the highlighted row is an index into them), and under them the highlighted row's effect.

@@ -240,6 +240,7 @@ export interface PopupContext {
   readonly signal: AbortSignal;
   /** The step the popup is on now (or `undefined` once it is closed). */
   readonly stepIndex: () => number | undefined;
+  readonly reportRead: () => boolean;
   /**
    * Put a result into a step of THIS popup. `false` (and nothing changes) when the popup is closed or replaced: a late result lands nowhere.
    * `controls`, when given, sets the letters the step answers to from now on (a control that exists only once the result is known); `[]` takes
@@ -267,6 +268,7 @@ export interface PopupContext {
 
 /** What a command does with its popup's answers. Each runs inside the host's error boundary: one that throws closes the popup unanswered. */
 export interface PopupHandlers {
+  readonly switchList?: ((context: PopupContext, direction: -1 | 1) => void) | undefined;
   /** `Enter` on a step that answers it (the step's `enter`), with the highlighted row of a list. */
   readonly enter?: ((context: PopupContext, row: PopupListRow | undefined) => void) | undefined;
   /**
@@ -456,6 +458,10 @@ interface FrameRecord {
   readonly handlers: PopupHandlers;
   readonly abort: AbortController;
   readonly guard: OpeningGuard;
+  readReport?: {
+    readonly content: Extract<PopupContent, { kind: 'report' }>;
+    readonly rows: Set<number>;
+  };
   /** When each step's content last became `loading` (the clock's origin; never a guard's). */
   loadingSince: number | undefined;
   /** The confirmation line's evidence while the popup is on one, else `undefined`. */
@@ -999,6 +1005,14 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       runId,
       signal,
       stepIndex: () => recordOf(runId)?.frame.stepIndex,
+      reportRead: () => {
+        const live = top();
+        if (live?.frame.runId !== runId || live.readReport === undefined) return false;
+        const { content } = currentStep(live.frame).state;
+        return (
+          content === live.readReport.content && live.readReport.rows.size === content.lines.length
+        );
+      },
       setContent: (stepIndex, content, controls, enter) => {
         const live = recordOf(runId);
         if (live === undefined || stepIndex < 0 || stepIndex >= live.frame.steps.length)
@@ -1114,7 +1128,11 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       record.typing &&
       record.frame.spec.steps.some(
         ({ chord }) =>
-          chord?.key === 'enter' && (chord.armedBy === undefined || chord.armedBy === key),
+          chord?.key === 'enter' &&
+          (chord.armedBy === undefined ||
+            (typeof chord.armedBy === 'string'
+              ? chord.armedBy === key
+              : chord.armedBy.includes(key))),
       )
     ) {
       tellRefused(record, 'typed');
@@ -1140,6 +1158,17 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     }
     if (action.kind === 'deny') {
       denyLine(record, stamp);
+      return;
+    }
+    const current = currentStep(record.frame).state.content;
+    const switchList = record.handlers.switchList;
+    if (
+      action.kind === 'adjust' &&
+      current.kind === 'list' &&
+      current.tabs !== undefined &&
+      switchList !== undefined
+    ) {
+      guarded(() => switchList(contextOf(record.frame.runId), action.delta));
       return;
     }
     const fold = foldPopupAction(record.frame, action, Math.max(1, pageRows?.() ?? 1));
@@ -1360,6 +1389,16 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       if (snapshot.notice !== undefined) channel?.seen(snapshot.notice);
       record.guard.shown();
       noteFormShown(record);
+      const shown = currentStep(record.frame).state;
+      if (shown.content.kind === 'report' && shown.content.page === true) {
+        if (shown.content !== record.readReport?.content)
+          record.readReport = { content: shown.content, rows: new Set() };
+        const page = shown.content.lines.slice(shown.offset, shown.offset + pageNow());
+        for (const [index, line] of page.entries()) {
+          if (lineFitsPage({ kind: 'report', lines: [line] }, 1, widthNow()))
+            record.readReport?.rows.add(shown.offset + index);
+        }
+      }
       const arming = record.chord;
       if (arming === undefined) return;
       // A line whose last acknowledged frame offered its answer and whose page no longer holds it whole (a resize made the page smaller) is

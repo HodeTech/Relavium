@@ -170,6 +170,9 @@ const ANSWERS: Readonly<Record<string, (home: Home) => void | Promise<void>>> = 
       'Remembered commands are not available here.',
     );
   },
+  notes: (home) => {
+    expect(home.controller.getSnapshot().notice).toBe('Notes are not available here.');
+  },
   workflows: (home) => {
     expect(home.controller.getSnapshot().notice).toBe(
       'The project’s workflows are not available here.',

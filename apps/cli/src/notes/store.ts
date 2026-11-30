@@ -1,0 +1,874 @@
+import { randomBytes } from 'node:crypto';
+import {
+  lstatSync,
+  opendirSync,
+  realpathSync,
+  rmdirSync,
+  unlinkSync,
+  type BigIntStats,
+} from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+
+import { normalizeNoteText } from '@relavium/core';
+import {
+  NOTE_BOUNDS,
+  GlobalNotesMetaSchema,
+  NoteIdSchema,
+  NoteStateSchema,
+  ProjectNotesMetaSchema,
+  byCodeUnit,
+  type NoteRecord,
+  type NoteScope,
+  type NoteState,
+  type ProjectNotesMeta,
+} from '@relavium/shared';
+
+import type { ResolvedNotesConfig } from '../config/resolve.js';
+import { resolveWorkRoot, type WorkRoot } from '../config/work-root.js';
+import { withOwnedStateClaim } from '../instructions/owned-state-claim.js';
+import {
+  assertStateFilePath,
+  assertStateDirectory,
+  instructionStateChild,
+  instructionStateDirectory,
+  sameStateFileSnapshot,
+  syncStateDirectory,
+  type InstructionStateDirectory,
+} from '../instructions/owned-state.js';
+
+import { decodeNotesJson, encodeNote, encodeNotesJson, localNoteDay, parseNote } from './format.js';
+import {
+  notesDigest,
+  publishNotes,
+  readPrivate,
+  recoverNotes,
+  refreshNotesIndex,
+  STAGED_NOTE_FILE,
+  type NoteEffect,
+  type NotePublication,
+  type NoteRoute,
+} from './journal.js';
+
+const CLAIM = '.claim';
+const META = '.meta.json';
+const STATE = '.state.json';
+const PROJECT_KEY = /^[a-f0-9]{64}$/u;
+const SCAN_LIMIT = 8_192;
+const HOUR = 3_600_000;
+const MAX_STATE_BYTES = 4_096;
+const EMPTY_META = { version: 1, dismissed: [] } as const;
+const EMPTY_STATE: Readonly<NoteState> = {
+  version: 1,
+  taught: { proposal: false },
+  counters: { autoSaved: 0, autoSavedDeleted24h: 0 },
+};
+
+type Directory = InstructionStateDirectory;
+type Scope = { readonly where: 'global' } | { readonly where: 'project'; readonly key: string };
+
+export interface OpenNote {
+  readonly record: NoteRecord;
+  readonly digest: string;
+  readonly size?: number;
+  readonly mtime?: number;
+}
+
+interface BadNote {
+  readonly id: string;
+  readonly digest?: string;
+}
+
+interface NotesScope {
+  readonly scope: NoteScope;
+  readonly folder?: Directory | undefined;
+  readonly meta?: ProjectNotesMeta | undefined;
+  readonly metaDigest: string | null;
+  readonly dismissed: readonly string[];
+  readonly notes: readonly OpenNote[];
+  readonly skipped: readonly BadNote[];
+}
+
+export interface NotesSnapshot {
+  readonly kind: 'ready' | 'unavailable' | 'recovering';
+  readonly project?: NotesScope | undefined;
+  readonly global?: NotesScope | undefined;
+}
+
+type StoreStatus = 'unavailable' | 'recovering' | 'wrong_scope' | 'limit' | 'duplicate' | 'changed';
+
+export type NotesChange =
+  | { readonly kind: StoreStatus }
+  | { readonly kind: 'saved'; readonly note: OpenNote; readonly taught?: boolean }
+  | { readonly kind: 'removed' };
+
+type NewNote = Omit<NoteRecord, 'id' | 'created' | 'updated'>;
+export type NotesAction =
+  | { readonly kind: 'edit'; readonly summary: string; readonly body?: string }
+  | { readonly kind: 'accept' | 'dismiss' | 'delete' | 'pin' | 'keep' | 'move' };
+
+export interface AbandonedNotesScope {
+  readonly key: string;
+  readonly root: string | undefined;
+  readonly count: number;
+  readonly fingerprint: string;
+  readonly canAdopt: boolean;
+}
+
+interface StoreRoot {
+  readonly folder: Directory;
+  readonly location: (route: NoteRoute) => Directory | undefined;
+  projectDirectory(create: boolean): Directory | undefined;
+  scopeDirectory(scope: Scope, create?: boolean): Directory | undefined;
+}
+
+function projectKey(root: string): string {
+  return notesDigest('relavium-notes-root-v1\0' + root);
+}
+
+function boundedNames(folder: Directory): string[] {
+  const names: string[] = [];
+  const directory = opendirSync(folder.path);
+  try {
+    for (let entry = directory.readSync(); entry !== null; entry = directory.readSync()) {
+      if (names.length >= SCAN_LIMIT) throw new Error('Notes directory is over its limit.');
+      names.push(entry.name);
+    }
+  } finally {
+    directory.closeSync();
+  }
+  return names.sort(byCodeUnit);
+}
+
+function openRoot(home: string, create: boolean): StoreRoot | undefined {
+  const owner = instructionStateDirectory(home, create);
+  if (owner === undefined) return undefined;
+  const folder = instructionStateChild(owner, 'notes-v1', create);
+  if (folder === undefined) return undefined;
+  if (create) syncStateDirectory(owner);
+  const projectDirectory = (make: boolean) => {
+    const found = instructionStateChild(folder, 'projects', make);
+    if (found !== undefined && make) syncStateDirectory(folder);
+    return found;
+  };
+  const scopeDirectory = (scope: Scope, make = false) => {
+    if (scope.where === 'global') {
+      const found = instructionStateChild(folder, 'global', make);
+      if (found !== undefined && make) syncStateDirectory(folder);
+      return found;
+    }
+    const projects = projectDirectory(make);
+    if (projects === undefined) return undefined;
+    const existing = instructionStateChild(projects, scope.key, false);
+    if (existing !== undefined || !make) return existing;
+    const count = boundedNames(projects).filter((name) => PROJECT_KEY.test(name)).length;
+    if (count >= NOTE_BOUNDS.projects) return undefined;
+    const created = instructionStateChild(projects, scope.key, true);
+    syncStateDirectory(projects);
+    return created;
+  };
+  return {
+    folder,
+    projectDirectory,
+    scopeDirectory,
+    location: (route) => (route.where === 'state' ? folder : scopeDirectory(route)),
+  };
+}
+
+function readState(
+  folder: Directory,
+): { readonly state: NoteState; readonly digest: string | null } | undefined {
+  try {
+    const stored = readPrivate(folder, STATE, MAX_STATE_BYTES);
+    return stored === undefined
+      ? { state: EMPTY_STATE, digest: null }
+      : { state: NoteStateSchema.parse(decodeNotesJson(stored.bytes)), digest: stored.digest };
+  } catch {
+    return undefined;
+  }
+}
+
+function emptyScope(scope: NoteScope): NotesScope {
+  return { scope, metaDigest: null, dismissed: [], notes: [], skipped: [] };
+}
+
+function scopeNoteCount(scope: NotesScope): number {
+  return scope.notes.length + scope.skipped.length;
+}
+
+interface MemoNote {
+  readonly stat: BigIntStats;
+  readonly digest: string;
+  readonly data: NoteRecord | undefined;
+}
+
+class NotesFileMemo {
+  readonly #files = new Map<string, MemoNote>();
+
+  read(folder: Directory, name: string, id: string, scope: NoteScope): MemoNote {
+    const path = join(folder.path, name);
+    const cached = this.#files.get(path);
+    if (cached !== undefined) {
+      const current = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      if (current !== undefined && sameStateFileSnapshot(cached.stat, current)) return cached;
+      this.#files.delete(path);
+    }
+    const file = readPrivate(folder, name, NOTE_BOUNDS.readBytes);
+    if (file === undefined) throw new Error('Notes route changed.');
+    const result = { stat: file.stat, digest: file.digest, data: parseNote(file.bytes, id, scope) };
+    if (this.#files.size >= 2_048) {
+      const oldest = this.#files.keys().next().value;
+      if (oldest !== undefined) this.#files.delete(oldest);
+    }
+    this.#files.set(path, result);
+    return result;
+  }
+}
+
+function readScope(
+  root: StoreRoot,
+  route: Scope,
+  make: boolean,
+  expectedRoot?: string,
+  memo = new NotesFileMemo(),
+): NotesScope | undefined {
+  const folder = root.scopeDirectory(route, make);
+  if (folder === undefined) return make ? undefined : emptyScope(route.where);
+  const storedMeta = readPrivate(folder, META);
+  const metaContent = storedMeta === undefined ? undefined : decodeNotesJson(storedMeta.bytes);
+  const meta =
+    route.where === 'project' && storedMeta !== undefined
+      ? ProjectNotesMetaSchema.parse(metaContent)
+      : undefined;
+  if (
+    route.where === 'project' &&
+    meta !== undefined &&
+    (!isAbsolute(meta.root) ||
+      projectKey(meta.root) !== route.key ||
+      (expectedRoot !== undefined && meta.root !== expectedRoot))
+  )
+    throw new Error('Notes root binding changed.');
+  const dismissed =
+    meta?.dismissed ??
+    (storedMeta === undefined ? [] : GlobalNotesMetaSchema.parse(metaContent).dismissed);
+  const notes: OpenNote[] = [];
+  const skipped: BadNote[] = [];
+  for (const name of boundedNames(folder)) {
+    if (!name.endsWith('.md')) continue;
+    const id = name.slice(0, -3);
+    if (!NoteIdSchema.safeParse(id).success) continue;
+    try {
+      const { data, digest, stat } = memo.read(folder, name, id, route.where);
+      if (data === undefined) skipped.push({ id, digest });
+      else
+        notes.push({ record: data, digest, size: Number(stat.size), mtime: Number(stat.mtimeMs) });
+    } catch {
+      skipped.push({ id });
+    }
+  }
+  assertStateDirectory(folder);
+  // An interrupted first transaction can leave a private empty directory before its intent.
+  if (route.where === 'project' && meta === undefined && notes.length + skipped.length !== 0)
+    throw new Error('Notes root binding is unavailable.');
+  return {
+    scope: route.where,
+    folder,
+    meta,
+    metaDigest: storedMeta?.digest ?? null,
+    dismissed,
+    notes,
+    skipped,
+  };
+}
+
+function noteContent(note: Pick<NoteRecord, 'summary' | 'body'>): string {
+  return note.body ?? note.summary;
+}
+
+function duplicate(
+  scope: NotesScope,
+  note: Pick<NoteRecord, 'summary' | 'body'>,
+  model: boolean,
+): boolean {
+  const text = normalizeNoteText(noteContent(note));
+  if (model && scope.dismissed.includes(notesDigest(text))) return true;
+  return scope.notes.some(({ record }) => {
+    const prior = normalizeNoteText(noteContent(record));
+    return (
+      prior === text ||
+      (model &&
+        [...prior].length >= NOTE_BOUNDS.quoteMin &&
+        [...text].length >= NOTE_BOUNDS.quoteMin &&
+        (prior.includes(text) || text.includes(prior)))
+    );
+  });
+}
+
+function randomNoteId(scope: NotesScope, allocated = new Set<string>()): string | undefined {
+  const taken = new Set([
+    ...scope.notes.map(({ record }) => record.id),
+    ...scope.skipped.map(({ id }) => id),
+    ...allocated,
+  ]);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const id = `${scope.scope === 'project' ? 'p' : 'g'}-${randomBytes(4).toString('hex')}`;
+    if (!taken.has(id)) return id;
+  }
+  return undefined;
+}
+
+function route(scope: Scope, id: string): NoteRoute {
+  return { ...scope, name: `${id}.md` };
+}
+
+function metaEffect(
+  scope: Scope,
+  current: NotesScope,
+  now: number,
+  work?: WorkRoot,
+  dismissed = current.dismissed,
+): NoteEffect | undefined {
+  const original = current.meta;
+  const iso = new Date(now).toISOString();
+  const next =
+    scope.where === 'global'
+      ? { ...EMPTY_META, dismissed }
+      : {
+          version: 1,
+          root: original?.root ?? work?.root,
+          rootKind: work?.via ?? original?.rootKind,
+          firstSeen: original?.firstSeen ?? iso,
+          lastSeen:
+            original !== undefined &&
+            localNoteDay(Date.parse(original.lastSeen)) === localNoteDay(now)
+              ? original.lastSeen
+              : iso,
+          dismissed,
+        };
+  const value =
+    scope.where === 'global'
+      ? GlobalNotesMetaSchema.parse(next)
+      : ProjectNotesMetaSchema.parse(next);
+  const bytes = encodeNotesJson(value);
+  if (notesDigest(bytes) === current.metaDigest) return undefined;
+  return { route: { ...scope, name: META }, before: current.metaDigest, bytes };
+}
+
+function stateEffect(digest: string | null, state: NoteState): NoteEffect {
+  return {
+    route: { where: 'state', name: STATE },
+    before: digest,
+    bytes: encodeNotesJson(NoteStateSchema.parse(state)),
+  };
+}
+
+function updateIndex(scope: NotesScope | undefined): void {
+  if (scope?.folder === undefined) return;
+  const lines = scope.notes.map(({ record, size, mtime }) => {
+    const { id, status, origin, touched, created, summary } = record;
+    return `${id} | ${status} | ${origin} | ${touched ?? '-'} | ${created} | ${size ?? 0} | ${mtime ?? 0} | ${summary}`;
+  });
+  refreshNotesIndex(scope.folder, Buffer.from(['# Notes index', ...lines, ''].join('\n')));
+}
+
+function abandonedScope(key: string, scope: NotesScope): AbandonedNotesScope | undefined {
+  const former = scope.meta?.root;
+  if (
+    scopeNoteCount(scope) !== 0 &&
+    former !== undefined &&
+    lstatSync(former, { throwIfNoEntry: false }) !== undefined
+  )
+    return undefined;
+  return {
+    key,
+    root: former,
+    count: scopeNoteCount(scope),
+    fingerprint: notesDigest(
+      JSON.stringify([
+        scope.metaDigest,
+        scope.notes.map(({ record, digest }) => [record.id, digest]),
+        scope.skipped,
+      ]),
+    ),
+    canAdopt: scope.notes.length > 0 && scope.skipped.length === 0,
+  };
+}
+
+function removeEmptyScope(root: StoreRoot, source: NotesScope): boolean {
+  if (source.folder === undefined || scopeNoteCount(source) !== 0) return false;
+  if (boundedNames(source.folder).some((name) => name !== 'index.md' && name !== META))
+    return false;
+  const index = readPrivate(source.folder, 'index.md');
+  if (index !== undefined) {
+    const path = join(source.folder.path, 'index.md');
+    if (!sameStateFileSnapshot(index.stat, assertStateFilePath(source.folder, path, index.stat)))
+      return false;
+    unlinkSync(path);
+  }
+  const meta = readPrivate(source.folder, META);
+  if ((meta?.digest ?? null) !== source.metaDigest) return false;
+  if (meta !== undefined) {
+    const path = join(source.folder.path, META);
+    if (!sameStateFileSnapshot(meta.stat, assertStateFilePath(source.folder, path, meta.stat)))
+      return false;
+    unlinkSync(path);
+  }
+  syncStateDirectory(source.folder);
+  rmdirSync(source.folder.path);
+  const parent = root.projectDirectory(false);
+  if (parent !== undefined) syncStateDirectory(parent);
+  return true;
+}
+
+export class NotesStore {
+  readonly #home: string;
+  readonly #cwd: string;
+  readonly #config: ResolvedNotesConfig;
+  readonly #now: () => number;
+  #lastCleanup = -Infinity;
+  readonly #files = new NotesFileMemo();
+
+  constructor(
+    home: string,
+    cwd: string,
+    config: ResolvedNotesConfig,
+    now: () => number = Date.now,
+  ) {
+    this.#home = home;
+    this.#cwd = cwd;
+    this.#config = config;
+    this.#now = now;
+  }
+
+  #project(): WorkRoot {
+    const work = resolveWorkRoot(this.#cwd, this.#home);
+    try {
+      if (work.via !== 'none' && realpathSync.native(work.root) === work.root) return work;
+    } catch {
+      // A missing work root cannot create or open a project scope.
+    }
+    return { ...work, via: 'none' };
+  }
+
+  #scope(scope: NoteScope, work = this.#project()): Scope | undefined {
+    if (scope === 'global') return { where: 'global' };
+    return work.via === 'none' ? undefined : { where: 'project', key: projectKey(work.root) };
+  }
+
+  #underClaim<T>(
+    create: boolean,
+    unavailable: T,
+    recovering: T,
+    missing: T,
+    run: (root: StoreRoot) => T,
+  ): T {
+    try {
+      const root = openRoot(this.#home, create);
+      if (root === undefined) return missing;
+      return withOwnedStateClaim(root.folder, CLAIM, () => {
+        if (!recoverNotes(root.folder, root.location)) return recovering;
+        if (create) this.#cleanup(root.folder);
+        return run(root);
+      });
+    } catch {
+      return unavailable;
+    }
+  }
+
+  #cleanup(folder: Directory): void {
+    const now = this.#now();
+    if (now - this.#lastCleanup < HOUR) return;
+    this.#lastCleanup = now;
+    for (const name of boundedNames(folder)) {
+      if (!STAGED_NOTE_FILE.test(name)) continue;
+      try {
+        const path = join(folder.path, name);
+        const info = lstatSync(path, { bigint: true });
+        if (now - Number(info.mtimeMs) >= HOUR) {
+          const checked = assertStateFilePath(folder, path, info);
+          if (sameStateFileSnapshot(info, checked)) unlinkSync(path);
+        }
+      } catch {
+        // Optional maintenance never changes a note's publication status.
+      }
+    }
+  }
+
+  #readView(root: StoreRoot): NotesSnapshot {
+    const work = this.#project();
+    const project = this.#scope('project', work);
+    let globalView: NotesScope | undefined;
+    let projectView: NotesScope | undefined;
+    try {
+      globalView = readScope(root, { where: 'global' }, false, undefined, this.#files);
+    } catch {
+      /* The other scope remains available. */
+    }
+    try {
+      if (project !== undefined)
+        projectView = readScope(root, project, false, work.root, this.#files);
+    } catch {
+      /* The other scope remains available. */
+    }
+    return globalView === undefined && projectView === undefined
+      ? { kind: 'unavailable' }
+      : { kind: 'ready', global: globalView, project: projectView };
+  }
+
+  read(): NotesSnapshot {
+    const missing: NotesSnapshot = {
+      kind: 'ready',
+      global: emptyScope('global'),
+      ...(this.#project().via === 'none' ? {} : { project: emptyScope('project') }),
+    };
+    return this.#underClaim<NotesSnapshot>(
+      false,
+      { kind: 'unavailable' },
+      { kind: 'recovering' },
+      missing,
+      (root) => this.#readView(root),
+    );
+  }
+
+  #finish(
+    root: StoreRoot,
+    effects: readonly NoteEffect[],
+    scopes: readonly Scope[],
+  ): NotePublication {
+    const outcome = publishNotes(root.folder, root.location, effects);
+    if (outcome === 'settled') {
+      for (const scope of scopes) {
+        try {
+          updateIndex(readScope(root, scope, false, undefined, this.#files));
+        } catch {
+          /* Notes already settled. */
+        }
+      }
+    }
+    return outcome;
+  }
+
+  /** Scope counts, deduplication and capture selection see the same admitted snapshot. */
+  save(
+    scope: NoteScope,
+    select: (state: { readonly inbox: number; readonly unreviewed: number }) => NewNote | undefined,
+  ): NotesChange {
+    const work = this.#project();
+    const target = this.#scope(scope, work);
+    if (target === undefined) return { kind: 'wrong_scope' };
+    return this.#underClaim<NotesChange>(
+      true,
+      { kind: 'unavailable' },
+      { kind: 'recovering' },
+      { kind: 'unavailable' },
+      (root) => {
+        const current = readScope(root, target, true, work.root, this.#files);
+        if (current === undefined || scopeNoteCount(current) >= this.#config.maxNotesPerScope)
+          return { kind: 'limit' };
+        const counts = { inbox: 0, unreviewed: 0 };
+        for (const { record } of current.notes) {
+          if (record.status === 'inbox') counts.inbox += 1;
+          else if (record.origin === 'model' && record.touched === undefined)
+            counts.unreviewed += 1;
+        }
+        const draft = select(counts);
+        if (draft === undefined || (draft.status === 'inbox' && counts.inbox >= NOTE_BOUNDS.inbox))
+          return { kind: 'limit' };
+        if (duplicate(current, draft, draft.origin === 'model')) return { kind: 'duplicate' };
+        const id = randomNoteId(current);
+        if (id === undefined) return { kind: 'unavailable' };
+        const now = this.#now();
+        const iso = new Date(now).toISOString();
+        const note: NoteRecord = {
+          ...draft,
+          id,
+          scope,
+          created: iso,
+          updated: iso,
+          ...(draft.origin === 'user' ? { touched: localNoteDay(now) } : {}),
+        };
+        const bytes = encodeNote(note);
+        const effects: NoteEffect[] = [];
+        const meta = metaEffect(target, current, now, work);
+        if (meta !== undefined) effects.push(meta);
+        effects.push({ route: route(target, id), before: null, bytes });
+        const stateFile = draft.origin === 'model' ? readState(root.folder) : undefined;
+        const auto = draft.origin === 'model' && note.status === 'active';
+        const taught = draft.origin === 'model' && stateFile?.state.taught.proposal === false;
+        if (stateFile !== undefined && (auto || taught)) {
+          const state = stateFile.state;
+          effects.push(
+            stateEffect(stateFile.digest, {
+              ...state,
+              taught: { proposal: true },
+              counters: {
+                ...state.counters,
+                autoSaved: Math.min(
+                  Number.MAX_SAFE_INTEGER,
+                  state.counters.autoSaved + Number(auto),
+                ),
+              },
+            }),
+          );
+        }
+        const result = this.#finish(root, effects, [target]);
+        return result === 'settled'
+          ? { kind: 'saved', note: { record: note, digest: notesDigest(bytes) }, taught }
+          : { kind: result };
+      },
+    );
+  }
+
+  /** The popup carries the exact digest it rendered, including through armed confirmations. */
+  change(note: OpenNote, action: NotesAction): NotesChange {
+    const work = this.#project();
+    const source = this.#scope(note.record.scope, work);
+    if (source === undefined) return { kind: 'wrong_scope' };
+    return this.#underClaim<NotesChange>(
+      false,
+      { kind: 'unavailable' },
+      { kind: 'recovering' },
+      { kind: 'changed' },
+      (root) => {
+        const current = readScope(root, source, false, work.root, this.#files);
+        const opened = current?.notes.find(
+          ({ record, digest }) => record.id === note.record.id && digest === note.digest,
+        );
+        if (current === undefined || opened === undefined) return { kind: 'changed' };
+        return this.#applyChange(root, work, source, current, opened, action);
+      },
+    );
+  }
+
+  #applyChange(
+    root: StoreRoot,
+    work: WorkRoot,
+    source: Scope,
+    current: NotesScope,
+    opened: OpenNote,
+    action: NotesAction,
+  ): NotesChange {
+    const note = opened.record;
+    const now = this.#now();
+    const touched = localNoteDay(now);
+    const original = route(source, note.id);
+    const remove = { route: original, before: opened.digest, bytes: undefined };
+    const effects: NoteEffect[] = [];
+    if ((action.kind === 'accept' || action.kind === 'dismiss') && note.status !== 'inbox')
+      return { kind: 'changed' };
+
+    if (action.kind === 'delete' || action.kind === 'dismiss') {
+      if (action.kind === 'dismiss' && (note.origin !== 'model' || note.touched !== undefined))
+        return { kind: 'changed' };
+      if (action.kind === 'dismiss') {
+        const digest = notesDigest(normalizeNoteText(noteContent(note)));
+        const dismissed = [...current.dismissed.filter((item) => item !== digest), digest].slice(
+          -NOTE_BOUNDS.dismissed,
+        );
+        const meta = metaEffect(source, current, now, work, dismissed);
+        if (meta !== undefined) effects.push(meta);
+      } else if (
+        note.origin === 'model' &&
+        note.status === 'active' &&
+        note.touched === undefined &&
+        now >= Date.parse(note.created) &&
+        now - Date.parse(note.created) <= 24 * HOUR
+      ) {
+        const state = readState(root.folder);
+        if (state !== undefined) {
+          effects.push(
+            stateEffect(state.digest, {
+              ...state.state,
+              counters: {
+                ...state.state.counters,
+                autoSavedDeleted24h: Math.min(
+                  Number.MAX_SAFE_INTEGER,
+                  state.state.counters.autoSavedDeleted24h + 1,
+                ),
+              },
+            }),
+          );
+        }
+      }
+      effects.push(remove);
+      const result = this.#finish(root, effects, [source]);
+      return { kind: result === 'settled' ? 'removed' : result };
+    }
+
+    let next: NoteRecord = { ...note, touched };
+    let destination = source;
+    let before: string | null = opened.digest;
+    if (action.kind === 'edit') {
+      next = {
+        id: note.id,
+        scope: note.scope,
+        status: note.status,
+        created: note.created,
+        touched,
+        ...(note.session === undefined ? {} : { session: note.session }),
+        origin: 'user',
+        summary: action.summary,
+        updated: new Date(now).toISOString(),
+        ...(action.body === undefined ? {} : { body: action.body }),
+      };
+      if (
+        duplicate(
+          { ...current, notes: current.notes.filter(({ record }) => record.id !== note.id) },
+          next,
+          false,
+        )
+      )
+        return { kind: 'duplicate' };
+    } else if (action.kind === 'accept') {
+      const accepted = { ...next, status: 'active' as const };
+      delete accepted.held;
+      next = accepted;
+    } else if (action.kind === 'pin') {
+      if (note.status === 'inbox') return { kind: 'changed' };
+      next = { ...next, status: note.status === 'pinned' ? 'active' : 'pinned' };
+    } else if (action.kind === 'move') {
+      const target = this.#scope(note.scope === 'project' ? 'global' : 'project', work);
+      if (target === undefined) return { kind: 'wrong_scope' };
+      const scope = readScope(root, target, true, work.root, this.#files);
+      if (
+        scope === undefined ||
+        scopeNoteCount(scope) >= this.#config.maxNotesPerScope ||
+        (note.status === 'inbox' &&
+          scope.notes.filter(({ record }) => record.status === 'inbox').length >= NOTE_BOUNDS.inbox)
+      )
+        return { kind: 'limit' };
+      if (duplicate(scope, note, false)) return { kind: 'duplicate' };
+      const id = randomNoteId(scope);
+      if (id === undefined) return { kind: 'unavailable' };
+      const meta = metaEffect(target, scope, now, work);
+      if (meta !== undefined) effects.push(meta);
+      destination = target;
+      next = { ...next, id, scope: target.where };
+      before = null;
+    }
+    const bytes = encodeNote(next);
+    effects.push({ route: route(destination, next.id), before, bytes });
+    if (action.kind === 'move') effects.push(remove);
+    const result = this.#finish(
+      root,
+      effects,
+      destination === source ? [source] : [destination, source],
+    );
+    return result === 'settled'
+      ? { kind: 'saved', note: { record: next, digest: notesDigest(bytes) } }
+      : { kind: result };
+  }
+
+  deleteSkipped(scope: NoteScope, id: string, digest: string): NotesChange {
+    const work = this.#project();
+    const source = this.#scope(scope, work);
+    if (source === undefined) return { kind: 'wrong_scope' };
+    return this.#underClaim<NotesChange>(
+      false,
+      { kind: 'unavailable' },
+      { kind: 'recovering' },
+      { kind: 'changed' },
+      (root) => {
+        const current = readScope(root, source, false, work.root, this.#files);
+        if (!current?.skipped.some((item) => item.id === id && item.digest === digest))
+          return { kind: 'changed' };
+        const result = this.#finish(
+          root,
+          [{ route: route(source, id), before: digest, bytes: undefined }],
+          [source],
+        );
+        return { kind: result === 'settled' ? 'removed' : result };
+      },
+    );
+  }
+
+  abandoned(): readonly AbandonedNotesScope[] {
+    const project = this.#scope('project');
+    return this.#underClaim<readonly AbandonedNotesScope[]>(false, [], [], [], (root) => {
+      const projects = root.projectDirectory(false);
+      if (projects === undefined) return [];
+      const rows: AbandonedNotesScope[] = [];
+      for (const key of boundedNames(projects)
+        .filter((name) => PROJECT_KEY.test(name))
+        .slice(0, NOTE_BOUNDS.projects)) {
+        if (project?.where === 'project' && key === project.key) continue;
+        try {
+          const scope = readScope(root, { where: 'project', key }, false);
+          const row = scope === undefined ? undefined : abandonedScope(key, scope);
+          if (row !== undefined) rows.push(row);
+        } catch {
+          // An unknown or changed scope cannot be adopted or removed.
+        }
+      }
+      return rows;
+    });
+  }
+
+  recoverScope(opened: AbandonedNotesScope, action: 'adopt' | 'remove'): NotesChange {
+    if (!PROJECT_KEY.test(opened.key)) return { kind: 'changed' };
+    const work = this.#project();
+    const target = this.#scope('project', work);
+    if (action === 'adopt' && target === undefined) return { kind: 'wrong_scope' };
+    const source = { where: 'project', key: opened.key } as const;
+    if (target?.where === 'project' && target.key === opened.key) return { kind: 'changed' };
+    return this.#underClaim<NotesChange>(
+      false,
+      { kind: 'unavailable' },
+      { kind: 'recovering' },
+      { kind: 'changed' },
+      (root) => {
+        const prior = readScope(root, source, false);
+        if (
+          prior?.folder === undefined ||
+          abandonedScope(opened.key, prior)?.fingerprint !== opened.fingerprint
+        )
+          return { kind: 'changed' };
+        if (action === 'remove')
+          return { kind: removeEmptyScope(root, prior) ? 'removed' : 'changed' };
+        if (target === undefined || prior.notes.length === 0 || prior.skipped.length !== 0)
+          return { kind: 'changed' };
+        const current = readScope(root, target, true, work.root, this.#files);
+        if (
+          current === undefined ||
+          scopeNoteCount(current) + prior.notes.length > this.#config.maxNotesPerScope ||
+          [...current.notes, ...prior.notes].filter(({ record }) => record.status === 'inbox')
+            .length > NOTE_BOUNDS.inbox
+        )
+          return { kind: 'limit' };
+        if (prior.notes.some(({ record }) => duplicate(current, record, false)))
+          return { kind: 'duplicate' };
+        const effects: NoteEffect[] = [];
+        const now = this.#now();
+        const meta = metaEffect(target, current, now, work);
+        if (meta !== undefined) effects.push(meta);
+        const allocated = new Set<string>();
+        for (const { record } of prior.notes) {
+          const id = randomNoteId(current, allocated);
+          if (id === undefined) return { kind: 'unavailable' };
+          allocated.add(id);
+          effects.push({
+            route: route(target, id),
+            before: null,
+            bytes: encodeNote({ ...record, id }),
+          });
+        }
+        for (const { record, digest } of prior.notes) {
+          effects.push({ route: route(source, record.id), before: digest, bytes: undefined });
+        }
+        if (prior.metaDigest !== null)
+          effects.push({
+            route: { ...source, name: META },
+            before: prior.metaDigest,
+            bytes: undefined,
+          });
+        const result = this.#finish(root, effects, [target]);
+        if (result !== 'settled') return { kind: result };
+        try {
+          removeEmptyScope(root, { ...prior, metaDigest: null, notes: [] });
+        } catch {
+          // The note moves are settled. The empty scope can be removed explicitly afterward.
+        }
+        return { kind: 'removed' };
+      },
+    );
+  }
+}

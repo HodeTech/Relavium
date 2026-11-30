@@ -1,9 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { BigIntStats } from 'node:fs';
-import { join } from 'node:path';
 
 import type { TextFinding } from '@relavium/shared';
-import Database from 'better-sqlite3';
 
 import {
   collectInstructionBaselines,
@@ -26,9 +24,9 @@ import {
   type InstructionLedgerRecord,
   type SavedInstructionConsent,
 } from './ledger-records.js';
+import { withOwnedStateClaim } from './owned-state-claim.js';
 import {
   appendStateFile,
-  assertStateFilePath,
   instructionStateDirectory,
   readStateFile,
   sameStateFileSnapshot,
@@ -39,7 +37,6 @@ import {
 
 const LEDGER_FILE = 'instruction-consent.ndjson';
 const CLAIM_FILE = 'instruction-consent.lock';
-const CLAIM_WAIT_MS = 100;
 const EMPTY_FOLD: FoldedInstructionLedger = {
   byKey: new Map(),
   usedIds: new Set(),
@@ -232,21 +229,10 @@ export class InstructionLedger {
     try {
       const folder = instructionStateDirectory(this.home, true);
       if (folder === undefined) return failure;
-      const prepared = withStateFile(folder, CLAIM_FILE, 'append', (file) => {
-        if (file.stat.size !== 0n) return undefined;
-        if (file.created) appendStateFile(file, file.stat, []);
-        return file.stat;
-      });
-      if (prepared === undefined) return failure;
-      const path = join(folder.path, CLAIM_FILE);
-      // Reuse SQLite's kernel-backed cross-process exclusion. This file holds zero data bytes.
-      // No other process-local descriptor for the coordinator is opened while SQLite owns it.
-      const lock = new Database(path, { fileMustExist: true, timeout: CLAIM_WAIT_MS });
-      try {
-        lock.exec('BEGIN EXCLUSIVE');
-        if (!sameStateFileSnapshot(prepared, assertStateFilePath(folder, path, prepared)))
-          return failure;
-        return (
+      return withOwnedStateClaim(
+        folder,
+        CLAIM_FILE,
+        () =>
           withStateFile(folder, LEDGER_FILE, 'append', (file) => {
             // A previous writer may have created the ledger and stopped before syncing its name.
             syncStateDirectory(folder);
@@ -263,11 +249,8 @@ export class InstructionLedger {
               }
             }
             return run(file, stat, state);
-          }) ?? failure
-        );
-      } finally {
-        lock.close();
-      }
+          }) ?? failure,
+      );
     } catch {
       return failure;
     }

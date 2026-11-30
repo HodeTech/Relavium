@@ -1,3 +1,4 @@
+import { oversizedNotePaste, type SubmittedNoteSource } from '../../notes/quote-sources.js';
 import { isDeepStrictEqual } from 'node:util';
 
 import type { UserCommandOutcome } from '@relavium/core';
@@ -259,7 +260,11 @@ export interface HomeChatSession {
   /** The chat view store the chat region projects (already subscribed to the live stream by `driveHome`). */
   readonly store: ChatStoreController;
   /** Handle one line (a slash command or a message) — the shared `createChatLineHandler` semantics. */
-  readonly processLine: (line: string, display?: string) => Promise<void>;
+  readonly processLine: (
+    line: string,
+    display?: string,
+    source?: SubmittedNoteSource,
+  ) => Promise<void>;
   /** `true` once `/exit`, `/cancel`, or `/clear` has run — the chat ends (or swaps). */
   readonly shouldStop: () => boolean;
   /** The session's durable id (ADR-0062 §7) — named in the `/clear` notice as the prior (still-resumable)
@@ -866,6 +871,7 @@ export interface HomeControllerDeps {
    * reaches the Home's notice or the transcript. `turnInFlight` is the controller's own reading of the facts its open gate reads, for the release step to ask again
    * at its answer. Absent ⇒ a chat's report lines are dispatched and print their text, as before.
    */
+  readonly openNotes?: (() => void) | undefined;
   readonly openReport?:
     | ((request: {
         readonly line: ParsedReportLine;
@@ -1508,10 +1514,17 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         : origin.focus;
     if (stripFocus !== undefined) state = { ...state, stripFocus };
   };
+  let noteEvidenceIneligible = false;
   const set = (patch: Partial<HomeControllerState>): void => {
     const noticeRevision = state.noticeRevision + ('notice' in patch ? 1 : 0);
     const before = state;
     state = { ...state, ...patch, noticeRevision };
+    if (state.input.text === '') noteEvidenceIneligible = false;
+    else if (
+      patch.input !== undefined &&
+      (before.mode !== state.mode || patch.session !== undefined)
+    )
+      noteEvidenceIneligible = true;
     // The attachments pending on the draft are the ones it still names (ADR-0061; round 2 sitting #3): after every change to the draft or to
     // the list, a file whose `@path` marker left the draft is dropped for good (`attachmentsOfDraft`), on the landing, the work page's docked
     // prompt and the chat in front alike, so the chip bar and the next send read the same list and a marker typed later is plain text.
@@ -2485,13 +2498,22 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
 
   // Drive one chat turn; on success end the chat if `/exit`/`/cancel` ran, on an escaping error tear the session
   // down BEFORE propagating so its MCP child / frame loop / row are never orphaned.
-  const sendChatLine = (active: HomeChatSession, line: string, display?: string): void => {
+  const sendChatLine = (
+    active: HomeChatSession,
+    line: string,
+    display?: string,
+    source?: SubmittedNoteSource,
+  ): void => {
     // Gate input for the WHOLE submit — streaming AND any after-turn auto-compaction (ADR-0062), which runs
     // inside processLine AFTER session:turn_completed flipped the view idle. Without this a message typed then
     // would reach sendMessage → SessionStateError → crash (the same hazard `shellBusy` fixes for `!`-shell).
     if (!isCurrentChat(active)) return;
     set({ submitBusy: true });
-    void active.processLine(line, display).then(
+    const submitted =
+      source === undefined || line.trimStart().startsWith('/')
+        ? active.processLine(line, display)
+        : active.processLine(line, display, source);
+    void submitted.then(
       () => {
         if (!exiting && state.session === active) set({ submitBusy: false });
         if (!isCurrentChat(active)) return;
@@ -3161,6 +3183,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       },
     ],
     [
+      'notes',
+      {
+        argsNotice: '/notes accepts no arguments.',
+        unavailable: () =>
+          deps.openNotes === undefined ? 'Notes are not available here.' : undefined,
+        open: () => deps.openNotes?.(),
+      },
+    ],
+    [
       'workflows',
       {
         argsNotice: '/workflows accepts no arguments.',
@@ -3486,6 +3517,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const startChatWith = (trimmed: string, draft: string): void => {
     const taken = state.attachments;
     const { message, display } = outboundOf(trimmed);
+    const source = notesSource(draft);
     submitEpoch += 1; // the draft is consumed: a `@` read still on its way must not splice its marker into the empty prompt
     // The message that starts the chat is recallable via Up in it (the input history is in memory only).
     history = recordHistory(history, trimmed);
@@ -3506,12 +3538,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       deps.startChat(),
       (built) => {
         set({ session: built, mode: 'chat', submitBusy: true, exitGuard: undefined });
-        activateSession(built, () => sendChatLine(built, message, display));
+        activateSession(built, () => sendChatLine(built, message, display, source));
       },
       (err) => {
         // The message comes back to the prompt and the failure is shown WHOLE, in the notice area that wraps and pages: the one-row line it
         // used to be cut the remedy off at 80 columns (observed). A draft that looks like a key never gets here: it was refused above.
         const restorable = state.input.text === '';
+        if (restorable) noteEvidenceIneligible = source === undefined;
         set({
           notice: `Couldn’t start the chat: ${failureLine(err)}`,
           ...(restorable ? { input: editorFromText(draft), attachments: taken } : {}),
@@ -4108,6 +4141,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       set({ search: undefined });
     } else if (step.kind === 'accept') {
       history = resetHistoryNav(history); // the accepted entry is the live buffer, not a nav result (Down mustn't clobber it)
+      noteEvidenceIneligible = true;
       set({ search: undefined, input: editorFromText(step.text) }); // load the matched entry
     } else {
       set({ search: step.state });
@@ -4161,6 +4195,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       action.motion === 'up' ? historyPrev(history, state.input.text) : historyNext(history);
     if (recall !== null) {
       history = recall.history;
+      noteEvidenceIneligible = true;
       set({ input: editorFromText(recall.text) });
     }
   };
@@ -4220,7 +4255,18 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // whose `@marker` is present + all carried commands) into the outbound frame, show the compact form in the
   // transcript, and clear exactly the consumed attachments. The line leaves the editor on every path, and a FILE goes
   // with it (`set` keeps only the attachments the draft still names).
+  const notesSource = (text: string): SubmittedNoteSource | undefined =>
+    noteEvidenceIneligible
+      ? undefined
+      : {
+          text,
+          fileMarkers: state.attachments.flatMap((item) =>
+            item.kind === 'file' ? [mentionMarker(item.path)] : [],
+          ),
+        };
+
   const applySubmitAction = (active: HomeChatSession, line: string): void => {
+    const source = notesSource(line);
     const trimmed = line.trim();
     const shellLine =
       active.runShellCommand !== undefined && isShellLine(trimmed)
@@ -4252,7 +4298,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       // a slash command, or a plain message with no attachments — the simple path
       history = recordHistory(history, line);
       set({ input: emptyEditor(), historyEntries: history.entries });
-      sendChatLine(active, line, line);
+      sendChatLine(active, line, line, source);
       return;
     }
     // a message WITH attachments → expand into the outbound frame; the transcript shows the compact display.
@@ -4263,7 +4309,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     history = recordHistory(history, line); // history recalls the PROSE the user typed, not the framed message
     set({ input: emptyEditor(), historyEntries: history.entries, attachments: remaining });
-    sendChatLine(active, message, display);
+    sendChatLine(active, message, display, source);
   };
 
   /**
@@ -4612,6 +4658,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       key.meta !== true &&
       exampleIsShown(state.homePage === 'start', state.input.text)
     ) {
+      noteEvidenceIneligible = true;
       set({ input: editorFromText(EXAMPLE_PROMPT), notice: undefined });
       return;
     }
@@ -4726,10 +4773,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // Dropped (not char-inserted) unless the main prompt is the active editable target — `pasteEditable` mirrors
     // the old bracketed-paste gate and additionally refuses a pending approval (the fail-closed floor, ADR-0057)
     // and a card. Type-ahead behind a busy/overlay state is deferred (2.5.B).
+    const oversized = oversizedNotePaste(text);
     const pasted = draftText(text);
     // An open `ask_user` card owns a paste (ADR-0132): it goes into the card's own-answer field or is dropped.
-    if (pasted.length > 0 && state.session?.store.pasteIntoQuestion(pasted) === true) return;
+    if (pasted.length > 0 && state.session?.store.pasteIntoQuestion(pasted, oversized) === true)
+      return;
     if (pasted.length === 0 || !pasteEditable()) return;
+    if (oversized) noteEvidenceIneligible = true;
     // An append clears a stale notice, like a typed edit.
     history = resetHistoryNav(history); // a paste is a real edit ⇒ end history nav (parity with append/backspace/kill)
     set({

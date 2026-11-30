@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import type { SubmittedNoteSource } from '../notes/quote-sources.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import {
@@ -419,7 +421,11 @@ export interface ChatDriveContext {
     flushNotice?: NoticeFlush,
   ) => void | Promise<void>;
   /** Handle one line of user input (a slash command or a chat message). Awaits the turn for a message. */
-  readonly processLine: (line: string, display?: string) => Promise<void>;
+  readonly processLine: (
+    line: string,
+    display?: string,
+    source?: SubmittedNoteSource,
+  ) => Promise<void>;
   /** `true` once `/exit` or `/cancel` (or `/clear`, or a `/models` reseat) has run — the driver stops reading input. */
   readonly shouldStop: () => boolean;
   /**
@@ -684,6 +690,7 @@ interface ChatReplDeps {
    * The saved startup default (the global `default_mode`), read when the `/mode` popup opens so its list marks `startup`; `undefined` where it
    * could not be read. Wired with {@link saveStartupDefault}, by the same hosts.
    */
+  readonly notesFlow?: import('../popups/notes-port.js').NotesPort['flow'];
   readonly readStartupDefault?: () => ChatMode | undefined;
   readonly afterTerminalRelease?: () => Promise<void>;
   readonly chatLifetime?: SessionChatLifetime;
@@ -981,6 +988,7 @@ async function chatCommandBody(
       const build = (workOwner?: SessionWorkOwner) =>
         (deps.buildSession ?? buildChatSession)({
           requestContext: 'chat',
+          notesConfig: start.loaded.config.notes,
           deferInstructionsUntilPaint: true,
           instructions: instructionsOptionFor(
             config.instructions,
@@ -1520,6 +1528,7 @@ async function chatResumeCommandBody(
       const build = (workOwner?: SessionWorkOwner) =>
         (deps.buildResumedSession ?? buildResumedChatSession)({
           requestContext: 'chat',
+          notesConfig: start.loaded.config.notes,
           deferInstructionsUntilPaint: true,
           instructions: instructionsOptionFor(
             config.instructions,
@@ -2124,7 +2133,11 @@ export interface ChatLineHandler extends ChatModeControl {
   /** Home retained the live instance after a build-first clear refusal. */
   readonly resumeAfterFailedClear: () => void;
   /** Handle one line (a slash command or a message); awaits the turn for a message. */
-  readonly processLine: (raw: string, display?: string) => Promise<void>;
+  readonly processLine: (
+    raw: string,
+    display?: string,
+    source?: SubmittedNoteSource,
+  ) => Promise<void>;
   /** Emit the session's sole terminal (`session:cancelled`, idempotent) — the teardown caller fires it. */
   readonly cancelOnce: () => void;
   /** `true` once `/exit`, `/cancel`, `/clear`, or a `/models` reseat has run — the driver stops reading input. */
@@ -2466,6 +2479,20 @@ export function createChatLineHandler(
   // The lifecycle capabilities the curated REPL commands (repl-commands.ts) run over — the slash names and the
   // /help + unknown-slash hint all derive from REPL_COMMANDS, so the three surfaces can never disagree.
   const replCtx: ReplCommandContext = {
+    remember: (text, global) => {
+      if (text.trim() === '') {
+        emitOutput('Usage · /remember [--global] <note>');
+        return;
+      }
+      const notes = built.notes;
+      if (notes === undefined) {
+        emitOutput('Notes are available in an interactive chat.');
+        return;
+      }
+      emitOutput(notes.remember(global ? 'global' : 'project', text));
+      built.publishContextLoaded?.();
+    },
+    showNotes: () => emitOutput('Open /notes in an interactive terminal to review your notes.'),
     exit: () => {
       stop = true;
     },
@@ -2870,6 +2897,14 @@ export function createChatLineHandler(
       emitOutput(`unknown command '${safe}'. Available: ${replCommandList(deps.surface)}.`);
       return;
     }
+    if (command.rest === true) {
+      const raw = line.slice(command.name.length + 1).trimStart();
+      const flag = command.args?.[0]?.flag;
+      const first = /^\S+(?=\s|$)/u.exec(raw)?.[0];
+      const hasFlag = flag !== undefined && first === flag;
+      await command.run(replCtx, hasFlag ? [raw.slice(flag.length).trimStart(), flag] : [raw]);
+      return;
+    }
     const rejection = validateSlashTokens(command, tokens);
     if (rejection !== undefined) {
       emitOutput(rejection);
@@ -2878,7 +2913,11 @@ export function createChatLineHandler(
     await command.run(replCtx, tokens); // may be async (/cost, /doctor); never fire-and-forget
   };
 
-  const processLine = async (raw: string, display?: string): Promise<void> => {
+  const processLine = async (
+    raw: string,
+    display?: string,
+    source?: SubmittedNoteSource,
+  ): Promise<void> => {
     const line = raw.trim();
     if (line.length === 0) return;
     if (line.startsWith('/')) {
@@ -2891,6 +2930,13 @@ export function createChatLineHandler(
       return;
     }
     if ((await built.instructions?.ready()) === false || stop) return;
+    built.notes?.ready();
+    built.notes?.setMode(store.getSnapshot().mode);
+    built.notes?.setNotice((message) => {
+      emitOutput(message);
+      built.publishContextLoaded?.();
+    });
+    if (source !== undefined) built.notes?.recordSubmitted(source);
     // `display` is the COMPACT transcript form (prose + chip note) when a message carried `@`/`!` attachments; the
     // model + the durable transcript get the full framed `line` (resume fidelity), the live transcript the compact one.
     store.appendUser(display ?? line);
@@ -2908,7 +2954,7 @@ export function createChatLineHandler(
     processLine:
       workOwner === undefined
         ? processLine
-        : (raw, display) => workOwner.enter(() => processLine(raw, display)),
+        : (raw, display, source) => workOwner.enter(() => processLine(raw, display, source)),
     cancelOnce,
     shouldStop: () => stop,
     // Priority: a reseat is a swap-to-new-model, a clear is a swap-to-fresh, else the REPL ends. A `/models` reseat
@@ -2963,10 +3009,33 @@ export function createChatLineHandler(
             },
           },
           help: { keys: Object.values(CHAT_KEYS) },
+          ...(built.notes === undefined
+            ? {}
+            : {
+                notes: {
+                  notes: built.notes,
+                  cwd: built.context.workingDir,
+                  home: built.operatorHomeDir ?? homedir(),
+                  extraInstructions:
+                    built.instructions?.option.mode === 'off'
+                      ? (built.instructions.option.extraFiles ?? [])
+                      : (built.instructions?.option.config.extraFiles ?? []),
+                  flow: deps.notesFlow,
+                  changed: built.publishContextLoaded,
+                },
+              }),
           context: createContextPort(
             built.instructions,
             built.publishContextLoaded,
             built.agent.memory?.type === 'none',
+            built.notes === undefined
+              ? undefined
+              : {
+                  reload: () => {
+                    built.notes?.reload();
+                  },
+                  facts: () => built.requestContextState?.noteFacts(),
+                },
           ),
           // `/export` asks first (ADR-0148 §10, OD-10): where the scaffold would go, worked out and not written, then this session's own
           // `/export` write at the answer, the file named project-relative and a fault in the product's words. Nothing reaches the transcript.
@@ -3094,6 +3163,7 @@ async function buildFreshChatWiring(
   const build = (workOwner?: SessionWorkOwner) =>
     deps.buildSession({
       requestContext: 'chat',
+      notesConfig: start.loaded.config.notes,
       deferInstructionsUntilPaint: true,
       instructions: instructionsOptionFor(
         start.loaded.config.instructions,
@@ -3482,6 +3552,7 @@ async function buildReseatWiring(
   const build = (workOwner?: SessionWorkOwner) =>
     deps.buildResumedSession({
       requestContext: 'chat',
+      notesConfig: start.loaded.config.notes,
       deferInstructionsUntilPaint: true,
       instructions: instructionsOptionFor(
         start.loaded.config.instructions,
@@ -3805,6 +3876,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
               inChat,
             );
           },
+          notesFlow: native.flow,
           readStartupDefault: () => readStartupDefault(runtime, built.context.workingDir),
         }),
   };

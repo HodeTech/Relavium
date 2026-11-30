@@ -91,7 +91,9 @@ describe.each([true, false])('Continue prompt edits alternate=%s', (alternate) =
         await vi.waitFor(() => expect(controller.getSnapshot().input.text).toBe(text));
         expect(controller.getSnapshot().stripFocus?.id).toBeUndefined();
         input.push('\r');
-        await vi.waitFor(() => expect(processLine).toHaveBeenCalledWith(text, text));
+        await vi.waitFor(() =>
+          expect(processLine).toHaveBeenCalledWith(text, text, { text, fileMarkers: [] }),
+        );
         expect(start).toHaveBeenCalledOnce();
         expect(resume).not.toHaveBeenCalled();
         expect(controller.getSnapshot().session?.sessionId).toBe('fresh');
