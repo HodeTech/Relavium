@@ -1451,6 +1451,8 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
     return new OpenAI({
       apiKey: key,
       baseURL,
+      // The SDK's ambient debug mode prints request bodies. Relavium owns public diagnostics.
+      logLevel: 'off',
       ...(sdkFetch === undefined ? {} : { fetch: sdkFetch }),
       // ALWAYS passed, never conditionally: an absent option means the SDK's own default (2), which is
       // exactly the pre-emption #276 is about. Explicit beats implicit. Floored, because a negative value

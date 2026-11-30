@@ -522,9 +522,50 @@ afterEach(() => {
   while (restorations.length > 0) restorations.pop()?.();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   clearCatalogRefresh();
   clearLearnedParamRejections();
 });
+
+it.each(['openai', 'deepseek', 'anthropic'] as const)(
+  '%s sends a Notes lookup within the provider request while ambient SDK debug keeps its body private',
+  async (route) => {
+    vi.stubEnv('OPENAI_LOG', 'debug');
+    vi.stubEnv('ANTHROPIC_LOG', 'debug');
+    const logs: unknown[][] = [];
+    for (const level of ['debug', 'info', 'warn', 'error', 'log'] as const)
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+        logs.push(args);
+      });
+    const { adapter, rawBodies } = http(route, 'stream');
+    const { request } = fixture(route);
+    const query = 'offline-private-query-46';
+    const result = 'offline-private-result-79';
+    await call(
+      adapter,
+      {
+        ...request,
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: 'Look up a note.' }] },
+          {
+            role: 'assistant',
+            content: [{ type: 'tool_call', id: 'x', name: 'recall_note', args: { query } }],
+          },
+          { role: 'tool', content: [{ type: 'tool_result', toolCallId: 'x', result }] },
+        ],
+        tools: [
+          { name: 'recall_note', description: 'Look up a note.', parameters: { type: 'object' } },
+        ],
+        toolChoice: { name: 'recall_note' },
+      },
+      'stream',
+    );
+    expect(rawBodies[0]).toContain(query);
+    expect(rawBodies[0]).toContain(result);
+    expect(JSON.stringify(logs)).not.toContain(query);
+    expect(JSON.stringify(logs)).not.toContain(result);
+  },
+);
 
 describe('owned payload reaches installed SDK HTTP paths (ADR-0102)', () => {
   for (const route of routes)

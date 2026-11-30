@@ -976,6 +976,8 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
     const sdkFetch = work?.bindFetch(deps.fetch ?? globalThis.fetch) ?? deps.fetch;
     return new Anthropic({
       apiKey: key,
+      // SDK diagnostics can include the request body, including private tool content.
+      logLevel: 'off',
       // Keep the official factory route independent of ANTHROPIC_BASE_URL.
       baseURL: 'https://api.anthropic.com',
       ...(sdkFetch === undefined ? {} : { fetch: sdkFetch }),
