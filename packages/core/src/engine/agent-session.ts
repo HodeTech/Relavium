@@ -44,6 +44,7 @@ import {
   canUseExplicitPromptCache,
   estimateRequestTokens,
   estimateTextTokens,
+  supportsRequest,
 } from '@relavium/llm';
 import {
   RelaviumError,
@@ -56,8 +57,9 @@ import { WorkflowGraphError, type GraphIssue } from '../errors.js';
 import { collectAgentCeilingIssues, collectTurnLimitIssues } from '../limits.js';
 import { markUntrusted, unwrapUntrusted, type Untrusted } from '../tools/untrusted.js';
 import { authoredSystemPrompt, type AuthoredSystemPrompt } from './authored-system-prompt.js';
-import { buildTurnMessages } from './turn-messages.js';
+import { buildTurnMessages, type RequestMessageDecoration } from './turn-messages.js';
 import {
+  noRequestContext,
   renderHostNotice,
   renderTail,
   snapshotRequestContext,
@@ -1587,11 +1589,18 @@ export class AgentSession {
   #captureRequestContext(
     operation: RequestContextInput['operation'],
     turnPolicy: SessionTurnPolicy | undefined,
+    firstAttempt?: RequestContextInput['firstAttempt'],
   ): void {
     if (this.#memory?.type === 'none') return;
     let fault: 'capture' | 'tail' | undefined;
     try {
-      const capture = snapshotRequestContext(this.#deps.requestContext({ operation, turnPolicy }));
+      const capture = snapshotRequestContext(
+        this.#deps.requestContext({
+          operation,
+          turnPolicy,
+          ...(firstAttempt === undefined ? {} : { firstAttempt }),
+        }),
+      );
       const tail = capture.tail === undefined ? undefined : renderTail(capture.tail);
       this.#requestSuffix = (capture.notices ?? []).flatMap(
         (notice) => renderHostNotice(notice) ?? [],
@@ -1680,16 +1689,24 @@ export class AgentSession {
     messages = this.#messages,
     spans = this.#completedTurnSpans,
     context = this.#requestContext,
+    decorate,
   }: {
     readonly summary?: Untrusted<string>;
     readonly messages?: readonly LlmMessage[];
     readonly spans?: readonly CompletedTurnSpan[];
     readonly context?: RequestContextCapture | undefined;
+    readonly decorate?: ((messages: readonly LlmMessage[]) => RequestMessageDecoration) | undefined;
   } = {}): LlmMessage[] {
     return buildTurnMessages(summary, messages, {
       ...(this.#memory === undefined ? {} : { memory: this.#memory }),
       completedTurnSpans: spans,
       ...(this.#pendingUser === undefined ? {} : { pendingUser: this.#pendingUser }),
+      ...(decorate === undefined ? this.#decorateMessages(context) : { decorate }),
+    });
+  }
+
+  #decorateMessages(context: RequestContextCapture | undefined): RequestMessageDecoration {
+    return {
       ...(context === undefined
         ? {}
         : {
@@ -1702,7 +1719,7 @@ export class AgentSession {
             pendingSuffix: this.#requestSuffix,
           }),
       ...(this.#cacheMarks?.pending === true ? { markPendingText: true } : {}),
-    });
+    };
   }
 
   /** Compact/trim keep a suffix; rebase only whole proven turns, preserving legacy gaps as gaps. */
@@ -2199,11 +2216,11 @@ export class AgentSession {
     {
       notifyEffort = true,
       context = this.#requestContext,
-      cache = false,
+      capture = false,
     }: {
       readonly notifyEffort?: boolean;
       readonly context?: RequestContextCapture | undefined;
-      readonly cache?: boolean;
+      readonly capture?: boolean;
     } = {},
   ): AgentTurnParams {
     const plan = this.#resolvePlan();
@@ -2244,10 +2261,37 @@ export class AgentSession {
       this.#deps.onEffortWithheld?.(effortGate, this.#agent.model);
     }
     const reasoningEffort = effortToSend(effortGate);
-    const cacheEnabled = cache && this.#proposeCacheMarks(plan.entries);
+    let cacheEnabled = false;
+    const messages = this.#turnMessages({
+      context,
+      decorate: capture
+        ? (selected) => {
+            if (this.#memory?.type !== 'none' && this.#deps.requestContext !== noRequestContext) {
+              // Everything that follows selection adds text or cache marks. Neither changes
+              // capability admission. The owned request still independently guards dispatch.
+              const first = plan.entries.find(
+                ({ model, provider }) =>
+                  provider.supports.streaming &&
+                  supportsRequest(
+                    provider.supports,
+                    { model, messages: selected, tools: llmTools },
+                    {
+                      catalogAuthoritative: provider.customEndpoint !== true,
+                    },
+                  ),
+              );
+              this.#captureRequestContext('turn', turnPolicy, {
+                windowTokens: authoritativeContextWindow(first),
+              });
+            }
+            cacheEnabled = this.#proposeCacheMarks(plan.entries);
+            return this.#decorateMessages(this.#requestContext);
+          }
+        : undefined,
+    });
     return {
       system: this.#systemPrompt(),
-      messages: this.#turnMessages({ context }),
+      messages,
       ...(llmTools.length > 0 ? { tools: llmTools } : {}),
       planEntries: plan.entries,
       chainCapabilities: this.#chainCapabilities(),
@@ -2282,8 +2326,7 @@ export class AgentSession {
     signal: AbortSignalLike,
     turnPolicy: SessionTurnPolicy | undefined,
   ): Promise<AgentTurnResult> {
-    this.#captureRequestContext('turn', turnPolicy);
-    const initial = this.#turnParams(signal, turnPolicy, { cache: true });
+    const initial = this.#turnParams(signal, turnPolicy, { capture: true });
     let prepared = this.#limitCacheMarks(prepareAgentTurnRequest(initial), initial);
     const tools = prepared.request.tools;
     const regionTokens = this.#requestContext?.tokens ?? 0;

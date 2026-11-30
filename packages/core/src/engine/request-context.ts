@@ -39,6 +39,8 @@ export interface RequestContextCapture {
 export interface RequestContextInput {
   readonly operation: 'turn' | 'idle';
   readonly turnPolicy: SessionTurnPolicy | undefined;
+  /** Authority available for the first capability-applicable candidate, when preparing a turn. */
+  readonly firstAttempt?: { readonly windowTokens: number | undefined };
 }
 
 export type RequestContextSource = (input: RequestContextInput) => RequestContextCapture;

@@ -39,6 +39,7 @@ function fixture(
     readonly sentNotice?: (events: readonly SessionStreamEvent[]) => undefined;
     readonly tools?: readonly ToolDef[];
     readonly beforeReply?: () => Promise<void>;
+    readonly candidateWindows?: { readonly primary: number; readonly fallback: number };
   } = {},
 ) {
   const requests: LlmRequest[] = [];
@@ -82,6 +83,19 @@ function fixture(
       };
     },
   };
+  const windows = opts.candidateWindows;
+  const primary =
+    windows === undefined
+      ? provider
+      : {
+          ...provider,
+          supports: { ...provider.supports, streaming: false },
+          contextLimit: () => windows.primary,
+        };
+  const fallback: LlmProvider | undefined =
+    windows === undefined
+      ? undefined
+      : { ...provider, id: 'openai', contextLimit: () => windows.fallback };
   let turns = 0;
   const agent = AgentSchema.parse({
     id: 'context-fixture',
@@ -90,6 +104,9 @@ function fixture(
     system_prompt: system,
     ...(opts.tools === undefined ? {} : { tools: opts.tools.map(({ id }) => id) }),
     ...(opts.memory === undefined ? {} : { memory: opts.memory }),
+    ...(fallback === undefined
+      ? {}
+      : { fallback_chain: [{ model: 'gpt-4o', provider: fallback.id, max_attempts: 1 }] }),
   });
   const session = new AgentSession({
     sessionId: agent.id,
@@ -108,7 +125,7 @@ function fixture(
         list: () => [],
         dispatch: () => Promise.reject(new Error('No tools advertised')),
       },
-      resolveProvider: () => provider,
+      resolveProvider: (id) => (id === 'anthropic' ? primary : fallback),
       keyFor: () => 'fixture-key',
       sleep: () => Promise.resolve(),
       newAbortController: createAbortController,
@@ -182,6 +199,20 @@ describe('session request context projection', () => {
       /workspace canary|Observation recorded|cacheBreakpoint/u,
     );
     expect(session.lastRequestComposition()).toMatchObject({ regionTokens: 7, memoryNone: false });
+  });
+
+  it('captures the first capability-applicable model window once before dispatch', async () => {
+    const windowTokens: (number | undefined)[] = [];
+    const { session, requests } = fixture(
+      (input) => {
+        windowTokens.push(input.firstAttempt?.windowTokens);
+        return capture(input);
+      },
+      { candidateWindows: { primary: 100_000, fallback: 24_000 } },
+    );
+    await session.sendMessage('Select the applicable fixture model.');
+    expect(windowTokens).toEqual([24_000]);
+    expect(requests.map(({ model }) => model)).toEqual(['gpt-4o']);
   });
 
   it('omits all context and hints for memoryless agents', async () => {

@@ -26,14 +26,19 @@ import { unwrapUntrusted, type Untrusted } from '../tools/untrusted.js';
 import type { CompletedTurnSpan } from './session-resume.js';
 import { renderReceiptNotice, renderTurnBlock } from './turn-receipts.js';
 
-export interface SessionRequestProjection {
+export interface RequestMessageDecoration {
+  readonly region?: { readonly parts: readonly Untrusted<string>[]; readonly markIndex?: number };
+  readonly pendingSuffix?: readonly string[];
+  readonly markPendingText?: boolean;
+}
+
+export interface SessionRequestProjection extends RequestMessageDecoration {
   readonly memory?: Readonly<Memory>;
   readonly completedTurnSpans: readonly CompletedTurnSpan[];
   /** Explicitly pending, never inferred from a trailing user-role message. */
   readonly pendingUser?: LlmMessage;
-  readonly region?: { readonly parts: readonly Untrusted<string>[]; readonly markIndex?: number };
-  readonly pendingSuffix?: readonly string[];
-  readonly markPendingText?: boolean;
+  /** The selected conversation already contains every non-text part the request can carry. */
+  readonly decorate?: (selected: readonly LlmMessage[]) => RequestMessageDecoration;
 }
 
 /**
@@ -81,17 +86,20 @@ export function buildTurnMessages(
   } else selected = withReceiptBlocks(messages, spans, 0, messages.length);
   const allowedSummary = memory?.type === 'none' || memory?.type === 'window' ? undefined : summary;
   const notice = renderReceiptNotice(selectedSpans.map((span) => span.receipts));
+  const decoration = projection?.decorate?.(selected) ?? projection;
   const withPending =
-    memory?.type === 'none' ? selected : appendPendingProjection(selected, projection);
-  const region = memory?.type === 'none' ? undefined : projection?.region;
+    memory?.type === 'none'
+      ? selected
+      : appendPendingProjection(selected, projection?.pendingUser, decoration);
+  const region = memory?.type === 'none' ? undefined : decoration?.region;
   return foldAdjacent(placeHead(allowedSummary, notice, withPending, region));
 }
 
 function appendPendingProjection(
   messages: readonly LlmMessage[],
-  projection: SessionRequestProjection | undefined,
+  pending: LlmMessage | undefined,
+  projection: RequestMessageDecoration | undefined,
 ): readonly LlmMessage[] {
-  const pending = projection?.pendingUser;
   if (pending === undefined || projection === undefined) return messages;
   const suffix = projection.pendingSuffix ?? [];
   if (suffix.length === 0 && projection.markPendingText !== true) return messages;
