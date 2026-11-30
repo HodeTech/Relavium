@@ -15,13 +15,17 @@ import type { CapabilityFlags, LlmRequest, ProviderId } from './types.js';
 /** One capability flag name. */
 export type Capability = keyof CapabilityFlags;
 
+type CapabilityRequest = Pick<LlmRequest, 'model' | 'tools' | 'outputModalities'> & {
+  readonly messages: Readonly<LlmRequest['messages']>;
+};
+
 /**
  * The NON-MEDIA capabilities a request requires, given the current request surface. Media is gated
  * per-modality by {@link mediaSupportReason} (it cannot be expressed as a flat `keyof CapabilityFlags`),
  * so it is intentionally absent here — `requiredCapabilities` covers only the flat-flag features
  * (today: `tools`). Streaming is checked separately at `stream()` entry ({@link assertStreamable}).
  */
-export function requiredCapabilities(req: LlmRequest): Capability[] {
+export function requiredCapabilities(req: Pick<CapabilityRequest, 'tools'>): Capability[] {
   const required: Capability[] = [];
   if (req.tools !== undefined && req.tools.length > 0) {
     required.push('tools');
@@ -41,7 +45,10 @@ export function requiredCapabilities(req: LlmRequest): Capability[] {
  * capability predicate judges only known modalities against the flags and never preempts that schema
  * error (it would also pass the pre-skip, where the un-rehosted request fails the adapter's schema gate).
  */
-export function mediaSupportReason(supports: CapabilityFlags, req: LlmRequest): string | null {
+export function mediaSupportReason(
+  supports: CapabilityFlags,
+  req: CapabilityRequest,
+): string | null {
   const inputCaps = supports.media.input;
   for (const message of req.messages) {
     const reason = messageMediaReason(inputCaps, message);
@@ -162,7 +169,7 @@ export interface CatalogAuthority {
  * `modelAccepts` degrades to *accepted* for a model the catalog cannot describe (a custom `base_url`, a
  * brand-new id), so missing metadata never withholds a capability a model actually has.
  */
-function toolCallReason(req: LlmRequest, catalog: CatalogAuthority): string | null {
+function toolCallReason(req: CapabilityRequest, catalog: CatalogAuthority): string | null {
   if (req.tools === undefined || req.tools.length === 0) return null;
   return modelAccepts(req.model, 'toolCall', catalog)
     ? null
@@ -178,7 +185,7 @@ function toolCallReason(req: LlmRequest, catalog: CatalogAuthority): string | nu
  * the two predicates disagreeing about the same request — the model gate admitting what the provider gate
  * would refuse — which is a paid 400 on exactly the shape this exists to skip.
  */
-function attachmentReason(req: LlmRequest, catalog: CatalogAuthority): string | null {
+function attachmentReason(req: CapabilityRequest, catalog: CatalogAuthority): string | null {
   const carriesMedia = req.messages.some((message) =>
     message.content.some(
       (part) =>
@@ -200,7 +207,7 @@ function attachmentReason(req: LlmRequest, catalog: CatalogAuthority): string | 
  */
 export function requestSupportReason(
   supports: CapabilityFlags,
-  req: LlmRequest,
+  req: CapabilityRequest,
   /** Absent ⇒ the official endpoint, where the shipped catalog IS authoritative. */
   catalog: CatalogAuthority = {},
 ): string | null {
@@ -223,7 +230,7 @@ export function requestSupportReason(
  */
 export function supportsRequest(
   supports: CapabilityFlags,
-  req: LlmRequest,
+  req: CapabilityRequest,
   catalog: CatalogAuthority = {},
 ): boolean {
   return requestSupportReason(supports, req, catalog) === null;
