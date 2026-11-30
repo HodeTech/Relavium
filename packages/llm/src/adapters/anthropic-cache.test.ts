@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { FallbackChain } from '../fallback-chain.js';
-import type { LlmRequest } from '../types.js';
+import type { LlmInvocationOptions, LlmRequest } from '../types.js';
 import { createAnthropicAdapter } from './anthropic.js';
 
 const model = 'claude-haiku-5-5';
@@ -18,7 +18,7 @@ const base: LlmRequest = {
 };
 const directive = { type: 'ephemeral' };
 
-async function capture(request: LlmRequest): Promise<unknown> {
+async function capture(request: LlmRequest, options?: LlmInvocationOptions): Promise<unknown> {
   let sent: unknown;
   const provider = createAnthropicAdapter({
     fetch: (_input, init) => {
@@ -46,7 +46,7 @@ async function capture(request: LlmRequest): Promise<unknown> {
       );
     },
   });
-  await provider.generate(request, 'fixture');
+  await provider.generate(request, 'fixture', options);
   if (sent === undefined) throw new Error('The SDK never sent a request.');
   return sent;
 }
@@ -61,12 +61,18 @@ describe('Anthropic native cache controls', () => {
         ),
       ),
     );
-    const provider = createAnthropicAdapter({ fetch });
-    const onProviderInvoked = vi.fn();
+    const adapter = createAnthropicAdapter({ fetch });
+    const provider = new Proxy(adapter, {
+      getOwnPropertyDescriptor() {
+        throw new Error('Provider metadata is unavailable');
+      },
+    });
+    const onProviderInvoked = vi.fn(() => Promise.reject(new Error('Observer failure')));
     const temperatureModel = 'claude-haiku-4-5';
     const chain = new FallbackChain([{ model: temperatureModel, provider, maxAttempts: 1 }], {
       keyFor: () => 'fixture',
       sleep: () => Promise.resolve(),
+      // eslint-disable-next-line @typescript-eslint/no-misused-promises -- Exercise observer rejection isolation.
       onProviderInvoked,
     });
     const source = { ...base, model: temperatureModel, cache: { enabled: true } };
@@ -84,6 +90,17 @@ describe('Anthropic native cache controls', () => {
       expect.objectContaining({ cacheWritePossible: true }),
       expect.objectContaining({ cache: { enabled: true }, temperature: 0.3 }),
     );
+
+    const options: LlmInvocationOptions = { retainWork: (factory) => factory() };
+    const forgedObserver = vi.fn(() => {
+      throw new Error('Caller field must stay inert');
+    });
+    Object.defineProperty(options, 'chatDispatched', { get: forgedObserver });
+    const direct = [];
+    for await (const chunk of adapter.stream(source, 'fixture', options)) direct.push(chunk);
+    expect(direct.at(-1)).toMatchObject({ type: 'stop' });
+    await expect(capture(source, options)).resolves.toMatchObject({ stream: false });
+    expect(forgedObserver).not.toHaveBeenCalled();
   });
 
   it('rejects invalid cache options before the SDK sends a request', async () => {

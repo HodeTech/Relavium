@@ -31,6 +31,7 @@ import {
   retiringStream,
   isProviderInvocationCancelled,
   captureInvocationOptions,
+  chatDispatchObserver,
   trackNativeInvocation,
   type ProviderFetch,
 } from './invocation-work.js';
@@ -1296,7 +1297,7 @@ async function* streamChunks(
           work?.assertActive();
           options?.nativeInvocationStarted?.();
           const pending = client.chat.completions.create(body, requestOptions);
-          options?.chatDispatched?.();
+          chatDispatchObserver(options)?.();
           return pending;
         },
         provider,
@@ -1497,7 +1498,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
               work?.assertActive();
               options?.nativeInvocationStarted?.();
               const pending = client.chat.completions.create(body, requestOptions);
-              options?.chatDispatched?.();
+              chatDispatchObserver(options)?.();
               return pending;
             },
             providerId,

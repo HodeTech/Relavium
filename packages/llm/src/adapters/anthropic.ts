@@ -52,6 +52,7 @@ import {
   readRetryAfter,
 } from './shared.js';
 import {
+  chatDispatchObserver,
   ProviderInvocationWork,
   trackNativeInvocation,
   type ProviderFetch,
@@ -1007,7 +1008,7 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
         const body = { ...buildCommonBody(working, owned.plan), stream: false as const };
         const requestOptions = buildRequestOptions(working);
         const pending = client.messages.create(body, requestOptions);
-        options?.chatDispatched?.();
+        chatDispatchObserver(options)?.();
         message = await pending;
       } catch (err) {
         if (err instanceof LlmProviderError) throw err; // a pre-egress guard error — keep its classification
@@ -1058,12 +1059,7 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
       assertSupported(PROVIDER, SUPPORTS, req); // fail fast on an unsupported feature or no streaming
       assertStreamable(PROVIDER, SUPPORTS);
       assertMediaCapabilities(PROVIDER, SUPPORTS, req); // per-modality input/output gate (ADR-0031, 1.AE)
-      return streamChunks(
-        createClient(key),
-        req,
-        owned.plan,
-        options?.chatDispatched?.bind(options),
-      );
+      return streamChunks(createClient(key), req, owned.plan, chatDispatchObserver(options));
     },
     /**
      * Live model discovery (ADR-0064 §1) over the SDK's `models.list()` — a rich, auto-paginating

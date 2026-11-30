@@ -56,7 +56,11 @@ import type {
   ToolDef,
   UsageEvidence,
 } from '../types.js';
-import { ProviderInvocationWork, trackNativeInvocation } from './invocation-work.js';
+import {
+  chatDispatchObserver,
+  ProviderInvocationWork,
+  trackNativeInvocation,
+} from './invocation-work.js';
 
 import {
   CONTEXT_SEAM_DEFAULTS,
@@ -1333,7 +1337,7 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
         const lowered = lowerGeminiRequest(mutableOwnedRequest(req), owned.plan);
         const applicable = billingApplicability(req, lowered);
         const pending = transport.generate(lowered, key);
-        options?.chatDispatched?.();
+        chatDispatchObserver(options)?.();
         const response = await pending;
         usage = mapUsage(response.usageMetadata, applicable);
         if (hasInlineMedia(response.candidates)) {
@@ -1397,7 +1401,7 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
         lowered,
         key,
         billingApplicability(req, lowered),
-        options?.chatDispatched?.bind(options),
+        chatDispatchObserver(options),
       );
     },
     /**

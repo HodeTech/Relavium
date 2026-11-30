@@ -545,8 +545,6 @@ export interface LlmInvocationOptions {
   readonly beforeNativeRetry?: (error: LlmError) => Promise<void>;
   /** Mark an acknowledged repaired invocation only at the next native create. */
   readonly nativeInvocationStarted?: () => void;
-  /** Observe a prepared chat request once the adapter hands it to its transport. */
-  readonly chatDispatched?: () => void;
 }
 
 /**

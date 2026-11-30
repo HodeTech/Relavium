@@ -2,6 +2,7 @@ import {
   ProviderInvocationWork,
   reportsNativeInvocation,
   retiringStream,
+  withChatDispatchObserver,
 } from './adapters/invocation-work.js';
 import { ContentPartSchema, StopReasonSchema, ownUsageEvidence } from '@relavium/shared';
 import type {
@@ -929,11 +930,12 @@ export class FallbackChain {
         throw new LlmProviderError(this.#cancelledError(entry.provider.id));
       }
       deadline = this.#openDeadline(entryReq);
-      const generate = entry.provider.generate.bind(entry.provider);
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- Keep method identity, then bind before calling.
+      const method = entry.provider.generate;
+      const generate = method.bind(entry.provider);
       const request = deadline === undefined ? entryReq : withSignal(entryReq, deadline.signal);
       const observeInvocation = this.#observeInvocation(info, request);
-      const reportsNative =
-        observeInvocation !== undefined && reportsNativeInvocation(entry.provider, 'generate');
+      const reportsNative = observeInvocation !== undefined && reportsNativeInvocation(method);
       if (this.#aborted(entryReq)) {
         throw new LlmProviderError(this.#cancelledError(entry.provider.id));
       }
@@ -1296,11 +1298,12 @@ export class FallbackChain {
       // was reading SSE — but the chain accepts ANY `LLMProvider`: a cassette, a test double, and in Phase 2
       // a managed gateway. A rule enforced only inside implementations we happen to own is a coincidence.
       deadline = this.#openDeadline(entryReq);
-      const stream = entry.provider.stream.bind(entry.provider);
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- Keep method identity, then bind before calling.
+      const method = entry.provider.stream;
+      const stream = method.bind(entry.provider);
       const request = deadline === undefined ? entryReq : withSignal(entryReq, deadline.signal);
       const observeInvocation = this.#observeInvocation(info, request);
-      const reportsNative =
-        observeInvocation !== undefined && reportsNativeInvocation(entry.provider, 'stream');
+      const reportsNative = observeInvocation !== undefined && reportsNativeInvocation(method);
       if (this.#aborted(entryReq)) {
         throw new LlmProviderError(this.#cancelledError(entry.provider.id));
       }
@@ -1822,7 +1825,8 @@ export class FallbackChain {
       if (reported) return;
       reported = true;
       try {
-        observer(info, request);
+        const completion: unknown = observer(info, request);
+        if (completion !== undefined) void Promise.resolve(completion).catch(() => {});
       } catch {
         // Observation cannot adopt or replace the provider's result, or influence accounting.
       }
@@ -2143,7 +2147,6 @@ export class FallbackChain {
         assertActive();
         setRecord({ ...getRecord(), providerInvoked: true });
       },
-      ...(observeInvocation === undefined ? {} : { chatDispatched: observeInvocation }),
       beforeNativeRetry: async (error) => {
         const previous = getRecord();
         const owned = snapshotLlmError(error);
@@ -2208,17 +2211,16 @@ export class FallbackChain {
         assertActive();
       },
     };
-    return work === undefined || options.beforeNativeRetry === undefined
-      ? options
-      : Object.assign(work, {
-          beforeNativeRetry: options.beforeNativeRetry,
-          ...(options.chatDispatched === undefined
-            ? {}
-            : { chatDispatched: options.chatDispatched }),
-          ...(options.nativeInvocationStarted === undefined
-            ? {}
-            : { nativeInvocationStarted: options.nativeInvocationStarted }),
-        });
+    const effective =
+      work === undefined || options.beforeNativeRetry === undefined
+        ? options
+        : Object.assign(work, {
+            beforeNativeRetry: options.beforeNativeRetry,
+            ...(options.nativeInvocationStarted === undefined
+              ? {}
+              : { nativeInvocationStarted: options.nativeInvocationStarted }),
+          });
+    return withChatDispatchObserver(effective, observeInvocation);
   }
 
   #emit(record: InternalAttemptRecord): void {

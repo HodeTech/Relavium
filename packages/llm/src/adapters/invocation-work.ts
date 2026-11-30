@@ -4,7 +4,7 @@ import type { LlmInvocationOptions, LlmProvider } from '../types.js';
 const observePromise: unknown = Object.getOwnPropertyDescriptor(Promise.prototype, 'then')?.value;
 const cancellations = new WeakSet<object>();
 const nativeInvocationReporters = new WeakSet<object>();
-type ChatMethod = 'generate' | 'stream';
+const chatDispatchObservers = new WeakMap<LlmInvocationOptions, () => void>();
 
 /** Native chat adapters acknowledge dispatch after their local request checks. */
 export function trackNativeInvocation(provider: LlmProvider): LlmProvider {
@@ -15,9 +15,25 @@ export function trackNativeInvocation(provider: LlmProvider): LlmProvider {
   return provider;
 }
 
-export function reportsNativeInvocation(provider: LlmProvider, method: ChatMethod): boolean {
-  const entry: unknown = Object.getOwnPropertyDescriptor(provider, method)?.value;
-  return typeof entry === 'function' && nativeInvocationReporters.has(entry);
+export function reportsNativeInvocation(
+  method: LlmProvider['generate'] | LlmProvider['stream'],
+): boolean {
+  return nativeInvocationReporters.has(method);
+}
+
+/** Only the chain's exact invocation options carry a dispatch observer. */
+export function withChatDispatchObserver(
+  options: LlmInvocationOptions,
+  observer: (() => void) | undefined,
+): LlmInvocationOptions {
+  if (observer !== undefined) chatDispatchObservers.set(options, observer);
+  return options;
+}
+
+export function chatDispatchObserver(
+  options: LlmInvocationOptions | undefined,
+): (() => void) | undefined {
+  return options === undefined ? undefined : chatDispatchObservers.get(options);
 }
 
 class ProviderInvocationCancelledError extends Error {
@@ -51,20 +67,19 @@ export type ProviderFetch = (
 export function captureInvocationOptions(
   options: LlmInvocationOptions | undefined,
 ): LlmInvocationOptions | undefined {
-  return options === undefined
-    ? undefined
-    : Object.freeze({
-        retainWork: options.retainWork.bind(options),
-        ...(options.nativeInvocationStarted === undefined
-          ? {}
-          : { nativeInvocationStarted: options.nativeInvocationStarted.bind(options) }),
-        ...(options.chatDispatched === undefined
-          ? {}
-          : { chatDispatched: options.chatDispatched.bind(options) }),
-        ...(options.beforeNativeRetry === undefined
-          ? {}
-          : { beforeNativeRetry: options.beforeNativeRetry.bind(options) }),
-      });
+  if (options === undefined) return undefined;
+  return withChatDispatchObserver(
+    Object.freeze({
+      retainWork: options.retainWork.bind(options),
+      ...(options.nativeInvocationStarted === undefined
+        ? {}
+        : { nativeInvocationStarted: options.nativeInvocationStarted.bind(options) }),
+      ...(options.beforeNativeRetry === undefined
+        ? {}
+        : { beforeNativeRetry: options.beforeNativeRetry.bind(options) }),
+    }),
+    chatDispatchObserver(options),
+  );
 }
 
 /** One invocation's admitted SDK work and transitive transport children, never ambient state. */
