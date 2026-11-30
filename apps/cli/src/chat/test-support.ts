@@ -1,4 +1,4 @@
-import type { LlmProvider, ProviderId, StreamChunk } from '@relavium/llm';
+import type { LlmProvider, LlmRequest, ProviderId, StreamChunk } from '@relavium/llm';
 import type { SessionHandle, SessionStreamHandleEvent } from '@relavium/core';
 
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
@@ -44,6 +44,7 @@ async function* streamOf(chunks: readonly StreamChunk[]): AsyncGenerator<StreamC
 export function scriptedProvider(
   scripts: StreamChunk[][],
   id: ProviderId = 'anthropic',
+  onRequest?: (request: LlmRequest) => void,
 ): LlmProvider {
   let call = 0;
   return {
@@ -52,7 +53,8 @@ export function scriptedProvider(
     generate: () => {
       throw new Error('scriptedProvider.generate is not used (the session path streams)');
     },
-    stream: () => {
+    stream: (request) => {
+      onRequest?.(request);
       const chunks = scripts[call];
       call += 1;
       if (chunks === undefined) {
@@ -69,8 +71,9 @@ export function scriptedProvider(
 export function scriptedResolver(
   scripts: StreamChunk[][],
   id: ProviderId = 'anthropic',
+  onRequest?: (request: LlmRequest) => void,
 ): ProviderResolver {
-  const provider = scriptedProvider(scripts, id);
+  const provider = scriptedProvider(scripts, id, onRequest);
   return {
     resolveProvider: (requested) => (requested === id ? provider : undefined),
     keyFor: () => 'test-key',

@@ -1,3 +1,6 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { markUntrusted, unwrapUntrusted } from '@relavium/core';
 import { describe, expect, it } from 'vitest';
 
@@ -9,6 +12,20 @@ import {
 } from './request-context-port.js';
 
 describe('the host request-context boundary', () => {
+  it('keeps context readers out of runtime render imports', () => {
+    const render = fileURLToPath(new URL('../render/', import.meta.url));
+    const files = readdirSync(render, { recursive: true, withFileTypes: true }).filter(
+      ({ name }) => /\.tsx?$/u.test(name) && !name.includes('.test.'),
+    );
+    const runtimeImports = files.filter((file) => {
+      const source = readFileSync(join(file.parentPath, file.name), 'utf8');
+      return /(?:\bimport\s+(?!type\b)[^;]+|\bimport\()['"][^'"]*(?:request-context-port|environment-facts)\.js['"]/u.test(
+        source,
+      );
+    });
+    expect(runtimeImports.map(({ name }) => name)).toEqual([]);
+  });
+
   it('holds its private environment frame across captures and reads the current clock and mode', () => {
     let now = Date.parse('2026-11-01T05:59:00Z');
     const cwd = '/sandbox/workspace-name';

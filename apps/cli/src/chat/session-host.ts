@@ -863,6 +863,9 @@ function buildSessionRuntime(
         : opts.workOwner.work.retainWork(() => hostWork.invoke(() => work())),
     ...(opts.maxTokensEstimate === undefined ? {} : { maxTokensEstimate: opts.maxTokensEstimate }),
     requestContext: requestContextState?.source ?? noRequestContext,
+    ...(opts.requestContext === 'chat' && !memoryless && opts.chat.promptCache?.mode !== 'off'
+      ? { promptCache: { enabled: true } }
+      : {}),
     ...(contextFault === undefined ? {} : { onRequestContextFault: contextFault }),
     ...(contextSent === undefined
       ? {}

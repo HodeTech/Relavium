@@ -8,7 +8,7 @@ import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEffectJournalStore } from '@relavium/db';
 
-import type { StreamChunk } from '@relavium/llm';
+import type { LlmRequest, StreamChunk } from '@relavium/llm';
 import { startMcpClient as realStartMcpClient, type McpConnection } from '@relavium/mcp';
 
 import { buildChatSession } from '../chat/session-host.js';
@@ -1004,9 +1004,12 @@ describe('agentRunCommand (2.Q)', () => {
   });
 
   it('emits a pure NDJSON session stream under --json (no human chrome, no key leak)', async () => {
+    const requests: LlmRequest[] = [];
     const { d, out, err } = deps('hi', {
       json: true,
-      providers: scriptedResolver([textTurn('reply')]),
+      providers: scriptedResolver([textTurn('reply')], 'anthropic', (request) =>
+        requests.push(request),
+      ),
     });
     expect(await agentRunCommand({ agent: agentPath(), input: [], allowMcpStdio: [] }, d)).toBe(
       EXIT_CODES.success,
@@ -1015,6 +1018,12 @@ describe('agentRunCommand (2.Q)', () => {
     const types = parseNdjson<{ type: string }>(out()).map((e) => e.type);
     expect(types[0]).toBe('session:started'); // the subscription is wired before start() — first line
     expect(types).toContain('session:turn_completed');
+    expect(types).not.toContain('session:context_loaded');
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.cache).toBeUndefined();
+    expect(requests[0]?.messages).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+    ]);
     expect(types.at(-1)).toBe('session:cancelled'); // the finally's cancel() flushes the terminal BEFORE unsubscribe
     expect(err()).not.toContain('session:'); // no event leaks onto stderr
     expect(out()).not.toContain('test-key'); // the dummy provider key never reaches the stream

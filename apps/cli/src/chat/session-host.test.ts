@@ -57,6 +57,7 @@ import { wrapTranscript } from '../render/tui/chat-projection.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { applyChatMode, makeChatModeEnv } from './chat-mode-host.js';
 import { ApprovalCache } from './chat-mode.js';
+import { createChatRequestContext } from './request-context-port.js';
 import * as nativeMetadata from '../engine/tool-host/fs-native-metadata.js';
 import { isCliError } from '../process/errors.js';
 import { buildDefaultChatAgent } from './default-agent.js';
@@ -227,6 +228,47 @@ async function build(overrides: Partial<Parameters<typeof buildChatSession>[0]> 
 }
 
 describe('buildChatSession', () => {
+  const reportPath = process.env['RELAVIUM_CONTEXT_HOST_REPORT'];
+  it.skipIf(reportPath === undefined)(
+    'records environment and paired build timings',
+    async () => {
+      if (reportPath === undefined) throw new Error('A report destination is required');
+      const environment: number[] = [];
+      const deltas: number[] = [];
+      const builds: Record<'chat' | 'none', number[]> = { chat: [], none: [] };
+      for (let index = 0; index < 200; index++) {
+        const started = performance.now();
+        createChatRequestContext(process.cwd(), Date.now);
+        environment.push(performance.now() - started);
+        const elapsed = { chat: 0, none: 0 };
+        const order = index % 2 === 0 ? (['none', 'chat'] as const) : (['chat', 'none'] as const);
+        for (const requestContext of order) {
+          const start = performance.now();
+          const built = await build({ requestContext, cwd: process.cwd(), toolHost: {} });
+          elapsed[requestContext] = performance.now() - start;
+          builds[requestContext].push(elapsed[requestContext]);
+          await built.whenHostSafeToClose();
+        }
+        deltas.push(elapsed.chat - elapsed.none);
+      }
+      const percentiles = (samples: number[]) => {
+        const sorted = [...samples].sort((left, right) => left - right);
+        return { p50: sorted[99], p95: sorted[189] };
+      };
+      writeFileSync(
+        reportPath,
+        JSON.stringify({
+          samples: 200,
+          environmentMs: percentiles(environment),
+          chatMs: percentiles(builds.chat),
+          noneMs: percentiles(builds.none),
+          pairedDeltaMs: percentiles(deltas),
+        }) + '\n',
+      );
+    },
+    30_000,
+  );
+
   it('keeps the trusted operator home private while exposing it only on the host result', async () => {
     const operatorHomeDir = '/private-operator-home-canary';
     const built = await build({ operatorHomeDir, toolHost: {} });

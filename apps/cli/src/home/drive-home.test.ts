@@ -476,6 +476,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       let props: RootAppProps | undefined;
       const store = createSessionStore(client.db);
       const build = vi.fn(buildResumedChatSession);
+      const requests: LlmRequest[] = [];
       let available = true;
       const { deps } = makeDeps(
         (value) => {
@@ -486,7 +487,11 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
           openSessionStore: () => ({ store, db: client.db, close: closeSpy }),
           buildResumedSession: build,
           providers: {
-            ...scriptedResolver([textTurn('first answer'), textTurn('safe answer')]),
+            ...scriptedResolver(
+              [textTurn('first answer'), textTurn('safe answer'), textTurn('restored answer')],
+              'anthropic',
+              (request) => requests.push(request),
+            ),
             hasKey: () => available,
           },
         },
@@ -565,6 +570,11 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
         'PRIVATE_CANONICAL',
       );
       expect(build.mock.calls[0]?.[0].record.context.workingDir).toBe(realpathSync.native(cwd));
+      expect(build.mock.calls[0]?.[0].requestContext).toBe('chat');
+      expect(requests).toHaveLength(2);
+      expect(requests[0]?.cache).toEqual({ enabled: true });
+      expect(JSON.stringify(requests[0]?.messages)).toContain('origin=\\"host environment\\"');
+      expect(JSON.stringify(requests[0]?.messages)).toContain('Mode: ask.');
       expect(build.mock.calls[0]?.[0].deferMissingKey).toBe(true);
       expect(
         resumed?.store.getSnapshot().state.transcript.some(
@@ -577,6 +587,14 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
         ),
       ).toBe(true);
       await resumed?.processLine('must not reach the provider');
+      expect(requests).toHaveLength(2);
+      available = true;
+      await resumed?.processLine('continue with the restored context');
+      expect(requests).toHaveLength(3);
+      expect(requests[2]?.cache).toEqual({ enabled: true });
+      expect(JSON.stringify(requests[2]?.messages)).toContain('origin=\\"host environment\\"');
+      expect(JSON.stringify(requests[2]?.messages)).toContain('Mode: ask.');
+      expect(requests[2]?.messages[0]).not.toEqual(requests[0]?.messages[0]);
       expect(
         store
           .loadFull(first.sessionId)

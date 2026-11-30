@@ -2178,7 +2178,12 @@ describe('chatCommand', () => {
   it.each(['fresh', 'resumed', 'cleared', 'reseated'] as const)(
     'shares one fixed pending disclosure across standalone %s builders',
     async (surface) => {
-      const { d, err, out, sessionId } = deps([], [textTurn('seed')]);
+      const requests: LlmRequest[] = [];
+      const { d, err, out, sessionId } = deps([], [], {
+        providers: scriptedResolver([textTurn('seed'), textTurn('reply')], 'anthropic', (request) =>
+          requests.push(request),
+        ),
+      });
       if (surface === 'resumed')
         await chatCommand({ agent: undefined }, { ...d, drive: linesDriver(['seed', '/exit']) });
       const f = invocationFixture(),
@@ -2199,11 +2204,13 @@ describe('chatCommand', () => {
           nativeStdin: stdin,
         },
         buildSession: (options: Parameters<typeof buildChatSession>[0]) => {
+          expect(options.requestContext).toBe('chat');
           if (options.onEffectAttention === undefined) throw new Error('missing fresh disclosure');
           callbacks.push(options.onEffectAttention);
           return buildChatSession(options);
         },
         buildResumedSession: (options: Parameters<typeof buildResumedChatSession>[0]) => {
+          expect(options.requestContext).toBe('chat');
           if (options.onEffectAttention === undefined)
             throw new Error('missing restored disclosure');
           callbacks.push(options.onEffectAttention);
@@ -2223,6 +2230,7 @@ describe('chatCommand', () => {
           }
           callbacks.at(-1)?.('PRIVATE_NOTIFICATION_ARGUMENT');
           expect(err()).not.toContain(ABORTED_EFFECT_ATTENTION_NOTICE);
+          await ctx.processLine('check context');
           await ctx.processLine('/exit');
           return { kind: 'exit' };
         },
@@ -2231,6 +2239,10 @@ describe('chatCommand', () => {
         if (surface === 'resumed') await chatResumeCommand({ sessionId }, overrides);
         else await chatCommand({ agent: undefined }, overrides);
         expect(callbacks).toHaveLength(surface === 'cleared' || surface === 'reseated' ? 2 : 1);
+        const request = requests.at(-1);
+        expect(request?.cache).toEqual({ enabled: true });
+        expect(JSON.stringify(request?.messages)).toContain('origin=\\"host environment\\"');
+        expect(JSON.stringify(request?.messages)).toMatch(/Mode: (ask|auto|plan|edit)\./u);
         expect(new Set(callbacks).size).toBe(1);
         expect(err()).toContain(ABORTED_EFFECT_ATTENTION_NOTICE);
         expect(err()).not.toContain('PRIVATE_NOTIFICATION_ARGUMENT');
