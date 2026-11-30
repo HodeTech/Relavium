@@ -38,7 +38,7 @@ These are one sweep of the synthetic fixture. The real default-chat arm, PTY sta
 - The provider usage conformance tests and the Anthropic write-counter mutation ran offline. The mutation failed the exact-counter test.
 - Commit `aad4d35f` adds migration 0024. The full DB package passed 1,328 tests, and `pnpm db:sync-check` confirmed the committed schema. The upgrade test preserves the legacy row, legacy writer, unique index and the three usage triggers.
 - Commit `7409d866` carries tier write rates through the catalog normaliser, CLI DB projection, money fingerprint and tracker. The strict-cap fixture refuses a request whose write premium alone crosses the cap. The allowance quote uses the same bound. The budget-replay smoke passed in a PTY with six offline workers and no provider calls.
-- The live catalog guard requires a maintainer decision for 15 newly published tier cache-write rates. The previous input, output and cache-read rates are unchanged. The shipped snapshot is unchanged pending the decision. The Anthropic adapter does not yet lower the cache hint. This is the ADR-0150 P1 gate.
+- The maintainer approved the 15 tier cache-write rates below on 2026-11-30. The live recheck matched the approved fingerprints, and data comparison verified that the regenerated snapshot adds exactly those rates. The sync check passed for 84 models (SHA prefix `5d5a43b370a6`). This closes ADR-0150 P1.
 - Fresh and resumed JSON delivery, tool-detail ordering, model reseat and native shutdown acknowledgement passed 21 targeted CLI checks. The first-use notice is delivered after the completed turn, which preserves one copy of the reply in inline Ink.
 - The W7 control needed the existing shared subpath aliases in its isolated Vitest configuration. With those aliases, all six mutations failed their target assertions and the restored suites passed. The resumed NDJSON assertions extend the existing case, keeping the usage control cohort count fixed.
 - The synthetic arm B drives the same 15 attempts and adds exactly 12 active-turn captures for the ordinary and three-turn-window runs. The memoryless arm captures zero times and simulates zero explicit writes.
@@ -82,8 +82,7 @@ and the independent review rounds remain part of U1 acceptance.
 ### Catalog approval evidence
 
 The models.dev sync proposed the following additions to the published catalog. The table shows the
-new write rate per million tokens above the existing context threshold. The additions use the 5-minute Anthropic and 30-minute OpenAI write rates. The on-disk catalog still uses its
-prior rates pending approval.
+new write rate per million tokens above the existing context threshold. The additions use the 5-minute Anthropic and 30-minute OpenAI write rates. The shipped snapshot includes the approved additions.
 
 | Model | Threshold | Cache write USD per million tokens |
 |---|---:|---:|

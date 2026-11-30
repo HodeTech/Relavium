@@ -1,7 +1,7 @@
 // GENERATED FILE — DO NOT EDIT BY HAND. Run `pnpm sync:models`.
 //
 // The model-catalog snapshot (ADR-0071). Source: https://models.dev/api.json
-// Catalog SHA-256: 02091a0e7599c559cb21a74985dc6e4d26f7b72df12e66ee96f9385fc3afcc13
+// Catalog SHA-256: 5d5a43b370a613c75c1b5ef5bf103ae99e0a0298f40813fae0526223d678fb9c
 // Models: 84
 //
 // This SHIPS IN THE BINARY on purpose. The cost cap (ADR-0028) is a safety control, and a safety control that
@@ -115,6 +115,7 @@ export const CATALOG_SNAPSHOT: CatalogSnapshot = {
         inputPerMtokMicrocents: 50000000,
         outputPerMtokMicrocents: 250000000,
         cachedInputPerMtokMicrocents: 5000000,
+        cacheWritePerMtokMicrocents: 62500000,
       },
     ],
     reasoning: { toggle: true, effortValues: ['low', 'medium', 'high', 'xhigh', 'max'] },
@@ -1150,6 +1151,7 @@ export const CATALOG_SNAPSHOT: CatalogSnapshot = {
         inputPerMtokMicrocents: 800000000,
         outputPerMtokMicrocents: 3000000000,
         cachedInputPerMtokMicrocents: 80000000,
+        cacheWritePerMtokMicrocents: 1000000000,
       },
     ],
     reasoning: { effortValues: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] },
@@ -1175,6 +1177,7 @@ export const CATALOG_SNAPSHOT: CatalogSnapshot = {
         inputPerMtokMicrocents: 40000000,
         outputPerMtokMicrocents: 180000000,
         cachedInputPerMtokMicrocents: 4000000,
+        cacheWritePerMtokMicrocents: 50000000,
       },
     ],
     reasoning: { effortValues: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] },
@@ -1199,6 +1202,7 @@ export const CATALOG_SNAPSHOT: CatalogSnapshot = {
         inputPerMtokMicrocents: 800000000,
         outputPerMtokMicrocents: 3000000000,
         cachedInputPerMtokMicrocents: 80000000,
+        cacheWritePerMtokMicrocents: 1000000000,
       },
     ],
     reasoning: { effortValues: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] },
@@ -1224,6 +1228,7 @@ export const CATALOG_SNAPSHOT: CatalogSnapshot = {
         inputPerMtokMicrocents: 400000000,
         outputPerMtokMicrocents: 1800000000,
         cachedInputPerMtokMicrocents: 40000000,
+        cacheWritePerMtokMicrocents: 500000000,
       },
     ],
     reasoning: { effortValues: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] },
@@ -1248,6 +1253,7 @@ export const CATALOG_SNAPSHOT: CatalogSnapshot = {
         inputPerMtokMicrocents: 2000000000,
         outputPerMtokMicrocents: 7500000000,
         cachedInputPerMtokMicrocents: 200000000,
+        cacheWritePerMtokMicrocents: 2500000000,
       },
     ],
     reasoning: { effortValues: ['low', 'medium', 'high', 'xhigh', 'max'] },
@@ -1299,6 +1305,7 @@ export const CATALOG_SNAPSHOT: CatalogSnapshot = {
         inputPerMtokMicrocents: 20000000,
         outputPerMtokMicrocents: 75000000,
         cachedInputPerMtokMicrocents: 2000000,
+        cacheWritePerMtokMicrocents: 25000000,
       },
     ],
     reasoning: { effortValues: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] },
@@ -1323,6 +1330,7 @@ export const CATALOG_SNAPSHOT: CatalogSnapshot = {
         inputPerMtokMicrocents: 400000000,
         outputPerMtokMicrocents: 1500000000,
         cachedInputPerMtokMicrocents: 40000000,
+        cacheWritePerMtokMicrocents: 500000000,
       },
     ],
     reasoning: { effortValues: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] },
@@ -1347,6 +1355,7 @@ export const CATALOG_SNAPSHOT: CatalogSnapshot = {
         inputPerMtokMicrocents: 400000000,
         outputPerMtokMicrocents: 1500000000,
         cachedInputPerMtokMicrocents: 20000000,
+        cacheWritePerMtokMicrocents: 500000000,
       },
     ],
     reasoning: { effortValues: ['low', 'medium', 'high', 'xhigh', 'max'] },
@@ -1398,6 +1407,7 @@ export const CATALOG_SNAPSHOT: CatalogSnapshot = {
         inputPerMtokMicrocents: 200000000,
         outputPerMtokMicrocents: 750000000,
         cachedInputPerMtokMicrocents: 10000000,
+        cacheWritePerMtokMicrocents: 250000000,
       },
     ],
     reasoning: { effortValues: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] },
@@ -1423,6 +1433,7 @@ export const CATALOG_SNAPSHOT: CatalogSnapshot = {
         inputPerMtokMicrocents: 1600000000,
         outputPerMtokMicrocents: 6000000000,
         cachedInputPerMtokMicrocents: 80000000,
+        cacheWritePerMtokMicrocents: 2000000000,
       },
     ],
     reasoning: { effortValues: ['low', 'medium', 'high', 'xhigh', 'max'] },
@@ -1449,6 +1460,7 @@ export const CATALOG_SNAPSHOT: CatalogSnapshot = {
         inputPerMtokMicrocents: 1600000000,
         outputPerMtokMicrocents: 6000000000,
         cachedInputPerMtokMicrocents: 80000000,
+        cacheWritePerMtokMicrocents: 2000000000,
       },
     ],
     reasoning: { effortValues: ['low', 'medium', 'high', 'xhigh', 'max'] },
@@ -1475,6 +1487,7 @@ export const CATALOG_SNAPSHOT: CatalogSnapshot = {
         inputPerMtokMicrocents: 400000000,
         outputPerMtokMicrocents: 1500000000,
         cachedInputPerMtokMicrocents: 20000000,
+        cacheWritePerMtokMicrocents: 500000000,
       },
     ],
     reasoning: { effortValues: ['low', 'medium', 'high', 'xhigh', 'max'] },
@@ -1501,6 +1514,7 @@ export const CATALOG_SNAPSHOT: CatalogSnapshot = {
         inputPerMtokMicrocents: 400000000,
         outputPerMtokMicrocents: 1500000000,
         cachedInputPerMtokMicrocents: 20000000,
+        cacheWritePerMtokMicrocents: 500000000,
       },
     ],
     reasoning: { effortValues: ['low', 'medium', 'high', 'xhigh', 'max'] },
@@ -1527,6 +1541,7 @@ export const CATALOG_SNAPSHOT: CatalogSnapshot = {
         inputPerMtokMicrocents: 800000000,
         outputPerMtokMicrocents: 3000000000,
         cachedInputPerMtokMicrocents: 80000000,
+        cacheWritePerMtokMicrocents: 1000000000,
       },
     ],
     reasoning: { effortValues: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] },
@@ -1588,4 +1603,4 @@ export const CATALOG_SNAPSHOT: CatalogSnapshot = {
 };
 
 /** The SHA-256 of this catalog's own data — changes when, and only when, what we ship changes. */
-export const CATALOG_SHA256 = '02091a0e7599c559cb21a74985dc6e4d26f7b72df12e66ee96f9385fc3afcc13';
+export const CATALOG_SHA256 = '5d5a43b370a613c75c1b5ef5bf103ae99e0a0298f40813fae0526223d678fb9c';
