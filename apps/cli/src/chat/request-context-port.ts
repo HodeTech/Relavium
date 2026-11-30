@@ -299,10 +299,17 @@ function instructionSections(nonce: string, budget: InstructionBudget): RequestC
         instructionIndex: index,
         shedPriority,
         normal: sectionContent(
-          frameRequestContext(nonce, origin, text, advisory, estimateTextTokens(text), {
-            ...attrs,
-            cut: cut ? 'partial' : false,
-          }),
+          frameRequestContext(
+            nonce,
+            origin,
+            text,
+            advisory,
+            cut ? estimateTextTokens(text) : source.tokens,
+            {
+              ...attrs,
+              cut: cut ? 'partial' : false,
+            },
+          ),
         ),
         cut: sectionContent(frameRequestContext(nonce, origin, '', '', 0, { ...attrs, cut: true })),
       };
@@ -310,7 +317,12 @@ function instructionSections(nonce: string, budget: InstructionBudget): RequestC
   );
   if (budget.footer !== undefined) {
     const text = sectionContent(`\n\n${escapeContextDelimiters(budget.footer, nonce)}\n\n`);
-    sections.push({ origin: 'instructions', normal: text, cut: text });
+    const summary = sectionContent(
+      '\n\n[relavium: ' +
+        String(budget.omitted.length) +
+        ' instruction files were outside the budget.]\n\n',
+    );
+    sections.push({ origin: 'instructions', shedPriority: -1, normal: text, cut: summary });
   }
   return sections;
 }
@@ -372,19 +384,24 @@ export function createChatRequestContext(
     frameRequestContext(nonce, 'host environment', body, environmentAdvisory, bodyTokens),
   );
   const environmentTokens = environment.tokens;
-  let stable = fitRequestContext(
-    [{ origin: 'host environment', normal: environment }],
-    environmentTokens,
-    undefined,
-  );
+  const environmentOnly = [{ origin: 'host environment', normal: environment }] as const;
+  let projectedBudget: InstructionBudget | undefined;
+  let projectedSections: readonly RequestContextSection[] = [];
+  let stable = fitRequestContext(environmentOnly, environmentTokens, undefined);
   let sent = false;
   let shortCacheLifetimeReported = false;
   return {
     environmentTokens,
     fitInstructions: (budget, contextWindowTokens) => {
-      const sections = budget === undefined ? [] : instructionSections(nonce, budget);
-      const env = sections.length === 0 ? environment : followingEnvironment;
-      sections.push({ origin: 'host environment', normal: env });
+      if (budget !== projectedBudget) {
+        projectedBudget = budget;
+        projectedSections = budget === undefined ? [] : instructionSections(nonce, budget);
+      }
+      let env = projectedSections.length === 0 ? environment : followingEnvironment;
+      const sections: RequestContextSection[] = [
+        ...projectedSections,
+        { origin: 'host environment', normal: env },
+      ];
       const shed = new Set<number>();
       stable = fitRequestContext(
         sections,
@@ -394,6 +411,39 @@ export function createChatRequestContext(
           if (instructionIndex !== undefined) shed.add(instructionIndex);
         },
       );
+      if (
+        contextWindowTokens !== undefined &&
+        stable.tokens > Math.floor(contextWindowTokens / 4)
+      ) {
+        // When even empty per-file frames cannot all fit, retain one omission frame if there is room.
+        for (const section of projectedSections) {
+          if ('instructionIndex' in section && section.instructionIndex !== undefined)
+            shed.add(section.instructionIndex);
+        }
+        const omitted = sectionContent(
+          frameRequestContext(nonce, 'instructions', '', '', 0, { first: true, cut: true }),
+        );
+        if (
+          projectedSections.length > 0 &&
+          omitted.tokens + env.tokens <= Math.floor(contextWindowTokens / 4)
+        ) {
+          stable = fitRequestContext(
+            [
+              { origin: 'instructions', normal: omitted, cut: omitted },
+              { origin: 'host environment', normal: env },
+            ],
+            Number.POSITIVE_INFINITY,
+            contextWindowTokens,
+          );
+        } else {
+          env = environment;
+          stable = fitRequestContext(
+            environmentOnly,
+            Number.POSITIVE_INFINITY,
+            contextWindowTokens,
+          );
+        }
+      }
       return { shed, totalTokens: stable.tokens, environmentTokens: env.tokens };
     },
     claimFirstSend: () => {

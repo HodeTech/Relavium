@@ -1,9 +1,12 @@
 import type { InstructionSource } from '../instructions/discover.js';
+import type { InstructionConsentDelegate } from '../instructions/loader.js';
 import {
   CONTEXT_CONTROLS,
   CONTEXT_LOADING,
+  CONTEXT_RETRY,
   CONTEXT_STEP,
   contextCopy,
+  contextApprovalSpec,
   contextDetail,
   contextDetailControls,
   contextList,
@@ -30,26 +33,41 @@ export function openContextPopup(
   const find = (row: PopupListRow | undefined): ContextRow | undefined =>
     row === undefined ? undefined : read?.rows[Number(row.id)];
 
-  function refresh(context: PopupContext, action?: () => Promise<void>): void {
+  function readFailed(context: PopupContext): void {
+    if (!context.signal.aborted)
+      context.setContent(
+        CONTEXT_STEP.list,
+        { kind: 'report', lines: ['This chat’s instructions could not be read.'] },
+        CONTEXT_RETRY,
+      );
+  }
+
+  function refresh(context: PopupContext, action?: () => Promise<void>, showLoading = true): void {
     if (loading) return;
     loading = true;
     read = undefined;
-    context.setContent(CONTEXT_STEP.list, CONTEXT_LOADING, []);
+    if (showLoading) context.setContent(CONTEXT_STEP.list, CONTEXT_LOADING, []);
     startPopupWork(
       port.workOwner,
       async () => {
         try {
           await pause();
           if (context.signal.aborted) return;
-          await action?.();
-          if (context.signal.aborted) return;
-          const value = await contextPort.read();
+          let value: ContextReading;
+          try {
+            await action?.();
+            if (context.signal.aborted) return;
+            value = await contextPort.read();
+          } catch {
+            readFailed(context);
+            return;
+          }
           if (context.signal.aborted) return;
           read = value;
           context.setContent(
             CONTEXT_STEP.list,
             contextList(value),
-            CONTEXT_CONTROLS,
+            value.memoryOff === true ? [] : CONTEXT_CONTROLS,
             value.rows.length === 0 ? false : 'details',
           );
         } catch (cause) {
@@ -58,15 +76,41 @@ export function openContextPopup(
           loading = false;
         }
       },
-      () => {
-        if (!context.signal.aborted)
-          context.setContent(
-            CONTEXT_STEP.list,
-            { kind: 'report', lines: ['This chat’s instructions could not be read.'] },
-            [],
-          );
-      },
+      () => readFailed(context),
     );
+  }
+
+  function confirmIn(parent: PopupContext): InstructionConsentDelegate {
+    return (consent, signal) =>
+      new Promise<'approve' | 'skip'>((resolve) => {
+        const spec = contextApprovalSpec(consent, origin);
+        if (spec === undefined || signal.aborted) {
+          resolve('skip');
+          return;
+        }
+        let answer: 'approve' | 'skip' = 'skip';
+        const child = parent.openChild(spec, {
+          enter: (context) => {
+            const step = context.stepIndex();
+            if (step !== undefined) context.goToStep(step + 1);
+          },
+          chord: (context) => {
+            if (!signal.aborted && !turnInFlight()) answer = 'approve';
+            context.close();
+          },
+          chordDenied: (context) => context.close(),
+          closed: () => {
+            signal.removeEventListener('abort', close);
+            resolve(answer);
+          },
+        });
+        function close(): void {
+          if (child.opened) child.context.close();
+        }
+        if (!child.opened) resolve('skip');
+        else if (signal.aborted) close();
+        else signal.addEventListener('abort', close, { once: true });
+      });
   }
 
   const opened = host.openForUser(contextSpec(origin), {
@@ -84,14 +128,9 @@ export function openContextPopup(
     },
     control: (context, key, row) => {
       const step = context.stepIndex();
-      if (
-        (step !== CONTEXT_STEP.list && step !== CONTEXT_STEP.detail) ||
-        loading ||
-        read === undefined
-      )
-        return;
+      if ((step !== CONTEXT_STEP.list && step !== CONTEXT_STEP.detail) || loading) return;
       if (key === 'c') {
-        copyReport(context, port, 'Context', contextCopy(read));
+        if (read !== undefined) copyReport(context, port, 'Context', contextCopy(read));
         return;
       }
       if (turnInFlight()) return;
@@ -117,22 +156,25 @@ export function openContextPopup(
         startPopupWork(
           port.workOwner,
           async () => {
+            let result: Awaited<ReturnType<ContextPort['approve']>> | undefined;
             try {
               await pause();
               if (context.signal.aborted) return;
-              const result = await contextPort.approve(source, () => {
-                context.signal.throwIfAborted();
-                context.close();
-              });
-              if (!context.signal.aborted)
-                context.notify('The file changed. Reload before approving it.');
-              else if (result === 'saved') contextPort.announce?.('Instruction approval saved.');
-              else if (result === 'full' || result === 'unavailable')
-                contextPort.announce?.('Instruction approval could not be saved.');
+              result = await contextPort.approve(source, confirmIn(context), context.signal);
             } catch (cause) {
               if (cause !== context.signal.reason) throw cause;
             } finally {
               loading = false;
+            }
+            if (context.signal.aborted) return;
+            if (result === 'saved') {
+              context.goToStep(CONTEXT_STEP.list);
+              refresh(context, undefined, false);
+              context.notify('Instruction approval saved.');
+            } else if (result === 'stale') {
+              context.notify('The file changed. Reload before approving it.');
+            } else if (result === 'full' || result === 'unavailable') {
+              context.notify('Instruction approval could not be saved.');
             }
           },
           () => {
@@ -148,7 +190,7 @@ export function openContextPopup(
       if (source === undefined || turnInFlight()) return;
       const confirmed = contextPort.withdraw(source);
       context.goToStep(CONTEXT_STEP.list);
-      refresh(context);
+      refresh(context, undefined, false);
       context.notify(
         confirmed ? 'Instruction approval withdrawn.' : 'Withdrawal could not be verified.',
       );

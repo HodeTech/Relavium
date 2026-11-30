@@ -98,7 +98,7 @@ describe('the report port a chat driver is handed', () => {
       verbosity: 'normal',
     };
     const deps: ChatCommandDeps = {
-      io: { ...io, stdoutIsTty: interactive },
+      io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
       global,
       providers: scriptedResolver([textTurn('unused')]),
       openSessionStore: () => ({

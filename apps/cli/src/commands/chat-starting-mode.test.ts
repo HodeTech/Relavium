@@ -78,7 +78,7 @@ describe('standalone starting mode construction', () => {
     const policies: (() => SessionTurnPolicy | undefined)[] = [];
     const d: ChatCommandDeps = {
       ...inertTerminal,
-      io: { ...io, stdoutIsTty: interactive },
+      io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
       global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
       providers: scriptedResolver([]),
       openSessionStore: () => ({ store, db: client.db, close: () => undefined }),

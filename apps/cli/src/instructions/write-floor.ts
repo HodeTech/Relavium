@@ -1,5 +1,14 @@
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  parse,
+  resolve,
+  sep,
+  toNamespacedPath,
+} from 'node:path';
 
 import type { ToolApprovalLiveContext, ToolApprovalRequest } from '@relavium/core';
 import { foldPathComponent, type AbortSignalLike } from '@relavium/shared';
@@ -55,21 +64,54 @@ export type InstructionFloorProbe = (
   commandRoot?: string,
 ) => FloorView;
 
+function commandParts(path: string, root: string): string[] | undefined {
+  const native = sep === '\\' ? path.replaceAll('/', '\\') : path;
+  // Node may return a junction target with a Windows namespace prefix.
+  for (const candidate of [root, toNamespacedPath(root)]) {
+    if (native === candidate) return [];
+    const prefix = candidate.endsWith(sep) ? candidate : candidate + sep;
+    if (native.startsWith(prefix)) return native.slice(prefix.length).split(sep).filter(Boolean);
+  }
+  return undefined;
+}
+
 /** Inspect a command path without traversing an out-of-scope link, even at an intermediate component. */
 function commandRoute(absolute: string, root: string): string | FloorView {
   let current = root;
-  let pending = relative(root, absolute).split(sep).filter(Boolean);
-  for (let steps = 0; pending.length !== 0; steps += 1) {
+  const pending = commandParts(absolute, root);
+  if (pending === undefined || pending.length > MAX_ROUTE_STEPS) return { kind: 'failed' };
+  for (let steps = 0; pending.length > 0; steps += 1) {
     if (steps === MAX_ROUTE_STEPS) return { kind: 'failed' };
-    const part = pending.shift() ?? '';
-    current = join(current, part);
-    const stat = lstatSync(current, { throwIfNoEntry: false });
+    const part = pending.shift();
+    if (part === '.') continue;
+    if (part === '..') {
+      if (current === root) return { kind: 'failed' };
+      current = dirname(current);
+      continue;
+    }
+    if (part === undefined) break;
+    const next = join(current, part);
+    const stat = lstatSync(next, { throwIfNoEntry: false });
     if (stat === undefined) return { kind: 'absent' };
-    if (!stat.isSymbolicLink()) continue;
-    const target = resolve(dirname(current), readlinkSync(current));
-    if (!isWithinFsRoot(root, target)) return { kind: 'failed' };
-    pending = relative(root, target).split(sep).filter(Boolean).concat(pending);
-    current = root;
+    if (!stat.isSymbolicLink()) {
+      if (pending.length > 0 && !stat.isDirectory()) return { kind: 'absent' };
+      current = next;
+      continue;
+    }
+    const target = readlinkSync(next);
+    if (isAbsolute(target)) {
+      const redirected = commandParts(target, root);
+      if (redirected === undefined || redirected.length + pending.length > MAX_ROUTE_STEPS)
+        return { kind: 'failed' };
+      pending.unshift(...redirected);
+      current = root;
+    } else {
+      if (parse(target).root !== '') return { kind: 'failed' };
+      const relative = commandParts(`${root}${sep}${target}`, root);
+      if (relative === undefined || relative.length + pending.length > MAX_ROUTE_STEPS)
+        return { kind: 'failed' };
+      pending.unshift(...relative);
+    }
   }
   return current;
 }
@@ -189,7 +231,16 @@ export function createInstructionWriteFloor(options: {
       for (const raw of namedCommandPathOperands(argv)) {
         const path = resolve(cwd, raw);
         if (matches(path, root)) return true;
-        if (root !== undefined && isWithinFsRoot(root, path)) paths.add(path);
+        if (root !== undefined) {
+          const literal = isAbsolute(raw) ? raw : `${cwd}${sep}${raw}`;
+          if (!isWithinFsRoot(root, path)) {
+            if (commandParts(literal, root)?.includes('..') === true) return true;
+            continue;
+          }
+          if (!isAbsolute(raw) && parse(raw).root !== '') return true;
+          // The program receives literal argv. Parent components must be evaluated after links.
+          paths.add(literal);
+        }
       }
       let remaining = MAX_COMMAND_PROBES;
       for (const path of paths) {

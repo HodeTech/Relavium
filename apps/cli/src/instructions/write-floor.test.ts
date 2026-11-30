@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -147,6 +147,23 @@ describe('write approval uses each independently checked path', () => {
     const paths = Array.from({ length: 17 }, (_, n) => `ordinary-${String(n)}.txt`);
     expect(policy.namesCommand(['tool', ...paths], root, undefined)).toBe(true);
     expect(probe).toHaveBeenCalledTimes(16);
+  });
+
+  it('checks parent components after following a directory link in a literal argument', () => {
+    const temporary = mkdtempSync(join(tmpdir(), 'relavium-floor-route-'));
+    try {
+      const cwd = realpathSync.native(temporary);
+      mkdirSync(join(cwd, 'docs', 'child'), { recursive: true });
+      symlinkSync(join(cwd, 'docs', 'child'), join(cwd, 'nested'), 'junction');
+      writeFileSync(join(cwd, 'docs', 'AGENTS.md'), 'Read the test notes.\n');
+      symlinkSync(join(cwd, 'docs', 'AGENTS.md'), join(cwd, 'docs', 'guide.md'), 'file');
+      writeFileSync(join(cwd, 'docs', 'ordinary.md'), 'Ordinary fixture.\n');
+      const policy = check(cwd);
+      expect(policy.namesCommand(['tool', 'nested/../guide.md'], cwd, undefined)).toBe(true);
+      expect(policy.namesCommand(['tool', 'nested/../ordinary.md'], cwd, undefined)).toBe(false);
+    } finally {
+      rmSync(temporary, { recursive: true, force: true });
+    }
   });
 });
 

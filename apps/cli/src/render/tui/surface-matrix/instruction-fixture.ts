@@ -1,7 +1,11 @@
 import { sanitizeModelBoundText } from '@relavium/shared';
 
 import type { InstructionSource } from '../../../instructions/discover.js';
-import { measureInstructions, type InstructionSnapshot } from '../../../instructions/loader.js';
+import {
+  measureInstructions,
+  type InstructionConsentRequest,
+  type InstructionSnapshot,
+} from '../../../instructions/loader.js';
 import type { ContextPort } from '../../../popups/context-port.js';
 import { prepareInstructionCard } from '../instruction-consent-card.js';
 
@@ -60,6 +64,17 @@ const snapshot: InstructionSnapshot = {
   chainCut: false,
   ledger: undefined,
   consent: 'ledger',
+};
+
+export const contextApprovalRequest: InstructionConsentRequest = {
+  purpose: 'approve_current',
+  questions: [
+    {
+      source: { ...source, model: sanitizeModelBoundText('Use the local fi\u200Bxture.\n') },
+      verdict: { kind: 'needs_consent', reasons: [] },
+    },
+  ],
+  ledgerUnreadable: false,
 };
 
 export const contextSurfacePort: ContextPort = {

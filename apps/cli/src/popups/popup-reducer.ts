@@ -75,6 +75,8 @@ export interface PopupStep {
   readonly controls?: readonly PopupControl[] | undefined;
   /** What `Enter` does on this step, as the legend says it (`apply`, `select`, `details`); absent ⇒ `Enter` does nothing here. */
   readonly enter?: string | undefined;
+  /** A disclosure advances only after every report row fits on the acknowledged frame. */
+  readonly wholeReport?: true | undefined;
   /** The step has a filter line that typed text goes into. */
   readonly filter?: boolean | undefined;
   /** The row a list step opens on: the CURRENT value, so a bare `Enter` changes nothing (§3). Absent ⇒ the first row that can act. */
@@ -113,6 +115,8 @@ export interface PopupStep {
     | {
         readonly verb: string;
         readonly key?: LineAnswerKey | undefined;
+        /** For an Enter line, the specific control that arms it when the report has other controls. */
+        readonly armedBy?: string | undefined;
         readonly deny?: string | undefined;
       }
     | undefined;
@@ -1142,6 +1146,7 @@ function stepItems(
   if (state.content.kind === 'loading') return items;
   const answers =
     !nothingToChoose(state.content) &&
+    (spec.wholeReport !== true || lineFitsPage(state.content, page(), width())) &&
     (state.content.kind !== 'form' || formFits(state.content, page(), width()));
   if (spec.enter !== undefined && answers)
     items.push({

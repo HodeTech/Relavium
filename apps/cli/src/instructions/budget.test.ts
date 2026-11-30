@@ -114,4 +114,21 @@ describe('instruction budget and stable request framing', () => {
     expect(frame.split(closer)).toHaveLength(2);
     expect(frame).toContain(`&lt;/relavium-context:${nonce}>`);
   });
+
+  it('fits the ceiling when many empty file frames exceed it', () => {
+    const files = Array.from({ length: 25 }, (_, depth) =>
+      file('nested/' + String(depth) + '/AGENTS.md', 'project', depth, 100),
+    );
+    const budget = budgetInstructions(files, { maxTokens: 2_501, maxFileTokens: 300 });
+    const host = createChatRequestContext('/work/project', Date.now, '/home/operator', 'UTC');
+    const fit = host.fitInstructions(budget, 1_000);
+    const text = host
+      .source({ operation: 'idle', turnPolicy: undefined })
+      .sections.map(unwrapUntrusted);
+    expect(fit.shed.size).toBe(files.length);
+    expect(fit.totalTokens).toBeLessThanOrEqual(250);
+    expect(text).toHaveLength(2);
+    expect(text[0]).toMatch(/origin="instructions" [^>]+cut="yes"/u);
+    expect(text[1]).toContain('origin="host environment"');
+  });
 });

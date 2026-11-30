@@ -133,13 +133,10 @@ export function InstructionConsentHost(
       setBlocked(frame);
   });
   if (card === undefined || projection === undefined) return null;
-  const current = card.request.purpose === 'approve_current';
   if (!reviewTerminalFits(props.size) || blocked === frame) {
     const escape =
       card.screen === 'sheet'
-        ? current
-          ? exitKey.close(['Esc', 'Ctrl+C'], 'cancel')
-          : exitKey.decide('skips this session', ['Ctrl+N', 'Esc'])
+        ? exitKey.decide('skips this session', ['Ctrl+N', 'Esc'])
         : exitKey.step(['b', 'Esc']);
     return (
       <Text>
@@ -160,7 +157,7 @@ export function InstructionConsentHost(
         )
       : undefined;
   return (
-    <Box ref={ref} flexDirection="column" flexShrink={0} alignSelf={current ? 'center' : 'stretch'}>
+    <Box ref={ref} flexDirection="column" flexShrink={0} alignSelf="stretch">
       {rule === undefined ? null : (
         <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
           {rule}

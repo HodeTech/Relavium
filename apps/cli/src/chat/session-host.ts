@@ -735,6 +735,7 @@ function buildSessionRuntime(
         })
       : undefined;
   let contextAnnounced = false;
+  let requestFitChanged = false;
   const publishContextLoaded = (): void => {
     if (opts.requestContext !== 'chat' || instructionSignal.aborted) return;
     const facts = instructions?.facts();
@@ -955,7 +956,23 @@ function buildSessionRuntime(
         ? hostWork.invoke(() => work())
         : opts.workOwner.work.retainWork(() => hostWork.invoke(() => work())),
     ...(opts.maxTokensEstimate === undefined ? {} : { maxTokensEstimate: opts.maxTokensEstimate }),
-    requestContext: requestContextState?.source ?? noRequestContext,
+    requestContext:
+      requestContextState === undefined
+        ? noRequestContext
+        : (input) => {
+            if (
+              instructions !== undefined &&
+              instructions.option.mode !== 'off' &&
+              !instructions.canCapture()
+            )
+              throw new Error('The instruction snapshot is not ready.');
+            if (
+              input.firstAttempt !== undefined &&
+              instructions?.bindWindow(input.firstAttempt.windowTokens) === true
+            )
+              requestFitChanged = true;
+            return requestContextState.source(input);
+          },
     ...(opts.requestContext === 'chat' && !memoryless && opts.chat.promptCache?.mode !== 'off'
       ? { promptCache: { enabled: true } }
       : {}),
@@ -964,6 +981,10 @@ function buildSessionRuntime(
       ? {}
       : {
           onRequestContextSent: (cacheEnabled: boolean) => {
+            if (requestFitChanged) {
+              requestFitChanged = false;
+              publishContextLoaded();
+            }
             const notice = requestContextState?.claimFirstSend();
             if (notice !== undefined) contextSent(notice);
             if (

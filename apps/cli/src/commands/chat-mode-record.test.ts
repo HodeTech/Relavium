@@ -125,7 +125,7 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
     return {
       ...inertTerminal,
       keychain,
-      io: { ...io, stdoutIsTty: interactive },
+      io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
       global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
       providers: scriptedResolver(Array.from({ length: turns }, () => textTurn('ok'))),
       openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
@@ -400,7 +400,7 @@ describe('createChatLineHandler over a real session, store and persister: what t
       },
       {
         keychain,
-        io: { ...io, stdoutIsTty: interactive },
+        io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
         global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
       },
     );

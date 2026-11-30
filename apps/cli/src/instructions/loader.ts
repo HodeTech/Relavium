@@ -105,7 +105,7 @@ export function measureInstructions(
 ) {
   const parts = snapshot?.budget?.parts ?? [];
   let tokens = 0;
-  let truncated = shed.size;
+  let truncated = shed.size + (snapshot?.budget?.omitted.length ?? 0);
   const kept = new Set<InstructionSource>();
   for (const [index, part] of parts.entries()) {
     if (shed.has(index)) continue;
@@ -117,7 +117,7 @@ export function measureInstructions(
     tokens,
     truncated,
     sources: kept.size,
-    skipped: (snapshot?.entries.length ?? 0) - kept.size - shed.size,
+    skipped: (snapshot?.entries.length ?? 0) - kept.size,
     autoAccepted:
       snapshot?.entries.filter(
         (entry) =>
@@ -141,6 +141,7 @@ function planBudget(
 
 /** This instance holds a checked snapshot, including across a model reseat. A view supplies each new prompt. */
 export class InstructionLoader {
+  private readonly estimates = new Map<string, number>();
   private snapshot: InstructionSnapshot | undefined;
   private flight: Promise<InstructionSnapshot> | undefined;
   private readonly ledger: InstructionLedger;
@@ -202,7 +203,7 @@ export class InstructionLoader {
     if (reload) {
       for (const [version, key] of processSkips) if (key === root.key) processSkips.delete(version);
     }
-    const files = discoverInstructions(root, this.home, option.config);
+    const files = discoverInstructions(root, this.home, option.config, this.estimates);
     const hasSources = files.files.some(({ kind }) => kind === 'source');
     let ledger = option.mode === 'trust_flag' || !hasSources ? undefined : this.ledger.read();
     const notices: InstructionNoticeFact[] = [];
@@ -215,20 +216,43 @@ export class InstructionLoader {
     const autoAccepted: Array<{ path: string; added: number; removed: number }> = [];
     const headlessSkips: string[] = [];
     let ledgerWritten = false;
-    for (const source of files.files) {
+    const evaluated = files.files.map((source) => {
+      signal.throwIfAborted();
+      if (source.kind === 'skipped') return { source, verdict: undefined, saved: undefined };
+      const saved = ledger === undefined ? undefined : savedInstructionConsent(ledger, source);
+      return {
+        source,
+        saved,
+        verdict: evaluateInstruction(source, {
+          mode: option.mode,
+          config: option.config,
+          saved,
+          now: this.now(),
+          readBaseline: (hash) => this.ledger.readBaseline(hash),
+        }),
+      };
+    });
+    const automatic =
+      option.mode === 'interactive'
+        ? evaluated.flatMap(({ source, verdict }) =>
+            source.kind === 'source' &&
+            verdict?.kind === 'auto_accepted' &&
+            verdict.diff?.kind === 'known'
+              ? [{ source, baselineId: verdict.baselineId, changed: verdict.changed }]
+              : [],
+          )
+        : [];
+    const recordedAutomatic = this.ledger.autoAccept(automatic);
+    if (recordedAutomatic.some((result) => result !== 'saved')) ledger = this.ledger.read();
+    let nextAutomatic = 0;
+    for (const { source, saved, verdict: evaluatedVerdict } of evaluated) {
       signal.throwIfAborted();
       if (source.kind === 'skipped') {
         slots.push({ status: 'skipped', source, reason: source.reason });
         continue;
       }
-      const saved = ledger === undefined ? undefined : savedInstructionConsent(ledger, source);
-      let verdict = evaluateInstruction(source, {
-        mode: option.mode,
-        config: option.config,
-        saved,
-        now: this.now(),
-        readBaseline: (hash) => this.ledger.readBaseline(hash),
-      });
+      let verdict = evaluatedVerdict;
+      if (verdict === undefined) continue;
       if (
         option.mode === 'interactive' &&
         verdict.kind === 'notify_only' &&
@@ -244,10 +268,9 @@ export class InstructionLoader {
         verdict.kind === 'auto_accepted' &&
         verdict.diff?.kind === 'known'
       ) {
-        const recorded = this.ledger.autoAccept(source, verdict.baselineId, verdict.changed);
+        const recorded = recordedAutomatic[nextAutomatic++] ?? 'unavailable';
         if (recorded === 'saved') ledgerWritten = true;
         if (recorded === 'full' || recorded === 'unavailable') warnings.add(recorded);
-        if (recorded !== 'saved') ledger = this.ledger.read();
         if (
           recorded === 'stale' ||
           (recorded !== 'saved' &&
@@ -355,19 +378,18 @@ export class InstructionLoader {
   }
 
   /** The report can inspect disk without granting, withdrawing, or replacing a loaded snapshot. */
-  diskVersions(option: InstructionsOption): ReadonlyMap<string, string> {
+  diskSources(option: InstructionsOption): ReadonlyMap<string, InstructionSource> {
     const root = this.snapshot?.root;
     if (option.mode === 'off' || root === undefined) return new Map();
-    const discovered = discoverInstructions(root, this.home, option.config);
+    const discovered = discoverInstructions(root, this.home, option.config, this.estimates);
     return new Map(
-      discovered.files.flatMap((file) =>
-        file.kind === 'source' ? [[file.path, sourceVersion(file)]] : [],
-      ),
+      discovered.files.flatMap((file) => (file.kind === 'source' ? [[file.path, file]] : [])),
     );
   }
 
-  changedOnDisk(source: InstructionSource, disk: ReadonlyMap<string, string>): boolean {
-    return disk.get(source.path) !== sourceVersion(source);
+  changedOnDisk(source: InstructionSource, disk: ReadonlyMap<string, InstructionSource>): boolean {
+    const candidate = disk.get(source.path);
+    return candidate === undefined || sourceVersion(candidate) !== sourceVersion(source);
   }
 
   compareApproved(
@@ -387,7 +409,7 @@ export class InstructionLoader {
     option: InstructionsOption,
     confirm: InstructionConsentDelegate,
     signal: AbortSignal,
-  ): Promise<RecordInstructionResult> {
+  ): Promise<RecordInstructionResult | 'skipped'> {
     const snapshot = this.snapshot;
     if (option.mode !== 'interactive' || snapshot === undefined || this.flight !== undefined)
       return 'stale';
@@ -397,7 +419,7 @@ export class InstructionLoader {
       (entry.verdict.kind !== 'auto_accepted' && entry.verdict.kind !== 'notify_only')
     )
       return 'stale';
-    if (this.changedOnDisk(source, this.diskVersions(option))) return 'stale';
+    if (this.changedOnDisk(source, this.diskSources(option))) return 'stale';
     const choice = await confirm(
       {
         questions: [
@@ -418,11 +440,11 @@ export class InstructionLoader {
       signal,
     );
     signal.throwIfAborted();
+    if (choice !== 'approve') return 'skipped';
     if (
-      choice !== 'approve' ||
       this.snapshot !== snapshot ||
       this.flight !== undefined ||
-      this.changedOnDisk(source, this.diskVersions(option))
+      this.changedOnDisk(source, this.diskSources(option))
     )
       return 'stale';
     const result = this.ledger.approve([source], 'trust_command');
@@ -444,7 +466,12 @@ export class InstructionLoader {
     if (option.mode !== 'interactive' || snapshot === undefined || this.flight !== undefined)
       return false;
     if (!snapshot.entries.some((entry) => entry.source === source)) return false;
-    if (this.ledger.withdraw(sourceConsentKey(source)) !== 'withdrawn') return false;
+    const confirmed = this.ledger.withdraw(sourceConsentKey(source)) === 'withdrawn';
+    const ledger = this.ledger.read();
+    if (!confirmed) {
+      this.snapshot = { ...snapshot, ledger };
+      return false;
+    }
     const entries: InstructionEntry[] = snapshot.entries.map((entry) =>
       entry.source === source && source.layer !== 'global'
         ? { status: 'skipped', source, reason: 'revoked' }
@@ -454,7 +481,7 @@ export class InstructionLoader {
       ...snapshot,
       entries,
       budget: planBudget(entries, option.config),
-      ledger: this.ledger.read(),
+      ledger,
       notices: [],
     };
     return true;

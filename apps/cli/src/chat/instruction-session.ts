@@ -74,6 +74,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
   return {
     option,
     loader,
+    canCapture: () => fit !== undefined && reloading === undefined && !signal.aborted,
     ready: async (): Promise<boolean> => {
       if (reloading !== undefined) await reloading;
       if (signal.aborted) return false;
@@ -81,7 +82,12 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
       return prepared && !signal.aborted;
     },
     bindWindow: (tokens: number | undefined) => {
+      if (tokens === window) return false;
       window = tokens;
+      const snapshot = loader.current();
+      if (fit === undefined || snapshot === undefined) return false;
+      project(snapshot);
+      return true;
     },
     facts: () => ({
       instructions: measureInstructions(
@@ -131,11 +137,16 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
         });
       return reloading;
     },
-    approveCurrent: async (source: InstructionSource, confirm: InstructionConsentDelegate) => {
+    approveCurrent: async (
+      source: InstructionSource,
+      confirm: InstructionConsentDelegate,
+      callerSignal: AbortSignal,
+    ) => {
+      const active = AbortSignal.any([signal, callerSignal]);
       const result = await loader
-        .approveCurrent(source, option, confirm, signal)
+        .approveCurrent(source, option, confirm, active)
         .catch((cause: unknown) => {
-          if (signal.aborted) return 'stale' as const;
+          if (active.aborted) return 'skipped' as const;
           throw cause;
         });
       const next = loader.current();

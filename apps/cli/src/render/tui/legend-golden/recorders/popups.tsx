@@ -63,13 +63,17 @@ import { copyControlsFor } from '../../../../popups/popup-copy.js';
 import {
   CONTEXT_CONTROLS,
   CONTEXT_STEP,
+  contextApprovalSpec,
   contextDetail,
   contextDetailControls,
   contextList,
   contextSpec,
   withdrawInstructionLine,
 } from '../../../../popups/context-popup.js';
-import { contextSurfacePort } from '../../surface-matrix/instruction-fixture.js';
+import {
+  contextApprovalRequest,
+  contextSurfacePort,
+} from '../../surface-matrix/instruction-fixture.js';
 import type { CostReading } from '../../../../popups/report-port.js';
 import {
   workflowsContent,
@@ -1075,11 +1079,16 @@ const recordContext: Recorder = async () => {
     CONTEXT_STEP.withdraw,
     withdrawInstructionLine(row.entry.source),
   );
+  const approval = contextApprovalSpec(contextApprovalRequest, 'chat');
+  if (approval === undefined) throw new Error('Missing instruction approval');
+  const preview = openFrame(approval, 2);
   return {
     ...frameStates('loading', initial),
     ...frameStates('list', list),
     ...frameStates('details', { ...detail, stepIndex: CONTEXT_STEP.detail }),
     ...frameStates('withdrawal', { ...withdraw, stepIndex: CONTEXT_STEP.withdraw }),
+    ...frameStates('approval-review', preview),
+    ...frameStates('approval-answer', { ...preview, stepIndex: approval.steps.length - 1 }),
   };
 };
 

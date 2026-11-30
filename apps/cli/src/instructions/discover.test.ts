@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -138,6 +139,37 @@ describe('instruction discovery', () => {
     ]);
   });
 
+  it('excludes the operator store when its physical directory has a project-like name', () => {
+    rmSync(global, { recursive: true });
+    const state = join(project, 'fixtures');
+    mkdirSync(state, { mode: 0o700 });
+    symlinkSync(state, global, 'junction');
+    writeFileSync(join(state, 'AGENTS.md'), 'Only operator state.\n');
+    symlinkSync(join(state, 'AGENTS.md'), join(project, 'AGENTS.md'), 'file');
+    writeFileSync(join(child, 'AGENTS.md'), 'Ordinary project instructions.\n');
+
+    expect(discover(['fixtures/AGENTS.md']).files).toMatchObject([
+      { path: 'AGENTS.md', kind: 'skipped', reason: 'outside_root' },
+      { path: 'fixtures/AGENTS.md', kind: 'skipped', reason: 'outside_root' },
+      { path: 'app/AGENTS.md', kind: 'source' },
+      { path: GLOBAL_INSTRUCTION_PATH, kind: 'skipped', reason: 'outside_root' },
+    ]);
+  });
+
+  it('uses actual link metadata when an exact candidate has different case on disk', () => {
+    writeFileSync(join(project, 'agents.md'), 'Project instructions.\n');
+    writeFileSync(join(global, 'agents.md'), 'Operator instructions.\n');
+    const resolvesExactName = existsSync(join(project, 'AGENTS.md'));
+    expect(discover().files).toMatchObject(
+      resolvesExactName
+        ? [
+            { kind: 'source', path: 'AGENTS.md', linkTarget: undefined },
+            { kind: 'source', path: GLOBAL_INSTRUCTION_PATH, linkTarget: undefined },
+          ]
+        : [],
+    );
+  });
+
   it('hashes the raw snapshot and derives model text from that snapshot', () => {
     const path = join(project, 'AGENTS.md');
     const original = Buffer.from('\uFEFFRead this first.\r\nA\u200BB\r');
@@ -160,7 +192,7 @@ describe('instruction discovery', () => {
       kind: 'source',
       tokens: MAX_INSTRUCTION_BYTES / 4,
     });
-    const jail = inspectProjectJail(project);
+    const jail = inspectProjectJail(project, home);
     if (jail === undefined) throw new Error('Missing project root');
     const route = inspectInstructionPath(path, jail);
     if (route.kind !== 'checked') throw new Error('Missing route');

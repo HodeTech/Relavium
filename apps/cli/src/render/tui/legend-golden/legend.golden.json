@@ -1530,8 +1530,12 @@
     "list colour=on [1]": " ⟦bold: ↑/↓⟧⟦dim:  select · ⟧⟦bold: Enter⟧⟦dim:  details · ⟧⟦bold: [r]⟧⟦dim:  reload · ⟧⟦bold: Esc⟧⟦dim:  close⟧",
     "details colour=off [1]": " [c] copy report · [t] withdraw · [Ctrl+C] close · Esc back",
     "details colour=on [1]": " ⟦bold: [c]⟧⟦dim:  copy report · ⟧⟦bold: [t]⟧⟦dim:  withdraw · ⟧⟦bold: [Ctrl+C]⟧⟦dim:  close · ⟧⟦bold: Esc⟧⟦dim:  back⟧",
-    "withdrawal colour=off [1]": " Esc cancel",
-    "withdrawal colour=on [1]": " ⟦bold: Esc⟧⟦dim:  cancel⟧"
+    "withdrawal colour=off [1]": " Enter withdraw · Esc cancel",
+    "withdrawal colour=on [1]": " ⟦bold: Enter⟧⟦dim:  withdraw · ⟧⟦bold: Esc⟧⟦dim:  cancel⟧",
+    "approval-review colour=off [1]": " Enter next page · Esc cancel",
+    "approval-review colour=on [1]": " ⟦bold: Enter⟧⟦dim:  next page · ⟧⟦bold: Esc⟧⟦dim:  cancel⟧",
+    "approval-answer colour=off [1]": " [Ctrl+Y] approve · [Ctrl+N] cancel · Esc back",
+    "approval-answer colour=on [1]": " ⟦bold: [Ctrl+Y]⟧⟦dim:  approve · ⟧⟦bold: [Ctrl+N]⟧⟦dim:  cancel · ⟧⟦bold: Esc⟧⟦dim:  back⟧"
   },
   "popup-frame-legend": {
     "step=list enter=apply control=c colour=off [1]": " ↑/↓ select · Enter apply · [c] copy · Esc close",

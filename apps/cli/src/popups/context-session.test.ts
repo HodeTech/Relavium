@@ -55,6 +55,7 @@ describe('/context over the session’s real instruction and consent state', () 
     }));
     return {
       session,
+      port,
       publish,
       clipboard,
       open: async () => {
@@ -73,6 +74,13 @@ describe('/context over the session’s real instruction and consent state', () 
     writeFileSync(file, UPDATED);
     await app.open();
     expect(rig.words()).toContain('approved · changed on disk');
+    rig.press('', { return: true });
+    expect(rig.words()).toContain('Disk text since approval');
+    expect(rig.words().split('Model-bound text')[1]).toContain('Read fixture version A.');
+    expect(rig.words().split('Model-bound text')[1]).not.toContain('Read fixture version B.');
+    rig.press('', { escape: true });
+    rig.show();
+    rig.clock.advance(600);
     rig.press('r');
     await vi.waitFor(() => expect(rig.words()).toContain('auto-accepted +1 −1'));
     expect(app.publish).toHaveBeenCalledTimes(1);
@@ -89,13 +97,18 @@ describe('/context over the session’s real instruction and consent state', () 
     expect(rig.step()).toBe(CONTEXT_STEP.detail);
     expect(rig.words()).toContain('1  - Read fixture version A.');
     expect(rig.words()).toContain('1  + Read fixture version B.');
-    expect(rig.words()).not.toContain('Use the regular test setup.');
+    expect(rig.words()).toContain('Model-bound text\nRead fixture version B.');
+    expect(rig.words().split('Model-bound text')[1]).toContain('Use the regular test setup.');
   });
 
   it('withdraws only after the measured second step has settled and drops the next projection', async () => {
     const rig = reportRig();
     const app = start(rig, () => Promise.resolve('approve'));
     await app.open();
+    rig.press('', { return: true });
+    expect(rig.step()).toBe(CONTEXT_STEP.detail);
+    rig.show();
+    rig.clock.advance(2_100);
     rig.press('t');
     expect(rig.step()).toBe(CONTEXT_STEP.withdraw);
     rig.press('', { return: true });
@@ -130,5 +143,61 @@ describe('/context over the session’s real instruction and consent state', () 
     await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(app.session.facts().instructions.sources).toBe(0));
     expect(rig.host.getSnapshot().open).toBe(false);
+  });
+
+  it('keeps the report open and saves approval only after the measured child flow', async () => {
+    const rig = reportRig();
+    const ask = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+    const app = start(rig, ask);
+    await app.session.ready();
+    writeFileSync(file, UPDATED);
+    await app.session.reload();
+    await app.open();
+    expect(rig.controls()).toContain('a');
+    rig.press('a');
+    await vi.waitFor(() => expect(rig.host.getSnapshot().frame?.spec.id).toBe('context-approve'));
+    expect(rig.host.getSnapshot().depth).toBe(2);
+    expect(rig.words()).toContain('File AGENTS.md');
+    rig.press('', { return: true });
+    expect(rig.step()).toBe(0);
+    rig.press('', { escape: true });
+    await settleWork();
+    expect(rig.host.getSnapshot().frame?.spec.id).toBe('context');
+    expect(app.publish).not.toHaveBeenCalled();
+
+    rig.show();
+    rig.clock.advance(2_100);
+    rig.press('a');
+    await vi.waitFor(() => expect(rig.host.getSnapshot().frame?.spec.id).toBe('context-approve'));
+    const steps = rig.host.getSnapshot().frame?.spec.steps.length ?? 0;
+    expect(steps).toBeGreaterThan(1);
+    for (let index = 0; index < steps - 1; index += 1) {
+      rig.show();
+      rig.clock.advance(900);
+      rig.press('', { return: true });
+      expect(rig.step()).toBe(index + 1);
+    }
+    expect(rig.words()).toContain('exact file and target');
+    rig.show();
+    rig.clock.advance(2_100);
+    rig.press('y', { ctrl: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('approved'));
+    expect(rig.host.getSnapshot().frame?.spec.id).toBe('context');
+    expect(ask).toHaveBeenCalledOnce();
+    expect(app.publish).toHaveBeenCalledOnce();
+  });
+
+  it('offers reload after a failed initial report read', async () => {
+    const rig = reportRig();
+    const app = start(rig, () => Promise.resolve('approve'));
+    const read = vi.fn(app.port.read).mockRejectedValueOnce(new Error('Fixture read failed'));
+    expect(rig.open({ context: { ...app.port, read } }, { kind: 'context' }).opened).toBe(true);
+    await vi.waitFor(() => expect(rig.words()).toContain('could not be read'));
+    rig.show();
+    rig.clock.advance(900);
+    expect(rig.controls()).toEqual(['r']);
+    rig.press('r');
+    await vi.waitFor(() => expect(rig.words()).toContain('approved'));
+    expect(read).toHaveBeenCalledTimes(2);
   });
 });

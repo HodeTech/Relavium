@@ -148,9 +148,9 @@ export function prepareInstructionInit(
 ): PreparedInstructionInit | undefined {
   const root = resolveWorkRoot(cwd, home);
   if (root.via === 'none' || hasProjectInstructions(root)) return undefined;
-  const pinned = inspectProjectJail(root.cwd);
+  const pinned = inspectProjectJail(root.cwd, home);
   if (pinned === undefined) return undefined;
-  const content = instructionSkeleton(projectFacts(root.cwd));
+  const content = instructionSkeleton(projectFacts(root.cwd, home));
   const sha256 = createHash('sha256').update(content, 'utf8').digest('hex');
   const path = join(root.cwd, PROJECT_INSTRUCTION_FILE);
 
@@ -160,7 +160,7 @@ export function prepareInstructionInit(
       admit();
       try {
         const checked = resolveWorkRoot(cwd, home);
-        const current = inspectProjectJail(root.cwd);
+        const current = inspectProjectJail(root.cwd, home);
         if (
           checked.key !== root.key ||
           checked.cwd !== root.cwd ||

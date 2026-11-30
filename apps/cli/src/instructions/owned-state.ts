@@ -81,9 +81,14 @@ function inspectDirectory(path: string, create: boolean): InstructionStateDirect
     }
     stat = lstatSync(path, { bigint: true });
   }
-  if (!stat.isDirectory() || !owned(stat, DIR_MODE) || realpathSync.native(path) !== path)
+  if (!stat.isDirectory() || !owned(stat, DIR_MODE)) throw refused();
+  const canonical = realpathSync.native(path);
+  if (
+    dirname(canonical) !== dirname(path) ||
+    !sameObject(stat, lstatSync(canonical, { bigint: true }))
+  )
     throw refused();
-  return { path, stat };
+  return { path: canonical, stat };
 }
 
 export function instructionStateDirectory(
@@ -91,8 +96,12 @@ export function instructionStateDirectory(
   create: boolean,
 ): InstructionStateDirectory | undefined {
   const canonicalHome = realpathSync.native(home);
-  if (!canRepairMode(lstatSync(canonicalHome, { bigint: true }))) throw refused();
-  return inspectDirectory(globalConfigDir(canonicalHome), create);
+  const stat = lstatSync(canonicalHome, { bigint: true });
+  if (!stat.isDirectory() || !canRepairMode(stat)) throw refused();
+  const folder = inspectDirectory(globalConfigDir(canonicalHome), create);
+  // Also flush on a retry that observed a directory left by an interrupted writer.
+  if (create) syncDirectory({ path: canonicalHome, stat });
+  return folder;
 }
 
 export function instructionStateChild(
@@ -106,7 +115,7 @@ export function instructionStateChild(
 
 export function assertStateDirectory(folder: InstructionStateDirectory): void {
   const current = inspectDirectory(folder.path, false);
-  if (current === undefined || !sameObject(folder.stat, current.stat)) throw refused();
+  if (current?.path !== folder.path || !sameObject(folder.stat, current.stat)) throw refused();
 }
 
 /** Verify the pathname remains the regular owner-only entry associated with the descriptor. */
@@ -210,9 +219,10 @@ export function appendStateFile(
   file: StateFile,
   before: BigIntStats,
   frames: readonly Uint8Array[],
-): void {
+): BigIntStats {
   if (!sameStateFileSnapshot(before, assertStateFilePath(file.folder, file.path, before)))
     throw refused();
+  let size = before.size;
   for (const bytes of frames) {
     let offset = 0;
     while (offset < bytes.length) {
@@ -220,19 +230,32 @@ export function appendStateFile(
       if (written === 0) throw refused();
       offset += written;
     }
+    size += BigInt(bytes.length);
   }
   fsyncSync(file.fd);
-  if (file.created) syncStateDirectory(file.folder);
+  const after = fstatSync(file.fd, { bigint: true });
+  if (
+    after.size !== size ||
+    !sameObject(before, after) ||
+    !sameStateFileSnapshot(after, assertStateFilePath(file.folder, file.path, before))
+  )
+    throw refused();
+  return after;
 }
 
 export function syncStateDirectory(folder: InstructionStateDirectory): void {
   assertStateDirectory(folder);
+  syncDirectory(folder);
+}
+
+function syncDirectory(folder: InstructionStateDirectory): void {
   // Node does not expose a directory handle suitable for this flush on Windows.
   if (process.platform === 'win32') return;
   const fd = openSync(folder.path, constants.O_RDONLY | SAFE_OPEN | (constants.O_DIRECTORY ?? 0));
   try {
     const stat = fstatSync(fd, { bigint: true });
-    if (!stat.isDirectory() || !sameObject(folder.stat, stat)) throw refused();
+    if (!stat.isDirectory() || !canRepairMode(stat) || !sameObject(folder.stat, stat))
+      throw refused();
     fsyncSync(fd);
   } finally {
     closeSync(fd);

@@ -124,7 +124,7 @@ describe('the ask_user delegate and the checkpoint hook on every build path (ADR
     const resumed: InteractiveOptions[] = [];
     const d: ChatCommandDeps = {
       ...inertTerminal,
-      io: { ...io, stdoutIsTty: interactive },
+      io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
       global: { cwd, json, color: false, configPath: undefined, verbosity: 'normal' },
       providers: scriptedResolver([]),
       openSessionStore: () => ({ store, db: client.db, close: () => undefined }),

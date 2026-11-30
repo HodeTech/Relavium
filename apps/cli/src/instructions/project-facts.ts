@@ -19,8 +19,8 @@ export function regularProjectFile(directory: string, name: string): boolean {
 }
 
 /** Bounded, regular, same-directory facts. This never runs a project program or reads a linked file. */
-export function readProjectFact(directory: string, name: string): string | undefined {
-  const jail = inspectProjectJail(directory);
+export function readProjectFact(directory: string, home: string, name: string): string | undefined {
+  const jail = inspectProjectJail(directory, home);
   if (jail === undefined) return undefined;
   const route = inspectInstructionPath(join(directory, name), jail);
   if (route.kind !== 'checked' || route.linked) return undefined;
@@ -55,8 +55,8 @@ export interface ProjectFacts {
   readonly go: boolean;
 }
 
-export function projectFacts(directory: string): ProjectFacts {
-  const manifest = readProjectFact(directory, 'package.json');
+export function projectFacts(directory: string, home: string): ProjectFacts {
+  const manifest = readProjectFact(directory, home, 'package.json');
   let pkg: unknown;
   if (manifest !== undefined) {
     try {
@@ -81,13 +81,13 @@ export function projectFacts(directory: string): ProjectFacts {
       ? parsed
       : undefined;
   const makeTargets = new Set<string>();
-  const make = readProjectFact(directory, 'Makefile');
+  const make = readProjectFact(directory, home, 'Makefile');
   if (make !== undefined) {
     for (const match of make.matchAll(/^([a-z0-9_-]{1,32}):(?:[^=]|$)/gmu)) {
       if (match[1] !== undefined) makeTargets.add(match[1]);
     }
   }
-  const py = readProjectFact(directory, 'pyproject.toml') ?? '';
+  const py = readProjectFact(directory, home, 'pyproject.toml') ?? '';
   return {
     scripts,
     makeTargets,

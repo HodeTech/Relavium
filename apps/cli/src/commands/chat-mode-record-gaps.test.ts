@@ -128,7 +128,7 @@ async function made(): Promise<Rig> {
     },
     {
       keychain,
-      io: { ...io, stdoutIsTty: true },
+      io: { ...io, stdoutIsTty: true, stdinIsTty: true },
       global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
     },
   );

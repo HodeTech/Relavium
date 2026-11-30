@@ -1,8 +1,11 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -20,6 +23,8 @@ import {
   GLOBAL_INSTRUCTION_PATH,
   GLOBAL_INSTRUCTION_ROOT,
 } from './discover.js';
+import { MAX_INSTRUCTION_BASELINES } from './baselines.js';
+import { MAX_INSTRUCTION_BYTES } from '../permissions/instruction-file-state.js';
 import {
   foldInstructionLedger,
   frameInstructionRecord,
@@ -171,14 +176,47 @@ describe('InstructionLedger', () => {
     if (baseline === undefined) throw new Error('Missing baseline');
     writeFileSync(join(project, 'AGENTS.md'), 'Run the checks.\n');
     const changed = source();
-    expect(writer.autoAccept(changed, baseline.id, 1)).toBe('saved');
+    expect(writer.autoAccept([{ source: changed, baselineId: baseline.id, changed: 1 }])).toEqual([
+      'saved',
+    ]);
     expect(savedInstructionConsent(reader.read(), changed)).toMatchObject({
       baseline: { id: baseline.id },
       autoAcceptances: [{ sha256: changed.sha256 }],
     });
     expect(writer.withdraw(sourceConsentKey(changed))).toBe('withdrawn');
-    expect(writer.autoAccept(changed, baseline.id, 1)).toBe('stale');
+    expect(writer.autoAccept([{ source: changed, baselineId: baseline.id, changed: 1 }])).toEqual([
+      'stale',
+    ]);
     expect(savedInstructionConsent(reader.read(), changed)).toBeUndefined();
+  });
+
+  it('records a batch larger than the baseline cache while retaining its hard cap', () => {
+    const store = new InstructionLedger(home, () => Date.parse(AT));
+    const sources = Array.from({ length: MAX_INSTRUCTION_BASELINES + 1 }, (_, index) => {
+      const directory = join(project, String(index));
+      mkdirSync(directory);
+      writeFileSync(join(directory, 'AGENTS.md'), 'Read test fixture ' + String(index));
+      return source(directory);
+    });
+    expect(store.approve(sources, 'sheet')).toBe('saved');
+    const read = store.read();
+    expect(
+      sources.every((item) => savedInstructionConsent(read, item)?.baseline !== undefined),
+    ).toBe(true);
+    const copies = readdirSync(join(state, 'instruction-baselines-v1'));
+    expect(copies).toHaveLength(MAX_INSTRUCTION_BASELINES);
+    expect(copies).toContain(sources.at(-1)?.sha256);
+  });
+
+  it('replaces an oversized private cache entry without reading its content', () => {
+    const store = new InstructionLedger(home, () => Date.parse(AT));
+    const item = source();
+    expect(store.approve([item], 'sheet')).toBe('saved');
+    const copy = join(state, 'instruction-baselines-v1', item.sha256);
+    writeFileSync(copy, Buffer.alloc(MAX_INSTRUCTION_BYTES + 1, 0x61));
+    expect(store.readBaseline(item.sha256, false)).toBeUndefined();
+    expect(store.approve([item], 'trust_command')).toBe('saved');
+    expect(store.readBaseline(item.sha256, false)).toEqual(item.bytes);
   });
 
   it('does not append through a refused claim or repair an incomplete ledger with a later append', () => {
@@ -199,6 +237,40 @@ describe('InstructionLedger', () => {
     expect(store.read()).toEqual({ kind: 'unavailable' });
     expect(store.approve([source()], 'sheet')).toBe('unavailable');
     expect(readFileSync(path)).toEqual(Buffer.from(torn));
+  });
+
+  it('excludes a concurrent process under the same owner claim and admits a safe retry', async () => {
+    mkdirSync(state, { mode: 0o700 });
+    const lock = join(state, 'instruction-consent.lock');
+    writeFileSync(lock, '', { mode: 0o600 });
+    const processLock = spawn(process.execPath, [
+      '-e',
+      [
+        "const Database = require('better-sqlite3')",
+        'const lock = new Database(process.argv[1], { fileMustExist: true })',
+        "lock.exec('BEGIN EXCLUSIVE')",
+        'process.stdin.resume()',
+        "process.stdout.write('ready\\n')",
+        "process.stdin.on('end', () => lock.close())",
+      ].join('\n'),
+      lock,
+    ]);
+    const exited = once(processLock, 'exit');
+    const ready = once(processLock.stdout, 'data');
+    const ledger = new InstructionLedger(home);
+    try {
+      const reached = await Promise.race([
+        ready.then(([data]) => Buffer.isBuffer(data) && data.toString() === 'ready\n'),
+        exited.then(() => false),
+      ]);
+      expect(reached).toBe(true);
+      expect(ledger.approve([source()], 'sheet')).toBe('unavailable');
+      expect(existsSync(path)).toBe(false);
+    } finally {
+      processLock.stdin.end();
+      await exited;
+    }
+    expect(ledger.approve([source()], 'sheet')).toBe('saved');
   });
 
   it('preserves tombstone space even when a new notice would otherwise fit', () => {

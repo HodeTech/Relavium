@@ -1,14 +1,20 @@
+import { scrubSecrets } from '@relavium/llm';
+
 import type { InstructionSkipReason, InstructionSource } from '../instructions/discover.js';
+import type { InstructionConsentRequest } from '../instructions/loader.js';
 import { formatTokensCompact } from '../render/notation.js';
 import {
+  instructionApprovalDisclosure,
   instructionDiffCount,
   instructionDiffRows,
   instructionDisplayText,
   instructionSize,
 } from '../render/tui/instruction-consent-card.js';
-import type { ContextReading, ContextRow } from './context-port.js';
+import { MEMORY_OFF_CONTEXT, type ContextReading, type ContextRow } from './context-port.js';
 import type { PopupContent, PopupListRow, PopupOrigin } from './frame-model.js';
-import type { PopupSpec } from './popup-reducer.js';
+import { POPUP_FLOOR, popupInnerWidth } from './geometry.js';
+import type { PopupSpec, PopupStep } from './popup-reducer.js';
+import { wrapPopupText } from './popup-text.js';
 
 export const CONTEXT_STEP = { list: 0, detail: 1, withdraw: 2 } as const;
 export const CONTEXT_LOADING: PopupContent = {
@@ -16,6 +22,7 @@ export const CONTEXT_LOADING: PopupContent = {
   what: 'Reading this chat’s instructions',
 };
 const RELOAD = { key: 'r', verb: 'reload' } as const;
+export const CONTEXT_RETRY = [RELOAD];
 const COPY = { key: 'c', verb: 'copy report' } as const;
 const APPROVE = { key: 'a', verb: 'approve this text', short: 'approve' } as const;
 const WITHDRAW = { key: 't', verb: 'withdraw approval', short: 'withdraw' } as const;
@@ -38,6 +45,7 @@ const SKIPPED: Readonly<Record<InstructionSkipReason, string>> = {
 };
 
 export function contextHeading(reading: ContextReading): string {
+  if (reading.memoryOff === true) return MEMORY_OFF_CONTEXT;
   const { snapshot, totals, budget } = reading;
   if (snapshot?.off === 'by_choice') return 'Instructions off for this chat (--no-instructions).';
   if (snapshot?.off === 'disabled') return 'Instructions off in your global settings.';
@@ -149,19 +157,81 @@ export function contextDetail(row: ContextRow, reading: ContextReading): PopupCo
     }
     if (row.changed)
       lines.push('Changed on disk. Reload from the report to consider the new text.');
+    if (reading.snapshot?.ledger?.kind === 'unavailable')
+      lines.push('Saved approvals could not be checked.');
     if (row.diff?.kind === 'known') {
       lines.push(
         `Drift ${instructionDiffCount(row.diff)} lines · limit ${NUMBER.format(reading.driftLimit ?? 0)}`,
       );
-      if (row.diff.changed !== 0) lines.push('Since approval', ...instructionDiffRows(row.diff));
+      if (row.diff.changed !== 0)
+        lines.push('Loaded text since approval', ...instructionDiffRows(row.diff));
     } else if (row.entry.status === 'loaded' && row.entry.verdict.kind === 'auto_accepted') {
       lines.push('The approved copy is unavailable for comparison.');
     }
+    const diskDiff = row.diskDiff?.();
+    if (diskDiff?.kind === 'known' && diskDiff.changed !== 0)
+      lines.push('Disk text since approval', ...instructionDiffRows(diskDiff));
+    else if (row.changed && diskDiff?.kind === 'unknown')
+      lines.push('Disk edits exceed the bounded comparison.');
+    if (row.modelText !== undefined) {
+      lines.push('', 'Model-bound text', ...scrubSecrets(row.modelText).split('\n'));
+    } else if (row.entry.status === 'loaded') {
+      lines.push('This file’s text is outside the current request budget.');
+    }
   }
-  return { kind: 'report', lines };
+  return {
+    kind: 'report',
+    lines: lines.flatMap((line) => wrapPopupText(instructionDisplayText(line))),
+  };
+}
+
+export function contextApprovalSpec(
+  request: InstructionConsentRequest,
+  origin: PopupOrigin,
+): PopupSpec | undefined {
+  const source = request.questions[0]?.source;
+  if (
+    request.purpose !== 'approve_current' ||
+    request.questions.length !== 1 ||
+    source === undefined
+  )
+    return undefined;
+  const width = popupInnerWidth(POPUP_FLOOR.columns, 'standard');
+  const lines = [
+    ...instructionApprovalDisclosure(request, width),
+    'SHA-256',
+    ...wrapPopupText(source.sha256, width),
+    ...(request.ledgerUnreadable ? ['Saved approvals could not be checked.'] : []),
+  ];
+  const steps: PopupStep[] = [];
+  // These short pages fit both hosts at the terminal floor. The host verifies their actual fit.
+  for (let start = 0; start < lines.length; start += 4) {
+    steps.push({
+      name: 'Review',
+      content: { kind: 'report', lines: lines.slice(start, start + 4) },
+      enter: start + 4 < lines.length ? 'next page' : 'continue',
+      wholeReport: true,
+      exitVerb: start === 0 ? 'cancel' : 'back',
+    });
+  }
+  steps.push({
+    name: 'Approve',
+    content: {
+      kind: 'report',
+      lines: [
+        'Save approval for the exact file and target you reviewed.',
+        'Approval covers the whole file, including any budget cuts.',
+        'Headless runs can use this version without asking.',
+      ],
+    },
+    holds: 'chord',
+    chord: { verb: 'approve', deny: 'cancel' },
+  });
+  return { id: 'context-approve', title: 'Approve instructions', origin, steps };
 }
 
 export function withdrawInstructionLine(source: InstructionSource): PopupContent {
+  const width = popupInnerWidth(POPUP_FLOOR.columns, 'standard');
   return {
     kind: 'report',
     lines: [
@@ -169,7 +239,7 @@ export function withdrawInstructionLine(source: InstructionSource): PopupContent
       source.layer === 'global'
         ? 'Future headless runs will ask for a fresh approval. Interactive chats still use your global instructions.'
         : 'This chat will drop the file before its next turn. A new load will ask for approval.',
-    ],
+    ].flatMap((line) => wrapPopupText(line, width)),
   };
 }
 
@@ -187,7 +257,7 @@ export function contextSpec(origin: PopupOrigin): PopupSpec {
         content: { kind: 'report', lines: [] },
         back: CONTEXT_STEP.list,
         holds: 'chord',
-        chord: { verb: 'withdraw', key: 'enter' },
+        chord: { verb: 'withdraw', key: 'enter', armedBy: 't' },
         exitVerb: 'cancel',
       },
     ],

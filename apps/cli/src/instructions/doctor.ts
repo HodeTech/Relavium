@@ -130,8 +130,8 @@ export function checkInstructions(options: {
   const stale = new Set<string>();
   if (root.via !== 'none' && sources.some((source) => source.layer !== 'global')) {
     const facts = [
-      projectFacts(root.root),
-      ...(root.cwd === root.root ? [] : [projectFacts(root.cwd)]),
+      projectFacts(root.root, home),
+      ...(root.cwd === root.root ? [] : [projectFacts(root.cwd, home)]),
     ];
     const offered = {
       scripts: new Set(facts.flatMap(({ scripts }) => [...scripts])),
@@ -182,7 +182,8 @@ export function checkInstructions(options: {
     ),
   );
   const local = files.filter((file) => file.layer === 'local');
-  const gitignore = local.length === 0 ? '' : (readProjectFact(root.root, '.gitignore') ?? '');
+  const gitignore =
+    local.length === 0 ? '' : (readProjectFact(root.root, home, '.gitignore') ?? '');
   const notIgnored = local.find((file) => !localIgnored(file.path, gitignore));
   items.push(
     check(

@@ -49,7 +49,7 @@ function cutBody(text: string, tokens: number): string {
   const preceding = text.charCodeAt(boundary - 1);
   if (preceding >= 0xd800 && preceding <= 0xdbff) boundary -= 1;
   const whole = text.lastIndexOf('\n', boundary);
-  return text.slice(0, whole < 0 ? boundary : whole);
+  return text.slice(0, whole <= 0 ? boundary : whole);
 }
 
 /** Select by proximity and render by specificity. Input order breaks ties for operator extras. */

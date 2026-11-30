@@ -48,7 +48,6 @@ interface InstructionCardQuestion {
 
 export interface InstructionCardRequest {
   readonly questions: readonly InstructionCardQuestion[];
-  readonly purpose: InstructionConsentRequest['purpose'];
   readonly ledgerUnreadable: boolean;
 }
 
@@ -185,7 +184,6 @@ function containsHiddenPath(source: InstructionSource): boolean {
 /** The view store sees display material only. Raw consent snapshots stay with the loader. */
 export function prepareInstructionCard(request: InstructionConsentRequest): InstructionCardRequest {
   return {
-    purpose: request.purpose,
     ledgerUnreadable: request.ledgerUnreadable,
     questions: request.questions.map(({ source, verdict, tokensRead }) => {
       const name = sourceName(source);
@@ -206,6 +204,22 @@ export function prepareInstructionCard(request: InstructionConsentRequest): Inst
       };
     }),
   };
+}
+
+/** The report's approval step uses the same scrubbed identity and findings as the consent sheet. */
+export function instructionApprovalDisclosure(
+  request: InstructionConsentRequest,
+  width: number,
+): readonly string[] {
+  const question = prepareInstructionCard(request).questions[0];
+  if (question === undefined) return [];
+  return [
+    ...disclosures({ ...question, diffRows: [] }, width),
+    ...wrapWords(
+      instructionSize(question.size) + ' · ' + COUNT.format(question.tokens) + ' estimated tokens',
+      width,
+    ),
+  ];
 }
 
 export function openInstructionCard(request: InstructionCardRequest): InstructionCardState {
@@ -232,7 +246,6 @@ export function projectInstructionCard(
   const width = Math.max(1, Math.min(96, size.cols - 2));
   const bodyRows = reviewRows(size.rows);
   const questions = card.request.questions;
-  const current = card.request.purpose === 'approve_current';
   if (card.screen === 'text' && card.textReview !== undefined) {
     const page = toolReviewPage(card.textReview, width, bodyRows + 3, 3);
     const position = page?.position;
@@ -294,9 +307,7 @@ export function projectInstructionCard(
 
   const required: string[] = [];
   const rows = [
-    current
-      ? 'Approve these instructions for future headless runs?'
-      : `${COUNT.format(questions.length)} instruction ${questions.length === 1 ? 'file needs' : 'files need'} your approval`,
+    `${COUNT.format(questions.length)} instruction ${questions.length === 1 ? 'file needs' : 'files need'} your approval`,
     'Files give advice to this chat. They grant no permissions.',
   ];
   if (card.request.ledgerUnreadable) rows.push('Saved approvals could not be read.');
@@ -338,10 +349,10 @@ export function projectInstructionCard(
       ...(pending
         ? []
         : [{ keys: 'Ctrl+Y', verb: hidden ? 'Approve anyway' : 'Approve', ...waitMark(locked) }]),
-      { keys: 'Ctrl+N', verb: current ? 'Keep current approval' : 'Skip this session' },
+      { keys: 'Ctrl+N', verb: 'Skip this session' },
       { keys: 'v', verb: pending ? 'review details' : 'read the text' },
     ],
-    current ? exitKey.close(['Esc', 'Ctrl+C'], 'cancel') : exitKey.decide('skips this session'),
+    exitKey.decide('skips this session'),
     width,
     displayWidth,
   );
@@ -358,8 +369,7 @@ export function reduceInstructionKey(
   input: string,
   key: ChatKey,
 ): InstructionKeyResult {
-  if (key.ctrl === true && key.meta !== true && input === 'c')
-    return { kind: card.request.purpose === 'approve_current' ? 'skip' : 'interrupt' };
+  if (key.ctrl === true && key.meta !== true && input === 'c') return { kind: 'interrupt' };
   if (card.screen === 'sheet') {
     if (key.escape === true || (key.ctrl === true && key.meta !== true && input === 'n'))
       return { kind: 'skip' };

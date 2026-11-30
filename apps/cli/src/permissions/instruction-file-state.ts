@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import { dirname, sep } from 'node:path';
 
+import { canonicalProjectPath, globalConfigDir } from '../config/paths.js';
 import { isProtectedPath } from '../engine/tool-host/fs.js';
 
 export const MAX_INSTRUCTION_BYTES = 256 * 1024;
@@ -29,6 +30,7 @@ interface ProjectJail {
   readonly kind: 'project';
   readonly root: string;
   readonly directory: BigIntStats;
+  readonly canonicalOperatorDir: string;
 }
 
 export interface CheckedInstructionRoute {
@@ -62,11 +64,18 @@ function inProject(root: string, canonicalTarget: string): boolean {
   return canonicalTarget.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
 }
 
-export function inspectProjectJail(root: string): ProjectJail | undefined {
+export function inspectProjectJail(root: string, home: string): ProjectJail | undefined {
   try {
+    const canonicalOperatorDir = canonicalProjectPath(globalConfigDir(home));
+    if (
+      canonicalOperatorDir === undefined ||
+      root === canonicalOperatorDir ||
+      inProject(canonicalOperatorDir, root)
+    )
+      return undefined;
     const directory = lstatSync(root, { bigint: true });
     if (directory.isDirectory() && realpathSync.native(root) === root)
-      return { kind: 'project', root, directory };
+      return { kind: 'project', root, directory, canonicalOperatorDir };
   } catch {
     // A missing or inaccessible root cannot establish a project boundary.
   }
@@ -82,31 +91,51 @@ function sameRoot(jail: ProjectJail): boolean {
   return current.isDirectory() && sameIdentity(jail.directory, current);
 }
 
+function projectSourceAllowed(jail: ProjectJail, path: string): boolean {
+  return (
+    inProject(jail.root, path) &&
+    !isProtectedPath(path) &&
+    path !== jail.canonicalOperatorDir &&
+    !inProject(jail.canonicalOperatorDir, path)
+  );
+}
+
+/** A different realpath spelling can be a case alias. Only checked filesystem links are links. */
+function containsDirectoryLink(path: string, root: string): boolean {
+  let parent = dirname(path);
+  while (parent !== root) {
+    if (lstatSync(parent).isSymbolicLink()) return true;
+    parent = dirname(parent);
+  }
+  return false;
+}
+
 /** Resolve a regular source under its actual boundary, without opening the file or reading any bytes. */
 export function inspectInstructionPath(path: string, jail: InstructionJail): InstructionRoute {
   try {
+    if (jail.kind === 'project' && !projectSourceAllowed(jail, path))
+      return skipped('outside_root');
     const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
     if (entry === undefined) return { kind: 'absent' };
     if (!entry.isFile() && !entry.isSymbolicLink()) return skipped('not_regular');
-    if (jail.kind === 'project' && (!inProject(jail.root, path) || isProtectedPath(path)))
-      return skipped('outside_root');
     let real: string;
     try {
       real = realpathSync.native(path);
     } catch {
       return skipped(entry.isSymbolicLink() ? 'outside_root' : 'unreadable');
     }
+    let linked = entry.isSymbolicLink();
     if (jail.kind === 'project') {
-      if (!inProject(jail.root, real) || isProtectedPath(real) || !sameRoot(jail))
-        return skipped('outside_root');
+      if (!projectSourceAllowed(jail, real) || !sameRoot(jail)) return skipped('outside_root');
+      if (!linked && path !== real) linked = containsDirectoryLink(path, jail.root);
     } else {
       const stateDir = lstatSync(jail.operatorDir, { bigint: true });
       if (
-        entry.isSymbolicLink() ||
-        path !== real ||
-        dirname(real) !== jail.operatorDir ||
+        linked ||
         !stateDir.isDirectory() ||
         !operatorOwned(stateDir) ||
+        dirname(path) !== jail.operatorDir ||
+        dirname(real) !== realpathSync.native(jail.operatorDir) ||
         !operatorOwned(entry) ||
         entry.nlink !== 1n
       )
@@ -115,8 +144,10 @@ export function inspectInstructionPath(path: string, jail: InstructionJail): Ins
     const stat =
       path === real && !entry.isSymbolicLink() ? entry : lstatSync(real, { bigint: true });
     if (!stat.isFile()) return skipped('not_regular');
+    if (!entry.isSymbolicLink() && !sameIdentity(entry, stat))
+      return skipped('changed_while_reading');
     if (stat.nlink < 1n || (stat.nlink > 1n && stat.ino === 0n)) return skipped('outside_root');
-    return { kind: 'checked', path, real, linked: entry.isSymbolicLink() || path !== real, stat };
+    return { kind: 'checked', path, real, linked, stat };
   } catch {
     return skipped('unreadable');
   }

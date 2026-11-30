@@ -16,7 +16,7 @@ import {
 } from './owned-state.js';
 
 const BASELINE_DIRECTORY = 'instruction-baselines-v1';
-const MAX_BASELINES = 128;
+export const MAX_INSTRUCTION_BASELINES = 128;
 const MAX_ENTRIES = 256;
 const DAY_MS = 86_400_000;
 const COLLECTION_MS = 5;
@@ -38,6 +38,10 @@ function baselineFile(
   corrupt?: () => void,
 ): Uint8Array | undefined {
   return withStateFile(directory, digest, 'read', (file) => {
+    if (file.stat.size > MAX_INSTRUCTION_BYTES) {
+      corrupt?.();
+      return undefined;
+    }
     const { bytes, stat } = readStateFile(file, MAX_INSTRUCTION_BYTES);
     if (contentHash(bytes) !== digest) {
       corrupt?.();
@@ -116,8 +120,12 @@ export function removeCorruptInstructionBaseline(
   const directory = instructionStateChild(state, BASELINE_DIRECTORY, false);
   if (directory === undefined) return;
   withStateFile(directory, digest, 'read', (file) => {
-    const { bytes, stat } = readStateFile(file, MAX_INSTRUCTION_BYTES);
-    if (contentHash(bytes) === digest) return;
+    const read =
+      file.stat.size > MAX_INSTRUCTION_BYTES
+        ? undefined
+        : readStateFile(file, MAX_INSTRUCTION_BYTES);
+    if (read !== undefined && contentHash(read.bytes) === digest) return;
+    const stat = read?.stat ?? file.stat;
     assertStateFilePath(directory, file.path, stat);
     unlinkSync(file.path);
   });
@@ -132,7 +140,7 @@ function makeRoom(
   const entries = listBaselines(directory, performance.now() + COLLECTION_MS);
   if (entries === undefined) return false;
   let count = entries.filter(({ pending }) => !pending).length;
-  if (count < MAX_BASELINES) return true;
+  if (count < MAX_INSTRUCTION_BASELINES) return true;
   const candidates = entries
     .filter(({ name, pending }) => !pending && !keep.has(name))
     .sort((a, b) => {
@@ -142,7 +150,7 @@ function makeRoom(
     });
   for (const entry of candidates) {
     if (removeBaseline(directory, entry.name)) count -= 1;
-    if (count < MAX_BASELINES) return true;
+    if (count < MAX_INSTRUCTION_BASELINES) return true;
   }
   return false;
 }
@@ -167,6 +175,7 @@ export function publishInstructionBaseline(
   if (baselineFile(directory, digest) !== undefined) {
     // Re-sync the final directory before reusing an entry left by an interrupted approval.
     syncStateDirectory(directory);
+    syncStateDirectory(state);
     return true;
   }
   removeBaseline(directory, digest);

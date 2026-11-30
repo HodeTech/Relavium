@@ -336,7 +336,7 @@ describe('chatCommand', () => {
         ...d,
         ...INERT_HOIST,
         invocation: f.invocation,
-        io: { ...d.io, stdoutIsTty: true },
+        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
         jobControlLifecycle: {
           supported: true,
           onSuspend: (callback) => {
@@ -471,7 +471,7 @@ describe('chatCommand', () => {
       { agent: undefined },
       {
         ...d,
-        io: { ...d.io, stdoutIsTty: true },
+        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
         writeControl: (sequence) => writes.push(sequence),
         lifecycle: {
           onProcessExit: () => () => undefined,
@@ -1561,7 +1561,7 @@ describe('chatCommand', () => {
     const { d } = deps([], [textTurn('sonnet reply'), textTurn('opus reply')]);
     seedCatalogModel(client.db, 'anthropic', DEFAULT_CHAT_MODEL);
     seedCatalogModel(client.db, 'anthropic', 'claude-opus-4-8');
-    const interactiveIo = { ...d.io, stdoutIsTty: true };
+    const interactiveIo = { ...d.io, stdoutIsTty: true, stdinIsTty: true };
     const views: (string | undefined)[] = [];
     let call = 0;
     const reseatThenExit: ChatDriver = async (ctx) => {
@@ -1680,7 +1680,7 @@ describe('chatCommand', () => {
     const { d } = deps([], [textTurn('x')]);
     const { notices, err } = await budgetWarningDuringSession({
       ...INERT_HOIST,
-      io: { ...d.io, stdoutIsTty: true }, // interactive ⇒ the ink driver renders the view store
+      io: { ...d.io, stdoutIsTty: true, stdinIsTty: true }, // interactive ⇒ the ink driver renders the view store
     });
     expect(notices.some((t) => t.includes('budget warning'))).toBe(true); // routed to the transcript
     expect(err).not.toContain('budget warning'); // …and NOT to raw stderr (the alt buffer would eat it)
@@ -1701,7 +1701,7 @@ describe('chatCommand', () => {
         {
           ...d,
           ...INERT_HOIST,
-          io: { ...d.io, stdoutIsTty: tty },
+          io: { ...d.io, stdoutIsTty: tty, stdinIsTty: tty },
           global: { ...d.global, json },
           buildSession: (options) => {
             notify = options.onEffectAttention;
@@ -1762,7 +1762,7 @@ describe('chatCommand', () => {
       {
         ...d,
         ...INERT_HOIST,
-        io: { ...d.io, stdoutIsTty: tty },
+        io: { ...d.io, stdoutIsTty: tty, stdinIsTty: tty },
         global: { ...d.global, json },
         buildSession: async (options) => {
           expect(options.onEffectAttention).toBeTypeOf('function');
@@ -1887,6 +1887,7 @@ describe('chatCommand', () => {
           io: {
             ...d.io,
             stdoutIsTty: tty,
+            stdinIsTty: tty,
             nativeStdout: stdout,
             nativeStderr: stdout,
             nativeStdin: stdin,
@@ -2065,6 +2066,7 @@ describe('chatCommand', () => {
           io: {
             ...d.io,
             stdoutIsTty: true,
+            stdinIsTty: true,
             nativeStdout: stdout,
             nativeStderr: stdout,
             nativeStdin: stdin,
@@ -2242,6 +2244,7 @@ describe('chatCommand', () => {
           io: {
             ...d.io,
             stdoutIsTty: true,
+            stdinIsTty: true,
             nativeStdout: stdout,
             nativeStderr: stdout,
             nativeStdin: stdin,
@@ -2569,7 +2572,7 @@ describe('chatCommand', () => {
         {
           ...d,
           ...INERT_HOIST,
-          io: { ...d.io, stdoutIsTty: true },
+          io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
           drive: async (ctx) => {
             ctx.startSession();
             app = render(
@@ -2782,7 +2785,7 @@ describe('chatCommand', () => {
       {
         ...a.d,
         ...recA.hoist,
-        io: { ...a.d.io, stdoutIsTty: true },
+        io: { ...a.d.io, stdoutIsTty: true, stdinIsTty: true },
         openSessionStore: () => ({ store: a.store, db: client.db, close: () => undefined }),
         drive: exitDrive,
       },
@@ -2799,7 +2802,7 @@ describe('chatCommand', () => {
         ...b.d,
         uuid: () => randomUUID(),
         ...recB.hoist,
-        io: { ...b.d.io, stdoutIsTty: true },
+        io: { ...b.d.io, stdoutIsTty: true, stdinIsTty: true },
         global: { ...globalOptions(cwd), noAltScreen: true },
         openSessionStore: () => ({ store: b.store, db: client.db, close: () => undefined }),
         drive: exitDrive,
@@ -2836,7 +2839,7 @@ describe('chatCommand', () => {
         {
           ...f.d,
           ...rec.hoist,
-          io: { ...f.d.io, stdoutIsTty: true },
+          io: { ...f.d.io, stdoutIsTty: true, stdinIsTty: true },
           global: {
             ...globalOptions(cwd),
             ...(mode === 'preference'
@@ -2883,7 +2886,7 @@ describe('chatCommand', () => {
       {
         ...a.d,
         ...recA.hoist,
-        io: { ...a.d.io, stdoutIsTty: true },
+        io: { ...a.d.io, stdoutIsTty: true, stdinIsTty: true },
         openSessionStore: () => ({ store: a.store, db: client.db, close: () => undefined }),
         drive: exitDrive,
       },
@@ -2898,7 +2901,7 @@ describe('chatCommand', () => {
         ...b.d,
         uuid: () => randomUUID(),
         ...recB.hoist,
-        io: { ...b.d.io, stdoutIsTty: true },
+        io: { ...b.d.io, stdoutIsTty: true, stdinIsTty: true },
         global: { ...globalOptions(cwd), noMouse: true },
         openSessionStore: () => ({ store: b.store, db: client.db, close: () => undefined }),
         drive: exitDrive,
@@ -2926,7 +2929,7 @@ describe('chatCommand', () => {
       {
         ...c.d,
         ...rec.hoist,
-        io: { ...c.d.io, stdoutIsTty: true },
+        io: { ...c.d.io, stdoutIsTty: true, stdinIsTty: true },
         global: { ...globalOptions(cwd), configPath: cfg },
         openSessionStore: () => ({ store: c.store, db: client.db, close: () => undefined }),
         drive: exitDrive,
@@ -2977,7 +2980,7 @@ describe('chatCommand', () => {
     seedCatalogModel(client.db, 'anthropic', 'claude-opus-4-8');
     const cfg = join(cwd, 'alt-reseat.toml');
     writeFileSync(cfg, '[preferences]\nalt_screen = true\n');
-    const interactiveIo = { ...d.io, stdoutIsTty: true }; // a reseat is TTY-interactive only (onReseat wired)
+    const interactiveIo = { ...d.io, stdoutIsTty: true, stdinIsTty: true }; // a reseat is TTY-interactive only (onReseat wired)
     const alts: (boolean | undefined)[] = [];
     let call = 0;
     const reseatThenExit: ChatDriver = async (ctx) => {
@@ -3058,7 +3061,7 @@ describe('chatCommand', () => {
       {
         ...d,
         ...INERT_HOIST,
-        io: { ...d.io, stdoutIsTty: true },
+        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
         global: { ...globalOptions(cwd), configPath: cfg },
         drive: reseatThenExit,
       },
@@ -3099,7 +3102,7 @@ describe('chatCommand', () => {
       {
         ...d,
         ...INERT_HOIST,
-        io: { ...d.io, stdoutIsTty: true },
+        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
         global: { ...globalOptions(cwd), configPath: cfg },
         drive: reseatThenExit,
       },
@@ -3132,7 +3135,7 @@ describe('chatCommand', () => {
       {
         ...d,
         ...INERT_HOIST,
-        io: { ...d.io, stdoutIsTty: true },
+        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
         global: { ...globalOptions(cwd), configPath: cfg },
         drive: clearThenExit,
       },
@@ -3230,7 +3233,7 @@ describe('chatCommand', () => {
     expect(
       await chatCommand(
         { agent: undefined },
-        { ...d, ...INERT_HOIST, io: { ...d.io, stdoutIsTty: true }, drive },
+        { ...d, ...INERT_HOIST, io: { ...d.io, stdoutIsTty: true, stdinIsTty: true }, drive },
       ),
     ).toBe(EXIT_CODES.chatEnded);
     expect(driveCount).toBe(2);
@@ -3243,7 +3246,7 @@ describe('chatCommand', () => {
     const sonnetId = seedCatalogModel(client.db, 'anthropic', DEFAULT_CHAT_MODEL);
     const opusId = seedCatalogModel(client.db, 'anthropic', 'claude-opus-4-8');
     // A live reseat is TTY-interactive only (like `/clear`), so `onReseat` is wired only on an interactive io.
-    const interactiveIo = { ...d.io, stdoutIsTty: true };
+    const interactiveIo = { ...d.io, stdoutIsTty: true, stdinIsTty: true };
     const seen: string[] = [];
     const intros: (string | undefined)[] = [];
     let call = 0;
@@ -3301,7 +3304,7 @@ describe('chatCommand', () => {
 
   it('/models reseat whose rebuild fails surfaces the resumable prior session and ends cleanly (ADR-0059)', async () => {
     const { d, err, store } = deps([], [textTurn('hi there')]);
-    const interactiveIo = { ...d.io, stdoutIsTty: true };
+    const interactiveIo = { ...d.io, stdoutIsTty: true, stdinIsTty: true };
     // The reseat's resumed build REJECTS (e.g. a transient MCP/key fault binding the new model).
     const buildResumedSession: typeof buildResumedChatSession = () =>
       Promise.reject(new Error('reseat build failed'));
@@ -3666,6 +3669,7 @@ describe('chatCommand', () => {
           io: {
             ...d.io,
             stdoutIsTty: true,
+            stdinIsTty: true,
             env: { EDITOR: `"${process.execPath}" "${script}" "${marker}" "${release}"` },
           },
           drive,
@@ -3738,7 +3742,7 @@ describe('chatCommand', () => {
         ...d,
         ...INERT_HOIST,
         invocation,
-        io: { ...d.io, stdoutIsTty: true },
+        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
         drive,
         // Keep the production consent gate untouched. Fake only the post-consent connection.
         buildSession: async (options) => {
@@ -3883,7 +3887,13 @@ describe('chatCommand', () => {
       const { d } = deps([], []);
       await chatCommand(
         { agent: undefined },
-        { ...d, ...INERT_HOIST, io: { ...d.io, stdoutIsTty: true }, drive: capture, ...over },
+        {
+          ...d,
+          ...INERT_HOIST,
+          io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+          drive: capture,
+          ...over,
+        },
       );
       if (live === undefined) throw new Error('the driver never ran');
       return live;
@@ -4307,7 +4317,7 @@ describe('chatResumeCommand (2.N)', () => {
           ...d,
           invocation,
           ...INERT_HOIST,
-          io: { ...d.io, stdoutIsTty: true },
+          io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
           drive,
           buildResumedSession: async (options) => {
             await witnessNativeToolProcess(
@@ -4858,10 +4868,21 @@ describe('makePlainPrinter', () => {
 
 describe('chatIsInteractive (the High-9 deadlock derivation — mirrors selectChatDriver`s ink-mount)', () => {
   it('is true ONLY for a TTY without --json; false when piped OR --json (a dropped `!` would break this)', () => {
-    expect(chatIsInteractive({ stdoutIsTty: true, env: {} }, { json: false })).toBe(true); // ink mounts → can prompt
-    expect(chatIsInteractive({ stdoutIsTty: false, env: {} }, { json: false })).toBe(false); // piped → reject-immediately
-    expect(chatIsInteractive({ stdoutIsTty: true, env: {} }, { json: true })).toBe(false); // --json → reject-immediately
-    expect(chatIsInteractive({ stdoutIsTty: false, env: {} }, { json: true })).toBe(false);
+    expect(
+      chatIsInteractive({ stdoutIsTty: true, stdinIsTty: true, env: {} }, { json: false }),
+    ).toBe(true); // ink mounts → can prompt
+    expect(
+      chatIsInteractive({ stdoutIsTty: true, stdinIsTty: false, env: {} }, { json: false }),
+    ).toBe(false);
+    expect(
+      chatIsInteractive({ stdoutIsTty: false, stdinIsTty: true, env: {} }, { json: false }),
+    ).toBe(false); // piped → reject-immediately
+    expect(
+      chatIsInteractive({ stdoutIsTty: true, stdinIsTty: true, env: {} }, { json: true }),
+    ).toBe(false); // --json → reject-immediately
+    expect(
+      chatIsInteractive({ stdoutIsTty: false, stdinIsTty: true, env: {} }, { json: true }),
+    ).toBe(false);
   });
 
   it.each([
@@ -4872,8 +4893,12 @@ describe('chatIsInteractive (the High-9 deadlock derivation — mirrors selectCh
     [{ CI: '0' }, true],
     [{ CONTINUOUS_INTEGRATION: 'true' }, true],
   ])('uses the shared output policy for a TTY with env=%j', (env, expected) => {
-    expect(chatIsInteractive({ stdoutIsTty: true, env }, { json: false })).toBe(expected);
-    expect(chatIsInteractive({ stdoutIsTty: true, env }, { json: true })).toBe(false);
+    expect(chatIsInteractive({ stdoutIsTty: true, stdinIsTty: true, env }, { json: false })).toBe(
+      expected,
+    );
+    expect(chatIsInteractive({ stdoutIsTty: true, stdinIsTty: true, env }, { json: true })).toBe(
+      false,
+    );
   });
 });
 

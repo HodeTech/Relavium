@@ -35,6 +35,7 @@ export const LOCAL_INSTRUCTION_FILE = 'AGENTS.local.md';
 export const GLOBAL_INSTRUCTION_PATH = '~/.relavium/AGENTS.md';
 export const GLOBAL_INSTRUCTION_ROOT = '0'.repeat(64);
 export const MAX_LEDGER_PATH_LENGTH = 512;
+const MAX_SESSION_ESTIMATES = 4_096;
 
 export type InstructionSkipReason =
   | InstructionReadFailure
@@ -110,6 +111,7 @@ export function instructionIdentity(stat: BigIntStats, canonicalPath: string): s
 
 function projectCandidates(
   root: WorkRoot,
+  home: string,
   directories: readonly string[],
   extras: readonly string[],
   add: (
@@ -121,7 +123,7 @@ function projectCandidates(
   ) => void,
 ): void {
   if (directories.length === 0) return;
-  const jail = inspectProjectJail(root.root);
+  const jail = inspectProjectJail(root.root, home);
   if (jail === undefined) return;
   const names = [
     ['project', PROJECT_INSTRUCTION_FILE],
@@ -144,6 +146,7 @@ function loadCandidate(
   rootKey: string,
   checkedNames: ReadonlyMap<string, CheckedInstructionRoute> | undefined,
   modelByHash: Map<string, { model: ModelBoundResult; tokens: number }>,
+  estimates: Map<string, number> | undefined,
 ): InstructionSource | SkippedInstruction {
   const { route, path, layer, depth, jail } = candidate;
   const location = { path, layer, depth, aliases };
@@ -162,7 +165,18 @@ function loadCandidate(
   let projection = modelByHash.get(sha256);
   if (projection === undefined) {
     const model = sanitizeModelBoundText(text);
-    projection = { model, tokens: estimateTextTokens(model.text) };
+    let tokens = estimates?.get(sha256);
+    if (tokens === undefined) {
+      tokens = estimateTextTokens(model.text);
+      if (estimates !== undefined) {
+        if (estimates.size >= MAX_SESSION_ESTIMATES) {
+          const oldest = estimates.keys().next().value;
+          if (oldest !== undefined) estimates.delete(oldest);
+        }
+        estimates.set(sha256, tokens);
+      }
+    }
+    projection = { model, tokens };
     modelByHash.set(sha256, projection);
   }
   const realDigest = createHash('sha256')
@@ -190,6 +204,7 @@ export function discoverInstructions(
   root: WorkRoot,
   home: string,
   config: Pick<ResolvedInstructionsConfig, 'extraFiles' | 'loadGlobal'>,
+  estimates?: Map<string, number>,
 ): DiscoveredInstructions {
   const { directories, cut } = workRootChain(root);
   const candidates: Candidate[] = [];
@@ -203,7 +218,7 @@ export function discoverInstructions(
     const route = inspectInstructionPath(absolutePath, jail);
     if (route.kind !== 'absent') candidates.push({ layer, path, depth, absolutePath, jail, route });
   };
-  projectCandidates(root, directories, config.extraFiles, add);
+  projectCandidates(root, home, directories, config.extraFiles, add);
   if (config.loadGlobal) {
     let operatorDir: string | undefined;
     try {
@@ -256,6 +271,7 @@ export function discoverInstructions(
         layer === 'global' ? GLOBAL_INSTRUCTION_ROOT : root.key,
         group?.names,
         modelByHash,
+        estimates,
       ),
     );
   }

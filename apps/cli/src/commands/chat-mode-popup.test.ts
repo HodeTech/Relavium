@@ -130,7 +130,7 @@ function deps(drive: ChatDriver, interactive = true): ChatCommandDeps {
   return {
     ...inertTerminal,
     keychain,
-    io: { ...io, stdoutIsTty: interactive },
+    io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
     global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
     providers: scriptedResolver([]),
     openSessionStore: () => ({ store, db: client.db, close: () => undefined }),

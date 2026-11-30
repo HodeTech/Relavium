@@ -3,7 +3,14 @@ import type { InstructionSource } from '../instructions/discover.js';
 import { savedInstructionConsent } from '../instructions/ledger.js';
 import type { InstructionApproval } from '../instructions/ledger-records.js';
 import type { InstructionLineDiff } from '../instructions/line-diff.js';
-import type { InstructionEntry, InstructionSnapshot } from '../instructions/loader.js';
+import {
+  measureInstructions,
+  type InstructionConsentDelegate,
+  type InstructionEntry,
+  type InstructionSnapshot,
+} from '../instructions/loader.js';
+
+export const MEMORY_OFF_CONTEXT = 'Memory is off for this chat. No workspace context is sent.';
 
 export interface ContextRow {
   readonly entry: InstructionEntry;
@@ -15,9 +22,12 @@ export interface ContextRow {
   readonly exact?: InstructionApproval | undefined;
   readonly baseline?: InstructionApproval | undefined;
   readonly diff?: InstructionLineDiff | undefined;
+  readonly modelText?: string | undefined;
+  readonly diskDiff?: () => InstructionLineDiff | undefined;
 }
 
 export interface ContextReading {
+  readonly memoryOff?: true | undefined;
   readonly snapshot: InstructionSnapshot | undefined;
   readonly rows: readonly ContextRow[];
   readonly budget: number | undefined;
@@ -27,12 +37,12 @@ export interface ContextReading {
 }
 
 export interface ContextPort {
-  readonly announce?: (text: string) => void;
   readonly read: () => Promise<ContextReading>;
   readonly reload: (beforeConsent: () => void) => Promise<void>;
   readonly approve: (
     source: InstructionSource,
-    beforeConsent: () => void,
+    confirm: InstructionConsentDelegate,
+    signal: AbortSignal,
   ) => ReturnType<InstructionSession['approveCurrent']>;
   readonly withdraw: (source: InstructionSource) => boolean;
 }
@@ -40,17 +50,33 @@ export interface ContextPort {
 export function createContextPort(
   session: InstructionSession | undefined,
   publish?: () => void,
-  announce?: (text: string) => void,
+  memoryOff?: boolean,
 ): ContextPort | undefined {
-  if (session === undefined) return undefined;
+  if (session === undefined)
+    return memoryOff === true
+      ? {
+          read: () =>
+            Promise.resolve({
+              memoryOff: true,
+              snapshot: undefined,
+              rows: [],
+              budget: undefined,
+              driftLimit: undefined,
+              reconfirmDays: 0,
+              totals: measureInstructions(undefined, new Set()),
+            }),
+          reload: () => Promise.resolve(),
+          approve: () => Promise.resolve('skipped'),
+          withdraw: () => false,
+        }
+      : undefined;
   const { loader, option } = session;
   return {
-    ...(announce === undefined ? {} : { announce }),
     read: async () => {
       await session.ready();
       const snapshot = loader.current();
       const included = new Map(snapshot?.budget?.parts.map((part) => [part.source, part]) ?? []);
-      const disk = loader.diskVersions(option);
+      const disk = loader.diskSources(option);
       const entries = [...(snapshot?.entries ?? [])].sort(
         (a, b) => b.source.depth - a.source.depth,
       );
@@ -75,16 +101,14 @@ export function createContextPort(
           ({ sha256, real }) => sha256 === source.sha256 && real === source.realDigest,
         );
         const baseline = saved?.baseline;
+        const activeApproval = exact ?? baseline;
+        const changedSource = disk.get(source.path);
+        const driftLimit = option.mode === 'off' ? 0 : option.config.silentDriftLines;
         const diff =
           entry.status === 'loaded' &&
           entry.verdict.kind === 'auto_accepted' &&
           baseline !== undefined
-            ? (entry.verdict.diff ??
-              loader.compareApproved(
-                source,
-                baseline.sha256,
-                option.mode === 'off' ? 0 : option.config.silentDriftLines,
-              ))
+            ? (entry.verdict.diff ?? loader.compareApproved(source, baseline.sha256, driftLimit))
             : undefined;
         return {
           entry,
@@ -101,6 +125,13 @@ export function createContextPort(
           exact,
           baseline,
           diff,
+          modelText: session.wasShed(source) ? undefined : part?.text,
+          ...(changed && activeApproval !== undefined && changedSource !== undefined
+            ? {
+                diskDiff: () =>
+                  loader.compareApproved(changedSource, activeApproval.sha256, driftLimit),
+              }
+            : {}),
         };
       });
       return {
@@ -116,12 +147,9 @@ export function createContextPort(
       await session.reload(beforeConsent);
       publish?.();
     },
-    approve: async (source, beforeConsent) => {
+    approve: async (source, confirm, signal) => {
       if (option.mode !== 'interactive') return 'stale';
-      const result = await session.approveCurrent(source, (request, signal) => {
-        beforeConsent();
-        return option.confirm(request, signal);
-      });
+      const result = await session.approveCurrent(source, confirm, signal);
       if (result === 'saved') publish?.();
       return result;
     },

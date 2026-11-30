@@ -89,7 +89,7 @@ describe('the /doctor port a chat driver is handed', () => {
     };
     wiredProviders = scriptedResolver([textTurn('unused')]);
     const deps: ChatCommandDeps = {
-      io: { ...io, stdoutIsTty: interactive },
+      io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
       global,
       providers: wiredProviders,
       openSessionStore: () => ({

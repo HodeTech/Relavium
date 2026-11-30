@@ -80,6 +80,7 @@ export function createAskUserPort(): AskUserPort {
         : host.requestCheckpoint(info, signal),
     instructions: async (request, signal) => {
       signal.throwIfAborted();
+      if (request.purpose !== 'load') return 'skip';
       const owner =
         host ??
         (await new Promise<CardHost>((resolve, reject) => {

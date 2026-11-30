@@ -157,7 +157,6 @@ import {
   currentStep,
   enterStep,
   foldPopupAction,
-  hasEnterLine,
   highlightedRow,
   lineAnswerKeyOf,
   lineFitsPage,
@@ -1111,7 +1110,13 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
   /** A control letter the fold read on the highlighted row: the step's command is told, unless the step is a line answered by `Enter`. */
   const runControl = (record: FrameRecord, key: string): void => {
     // In a popup whose line is answered by `Enter`, a control letter after typing arms nothing: its command is told why instead.
-    if (record.typing && hasEnterLine(record.frame.spec)) {
+    if (
+      record.typing &&
+      record.frame.spec.steps.some(
+        ({ chord }) =>
+          chord?.key === 'enter' && (chord.armedBy === undefined || chord.armedBy === key),
+      )
+    ) {
       tellRefused(record, 'typed');
       return;
     }
@@ -1152,7 +1157,12 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         closeTop(stack.length, 'interrupt');
         return;
       case 'enter': {
+        const { spec, state } = currentStep(record.frame);
+        if (spec.wholeReport === true && !lineFitsPage(state.content, pageNow(), widthNow()))
+          return;
         chord.resolved(stamp);
+        // An admitted selection or report navigation ends the previous typing sequence.
+        record.typing = false;
         const enter = record.handlers.enter;
         if (enter !== undefined) guarded(() => enter(contextOf(runId), fold.row));
         return;

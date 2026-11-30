@@ -77,7 +77,7 @@ import { formatDoctorReport, runDoctorChecks, type DoctorProbes } from '../chat/
 import type { DoctorPort } from '../popups/doctor-port.js';
 import type { Announce } from '../popups/notifications.js';
 import type { ReportMembers, ReportsPort, WorkflowsReading } from '../popups/report-port.js';
-import { createContextPort } from '../popups/context-port.js';
+import { createContextPort, MEMORY_OFF_CONTEXT } from '../popups/context-port.js';
 import {
   effortAnnouncement,
   type ModelsSettingsPort,
@@ -186,7 +186,7 @@ import { acknowledgeWrite, type CliIo } from '../process/io.js';
 import { closeQuietly, warnTeardown } from '../process/close-quietly.js';
 import type { GlobalOptions } from '../process/options.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
-import { detectOutputMode, isCiEnv } from '../process/output-mode.js';
+import { detectOutputMode, isCiEnv, isInteractiveTerminal } from '../process/output-mode.js';
 import { createAltScreenController, type AltScreenController } from '../render/alt-screen.js';
 import { displayRoots } from '../render/display-roots.js';
 import { displayPath, formatUsdExact, type DisplayPathRoots } from '../render/notation.js';
@@ -1890,19 +1890,19 @@ export interface ChatModeControl {
  * between turns; while a turn runs it only shows a notice.
  */
 /**
- * Whether the chat surface can answer an interactive approval prompt — the ink UI is mounted (stdout is a TTY
- * AND neither `--json` nor CI), the SAME condition `selectChatDriver` picks `driveInk` on. A
- * non-interactive driver (plain non-TTY / `--json`) has nothing to answer `requestApproval`, so the mode control
- * uses a reject-immediately prompt (no deadlock, High 9). Named + exported so the derivation is unit-locked.
+ * Whether the chat's terminal can both display a question and read its answer.
+ * The driver, consent and mode controls use the same capability test.
  */
 export function chatIsInteractive(
-  io: Pick<CliIo, 'stdoutIsTty' | 'env'>,
+  io: Pick<CliIo, 'stdoutIsTty' | 'stdinIsTty' | 'env'>,
   global: Pick<GlobalOptions, 'json'>,
 ): boolean {
-  return (
-    detectOutputMode({ stdoutIsTty: io.stdoutIsTty, json: global.json, ci: isCiEnv(io.env) }) ===
-    'tui'
-  );
+  return isInteractiveTerminal({
+    stdinIsTty: io.stdinIsTty,
+    stdoutIsTty: io.stdoutIsTty,
+    env: io.env,
+    json: global.json,
+  });
 }
 
 /**
@@ -1910,7 +1910,7 @@ export function chatIsInteractive(
  * and a plain or `--json` chat is scripted output that reads the shell wording (it has no `/models` to open).
  */
 export function chatNoticeSurface(
-  io: Pick<CliIo, 'stdoutIsTty' | 'env'>,
+  io: Pick<CliIo, 'stdoutIsTty' | 'stdinIsTty' | 'env'>,
   global: Pick<GlobalOptions, 'json'>,
 ): NoticeSurface {
   return noticeSurfaceOf(chatSurface(chatIsInteractive(io, global)));
@@ -2559,7 +2559,9 @@ export function createChatLineHandler(
       if ((await built.instructions?.ready()) === false) return;
       const facts = built.instructions?.facts().instructions;
       const snapshot = built.instructions?.loader.current();
-      if (snapshot?.off === 'by_choice' || snapshot?.off === 'disabled') {
+      if (built.agent.memory?.type === 'none') {
+        emitOutput(MEMORY_OFF_CONTEXT);
+      } else if (snapshot?.off === 'by_choice' || snapshot?.off === 'disabled') {
         emitOutput('Instructions are off for this chat.');
       } else if (
         facts === undefined ||
@@ -2768,6 +2770,7 @@ export function createChatLineHandler(
         emitOutput(compactionNotice(refusal));
         return;
       }
+      if ((await built.instructions?.ready()) === false || stop) return;
       // Actual first admission opens the engine moment; interactive stores observe it and the
       // onCompactionStart acknowledgement renders plain manual progress outside the turn iterator.
       // A first-pass budget refusal opens none and is reported by this command's typed result.
@@ -2959,8 +2962,10 @@ export function createChatLineHandler(
             },
           },
           help: { keys: Object.values(CHAT_KEYS) },
-          context: createContextPort(built.instructions, built.publishContextLoaded, (text) =>
-            announcer?.(text),
+          context: createContextPort(
+            built.instructions,
+            built.publishContextLoaded,
+            built.agent.memory?.type === 'none',
           ),
           // `/export` asks first (ADR-0148 §10, OD-10): where the scaffold would go, worked out and not written, then this session's own
           // `/export` write at the answer, the file named project-relative and a fault in the product's words. Nothing reaches the transcript.
