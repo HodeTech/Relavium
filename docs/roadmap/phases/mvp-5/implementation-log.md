@@ -483,3 +483,37 @@ host and fixed-profile Git ran 30 pairs per state on the same isolated macOS arm
 Git 2.54. Clean added latency was median +13.624 ms and p95 +17.047 ms, and fully modified was
 median +70.883 ms and p95 +78.101 ms. The one-path comparison was supplemental (p95 +23.320 ms
 clean and +15.562 ms fully modified). The measurements include the preflights and shared read floor.
+
+### U2 local acceptance
+
+The implementation started at `14f762c5`. Independent review corrections landed in `ecd88262` and
+`d62d0ff5`. The separate D64 reviews and follow-up fixes reached a clean security disposition on
+`5fc843e3`. The final source-backed Windows check covered both prepared command and Git paths. It
+ran inert path vectors on macOS, with no Windows terminal or launcher claim.
+
+| Acceptance area | Evidence on the code head |
+|---|---|
+| Approval policy, scopes and existing floors | `command-classifier.test.ts` pins classes, the reviewed argv corpus and an independent positive grammar. `chat-mode-kind.test.ts` pins grant order, successful dispatch, the exact grant lifetimes, file-write suspension, saved-result delivery and isolation from a failing log. Existing approval guards and terminal ownership suites passed. |
+| Replay | The `session-host.test.ts` verification loop runs both variants in all four modes using the real chat policy and a scripted provider. The built macOS CLI also ran both in tmux with the native read and edit paths, harmless process fixtures and an offline provider. S12 produced 4 cards and 8 decisions. S12B produced 5 cards and 9 decisions. The SQLite rows carried only closed decision fields. The built Home-hosted chat also ran S12B with five cards and nine SQLite records. The ADR’s aggregate queries returned the expected class counts on the temporary operator database. |
+| Read-only Git and native ownership | All 18 `git-read.test.ts` checks passed against locally built Git 2.32.0. The macOS build passed all six regular and bootstrap native witness modes. The full gate also tested the current Apple Git and the native adapter. |
+| Permission UI and bell | The permission popup preserved its compact empty view and passed the scope, history, width and legend checks. In tmux the built CLI emitted one standalone BEL and set the window flag in full screen with the setting enabled. Disabled and inline emitted zero. |
+| Storage, bounded history and retained behavior | The 0025 migration, prior writer, reader and usage trigger checks passed, as did DB sync. At 5,000 records, p95 append of 100 records was 1.459 ms and the 20-row query was 0.381 ms. The p95 decision enqueue was under 0.001 ms. |
+| Independent defensive controls | All 18 unit controls passed their fixed tests, failed their intended assertions with the single control removed on a private copy, and passed after restoration. These include classifier order and literal operands, grant precedence and write epoch, the `Ctrl+G` scope, Git's option boundary and fixed environment, the output floor, bell timing and inline suppression, and decision-sink isolation. |
+
+On the final code, 30 alternating Git pairs per condition measured +14.053 ms p95 clean and
++72.752 ms p95 with all 5,000 paths changed, against the approved +20 and +100 ms budgets. Both
+conditions retained the Git tool's checkout, config and path checks. Taking 20 alternating pairs
+per PTY cell, the added p95 was +0.811 ms for fresh Home, +1.827 ms for warm Home, +2.746 ms for
+fresh standalone chat and +3.975 ms for warm standalone chat against `e6c783be`. The local
+classifier p95 was 0.016 ms over 1,000 warm samples. Program resolution and the executable
+route check took 2.636 ms p95. Full command preparation took 4.961 ms p95 in the quieter run. The budgets and exact changes are recorded in
+[unit 2 §5](unit-2-auto-flow.md#5-performance).
+
+The still-tree `pnpm gate --keep-going` run took 33 minutes on `5fc843e3`. Workspace checks passed
+with 41,534 tests and 28 skips. The separate CI-environment run passed with 41,533 tests and 29 skips.
+Build, formatting, lint, DB sync, bundle closure, CLI smoke and acceptance, and all four standard
+mutation families passed. Enforced coverage ran 11,888 tests across 445 files with 13 skips. Aggregate
+line coverage was 95.40 percent and branch coverage was 93.04 percent.
+
+The release-package and map checks remain CI-owned because they require the release-complete native
+inventory. Real Windows and the other named terminal-emulator rows remain in the platform runbook.
