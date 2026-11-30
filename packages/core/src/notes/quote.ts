@@ -44,12 +44,39 @@ function foldSource(original: string): {
     }
     boundaries.set(width, leading + index);
     const nfc = segment.normalize('NFC');
+    if (nfc === segment) {
+      // NFC preserves every code point of this segment. An expansion is one span.
+      let foldedOffset = width;
+      let sourceOffset = leading + index;
+      for (const point of segment) {
+        boundaries.set(foldedOffset, sourceOffset);
+        foldedOffset += point.toLowerCase().length;
+        sourceOffset += point.length;
+      }
+    } else if (segment.length <= 64) {
+      // A composed segment can still contain independent boundaries on either side.
+      let rawOffset = 0;
+      for (const point of segment) {
+        rawOffset += point.length;
+        const prefix = segment.slice(0, rawOffset).normalize('NFC');
+        if (prefix + segment.slice(rawOffset).normalize('NFC') === nfc)
+          boundaries.set(width + prefix.toLowerCase().length, leading + index + rawOffset);
+      }
+    }
     normalized += nfc;
     // Context-sensitive lowercasing (such as final sigma) changes the letter, not the width.
     width += nfc.toLowerCase().length;
   }
   boundaries.set(width, leading + meaningful.length);
   return { text: normalized.toLowerCase(), boundaries };
+}
+
+function quoteFindings(raw: string): boolean {
+  return (
+    sanitizeModelBoundText(raw.replace(/[\r\n\t]/gu, ' '), {
+      singleLine: true,
+    }).findings.length > 0
+  );
 }
 
 function quoteLength(text: string): boolean {
@@ -64,7 +91,7 @@ export function verifyNoteQuote(
   | { readonly kind: 'shape' | 'no_match' }
   | { readonly kind: 'verified'; readonly evidence: VerifiedNoteQuote } {
   const wanted = normalizeNoteText(quote);
-  if (!quoteLength(quote) || !quoteLength(wanted)) return { kind: 'shape' };
+  if (!quoteLength(quote) || !quoteLength(wanted) || quoteFindings(quote)) return { kind: 'shape' };
   for (const source of newestFirst) {
     for (const original of source.segments) {
       if (!normalizeNoteText(original).includes(wanted)) continue;
@@ -79,12 +106,7 @@ export function verifyNoteQuote(
         if (start === undefined || end === undefined) continue;
         const raw = original.slice(start, end);
         const text = collapseNoteWhitespace(raw);
-        if (
-          !quoteLength(raw) ||
-          !quoteLength(text) ||
-          sanitizeModelBoundText(text, { singleLine: true }).findings.length
-        )
-          return { kind: 'shape' };
+        if (!quoteLength(raw) || !quoteLength(text) || quoteFindings(raw)) return { kind: 'shape' };
         return { kind: 'verified', evidence: { source: source.source, text } };
       }
     }
