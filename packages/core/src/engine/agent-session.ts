@@ -101,7 +101,7 @@ import type {
 import { modelVisibleDescription } from '../tools/types.js';
 import { newAskUserTurnState, type AskUserDelegate } from '../tools/ask-user.js';
 import type { NotesSessionPort } from '../notes/tools.js';
-import type { SkillSessionPort } from '../skills/tools.js';
+import { READ_SKILL_FILE, USE_SKILL, type SkillSessionPort } from '../skills/tools.js';
 import { delegateAvailable, type ToolDelegates } from '../tools/delegates.js';
 import {
   AgentTurnError,
@@ -2240,7 +2240,7 @@ export class AgentSession {
     const dispatchContext = this.#buildDispatchContext(grantedToolIds, turnPolicy);
     // Advertise-filter (ADR-0057): narrow the model-visible tool set per the host's mode (best-effort; the
     // confirm floor stays authoritative). No policy / no filter ⇒ advertise every granted tool.
-    const llmTools = buildLlmTools(
+    let llmTools = buildLlmTools(
       this.#deps.tools,
       grantedToolIds,
       dispatchContext,
@@ -2301,6 +2301,13 @@ export class AgentSession {
                 'The requested context does not fit. No message was sent.',
                 false,
               );
+            if (this.#deps.skills !== undefined && this.#requestContext?.skillCatalog !== true) {
+              grantedToolIds.delete(USE_SKILL);
+              grantedToolIds.delete(READ_SKILL_FILE);
+              llmTools = llmTools.filter(
+                ({ name }) => name !== USE_SKILL && name !== READ_SKILL_FILE,
+              );
+            }
             cacheEnabled = this.#proposeCacheMarks(plan.entries);
             return this.#decorateMessages(this.#requestContext);
           }
@@ -2378,6 +2385,21 @@ export class AgentSession {
       if (compacted.kind === 'compacted')
         prepared = prepareAgentTurnRequest({ ...params, messages: this.#turnMessages() });
       else suppressRecovery = true;
+    }
+    if (this.#deps.requiresRequestContext?.() === true && prepared.firstEntry !== undefined) {
+      const first = prepared.firstEntry;
+      const window = authoritativeContextWindow(first);
+      if (
+        window === undefined ||
+        assertMeasuredInput(prepared) +
+          preparedOutputReservation(prepared, first, this.#maxTokensEstimate) >
+          window
+      )
+        throw new AgentTurnError(
+          'validation',
+          'The requested context does not fit. No message was sent.',
+          false,
+        );
     }
     const outcome = await captureAgentTurnOutcome({ ...params, preparedRequest: prepared.request });
     if (outcome.kind === 'succeeded') return outcome.result;

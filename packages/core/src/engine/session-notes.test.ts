@@ -39,6 +39,7 @@ function rig(
   errorEcho?: string,
   context: RequestContextSource = noRequestContext,
   requireContext = false,
+  window = 1_000_000,
 ) {
   const events: SessionStreamEvent[] = [];
   const requests: LlmRequest[] = [];
@@ -79,7 +80,7 @@ function rig(
         yield { type: 'stop', stopReason: 'stop', usage };
       }
     },
-    contextLimit: () => 1_000_000,
+    contextLimit: () => window,
     managesOwnContext: () => false,
     estimateTokens: () => 0,
   };
@@ -215,6 +216,31 @@ describe('Notes at the session boundary', () => {
       true,
     );
     await session.sendMessage('This action requires the selected context.');
+    expect(requests).toEqual([]);
+    expect(events.find(({ type }) => type === 'session:turn_completed')).toMatchObject({
+      error: {
+        code: 'validation',
+        message: 'The requested context does not fit. No message was sent.',
+      },
+    });
+  });
+
+  it('checks the complete first request even when the explicitly requested frame fits its region', async () => {
+    const { session, requests, events } = rig(
+      {},
+      false,
+      undefined,
+      () => ({
+        sections: [markUntrusted('Release checklist. '.repeat(70))],
+        sectionTokens: [350],
+        tokens: 350,
+        stableCount: 0,
+        requiredContext: true,
+      }),
+      true,
+      2_048,
+    );
+    await session.sendMessage('Review these arguments. '.repeat(310));
     expect(requests).toEqual([]);
     expect(events.find(({ type }) => type === 'session:turn_completed')).toMatchObject({
       error: {

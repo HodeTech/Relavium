@@ -35,6 +35,8 @@ export interface RequestContextCapture {
   readonly privateContext?: true;
   /** The host verified that the explicitly requested source survived request fitting. */
   readonly requiredContext?: true;
+  /** The host's fitted request names at least one admitted skill. */
+  readonly skillCatalog?: true;
   readonly tail?: TailObservation;
   readonly notices?: readonly HostNotice[];
 }
@@ -80,6 +82,7 @@ export function snapshotRequestContext(capture: RequestContextCapture): RequestC
     tokens: capture.tokens,
     ...(capture.privateContext === true ? { privateContext: true } : {}),
     ...(capture.requiredContext === true ? { requiredContext: true } : {}),
+    ...(capture.skillCatalog === true ? { skillCatalog: true } : {}),
     ...(capture.tail === undefined ? {} : { tail: { ...capture.tail } }),
     ...(capture.notices === undefined
       ? {}

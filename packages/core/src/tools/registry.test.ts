@@ -1387,6 +1387,21 @@ describe('ToolRegistry — host capability, execution, cancellation', () => {
 /* --- result bounding --- */
 
 describe('ToolRegistry — model-facing result bounding', () => {
+  it('bounds a private skill result without putting it in the shared output store', async () => {
+    const spill = vi.fn(() => Promise.resolve({ ref: 'spill://private', byteLength: 4_000 }));
+    const host = stubHost({ outputStore: { spill } });
+    const out = await createToolRegistry({ tools: BUILTIN_TOOLS, host }).dispatch(
+      call('read_skill_file', { name: 'release', path: 'guide.md' }),
+      ctx({
+        readSkillFile: () => Promise.resolve('Review the example.\n'.repeat(200)),
+        limits: { maxBytes: 100, maxLines: 5 },
+      }),
+    );
+    expect(out.truncated).toBe(true);
+    expect(String(unwrapUntrusted(out.toolResult).result)).not.toContain('spill://');
+    expect(spill).not.toHaveBeenCalled();
+  });
+
   it('truncates the model-facing result while output_mapping keeps the full value', async () => {
     const big = 'z'.repeat(5000);
     const host = stubHost({

@@ -655,7 +655,7 @@ async function dispatch(
         bounded = await boundForModel(
           output,
           ctx.limits ?? DEFAULT_TOOL_RESULT_LIMITS,
-          host,
+          privatePayload ? {} : host,
           ctx.signal,
         );
         // A tool whose result carries a person's own words supplies its own content-free summary (ADR-0132 §6); the
