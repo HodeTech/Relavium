@@ -77,6 +77,7 @@ import {
 
 import {
   canonicalJson,
+  looksLikeContextOverflow,
   RelaviumError,
   SessionToolHistoryEntrySchema,
   TOOL_ACTIVITY_UNKNOWN_TOOL_ID,
@@ -887,16 +888,19 @@ function throwMappedChainError(
       usage.overflow = { error: mapped, entry };
     throw mapped;
   }
-  throw new AgentTurnError(
-    codeForLlmError(error),
+  const code = codeForLlmError(error);
+  const privateRequest =
     params.privateContext === true ||
-      request.messages.some(({ content }) =>
-        content.some((part) => part.type === 'tool_call' && isNotesTool(part.name)),
-      )
-      ? 'The model provider could not complete this request.'
-      : error.message,
-    foldRetryable(error, turnCommitted),
-  );
+    request.messages.some(({ content }) =>
+      content.some((part) => part.type === 'tool_call' && isNotesTool(part.name)),
+    );
+  let message = error.message;
+  if (privateRequest)
+    message =
+      code === 'validation' && looksLikeContextOverflow(message)
+        ? 'The request may exceed the model context window.'
+        : 'The model provider could not complete this request.';
+  throw new AgentTurnError(code, message, foldRetryable(error, turnCommitted));
 }
 
 /** Fixed surface-neutral overflow facts. Only the attempted binding may supply a window; never provider text. */

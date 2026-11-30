@@ -187,4 +187,20 @@ describe('Notes at the session boundary', () => {
       error: { message: 'The model provider could not complete this request.', retryable: false },
     });
   });
+
+  it('keeps a fixed overflow hint when private provider prose is withheld', async () => {
+    const region = 'Synthetic private context statement.';
+    const { session, events } = rig({}, false, `prompt is too long: ${region}`, () => ({
+      sections: [markUntrusted(region)],
+      sectionTokens: [8],
+      stableCount: 0,
+      tokens: 8,
+      privateContext: true,
+    }));
+    await session.sendMessage('Continue.');
+    expect(JSON.stringify(events)).not.toContain(region);
+    expect(events.find(({ type }) => type === 'session:turn_completed')).toMatchObject({
+      error: { code: 'validation', message: 'The request may exceed the model context window.' },
+    });
+  });
 });
