@@ -556,3 +556,17 @@ export {
   type NotesSessionPort,
   type NotesToolTurn,
 } from './notes/tools.js';
+export {
+  parseRuleHeader,
+  parseSkillHeader,
+  type RuleHeader,
+  type SkillHeader,
+  type SkillHeaderFault,
+} from './skills/header.js';
+export {
+  buildSkillCatalog,
+  SKILL_CATALOG_ADVISORY,
+  skillCatalogBudget,
+  type SkillCatalog,
+  type SkillCatalogEntry,
+} from './skills/catalog.js';
