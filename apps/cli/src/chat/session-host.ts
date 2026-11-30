@@ -103,6 +103,7 @@ import {
 import { resolveChatAgentSource, type ResolvedChatAgent } from './agent-source.js';
 import { isBuiltInChatAgent } from './default-agent.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
+import { instructionDisplayPath } from '../render/tui/instruction-consent-card.js';
 import { hostDeadlineTimer, hostSleep } from '../process/sleep.js';
 import { sourceLabel } from '../process/source-label.js';
 import type { SessionWorkOwner } from './session-work-owner.js';
@@ -673,7 +674,7 @@ function buildSessionRuntime(
           }
           for (const { kind, path: name } of result?.activated ?? []) {
             ownedContextFault?.(
-              `${kind} active: ${sanitizeUntrustedInline(name)} · from the next turn · /context`,
+              `${kind} active: ${instructionDisplayPath(name)} · from the next turn · /context`,
             );
           }
           if (
@@ -856,7 +857,7 @@ function buildSessionRuntime(
         ownedContextFault?.(line);
     }
     for (const label of skills?.claimChanged() ?? []) {
-      const visible = [...sanitizeUntrustedInline(label)].slice(0, 120).join('');
+      const visible = [...instructionDisplayPath(label)].slice(0, 120).join('');
       ownedContextFault?.(`${visible} changed since it was activated · use it again to reload`);
     }
     if (contextBuildFault) {

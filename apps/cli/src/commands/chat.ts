@@ -252,6 +252,7 @@ import {
 import { createMentionReader, type MentionReader } from '../render/tui/mention.js';
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import { sanitizeUntrustedInline, stringifyJsonLine } from '../render/sanitize.js';
+import { instructionDisplayPath } from '../render/tui/instruction-consent-card.js';
 import {
   createEffectJournalPort,
   createEffectJournalStore,
@@ -3029,7 +3030,7 @@ export function createChatLineHandler(
           const touched = await built.instructions?.touchFile(path, true);
           for (const { kind, path: name } of touched?.activated ?? [])
             emitOutput(
-              `${kind} active: ${sanitizeUntrustedInline(name)} · in this request · /context`,
+              `${kind} active: ${instructionDisplayPath(name)} · in this request · /context`,
             );
           skippedContext += touched?.skipped ?? 0;
         } catch {

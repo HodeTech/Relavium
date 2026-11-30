@@ -1131,9 +1131,9 @@ export class InstructionLoader {
     if (option.mode !== 'interactive' || snapshot === undefined || this.flight !== undefined)
       return false;
     const matches = (candidate: InstructionSubject) =>
-      candidate.rootKey === source.rootKey &&
-      candidate.ledgerPath === source.ledgerPath &&
-      candidate.layer === source.layer;
+      candidate.rootKey === source.rootKey && candidate.ledgerPath === source.ledgerPath;
+    const removesContent = (candidate: InstructionSubject) =>
+      matches(candidate) && (candidate.layer !== 'global' || candidate.includedFrom !== undefined);
     const onDemand = [...(snapshot.skills?.skills ?? []), ...(snapshot.skills?.rules ?? [])].find(
       (item) =>
         ('manifest' in item || 'file' in item) &&
@@ -1159,9 +1159,10 @@ export class InstructionLoader {
     this.pendingWithdrawals.delete(key);
     for (const version of this.additionalIncludes)
       if (version.startsWith(key + '\0')) this.additionalIncludes.delete(version);
-    const ownsContent = source.layer !== 'global' || source.includedFrom !== undefined;
+    const ownsContent =
+      removesContent(source) || snapshot.discoveredIncludes?.some(removesContent) === true;
     let entries: InstructionEntry[] = snapshot.entries.map((entry) =>
-      entry.source.kind === 'source' && matches(entry.source) && ownsContent
+      entry.source.kind === 'source' && removesContent(entry.source)
         ? { status: 'skipped', source: entry.source, reason: 'revoked' }
         : entry,
     );
@@ -1184,7 +1185,7 @@ export class InstructionLoader {
         trees.set(parent, tree);
         replaced.add(entry);
         parents.push({ ...entry, source: parent });
-        for (const child of includedSources(tree)) if (!matches(child)) allowed.add(child);
+        for (const child of includedSources(tree)) if (!removesContent(child)) allowed.add(child);
       }
       const projected = this.projectIncludeTrees(parents, trees, allowed, option, new Set());
       staticIncludes = projected?.staticIncludes ?? new Map();
@@ -1199,7 +1200,7 @@ export class InstructionLoader {
     }
     const inventory = snapshot.skills;
     const skills =
-      onDemand === undefined || inventory === undefined || !ownsContent
+      onDemand === undefined || inventory === undefined || source.layer === 'global'
         ? inventory
         : {
             ...inventory,

@@ -230,8 +230,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           if (key === 'u') {
             const used = skills.use?.(entry);
             if (used?.used === true) {
-              context.notify(used.text);
-              context.close();
+              context.close(used.text);
               return;
             }
             notice = used?.text;

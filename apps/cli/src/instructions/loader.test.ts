@@ -341,6 +341,28 @@ describe('instruction build and reload decisions', () => {
     expect(held.current()?.discoveredIncludes).toEqual([]);
   });
 
+  it('withdraws every context occurrence of a grant shared by a direct source and an include', async () => {
+    const dir = join(project, '.relavium', 'rules');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'release.md'), 'Start with the guide.\n@include ../../guide.md\n');
+    writeFileSync(join(project, 'guide.md'), 'Review the prepared sign-off.\n');
+    const config = { ...CONFIG, extraFiles: ['guide.md'] };
+    const option = instructionsOptionFor(config, {}, () => Promise.resolve('approve'), SKILLS);
+    const held = loader();
+    const snapshot = await held.load(option, signal);
+    const guide = snapshot.entries.filter(({ source }) => source.path === 'guide.md');
+    expect(new Set(guide.map(({ source }) => source.layer)).size).toBe(2);
+    const source = guide.find(
+      (entry) => entry.source.kind === 'source' && entry.source.includedFrom === undefined,
+    )?.source;
+    if (source?.kind !== 'source') throw new Error('Missing direct source');
+    expect(held.withdraw(source, option)).toBe(true);
+    expect(held.current()?.budget?.parts.map(({ source: item }) => item.path)).toEqual([
+      '.relavium/rules/release.md',
+    ]);
+    expect(held.current()?.budget?.parts[0]?.text).toContain('include not loaded: not approved');
+  });
+
   it('marks a rules-only provider region private even without a skill catalog', async () => {
     const dir = join(project, '.relavium', 'rules');
     mkdirSync(dir, { recursive: true });

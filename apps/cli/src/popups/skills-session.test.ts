@@ -90,6 +90,7 @@ describe('Skills popup on the real host', () => {
     chat.press('u');
     await vi.waitFor(() => expect(chat.host.getSnapshot().open).toBe(false));
     expect(use).toHaveBeenCalledOnce();
+    expect(chat.notifications.getSnapshot().current?.text).toBe('Skill "release" is active.');
   });
 
   it('discloses each checked include on the user-started consent flow before it can save', async () => {

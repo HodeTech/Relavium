@@ -265,9 +265,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
     },
     withdraw: (source: InstructionSubject): boolean => {
       const belongs = (item: InstructionSubject) =>
-        item.rootKey === source.rootKey &&
-        item.ledgerPath === source.ledgerPath &&
-        item.layer === source.layer;
+        item.rootKey === source.rootKey && item.ledgerPath === source.ledgerPath;
       const active =
         context.skills
           ?.projection()

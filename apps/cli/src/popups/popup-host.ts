@@ -257,8 +257,8 @@ export interface PopupContext {
   ) => boolean;
   /** Move THIS popup to a step. `false` when it is closed, or the step does not exist. */
   readonly goToStep: (stepIndex: number) => boolean;
-  /** Close THIS popup (and a child it opened): the command's own close, after it has applied what it was for. */
-  readonly close: () => void;
+  /** Close this popup and optionally report the completed action outside it. */
+  readonly close: (notice?: string) => void;
   /** Open a child popup over this one (depth two at most). */
   readonly openChild: (spec: PopupSpec, handlers?: PopupHandlers) => PopupOpenResult;
   /**
@@ -1034,9 +1034,11 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         moveTo(live, enterStep(live.frame, stepIndex));
         return true;
       },
-      close: () => {
+      close: (notice) => {
         const at = stack.findIndex((entry) => entry.frame.runId === runId);
-        if (at >= 0) closeTop(stack.length - at, 'command');
+        if (at < 0) return;
+        closeTop(stack.length - at, 'command');
+        if (notice !== undefined) notify(notice);
       },
       openChild: (spec, handlers = {}) => {
         if (disposed) return { opened: false, reason: 'closed' };
