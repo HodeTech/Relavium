@@ -16,6 +16,10 @@ and, for MVP-11, in its [implementation log](../../docs/roadmap/phases/mvp-11/im
 
 ### Added
 
+- Repository instruction files with content-hash approval, risk-gated changes, and
+  exact approval in headless chat. Use `/context` to review the held text, inspect the
+  environment sent to the model, or withdraw approval. Home `/init` can create a
+  reviewed `AGENTS.md` when the project has none.
 - In-house assistant markdown rendering, Unicode/tab-aware word wrapping and
   source-preserving copy/edit/scrollback hatches in both interactive renderers.
 - Native in-Home and standalone provider setup with masked input, typed key
