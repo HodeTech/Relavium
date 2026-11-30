@@ -15,6 +15,7 @@ function file(
   const text = 'x'.repeat(tokens * 4);
   return {
     kind: 'source',
+    modelLabel: path,
     path,
     ledgerPath: path,
     layer,

@@ -13,6 +13,7 @@ import { prepareInstructionCard } from '../instruction-consent-card.js';
 const body = 'Use a small local test fixture.\n';
 const source: InstructionSource = {
   kind: 'source',
+  modelLabel: 'AGENTS.md',
   layer: 'project',
   rootKey: 'a'.repeat(64),
   path: 'AGENTS.md',

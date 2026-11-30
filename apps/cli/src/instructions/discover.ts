@@ -17,6 +17,7 @@ import {
   type InstructionReadFailure,
   type InstructionRoute,
 } from '../permissions/instruction-file-state.js';
+import { redactSourceExcerpt } from '../render/sanitize.js';
 import { decodeInstructionText } from './text.js';
 
 export const INSTRUCTION_LAYERS = [
@@ -73,6 +74,8 @@ interface InstructionLocation {
 
 export interface InstructionSource extends InstructionLocation {
   readonly kind: 'source';
+  /** Bounded, scrubbed path label held with the checked source for request projection. */
+  readonly modelLabel: string;
   readonly rootKey: string;
   readonly ledgerPath: string;
   readonly realDigest: string;
@@ -200,9 +203,14 @@ function loadCandidate(
     .update(route.linked ? 'link\0' : 'file\0')
     .update(route.real)
     .digest('hex');
+  const label = layer !== 'global' && path.startsWith('~') ? `./${path}` : path;
+  const visible = [
+    ...sanitizeModelBoundText(redactSourceExcerpt(label), { singleLine: true }).text,
+  ];
   return {
     ...location,
     kind: 'source',
+    modelLabel: visible.length <= 120 ? visible.join('') : `${visible.slice(0, 119).join('')}…`,
     rootKey,
     ledgerPath: keyPath,
     realDigest,

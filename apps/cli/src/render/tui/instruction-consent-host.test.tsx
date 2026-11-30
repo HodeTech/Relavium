@@ -30,6 +30,7 @@ function question(body: string, path = 'AGENTS.md', linkTarget?: string): Instru
   return {
     source: {
       kind: 'source',
+      modelLabel: path,
       layer: 'project',
       rootKey: 'a'.repeat(64),
       path,

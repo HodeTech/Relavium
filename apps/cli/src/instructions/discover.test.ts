@@ -94,6 +94,25 @@ describe('instruction discovery', () => {
     expect(new Set(paths.map(({ identity }) => identity)).size).toBe(1);
   });
 
+  it('holds a bounded scrubbed request label alongside the checked path', () => {
+    const concealed = 'guides-sk-proj-fixture\u202Eopaquevalue57486';
+    const directory = join(project, concealed);
+    mkdirSync(directory);
+    writeFileSync(join(directory, 'AGENTS.md'), 'Use the local test fixture.\n');
+    expect(discover([], directory).files[0]).toMatchObject({
+      kind: 'source',
+      path: `${concealed}/AGENTS.md`,
+      modelLabel: '[REDACTED]',
+    });
+    const long = join(project, '~' + 'a'.repeat(130));
+    mkdirSync(long);
+    writeFileSync(join(long, 'AGENTS.md'), 'Use the local test fixture.\n');
+    const source = discover([], long).files[0];
+    if (source?.kind !== 'source') throw new Error('Expected a checked source');
+    expect(source.modelLabel).toHaveLength(120);
+    expect(source.modelLabel).toMatch(/^\.\/~a+…$/u);
+  });
+
   it('uses a checked target for an internal link and binds both route and content', () => {
     const first = join(project, 'guide-a.md');
     const second = join(project, 'guide-b.md');

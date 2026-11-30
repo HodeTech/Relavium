@@ -1,12 +1,11 @@
 import { estimateTextTokens } from '@relavium/llm';
-import { sanitizeModelBoundText } from '@relavium/shared';
 
 import type { ResolvedInstructionsConfig } from '../config/resolve.js';
-import { redactSourceExcerpt } from '../render/sanitize.js';
 import type { InstructionSource } from './discover.js';
 
 const MIN_CUT_TOKENS = 200;
 const CUT_MESSAGE_TOKENS = 40;
+const COUNT = new Intl.NumberFormat('en-US');
 
 export interface BudgetedInstruction {
   readonly source: InstructionSource;
@@ -38,14 +37,6 @@ function presentationRank(source: InstructionSource): number {
   if (source.layer === 'project') return 0;
   if (source.layer === 'local') return 2;
   return 1;
-}
-
-/** Render a bounded label, with a project directory named '~' kept relative. */
-export function instructionLabel(source: Pick<InstructionSource, 'path' | 'layer'>): string {
-  const label =
-    source.layer !== 'global' && source.path.startsWith('~') ? `./${source.path}` : source.path;
-  const chars = [...sanitizeModelBoundText(redactSourceExcerpt(label), { singleLine: true }).text];
-  return chars.length <= 120 ? chars.join('') : `${chars.slice(0, 119).join('')}…`;
 }
 
 function cutBody(text: string, tokens: number): string {
@@ -105,6 +96,6 @@ export function budgetInstructions(
   const footer =
     omitted.length === 0
       ? undefined
-      : `[relavium: ${String(omitted.length)} more instruction files were not sent because the ${new Intl.NumberFormat('en-US').format(config.maxTokens)}-token budget was reached: ${omitted.map(instructionLabel).join(', ')}]`;
+      : `[relavium: ${String(omitted.length)} more instruction files were not sent because the ${COUNT.format(config.maxTokens)}-token budget was reached: ${omitted.map(({ modelLabel }) => modelLabel).join(', ')}]`;
   return { parts, omitted, footer, tokens: config.maxTokens - remaining };
 }

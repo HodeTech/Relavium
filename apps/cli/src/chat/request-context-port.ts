@@ -14,7 +14,7 @@ import { estimateTextTokens, scrubSecrets } from '@relavium/llm';
 import { sanitizeModelBoundText } from '@relavium/shared';
 
 import { resolveWorkRoot, type WorkRoot } from '../config/work-root.js';
-import { instructionLabel, type InstructionBudget } from '../instructions/budget.js';
+import type { InstructionBudget } from '../instructions/budget.js';
 import type { InstructionLayer } from '../instructions/discover.js';
 import { redactSourceExcerpt } from '../render/sanitize.js';
 
@@ -297,7 +297,7 @@ function instructionSections(nonce: string, budget: InstructionBudget): RequestC
     ({ source, text, textTokens, cut, shedPriority }, index) => {
       const rule = source.layer === 'rule' || source.layer === 'rules';
       const origin = rule ? 'rule file' : 'instruction file';
-      const attrs = { first: index === 0, path: instructionLabel(source), layer: source.layer };
+      const attrs = { first: index === 0, path: source.modelLabel, layer: source.layer };
       const advisory =
         source.layer === 'global'
           ? `${instructionAdvisory}\nThis source is the operator's global file on this machine.`

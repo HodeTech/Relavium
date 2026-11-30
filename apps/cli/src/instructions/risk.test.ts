@@ -26,6 +26,7 @@ function source(
   const model = sanitizeModelBoundText(normalizedText);
   return {
     kind: 'source',
+    modelLabel: 'AGENTS.md',
     layer,
     rootKey: ROOT,
     path: 'AGENTS.md',
