@@ -56,6 +56,12 @@ const SHAPES: readonly Shape[] = [
   { id: 'read_media', properties: ['handle'], required: ['handle'] },
   { id: 'invoke_agent', properties: ['nodeId', 'input'], required: ['nodeId'] },
   { id: 'ask_user', properties: ['questions'], required: ['questions'] },
+  {
+    id: 'propose_note',
+    properties: ['scope', 'summary', 'body', 'quote'],
+    required: ['scope', 'summary', 'quote'],
+  },
+  { id: 'recall_note', properties: ['id', 'query'], required: [] },
 ];
 
 function builtin(id: string): ToolDef {

@@ -27,6 +27,8 @@
  * so it shares this window).
  */
 
+import { isNotesTool } from '../notes/tools.js';
+
 import type {
   AbortSignalLike,
   ContentPart,
@@ -1132,12 +1134,18 @@ function sessionToolHistoryEntry(
   outcome: SessionToolHistoryEntry['result']['outcome'] = result.isError === true ? 'error' : 'ok',
   ask?: SessionAskRecord,
 ): SessionToolHistoryEntry {
+  const privatePayload = isNotesTool(resolvedName);
   const parsed = SessionToolHistoryEntrySchema.safeParse({
-    call: { type: 'tool_call', id, name: resolvedName, argsBytes: jsonBytes(call.args) },
+    call: {
+      type: 'tool_call',
+      id,
+      name: resolvedName,
+      argsBytes: privatePayload ? 0 : jsonBytes(call.args),
+    },
     result: {
       type: 'tool_result',
       toolCallId: id,
-      resultBytes: jsonBytes(result.result),
+      resultBytes: privatePayload ? 0 : jsonBytes(result.result),
       outcome,
       ...(ask === undefined ? {} : { ask }),
       ...(media.length === 0
@@ -1189,7 +1197,11 @@ function toolFailureMessage(
   if (err instanceof ToolDispatchError && isRecoverableToolError(err, params.limits)) {
     // A refusal a person (or the mode) decided is shown as ONE fixed text per class (ADR-0117 §2), never as the
     // free-form error message; every other recoverable failure keeps its own reason-only message.
-    const text = err instanceof ToolDeniedByUserError ? deniedResultText(err) : err.message;
+    const text = isNotesTool(toolId)
+      ? 'The Notes tool request was refused.'
+      : err instanceof ToolDeniedByUserError
+        ? deniedResultText(err)
+        : err.message;
     emitToolOutcome(params, {
       type: 'agent:tool_result',
       nodeId: params.nodeId,
@@ -1210,7 +1222,11 @@ function toolFailureMessage(
       : { code: 'internal' as const, retryable: false };
   throw new AgentTurnError(
     code,
-    err instanceof Error ? err.message : 'tool dispatch failed',
+    isNotesTool(toolId)
+      ? 'The Notes tool request failed.'
+      : err instanceof Error
+        ? err.message
+        : 'tool dispatch failed',
     retryable,
   );
 }
@@ -1615,8 +1631,14 @@ function unfinishedToolHistoryEntry(
   call: ToolCallPart,
   outcome: SessionToolHistoryEntry['result']['outcome'],
 ): SessionToolHistoryEntry {
+  const privatePayload = isNotesTool(resolvedName);
   const parsed = SessionToolHistoryEntrySchema.safeParse({
-    call: { type: 'tool_call', id, name: resolvedName, argsBytes: jsonBytes(call.args) },
+    call: {
+      type: 'tool_call',
+      id,
+      name: resolvedName,
+      argsBytes: privatePayload ? 0 : jsonBytes(call.args),
+    },
     result: { type: 'tool_result', toolCallId: id, resultBytes: 0, outcome },
   });
   if (!parsed.success)

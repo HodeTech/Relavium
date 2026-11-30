@@ -100,6 +100,7 @@ import type {
 } from '../tools/types.js';
 import { modelVisibleDescription } from '../tools/types.js';
 import { newAskUserTurnState, type AskUserDelegate } from '../tools/ask-user.js';
+import type { NotesSessionPort } from '../notes/tools.js';
 import { delegateAvailable, type ToolDelegates } from '../tools/delegates.js';
 import {
   AgentTurnError,
@@ -392,6 +393,7 @@ export interface SessionDeps {
    * surface (there is deliberately no count of cards per turn: the engine's tool-round and per-response ceilings bound it).
    */
   readonly askUser?: AskUserDelegate;
+  readonly notes?: NotesSessionPort;
   /** Within-turn tool-loop bounds passed to the turn core (default {@link DEFAULT_AGENT_TURN_LIMITS}). */
   readonly limits?: AgentTurnLimits;
   /** The session hard turn cap (default {@link DEFAULT_SESSION_MAX_TURNS}); absent ⇒ the default. An integer 1 to 1,000: a value outside the bounds (0 included) is refused at construction, never clamped (ADR-0136 §1). */
@@ -1412,6 +1414,7 @@ export class AgentSession {
     turnPolicy: SessionTurnPolicy | undefined,
   ): Omit<ToolDispatchContext, 'signal'> {
     return {
+      ...(this.#memory?.type === 'none' ? {} : this.#deps.notes?.beginTurn()),
       // A monotonic host-issued key, independent of the reconstructed max_turns counter.
       effects:
         this.#effectTurnKey === undefined

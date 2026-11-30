@@ -25,6 +25,13 @@ import {
 } from '@relavium/shared';
 
 import {
+  NOTE_PROPOSAL_RESULTS,
+  PROPOSE_NOTE,
+  isNotesTool,
+  noteProposalSummary,
+} from '../notes/tools.js';
+
+import {
   boundForModel,
   projectSecretShapedValue,
   redactInlineMedia,
@@ -500,6 +507,20 @@ async function dispatch(
 ): Promise<ToolDispatchOutcome> {
   throwIfAborted(ctx, undefined);
   const def = resolveGrantedTool(tools, toolCall, ctx);
+  const notes = def.source === 'builtin' && isNotesTool(def.id);
+  if (def.source === 'builtin' && def.id === PROPOSE_NOTE && ctx.noteProposal?.admit() === false) {
+    const result = NOTE_PROPOSAL_RESULTS.limit;
+    return {
+      output: result,
+      toolResult: markUntrusted({ type: 'tool_result', toolCallId: toolCall.id, result }),
+      mediaAttachments: markUntrusted([]),
+      truncated: false,
+      events: {
+        call: { toolId: def.id, toolInput: {} },
+        result: { toolId: def.id, success: true, outputSummary: noteProposalSummary(result) },
+      },
+    };
+  }
   const { effective, args, target } = admitArgs(def, toolCall, ctx);
   const tier = journaledTier(def, args);
   const outputMapping = snapshotMapping(def, ctx);
@@ -603,6 +624,8 @@ async function dispatch(
       if (replayed === NOT_REPLAYED) {
         try {
           ctx.beforeDispatch?.(def.id);
+          if (def.source === 'mcp' || def.policy.os === true || def.policy.egress !== undefined)
+            ctx.noteExposure?.();
         } catch (cause) {
           if (tier !== undefined) await discardQuietly(ctx, def.id);
           throw cause;
@@ -682,7 +705,7 @@ async function dispatch(
         events: {
           call: {
             toolId: def.id,
-            toolInput: sanitizeInput(def, effective, ctx.secretArgKeys, 'display'),
+            toolInput: notes ? {} : sanitizeInput(def, effective, ctx.secretArgKeys, 'display'),
           },
           result: { toolId: def.id, success: true, outputSummary: bounded.summary },
         },

@@ -9,6 +9,7 @@
 
 import {
   type EffectTier,
+  NoteScopeSchema,
   byCodeUnit,
   INLINE_MEDIA_CEILING,
   MEDIA_HANDLE_PATTERN,
@@ -21,6 +22,18 @@ import {
   quoteCommandLine,
 } from '@relavium/shared';
 import { z } from 'zod';
+
+import {
+  NOTE_PROPOSAL_RESULTS,
+  NOTE_RECALL_SHAPE,
+  noteProposalSummary,
+  noteRecallSummary,
+  NOTE_RECALL_UNAVAILABLE,
+  PROPOSE_NOTE,
+  RECALL_NOTE,
+  type NoteProposal,
+  type NoteRecall,
+} from '../notes/tools.js';
 
 import {
   ASK_USER_DESCRIPTION,
@@ -1396,10 +1409,98 @@ const askUserTool = defineBuiltin<AskUserRequest>({
       return skippedResult();
     }
     try {
-      return buildAnsweredResult(args, answer);
+      const result = buildAnsweredResult(args, answer);
+      for (const { other } of answer.answers) {
+        if (other !== undefined && answer.noteEvidenceIneligible !== true) ctx.noteAnswer?.(other);
+      }
+      return result;
     } catch (cause) {
       if (cause instanceof AskUserAnswerError) throw askUserFault(cause.message, cause);
       throw cause;
+    }
+  },
+});
+
+// Lengths use a generous transport backstop. The host checks the code-point and byte bounds.
+const proposalShape = z
+  .object({
+    scope: NoteScopeSchema,
+    summary: z.string().max(480),
+    body: z.string().max(2_400).optional(),
+    quote: z.string().max(1_200),
+  })
+  .strict();
+const recallShape = z
+  .object({ id: z.string().max(40).optional(), query: z.string().max(800).optional() })
+  .strict();
+
+function noteArgs<A>(schema: z.ZodType<A, z.ZodTypeDef, unknown>) {
+  return z.unknown().transform((raw) => {
+    const parsed = schema.safeParse(raw);
+    return parsed.success ? parsed.data : null;
+  });
+}
+
+const proposeNoteTool = defineBuiltin<NoteProposal | null>({
+  id: PROPOSE_NOTE,
+  description:
+    'Propose a lasting preference or fact the user stated. State it plainly, quote the user’s own words exactly, and avoid tool failures or limitations.',
+  args: noteArgs(proposalShape),
+  llmVisibleParams: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['scope', 'summary', 'quote'],
+    properties: {
+      scope: {
+        type: 'string',
+        enum: ['project', 'global'],
+        description: 'Use project unless the user intended the note for every project.',
+      },
+      summary: { type: 'string', description: 'A plain, one-line statement (1–120 characters).' },
+      body: { type: 'string', description: 'Optional fuller statement, on one line.' },
+      quote: {
+        type: 'string',
+        description: 'The user’s own words, copied exactly (12–300 characters).',
+      },
+    },
+  },
+  policy: MEDIA_POLICY,
+  requiresDelegate: 'noteProposal',
+  displaySummary: noteProposalSummary,
+  dispatch: (args, _host, ctx) => {
+    if (ctx.noteProposal === undefined)
+      throw new ToolUnavailableError(PROPOSE_NOTE, 'noteProposal');
+    if (args === null) return Promise.resolve(NOTE_PROPOSAL_RESULTS.shape);
+    try {
+      return Promise.resolve(NOTE_PROPOSAL_RESULTS[ctx.noteProposal.propose(args)]);
+    } catch {
+      return Promise.resolve(NOTE_PROPOSAL_RESULTS.store);
+    }
+  },
+});
+
+const recallNoteTool = defineBuiltin<NoteRecall | null>({
+  id: RECALL_NOTE,
+  description: 'Find a current project or global note. Supply exactly one note ID or search query.',
+  args: noteArgs(recallShape),
+  llmVisibleParams: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      id: { type: 'string', description: 'The note ID, such as p-0123abcd.' },
+      query: { type: 'string', description: 'Three to 200 characters, with at most eight terms.' },
+    },
+  },
+  policy: MEDIA_POLICY,
+  requiresDelegate: 'noteRecall',
+  displaySummary: noteRecallSummary,
+  dispatch: (args, _host, ctx) => {
+    if (ctx.noteRecall === undefined) throw new ToolUnavailableError(RECALL_NOTE, 'noteRecall');
+    if (args === null) return Promise.resolve(NOTE_RECALL_SHAPE);
+    try {
+      return Promise.resolve(ctx.noteRecall(args));
+    } catch {
+      return Promise.resolve(NOTE_RECALL_UNAVAILABLE);
     }
   },
 });
@@ -1435,6 +1536,8 @@ export const BUILTIN_TOOLS: readonly ToolDef[] = [
   readMediaTool,
   invokeAgentTool,
   askUserTool,
+  proposeNoteTool,
+  recallNoteTool,
 ] as readonly ToolDef[];
 
 /** The built-in tool ids (sorted), for grant construction and tests. */

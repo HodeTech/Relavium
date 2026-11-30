@@ -25,6 +25,8 @@ import type {
   ApprovalDenialClass,
 } from '@relavium/shared';
 
+import type { NotesToolTurn } from '../notes/tools.js';
+
 import type { AskUserDelegate, AskUserTurnState } from './ask-user.js';
 import type { Untrusted } from './untrusted.js';
 
@@ -662,7 +664,7 @@ export interface ToolApprovalContext {
   readonly emitApprovalRequested?: (request: ToolApprovalRequest) => void;
 }
 
-export interface ToolDispatchContext {
+export interface ToolDispatchContext extends NotesToolTurn {
   readonly onToolLiveEvent?: ToolLiveObserver;
   /** Fresh per agent tool loop, released on every completion/failure; never persisted. */
   readonly readScope?: ToolReadScope;
@@ -773,7 +775,12 @@ export function modelVisibleDescription(def: {
  * A closed union rather than a `string`: the members are the optional delegate fields on
  * {@link ToolDispatchContext}, and a typo in a free string would silently mean "requires nothing".
  */
-export type ToolDelegateName = 'invokeAgent' | 'mediaRead' | 'askUser';
+export type ToolDelegateName =
+  | 'invokeAgent'
+  | 'mediaRead'
+  | 'askUser'
+  | 'noteProposal'
+  | 'noteRecall';
 
 export interface ToolDef<Args = unknown, Result = unknown> {
   /** Closed pure field selection; absent means name-only, never enumerate effective arguments. */
@@ -782,7 +789,7 @@ export interface ToolDef<Args = unknown, Result = unknown> {
    * The content-free `agent:tool_result.outputSummary` / live-observer summary, in place of the one the registry derives
    * from the bounded result ([ADR-0132](../../../../docs/decisions/0132-the-model-can-ask-the-user-a-structured-question.md) §6).
    * A pure, total function of THIS tool's own result and nothing else — never its arguments — returning a closed phrase.
-   * Absent for every tool but `ask_user`, whose result carries the person's own words and must not ride the event stream.
+   * Used by delegates that carry private content, including questions and Notes.
    */
   readonly displaySummary?: (result: Result) => string;
   /**

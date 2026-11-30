@@ -402,7 +402,7 @@ export { createInputNodeExecutor, createOutputNodeExecutor } from './engine/node
 // tool-registry.md). Pure: zero platform imports, unit-testable against a stub host.
 export { createToolRegistry, scrubbedCommandDisplay } from './tools/registry.js';
 // Where the event preview's secret projection masks a text, as ranges of that text (the command card hides the same spans).
-export { secretShapedRanges } from './tools/bounding.js';
+export { redactSecretShapedText, secretShapedRanges } from './tools/bounding.js';
 export type { SecretShapedRange } from './tools/bounding.js';
 export { BUILTIN_TOOLS, BUILTIN_TOOL_IDS } from './tools/builtins.js';
 export { receiptLabel } from './engine/turn-receipts.js';
@@ -535,3 +535,24 @@ export type {
   ToolLiveEvent,
   ToolLiveObserver,
 } from './tools/types.js';
+
+export { decideNoteCapture, type NotesExposure, type NotesCapture } from './notes/capture.js';
+export {
+  collapseNoteWhitespace,
+  normalizeNoteText,
+  verifyNoteQuote,
+  type NoteEvidence,
+  type VerifiedNoteQuote,
+} from './notes/quote.js';
+export {
+  NOTE_RECALL_EMPTY,
+  NOTE_RECALL_SHAPE,
+  NOTE_RECALL_UNAVAILABLE,
+  PROPOSE_NOTE,
+  RECALL_NOTE,
+  type NoteProposal,
+  type NoteProposalStatus,
+  type NoteRecall,
+  type NotesSessionPort,
+  type NotesToolTurn,
+} from './notes/tools.js';

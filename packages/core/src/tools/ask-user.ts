@@ -273,7 +273,11 @@ export interface AskUserQuestionAnswer {
 
 /** What the host returns. It resolves with one of these, or rejects with an `AbortError` when the turn is stopped. */
 export type AskUserAnswer =
-  | { readonly kind: 'answered'; readonly answers: readonly AskUserQuestionAnswer[] }
+  | {
+      readonly kind: 'answered';
+      readonly answers: readonly AskUserQuestionAnswer[];
+      readonly noteEvidenceIneligible?: true;
+    }
   | { readonly kind: 'skipped' };
 
 /**
@@ -286,6 +290,7 @@ export const AskUserAnswerSchema = z.discriminatedUnion('kind', [
   z
     .object({
       kind: z.literal('answered'),
+      noteEvidenceIneligible: z.literal(true).optional(),
       answers: z.array(
         z.object({ selected: z.array(z.string()), other: z.string().optional() }).strict(),
       ),
