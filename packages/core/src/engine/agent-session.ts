@@ -378,7 +378,7 @@ export interface SessionDeps {
   readonly reserveEffectTurnKey: (sessionId: string) => number;
   readonly requestContext: RequestContextSource;
   readonly onRequestContextFault?: () => void;
-  readonly onRequestContextSent?: () => void;
+  readonly onRequestContextSent?: (cacheEnabled: boolean) => void;
   readonly promptCache?: { readonly enabled: boolean };
   /** The workflow-wide tool policy threaded into dispatch (default `{}` ⇒ deny-all for gated tools). */
   readonly toolPolicy?: ToolPolicy;
@@ -992,11 +992,9 @@ export class AgentSession {
     this.#lastEngagedUsage = undefined;
     let lifecycleObserverFailure: { readonly error: unknown } | undefined;
     let completedRequestContext: RequestContextCapture | undefined;
-    let providerEngaged = false;
     try {
       this.#reserveEffectTurnKey();
       const result = await this.#runTurn(abort.signal, turnPolicy);
-      providerEngaged = true;
       // A cancel landed mid-turn — the cancel path owns the terminal session:cancelled; stay quiet, but
       // roll the user message back so a cancelled turn leaves no dangling user turn in the transcript
       // (the "only completed exchanges" invariant — matters for 1.X persistence / 1.Z export).
@@ -1133,9 +1131,6 @@ export class AgentSession {
       }
       this.#settleTurnError(err, lifecycleObserverFailure);
     } finally {
-      const discloseContext =
-        (this.#requestContext?.tokens ?? 0) > 0 &&
-        (providerEngaged || this.#readFailedTurnAccounting()?.engaged === true);
       this.#failedTurnAccounting = undefined;
       this.#pendingUser = undefined;
       this.#requestContext = undefined;
@@ -1146,14 +1141,6 @@ export class AgentSession {
       this.#abort = undefined;
       this.#abortingTurn = false; // clear the per-turn EA7 marker (no stale abort leaks into the next turn)
       if (this.#statusIs('running')) this.#status = 'idle';
-      if (discloseContext) {
-        // Publish after the terminal turn frame, including when the provider attempt failed.
-        try {
-          this.#deps.onRequestContextSent?.();
-        } catch {
-          // An advisory surface failure cannot reopen a settled turn.
-        }
-      }
     }
     // ADR-0062: run the after-turn auto-compaction check AFTER the turn has fully settled (status is now idle).
     // Only the clean-success path armed `#autoCompactPending`; every non-completing exit returned earlier, so
@@ -1624,11 +1611,11 @@ export class AgentSession {
     return this.#lastRequestComposition;
   }
 
-  #markCachePrefix(params: AgentTurnParams): boolean {
+  #proposeCacheMarks(entries: AgentTurnParams['planEntries']): boolean {
     if (
       this.#memory?.type === 'none' ||
       this.#deps.promptCache?.enabled !== true ||
-      !params.planEntries.some((entry) =>
+      !entries.some((entry) =>
         canUseExplicitPromptCache(
           {
             model: entry.model,
@@ -1640,32 +1627,45 @@ export class AgentSession {
       )
     )
       return false;
-    const shape = {
-      system: params.system ?? '',
-      ...(params.tools === undefined ? {} : { tools: params.tools }),
-    };
     const context = this.#requestContext;
     const prefixCount = context === undefined ? 0 : context.stableCount || context.sections.length;
-    const fixedTokens = estimateRequestTokens({ ...shape, messages: [] });
-    const throughRegion = (context?.sectionTokens.slice(0, prefixCount) ?? []).reduce(
-      (sum, count) => sum + count,
-      fixedTokens,
-    );
-    // The fixed prefix is a lower bound. Large system prompts and toolsets can
-    // reach the floor without traversing the conversation a second time.
-    const pending =
-      fixedTokens >= 2_048 ||
-      estimateRequestTokens({ ...shape, messages: params.messages }) -
-        this.#requestSuffix.reduce(
-          (sum, text) => sum + estimateTextTokens(JSON.stringify({ type: 'text', text })),
-          0,
-        ) >=
-        2_048;
     this.#cacheMarks = {
-      ...(prefixCount > 0 && throughRegion >= 2_048 ? { regionIndex: prefixCount - 1 } : {}),
-      pending,
+      ...(prefixCount > 0 ? { regionIndex: prefixCount - 1 } : {}),
+      pending: true,
     };
     return true;
+  }
+
+  /** Evaluate the floor after ADR-0102 ownership. The marker adds no measured tokens. */
+  #limitCacheMarks(
+    prepared: PreparedAgentTurnRequest,
+    params: AgentTurnParams,
+  ): PreparedAgentTurnRequest {
+    const marks = this.#cacheMarks;
+    if (marks === undefined) return prepared;
+    const { system, tools } = prepared.request;
+    const fixedTokens = estimateRequestTokens({
+      system: system ?? '',
+      messages: [],
+      ...(tools === undefined ? {} : { tools }),
+    });
+    const regionTokens =
+      this.#requestContext?.sectionTokens
+        .slice(0, (marks.regionIndex ?? -1) + 1)
+        .reduce((sum, count) => sum + count, 0) ?? 0;
+    const regionIndex = fixedTokens + regionTokens >= 2_048 ? marks.regionIndex : undefined;
+    const suffixTokens = this.#requestSuffix.reduce(
+      (sum, text) => sum + estimateTextTokens(JSON.stringify({ type: 'text', text })),
+      0,
+    );
+    const pending = prepared.inputTokensEstimate - suffixTokens >= 2_048;
+    if (regionIndex === marks.regionIndex && pending === marks.pending) return prepared;
+    this.#cacheMarks = { ...(regionIndex === undefined ? {} : { regionIndex }), pending };
+    return prepareAgentTurnRequest({
+      ...params,
+      ...(tools === undefined ? {} : { tools }),
+      messages: this.#turnMessages(),
+    });
   }
 
   /** One projection for egress, compaction estimates, and the irreducible context floor. */
@@ -2085,7 +2085,10 @@ export class AgentSession {
     let trigger = false;
     try {
       const controller = this.#deps.newAbortController();
-      const params = this.#turnParams(controller.signal, this.#turnPolicy, false, context);
+      const params = this.#turnParams(controller.signal, this.#turnPolicy, {
+        notifyEffort: false,
+        context,
+      });
       const prepared = prepareAgentTurnRequest(params);
       trigger = this.#compactionDecision(prepared, params, context) === 'compact';
     } catch {
@@ -2187,8 +2190,15 @@ export class AgentSession {
   #turnParams(
     signal: AbortSignalLike,
     turnPolicy: SessionTurnPolicy | undefined,
-    notifyEffort = true,
-    context = this.#requestContext,
+    {
+      notifyEffort = true,
+      context = this.#requestContext,
+      cache = false,
+    }: {
+      readonly notifyEffort?: boolean;
+      readonly context?: RequestContextCapture | undefined;
+      readonly cache?: boolean;
+    } = {},
   ): AgentTurnParams {
     const plan = this.#resolvePlan();
     if (!plan.ok) {
@@ -2228,6 +2238,7 @@ export class AgentSession {
       this.#deps.onEffortWithheld?.(effortGate, this.#agent.model);
     }
     const reasoningEffort = effortToSend(effortGate);
+    const cacheEnabled = cache && this.#proposeCacheMarks(plan.entries);
     return {
       system: this.#systemPrompt(),
       messages: this.#turnMessages({ context }),
@@ -2239,6 +2250,7 @@ export class AgentSession {
       ...(this.#agent.temperature === undefined ? {} : { temperature: this.#agent.temperature }),
       ...(this.#agent.max_tokens === undefined ? {} : { maxTokens: this.#agent.max_tokens }),
       ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+      ...(cacheEnabled ? { cache: { enabled: true } } : {}),
       nodeId: this.#agentRef,
       emit: (event) => {
         this.#onTurnEmit(event);
@@ -2265,22 +2277,26 @@ export class AgentSession {
     turnPolicy: SessionTurnPolicy | undefined,
   ): Promise<AgentTurnResult> {
     this.#captureRequestContext('turn', turnPolicy);
-    const initial = this.#turnParams(signal, turnPolicy);
-    const params: AgentTurnParams = this.#markCachePrefix(initial)
-      ? {
-          ...initial,
-          messages: this.#turnMessages(),
-          cache: { enabled: true },
-        }
-      : initial;
-    let prepared = prepareAgentTurnRequest(params);
-    this.#lastRequestComposition = Object.freeze({
-      totalTokens: prepared.inputTokensEstimate,
-      regionTokens: this.#requestContext?.tokens ?? 0,
-      systemTokens: estimateTextTokens(params.system ?? ''),
-      memoryNone: this.#memory?.type === 'none',
-      cacheEnabled: params.cache?.enabled === true,
-    });
+    const initial = this.#turnParams(signal, turnPolicy, { cache: true });
+    let prepared = this.#limitCacheMarks(prepareAgentTurnRequest(initial), initial);
+    const tools = prepared.request.tools;
+    const regionTokens = this.#requestContext?.tokens ?? 0;
+    const systemTokens = estimateTextTokens(prepared.request.system ?? '');
+    const memoryNone = this.#memory?.type === 'none';
+    const params: AgentTurnParams = {
+      ...initial,
+      ...(tools === undefined ? {} : { tools }),
+      onRequestInvoked: ({ totalTokens, cacheEnabled }) => {
+        this.#lastRequestComposition = Object.freeze({
+          totalTokens,
+          regionTokens,
+          systemTokens,
+          memoryNone,
+          cacheEnabled,
+        });
+        if (regionTokens > 0) this.#deps.onRequestContextSent?.(cacheEnabled);
+      },
+    };
     const compactionDecision = this.#compactionDecision(prepared, params);
     let suppressRecovery = compactionDecision === 'skip';
     const handleCompaction = (result: CompactionResult): void => {

@@ -277,6 +277,11 @@ export interface AgentTurnParams {
   readonly reasoningEffort?: ReasoningEffort;
   /** Only the default, priced five-minute lifetime is available to engine turns. */
   readonly cache?: { readonly enabled: true };
+  /** Content-free observation of the actual, selected provider request. */
+  readonly onRequestInvoked?: (info: {
+    readonly totalTokens: number;
+    readonly cacheEnabled: boolean;
+  }) => void;
   /** The id stamped on emitted events (a workflow vertex id on the run path; a synthetic id on a session). */
   readonly nodeId: string;
   /**
@@ -2470,6 +2475,15 @@ async function driveAgentTurn(
 
   const chain = new FallbackChain([...params.planEntries], {
     ...params.chainCapabilities,
+    ...(params.onRequestInvoked === undefined
+      ? {}
+      : {
+          onProviderInvoked: (info: PreAttemptInfo) =>
+            params.onRequestInvoked?.({
+              totalTokens: round.inputTokensEstimate,
+              cacheEnabled: info.cacheWritePossible === true,
+            }),
+        }),
     ...(params.retainWork === undefined ? {} : { retainWork: params.retainWork }),
     ...(params.money?.beginUsageInvocation === undefined
       ? {}

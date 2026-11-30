@@ -4,6 +4,7 @@ import { AgentSchema, type Agent } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
 import { markUntrusted } from '../tools/untrusted.js';
+import type { ToolDef } from '../tools/types.js';
 import { AgentSession, type SessionStreamEvent } from './agent-session.js';
 import { createAbortController } from './execution-host.js';
 import type { RequestContextSource } from './request-context.js';
@@ -36,6 +37,8 @@ function fixture(
     readonly failNotice?: () => void;
     readonly failProvider?: true;
     readonly sentNotice?: (events: readonly SessionStreamEvent[]) => void;
+    readonly tools?: readonly ToolDef[];
+    readonly beforeReply?: () => Promise<void>;
   } = {},
 ) {
   const requests: LlmRequest[] = [];
@@ -57,6 +60,7 @@ function fixture(
     generate: () => Promise.reject(new Error('Expected streaming')),
     async *stream(request) {
       requests.push(request);
+      await opts.beforeReply?.();
       if (opts.failProvider === true)
         throw new LlmProviderError(
           makeLlmError({ provider: 'anthropic', kind: 'auth', message: 'Fixture auth failure' }),
@@ -84,6 +88,7 @@ function fixture(
     model: 'claude-haiku-4-5',
     provider: 'anthropic',
     system_prompt: system,
+    ...(opts.tools === undefined ? {} : { tools: opts.tools.map(({ id }) => id) }),
     ...(opts.memory === undefined ? {} : { memory: opts.memory }),
   });
   const session = new AgentSession({
@@ -97,7 +102,7 @@ function fixture(
       ...(opts.failNotice === undefined ? {} : { onRequestContextFault: opts.failNotice }),
       onRequestContextSent: () => opts.sentNotice?.(events),
       reserveEffectTurnKey: () => ++turns,
-      tools: [],
+      tools: opts.tools ?? [],
       registry: {
         has: () => false,
         list: () => [],
@@ -212,7 +217,7 @@ describe('session request context projection', () => {
     ]);
   });
 
-  it('discloses a request that reached the provider when the turn ends in an error', async () => {
+  it('discloses a request as it reaches the provider, even if it fails', async () => {
     const notices: (SessionStreamEvent | undefined)[] = [];
     const { session, requests } = fixture(capture, {
       failProvider: true,
@@ -220,7 +225,66 @@ describe('session request context projection', () => {
     });
     await session.sendMessage('The attempt sends context before the provider refuses.');
     expect(requests).toHaveLength(1);
-    expect(notices).toMatchObject([{ type: 'session:turn_completed', stopReason: 'error' }]);
+    expect(notices).toMatchObject([{ type: 'session:turn_started' }]);
+  });
+
+  it('discloses context before an in-flight provider can be cancelled', async () => {
+    const notices: string[] = [];
+    let entered = () => {};
+    let release = () => {};
+    const invocation = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { session } = fixture(capture, {
+      beforeReply: () => {
+        entered();
+        return blocked;
+      },
+      sentNotice: () => notices.push('context'),
+    });
+    const running = session.sendMessage('cancel after invocation');
+    try {
+      await invocation;
+      expect(notices).toEqual(['context']);
+      session.cancel();
+    } finally {
+      release();
+      await running;
+    }
+  });
+
+  it('owns granted schemas before estimating an eligible cache prefix', async () => {
+    let reads = 0;
+    const schema = {
+      type: 'object' as const,
+      get description(): string {
+        reads++;
+        return 'unowned';
+      },
+    };
+    const { session, requests, events } = fixture(capture, {
+      tools: [
+        {
+          id: 'fixture_read',
+          source: 'builtin',
+          description: 'Fixture read',
+          parseArgs: (args) => args,
+          llmVisibleParams: schema,
+          policy: { fsScoped: false, spawnsProcess: false, requiresGateApproval: false },
+          dispatch: () => Promise.reject(new Error('no tools may run')),
+        },
+      ],
+    });
+    await session.sendMessage('eligible request with an invalid granted schema');
+    expect(reads).toBe(0);
+    expect(requests).toEqual([]);
+    expect(events.at(-1)).toMatchObject({
+      type: 'session:turn_completed',
+      error: { code: 'validation' },
+    });
   });
 
   it('revalidates the clock fields before lowering a host tail', async () => {
@@ -243,6 +307,26 @@ describe('session request context projection', () => {
     expect(wire).toContain(contextCanary);
     expect(wire).not.toMatch(/PRIVATE_CLOCK_CANARY|Observation recorded/u);
     expect(faults).toBe(1);
+  });
+
+  it('rejects a non-string clock field without invoking its coercion', async () => {
+    let coercions = 0;
+    const tail = {
+      date: '2026-11-30',
+      weekday: 'Monday',
+      time: '09:30',
+      utcOffset: '+00:00',
+      timeZone: 'UTC',
+    } as const;
+    Object.defineProperty(tail, 'time', {
+      value: { toString: () => (++coercions === 1 ? '09:30' : 'PRIVATE_CLOCK_CANARY') },
+    });
+    const { session, requests } = fixture((input) => ({ ...capture(input), tail }));
+    await session.sendMessage('verify the typed boundary');
+    expect(coercions).toBe(0);
+    expect(JSON.stringify(requests[0]?.messages)).not.toMatch(
+      /PRIVATE_CLOCK_CANARY|Observation recorded/u,
+    );
   });
 
   it('captures once for manual compaction and keeps its input free of the projected context', async () => {

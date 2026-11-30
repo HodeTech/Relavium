@@ -81,11 +81,15 @@ export function snapshotRequestContext(capture: RequestContextCapture): RequestC
 }
 
 export function renderTail(tail: TailObservation): string | undefined {
+  const { date, weekday, time, utcOffset } = tail;
   if (
-    !/^\d{4}-\d{2}-\d{2}$/u.test(tail.date) ||
-    !WEEKDAYS.includes(tail.weekday) ||
-    !/^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(tail.time) ||
-    !/^[+-](?:[01]\d|2[0-3]):[0-5]\d$/u.test(tail.utcOffset)
+    typeof date !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}$/u.test(date) ||
+    !WEEKDAYS.includes(weekday) ||
+    typeof time !== 'string' ||
+    !/^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(time) ||
+    typeof utcOffset !== 'string' ||
+    !/^[+-](?:[01]\d|2[0-3]):[0-5]\d$/u.test(utcOffset)
   )
     return undefined;
   const zone =
@@ -96,13 +100,13 @@ export function renderTail(tail: TailObservation): string | undefined {
     tail.mode !== undefined && MODES.includes(tail.mode) ? ' Mode: ' + tail.mode + '.' : '';
   return (
     '\n\n[Observation recorded by Relavium when this turn started, not typed by the user: ' +
-    tail.date +
+    date +
     ' ' +
-    tail.weekday +
+    weekday +
     ' ' +
-    tail.time +
+    time +
     ', UTC' +
-    tail.utcOffset +
+    utcOffset +
     ', ' +
     zone +
     '.' +
