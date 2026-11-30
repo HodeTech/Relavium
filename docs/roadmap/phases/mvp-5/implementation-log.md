@@ -870,3 +870,14 @@ directory handle, owner-only staging and exclusive publication through the nativ
 host rechecks the reviewed digest, scope, directory, and current instruction policy before
 publication. macOS passed 327 focused tests with one opt-in benchmark omitted, 84 Rust tests,
 and the twelve Node lifecycle cases. Windows GNU cross-target type checking passed.
+
+Fresh cumulative and security reviewers at `457be8e5` confirmed the SDK and provider privacy
+corrections. They found missing final leaf proof on Linux and Windows, missing receipt delivery
+after a confirmation flow was cancelled, a stale inventory during an opened payload read, and
+a lost validation hint for apparent context overflow. They also confirmed that typing a single
+exclamation mark could invalidate ordinary answer evidence. The new checks bind the published
+leaf to the native parent and payload, preserve interruption receipts on the owned host channel,
+and refresh stage identity for an opened payload before reading. The fixed validation hint
+preserves classified recovery authority. The question reducer checks line breaks before
+flattening and accepts the same punctuation whether typed or pasted. The focused recheck passed
+234 cases, with two platform-specific cases omitted.
