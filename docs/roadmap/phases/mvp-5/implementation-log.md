@@ -779,3 +779,28 @@ the checked in-memory snapshot and honors its token budget. The focused CLI cros
 117 tests, including the real store claim, interrupted move and dismissal states, popup
 acknowledgement, status widths and tool availability. Independent review and the milestone
 gate are recorded separately after this candidate.
+
+### U4 first independent review
+
+Three independent reviewers covered the engine and provenance, storage and recovery, and terminal
+flows at `1f054f31`. The verified findings included a simultaneous first-save race, path changes
+between review and project selection, stale derived indexes, missing provider-switch disclosure, and
+lossy source input preceding quote verification. The follow-up changes preserve the original quote
+span, bind review to the selected project, recheck instruction exclusions at export publication,
+validate the reason for skipped files, and reconcile the bounded index from the note files. Both
+project and global moves keep their confirmation. The normal `/remember` entry forwards the
+registry's rest-of-line declaration and reports success through the notification channel.
+
+The two-process first-save fixture lost one write in 18 to 20 of 24 pairs on the candidate. Retesting
+24 pairs with the checked coordinator reopen preserved both writes every time. Terminal tests drew
+the Notes disclosure at 80 by 24 and 100 by 30. The integration fixture drives `/remember`, lookup
+and proposal through the real chat handler, mock provider and SQLite session store, and checks
+the absence of the direct payloads in loaded session rows.
+
+The first-round macOS harness at 200 notes split across two scopes measured p95 of 2.58 ms for warm
+load, 13.40 ms for cold in-process load with a warm OS file cache, less than 0.01 ms for the memoised
+region and 1.89 ms for lookup. The additional 400-note cohort measured 4.16 ms warm and 21.42 ms
+cold. In separate publication fixtures, p95 was 64.21 ms for first publication (25 runs), 37.01 ms
+for an automatic save in an initialized store (40 runs), and 29.15 ms for a later Inbox save (40
+runs). These samples include the safety gate, file and directory flushes, and snapshot refresh.
+The proposed change to the 25 ms publication budget awaits a maintainer decision.
