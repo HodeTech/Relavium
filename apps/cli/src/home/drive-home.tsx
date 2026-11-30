@@ -45,6 +45,7 @@ import {
   loadRunSnapshot,
 } from '@relavium/db';
 import {
+  deepStructuralEquals,
   RUN_LEASE_TTL_MS,
   type AgentSessionRecord,
   type ReasoningEffort,
@@ -376,6 +377,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     ...(deps.homeDir === undefined ? {} : { home: deps.homeDir }),
   });
   const { config, projectConfigDir, homeDir, globalConfig, globalConfigPath } = initialConfig;
+  let landingNotes: { config: typeof config.notes; notes: ChatNotes } | undefined;
   const startingModes = createStartingModeRuntime(initialConfig, true);
   const configReadObserver = startingModeConfigObserver(startingModes.authority);
   const fsPolicy = admitChatFsPolicy(grants, deps.global.cwd, config.chat.extraRoots);
@@ -2159,19 +2161,26 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // `/agent`, `/cost`, `/workflows` and `/help` open their report popup on the Home's host (ADR-0148 §10) over the chat in front, with its
         // port.
         openNotes: () => {
-          const fresh = startingModes.read(deps.global.cwd).config;
+          const fresh = startingModes.read(deps.global.cwd).config.notes;
+          if (landingNotes === undefined || !deepStructuralEquals(landingNotes.config, fresh)) {
+            landingNotes = {
+              config: fresh,
+              notes: new ChatNotes(homeDir, deps.global.cwd, fresh, true, false, now),
+            };
+          }
+          const notes = landingNotes.notes;
           openOnHome((host) =>
             openNotes({
               host,
               notes: {
-                notes: new ChatNotes(homeDir, deps.global.cwd, fresh.notes, true, false, now),
+                notes,
                 cwd: deps.global.cwd,
                 home: homeDir,
                 extraInstructions: () =>
                   startingModes.read(deps.global.cwd).config.instructions.extraFiles,
                 nativeProcesses,
                 onInterruptedExport: recordEffectAttention,
-                modelContextEnabled: fresh.notes.indexTokens > 0,
+                modelContextEnabled: fresh.indexTokens > 0,
                 flow: nativePrompt.flow,
               },
               origin: 'home',

@@ -365,7 +365,7 @@ function reduceFieldKey(
   if (action === undefined || action.kind === 'newline') return { kind: 'none' };
   if (action.kind === 'append') {
     const text = insertable(action.char);
-    const next = retainAnswerEvidence(state, action.char, text);
+    const next = retainAnswerEvidence(state, input, text);
     if (text.length === 0)
       return next === state ? { kind: 'none' } : { kind: 'state', state: next };
     if (codePoints(field.text) + codePoints(text) > ASK_USER_BOUNDS.ownTextCodePoints)

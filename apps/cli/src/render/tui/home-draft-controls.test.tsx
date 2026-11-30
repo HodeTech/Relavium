@@ -14,6 +14,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { HomeSessionRow, HomeSnapshot } from '../../home/home-store.js';
+import type { SubmittedNoteSource } from '../../notes/quote-sources.js';
 import {
   DRAFT_CONTROL_RANGES,
   draftText,
@@ -174,6 +175,31 @@ describe("the Home's landing prompt", () => {
     expect(home.controller.getSnapshot().pendingMessage).toBe('a');
   });
 
+  it('starts the first chat without quote evidence from a joined control chunk', async () => {
+    let submitted: { message: string; source: SubmittedNoteSource | undefined } | undefined;
+    const home = mountHome(variant, {
+      snapshot: SNAPSHOT,
+      session: (store) => ({
+        store,
+        sessionId: 'fixture',
+        processLine: (message, _display, source) => {
+          submitted = { message, source };
+          return Promise.resolve();
+        },
+        shouldStop: () => false,
+        stopReason: () => 'exit',
+        teardown: () => Promise.resolve(),
+      }),
+    });
+    mounted.push(home);
+    await home.settle();
+    home.key(`red${ch(0x07)}labels`);
+    await home.settle();
+    home.key(KEYS.enter);
+    await home.until(() => submitted !== undefined);
+    expect(submitted).toEqual({ message: 'redlabels', source: undefined });
+  });
+
   it('`a` and a C1 control sequence introducer in one write, then Enter, start the chat with no control in the message', async () => {
     const home = await openHome();
     home.key(`a${C1_CSI}2J`);
@@ -254,6 +280,26 @@ describe.each([
       expect(chat.submitted).toEqual([draft]);
     },
   );
+
+  it('sends the cleaned message and withholds only the lossy draft as Notes evidence', async () => {
+    const received: { message: string; source: SubmittedNoteSource | undefined }[] = [];
+    const submit = (message: string, _display?: string, source?: SubmittedNoteSource) => {
+      received.push({ message, source });
+      return Promise.resolve();
+    };
+    const chat =
+      host === 'hosted'
+        ? await mountHostedChat(variant, { hosted: { session: { processLine: submit } } })
+        : mountStandaloneChat(variant, { standalone: { onSubmit: submit } });
+    mounted.push(chat);
+    received.length = 0;
+    await chat.typeLine(`red${ch(0x07)}labels`);
+    await chat.typeLine('yellow labels');
+    expect(received).toEqual([
+      { message: 'redlabels', source: undefined },
+      { message: 'yellow labels', source: { text: 'yellow labels', fileMarkers: [] } },
+    ]);
+  });
 
   it('a bracketed paste is sent without its escape sequences and controls, its newlines kept', async () => {
     const chat = await open();

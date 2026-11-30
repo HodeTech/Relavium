@@ -536,6 +536,18 @@ describe('pasting (ADR-0132 §3)', () => {
     expect(pastedAnswer).toEqual(typedAnswer);
   });
 
+  it('withholds Notes evidence for a typed chunk joined across an erased control', () => {
+    const raw = 'red\u0007labels';
+    const typedAnswer = submitted(run(fieldState(), [raw, K.enter]));
+    expect(typedAnswer).toEqual({
+      kind: 'answered',
+      noteEvidenceIneligible: true,
+      answers: [{ selected: [], other: 'redlabels' }],
+    });
+    const pastedAnswer = submitted(run(pasteIntoQuestion(fieldState(), raw, true), [K.enter]));
+    expect(pastedAnswer).toEqual(typedAnswer);
+  });
+
   it('refuses a paste that would pass the limit WHOLE, leaving the text untouched', () => {
     const base = pasteIntoQuestion(
       fieldState(),

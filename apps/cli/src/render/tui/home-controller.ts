@@ -4488,13 +4488,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
 
   // Apply one reduced chat-key action: edits/motions fold the buffer, submit runs a `!`-command or sends a message,
   // and the surface actions (cycle-mode / abort / toggle-reasoning) drive the session.
-  const applyChatAction = (active: HomeChatSession, action: ChatKeyAction): void => {
+  const applyChatAction = (active: HomeChatSession, action: ChatKeyAction, raw: string): void => {
     switch (action.kind) {
       case 'append':
       case 'backspace':
       case 'newline':
       case 'kill': {
-        if (action.kind === 'append' && hasLossyNoteInput(action.char, draftText(action.char)))
+        if (action.kind === 'append' && hasLossyNoteInput(raw, action.char))
           noteEvidenceIneligible = true;
         const next = applyEditorAction(state.input, action);
         if (next === state.input) return; // a no-op edit must not reset the history draft or re-render
@@ -4550,7 +4550,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const action = reduceChatKey(input, key, state.input.text, running);
     // A repeat of the `Enter` that chose a file sends nothing.
     if (action.kind === 'submit' && pickEnter.holds(interruptNow())) return;
-    applyChatAction(active, action);
+    applyChatAction(active, action, input);
   };
 
   /**
@@ -4705,7 +4705,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         // applyEditorAction — the Home prompt is a first-class line editor too (2.5.D step 2). A NO-OP motion (a
         // cursor key at a boundary — applyEditorAction returns the SAME reference) must not clear a visible notice
         // the person is reading; only a real change does (the first real edit means the user has moved on).
-        if (action.kind === 'append' && hasLossyNoteInput(action.char, draftText(action.char)))
+        if (action.kind === 'append' && hasLossyNoteInput(input, action.char))
           noteEvidenceIneligible = true;
         const next = applyEditorAction(state.input, action);
         if (next === state.input) return;
