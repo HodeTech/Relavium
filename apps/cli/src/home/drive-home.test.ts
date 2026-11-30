@@ -4416,6 +4416,48 @@ workflow:
     await driving;
   });
 
+  it('keeps Home open when live Notes settings fail and uses the corrected settings on retry', async () => {
+    let captured: RootAppProps | undefined;
+    const configPath = join(testHomeDir, 'operator.toml');
+    writeFileSync(configPath, '[notes]\nindex_tokens = 2000\n');
+    const made = makeDeps(
+      (props) => {
+        captured = props;
+      },
+      {
+        global: { ...global, configPath },
+      },
+    );
+    const completion = driveHome(made.deps);
+    try {
+      const props = captured;
+      if (props === undefined) throw new Error('Expected Home render.');
+      writeFileSync(configPath, '[notes\n');
+      type(props, '/notes');
+      props.controller.handleKey('', ENTER);
+      expect(props.notifications?.getSnapshot().current?.text).toBe(
+        'Notes could not open. Check the CLI configuration.',
+      );
+      expect(props.popups?.getSnapshot().open).toBe(false);
+      expect(props.controller.getSnapshot().mode).toBe('home');
+      expect(made.unmount).not.toHaveBeenCalled();
+
+      writeFileSync(configPath, '[notes]\nindex_tokens = 0\n');
+      type(props, '/notes');
+      props.controller.handleKey('', ENTER);
+      await vi.waitFor(() => {
+        const first = props.popups?.getSnapshot().frame?.steps[0]?.content;
+        expect(first).toMatchObject({
+          kind: 'list',
+          lead: 'Notes are kept on this computer in ~/.relavium/notes-v1. They are not sent to the model and not part of session exports.',
+        });
+      });
+    } finally {
+      made.unmount();
+      await completion;
+    }
+  });
+
   it('joins the landing Notes handoff before acknowledging its interrupted export on exit', async () => {
     const f = invocationFixture();
     let captured: RootAppProps | undefined;

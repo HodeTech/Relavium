@@ -2161,19 +2161,28 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // `/agent`, `/cost`, `/workflows` and `/help` open their report popup on the Home's host (ADR-0148 §10) over the chat in front, with its
         // port.
         openNotes: () => {
-          const fresh = startingModes.read(deps.global.cwd).config.notes;
-          if (landingNotes === undefined || !deepStructuralEquals(landingNotes.config, fresh)) {
-            landingNotes = {
-              config: fresh,
-              notes: new ChatNotes(homeDir, deps.global.cwd, fresh, true, false, now),
-            };
-          }
-          const notes = landingNotes.notes;
-          openOnHome((host) =>
-            openNotes({
+          openOnHome(async (host) => {
+            let fresh: typeof config.notes;
+            try {
+              fresh = startingModes.read(deps.global.cwd).config.notes;
+            } catch (error) {
+              if (!(error instanceof ConfigError)) throw error;
+              notifications.notify(
+                'Notes could not open. Check the CLI configuration.',
+                homeAnnouncements,
+              );
+              return;
+            }
+            if (landingNotes === undefined || !deepStructuralEquals(landingNotes.config, fresh)) {
+              landingNotes = {
+                config: fresh,
+                notes: new ChatNotes(homeDir, deps.global.cwd, fresh, true, false, now),
+              };
+            }
+            await openNotes({
               host,
               notes: {
-                notes,
+                notes: landingNotes.notes,
                 cwd: deps.global.cwd,
                 home: homeDir,
                 extraInstructions: () =>
@@ -2186,8 +2195,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               origin: 'home',
               workOwner: notesPopupOwner,
               turnInFlight: () => homeInputSealed || controller?.getSnapshot().mode !== 'home',
-            }),
-          );
+            });
+          });
         },
         openReport: ({ line, chat, turnInFlight }) => {
           openOnHome((host) =>
