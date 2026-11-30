@@ -1,3 +1,4 @@
+import type { NotesExportAttention } from '../notes/notices.js';
 import type { ChatNotes } from '../notes/port.js';
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import type { NativeChordPort, NativePromptFlow } from '../render/tui/native-prompt-channel.js';
@@ -12,6 +13,7 @@ export interface NotesPort {
   readonly home: string;
   readonly extraInstructions: () => readonly string[];
   readonly nativeProcesses?: NativeProcessController | undefined;
+  readonly onInterruptedExport?: ((message: NotesExportAttention) => void) | undefined;
   readonly modelContextEnabled?: boolean | undefined;
   readonly flow?: (NativePromptFlow & NativeChordPort) | undefined;
   readonly changed?: (() => void) | undefined;

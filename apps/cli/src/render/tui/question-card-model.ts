@@ -159,8 +159,7 @@ function retainAnswerEvidence(
   raw: string,
   inserted: string,
 ): QuestionCardState {
-  return /(?:^|[\r\n])[\t ]*!/u.test(raw) ||
-    hasLossyNoteInput(raw.replace(/[\r\n\t]/gu, ' '), inserted)
+  return /[\r\n][\t ]*!/u.test(raw) || hasLossyNoteInput(raw.replace(/[\r\n\t]/gu, ' '), inserted)
     ? { ...state, noteEvidenceIneligible: true }
     : state;
 }

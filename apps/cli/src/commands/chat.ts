@@ -1,4 +1,5 @@
 import { homedir } from 'node:os';
+import type { NotesExportAttention } from '../notes/notices.js';
 import type { SubmittedNoteSource } from '../notes/quote-sources.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import type { KeychainStore } from '../secrets/keychain.js';
@@ -694,6 +695,7 @@ interface ChatReplDeps {
    * could not be read. Wired with {@link saveStartupDefault}, by the same hosts.
    */
   readonly notesFlow?: import('../popups/notes-port.js').NotesPort['flow'];
+  readonly onInterruptedNotesExport?: ((message: NotesExportAttention) => void) | undefined;
   readonly readStartupDefault?: () => ChatMode | undefined;
   readonly afterTerminalRelease?: () => Promise<void>;
   readonly chatLifetime?: SessionChatLifetime;
@@ -841,15 +843,17 @@ function createChatEffectAttention(
   interactive: boolean,
   lifetime?: SessionChatLifetime,
 ) {
-  let pending = false;
+  type AttentionNotice = typeof ABORTED_EFFECT_ATTENTION_NOTICE | NotesExportAttention;
+  const pending = new Set<AttentionNotice>();
   let delivery: Promise<void> | undefined;
   const flush = (): Promise<void> => {
     if (delivery !== undefined) return delivery;
-    if (!pending) return Promise.resolve();
+    if (pending.size === 0) return Promise.resolve();
     const deliver = async (): Promise<void> => {
       try {
-        await io.writeErrAcknowledged(`${ABORTED_EFFECT_ATTENTION_NOTICE}\n`);
-        pending = false;
+        const batch = [...pending];
+        await io.writeErrAcknowledged(`${batch.join('\n')}\n`);
+        for (const message of batch) pending.delete(message);
         delivery = undefined; // a later joined turn starts a new warning epoch after this ACK
       } catch (cause) {
         const failure = new CliError('output_unavailable', '', { cause });
@@ -870,19 +874,19 @@ function createChatEffectAttention(
     void entered.catch(() => undefined);
     return entered;
   };
+  const note = (message: AttentionNotice): void => {
+    pending.add(message);
+    // A live store update proves no visibility: geometry, scrolling or a swap can hide it.
+    // Absence of that store never authorizes synchronous stderr inside the hoisted buffer.
+    if (interactive) liveSessionNotice?.(message);
+    else {
+      // There is no alternate screen on plain/JSON. The surface retains its actual ACK.
+      void flush().catch(() => undefined);
+    }
+  };
   return Object.freeze({
-    note: (): void => {
-      pending = true;
-      // A live store update proves no visibility: geometry, scrolling or a swap can hide it.
-      // Absence of that store never authorizes synchronous stderr inside the hoisted buffer.
-      if (interactive) liveSessionNotice?.(ABORTED_EFFECT_ATTENTION_NOTICE);
-      else {
-        // There is no alternate screen on plain/JSON. Start captured delivery promptly without
-        // making the host notifier await a surface/host join; the surface retains its actual ACK.
-        // Rejection is observed above and remains cached for the final tail, never a floating I/O task.
-        void flush().catch(() => undefined);
-      }
-    },
+    note: () => note(ABORTED_EFFECT_ATTENTION_NOTICE),
+    notesExport: (message: NotesExportAttention) => note(message),
     flush,
   });
 }
@@ -3033,6 +3037,10 @@ export function createChatLineHandler(
                   home: built.operatorHomeDir ?? homedir(),
                   extraInstructions: () => readLiveConfig().config.instructions.extraFiles,
                   nativeProcesses: nativeProcessesForInvocation(deps.invocation),
+                  onInterruptedExport:
+                    deps.onInterruptedNotesExport ??
+                    deps.effectAttention?.notesExport ??
+                    emitOutput,
                   flow: deps.notesFlow,
                   changed: built.publishContextLoaded,
                 },

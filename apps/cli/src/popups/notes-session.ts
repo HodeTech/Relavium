@@ -1,10 +1,11 @@
 import type { NoteScope } from '@relavium/shared';
 
+import { nativeWriteFailureFacts } from '../engine/tool-host/fs-native-write.js';
 import { framedFlow } from '../home/framed-flow.js';
 import { commitNotesExport, prepareNotesExport } from '../notes/export.js';
 import { isNoteStale, localNoteDay } from '../notes/format.js';
 import { manualNote } from '../notes/gate.js';
-import { NOTE_HOLD_TEXT, notesPrivacy } from '../notes/notices.js';
+import { NOTE_HOLD_TEXT, NOTES_EXPORT_ATTENTION, notesPrivacy } from '../notes/notices.js';
 import type {
   AbandonedNotesScope,
   BadNote,
@@ -416,13 +417,15 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
               message: 'Write these Notes to a new file?',
               details: [
                 displayText(intent.relative),
-                `${intent.count} notes · ${scope} · the file will contain note text`,
+                `${intent.count} ${intent.count === 1 ? 'note' : 'notes'} · ${scope} · the file will contain note text`,
               ],
               allow: 'Export Notes',
               deny: 'Write nothing',
               signal,
             });
             if (answer !== 'allow' || signal.aborted || turnInFlight()) return;
+            let done: Parameters<typeof flow.done>[0];
+            let attention: keyof typeof NOTES_EXPORT_ATTENTION | undefined;
             try {
               await commitNotesExport(
                 intent,
@@ -433,15 +436,24 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
                 signal,
                 port.nativeProcesses,
               );
-            } catch {
-              await flow.done({
+              done = { message: 'Notes exported.', target: displayText(intent.relative) };
+              attention = 'published';
+            } catch (error) {
+              const facts = nativeWriteFailureFacts(error);
+              if (facts?.primary === 'possibly_published' || facts?.cleanup === 'uncertain')
+                attention = 'uncertain';
+              done = {
                 tone: 'failed',
                 message: 'Could not confirm the Notes export.',
                 lines: ['Check the destination and reopen the export before trying again.'],
-              });
-              return;
+              };
             }
-            await flow.done({ message: 'Notes exported.', target: displayText(intent.relative) });
+            try {
+              if (!signal.aborted) await flow.done(done);
+            } finally {
+              if (signal.aborted && attention !== undefined)
+                port.onInterruptedExport?.(NOTES_EXPORT_ATTENTION[attention]);
+            }
           }
         } finally {
           await flow.end();

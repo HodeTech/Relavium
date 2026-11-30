@@ -9,7 +9,10 @@ import { resolveWorkRoot } from '../config/work-root.js';
 import { isProtectedPath } from '../engine/tool-host/fs.js';
 import { captureRequiredCreationMask } from '../engine/tool-host/fs-creation-mask.js';
 import { loadNativeMetadataWriteAdapter } from '../engine/tool-host/fs-native-metadata.js';
-import { runNativeStage } from '../engine/tool-host/fs-native-write.js';
+import {
+  nativeWriteAttentionFailure,
+  runNativeStage,
+} from '../engine/tool-host/fs-native-write.js';
 import { normalizeNodeFsIdentity } from '../engine/tool-host/fs-stage-inventory.js';
 import { namesInstructionPath } from '../instructions/write-floor.js';
 import { pinnedDirectoryGuard, type DirectoryGuard } from '../process/forced-write.js';
@@ -207,6 +210,8 @@ export async function commitNotesExport(
       ...(signal === undefined ? {} : { signal }),
     });
   } finally {
-    await adapter.releaseNewMetadata(prepared);
+    await adapter.releaseNewMetadata(prepared).catch(() => {
+      throw nativeWriteAttentionFailure();
+    });
   }
 }

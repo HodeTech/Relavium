@@ -1,5 +1,13 @@
 import type { NoteHeldReason } from '@relavium/shared';
 
+export const NOTES_EXPORT_ATTENTION = {
+  published: 'Notes exported before cancellation completed. Check the destination.',
+  uncertain: 'Could not confirm the Notes export. Check the destination.',
+} as const;
+
+export type NotesExportAttention =
+  (typeof NOTES_EXPORT_ATTENTION)[keyof typeof NOTES_EXPORT_ATTENTION];
+
 export function notesPrivacy(modelEnabled: boolean): string {
   const home = 'Notes are kept on this computer in ~/.relavium/notes-v1';
   return modelEnabled

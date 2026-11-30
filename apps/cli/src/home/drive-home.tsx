@@ -1,3 +1,4 @@
+import type { NotesExportAttention } from '../notes/notices.js';
 import { ChatNotes } from '../notes/port.js';
 import { openNotes } from '../popups/notes-port.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
@@ -441,22 +442,25 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   let runHost: RunHost | undefined = deps.run;
   // A store update alone is not visibility proof (it may be hidden, scrolled away or replaced).
   // Keep one content-free terminal fallback until its actual delivery is acknowledged.
-  let effectAttentionPending = false;
+  type AttentionNotice = typeof ABORTED_EFFECT_ATTENTION_NOTICE | NotesExportAttention;
+  const effectAttentionPending = new Set<AttentionNotice>();
   let effectAttentionDeliveryFailure: CliError | undefined;
-  const noteEffectAttention = (): void => {
-    effectAttentionPending = true;
+  const recordEffectAttention = (message: AttentionNotice): void => {
+    effectAttentionPending.add(message);
     if (!rendererActive || controller === undefined) return;
     const current = controller.getSnapshot();
     if (current.mode === 'chat' && current.session !== undefined)
-      current.session.store.notice(ABORTED_EFFECT_ATTENTION_NOTICE);
-    else controller.setProviderState(current.keyless, ABORTED_EFFECT_ATTENTION_NOTICE);
+      current.session.store.notice(message);
+    else controller.setProviderState(current.keyless, message);
   };
+  const noteEffectAttention = (): void => recordEffectAttention(ABORTED_EFFECT_ATTENTION_NOTICE);
   const flushEffectAttention = async (): Promise<void> => {
-    if (!effectAttentionPending) return;
+    if (effectAttentionPending.size === 0) return;
     try {
-      const deliver = () => deps.io.writeErrAcknowledged(`${ABORTED_EFFECT_ATTENTION_NOTICE}\n`);
+      const batch = [...effectAttentionPending];
+      const deliver = () => deps.io.writeErrAcknowledged(`${batch.join('\n')}\n`);
       await (ownership === undefined ? deliver() : ownership.surface.work.work.retainWork(deliver));
-      effectAttentionPending = false;
+      for (const message of batch) effectAttentionPending.delete(message);
     } catch (cause) {
       effectAttentionDeliveryFailure = new CliError('output_unavailable', '', { cause });
       ownership?.surface.work.failure(effectAttentionDeliveryFailure);
@@ -1144,6 +1148,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               );
             },
             notesFlow: nativePrompt.flow,
+            onInterruptedNotesExport: recordEffectAttention,
             readStartupDefault: () => readStartupDefault(startingModes, built.context.workingDir),
           },
         );
@@ -2155,6 +2160,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 extraInstructions: () =>
                   startingModes.read(deps.global.cwd).config.instructions.extraFiles,
                 nativeProcesses,
+                onInterruptedExport: recordEffectAttention,
                 modelContextEnabled: fresh.notes.indexTokens > 0,
                 flow: nativePrompt.flow,
               },

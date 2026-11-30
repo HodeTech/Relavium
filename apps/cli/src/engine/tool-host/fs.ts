@@ -712,7 +712,6 @@ export async function readJailedFile(
     throw error;
   });
   try {
-    stage?.assertIdentity(await handle.stat({ bigint: true }));
     const readChunk = async (
       buffer: Buffer,
       offset: number,
@@ -728,6 +727,8 @@ export async function readJailedFile(
     };
     throwIfAborted(signal);
     const st = await handle.stat();
+    if (stage !== undefined)
+      await stage.assertReadIdentity(real, await handle.stat({ bigint: true }));
     if (st.isDirectory()) return { kind: 'directory' };
     // Only a REGULAR file is readable. A FIFO / socket / device fails closed here — and because the open used
     // O_NONBLOCK, a reader-less FIFO returned the fd immediately rather than blocking the dispatch. The fstat is
@@ -781,7 +782,8 @@ export async function readJailedFile(
       st.size !== after.size ||
       st.mtimeMs !== after.mtimeMs ||
       st.ctimeMs !== after.ctimeMs ||
-      st.ino !== after.ino
+      st.ino !== after.ino ||
+      st.nlink !== after.nlink
     )
       throw new FsCapabilityError('read_file: file changed during read');
     async function finishRead(): Promise<JailedRead> {
@@ -1161,7 +1163,7 @@ async function snapshotPrepared(
   if (handle === undefined) return null;
   try {
     const info = await handle.stat({ bigint: true });
-    stage.assertIdentity(info);
+    await stage.assertReadIdentity(target, info);
     if (info.isDirectory()) throw new FsCapabilityError('the target is a directory');
     if (!info.isFile() || info.nlink !== 1n)
       throw new FsScopeDeniedError('refusing a non-regular or hard-linked file');

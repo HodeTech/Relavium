@@ -1584,6 +1584,9 @@ fn publish_staged_new(
         #[cfg(target_os = "macos")]
         crate::macos::verify_payload_length(&state.payload, state.payload_length)?;
         state.owned.recheck_authority()?;
+        if cancelled.load(Ordering::Acquire) {
+            return Err(NativeFailure::Cancelled);
+        }
         CurrentProfile::publish_new(
             &state.payload,
             &state.stage_directory,
@@ -1610,8 +1613,12 @@ fn publish_staged_new(
         }
         #[cfg(not(target_os = "macos"))]
         if state.prepared.private {
-            CurrentProfile::verify_private_file(&state.payload)
-                .map_err(|_| NativeFailure::PossiblyPublished)?;
+            CurrentProfile::verify_published_private(
+                &state.payload,
+                &state.prepared.parent,
+                &state.prepared.target,
+            )
+            .map_err(|_| NativeFailure::PossiblyPublished)?;
             let named_parent = CurrentProfile::open_parent(&state.prepared.parent_path)
                 .and_then(|parent| CurrentProfile::identity(&parent))
                 .map_err(|_| NativeFailure::PossiblyPublished)?;

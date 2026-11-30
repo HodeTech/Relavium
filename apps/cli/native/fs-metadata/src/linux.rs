@@ -987,6 +987,15 @@ impl Profile for LinuxProfile {
         }
         Ok(())
     }
+
+    fn verify_published_private(
+        payload: &File,
+        parent: &File,
+        target: &OsStr,
+    ) -> Result<(), NativeFailure> {
+        assert_entry(parent, &component(target)?, payload)?;
+        Self::verify_private_file(payload)
+    }
 }
 
 #[cfg(test)]

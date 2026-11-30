@@ -199,4 +199,10 @@ pub(crate) trait Profile {
         parent: &File,
         target: &OsStr,
     ) -> Result<(), NativeFailure>;
+    #[cfg(not(target_os = "macos"))]
+    fn verify_published_private(
+        payload: &File,
+        parent: &File,
+        target: &OsStr,
+    ) -> Result<(), NativeFailure>;
 }

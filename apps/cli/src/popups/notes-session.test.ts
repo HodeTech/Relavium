@@ -3,11 +3,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { NOTE_DEFAULTS } from '@relavium/shared';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
+import { nativeWriteAttentionFailure } from '../engine/tool-host/fs-native-write.js';
+import * as notesExport from '../notes/export.js';
+import { NOTES_EXPORT_ATTENTION } from '../notes/notices.js';
 import { ChatNotes } from '../notes/port.js';
+import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
 import { naturalBodyRows, popupBody } from './frame-model.js';
 import { popupGeometry, popupInnerWidth } from './geometry.js';
+import type { NotesPort } from './notes-port.js';
 import { reportRig } from './report.test-support.js';
 
 const folders: string[] = [];
@@ -31,8 +36,11 @@ function setup() {
     notes,
     ui,
     quote,
-    open: () =>
-      ui.open({ notes: { notes, home, cwd, extraInstructions: () => [] } }, { kind: 'notes' }),
+    open: (overrides?: Pick<NotesPort, 'flow' | 'onInterruptedExport'>) =>
+      ui.open(
+        { notes: { notes, home, cwd, extraInstructions: () => [], ...overrides } },
+        { kind: 'notes' },
+      ),
     pending: (scope: 'project' | 'global', body?: string) => {
       const tool = notes.beginTurn().noteProposal;
       expect(tool?.admit()).toBe(true);
@@ -49,6 +57,65 @@ function setup() {
 }
 
 const pause = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+it.each(['published', 'uncertain', 'cancelled'] as const)(
+  'keeps the %s export settlement after the confirmation flow is cancelled',
+  async (result) => {
+    let settle = (): void => {
+      throw new Error('Expected the export to be in flight.');
+    };
+    const commit = vi.spyOn(notesExport, 'commitNotesExport').mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          settle = () => {
+            if (result === 'published') resolve();
+            else
+              reject(
+                nativeWriteAttentionFailure(
+                  new Error(
+                    result === 'uncertain'
+                      ? 'RELAVIUM_NATIVE_WRITE:possibly_published:uncertain'
+                      : 'RELAVIUM_NATIVE_WRITE:cancelled:proven',
+                  ),
+                ),
+              );
+          };
+        }),
+    );
+    const native = createNativePromptChannel();
+    const select = vi.fn(() => Promise.resolve('close'));
+    const interrupted = vi.fn();
+    const r = setup();
+    try {
+      r.notes.remember('project', 'Check the export receipt.');
+      r.open({
+        flow: {
+          ...native.flow,
+          text: () => Promise.resolve('notes.md'),
+          chord: () => Promise.resolve('allow'),
+          select,
+        },
+        onInterruptedExport: interrupted,
+      });
+      await pause();
+      r.ui.show();
+      r.ui.clock.advance(1);
+      r.ui.press('', { rightArrow: true });
+      r.ui.show();
+      r.ui.press('x');
+      await vi.waitFor(() => expect(commit).toHaveBeenCalledOnce());
+      native.flow.cancel();
+      settle();
+      await vi.waitFor(() => expect(native.ui.getSnapshot().active).toBe(false));
+      expect(select).not.toHaveBeenCalled();
+      if (result === 'cancelled') expect(interrupted).not.toHaveBeenCalled();
+      else expect(interrupted).toHaveBeenCalledExactlyOnceWith(NOTES_EXPORT_ATTENTION[result]);
+    } finally {
+      native.ui.dispose();
+      commit.mockRestore();
+    }
+  },
+);
 
 it('requires the rendered proposal details, then arms Global acceptance on its own confirmation frame', async () => {
   const r = setup();

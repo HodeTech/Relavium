@@ -521,6 +521,14 @@ describe('pasting (ADR-0132 §3)', () => {
     ).toBeUndefined();
   });
 
+  it('retains equivalent Notes evidence for typed and pasted punctuation', () => {
+    const text = 'Please keep the paper tags!';
+    const typedAnswer = submitted(run(fieldState(), [...typed(text), K.enter]));
+    const pastedAnswer = submitted(run(pasteIntoQuestion(fieldState(), text, true), [K.enter]));
+    expect(typedAnswer).toEqual({ kind: 'answered', answers: [{ selected: [], other: text }] });
+    expect(pastedAnswer).toEqual(typedAnswer);
+  });
+
   it('refuses a paste that would pass the limit WHOLE, leaving the text untouched', () => {
     const base = pasteIntoQuestion(
       fieldState(),

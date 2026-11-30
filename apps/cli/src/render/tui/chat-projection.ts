@@ -1,5 +1,5 @@
 import type { ToolDisplay } from './tool-display.js';
-import type { Memory } from '@relavium/shared';
+import { looksLikeContextOverflow, type Memory } from '@relavium/shared';
 
 import { sanitizeInline, sanitizeUntrustedInline, stripTerminalControls } from '../sanitize.js';
 import { parseMarkdown, layoutMarkdown, type MarkdownBlock } from '../markdown/index.js';
@@ -163,33 +163,6 @@ export function formatTurnSummary(summary: TurnSummary): string {
       : `${formatDuration(summary.waitedMs)} waiting for you`,
   ].filter((part): part is string => part !== undefined);
   return parts.join(' · ');
-}
-
-/**
- * Context-overflow heuristic (2.5.H): a request that exceeds the model context window surfaces as `validation` (a
- * provider `bad_request`), a code shared with an authoring/shape error — so we can only DISTINGUISH the overflow by
- * a keyword match on the (never-displayed) provider MESSAGE (`error.message`, never the error `code`). The markers
- * cover the common provider message phrasings: OpenAI "maximum context length", Anthropic "prompt is too long" AND
- * "…exceed context limit", Gemini "input token count … exceeds". They are deliberately CONTEXT/TOKEN-qualified (no
- * bare "exceeds the maximum" / "token limit", which a param 400 like "temperature exceeds the maximum" would
- * false-match). This is a SECONDARY net — 2.5.F auto-compaction (ADR-0062) pre-empts most overflows; it fires for a
- * model with no known window or `auto_compact = false`. Reading the message for a keyword is NOT displaying it (the
- * hint returned is a STATIC host string), so no provider text is echoed.
- */
-const CONTEXT_OVERFLOW_MARKERS: readonly string[] = [
-  'context window',
-  'context length', // OpenAI "maximum context length is N tokens"
-  'context limit', // Anthropic "input length and max_tokens exceed context limit"
-  'maximum context',
-  'prompt is too long', // Anthropic
-  'too many tokens',
-  'input token count', // Gemini
-];
-
-function looksLikeContextOverflow(message: string | undefined): boolean {
-  if (message === undefined || message.length === 0) return false;
-  const lower = message.toLowerCase();
-  return CONTEXT_OVERFLOW_MARKERS.some((marker) => lower.includes(marker));
 }
 
 /** One policy-aware remedy for classified overflows and the legacy endpoint-message heuristic. */
