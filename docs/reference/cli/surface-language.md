@@ -286,7 +286,7 @@ Also update the page that owns the surface (§ See also), never this page's tabl
 
 ## Proposed surface additions — MVP-5
 
-**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Decided by the Proposed ADRs
+The owning MVP-5 units implement the surface decisions in the following ADRs.
 [0151 (instruction files)](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md),
 [0153 (Notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md),
 [0154 (asking in `auto`)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md),
@@ -294,12 +294,14 @@ Also update the page that owns the surface (§ See also), never this page's tabl
 [0156 (OS confinement)](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md),
 [0157 (the type-ahead queue)](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) and
 [0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md), which apply
-[ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) to the new surfaces; Proposed, not yet accepted by the maintainer. Planned in
+[ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) to the new surfaces. See the design and acceptance records in
 [MVP-5 unit 2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md), [3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md),
 [4](../../roadmap/phases/mvp-5/unit-4-notes.md), [5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md),
 [6](../../roadmap/phases/mvp-5/unit-6-undo.md), [7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md),
 [8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) and [9](../../roadmap/phases/mvp-5/unit-9-reviewer.md); the milestone is
-[mvp-5.md](../../roadmap/phases/mvp-5.md). Unit 2 supplies the mode label and the approval reason and kind rows. The rest follows the owning units. It adds **no surface class, no group and no glyph**: the language stays two
+[mvp-5.md](../../roadmap/phases/mvp-5.md). Unit 2 supplies the mode label and the approval reason and kind rows. Unit 3 adds instructions and
+`/context`. Unit 4 adds `/remember`, `/notes` and the inbox count to the chat status. The remaining
+rows in the milestone tables follow their owning units. It adds **no surface class, no group and no glyph**: the language stays two
 kinds of surface (popup and sheet) plus status segments and notifications, and every new surface exists inline with the same content and keys. Names marked
 *(proposed — OD-SLn)* are the smallest reasonable choice where the decisions are silent; the owning unit's design review fixes them, and [the list at the end of this section](#open-decisions-of-this-section) defines each id.
 

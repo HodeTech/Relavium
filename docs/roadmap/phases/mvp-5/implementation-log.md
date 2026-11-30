@@ -763,3 +763,19 @@ disk resume, argument and result privacy, contiguous typed provenance, staged cr
 publication, and the narrow pending-inbox amendment to ADR-0130. Original arXiv abstracts
 support the cited study identifiers and measurements. Unit 4 uses the existing runtime SQLite
 dependency for bounded writer admission. No new ADR file or runtime dependency is required.
+
+### U4 implementation candidate
+
+The shared config and note formats, engine delegates and CLI implementation are in the local
+development history. The CLI uses the existing private state claim for reads and writes. The
+intent journal preserves the publication order for move, dismissal and adoption. Notes have
+independent proposal and recall grants, and the user can manage them from the Home or a chat.
+The context and status surfaces show counts. Notes details must be shown before a proposal can
+be accepted. The session archive and observers retain only the tool names and outcomes.
+
+An isolated macOS harness measured a p95 of 2.66 ms for a warm snapshot of 200 notes. The
+projection test removes the backing directory after the read and confirms that projection uses
+the checked in-memory snapshot and honors its token budget. The focused CLI cross-check passed
+117 tests, including the real store claim, interrupted move and dismissal states, popup
+acknowledgement, status widths and tool availability. Independent review and the milestone
+gate are recorded separately after this candidate.

@@ -1058,60 +1058,14 @@ argument channel accepts the documented read projections (`--short` for status, 
 same typed implementation owns path enumeration and filtering for both tool IDs. Retain the process result shape for
 existing admitted callers.
 
-### `propose_note` and `recall_note` — notes through a host delegate
+### `propose_note` and `recall_note`
 
-Both dispatch through a host **delegate**, not a host arm, on the pattern of `ask_user` (see the
-[registry contract](tool-registry.md#proposed-registry-and-host-additions--mvp-5)). They are offered only when the notes
-store is usable **and** the surface can ask the person (an interactive terminal with the prompt port wired; not headless,
-plain, `--json`, one-shot or `-p`) and the agent lists them; `[notes].capture = "off"` removes `propose_note`. A workflow
-node never sees them, a delegated child agent never inherits them, and the session export drops both from a node's `tools:`
-as it drops `ask_user`. Neither is governed: no card, no always-cache. A note is context for the model and never an
-instruction, and its text is never written to the database or to any persisted tool result
-([database-schema.md](database-schema.md#proposed-approval-decision-and-active-context-tables--mvp-5)).
-
-```ts
-// propose_note — the model writes the note text; the user's own words are the EVIDENCE.
-// `summary` and `body` are model-written (sanitised, never an instruction); `quote` must be an exact substring, after NFC and
-// simple-lowercase normalisation, of the person's own TYPED text or an ask_user answer of THIS session (never an @ or !
-// frame, a pasted block over 200 code points, or an option label). The host stores the verified quote with the note.
-// A Zod `max` counts UTF-16 units and the real bounds are in code points, so the schema carries only a generous backstop
-// (twice the bound) and no minimum; the host checks every bound exactly (notes.md §6).
-z.object({
-  scope:   z.enum(['project', 'global']),
-  summary: z.string().max(240),             // host bound: 1–120 code points, one line; shown in the index, the notice and /notes
-  body:    z.string().max(1200).optional(), // host bound: 0–600 code points and at most 2,048 bytes, one line
-  quote:   z.string().max(600),             // host bound: 12–300 code points after normalisation
-}).strict();
-
-// recall_note — read the project's and the global notes (never another project, never the inbox, never a quote);
-// exactly one of the two (a refinement)
-z.object({
-  id:    z.string().regex(/^[pg]-[0-9a-f]{8}$/).optional(),
-  query: z.string().min(3).max(400).optional(),   // host bound: 3–200 code points; 400 is the UTF-16 backstop
-}).strict();                                      // up to 5 notes, at most 2,048 bytes; refreshes nothing
-```
-
-The quote rule, the three-per-turn and twenty-per-session limits (every call counts), the secret check, the dedupe, the
-capture table and the auto-save content gate (a global-scope proposal always goes to the inbox) are the notes reference's §4 to §6; the ids are `p-` or `g-` plus eight hex digits. `recall_note` returns at most five notes and 2,048 bytes and **refreshes nothing**: only a person's act resets a note's clock. Every result is an ordinary, non-error
-result and echoes nothing the model sent, so it spends no correction budget ([ADR-0131](../../decisions/0131-a-round-that-made-progress-resets-the-correction-budget.md) §1) and is never a read channel. The **fixed result texts** are these (the notes reference lists the same strings):
-
-| Tool and case | Text |
-|---|---|
-| `propose_note`, saved | `Note saved.` |
-| `propose_note`, queued in the inbox | `Note queued for the user to review.` |
-| `propose_note`, the quote does not match | `Not saved: the note must quote words the user typed in this session.` |
-| `propose_note`, a bound or the plain-text check failed | `Not saved: the summary, body or quote is too short, too long or not plain text.` |
-| `propose_note`, secret-shaped | `Not saved: the text looks like a secret.` |
-| `propose_note`, a duplicate or a dismissed note | `Not saved: a similar note already exists or was dismissed.` |
-| `propose_note`, a limit | `Not saved: note limit reached.` |
-| `propose_note`, no store | `Not saved: notes are not available.` |
-| `recall_note`, no match | `No matching notes.` |
-
-`recall_note` text is data under a fixed label, passes the model-bound sanitiser (an invisible or bidirectional character
-reaches the model only as a visible `<U+XXXX>` escape). The model-facing descriptions
-(code-owned, pinned by a test, as for `ask_user`) say: propose only durable preferences, decisions and project facts the
-person stated, never a tool failure or something the agent cannot do, never a secret; a note is context and the person
-reviews it.
+These built-ins dispatch through separate interactive session delegates. The agent must grant each tool.
+`memory: none` and `[notes].index_tokens = 0` withhold both. `[notes].capture = "off"` withholds proposal
+only. Workflow nodes, delegated children, one-shot calls and non-interactive sessions have no Notes
+delegates. See [Notes](../cli/notes.md#6-the-two-tools) for the request shapes, fixed results, capture
+policy, and retention rules. Tool events carry closed summaries and empty inputs. Saved session tool
+structure carries only the names and outcomes. The session exporter omits the tools.
 
 ### `use_skill` and `read_skill_file` — skills through a host delegate
 
@@ -1194,31 +1148,21 @@ UTF-8 bytes, checked before policy-target construction, confirmation, effect pre
 | `git_inspect.paths` | 32 entries, each at most 4,096 bytes and a plain relative path |
 | `git_inspect.maxCount` | 100 (default 20) |
 | `propose_note.scope` | `project` or `global` |
-| `propose_note.summary` | 1–120 code points, one line (schema backstop 240 UTF-16 units) |
-| `propose_note.body` | 0–600 code points and 2,048 bytes, one line, optional (schema backstop 1,200) |
-| `propose_note.quote` | 12–300 code points after normalisation (schema backstop 600) |
+| `propose_note.summary` | 1–120 code points, one line (transport backstop 480 UTF-16 units) |
+| `propose_note.body` | 0–600 code points and 2,048 bytes, one line, optional (transport backstop 2,400) |
+| `propose_note.quote` | 12–300 code points after normalisation (transport backstop 1,200) |
 | `recall_note.id` | `p-` or `g-` plus 8 hex digits; exactly one of `id` and `query` |
-| `recall_note.query` | 3–200 code points (schema backstop 400) |
+| `recall_note.query` | 3–200 code points (transport backstop 800) |
 | `use_skill.name`, `read_skill_file.name` | 64 characters, `^[a-z0-9-]{1,64}$` |
 | `read_skill_file.path` | 256 characters |
 
 ### Availability in the default chat grant
 
-`DEFAULT_CHAT_TOOLS` holds nine ids today. **Unit 2 keeps it at nine** (`git_status` is replaced by `git_inspect`; the catalog
-is 18). **Unit 6 takes the built-in chat agent's static definition to twelve** by adding `make_directory`, `move_file` and
-`delete_file` **always** (the file-operation rule of this proposed design). The note and skill tools are **never in the static list**: they are unioned into a built-in chat
-session at build time when their condition holds (`propose_note` and `recall_note`: the store is usable and the surface can
-ask; `use_skill` and `read_skill_file`: the catalog is non-empty), the way an MCP grant is, so a conditional tool never
-changes the definition `isBuiltInChatAgent` compares for equality. The most a session carries is sixteen.
-
-Because an older session's frozen `agent_snapshot` would otherwise read as an authored agent, the always-on tools (`git_inspect` from unit 2, the three structural tools from unit 6) are also
-unioned at runtime into a **resumed or reseated** built-in session by the `withMcpGrant` pattern, without rewriting
-snapshots (ADR-0154 §2, ADR-0155). The recognition list of earlier built-in definitions is owned by MVP-5 unit 1. An **authored** agent's
-`tools:` list is its whole grant and is never widened by any of this.
-
-The four delegate-backed tools are inert in a workflow node, as `ask_user` is: a grant of one is not an error and is never
-offered, and the pre-flight check that refuses a workflow granting `http_request`, `web_search`, `read_clipboard` or
-`notify` does not apply to them.
+The built-in chat definition grants eleven tools, including the typed Git inspector and both Notes
+tools. At runtime the host admits each Notes delegate according to the [Notes reference](../cli/notes.md#6-the-two-tools).
+Resumed definitions are recognised by the exact frozen prompt and grant, and receive the current
+built-in tool additions without rewriting their saved configuration. Authored definitions retain
+their declared grants. The remaining additions are gated by their owning MVP-5 units.
 
 ### Details left to the owning units' design reviews
 

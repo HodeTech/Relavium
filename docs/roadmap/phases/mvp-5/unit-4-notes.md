@@ -397,7 +397,7 @@ interface NotesDelegate {
 interface NotesTurnState { proposals: number }                      // built once per turn, like `askUserTurn`
 ```
 
-The host implements `NotesDelegate` over the store, the quote ring, the exposure tracker, the gate and the operator's `[notes]` values. The engine passes nothing about the person's words or the stored quote to the model except the result text. (A global proposal in `ask` goes to the inbox as the table's own destination and carries no `held`; under `auto_save` or in `auto` it is a candidate and the gate holds it with `scope`.)
+The host implements `NotesDelegate` over the store, the quote ring, the exposure tracker, the gate and the operator's `[notes]` values. The engine passes nothing about the person's words or the stored quote to the model except the result text. (A global proposal in `ask` goes to the inbox as the table's own destination and carries no `held`; under `capture = "mode"` in `auto` it is a candidate and the gate holds it with `scope`.)
 
 ### 3.4 The proposal and the quote rule (algorithm)
 
@@ -531,7 +531,7 @@ A Zod `max` counts UTF-16 units and the bounds are in code points, so the schema
 | `limit` | `Not saved: note limit reached.` |
 | `store` | `Not saved: notes are not available.` |
 
-`recall_note` reads only the current project's and the global notes (never another project, never the inbox) and **refreshes nothing**. By `id` (matched against `^[pg]-[0-9a-f]{8}$` before any path is built) it returns that note; by `query` the terms are `N(query)` split on spaces (at most 8) and a note matches when every term is a substring of `N(summary + " " + body)`; ranking is pinned first, then more occurrences, then newer `updated`. Each line is `<id> · <scope> · <text>` (the text is the body, else the summary; a stale note adds `(stale)`; the stored quote is never returned), the text passes the model-bound sanitiser, and the block is headed by the section label of §3.7. No match: `No matching notes.` When the store is unusable the tools are not offered at all, so `recall_note` has no text for it.
+`recall_note` reads only the current project's and the global notes (never another project, never the inbox) and **refreshes nothing**. By `id` (matched against `^[pg]-[0-9a-f]{8}$` before any path is built) it returns that note; by `query` the terms are `N(query)` split on spaces (at most 8) and a note matches when every term is a substring of `N(summary + " " + body)`; ranking is pinned first, then more occurrences, then newer `updated`. Each line is `<id> · <scope> · <text>` (the text is the body, else the summary; stale notes are excluded; the stored quote is never returned), the text passes the model-bound sanitiser, and the block is headed by the section label of §3.7. No match: `No matching notes.` When the store is unusable the tools are not offered at all, so `recall_note` has no text for it.
 
 **Descriptions** (authored text, in the tool definitions; proposed copy):
 
@@ -598,7 +598,7 @@ Each increment lists the pins it broke deliberately; the floor pins are re-run, 
 
 ## 4. Security
 
-Floor: **S1** repository-origin text is data (a note is the user's or the assistant's text, still labelled context and never instruction); **S5** what the user sees is what the model reads (the same escaping at save and at injection); **S6** no note text in `history.db`, `agent_snapshot` or the export; **S7** the quote evidence, the content gate, rate limits, secret rejection and the exposure downgrade; **S8** a note cannot widen authority; **S9** the model-supplied `scope` can only narrow (a global proposal waits in the inbox), and the model supplies no risk label; **S14** every note and quote is drawn through the popup scrub; **S15** the two counters are local, content-free and never leave the machine.
+Floor: **S1** repository-origin text is data (a note is the user's or the assistant's text, still labelled context and never instruction); **S5** what the user sees is what the model reads (the same escaping at save and at injection); **S6** no direct Notes tool text in `history.db`, `agent_snapshot` or the session export; **S7** the quote evidence, the content gate, rate limits, secret rejection and the exposure downgrade; **S8** a note cannot widen authority; **S9** the model-supplied `scope` can only narrow (a global proposal waits in the inbox), and the model supplies no risk label; **S14** every note and quote is drawn through the popup scrub; **S15** the two counters are local, content-free and never leave the machine.
 
 | # | Threat | Control | Test |
 |---|---|---|---|
