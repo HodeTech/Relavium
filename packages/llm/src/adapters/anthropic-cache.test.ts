@@ -67,7 +67,14 @@ describe('Anthropic native cache controls', () => {
         throw new Error('Provider metadata is unavailable');
       },
     });
-    const onProviderInvoked = vi.fn(() => Promise.reject(new Error('Observer failure')));
+    const accessCatch = vi.fn(() => {
+      throw new Error('Observer-owned catch');
+    });
+    const onProviderInvoked = vi.fn(() => {
+      const rejected = Promise.reject(new Error('Observer failure'));
+      void Object.defineProperty(rejected, 'catch', { get: accessCatch });
+      return rejected;
+    });
     const temperatureModel = 'claude-haiku-4-5';
     const chain = new FallbackChain([{ model: temperatureModel, provider, maxAttempts: 1 }], {
       keyFor: () => 'fixture',
@@ -86,6 +93,7 @@ describe('Anthropic native cache controls', () => {
     for await (const chunk of chain.stream({ ...source, temperature: 0.3 })) dispatched.push(chunk);
     expect(dispatched.at(-1)).toMatchObject({ type: 'stop', stopReason: 'stop' });
     expect(fetch).toHaveBeenCalledTimes(1);
+    expect(accessCatch).not.toHaveBeenCalled();
     expect(onProviderInvoked).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ cacheWritePossible: true }),
       expect.objectContaining({ cache: { enabled: true }, temperature: 0.3 }),

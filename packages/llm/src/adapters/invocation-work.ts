@@ -36,6 +36,13 @@ export function chatDispatchObserver(
   return options === undefined ? undefined : chatDispatchObservers.get(options);
 }
 
+/** Observe an actual Promise without reading callback-owned catch/then properties. */
+export function ignoreObserverRejection(result: unknown): void {
+  if (typeof result === 'object' && result !== null && typeof observePromise === 'function') {
+    Reflect.apply(observePromise, result, [undefined, () => {}]);
+  }
+}
+
 class ProviderInvocationCancelledError extends Error {
   constructor() {
     super('provider invocation cancelled');

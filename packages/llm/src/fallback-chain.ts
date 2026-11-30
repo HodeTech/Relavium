@@ -1,4 +1,5 @@
 import {
+  ignoreObserverRejection,
   ProviderInvocationWork,
   reportsNativeInvocation,
   retiringStream,
@@ -1818,15 +1819,19 @@ export class FallbackChain {
   }
 
   #observeInvocation(info: PreAttemptInfo, request: LlmRequest): (() => void) | undefined {
-    const observer = this.#options.onProviderInvoked;
+    let observer: FallbackChainOptions['onProviderInvoked'];
+    try {
+      observer = this.#options.onProviderInvoked;
+    } catch {
+      return undefined;
+    }
     if (observer === undefined) return undefined;
     let reported = false;
     return () => {
       if (reported) return;
       reported = true;
       try {
-        const completion: unknown = observer(info, request);
-        if (completion !== undefined) void Promise.resolve(completion).catch(() => {});
+        ignoreObserverRejection(observer(info, request));
       } catch {
         // Observation cannot adopt or replace the provider's result, or influence accounting.
       }
