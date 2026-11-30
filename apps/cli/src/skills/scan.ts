@@ -10,7 +10,7 @@ import {
 import { SKILL_BOUNDS, SkillNameSchema } from '@relavium/shared';
 
 import { workRootChain, type WorkRoot } from '../config/work-root.js';
-import { isProtectedPath } from '../engine/tool-host/fs.js';
+import { isProtectedPath, isSensitiveReadPath } from '../engine/tool-host/fs.js';
 import {
   checkedInstructionSource,
   GLOBAL_INSTRUCTION_ROOT,
@@ -23,9 +23,12 @@ import {
   inspectInstructionPath,
   inspectProjectJail,
   inspectRulesJail,
+  inspectSkillFolder,
   readCheckedInstruction,
+  recheckSkillFolder,
   type CheckedInstructionRoute,
   type InstructionJail,
+  type SkillFolderWitness,
 } from '../permissions/instruction-file-state.js';
 
 type Scope = 'project' | 'global';
@@ -43,7 +46,7 @@ export type ScannedSkill = SkillLocation &
         readonly status: 'checked';
         readonly source: InstructionSource;
         readonly header: Extract<SkillHeader, { readonly ok: true }>;
-        readonly folder: string;
+        readonly folder: SkillFolderWitness;
         readonly manifest: string;
         readonly jail: InstructionJail;
       }
@@ -215,6 +218,15 @@ export function scanSkills(work: WorkRoot, home: string): SkillsScan {
         skills.push({ ...location, status: 'skipped', reason: route.reason });
         continue;
       }
+      const folder = inspectSkillFolder(dirname(manifest), jail);
+      if (
+        folder === undefined ||
+        isSensitiveReadPath(route.real) ||
+        isSensitiveReadPath(route.path)
+      ) {
+        skills.push({ ...location, status: 'skipped', reason: 'outside_root' });
+        continue;
+      }
       const read = readCandidate(route, jail, SKILL_BOUNDS.manifestBytes, skillBudget);
       if (read.kind === 'skipped') {
         skills.push({ ...location, status: 'skipped', reason: read.reason });
@@ -222,6 +234,10 @@ export function scanSkills(work: WorkRoot, home: string): SkillsScan {
           skillsLimited = true;
           break;
         }
+        continue;
+      }
+      if (!recheckSkillFolder(folder, jail)) {
+        skills.push({ ...location, status: 'skipped', reason: 'changed_while_reading' });
         continue;
       }
       const header = parseSkillHeader(read.text, name.data);
@@ -246,7 +262,7 @@ export function scanSkills(work: WorkRoot, home: string): SkillsScan {
         status: 'checked',
         source,
         header,
-        folder: dirname(manifest),
+        folder,
         manifest,
         jail,
       });

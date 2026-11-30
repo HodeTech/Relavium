@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -8,6 +17,8 @@ import { afterEach, expect, it } from 'vitest';
 
 import { resolveWorkRoot } from '../config/work-root.js';
 import { GLOBAL_INSTRUCTION_ROOT } from '../instructions/discover.js';
+import { listSkillFiles, loadSkillBody, readSkillHelper } from './files.js';
+import { settleSkillsScan } from './inventory.js';
 import { scanSkills } from './scan.js';
 
 const folders: string[] = [];
@@ -119,3 +130,68 @@ it('refuses over-limit and non-UTF-8 manifests without admitting their descripti
     { name: 'large', status: 'skipped', reason: 'too_large' },
   ]);
 });
+
+function approvedSkill(root: ReturnType<typeof resolveWorkRoot>, home: string) {
+  const scan = scanSkills(root, home);
+  const first = scan.skills[0];
+  if (first?.status !== 'checked') throw new Error('Expected a checked fixture skill.');
+  const entry = settleSkillsScan(scan, new Set([first.source])).skills[0];
+  if (entry?.status !== 'available') throw new Error('Expected an approved fixture skill.');
+  return entry;
+}
+
+it('checks the current manifest, admits a plain helper, and projects hidden controls visibly', () => {
+  const { root, work, home } = setup();
+  skill(work, 'release');
+  const folder = join(work, '.agents', 'skills', 'release');
+  writeFileSync(join(folder, 'template.md'), 'A checklist.\u202e');
+  writeFileSync(join(folder, 'binary.md'), Buffer.from([0, 0xff]));
+  writeFileSync(join(folder, 'large.md'), Buffer.alloc(SKILL_BOUNDS.helperBytes + 1, 65));
+  writeFileSync(join(folder, '.env.local'), 'sensitive');
+  mkdirSync(join(folder, 'scripts'));
+  writeFileSync(join(folder, 'scripts', 'preflight.sh'), 'echo check');
+  const entry = approvedSkill(root, home);
+  expect(loadSkillBody(entry)).toBe('A short checklist.');
+  expect(readSkillHelper(entry, 'template.md')).toBe('A checklist.<U+202E>');
+  for (const path of [
+    'binary.md',
+    '.env.local',
+    '../SKILL.md',
+    'scripts//preflight.sh',
+    '/template.md',
+    'template.md:stream',
+    'scripts\\preflight.sh',
+    'nul.txt',
+    'large.md.',
+  ]) {
+    expect(readSkillHelper(entry, path)).toBe('That file is not available.');
+  }
+  expect(readSkillHelper(entry, 'large.md')).toBe(
+    'That file is larger than 128 KiB and was not read.',
+  );
+  expect(listSkillFiles(entry)).toContainEqual({ path: 'scripts/preflight.sh', script: true });
+  expect(listSkillFiles(entry).map(({ path }) => path)).not.toContain('.env.local');
+  writeFileSync(join(folder, 'SKILL.md'), 'Changed without approval.');
+  expect(loadSkillBody(entry)).toBeUndefined();
+  expect(readSkillHelper(entry, 'template.md')).toBe('That skill is not available.');
+});
+
+it.skipIf(process.platform === 'win32')(
+  'binds a global helper to the admitted canonical folder',
+  () => {
+    const { root, home } = setup();
+    skill(home, 'release');
+    skill(home, 'z-other');
+    const folder = join(home, '.agents', 'skills', 'release');
+    const other = join(home, '.agents', 'skills', 'z-other', 'template.md');
+    writeFileSync(other, 'Other skill data');
+    symlinkSync(other, join(folder, 'link.md'));
+    linkSync(other, join(folder, 'hard.md'));
+    const entry = approvedSkill(root, home);
+    expect(readSkillHelper(entry, 'link.md')).toBe('That file is not available.');
+    expect(readSkillHelper(entry, 'hard.md')).toBe('That file is not available.');
+    renameSync(folder, folder + '-original');
+    skill(home, 'release');
+    expect(loadSkillBody(entry)).toBeUndefined();
+  },
+);

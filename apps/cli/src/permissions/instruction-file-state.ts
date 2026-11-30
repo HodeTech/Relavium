@@ -39,6 +39,10 @@ interface DirectoryWitness {
   readonly stat: BigIntStats;
 }
 
+export interface SkillFolderWitness extends DirectoryWitness {
+  readonly lexical: string;
+}
+
 interface SkillsJail {
   readonly kind: 'global_skills' | 'rules';
   readonly root: string;
@@ -137,6 +141,34 @@ export function inspectRulesJail(project: ProjectJail, directory: string): Skill
 
 function sameIdentity(before: BigIntStats, after: BigIntStats): boolean {
   return before.dev === after.dev && before.ino === after.ino;
+}
+
+/** Anchor the folder independently of where its manifest resolves inside the outer jail. */
+export function inspectSkillFolder(
+  lexical: string,
+  jail: InstructionJail,
+): SkillFolderWitness | undefined {
+  try {
+    const path = realpathSync.native(lexical);
+    if (jail.kind === 'project') {
+      if (!projectSourceAllowed(jail, path) || !sameRoot(jail)) return undefined;
+    } else if (jail.kind === 'global_skills') {
+      if (!skillsRouteAllowed(jail, path)) return undefined;
+    } else {
+      return undefined;
+    }
+    const current = checkedDirectory(path);
+    return current === undefined ? undefined : { ...current, lexical };
+  } catch {
+    return undefined;
+  }
+}
+
+export function recheckSkillFolder(folder: SkillFolderWitness, jail: InstructionJail): boolean {
+  const current = inspectSkillFolder(folder.lexical, jail);
+  return (
+    current !== undefined && current.path === folder.path && sameIdentity(current.stat, folder.stat)
+  );
 }
 
 function sameRoot(jail: ProjectJail): boolean {

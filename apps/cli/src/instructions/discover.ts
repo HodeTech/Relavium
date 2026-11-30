@@ -159,6 +159,14 @@ function projectCandidates(
   }
 }
 
+export function instructionRouteDigest(route: CheckedInstructionRoute): string {
+  return createHash('sha256')
+    .update('relavium-instruction-target-v1\0')
+    .update(route.linked ? 'link\0' : 'file\0')
+    .update(route.real)
+    .digest('hex');
+}
+
 export function checkedInstructionSource(
   input: {
     readonly location: InstructionLocation;
@@ -196,11 +204,7 @@ export function checkedInstructionSource(
     projection = { model, tokens };
     modelByHash?.set(sha256, projection);
   }
-  const realDigest = createHash('sha256')
-    .update('relavium-instruction-target-v1\0')
-    .update(route.linked ? 'link\0' : 'file\0')
-    .update(route.real)
-    .digest('hex');
+  const realDigest = instructionRouteDigest(route);
   const label = layer !== 'global' && path.startsWith('~') ? `./${path}` : path;
   const visible = [
     ...sanitizeModelBoundText(redactSourceExcerpt(label), { singleLine: true }).text,
