@@ -323,3 +323,9 @@ Measurable pins (each a test that fails without the rule; the mutation of the ru
 10. **Evidence the maintainer reads at acceptance:** the security sitting's report on the reader, the ledger and the sheet; the harness numbers; and the list of what the doctor can and cannot detect.
 
 **Landing obligations.** The reference [instruction-files.md](../reference/cli/instruction-files.md) is the canonical home of the formats and failure tables; this ADR links to it and never restates them. [config-spec.md](../reference/contracts/config-spec.md), [command-permissions.md](../reference/cli/command-permissions.md) (the new ledger beside the grants), [commands.md](../reference/cli/commands.md) (the flags), [security-review.md](../standards/security-review.md) and the glossary change together.
+
+### Implementation evidence — 2026-11-30
+
+Unit 3 passed local acceptance on `development` at `928a79f5`. The
+[acceptance record](../roadmap/phases/mvp-5/implementation-log.md#u3-local-acceptance)
+records the review dispositions, terminal timings, verification gate and remaining platform evidence.

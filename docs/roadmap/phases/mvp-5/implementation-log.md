@@ -681,6 +681,66 @@ The first measurement after that correction found that repeatedly scrubbing the 
 footer's path labels exceeded the 0.2 ms budget-algorithm target. Discovery now computes the
 same bounded label once on each checked source. Budget fitting and request projection reuse it.
 
+### U3 local acceptance
+
+The candidate was `928a79f5` (product change `a6d2b1ba`) on `development`. The
+maintainer accepted ADR-0151 before implementation. Two requested independent review
+rounds ran, followed by cumulative closure reviews after verified findings. The final
+functional review, terminal review and separate D64 security sitting found no open blocker,
+high or medium issue on the candidate.
+
+| Acceptance area | Verified evidence |
+|---|---|
+| Source identity, consent and write floor | Checked descriptor reads, exact headless hash and route, separate notice-only global flow, held approval, bounded drift, ledger withdrawal retry and overlapping writers. Seven concrete CLI builder choices and the compile-time absence control. Workflow nodes and delegated agents retain their separate instruction-free paths. |
+| Session, provider and persistence | Real CLI and installed Anthropic SDK wire fixtures send the held instruction content once in the user role. The lifecycle tests cover first dispatch, fallback fitting, immediate JSON exit, reseat isolation, resume, live reload and the compaction guard. Region and source content stay out of the saved history and the content-free event. |
+| Terminal and local management | The mounted consent, disclosure and report tests cover the alternate screen and inline, guarded answers, hidden and clipped identities, conditional token estimates, diff masking, staged `/init` failure and retry, `/doctor` reasons and `/context` withdrawal. The final focused disclosure and scrub suites passed 311 tests. The source-label move passed 51 focused tests. |
+| Independent controls | 24 controlled variants passed the baseline, failed the named check after introducing the individual defect in a disposable copy, and passed after restoration. They cover consent priority, immutable baseline, raw hashing, held reads, invalid and withdrawn ledger records, seven typed entry options, frame acknowledgement and tick independence, role and labels, exact headless consent, jailed identity, bounded drift and path/address predicates. |
+
+Measurements used Node 22.23.1 on arm64 macOS 27.0.1 (26A434), an offline provider
+fixture, and the accepted design checkpoint `1ed8ba83` as the startup control. Twenty
+alternating pairs per cell measured command-body entry to the first complete terminal frame.
+Cold homes were new. Warm homes were used once before sampling.
+
+| Terminal size and operator home | Chat added p95 | Home added p95 |
+|---|---:|---:|
+| 80×24, cold | 1.130 ms | 1.519 ms |
+| 80×24, warm | 3.061 ms | 1.571 ms |
+| 100×30, cold | 1.450 ms | 1.350 ms |
+| 100×30, warm | 2.982 ms | 3.209 ms |
+
+The first `/context` frame was 26.744 ms p95 at 80×24 and 26.491 ms at 100×30.
+The source matrix used 1, 3 and 10 files, depths 1, 4 and 8, and 2, 64 and 256 KiB
+files. Each of 27 cohorts took 30 samples. Cold discovery used a fresh process with normal
+OS caches. The worst cohort p95s were 5.715 ms for warm discovery, read and
+hash, 9.506 ms cold, and 7.915 ms for the loader with an approximately
+256 KiB ledger. Synchronous loader startup was 0.153 ms, budget selection
+0.033 ms and report data preparation 6.165 ms. The 256 KiB ledger
+fold was 3.033 ms p95. The near-4 MiB record was
+41.827 ms p95. The 5,000-line, distance-80 risk evaluation was
+0.882 ms p95. The previous candidate's omission-label repeated scrub exceeded
+the 0.2 ms budget-selection target. The checked-source label reuse met the same target.
+One thousand turn captures over a held ten-source region retained the section array and
+measured 0.004 ms p95.
+
+The still-tree `pnpm gate --keep-going` passed in 32 minutes at `02016abc`. This
+verification head has identical application and package sources to `928a79f5`. The initial
+run caught a stale source anchor in the existing `run` stdin forwarding control. The adjusted
+control recorded 14 passes at baseline, the intended single failure after removing forwarding,
+and 14 passes after restoration. The exact-head security disposition carried over the
+tooling-only change.
+
+Workspace checks passed with 41,842 tests and 28 skips. The CI-environment run passed with
+41,841 tests and 29 skips. All 1,194 acceptance-tool tests passed. The gate also passed build,
+formatting, lint, DB sync, bundle closure, CLI smoke and replay, and all four standard
+mutation families. The enforced package coverage run passed 11,900 tests across 445 files,
+with 13 skips. Aggregate line coverage was 95.41 percent and branch coverage was 93.03 percent.
+
+The real Windows Terminal and legacy console runs remain open in
+[rows 60 and 61](../../../runbooks/windows-interrupt-evidence.md#repository-instructions-mvp-5-unit-3).
+The recorded results cover macOS and the portable path and UI fixtures. The native package and
+map check require CI's release-complete platform inventory. The checked `/init` pathname residual
+is recorded in the security corrections above.
+
 ### U8 preliminary checkpoint evidence
 
 On the maintainer machine, arm64 macOS 27.0.1 build 26A434, a temporary HOME, workspace, scratch,
