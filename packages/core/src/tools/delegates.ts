@@ -34,6 +34,7 @@ export function delegateAvailable(def: ToolDef, ctx: ToolDelegates): boolean {
     case undefined:
       return true;
     case 'invokeAgent':
+      // ADR-0151: child instructions are off. This delegate receives only the explicit tool input.
       return ctx.invokeAgent !== undefined;
     case 'mediaRead':
       return ctx.mediaRead !== undefined;

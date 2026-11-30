@@ -485,6 +485,7 @@ async function prepareAgentDispatch(
   if (!grant.ok) return failed('validation', grant.message, false);
   const grantedToolIds = new Set(grant.ids);
 
+  // ADR-0151: instruction files are off for workflow nodes. Only the node's own prompt follows.
   // Empty public text still crosses the required provenance boundary for low-level embeddings.
   const prompt = await resolvePrompt(node.prompt_template ?? '', ctx, deps);
   if (ctx.signal.aborted) return failed('cancelled', 'run cancelled', false);
