@@ -361,13 +361,13 @@ A **popup** in the Home and in chats ([ADR-0148](../../decisions/0148-a-user-sta
 | `[k]` | keep: set `touched` to today |
 | `[a]` | accept a proposal (for a global proposal, an armed `Enter` line) |
 | `[n]` | dismiss a proposal: removes the model's unreviewed proposal and records its digest so the model does not propose it again. It is **not** delete, it never touches a note the person made, accepted or kept, and the person can bring the same sentence back by typing it with `/remember` |
-| `[d]` or `Delete` | delete a note: an armed `Enter` line, **never a single key** |
+| `[d]` | review deletion on an armed `Enter` line |
 | `[x]` | export this scope (Project and Global): the same letter, with the same meaning, as export on the `/workflows` page |
 | `Esc` | close |
 
 The letters are proposed — OD-N8; the rule they were chosen by is the surface language's: one letter keeps one meaning across popups (`[x]` is export, `[p]` pins, `[a]` accepts or approves, `[d]` removes behind a guard), delete is never a single key, and dismiss is a different key from delete.
 
-Rows show the summary, with `★ pinned` for a pinned note, `new` for an untouched auto-save and `stale` for a note that is not loaded. Empty states: Inbox `Nothing is waiting for you.`; Project `No notes for this project yet. Say "remember that …" or use /remember.`; Global `No global notes yet. Use /remember --global.`. A note that cannot be read shows `1 note skipped · <reason>` with delete as its only action. Deleting an untouched model-written note within 24 hours of `created` increments the `autoSavedDeleted24h` counter ([§2](#metajson-indexmd-and-statejson)).
+The tabs show counts. Notes opens on the Inbox when a proposal is waiting and on Project otherwise. Inbox merges the project's and global proposals by most recent update. Project and Global show pinned notes first, then the most recent updates. The lists keep the selection for each tab. Rows show the summary, with `pinned`, `new` or `stale` at the right when applicable. An unreadable note shows its local failure reason. The popup offers deletion when it can verify the file. The detail legend shows the actions that apply to the selected note. Deleting an untouched model-written note within 24 hours of `created` increments the `autoSavedDeleted24h` counter ([§2](#metajson-indexmd-and-statejson)).
 
 Export includes active and pinned text from the selected scope, including stale entries, as literal Markdown. Confirm the relative destination and note count with `Ctrl+Y`. The native adapter pins the checked destination directory, verifies operator-only permissions on the stage and the published leaf, and publishes exclusively. A changed scope, content or destination requires fresh review. An interrupted flow retains confirmed publication or uncertain settlement for the host to display. If completion cannot be confirmed, check the destination before trying again. [ADR-0159](../../decisions/0159-notes-export-publishes-a-private-file-through-a-pinned-directory.md)
 

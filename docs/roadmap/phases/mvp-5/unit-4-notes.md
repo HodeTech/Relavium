@@ -113,9 +113,9 @@ Rules of the lists:
 |---|---|---|---|
 | Inbox | a proposal | details | `[a]` accept (for a global proposal an armed line, below) · `[n]` dismiss (removes the model's unreviewed proposal; its digest goes to the dismissed list) · `[e]` edit |
 | Project, Global | an active note | details | `[p]` pin or unpin · `[k]` keep (only when stale or untouched) · `[e]` edit · `[m]` move to the other scope · `[d]` delete (an armed line) · `[x]` export this scope |
-| Project, only when a project folder's recorded root is gone | `Notes from folders that no longer exist (n)` | details | `Enter` adopt (an armed line) · `[d]` delete that folder's notes |
+| Project, when a project scope can be recovered or has no notes | `Missing project folder · n notes` or `Empty saved scope · remove` | details | `[a]` adopt the checked notes or `[d]` remove an empty scope (an armed line) |
 
-**The letters follow the surface language** (one letter, one meaning across popups: `[x]` is export as on the `/workflows` page, `[p]` pins, `[a]` approves or accepts, `[d]` removes behind a guard; OD-N8 of ADR-0153): `[n]` dismiss is its own key and is **not** delete, and **delete is never a single key**. A dismissal only removes the model's unreviewed proposal (never a note the person made, accepted or kept) and the person can bring the same sentence back by typing it with `/remember`, which ignores the dismissed list. The one-key actions (`a n p k`) apply once per press; a repeat of the same letter within 400 ms of an applied action is dropped (a held key must not accept a whole inbox; the repeat guard is proposed, OD-U4-2). Every key also obeys the popup host's existing 500 ms opening guard. `[m]` and `[d]`, the accept of a **global** proposal and an adopt are **armed lines** answered by `Enter` through the popup host's guard, the precedent of the `/permissions` withdrawal (the line must have been drawn and acknowledged; `Enter` counts at least 800 ms after that frame and within 10 s; `Esc` keeps; any other key disarms).
+**The letters follow the surface language** (one letter, one meaning across popups: `[x]` is export as on the `/workflows` page, `[p]` pins, `[a]` approves or accepts, `[d]` removes behind a guard; OD-N8 of ADR-0153): `[n]` dismiss is its own key and is **not** delete, and **delete is never a single key**. A dismissal only removes the model's unreviewed proposal (never a note the person made, accepted or kept) and the person can bring the same sentence back by typing it with `/remember`, which ignores the dismissed list. The detail step exposes the applicable actions. A repeat of the same immediate action within 400 ms is dropped (OD-U4-2). Every key also obeys the popup host's existing 500 ms opening guard. `[m]` and `[d]`, the accept of a **global** proposal and an adopt are **armed lines** answered by `Enter` through the popup host's guard, the precedent of the `/permissions` withdrawal (the line must have been drawn and acknowledged; `Enter` counts at least 800 ms after that frame and within 10 s; `Esc` keeps; any other key disarms).
 
 ### 2.2 The detail step, and the lines that arm
 
@@ -183,11 +183,11 @@ Rules of the lists:
 
    Adopt them here to use them again. They keep their words and get
    new ids; the old folder is removed.
- ←/→ list · Enter adopt · [d] delete · Esc back to Home
+ Enter details · Esc close
  ────────────────────────────────────────────────────────────────── 
 ```
 
-*Drawing: the adopt row (the relink flow, §3.8). `Enter` arms the line `Adopt 7 notes from ~/code/acme-old into ~/code/acme?` with `Enter adopt · Esc keep`.*
+*Drawing: the adopt row (the relink flow, §3.8). Open the details to review the checked source and press `[a]` to arm its confirmation line.*
 
 ### 2.4 In the conversation: `/remember`, the notices, the status segment
 
@@ -204,7 +204,7 @@ Rules of the lists:
 | scope full | `not saved · <n> notes in this scope` (`<n>` is `[notes].max_notes_per_scope`) |
 | store unavailable | `not saved · notes are not available` |
 
-The **first `/remember` of a session**, and `/notes`, show the **privacy line**: `Notes are kept on this computer in ~/.relavium/notes-v1 and sent to the model you chat with. They are not part of session exports.` (the first as a second notification, the second as the dim line above the legend of the lists). With `[notes].index_tokens = 0` it reads `Notes are kept on this computer in ~/.relavium/notes-v1. They are not sent to the model and not part of session exports.` (proposed, OD-N4 of ADR-0153). An auto-save is undone with `[d]` or `Delete` on its row in `/notes`, behind the armed `Enter` line.
+The **first `/remember` of a session**, and `/notes`, show the **privacy line**: `Notes are kept on this computer in ~/.relavium/notes-v1 and sent to the model you chat with. They are not part of session exports.` (the first as a second notification, the second as the dim line above the legend of the lists). With `[notes].index_tokens = 0` it reads `Notes are kept on this computer in ~/.relavium/notes-v1. They are not sent to the model and not part of session exports.` (proposed, OD-N4 of ADR-0153). An auto-save can be deleted with `[d]` from its details in `/notes`, behind the armed `Enter` line.
 
 A **model save is never silent**. The model's proposal leaves a transcript notice (the store's notice channel, live transcript only, not a history row, drawn through the scrub): `saved note "<summary>" · /notes` for an auto-save, with the **whole summary** (at most 120 code points; it wraps like any transcript line and is never cut), and `note proposed · /notes to review` for an inbox proposal; a proposal the gate or an exposure rule held back says why, `note held for you: <reason> · /notes to review` (ruled with the round-2 decisions of 2026-11-29; the `<reason>` words are [notes.md](../../../reference/cli/notes.md)'s and the row is in the closed notice set of [chat-session.md](../../../reference/cli/chat-session.md#3-notice-lines-a-closed-set)). The status line gains `notes +N` while N proposals await review (project and global), in the ladder slot right below `instr N` (the line drops `instr N` first and `notes +N` next, as [surface-language.md §4](../../../reference/cli/surface-language.md#4-the-status-line) fixes), computed outside render from a cached count. The first proposal ever (an operator-owned flag, §3.8) adds a four-line teaching notice, once; its copy is the one of the drawing below and of [notes.md](../../../reference/cli/notes.md#4-visibility-notices-the-status-segment-the-privacy-line) §4 (when that first proposal waits in the inbox instead, its first sentence reads `The agent proposed a note.`).
 

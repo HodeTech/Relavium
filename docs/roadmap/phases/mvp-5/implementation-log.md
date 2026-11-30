@@ -919,7 +919,8 @@ LF, CRLF, CR, and both Unicode line separators. The focused correction run passe
 The cumulative review at `8f990331` found that editing the CLI configuration to invalid TOML
 while the Home was open could throw from its `/notes` command. The fresh read now runs inside
 the owned popup callback. The Home reports the configuration error locally and a corrected
-configuration can open Notes again. The mounted Home regression verifies both states. The
+configuration can open Notes again. The Home controller and popup host regression uses a stubbed
+renderer to verify both states after the first valid open. The
 Unit 1 cache harness exercises four successive requests from the same session. When Notes
 change alone, its full-cache simulation still hits the stable block, misses the history once,
 and resumes history reads on the next request. This uses the local provider cache simulator.
@@ -930,3 +931,11 @@ warm OS cache. Its p95 was 0.006 ms for memoised projection, 2.291 ms for lookup
 content gate, 63.380 ms for first publication, 39.357 ms for initialized automatic publication
 and 30.779 ms for an initialized Inbox save. The isolated macOS ARM64 native profile passed all
 84 Rust parent tests and twelve packed Node lifecycle cases.
+
+The `ad59f494` rigor recheck verified the cache boundary and found two terminal issues. Notes
+could open on an empty Inbox and omit action keys at 80 columns. The popup now counts each tab,
+restores that tab's selection, merges recent proposals across scopes, and shows pinned notes first.
+The detail legend fits all applicable action letters at 80 columns. Deletion uses `[d]` and the
+existing acknowledged `Enter` confirmation. Pending Notes now load after the first paint in
+standalone `chat --no-instructions` and in a Home chat with instruction files disabled, before any
+model turn. The startup regressions exercise both drivers with a pending proposal.
