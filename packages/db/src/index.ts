@@ -308,3 +308,9 @@ export {
   MAX_APPROVAL_DECISION_BATCH,
   type ApprovalDecisionStore,
 } from './approval-decision-store.js';
+export {
+  createActiveContextStore,
+  SessionActiveContextError,
+  type SessionActiveContextCommit,
+  type SessionActiveContextItem,
+} from './active-context.js';

@@ -740,6 +740,54 @@ export const approvalDecisions = sqliteTable(
   ],
 );
 
+/** ADR-0152 stores checked routes and activation order. The bodies stay in the host's projection. */
+export const sessionActiveContext = sqliteTable(
+  'session_active_context',
+  {
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['skill', 'rule', 'nested_instruction'] }).notNull(),
+    relPath: text('rel_path').notNull(),
+    rootKey: text('root_key').notNull(),
+    sha256: text('sha256').notNull(),
+    realDigest: text('real_digest').notNull(),
+    state: text('state', { enum: ['active', 'suppressed'] }).notNull(),
+    activatedSeq: integer('activated_seq').notNull(),
+    activatedOrdinal: integer('activated_ordinal').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.kind, t.relPath] }),
+    index('idx_session_active_context_order').on(t.sessionId, t.activatedSeq, t.activatedOrdinal),
+    check('session_active_context_kind', sql`${t.kind} in ('skill', 'rule', 'nested_instruction')`),
+    check(
+      'session_active_context_state',
+      sql`${t.state} = 'active' or (${t.state} = 'suppressed' and ${t.kind} = 'rule')`,
+    ),
+    check('session_active_context_path', sql`length(${t.relPath}) between 1 and 1024`),
+    check(
+      'session_active_context_root',
+      sql`length(${t.rootKey}) = 64 and ${t.rootKey} not glob '*[^0-9a-f]*'`,
+    ),
+    check(
+      'session_active_context_hash',
+      sql`length(${t.sha256}) = 64 and ${t.sha256} not glob '*[^0-9a-f]*'`,
+    ),
+    check(
+      'session_active_context_route',
+      sql`length(${t.realDigest}) = 64 and ${t.realDigest} not glob '*[^0-9a-f]*'`,
+    ),
+    check(
+      'session_active_context_seq',
+      sql`typeof(${t.activatedSeq}) = 'integer' and ${t.activatedSeq} between 0 and 9007199254740991`,
+    ),
+    check(
+      'session_active_context_ordinal',
+      sql`typeof(${t.activatedOrdinal}) = 'integer' and ${t.activatedOrdinal} between 0 and 9007199254740991`,
+    ),
+  ],
+);
+
 // ADR-0104 coverage-only foundations. Neither table writes/deduplicates realized money. Step 4
 // leaves provider invocation production inactive; pending and settlement activation is a later,
 // atomic vertical slice through the engine and shipping persister.

@@ -28,6 +28,11 @@ import {
 import { readSessionCoverage, type SessionUsageSnapshot } from './session-usage-read.js';
 import { withBusyRetry } from './retry.js';
 import { withSessionUsageWrite } from './session-usage-write.js';
+import {
+  applyActiveContext,
+  SessionActiveContextError,
+  type SessionActiveContextCommit,
+} from './active-context.js';
 import { hasOwnedClient, withOwnedSqlite } from './storage-failure-facts.js';
 import {
   agentSessions,
@@ -472,6 +477,7 @@ export interface SessionTurnWrite {
   }[];
   /** The session row to flush in the SAME transaction — `undefined` to append without touching it. */
   readonly session?: AgentSessionRecord;
+  readonly activeContext?: SessionActiveContextCommit;
 }
 
 export interface SessionStore {
@@ -783,7 +789,18 @@ export function createSessionStore(db: Db): SessionStore {
         tx.insert(agentSessions).values(toAgentSessionRow(record)).run();
       });
     },
-    writeTurn: ({ messages, session }) => {
+    writeTurn: ({ messages, session, activeContext }) => {
+      if (
+        activeContext !== undefined &&
+        (messages[0]?.message.role !== 'user' ||
+          messages.at(-1)?.message.role !== 'assistant' ||
+          messages.some(
+            ({ message }) =>
+              message.sessionId !== activeContext.sessionId || message.interruption !== undefined,
+          ) ||
+          (session !== undefined && session.id !== activeContext.sessionId))
+      )
+        throw new SessionActiveContextError('invalid_turn');
       // ONE IMMEDIATE transaction for the whole turn. `BEGIN IMMEDIATE` takes the write lock up front (never
       // a DEFERRED read→write upgrade race) and `withBusyRetry` waits out residual cross-process contention —
       // the ADR-0064 §2.5.I convention, now covering the transcript the way it already covered the cost row.
@@ -803,6 +820,7 @@ export function createSessionStore(db: Db): SessionStore {
               .where(eq(agentSessions.id, session.id))
               .run();
           }
+          if (activeContext !== undefined) applyActiveContext(tx, activeContext);
         },
       );
     },
