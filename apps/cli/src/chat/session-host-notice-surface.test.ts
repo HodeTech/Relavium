@@ -1,13 +1,25 @@
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import type { PreEgressInfo } from '@relavium/core';
 import { noInstructions } from '../instructions/options.js';
-import { prepareOutputCapPlan } from '@relavium/llm';
+import { prepareOutputCapPlan, type LlmRequest } from '@relavium/llm';
+import { NOTE_DEFAULTS } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
-import type { ResolvedChatConfig } from '../config/resolve.js';
+import { resolveConfig, type ResolvedChatConfig } from '../config/resolve.js';
 import { createInMemoryEffectJournal } from '@relavium/core';
+import { encodeNote } from '../notes/format.js';
+import { ChatNotes } from '../notes/port.js';
 
 import { buildChatSession as buildFreshSession, buildGovernorWiring } from './session-host.js';
-import { collectSubscribedSessionEvents, scriptedResolver, textTurn } from './test-support.js';
+import {
+  collectSubscribedSessionEvents,
+  scriptedProvider,
+  scriptedResolver,
+  textTurn,
+} from './test-support.js';
 
 // The same unit host `session-host.test.ts` builds over: an explicit reference allocator, an in-memory journal and a usage writer, so a turn runs.
 async function buildChatSession(opts: Parameters<typeof buildFreshSession>[0]) {
@@ -105,6 +117,84 @@ describe('the withheld-tier note a session host composes', () => {
     expect(note).toContain('Open /models and choose "Refresh the list"');
     expect(note).not.toContain('relavium');
   });
+});
+
+it('reports the fitted Notes footprint on the first provider request with instructions disabled', async () => {
+  const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'notes-fitted-context-'));
+  const home = join(root, 'home');
+  const cwd = join(root, 'project');
+  const now = () => Date.parse('2026-11-30T12:00:00Z');
+  let built: Awaited<ReturnType<typeof buildChatSession>> | undefined;
+  try {
+    mkdirSync(home, { mode: 0o700 });
+    mkdirSync(cwd);
+    const notes = new ChatNotes(home, cwd, NOTE_DEFAULTS, false, false, now);
+    expect(notes.remember('project', 'Seed the project vocabulary fixture.')).toContain(
+      'Note saved',
+    );
+    const record = notes.snapshot().project?.notes[0]?.record;
+    const directory = join(home, '.relavium/notes-v1/projects');
+    const key = readdirSync(directory)[0];
+    if (record === undefined || key === undefined) throw new Error('Missing first project note');
+    for (let i = 0; i < 64; i += 1) {
+      const id = `p-${i.toString(16).padStart(8, '0')}`;
+      const summary = `Fixture item ${i} uses blue stationery of ordinary thickness and a label on the top of each written page.`;
+      writeFileSync(join(directory, key, `${id}.md`), encodeNote({ ...record, id, summary }), {
+        mode: 0o600,
+      });
+    }
+    const requests: LlmRequest[] = [];
+    const provider = {
+      ...scriptedProvider([textTurn('Done.')], 'anthropic', (request) => requests.push(request)),
+      contextLimit: () => 6_600,
+      managesOwnContext: () => true,
+    };
+    const config = resolveConfig({});
+    built = await buildChatSession({
+      instructions: noInstructions,
+      requestContext: 'chat',
+      notesConfig: config.notes,
+      chat: config.chat,
+      askUser: () => Promise.resolve({ kind: 'skipped' }),
+      deferInstructionsUntilPaint: true,
+      noticeSurface: 'tui',
+      cwd,
+      operatorHomeDir: home,
+      agentRef: undefined,
+      projectConfigDir: undefined,
+      providers: {
+        resolveProvider: (id) => (id === 'anthropic' ? provider : undefined),
+        keyFor: () => 'fixture-key',
+      },
+      outputStoreFactory: () => Promise.resolve(undefined),
+      now,
+      uuid: () => 'notes-fitted-context',
+    });
+    built.session.start();
+    await built.announceContextLoaded?.();
+    await built.instructions?.ready();
+    await built.session.sendMessage('Print a greeting.');
+    expect(requests).toHaveLength(1);
+    const wire = JSON.stringify(requests[0]);
+    expect(wire).not.toContain('Fixture item');
+    expect(wire).toContain('origin=\\"notes\\" tokens=\\"0\\" cut=\\"yes\\"');
+    expect(built.requestContextState?.noteFacts()).toMatchObject({ project: 0, omitted: 65 });
+    expect(built.requestContextState?.lastSentNotesTokens()).toBe(0);
+    built.session.cancel();
+    const figures = (await built.recordedEvents).filter(
+      (event) => event.type === 'session:context_loaded',
+    );
+    expect(figures).toHaveLength(1);
+    expect(figures[0]).toMatchObject({
+      notes: { project: 0, tokens: 0 },
+      environment: { tokens: built.requestContextState?.environmentTokens },
+    });
+  } finally {
+    built?.session.cancel();
+    await built?.closeOutputStore?.();
+    await built?.closeMcp?.();
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 /** The request a pre-egress check reads, for a model neither the catalog nor a user prices. */

@@ -693,18 +693,18 @@ function buildSessionRuntime(
     }
   }
   const notes =
-    opts.oneShot === true || opts.askUser === undefined || opts.notesConfig === undefined
+    opts.oneShot === true || opts.requestContext !== 'chat' || opts.notesConfig === undefined
       ? undefined
       : (opts.requestContextState?.notes ??
         new ChatNotes(
           opts.operatorHomeDir ?? homedir(),
           context.workingDir,
           opts.notesConfig,
-          memoryless,
+          memoryless || opts.askUser === undefined,
           opts.openingFromDisk === true,
           opts.now,
         ));
-  if (notes !== undefined) requestContextState?.bindNotes(notes);
+  if (notes !== undefined && opts.askUser !== undefined) requestContextState?.bindNotes(notes);
   const ownedContextFault =
     opts.onRequestContextFault === undefined
       ? undefined
@@ -763,7 +763,8 @@ function buildSessionRuntime(
   const publishContextLoaded = (): void => {
     if (opts.requestContext !== 'chat' || instructionSignal.aborted) return;
     const facts = instructions?.facts();
-    const tokens = facts?.environmentTokens ?? requestContextState?.environmentTokens ?? 0;
+    const noteFacts = requestContextState?.noteFacts();
+    const tokens = requestContextState?.environmentTokens ?? facts?.environmentTokens ?? 0;
     refreshAccounting();
     const empty = {
       sources: 0,
@@ -773,7 +774,6 @@ function buildSessionRuntime(
       autoAccepted: 0,
       consent: 'none',
     } as const;
-    const noteFacts = requestContextState?.noteFacts();
     emit({
       type: 'session:context_loaded',
       ...accountingFields(),
@@ -808,8 +808,8 @@ function buildSessionRuntime(
     if (contextAnnounced || opts.requestContext !== 'chat' || instructionSignal.aborted)
       return contextLoad;
     contextAnnounced = true;
-    notes?.ready();
-    const noteNotice = notes?.unfinishedOnReload();
+    if (opts.askUser !== undefined) notes?.ready();
+    const noteNotice = opts.askUser === undefined ? undefined : notes?.unfinishedOnReload();
     if (noteNotice !== undefined) ownedContextFault?.(noteNotice);
     if (instructions === undefined || instructions.option.mode === 'off') publishContextLoaded();
     else {

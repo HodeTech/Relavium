@@ -97,6 +97,10 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
     bindWindow: (tokens: number | undefined) => {
       if (tokens === window) return false;
       window = tokens;
+      if (option.mode === 'off') {
+        fit = context.fitInstructions(undefined, window);
+        return true;
+      }
       const snapshot = loader.current();
       if (fit === undefined || snapshot === undefined) return false;
       project(snapshot);
@@ -107,7 +111,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
         fit === undefined ? undefined : loader.current(),
         fit?.shed ?? new Set(),
       ),
-      environmentTokens: fit?.environmentTokens ?? context.environmentTokens,
+      environmentTokens: context.environmentTokens,
       totalTokens: fit?.totalTokens ?? context.environmentTokens,
     }),
     claimNotices: (): readonly InstructionNoticeFact[] => {

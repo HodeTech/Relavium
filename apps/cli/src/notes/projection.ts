@@ -196,5 +196,12 @@ export function recallNotes(
     if (utf8ByteLength(result) <= NOTE_BOUNDS.replyBytes) return result;
     entries.pop();
   }
-  return opening + `… ${matches.length} more notes not shown`;
+  const first = matches[0];
+  if (first === undefined) return NOTE_RECALL_EMPTY;
+  const remaining = matches.length - 1;
+  return (
+    opening +
+    `${first.id} · ${first.scope} · ${modelNoteText(first.summary)} [summary only]` +
+    (remaining === 0 ? '' : `\n… ${remaining} more notes not shown`)
+  );
 }

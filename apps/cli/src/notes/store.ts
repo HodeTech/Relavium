@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import {
+  accessSync,
+  constants,
   lstatSync,
   opendirSync,
   realpathSync,
@@ -126,6 +128,7 @@ interface StoreRoot {
   readonly location: (route: NoteRoute) => Directory | undefined;
   projectDirectory(create: boolean): Directory | undefined;
   scopeDirectory(scope: Scope, create?: boolean): Directory | undefined;
+  readonly pruneProject: (key: string) => void;
 }
 
 function projectKey(root: string): string {
@@ -152,7 +155,12 @@ class DurableNotesDirectories {
 
   ensure(child: Directory, parent: Directory): void {
     const last = this.#synced.get(child.path);
-    if (last?.ino === child.stat.ino && last.dev === child.stat.dev) return;
+    if (
+      last?.ino === child.stat.ino &&
+      last.dev === child.stat.dev &&
+      last.birthtimeNs === child.stat.birthtimeNs
+    )
+      return;
     syncStateDirectory(parent);
     if (this.#synced.size >= NOTE_BOUNDS.projects + 8) this.#synced.clear();
     this.#synced.set(child.path, child.stat);
@@ -165,10 +173,16 @@ function openRoot(
   durable: DurableNotesDirectories,
 ): StoreRoot | undefined {
   const owner = instructionStateDirectory(home, create, durable.owner);
-  if (owner === undefined) return undefined;
+  if (owner === undefined) {
+    accessSync(realpathSync.native(home), constants.W_OK | constants.X_OK);
+    return undefined;
+  }
   if (create) durable.owner = owner;
   const folder = instructionStateChild(owner, 'notes-v1', create);
-  if (folder === undefined) return undefined;
+  if (folder === undefined) {
+    accessSync(owner.path, constants.W_OK | constants.X_OK);
+    return undefined;
+  }
   if (create) durable.ensure(folder, owner);
   const projectDirectory = (make: boolean) => {
     const found = instructionStateChild(folder, 'projects', make);
@@ -198,6 +212,14 @@ function openRoot(
     folder,
     projectDirectory,
     scopeDirectory,
+    pruneProject: (key) => {
+      const projects = projectDirectory(false);
+      if (projects === undefined) throw new Error('Notes project directory is unavailable.');
+      const source = scopeDirectory({ where: 'project', key });
+      if (source !== undefined && !removeEmptyScope({ ...emptyScope('project'), folder: source }))
+        throw new Error('The retired Notes project is no longer empty.');
+      syncStateDirectory(projects);
+    },
     location: (route) => (route.where === 'state' ? folder : scopeDirectory(route)),
   };
 }
@@ -221,6 +243,10 @@ function emptyScope(scope: NoteScope): NotesScope {
 
 function scopeNoteCount(scope: NotesScope): number {
   return scope.notes.length + scope.skipped.length;
+}
+
+function isUnreviewed({ record }: OpenNote): boolean {
+  return record.status === 'active' && record.origin === 'model' && record.touched === undefined;
 }
 
 interface MemoNote {
@@ -464,13 +490,16 @@ function updateIndex(scope: NotesScope | undefined): void {
   refreshNotesIndex(scope.folder, Buffer.from(lines.join('\n') + '\n'));
 }
 
+function stillCanonicalDirectory(path: string): boolean {
+  return (
+    lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true &&
+    realpathSync.native(path) === path
+  );
+}
+
 function abandonedScope(key: string, scope: NotesScope): AbandonedNotesScope | undefined {
   const former = scope.meta?.root;
-  if (
-    scopeNoteCount(scope) !== 0 &&
-    former !== undefined &&
-    lstatSync(former, { throwIfNoEntry: false }) !== undefined
-  )
+  if (scopeNoteCount(scope) !== 0 && former !== undefined && stillCanonicalDirectory(former))
     return undefined;
   return {
     key,
@@ -487,14 +516,20 @@ function abandonedScope(key: string, scope: NotesScope): AbandonedNotesScope | u
   };
 }
 
-function removeEmptyScope(root: StoreRoot, source: NotesScope): boolean {
+function checkedIndex(folder: Directory): BigIntStats | undefined {
+  const path = join(folder.path, 'index.md');
+  const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return stat === undefined ? undefined : assertStateFilePath(folder, path, stat);
+}
+
+function removeEmptyScope(source: NotesScope): boolean {
   if (source.folder === undefined || scopeNoteCount(source) !== 0) return false;
   if (boundedNames(source.folder).some((name) => name !== 'index.md' && name !== META))
     return false;
-  const index = readPrivate(source.folder, 'index.md');
+  const index = checkedIndex(source.folder);
   if (index !== undefined) {
     const path = join(source.folder.path, 'index.md');
-    if (!sameStateFileSnapshot(index.stat, assertStateFilePath(source.folder, path, index.stat)))
+    if (!sameStateFileSnapshot(index, assertStateFilePath(source.folder, path, index)))
       return false;
     unlinkSync(path);
   }
@@ -508,8 +543,6 @@ function removeEmptyScope(root: StoreRoot, source: NotesScope): boolean {
   }
   syncStateDirectory(source.folder);
   rmdirSync(source.folder.path);
-  const parent = root.projectDirectory(false);
-  if (parent !== undefined) syncStateDirectory(parent);
   return true;
 }
 
@@ -518,7 +551,7 @@ export class NotesStore {
   readonly #cwd: string;
   readonly #config: ResolvedNotesConfig;
   readonly #now: () => number;
-  #lastCleanup = -Infinity;
+  readonly #lastCleanup = new Map<string, number>();
   readonly #files = new NotesFileMemo();
   readonly #durable = new DurableNotesDirectories();
 
@@ -537,7 +570,12 @@ export class NotesStore {
   #project(): WorkRoot {
     const work = resolveWorkRoot(this.#cwd, this.#home);
     try {
-      if (work.via !== 'none' && realpathSync.native(work.root) === work.root) return work;
+      if (
+        work.via !== 'none' &&
+        stillCanonicalDirectory(work.root) &&
+        (work.root === work.cwd || stillCanonicalDirectory(work.cwd))
+      )
+        return work;
     } catch {
       // A missing work root cannot create or open a project scope.
     }
@@ -565,7 +603,7 @@ export class NotesStore {
       const root = openRoot(this.#home, create, this.#durable);
       if (root === undefined) return missing;
       return withOwnedStateClaim(root.folder, CLAIM, () => {
-        if (!recoverNotes(root.folder, root.location)) return recovering;
+        if (!recoverNotes(root.folder, root.location, root.pruneProject)) return recovering;
         if (create) this.#cleanup(root.folder);
         return run(root);
       });
@@ -576,8 +614,9 @@ export class NotesStore {
 
   #cleanup(folder: Directory): void {
     const now = this.#now();
-    if (now - this.#lastCleanup < HOUR) return;
-    this.#lastCleanup = now;
+    if (now - (this.#lastCleanup.get(folder.path) ?? -Infinity) < HOUR) return;
+    if (this.#lastCleanup.size >= NOTE_BOUNDS.projects + 8) this.#lastCleanup.clear();
+    this.#lastCleanup.set(folder.path, now);
     for (const name of boundedNames(folder)) {
       if (!STAGED_NOTE_FILE.test(name)) continue;
       try {
@@ -591,6 +630,16 @@ export class NotesStore {
         // Optional maintenance never changes a note's publication status.
       }
     }
+  }
+
+  #maintainIndex(scope: NotesScope | undefined): void {
+    if (scope?.folder === undefined) return;
+    try {
+      this.#cleanup(scope.folder);
+    } catch {
+      /* An already validated snapshot does not depend on housekeeping. */
+    }
+    updateIndex(scope);
   }
 
   #readView(root: StoreRoot, maintainIndex: boolean): NotesSnapshot {
@@ -610,8 +659,8 @@ export class NotesStore {
       /* The other scope remains available. */
     }
     if (maintainIndex) {
-      updateIndex(globalView);
-      updateIndex(projectView);
+      this.#maintainIndex(globalView);
+      this.#maintainIndex(projectView);
     }
     return globalView === undefined && projectView === undefined
       ? { kind: 'unavailable' }
@@ -644,12 +693,18 @@ export class NotesStore {
     root: StoreRoot,
     effects: readonly NoteEffect[],
     scopes: readonly Scope[],
+    pruneProject?: string,
   ): NotePublication {
-    const outcome = publishNotes(root.folder, root.location, effects);
+    const outcome = publishNotes(
+      root.folder,
+      root.location,
+      effects,
+      pruneProject === undefined ? undefined : { key: pruneProject, remove: root.pruneProject },
+    );
     if (outcome === 'settled') {
       for (const scope of scopes) {
         try {
-          updateIndex(readScope(root, scope, false, undefined, this.#files));
+          this.#maintainIndex(readScope(root, scope, false, undefined, this.#files));
         } catch {
           /* Notes already settled. */
         }
@@ -684,10 +739,10 @@ export class NotesStore {
         if (current === undefined || scopeNoteCount(current) >= this.#config.maxNotesPerScope)
           return { kind: 'limit' };
         const counts = { inbox: 0, unreviewed: 0 };
-        for (const { record } of current.notes) {
+        for (const opened of current.notes) {
+          const { record } = opened;
           if (record.status === 'inbox') counts.inbox += 1;
-          else if (record.origin === 'model' && record.touched === undefined)
-            counts.unreviewed += 1;
+          else if (isUnreviewed(opened)) counts.unreviewed += 1;
         }
         const draft = select(counts);
         if (draft === undefined || (draft.status === 'inbox' && counts.inbox >= NOTE_BOUNDS.inbox))
@@ -958,11 +1013,7 @@ export class NotesStore {
           if (metadata !== undefined) {
             const meta = ProjectNotesMetaSchema.parse(decodeNotesJson(metadata.bytes));
             if (!isAbsolute(meta.root) || projectKey(meta.root) !== key) continue;
-            if (
-              lstatSync(meta.root, { throwIfNoEntry: false }) !== undefined &&
-              noteNames(folder).length > 0
-            )
-              continue;
+            if (stillCanonicalDirectory(meta.root) && noteNames(folder).length > 0) continue;
           }
           const scope = readScope(root, { where: 'project', key }, false);
           const row = scope === undefined ? undefined : abandonedScope(key, scope);
@@ -1003,11 +1054,24 @@ export class NotesStore {
           abandonedScope(opened.key, prior)?.fingerprint !== opened.fingerprint
         )
           return { kind: 'changed' };
-        if (action === 'remove')
-          return { kind: removeEmptyScope(root, prior) ? 'removed' : 'changed' };
+        if (action === 'remove') {
+          if (!removeEmptyScope(prior)) return { kind: 'changed' };
+          const projects = root.projectDirectory(false);
+          if (projects !== undefined) syncStateDirectory(projects);
+          return { kind: 'removed' };
+        }
         if (target === undefined || prior.notes.length === 0 || prior.skipped.length !== 0)
           return { kind: 'changed' };
-        const current = readScope(root, target, true, work.root, this.#files);
+        this.#cleanup(prior.folder);
+        const sourceEntries = new Set([
+          META,
+          'index.md',
+          ...prior.notes.map(({ record }) => `${record.id}.md`),
+        ]);
+        if (boundedNames(prior.folder).some((name) => !sourceEntries.has(name)))
+          return { kind: 'changed' };
+        checkedIndex(prior.folder);
+        const current = readScope(root, target, false, work.root, this.#files);
         if (
           current === undefined ||
           scopeNoteCount(current) + prior.notes.length > this.#config.maxNotesPerScope ||
@@ -1015,8 +1079,11 @@ export class NotesStore {
             .length > NOTE_BOUNDS.inbox
         )
           return { kind: 'limit' };
+        if ([...current.notes, ...prior.notes].filter(isUnreviewed).length > NOTE_BOUNDS.unreviewed)
+          return { kind: 'limit' };
         if (prior.notes.some(({ record }) => duplicate(current, record, false)))
           return { kind: 'duplicate' };
+        if (root.scopeDirectory(target, true) === undefined) return { kind: 'limit' };
         const effects: NoteEffect[] = [];
         const now = this.#now();
         const meta = metaEffect(target, current, now, work);
@@ -1029,7 +1096,7 @@ export class NotesStore {
           effects.push({
             route: route(target, id),
             before: null,
-            bytes: encodeNote({ ...record, id }),
+            bytes: encodeNote({ ...record, id, session: undefined }),
           });
         }
         for (const { record, digest } of prior.notes) {
@@ -1041,13 +1108,8 @@ export class NotesStore {
             before: prior.metaDigest,
             bytes: undefined,
           });
-        const result = this.#finish(root, effects, [target]);
+        const result = this.#finish(root, effects, [target], source.key);
         if (result !== 'settled') return { kind: result };
-        try {
-          removeEmptyScope(root, { ...prior, metaDigest: null, notes: [] });
-        } catch {
-          // The note moves are settled. The empty scope can be removed explicitly afterward.
-        }
         return { kind: 'removed' };
       },
     );

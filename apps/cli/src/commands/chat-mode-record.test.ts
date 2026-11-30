@@ -185,7 +185,7 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
       },
     );
     expect(announced).toContain('Note saved · /notes');
-    expect(resultOf(calls[1], 'recall')).toMatchObject({ result: expect.stringContaining(body) });
+    expect(resultOf(calls[1], 'recall')?.result).toContain(body);
     expect(resultOf(calls[2], 'propose')).toMatchObject({
       result: 'Note queued for the user to review.',
     });
@@ -197,6 +197,41 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
     expect(savedText).toContain('Recorded for review.');
     expect(savedText).toContain(quote);
   });
+
+  it.each([false, true])(
+    'allows explicit local notes in a headless chat without sending Notes (JSON = %s)',
+    async (json) => {
+      const content = 'Keep the local status marker visible.';
+      const requests: LlmRequest[] = [];
+      const captured = captureIo();
+      const run = deps(async (ctx) => {
+        ctx.startSession();
+        await ctx.onActivated?.(() => !ctx.shouldStop());
+        await ctx.processLine(`/remember --global ${content}`);
+        await ctx.processLine('What is in the request?');
+        return { kind: 'exit' };
+      }, false);
+      await chatCommand(
+        { agent: undefined },
+        {
+          ...run,
+          io: captured.io,
+          global: { ...run.global, json },
+          providers: scriptedResolver([textTurn('Completed.')], 'anthropic', (request) =>
+            requests.push(request),
+          ),
+        },
+      );
+      expect(captured.err()).toContain('Note saved · /notes');
+      expect(captured.err()).toContain('They are not sent to the model');
+      expect(captured.out()).not.toContain(content);
+      expect(requests).toHaveLength(1);
+      expect(
+        requests[0]?.tools?.some(({ name }) => name === 'propose_note' || name === 'recall_note'),
+      ).not.toBe(true);
+      expect(JSON.stringify(requests[0])).not.toContain(content);
+    },
+  );
 
   it('Shift+Tab and a typed /mode each record the change before it applies; the starting mode records nothing', async () => {
     const modes: ChatMode[] = [];

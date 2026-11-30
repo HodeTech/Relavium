@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { z } from 'zod';
@@ -43,6 +43,7 @@ const INTENT_SCHEMA = z
     version: z.literal(1),
     operation: z.string().regex(/^[0-9a-f]{32}$/u),
     effects: z.array(INTENT_EFFECT).min(1).max(2_004),
+    pruneProject: DIGEST.optional(),
   })
   .strict();
 
@@ -58,6 +59,7 @@ export interface NoteEffect {
 export type NotePublication = 'settled' | 'unavailable' | 'recovering';
 type StateDirectory = InstructionStateDirectory;
 type ScopeLocation = (route: NoteRoute) => StateDirectory | undefined;
+type PruneProject = (key: string) => void;
 type Stored = NonNullable<ReturnType<typeof readPrivate>>;
 
 const MAX_INTENT_BYTES = 1_048_576;
@@ -82,7 +84,7 @@ function createStage(folder: StateDirectory, name: string, bytes: Uint8Array): v
 function assertUnchanged(
   folder: StateDirectory,
   name: string,
-  stored: Stored | undefined,
+  stored: Pick<Stored, 'stat'> | undefined,
   maxBytes?: number,
 ): void {
   if (stored === undefined) {
@@ -95,12 +97,16 @@ function assertUnchanged(
 
 function handledRoutes(intent: Intent): void {
   const unique = new Set<string>();
-  for (const { route } of intent.effects) {
+  for (const { route, after } of intent.effects) {
     const identity = route.where === 'project' ? route.key : route.where;
     const key = `${identity}/${route.name}`;
     if (unique.has(key)) throw new Error('Duplicate Notes route.');
     unique.add(key);
+    if (route.where === 'project' && route.key === intent.pruneProject && after !== null)
+      throw new Error('A removed Notes scope cannot receive new entries.');
   }
+  if (intent.pruneProject !== undefined && !unique.has(`${intent.pruneProject}/.meta.json`))
+    throw new Error('The removed Notes scope has no checked metadata.');
 }
 
 function stageName(operation: string, index: number | 'intent' | 'index'): string {
@@ -112,6 +118,7 @@ function settle(
   intent: Intent,
   journal: Stored,
   location: ScopeLocation,
+  pruneProject?: PruneProject,
 ): void {
   handledRoutes(intent);
   const pendingFlush = new Map<string, StateDirectory>();
@@ -123,6 +130,13 @@ function settle(
     readonly stage: { readonly name: string; readonly source: Stored } | undefined;
   }>(({ route, before, after }, index) => {
     const target = location(route);
+    if (
+      target === undefined &&
+      route.where === 'project' &&
+      route.key === intent.pruneProject &&
+      after === null
+    )
+      return [];
     if (target === undefined) throw new Error('Notes scope is unavailable.');
     const current = readPrivate(target, route.name);
     const observed = current?.digest ?? null;
@@ -162,17 +176,28 @@ function settle(
     pendingFlush.set(target.path, target);
   }
   flush();
+  if (intent.pruneProject !== undefined) {
+    if (pruneProject === undefined) throw new Error('Notes scope retirement is unavailable.');
+    pruneProject(intent.pruneProject);
+  }
   assertUnchanged(folder, INTENT, journal);
   unlinkSync(join(folder.path, INTENT));
   syncStateDirectory(folder);
 }
 
 /** The caller holds the owner claim. False indicates a durable intent that needs attention. */
-export function recoverNotes(folder: StateDirectory, location: ScopeLocation): boolean {
-  const journal = readPrivate(folder, INTENT, MAX_INTENT_BYTES);
-  if (journal === undefined) return true;
+export function recoverNotes(
+  folder: StateDirectory,
+  location: ScopeLocation,
+  pruneProject?: PruneProject,
+): boolean {
   try {
-    settle(folder, INTENT_SCHEMA.parse(decodeNotesJson(journal.bytes)), journal, location);
+    const journal = readPrivate(folder, INTENT, MAX_INTENT_BYTES);
+    if (journal === undefined) return true;
+    const intent = INTENT_SCHEMA.parse(decodeNotesJson(journal.bytes));
+    // A previous process can die after the rename but before making the intent durable.
+    syncStateDirectory(folder);
+    settle(folder, intent, journal, location, pruneProject);
     return true;
   } catch {
     return false;
@@ -183,6 +208,7 @@ export function publishNotes(
   folder: StateDirectory,
   location: ScopeLocation,
   changes: readonly NoteEffect[],
+  prune?: { readonly key: string; readonly remove: PruneProject },
 ): NotePublication {
   const operation = randomBytes(16).toString('hex');
   const staged = changes.flatMap(({ route, before, bytes }) => {
@@ -196,6 +222,7 @@ export function publishNotes(
       version: 1,
       operation,
       effects: staged.map(({ route, before, after }) => ({ route, before, after })),
+      ...(prune === undefined ? {} : { pruneProject: prune.key }),
     });
     handledRoutes(intent);
     assertUnchanged(folder, INTENT, undefined, MAX_INTENT_BYTES);
@@ -219,7 +246,7 @@ export function publishNotes(
     syncStateDirectory(folder);
     const journal = readPrivate(folder, INTENT, MAX_INTENT_BYTES);
     if (journal?.digest !== expected.digest) throw new Error('Notes intent changed.');
-    settle(folder, intent, journal, location);
+    settle(folder, intent, journal, location, prune?.remove);
     return 'settled';
   } catch {
     return committed ? 'recovering' : 'unavailable';
@@ -230,16 +257,22 @@ export function publishNotes(
 export function refreshNotesIndex(folder: StateDirectory, bytes: Buffer): void {
   if (bytes.length > MAX_PRIVATE_BYTES) return;
   try {
-    const previous = readPrivate(folder, 'index.md');
-    if (previous?.digest === notesDigest(bytes)) return;
+    const digest = notesDigest(bytes);
+    const path = join(folder.path, 'index.md');
+    const current = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    const previous =
+      current !== undefined && current.size > MAX_PRIVATE_BYTES
+        ? { stat: assertStateFilePath(folder, path, current), digest: undefined }
+        : readPrivate(folder, 'index.md');
+    if (previous?.digest === digest) return;
     const stage = stageName(randomBytes(16).toString('hex'), 'index');
     // This is a cache. A power failure may discard the new index and the next read rebuilds it.
     withStateFile(folder, stage, 'new', (file) => writeFileSync(file.fd, bytes));
     const staged = readPrivate(folder, stage);
-    if (staged?.digest !== notesDigest(bytes)) return;
+    if (staged?.digest !== digest) return;
     assertUnchanged(folder, stage, staged);
     assertUnchanged(folder, 'index.md', previous);
-    renameSync(join(folder.path, stage), join(folder.path, 'index.md'));
+    renameSync(join(folder.path, stage), path);
   } catch {
     // Readers use the underlying note files even when the derived index cannot be updated.
   }

@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   unlinkSync,
   writeFileSync,
@@ -51,7 +52,8 @@ function rig() {
     file,
     journal: (
       effects: readonly { route: NoteRoute; before: string | null; after: string | null }[],
-    ) => put(manifest, JSON.stringify({ version: 1, operation, effects })),
+      pruneProject?: string,
+    ) => put(manifest, JSON.stringify({ version: 1, operation, effects, pruneProject })),
     stage: (i: number, text: string) => put(join(root.path, `.tmp-notes-${operation}-${i}`), text),
     recover: () => withOwnedStateClaim(root, '.claim', () => recoverNotes(root, resolve)),
   };
@@ -61,6 +63,55 @@ afterEach(() => {
 });
 
 describe('Notes intent recovery', () => {
+  it.each([false, true])(
+    'settles adoption if the source directory was removed before the intent cleared (%s)',
+    (alreadyRemoved) => {
+      const r = rig();
+      const source = { where: 'project', key: r.key, name: 'p-0123abcd.md' } as const;
+      const metadata = { ...source, name: '.meta.json' } as const;
+      const target = { where: 'global', name: 'g-0123abcd.md' } as const;
+      const folder = r.resolve(source).path;
+      if (alreadyRemoved) {
+        r.put(r.file(target), 'adopted note');
+        rmdirSync(folder);
+      } else {
+        r.put(r.file(source), 'previous note');
+        r.put(r.file(metadata), 'original metadata');
+        r.stage(0, 'adopted note');
+      }
+      r.journal(
+        [
+          { route: target, before: null, after: notesDigest('adopted note') },
+          { route: source, before: notesDigest('previous note'), after: null },
+          { route: metadata, before: notesDigest('original metadata'), after: null },
+        ],
+        r.key,
+      );
+      const completed = withOwnedStateClaim(r.root, '.claim', () =>
+        recoverNotes(
+          r.root,
+          (route) => {
+            const current = r.resolve(route);
+            return lstatSync(current.path, { throwIfNoEntry: false }) === undefined
+              ? undefined
+              : current;
+          },
+          (key) => {
+            expect(key).toBe(r.key);
+            expect(readFileSync(r.file(target), 'utf8')).toBe('adopted note');
+            expect(lstatSync(r.file(source), { throwIfNoEntry: false })).toBeUndefined();
+            expect(lstatSync(r.file(metadata), { throwIfNoEntry: false })).toBeUndefined();
+            expect(lstatSync(r.manifest, { throwIfNoEntry: false })).toBeDefined();
+            if (!alreadyRemoved) rmdirSync(folder);
+          },
+        ),
+      );
+      expect(completed).toBe(true);
+      expect(lstatSync(r.manifest, { throwIfNoEntry: false })).toBeUndefined();
+      expect(lstatSync(folder, { throwIfNoEntry: false })).toBeUndefined();
+    },
+  );
+
   it.each([0, 1, 2])('settles an interrupted move after %i publications', (published) => {
     const r = rig();
     const body = 'the private contents';

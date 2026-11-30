@@ -2499,13 +2499,13 @@ export function createChatLineHandler(
       }
       const notes = built.notes;
       if (notes === undefined) {
-        noteReply('Notes are available in an interactive chat.');
+        noteReply('Notes are not available in this chat.');
         return;
       }
       const disclosure = notes.firstRememberDisclosure();
       if (disclosure !== undefined) emitOutput(disclosure);
       noteReply(notes.remember(global ? 'global' : 'project', text));
-      built.publishContextLoaded?.();
+      if (interactive) built.publishContextLoaded?.();
     },
     showNotes: () => emitOutput('Open /notes in an interactive terminal to review your notes.'),
     exit: () => {
@@ -3045,6 +3045,8 @@ export function createChatLineHandler(
               : {
                   reload: () => {
                     built.notes?.reload();
+                    const notice = built.notes?.unfinishedOnReload();
+                    if (notice !== undefined) emitOutput(notice);
                   },
                   facts: () => built.requestContextState?.noteFacts(),
                 },

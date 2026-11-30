@@ -422,6 +422,7 @@ export function createChatRequestContext(
     notes?: ChatNotes,
   ): ChatRequestContext {
     let window: number | undefined;
+    let environmentTokens = environment.first.tokens;
     let capturedNotesTokens: number | undefined;
     let sentNotesTokens: number | undefined;
     let lastNotes: NotesSection | undefined;
@@ -521,7 +522,8 @@ export function createChatRequestContext(
           (note?.omitted ?? 0) + (notesShown ? 0 : (note?.global ?? 0) + (note?.project ?? 0)),
         form: notesShown ? (note?.form ?? 'none') : 'none',
       };
-      return { shed, totalTokens: stable.tokens, environmentTokens: env.tokens };
+      environmentTokens = env.tokens;
+      return { shed, totalTokens: stable.tokens, environmentTokens };
     };
 
     return {
@@ -543,7 +545,7 @@ export function createChatRequestContext(
         return environment.body;
       },
       get environmentTokens() {
-        return environment.first.tokens;
+        return environmentTokens;
       },
       // A staged model switch shares the nonce and held frames while leaving the active view alone.
       fork: () => projection(projectedBudget, projectedSections, stable, environment, notes),

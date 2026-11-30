@@ -1537,6 +1537,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       const kept = attachmentsOfDraft(state.input.text, state.attachments);
       if (kept !== state.attachments) state = { ...state, attachments: kept };
     }
+    if (
+      state.input.text !== '' &&
+      before.attachments.some((item) => item.kind === 'file' && !state.attachments.includes(item))
+    )
+      noteEvidenceIneligible = true;
     if ('snapshot' in patch || 'parkedRuns' in patch) followRows(patch);
     if (before.screen !== undefined && state.screen === undefined) restoreRowFocus(patch);
     // A screen or a card that opens or closes ends the swallowed `Enter` (see `focusJustDropped`): the first key after the landing comes

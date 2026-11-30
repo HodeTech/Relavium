@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   mkdirSync,
@@ -6,6 +7,9 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  rmdirSync,
+  symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -206,6 +210,7 @@ describe('Notes storage and session policy', () => {
     const old = new ChatNotes(rig.home, former, NOTE_DEFAULTS, false, false);
     expect(old.remember('project', 'Every new package needs a readme.')).toContain('Note saved');
     renameSync(former, former + '-moved');
+    symlinkSync(former + '-moved', former, process.platform === 'win32' ? 'junction' : 'dir');
     const current = rig.open();
     const orphan = current.store.abandoned()[0];
     if (orphan === undefined) throw new Error('Expected a missing project scope');
@@ -215,6 +220,57 @@ describe('Notes storage and session policy', () => {
     );
     expect(current.store.abandoned()).toEqual([]);
   });
+
+  it('leaves the old scope intact when adoption would exceed the unreviewed cap', () => {
+    const rig = fixture();
+    const current = rig.open();
+    const former = join(rig.cwd, '..', 'former');
+    mkdirSync(former);
+    const source = new ChatNotes(rig.home, former, NOTE_DEFAULTS, false, false);
+    for (const [prefix, notes] of [
+      ['previous', source],
+      ['current', current],
+    ] as const) {
+      for (let i = 0; i < 6; i += 1) {
+        expect(
+          notes.store.save('project', () => ({
+            scope: 'project',
+            status: 'active',
+            origin: 'model',
+            source: 'typed',
+            quote: preference,
+            summary: `Review the ${prefix} checklist group ${i}.`,
+          })).kind,
+        ).toBe('saved');
+      }
+    }
+    renameSync(former, `${former}-moved`);
+    const orphan = current.store.abandoned()[0];
+    if (orphan === undefined) throw new Error('Missing original scope');
+    expect(current.store.recoverScope(orphan, 'adopt').kind).toBe('limit');
+    expect(current.store.read().project?.notes).toHaveLength(6);
+    expect(current.store.abandoned()[0]?.count).toBe(6);
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'withholds delegates when a missing store could not be created',
+    () => {
+      const rig = fixture();
+      chmodSync(rig.home, 0o500);
+      try {
+        const notes = rig.open();
+        expect(notes.snapshot().kind).toBe('unavailable');
+        expect(notes.beginTurn().noteProposal).toBeUndefined();
+        expect(notes.beginTurn().noteRecall).toBeUndefined();
+        expect(notes.remember('global', 'An explicit local preference.')).toContain(
+          'notes are not available',
+        );
+        expect(readdirSync(rig.home)).toEqual([]);
+      } finally {
+        chmodSync(rig.home, 0o700);
+      }
+    },
+  );
 
   it('keeps project recall and reviewed moves and adoption bound across work-root discovery changes', () => {
     const rig = fixture();
@@ -238,6 +294,9 @@ describe('Notes storage and session policy', () => {
     const orphan = notes.store.abandoned()[0];
     if (!orphan) throw new Error('Missing orphan');
     mkdirSync(join(rig.cwd, '.git'));
+    expect(notes.remember('project', 'Follow the original project checklist.')).toContain(
+      'the project changed',
+    );
     expect(
       notes.store.change(global, { kind: 'move', targetProject: before.projectKey }).kind,
     ).toBe('changed');
@@ -288,12 +347,34 @@ describe('Notes storage and session policy', () => {
         { mode: 0o600 },
       );
     }
-    writeFileSync(index, '# Stale index\n');
+    writeFileSync(index, Buffer.alloc(65_537));
+    const staleStage = join(folder, `.tmp-notes-${'e'.repeat(32)}-index`);
+    writeFileSync(staleStage, 'interrupted derived index', { mode: 0o600 });
+    const old = new Date(initial - 2 * 3_600_000);
+    utimesSync(staleStage, old, old);
+    rig.age(1);
     expect(notes.store.read().global?.notes).toHaveLength(341);
+    expect(existsSync(staleStage)).toBe(false);
     const repaired = readFileSync(index, 'utf8');
     expect(repaired).toMatch(/^# Notes index\n/u);
     expect(repaired).toMatch(/\d+ additional notes omitted from this index/u);
     expect(utf8ByteLength(repaired)).toBeLessThanOrEqual(65_536);
+  });
+
+  it('does not grant a project scope to a working directory replaced by a regular file', () => {
+    const rig = fixture();
+    const notes = rig.open();
+    rmdirSync(rig.cwd);
+    writeFileSync(rig.cwd, 'not a working directory');
+    expect(notes.store.currentProjectKey()).toBeUndefined();
+    expect(
+      notes.store.save('project', () => ({
+        scope: 'project',
+        status: 'active',
+        origin: 'user',
+        summary: 'A harmless fixture.',
+      })).kind,
+    ).toBe('wrong_scope');
   });
 
   it('exports pinned and stale notes as literal Markdown and exclusively publishes the reviewed target', () => {
@@ -446,5 +527,17 @@ describe('quote eligibility and bounds', () => {
         throw new Error('Invalid lookup must not fetch anything');
       }),
     ).toContain('eight terms');
+  });
+
+  it('returns the exact matching ID with a marked summary when a full 2,048-byte body cannot fit', () => {
+    const { open, now } = fixture();
+    const notes = open();
+    expect(notes.remember('project', '😀'.repeat(512))).toContain('Note saved');
+    const note = notes.snapshot().project?.notes[0]?.record;
+    if (note === undefined) throw new Error('Missing full-length note');
+    const result = recallNotes({ id: note.id }, () => eligibleNotes(notes.snapshot(), 90, now()));
+    expect(result).toContain(`${note.id} · project · ${note.summary} [summary only]`);
+    expect(result).not.toContain('more notes not shown');
+    expect(utf8ByteLength(result)).toBeLessThanOrEqual(NOTE_BOUNDS.replyBytes);
   });
 });

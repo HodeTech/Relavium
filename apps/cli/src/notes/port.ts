@@ -269,19 +269,30 @@ export class ChatNotes implements NotesSessionPort {
       return 'Not saved · use one note of up to 600 characters and 2,048 bytes';
     if (content.kind === 'secret') return 'Not saved · the text looks like a secret';
     if (content.kind !== 'ready') return 'Not saved · notes are not available';
-    const result = this.store.save(scope, () => ({
+    this.ready();
+    if (scope === 'project' && this.#boundProject === undefined)
+      return this.#snapshot.kind === 'ready'
+        ? 'Not saved · there is no project here · use /remember --global'
+        : 'Not saved · notes are not available';
+    const result = this.store.save(
       scope,
-      origin: 'user',
-      status: 'active',
-      summary: content.summary,
-      ...(content.body === undefined ? {} : { body: content.body }),
-    }));
+      () => ({
+        scope,
+        origin: 'user',
+        status: 'active',
+        summary: content.summary,
+        ...(content.body === undefined ? {} : { body: content.body }),
+      }),
+      scope === 'project' ? this.#boundProject : undefined,
+    );
     if (result.kind === 'saved' || result.kind === 'recovering') this.refreshAfterWrite();
     switch (result.kind) {
       case 'saved':
         return 'Note saved · /notes';
       case 'duplicate':
         return 'Not saved · this note already exists';
+      case 'changed':
+        return 'Not saved · the project changed · reload /context and try again';
       case 'wrong_scope':
         return 'Not saved · there is no project here · use /remember --global';
       case 'limit':

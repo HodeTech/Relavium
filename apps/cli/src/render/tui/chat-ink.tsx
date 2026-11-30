@@ -2009,6 +2009,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // bar shows what the next send carries, and a marker typed or pasted later is plain text.
   const applyAttachments = (next: readonly PendingAttachment[]): void => {
     const kept = attachmentsOfDraft(editorRef.current.text, next);
+    if (
+      editorRef.current.text !== '' &&
+      attachmentsRef.current.some((item) => item.kind === 'file' && !kept.includes(item))
+    )
+      noteEvidenceIneligible.current = true;
     attachmentsRef.current = kept;
     setAttachments(kept);
   };

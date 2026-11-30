@@ -118,6 +118,7 @@ function rig(options: RigOptions = {}) {
       }),
   );
   const sent: { line: string; display: string | undefined }[] = [];
+  const sources: Parameters<HomeChatSession['processLine']>[2][] = [];
   const announce = vi.fn<(text: string) => void>();
   const openProviders = vi.fn<() => Promise<void>>(() => Promise.resolve());
   const session = (): HomeChatSession => ({
@@ -125,8 +126,9 @@ function rig(options: RigOptions = {}) {
     sessionId: 'sess-mention',
     // The chat's own reader, over the same scripted files: the chat in front picks through it (`chatMentions`).
     mentionReader: { list, read },
-    processLine: (line, display) => {
+    processLine: (line, display, source) => {
       sent.push({ line, display });
+      sources.push(source);
       return Promise.resolve();
     },
     shouldStop: () => false,
@@ -173,6 +175,7 @@ function rig(options: RigOptions = {}) {
     read,
     pending,
     sent,
+    sources,
     announce,
     startChat,
     popups,
@@ -248,6 +251,25 @@ describe('@ opens the chat’s picker on the Home’s prompts', () => {
 });
 
 describe('a chosen file is queued exactly as in a chat', () => {
+  it('does not nominate a picker-generated filename as Notes evidence when its marker is edited', async () => {
+    const r = rig();
+    r.type('Open this chat.');
+    r.c.handleKey('', ENTER);
+    await until(() => r.c.getSnapshot().mode === 'chat');
+    await settle();
+    await pickNotes(r);
+    r.c.handleKey('a', CTRL);
+    r.c.handleKey('', { rightArrow: true });
+    r.c.handleKey('', { backspace: true });
+    expect(r.c.getSnapshot().input.text).toBe('notes.md ');
+    expect(r.c.getSnapshot().attachments).toHaveLength(0);
+    r.advance(PICK_ENTER_LOCKOUT_MS + 1);
+    r.c.handleKey('', ENTER);
+    await settle();
+    expect(r.sent.at(-1)?.line).toBe('notes.md ');
+    expect(r.sources.at(-1)).toBeUndefined();
+  });
+
   it('the compact `@path` marker is inserted and the file is a pending attachment; its content is never in the draft or a notice', async () => {
     const r = rig();
     await pickNotes(r);
