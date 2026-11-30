@@ -95,6 +95,7 @@ function controlsOf(
         ? [actionControls.dismiss]
         : []),
       ...edit,
+      actionControls.delete,
     ];
   return [
     { ...actionControls.pin, verb: record.status === 'pinned' ? 'unpin' : 'pin' },
@@ -311,7 +312,12 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
       ...(stale === 0 ? [] : [`${stale} stale · not sent`]),
     ].join(' ');
     if (display.length === 0)
-      display.push({ id: 'empty', label: defaultListText(snapshot, tab), enabled: false });
+      display.push({
+        id: 'empty',
+        label: defaultListText(snapshot, tab),
+        section: true,
+        enabled: false,
+      });
     context.setContent(
       STEP.list,
       {

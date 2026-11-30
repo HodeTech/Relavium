@@ -10,6 +10,7 @@ import * as notesExport from '../notes/export.js';
 import { NOTES_EXPORT_ATTENTION } from '../notes/notices.js';
 import { ChatNotes } from '../notes/port.js';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
+import { APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
 import { fittedLegendItems, naturalBodyRows, popupBody } from './frame-model.js';
 import { popupGeometry, popupInnerWidth } from './geometry.js';
 import type { NotesPort } from './notes-port.js';
@@ -246,6 +247,7 @@ it('shows the Notes disclosure before managing either scope and arms the move to
       .join(' ');
     expect(text).toContain('sent to the model you chat with');
     expect(text).toContain('No project notes yet.');
+    expect(text).not.toContain('unavailable');
   }
   r.ui.press('', { rightArrow: true });
   r.ui.show();
@@ -327,4 +329,33 @@ it('fits all applicable note actions at 80 columns even when the detail must scr
   } finally {
     native.ui.dispose();
   }
+});
+
+it('lets the operator delete an edited Global proposal without activating it', async () => {
+  const r = setup();
+  r.pending('global');
+  const proposal = r.notes.store.read().global?.notes[0];
+  if (proposal === undefined) throw new Error('Expected a Global proposal.');
+  const edited = r.notes.store.change(proposal, { kind: 'edit', summary: 'A private draft.' });
+  expect(edited).toMatchObject({
+    kind: 'saved',
+    note: { record: { status: 'inbox', origin: 'user' } },
+  });
+  r.open();
+  await pause();
+  r.ui.show();
+  r.ui.clock.advance(1);
+  r.ui.press('', { return: true });
+  expect(r.ui.controls()).toEqual(['a', 'd']);
+  r.ui.show();
+  r.ui.clock.advance(1);
+  r.ui.press('d');
+  expect(r.ui.step()).toBe(2);
+  expect(r.notes.store.read().global?.notes[0]?.record.status).toBe('inbox');
+  r.ui.show();
+  r.ui.clock.advance(APPROVAL_LOCKOUT_MS + 1);
+  r.ui.press('', { return: true });
+  await pause();
+  expect(r.ui.step()).toBe(3);
+  expect(r.notes.store.read().global?.notes).toEqual([]);
 });
