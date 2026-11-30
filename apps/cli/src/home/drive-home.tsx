@@ -1171,7 +1171,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // throw and re-emitting session:started would double a terminal-less lifecycle event.
         if (opts.open) built.session.start();
         else if (built.instructions === undefined || built.instructions.option.mode === 'off')
-          built.announceContextLoaded?.();
+          void built.announceContextLoaded?.();
         // The `@`-mention completion reader (2.5.D, ADR-0061): a READ-ONLY fs jail at the session's fs-scope tier, from the one factory the
         // Home's own prompts use too (`mention-reader.ts`).
         const mentionReader = scopedMentionReader({
@@ -1273,7 +1273,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 built.instructions.option.mode !== 'off'
               ) {
                 await flushVisible?.();
-                if (isActive()) built.announceContextLoaded?.();
+                if (isActive()) void built.announceContextLoaded?.();
               }
             };
             return built.workOwner === undefined

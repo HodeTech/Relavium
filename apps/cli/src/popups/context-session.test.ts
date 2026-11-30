@@ -200,4 +200,21 @@ describe('/context over the session’s real instruction and consent state', () 
     await vi.waitFor(() => expect(rig.words()).toContain('approved'));
     expect(read).toHaveBeenCalledTimes(2);
   });
+
+  it.each([false, true])(
+    'names a no-project directory in the report (global=%s)',
+    async (global) => {
+      const rig = reportRig();
+      cwd = home;
+      if (global) {
+        const store = join(home, '.relavium');
+        mkdirSync(store, { mode: 0o700 });
+        writeFileSync(join(store, 'AGENTS.md'), 'Global fixture instructions.\n');
+      }
+      const app = start(rig, () => Promise.resolve('skip'));
+      await app.open();
+      expect(rig.words()).toContain('not a project folder');
+      expect(rig.words()).toContain(global ? '1 loaded' : 'none found');
+    },
+  );
 });

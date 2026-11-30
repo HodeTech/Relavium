@@ -101,6 +101,9 @@ describe('the ask-user port (ADR-0132 §7)', () => {
     };
     port.bind(host);
     await expect(answer).resolves.toBe('approve');
-    expect(host.requestInstructionConsent).toHaveBeenCalledExactlyOnceWith(request, active.signal);
+    expect(host.requestInstructionConsent).toHaveBeenCalledExactlyOnceWith(
+      { questions: [], ledgerUnreadable: false },
+      active.signal,
+    );
   });
 });

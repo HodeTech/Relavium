@@ -81,6 +81,9 @@ describe('foldInstructionLedger', () => {
     expect(foldInstructionLedger(valid.subarray(0, -1))).toBeUndefined();
     expect(foldInstructionLedger(Buffer.concat([valid, Buffer.from('\n{"v":1')]))).toBeUndefined();
     expect(
+      foldInstructionLedger(Buffer.concat([valid, Buffer.from('\n{"v":1,"kind":"unknown"}\n')])),
+    ).toBeUndefined();
+    expect(
       foldInstructionLedger(Buffer.concat([valid, Buffer.from([0x0a, 0xc0, 0x0a])])),
     ).toBeUndefined();
     expect(
@@ -271,6 +274,60 @@ describe('InstructionLedger', () => {
       await exited;
     }
     expect(ledger.approve([source()], 'sheet')).toBe('saved');
+  });
+
+  it('retains both appends when a concurrent writer releases the claim within the wait', async () => {
+    mkdirSync(state, { mode: 0o700 });
+    const lock = join(state, 'instruction-consent.lock');
+    writeFileSync(lock, '', { mode: 0o600 });
+    const first = frame({
+      v: 1,
+      kind: 'notify_only',
+      ts: AT,
+      id: 'c-00000009',
+      layer: 'global',
+      path: GLOBAL_INSTRUCTION_PATH,
+      root: GLOBAL_INSTRUCTION_ROOT,
+      sha256: BASE,
+      bytes: 64,
+      real: TARGET,
+    });
+    const second = source();
+    const writer = spawn(process.execPath, [
+      '-e',
+      [
+        "const fs = require('node:fs')",
+        "const Database = require('better-sqlite3')",
+        'const lock = new Database(process.argv[1], { fileMustExist: true })',
+        "lock.exec('BEGIN EXCLUSIVE')",
+        "fs.writeFileSync(process.argv[2], Buffer.from(process.argv[3], 'base64'), { mode: 0o600, flush: true })",
+        "process.stdout.write('ready\\n')",
+        'setTimeout(() => lock.close(), 30)',
+      ].join('\n'),
+      lock,
+      path,
+      Buffer.from(first).toString('base64'),
+    ]);
+    const exited = once(writer, 'exit');
+    const ready = once(writer.stdout, 'data');
+    const ledger = new InstructionLedger(home);
+    try {
+      expect(await Promise.race([ready.then(() => true), exited.then(() => false)])).toBe(true);
+      expect(ledger.approve([second], 'sheet')).toBe('saved');
+    } finally {
+      await exited;
+    }
+    const final = ledger.read();
+    if (final.kind !== 'ready') throw new Error('The concurrent appends were unreadable');
+    expect(final.state.byKey.size).toBe(2);
+    expect(
+      final.state.byKey.get(GLOBAL_INSTRUCTION_ROOT + '/' + GLOBAL_INSTRUCTION_PATH),
+    ).toMatchObject({
+      lastNotice: { id: 'c-00000009' },
+    });
+    expect(savedInstructionConsent(final, second)?.baseline).toMatchObject({
+      sha256: second.sha256,
+    });
   });
 
   it('preserves tombstone space even when a new notice would otherwise fit', () => {

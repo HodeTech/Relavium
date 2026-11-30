@@ -1728,7 +1728,7 @@ async function chatResumeCommandBody(
         doctorProbes,
         startSession: () => {
           if (!chatIsInteractive(deps.io, deps.global) || built.instructions?.option.mode === 'off')
-            built.announceContextLoaded?.();
+            void built.announceContextLoaded?.();
         },
         ...(missingKey === undefined ? {} : { sendGuard: missingKeyGuard(providers, missingKey) }),
         onActivated: (isActive, flushNotice) => {
@@ -2559,6 +2559,7 @@ export function createChatLineHandler(
       if ((await built.instructions?.ready()) === false) return;
       const facts = built.instructions?.facts().instructions;
       const snapshot = built.instructions?.loader.current();
+      const location = snapshot?.root?.via === 'none' ? ' · not a project folder' : '';
       if (built.agent.memory?.type === 'none') {
         emitOutput(MEMORY_OFF_CONTEXT);
       } else if (snapshot?.off === 'by_choice' || snapshot?.off === 'disabled') {
@@ -2567,10 +2568,10 @@ export function createChatLineHandler(
         facts === undefined ||
         (facts.sources === 0 && facts.skipped === 0 && facts.truncated === 0)
       ) {
-        emitOutput('Instructions · none found');
+        emitOutput('Instructions · none found' + location);
       } else {
         emitOutput(
-          `Instructions · ${String(facts.sources)} loaded · ${String(facts.tokens)} estimated tokens · ${String(facts.skipped)} skipped · ${String(facts.truncated)} cut`,
+          `Instructions · ${String(facts.sources)} loaded · ${String(facts.tokens)} estimated tokens · ${String(facts.skipped)} skipped · ${String(facts.truncated)} cut${location}`,
         );
       }
     },
@@ -3590,7 +3591,7 @@ async function buildReseatWiring(
     // session:started would double a lifecycle event. Wait for the reseated driver's live notice sink.
     startSession: () => {
       if (!chatIsInteractive(deps.io, deps.global) || resumed.instructions?.option.mode === 'off')
-        resumed.announceContextLoaded?.();
+        void resumed.announceContextLoaded?.();
     },
     onActivated: (isActive, flushNotice) =>
       reconcileResumedSessionEffects({
@@ -3861,6 +3862,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
         }
       : undefined;
     await wiring.onActivated?.(isActive, flushNotice);
+    if (!interactive && isActive()) await built.announceContextLoaded?.();
     if (
       interactive &&
       built.instructions !== undefined &&
@@ -3869,7 +3871,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
       isActive()
     ) {
       await flushNotice();
-      if (isActive()) built.announceContextLoaded?.();
+      if (isActive()) void built.announceContextLoaded?.();
     }
     if (
       interactive &&

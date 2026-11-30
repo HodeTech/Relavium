@@ -111,6 +111,15 @@ describe('instruction and Notes token rules', () => {
     expect(findInstructionAddresses('example.org/guide README.md')).toEqual(new Set());
   });
 
+  it.each(['.', ',', ';', ':', '!'])(
+    'recognizes a bare www target before prose punctuation %s',
+    (mark) => {
+      expect(
+        findInstructionAddresses('See www.example.org' + mark + ' then open the guide.'),
+      ).toEqual(new Set(['www.example.org']));
+    },
+  );
+
   it('handles maximum-size runs of punctuation and hex without recursive parsing', () => {
     const text = ':A'.repeat(128 * 1024);
     expect(findIPv6Literals(text)).toEqual([]);

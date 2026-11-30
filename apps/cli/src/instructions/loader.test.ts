@@ -10,8 +10,11 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { unwrapUntrusted } from '@relavium/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createInstructionSession } from '../chat/instruction-session.js';
+import { createChatRequestContext } from '../chat/request-context-port.js';
 import { resolveConfig } from '../config/resolve.js';
 import { deferred } from '../popups/models.test-support.js';
 import {
@@ -145,5 +148,62 @@ describe('instruction build and reload decisions', () => {
     expect(held.withdraw(globalEntry.source, option)).toBe(true);
     expect(held.current()?.budget?.parts.map(({ source }) => source.layer)).toEqual(['global']);
     expect((await loader().load(headless, signal)).budget?.parts).toHaveLength(0);
+  });
+
+  it('keeps the active instructions while a staged model replacement is built and stops', async () => {
+    const held = 'Use the held fixture notes.\n';
+    writeFileSync(file, held);
+    const context = createChatRequestContext(project, getNow, home);
+    const defaults = {
+      cwd: project,
+      home,
+      now: getNow,
+      onFault: () => {
+        throw new Error('Fixture context fault');
+      },
+    };
+    const active = createInstructionSession({
+      ...defaults,
+      context,
+      signal,
+      option: instructionsOptionFor(CONFIG, { trustInstructions: true }, undefined),
+    });
+    expect(await active.ready()).toBe(true);
+    const read = (from: typeof context) =>
+      from.source({ operation: 'idle', turnPolicy: undefined }).sections.map(unwrapUntrusted);
+    const before = read(context);
+    expect(before.join('\n')).toContain(held);
+    writeFileSync(file, 'Newer text available on disk.\n');
+
+    const failed = new AbortController();
+    const staged = context.fork();
+    const off = createInstructionSession({
+      ...defaults,
+      context: staged,
+      retainedContext: context,
+      signal: failed.signal,
+      option: instructionsOptionFor(CONFIG, { noInstructions: true }, undefined),
+    });
+    expect(await off.ready()).toBe(true);
+    failed.abort();
+    expect(read(staged).join('\n')).not.toContain(held);
+    expect(read(context)).toEqual(before);
+    expect(active.facts().instructions.sources).toBe(1);
+
+    const replacement = context.fork();
+    const reseated = createInstructionSession({
+      ...defaults,
+      context: replacement,
+      retainedContext: context,
+      signal,
+      option: instructionsOptionFor(CONFIG, { trustInstructions: true }, undefined),
+    });
+    expect(await reseated.ready()).toBe(true);
+    expect(read(replacement)).toEqual(before);
+    expect(reseated.claimNotices()).toEqual([]);
+    reseated.bindWindow(680);
+    expect(reseated.claimNotices()).toContainEqual({ kind: 'cut', paths: ['AGENTS.md'] });
+    expect(reseated.claimNotices()).toEqual([]);
+    expect(read(context)).toEqual(before);
   });
 });

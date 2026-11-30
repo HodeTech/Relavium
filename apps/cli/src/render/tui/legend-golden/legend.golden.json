@@ -1005,7 +1005,7 @@
   "instruction-consent": {
     "columns=80 hidden=false held=false [1]": "[Ctrl+Y] Approve · [Ctrl+N] Skip this session · [v] read the text ·",
     "columns=80 hidden=false held=false [2]": "Esc skips this session",
-    "columns=80 hidden=false preview=true [1]": "Tab next file · ↑/↓, PgUp/PgDn scroll · [p] code points · [c] copy page ·",
+    "columns=80 hidden=false preview=true [1]": "Tab next file · ↑/↓, PgUp/PgDn scroll · [p] file details · [c] copy page ·",
     "columns=80 hidden=false preview=true [2]": "[b] / Esc back",
     "columns=80 hidden=false held=true [1]": "[Ctrl+Y] Approve (wait) · [Ctrl+N] Skip this session · [v] read the text ·",
     "columns=80 hidden=false held=true [2]": "Esc skips this session",
@@ -1017,7 +1017,7 @@
     "columns=80 hidden=true held=true completed=true [1]": "[Ctrl+Y] Approve anyway (wait) · [Ctrl+N] Skip this session ·",
     "columns=80 hidden=true held=true completed=true [2]": "[v] read the text · Esc skips this session",
     "columns=100 hidden=false held=false [1]": "[Ctrl+Y] Approve · [Ctrl+N] Skip this session · [v] read the text · Esc skips this session",
-    "columns=100 hidden=false preview=true [1]": "Tab next file · ↑/↓, PgUp/PgDn scroll · [p] code points · [c] copy page · [b] / Esc back",
+    "columns=100 hidden=false preview=true [1]": "Tab next file · ↑/↓, PgUp/PgDn scroll · [p] file details · [c] copy page · [b] / Esc back",
     "columns=100 hidden=false held=true [1]": "[Ctrl+Y] Approve (wait) · [Ctrl+N] Skip this session · [v] read the text ·",
     "columns=100 hidden=false held=true [2]": "Esc skips this session",
     "columns=100 hidden=true held=false [1]": "[Ctrl+N] Skip this session · [v] review details · Esc skips this session",

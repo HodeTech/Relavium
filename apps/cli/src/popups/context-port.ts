@@ -19,6 +19,7 @@ export interface ContextRow {
   readonly omitted: boolean;
   readonly mayApprove: boolean;
   readonly mayWithdraw: boolean;
+  readonly withdrawalPending?: true | undefined;
   readonly exact?: InstructionApproval | undefined;
   readonly baseline?: InstructionApproval | undefined;
   readonly diff?: InstructionLineDiff | undefined;
@@ -102,6 +103,7 @@ export function createContextPort(
         );
         const baseline = saved?.baseline;
         const activeApproval = exact ?? baseline;
+        const withdrawalPending = loader.withdrawalPending(source);
         const changedSource = disk.get(source.path);
         const driftLimit = option.mode === 'off' ? 0 : option.config.silentDriftLines;
         const diff =
@@ -117,11 +119,15 @@ export function createContextPort(
           omitted: entry.status === 'loaded' && part === undefined,
           mayApprove:
             option.mode === 'interactive' &&
+            !withdrawalPending &&
             !changed &&
             exact === undefined &&
             entry.status === 'loaded' &&
             (entry.verdict.kind === 'auto_accepted' || entry.verdict.kind === 'notify_only'),
-          mayWithdraw: option.mode === 'interactive' && (saved?.withdrawableIds.length ?? 0) !== 0,
+          mayWithdraw:
+            option.mode === 'interactive' &&
+            (withdrawalPending || (saved?.withdrawableIds.length ?? 0) !== 0),
+          ...(withdrawalPending ? { withdrawalPending: true } : {}),
           exact,
           baseline,
           diff,

@@ -88,13 +88,19 @@ function sourceStatus(row: ContextRow): string {
 }
 
 function statusSuffix(row: ContextRow): string {
-  return `${sourceStatus(row)}${row.changed ? ' · changed on disk' : ''}`;
+  const pending = row.withdrawalPending === true ? ' · withdrawal unverified' : '';
+  return `${sourceStatus(row)}${row.changed ? ' · changed on disk' : ''}` + pending;
 }
 
 export function contextList(reading: ContextReading): PopupContent {
   const header = contextHeading(reading);
-  if (reading.rows.length === 0) return { kind: 'report', lines: [header] };
+  const location =
+    reading.snapshot?.root?.via === 'none' ? 'This is not a project folder.' : undefined;
+  if (reading.rows.length === 0)
+    return { kind: 'report', lines: location === undefined ? [header] : [header, location] };
   const rows: PopupListRow[] = [{ id: 'header', label: header, section: true, enabled: false }];
+  if (location !== undefined)
+    rows.push({ id: 'location', label: location, section: true, enabled: false });
   if (reading.snapshot?.chainCut === true)
     rows.push({
       id: 'chain',
@@ -125,6 +131,7 @@ export function contextDetailControls(row: ContextRow) {
 export function contextCopy(reading: ContextReading): readonly string[] {
   return [
     contextHeading(reading),
+    ...(reading.snapshot?.root?.via === 'none' ? ['This is not a project folder.'] : []),
     ...reading.rows.map((row) => {
       const { source } = row.entry;
       const identifier =

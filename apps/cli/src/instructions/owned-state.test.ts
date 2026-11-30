@@ -14,9 +14,14 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createInstructionSession } from '../chat/instruction-session.js';
+import { createChatRequestContext } from '../chat/request-context-port.js';
+import { resolveConfig } from '../config/resolve.js';
 import { resolveWorkRoot } from '../config/work-root.js';
+import { createContextPort } from '../popups/context-port.js';
 import { discoverInstructions } from './discover.js';
 import { InstructionLedger } from './ledger.js';
+import { instructionsOptionFor } from './options.js';
 
 const { beforeSync } = vi.hoisted(() => ({ beforeSync: vi.fn<(fd: number) => void>() }));
 vi.mock('node:fs', async (original) => {
@@ -99,5 +104,46 @@ describe.skipIf(process.platform === 'win32')('POSIX instruction publication bar
     });
     expect(ledger.approve([item], 'sheet')).toBe('saved');
     expect(baselineParentFlushed).toBe(true);
+  });
+
+  it('keeps withdrawal retryable until the visible tombstones have passed the file flush', async () => {
+    const ledger = new InstructionLedger(home);
+    const item = source();
+    expect(ledger.approve([item], 'sheet')).toBe('saved');
+    const session = createInstructionSession({
+      cwd,
+      home,
+      now: Date.now,
+      context: createChatRequestContext(cwd, Date.now, home),
+      option: instructionsOptionFor(resolveConfig({}).instructions, {}, () =>
+        Promise.resolve('skip'),
+      ),
+      signal: new AbortController().signal,
+      onFault: () => {
+        throw new Error('Fixture context could not load');
+      },
+    });
+    const report = createContextPort(session);
+    if (report === undefined) throw new Error('Missing context report');
+    const held = (await report.read()).rows[0]?.entry.source;
+    if (held?.kind !== 'source') throw new Error('Missing held source');
+    const records = join(state, 'instruction-consent.ndjson');
+    beforeSync.mockImplementation((fd) => {
+      if (descriptorIs(fd, records)) throw new Error('Fixture ledger flush failed');
+    });
+    expect(report.withdraw(held)).toBe(false);
+    expect(ledger.read()).toMatchObject({ kind: 'ready', state: { withdrawableCount: 0 } });
+    expect((await report.read()).rows[0]).toMatchObject({
+      withdrawalPending: true,
+      mayWithdraw: true,
+    });
+    expect(report.withdraw(held)).toBe(false);
+    beforeSync.mockReset();
+    expect(report.withdraw(held)).toBe(true);
+    expect((await report.read()).rows[0]).toMatchObject({
+      mayWithdraw: false,
+      entry: { status: 'skipped', reason: 'revoked' },
+    });
+    expect(session.facts().instructions.sources).toBe(0);
   });
 });

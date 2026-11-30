@@ -22,6 +22,7 @@ interface InstructionSessionOptions {
   readonly now: () => number;
   readonly option: InstructionsOption;
   readonly context: ChatRequestContext;
+  readonly retainedContext?: ChatRequestContext | undefined;
   readonly signal: AbortSignal;
   readonly onFault: () => void;
 }
@@ -32,8 +33,11 @@ const retainedLoaders = new WeakMap<ChatRequestContext, InstructionLoader>();
 /** Per-surface custody of a loader and its current model projection. The loader itself can be reseated. */
 export function createInstructionSession(opts: InstructionSessionOptions) {
   const { option, context, signal } = opts;
-  const retained = retainedLoaders.get(context);
-  const loader = retained ?? new InstructionLoader(opts.cwd, opts.home ?? homedir(), opts.now);
+  const previous =
+    opts.retainedContext === undefined ? undefined : retainedLoaders.get(opts.retainedContext);
+  const retained =
+    option.mode === 'off' || previous?.current()?.off !== undefined ? undefined : previous;
+  const loader = new InstructionLoader(opts.cwd, opts.home ?? homedir(), opts.now, retained);
   retainedLoaders.set(context, loader);
   let window: number | undefined;
   let initial: Promise<boolean> | undefined;
@@ -41,9 +45,8 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
   let fit: ContextFit | undefined;
   let suppressRetainedNotices = retained?.current() !== undefined;
   let notifiedSnapshot: InstructionSnapshot | undefined;
-  const disablesRetainedInstructions =
-    option.mode === 'off' && retained?.current()?.budget !== undefined;
-  if (disablesRetainedInstructions) context.fitInstructions(undefined, undefined);
+  const notifiedSheds = new Set<number>();
+  if (option.mode === 'off') context.fitInstructions(undefined, undefined);
 
   function project(snapshot: InstructionSnapshot): void {
     fit = context.fitInstructions(snapshot.budget, window);
@@ -56,7 +59,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
 
   function prepare(): Promise<boolean> {
     initial ??= loader
-      .load(option, signal, disablesRetainedInstructions)
+      .load(option, signal)
       .then((snapshot) => {
         resolve(snapshot);
         return true;
@@ -99,15 +102,21 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
     }),
     claimNotices: (): readonly InstructionNoticeFact[] => {
       const current = loader.current();
-      if (current === notifiedSnapshot) return [];
-      notifiedSnapshot = current;
-      const facts = suppressRetainedNotices ? [] : (current?.notices ?? []);
-      suppressRetainedNotices = false;
+      let facts: readonly InstructionNoticeFact[] = [];
+      if (current !== notifiedSnapshot) {
+        notifiedSnapshot = current;
+        notifiedSheds.clear();
+        facts = suppressRetainedNotices ? [] : (current?.notices ?? []);
+        suppressRetainedNotices = false;
+      }
       const shed = fit?.shed;
       if (shed === undefined || shed.size === 0 || current?.budget === undefined) return facts;
-      const paths = current.budget.parts.flatMap(({ source }, index) =>
-        shed.has(index) ? [source.path] : [],
-      );
+      const paths = current.budget.parts.flatMap(({ source }, index) => {
+        if (!shed.has(index) || notifiedSheds.has(index)) return [];
+        notifiedSheds.add(index);
+        return [source.path];
+      });
+      if (paths.length === 0) return facts;
       const cuts = facts.find((fact) => fact.kind === 'cut');
       return [
         ...facts.filter((fact) => fact.kind !== 'cut'),

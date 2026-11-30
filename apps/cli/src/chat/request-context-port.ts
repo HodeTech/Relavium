@@ -268,6 +268,7 @@ function tailObservation(
 export interface ChatRequestContext {
   readonly source: RequestContextSource;
   readonly environmentTokens: number;
+  readonly fork: () => ChatRequestContext;
   readonly claimFirstSend: () => string | undefined;
   readonly claimShortCacheLifetime: () => boolean;
   readonly fitInstructions: (
@@ -385,82 +386,92 @@ export function createChatRequestContext(
   );
   const environmentTokens = environment.tokens;
   const environmentOnly = [{ origin: 'host environment', normal: environment }] as const;
-  let projectedBudget: InstructionBudget | undefined;
-  let projectedSections: readonly RequestContextSection[] = [];
-  let stable = fitRequestContext(environmentOnly, environmentTokens, undefined);
   let sent = false;
   let shortCacheLifetimeReported = false;
-  return {
-    environmentTokens,
-    fitInstructions: (budget, contextWindowTokens) => {
-      if (budget !== projectedBudget) {
-        projectedBudget = budget;
-        projectedSections = budget === undefined ? [] : instructionSections(nonce, budget);
-      }
-      let env = projectedSections.length === 0 ? environment : followingEnvironment;
-      const sections: RequestContextSection[] = [
-        ...projectedSections,
-        { origin: 'host environment', normal: env },
-      ];
-      const shed = new Set<number>();
-      stable = fitRequestContext(
-        sections,
-        Number.POSITIVE_INFINITY,
-        contextWindowTokens,
-        ({ instructionIndex }) => {
-          if (instructionIndex !== undefined) shed.add(instructionIndex);
-        },
-      );
-      if (
-        contextWindowTokens !== undefined &&
-        stable.tokens > Math.floor(contextWindowTokens / 4)
-      ) {
-        // When even empty per-file frames cannot all fit, retain one omission frame if there is room.
-        for (const section of projectedSections) {
-          if ('instructionIndex' in section && section.instructionIndex !== undefined)
-            shed.add(section.instructionIndex);
+  function projection(
+    projectedBudget: InstructionBudget | undefined,
+    projectedSections: readonly RequestContextSection[],
+    stable: RequestContextCapture,
+  ): ChatRequestContext {
+    return {
+      environmentTokens,
+      // A staged model switch shares the nonce and held frames while leaving the active view alone.
+      fork: () => projection(projectedBudget, projectedSections, stable),
+      fitInstructions: (budget, contextWindowTokens) => {
+        if (budget !== projectedBudget) {
+          projectedBudget = budget;
+          projectedSections = budget === undefined ? [] : instructionSections(nonce, budget);
         }
-        const omitted = sectionContent(
-          frameRequestContext(nonce, 'instructions', '', '', 0, { first: true, cut: true }),
+        let env = projectedSections.length === 0 ? environment : followingEnvironment;
+        const sections: RequestContextSection[] = [
+          ...projectedSections,
+          { origin: 'host environment', normal: env },
+        ];
+        const shed = new Set<number>();
+        stable = fitRequestContext(
+          sections,
+          Number.POSITIVE_INFINITY,
+          contextWindowTokens,
+          ({ instructionIndex }) => {
+            if (instructionIndex !== undefined) shed.add(instructionIndex);
+          },
         );
         if (
-          projectedSections.length > 0 &&
-          omitted.tokens + env.tokens <= Math.floor(contextWindowTokens / 4)
+          contextWindowTokens !== undefined &&
+          stable.tokens > Math.floor(contextWindowTokens / 4)
         ) {
-          stable = fitRequestContext(
-            [
-              { origin: 'instructions', normal: omitted, cut: omitted },
-              { origin: 'host environment', normal: env },
-            ],
-            Number.POSITIVE_INFINITY,
-            contextWindowTokens,
+          // When even empty per-file frames cannot all fit, retain one omission frame if there is room.
+          for (const section of projectedSections) {
+            if ('instructionIndex' in section && section.instructionIndex !== undefined)
+              shed.add(section.instructionIndex);
+          }
+          const omitted = sectionContent(
+            frameRequestContext(nonce, 'instructions', '', '', 0, { first: true, cut: true }),
           );
-        } else {
-          env = environment;
-          stable = fitRequestContext(
-            environmentOnly,
-            Number.POSITIVE_INFINITY,
-            contextWindowTokens,
-          );
+          if (
+            projectedSections.length > 0 &&
+            omitted.tokens + env.tokens <= Math.floor(contextWindowTokens / 4)
+          ) {
+            stable = fitRequestContext(
+              [
+                { origin: 'instructions', normal: omitted, cut: omitted },
+                { origin: 'host environment', normal: env },
+              ],
+              Number.POSITIVE_INFINITY,
+              contextWindowTokens,
+            );
+          } else {
+            env = environment;
+            stable = fitRequestContext(
+              environmentOnly,
+              Number.POSITIVE_INFINITY,
+              contextWindowTokens,
+            );
+          }
         }
-      }
-      return { shed, totalTokens: stable.tokens, environmentTokens: env.tokens };
-    },
-    claimFirstSend: () => {
-      if (sent) return undefined;
-      sent = true;
-      return noProject ? noProjectContextSentNotice : requestContextSentNotice;
-    },
-    claimShortCacheLifetime: () => {
-      if (shortCacheLifetimeReported) return false;
-      shortCacheLifetimeReported = true;
-      return true;
-    },
-    source: ({ operation, turnPolicy }) => {
-      if (operation === 'idle') return stable;
-      const tail = tailObservation(now(), formatter, resolvedTimeZone, turnPolicy?.hostLabel);
-      if (tail === undefined) throw new TypeError('Invalid host clock observation');
-      return { ...stable, tail };
-    },
-  };
+        return { shed, totalTokens: stable.tokens, environmentTokens: env.tokens };
+      },
+      claimFirstSend: () => {
+        if (sent) return undefined;
+        sent = true;
+        return noProject ? noProjectContextSentNotice : requestContextSentNotice;
+      },
+      claimShortCacheLifetime: () => {
+        if (shortCacheLifetimeReported) return false;
+        shortCacheLifetimeReported = true;
+        return true;
+      },
+      source: ({ operation, turnPolicy }) => {
+        if (operation === 'idle') return stable;
+        const tail = tailObservation(now(), formatter, resolvedTimeZone, turnPolicy?.hostLabel);
+        if (tail === undefined) throw new TypeError('Invalid host clock observation');
+        return { ...stable, tail };
+      },
+    };
+  }
+  return projection(
+    undefined,
+    [],
+    fitRequestContext(environmentOnly, environmentTokens, undefined),
+  );
 }

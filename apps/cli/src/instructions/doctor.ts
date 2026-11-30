@@ -1,10 +1,17 @@
+import { lstatSync } from 'node:fs';
+import { dirname, isAbsolute, resolve } from 'node:path';
+
+import { scrubSecrets } from '@relavium/llm';
 import { sanitizeModelBoundText } from '@relavium/shared';
 
 import { failCheck, okCheck, warnCheck, type DoctorCheck } from '../chat/doctor.js';
 import type { InstructionSession } from '../chat/instruction-session.js';
+import { canonicalProjectPath, globalConfigDir } from '../config/paths.js';
 import type { ResolvedInstructionsConfig } from '../config/resolve.js';
 import { resolveWorkRoot } from '../config/work-root.js';
+import { isWithinFsRoot } from '../engine/tool-host/fs-policy.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
+import { compileIgnore } from '../render/tui/gitignore.js';
 import {
   discoverInstructions,
   GLOBAL_INSTRUCTION_ROOT,
@@ -17,7 +24,7 @@ import { projectFacts, readProjectFact, type ProjectFacts } from './project-fact
 const LABELS = {
   sources: 'Instruction sources',
   size: 'Instruction budget',
-  references: 'Command references',
+  references: 'Project references',
   hidden: 'Invisible characters',
   duplicates: 'Duplicate files',
   symlinks: 'Linked targets',
@@ -37,12 +44,26 @@ function check(
 }
 
 function safe(value: string): string {
-  return sanitizeUntrustedInline(sanitizeModelBoundText(value, { singleLine: true }).text);
+  return sanitizeUntrustedInline(
+    scrubSecrets(sanitizeModelBoundText(value, { singleLine: true }).text),
+  );
+}
+
+const PROJECT_REFERENCE = /^(?:\.{1,2}\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\/?$/u;
+
+function relativeReference(text: string): boolean {
+  return (
+    PROJECT_REFERENCE.test(text) &&
+    (text.includes('/') ||
+      /\.[A-Za-z0-9]+$/u.test(text) ||
+      /^(?:Makefile|README|LICENSE)$/u.test(text))
+  );
 }
 
 function missingReferences(
   source: InstructionSource,
   facts: Pick<ProjectFacts, 'scripts' | 'makeTargets'>,
+  missingPath: (source: InstructionSource, candidate: string) => boolean,
 ): readonly string[] {
   const unknown = new Set<string>();
   const snippets = source.normalizedText.matchAll(
@@ -62,27 +83,11 @@ function missingReferences(
       !['install', 'exec', 'dlx', 'add', 'remove', 'run'].includes(name)
     )
       unknown.add(`${script[1] ?? ''} ${script[2] === undefined ? '' : 'run '}${name}`);
+    if (snippet[1] !== undefined && relativeReference(command) && missingPath(source, command))
+      unknown.add(safe(command));
     if (unknown.size >= 5) break;
   }
   return [...unknown];
-}
-
-function localIgnored(path: string, text: string): boolean {
-  let ignored = false;
-  for (const input of text.split('\n')) {
-    const line = input.trim();
-    if (line === '' || line.startsWith('#')) continue;
-    const negate = line.startsWith('!');
-    const rule = negate ? line.slice(1) : line;
-    if (
-      rule === 'AGENTS.local.md' ||
-      rule === '**/AGENTS.local.md' ||
-      rule === `/${path}` ||
-      rule === path
-    )
-      ignored = !negate;
-  }
-  return ignored;
 }
 
 /** Quick /doctor work. It reads checked local files and never opens a consent prompt. */
@@ -128,6 +133,7 @@ export function checkInstructions(options: {
   );
 
   const stale = new Set<string>();
+  let pathChecksLeft = 64;
   if (root.via !== 'none' && sources.some((source) => source.layer !== 'global')) {
     const facts = [
       projectFacts(root.root, home),
@@ -137,9 +143,32 @@ export function checkInstructions(options: {
       scripts: new Set(facts.flatMap(({ scripts }) => [...scripts])),
       makeTargets: new Set(facts.flatMap(({ makeTargets }) => [...makeTargets])),
     };
+    const state = canonicalProjectPath(globalConfigDir(home));
+    const checked = new Map<string, boolean>();
+    const missingPath = (source: InstructionSource, name: string): boolean => {
+      if (state === undefined || isAbsolute(name)) return false;
+      const candidate = resolve(root.root, dirname(source.path), name);
+      if (!isWithinFsRoot(root.root, candidate) || isWithinFsRoot(state, candidate)) return false;
+      const memo = checked.get(candidate);
+      if (memo !== undefined) return memo;
+      if (pathChecksLeft === 0) return false;
+      pathChecksLeft -= 1;
+      const real = canonicalProjectPath(candidate);
+      let missing = false;
+      if (real !== undefined && isWithinFsRoot(root.root, real) && !isWithinFsRoot(state, real)) {
+        try {
+          missing = lstatSync(real, { throwIfNoEntry: false }) === undefined;
+        } catch {
+          // Unavailable metadata does not establish that the reference is missing.
+        }
+      }
+      checked.set(candidate, missing);
+      return missing;
+    };
     for (const source of sources) {
       if (source.layer === 'global') continue;
-      for (const name of missingReferences(source, offered)) if (stale.size < 5) stale.add(name);
+      for (const name of missingReferences(source, offered, missingPath))
+        if (stale.size < 5) stale.add(name);
       if (stale.size === 5) break;
     }
   }
@@ -147,9 +176,11 @@ export function checkInstructions(options: {
     check(
       'references',
       stale.size === 0 ? 'ok' : 'warn',
-      stale.size === 0
-        ? 'no unresolved command references'
-        : `not defined: ${[...stale].join(', ')}`,
+      stale.size !== 0
+        ? `not found: ${[...stale].join(', ')}`
+        : pathChecksLeft === 0
+          ? 'no unresolved references in the checked sample'
+          : 'no unresolved project references',
     ),
   );
   const hidden = sources.reduce(
@@ -184,7 +215,8 @@ export function checkInstructions(options: {
   const local = files.filter((file) => file.layer === 'local');
   const gitignore =
     local.length === 0 ? '' : (readProjectFact(root.root, home, '.gitignore') ?? '');
-  const notIgnored = local.find((file) => !localIgnored(file.path, gitignore));
+  const ignored = compileIgnore(gitignore);
+  const notIgnored = local.find((file) => !ignored.ignores(file.path, false));
   items.push(
     check(
       'local-ignored',

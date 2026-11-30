@@ -324,7 +324,7 @@ export interface BuiltChatSession {
   readonly requestContextState?: ChatRequestContext;
   readonly instructions?: InstructionSession;
   readonly instructionFloor?: InstructionWriteFloor;
-  readonly announceContextLoaded?: () => void;
+  readonly announceContextLoaded?: () => void | Promise<void>;
   readonly publishContextLoaded?: () => void;
   readonly startingMode?: ChatModeSelection;
   /** Private trusted host input for model filesystem guards; never part of SessionContext/history. */
@@ -495,7 +495,7 @@ function buildSessionRuntime(
   requestContextState: ChatRequestContext | undefined;
   instructions: InstructionSession | undefined;
   instructionFloor: InstructionWriteFloor | undefined;
-  announceContextLoaded: () => void;
+  announceContextLoaded: () => void | Promise<void>;
   publishContextLoaded: () => void;
   /**
    * Attach the durable effect journal (ADR-0080), late-bound because the journal is owned by the persister,
@@ -676,7 +676,7 @@ function buildSessionRuntime(
   if (opts.requestContext === 'chat' && !memoryless) {
     try {
       requestContextState =
-        opts.requestContextState ??
+        opts.requestContextState?.fork() ??
         createChatRequestContext(context.workingDir, opts.now, opts.operatorHomeDir);
     } catch {
       contextBuildFault = true;
@@ -712,6 +712,7 @@ function buildSessionRuntime(
           now: opts.now,
           option: opts.instructions,
           context: requestContextState,
+          retainedContext: opts.requestContextState,
           signal: instructionSignal,
           onFault: () => {
             contextFault?.('capture');
@@ -735,6 +736,7 @@ function buildSessionRuntime(
         })
       : undefined;
   let contextAnnounced = false;
+  let contextLoad: Promise<void> | undefined;
   let requestFitChanged = false;
   const publishContextLoaded = (): void => {
     if (opts.requestContext !== 'chat' || instructionSignal.aborted) return;
@@ -771,8 +773,9 @@ function buildSessionRuntime(
       }
     }
   };
-  const announceContextLoaded = (): void => {
-    if (contextAnnounced || opts.requestContext !== 'chat' || instructionSignal.aborted) return;
+  const announceContextLoaded = (): void | Promise<void> => {
+    if (contextAnnounced || opts.requestContext !== 'chat' || instructionSignal.aborted)
+      return contextLoad;
     contextAnnounced = true;
     if (instructions === undefined || instructions.option.mode === 'off') publishContextLoaded();
     else {
@@ -780,9 +783,10 @@ function buildSessionRuntime(
         if (await instructions.ready()) publishContextLoaded();
       };
       const work = opts.workOwner === undefined ? load() : opts.workOwner.enter(load);
-      void work.catch(() => {
+      contextLoad = work.catch(() => {
         if (!instructionSignal.aborted) onListenerError?.(REQUEST_CONTEXT_FAULT_NOTICE);
       });
+      return contextLoad;
     }
   };
 
@@ -977,7 +981,7 @@ function buildSessionRuntime(
       ? { promptCache: { enabled: true } }
       : {}),
     ...(contextFault === undefined ? {} : { onRequestContextFault: contextFault }),
-    ...(contextSent === undefined
+    ...(requestContextState === undefined
       ? {}
       : {
           onRequestContextSent: (cacheEnabled: boolean) => {
@@ -985,6 +989,7 @@ function buildSessionRuntime(
               requestFitChanged = false;
               publishContextLoaded();
             }
+            if (contextSent === undefined) return undefined;
             const notice = requestContextState?.claimFirstSend();
             if (notice !== undefined) contextSent(notice);
             if (
@@ -1076,7 +1081,7 @@ function buildSessionRuntime(
     emit: (event) => {
       if (event.type === 'session:cancelled') instructionCancel.abort();
       if (event.type === 'session:turn_started') {
-        announceContextLoaded();
+        void announceContextLoaded();
         turnClaims = new Set();
         turnDisclosed = false;
         turnActive = true;
@@ -1097,7 +1102,7 @@ function buildSessionRuntime(
       }
       if (event.type.startsWith('session:')) refreshAccounting();
       emit({ ...event, ...accountingFields() });
-      if (event.type === 'session:started' && !announceAfterPaint) announceContextLoaded();
+      if (event.type === 'session:started' && !announceAfterPaint) void announceContextLoaded();
     },
     // The chat-default `ToolPolicy` comes from the factory (ADR-0055's single source), not an implicit engine
     // default: today it is `{}` (gated tools deny-all; nothing pre-approved via an empty allowedCommands — a

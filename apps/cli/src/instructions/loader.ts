@@ -117,7 +117,7 @@ export function measureInstructions(
     tokens,
     truncated,
     sources: kept.size,
-    skipped: (snapshot?.entries.length ?? 0) - kept.size,
+    skipped: snapshot?.entries.filter((entry) => entry.status === 'skipped').length ?? 0,
     autoAccepted:
       snapshot?.entries.filter(
         (entry) =>
@@ -141,7 +141,8 @@ function planBudget(
 
 /** This instance holds a checked snapshot, including across a model reseat. A view supplies each new prompt. */
 export class InstructionLoader {
-  private readonly estimates = new Map<string, number>();
+  private readonly estimates: Map<string, number>;
+  private readonly pendingWithdrawals: Set<string>;
   private snapshot: InstructionSnapshot | undefined;
   private flight: Promise<InstructionSnapshot> | undefined;
   private readonly ledger: InstructionLedger;
@@ -149,10 +150,13 @@ export class InstructionLoader {
   private readonly home: string;
   private readonly now: () => number;
 
-  constructor(cwd: string, home: string, now: () => number) {
+  constructor(cwd: string, home: string, now: () => number, retained?: InstructionLoader) {
     this.cwd = cwd;
     this.home = home;
     this.now = now;
+    this.snapshot = retained?.snapshot;
+    this.estimates = new Map(retained?.estimates);
+    this.pendingWithdrawals = new Set(retained?.pendingWithdrawals);
     this.ledger = new InstructionLedger(home, now);
   }
 
@@ -468,10 +472,13 @@ export class InstructionLoader {
     if (!snapshot.entries.some((entry) => entry.source === source)) return false;
     const confirmed = this.ledger.withdraw(sourceConsentKey(source)) === 'withdrawn';
     const ledger = this.ledger.read();
+    const key = instructionLedgerKey(sourceConsentKey(source));
     if (!confirmed) {
+      this.pendingWithdrawals.add(key);
       this.snapshot = { ...snapshot, ledger };
       return false;
     }
+    this.pendingWithdrawals.delete(key);
     const entries: InstructionEntry[] = snapshot.entries.map((entry) =>
       entry.source === source && source.layer !== 'global'
         ? { status: 'skipped', source, reason: 'revoked' }
@@ -485,5 +492,9 @@ export class InstructionLoader {
       notices: [],
     };
     return true;
+  }
+
+  withdrawalPending(source: InstructionSource): boolean {
+    return this.pendingWithdrawals.has(instructionLedgerKey(sourceConsentKey(source)));
   }
 }

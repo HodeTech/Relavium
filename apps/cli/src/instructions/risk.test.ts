@@ -4,6 +4,7 @@ import { estimateTextTokens } from '@relavium/llm';
 import { sanitizeModelBoundText } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
+import { resolveConfig } from '../config/resolve.js';
 import type { InstructionSource } from './discover.js';
 import type { InstructionApproval, SavedInstructionConsent } from './ledger-records.js';
 import { diffInstructionLines } from './line-diff.js';
@@ -170,6 +171,52 @@ describe('the instruction consent signals', () => {
       kind: 'needs_consent',
       reasons: ['growth'],
     });
+    const exact = evidence(source('a'.repeat(100)));
+    expect(evaluateInstruction(source('a'.repeat(125)), exact)).toMatchObject({
+      kind: 'auto_accepted',
+    });
+    expect(evaluateInstruction(source('a'.repeat(126)), exact)).toMatchObject({
+      kind: 'needs_consent',
+      reasons: ['growth'],
+    });
+  });
+
+  it('compares successive benign edits with the approved baseline through forty lines', () => {
+    const baseline = source('Keep the fixture readable.\n'.repeat(300));
+    const check = evidence(baseline);
+    const approval = check.saved.baseline;
+    if (approval === undefined) throw new Error('Missing fixture baseline');
+    const config = resolveConfig({}).instructions;
+    expect(config.silentDriftLines).toBe(40);
+    let history = check.saved;
+    for (const count of [10, 20, 30, 40, 41]) {
+      const changed = source(baseline.normalizedText + 'Read the notes.\n'.repeat(count));
+      const verdict = evaluateInstruction(changed, {
+        ...check,
+        config,
+        saved: history,
+        readBaseline: (hash) => (hash === baseline.sha256 ? baseline.bytes : undefined),
+      });
+      if (count === 41) {
+        expect(verdict).toMatchObject({ kind: 'needs_consent', reasons: ['drift'] });
+      } else {
+        expect(verdict).toMatchObject({ kind: 'auto_accepted', changed: count });
+        history = {
+          ...history,
+          autoAcceptances: [
+            ...history.autoAcceptances,
+            {
+              ...approval,
+              kind: 'auto_accept',
+              id: 'c-' + count.toString(16).padStart(8, '0'),
+              base: baseline.sha256,
+              sha256: changed.sha256,
+              drift: count,
+            },
+          ],
+        };
+      }
+    }
   });
 
   it('keeps a previously accepted drift out of headless and asks if a new change has no baseline copy', () => {

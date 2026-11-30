@@ -144,7 +144,7 @@ function fullAddresses(text: string): ReadonlySet<string> {
     const end = addressEnd(text, prefix.lastIndex);
     if (end <= prefix.lastIndex) continue;
     prefix.lastIndex = end;
-    const term = text.slice(start, end);
+    const term = text.slice(start, end).replace(/[.,;:!?]+$/u, '');
     const authorityEnd = term.search(/[/\u003F#]/u);
     const authority = authorityEnd === -1 ? term : term.slice(0, authorityEnd);
     const suffix = authorityEnd === -1 ? '' : term.slice(authorityEnd);

@@ -2,11 +2,16 @@ import { sanitizeModelBoundText } from '@relavium/shared';
 import { render } from 'ink';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { diffInstructionLines } from '../../instructions/line-diff.js';
 import type { InstructionQuestion } from '../../instructions/loader.js';
 import { OwnedTtyInput, OwnedTtyOutput } from '../../test-support.js';
 import { ChatApp } from './chat-ink.js';
 import { createChatStore } from './chat-store.js';
-import { prepareInstructionCard } from './instruction-consent-card.js';
+import {
+  openInstructionCard,
+  prepareInstructionCard,
+  reduceInstructionKey,
+} from './instruction-consent-card.js';
 import { FULLSCREEN_TRANSCRIPT_BOUND, INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
 
 const CTRL_Y = '\x19';
@@ -118,6 +123,8 @@ describe.each([
     await vi.waitFor(() =>
       expect(f.text()).toContain('Review the listed details before approving.'),
     );
+    expect(f.text()).toContain('Approving saves a fingerprint of each file here.');
+    expect(f.text()).toContain('A later change asks again only when it looks risky.');
     await f.settle();
     await f.press('y');
     await f.press('\r');
@@ -140,6 +147,37 @@ describe.each([
     expect(f.onSubmit).not.toHaveBeenCalled();
     expect(f.onError).not.toHaveBeenCalled();
   });
+});
+
+it('opens the changes first for a changed source and can switch to all held text', async () => {
+  const f = mount(80, 24, false);
+  const before = 'Use the ordinary fixture.\nRead the previous guide.\n';
+  const after = 'Use the ordinary fixture.\nRead the replacement guide.\n';
+  const answer = f.request([
+    {
+      ...question(after),
+      verdict: {
+        kind: 'needs_consent',
+        approvedAt: '2026-11-30T09:00:00Z',
+        reasons: ['drift'],
+        diff: diffInstructionLines(before, after, 20),
+      },
+    },
+  ]);
+  void answer.catch(() => undefined);
+  await vi.waitFor(() => expect(f.text()).toContain('Approving replaces the approved text'));
+  expect(f.text()).toContain('read the changes');
+  await f.press('v');
+  await vi.waitFor(() => expect(f.text()).toContain('Instruction changes'));
+  expect(f.text()).toContain('Read the previous guide.');
+  expect(f.text()).toContain('Read the replacement guide.');
+  expect(f.text()).not.toContain('Use the ordinary fixture.');
+  await f.press('t');
+  await vi.waitFor(() => expect(f.text()).toContain('Use the ordinary fixture.'));
+  expect(f.store.getSnapshot().instructionConsent?.textKind).toBe('full');
+  await f.press('b');
+  await f.press(CTRL_N);
+  expect(await answer).toBe('skip');
 });
 
 it('discards disclosure evidence on resize and permits a skip below the terminal floor', async () => {
@@ -180,4 +218,30 @@ it('returns from a plain inspection without entering its keystrokes into chat', 
   await vi.waitFor(() => expect(f.store.getSnapshot().instructionConsent).toBeUndefined());
   expect(await answer).toBe('skip');
   expect(f.onSubmit).not.toHaveBeenCalled();
+});
+
+it('keeps the acknowledged instruction identity through clock ticks and refuses a bare Enter', async () => {
+  const request = prepareInstructionCard({
+    purpose: 'load',
+    ledgerUnreadable: false,
+    questions: [question('Read the fixture.')],
+  });
+  const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+  const active = new AbortController();
+  const answer = store.requestInstructionConsent(request, active.signal);
+  void answer.catch(() => undefined);
+  try {
+    const before = store.getSnapshot();
+    expect(before.instructionFrame).toBeDefined();
+    for (let count = 0; count < 1_000; count += 1) store.tick();
+    expect(store.getSnapshot().instructionFrame).toBe(before.instructionFrame);
+    expect(
+      reduceInstructionKey(openInstructionCard(request), undefined, '\r', { return: true }),
+    ).toEqual({
+      kind: 'foreign',
+    });
+  } finally {
+    active.abort();
+  }
+  await expect(answer).rejects.toMatchObject({ name: 'AbortError' });
 });

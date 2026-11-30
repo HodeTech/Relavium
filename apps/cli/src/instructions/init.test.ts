@@ -121,4 +121,29 @@ describe('the Home instruction template and quick doctor', () => {
     });
     expect(existsSync(join(home, '.relavium'))).toBe(false);
   });
+
+  it('checks file references in the project and recognizes an ignore glob with an exception', () => {
+    mkdirSync(join(child, 'docs'));
+    writeFileSync(join(child, 'docs', 'present.md'), 'Fixture documentation.');
+    writeFileSync(
+      join(child, 'AGENTS.md'),
+      'Read \x60docs/present.md\x60 and \x60docs/missing.md\x60. Ignore \x60../../../outside.md\x60.\n',
+    );
+    writeFileSync(join(child, 'AGENTS.local.md'), 'Local fixture instructions.');
+    const ignore = join(project, '.gitignore');
+    const check = () =>
+      checkInstructions({ cwd: child, home, config: resolveConfig({}).instructions });
+    writeFileSync(ignore, '*.local.md\n');
+    expect(check().find(({ id }) => id === 'instructions-references')).toMatchObject({
+      status: 'warn',
+      detail: 'not found: docs/missing.md',
+    });
+    expect(check().find(({ id }) => id === 'instructions-local-ignored')).toMatchObject({
+      status: 'ok',
+    });
+    writeFileSync(ignore, '*.local.md\n!**/AGENTS.local.md\n');
+    expect(check().find(({ id }) => id === 'instructions-local-ignored')).toMatchObject({
+      status: 'warn',
+    });
+  });
 });

@@ -39,6 +39,7 @@ import {
 
 const LEDGER_FILE = 'instruction-consent.ndjson';
 const CLAIM_FILE = 'instruction-consent.lock';
+const CLAIM_WAIT_MS = 100;
 const EMPTY_FOLD: FoldedInstructionLedger = {
   byKey: new Map(),
   usedIds: new Set(),
@@ -240,7 +241,7 @@ export class InstructionLedger {
       const path = join(folder.path, CLAIM_FILE);
       // Reuse SQLite's kernel-backed cross-process exclusion. This file holds zero data bytes.
       // No other process-local descriptor for the coordinator is opened while SQLite owns it.
-      const lock = new Database(path, { fileMustExist: true, timeout: 0 });
+      const lock = new Database(path, { fileMustExist: true, timeout: CLAIM_WAIT_MS });
       try {
         lock.exec('BEGIN EXCLUSIVE');
         if (!sameStateFileSnapshot(prepared, assertStateFilePath(folder, path, prepared)))
@@ -366,7 +367,12 @@ export class InstructionLedger {
       const ids = state.byKey.get(index)?.withdrawableIds ?? [];
       const now = new Date(this.now()).toISOString();
       const records = ids.map((revoked) => ({ v: 1, kind: 'revoke', ts: now, revoked }) as const);
-      if (appendFrames(file, stat, records, state.withdrawableCount - records.length) !== 'saved')
+      if (records.length === 0) {
+        // A previous writer might have made all tombstones visible and failed their file flush.
+        appendStateFile(file, stat, []);
+      } else if (
+        appendFrames(file, stat, records, state.withdrawableCount - records.length) !== 'saved'
+      )
         return 'unconfirmed';
       const verified = foldInstructionLedger(
         readStateFile(file, MAX_INSTRUCTION_LEDGER_BYTES).bytes,

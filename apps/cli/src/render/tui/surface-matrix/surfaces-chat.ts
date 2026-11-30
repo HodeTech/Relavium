@@ -680,14 +680,14 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
     name: 'instruction-consent',
     title: 'Repository instruction consent',
     exitKey: 'Esc',
-    landmark: 'instruction file needs your approval',
+    landmark: 'Read this instruction file from this project?',
     belowFloor: /terminal too small/iu,
     open: async (m) => {
       const signal = new AbortController().signal;
       void m.store.requestInstructionConsent(instructionRequest(), signal).catch(() => undefined);
       await m.until(
         () =>
-          m.text().includes('instruction file needs your approval') ||
+          m.text().includes('Read this instruction file from this project?') ||
           m.text().includes('Terminal too small'),
       );
     },

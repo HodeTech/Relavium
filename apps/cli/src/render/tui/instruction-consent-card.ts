@@ -29,6 +29,7 @@ export interface InstructionCardState {
   readonly page: number;
   readonly inspected: ReadonlySet<string>;
   readonly textReview?: ToolReviewState;
+  readonly textKind?: 'full' | 'changes';
 }
 
 interface InstructionCardQuestion {
@@ -42,8 +43,11 @@ interface InstructionCardQuestion {
   readonly reasons: readonly string[];
   readonly targets: readonly string[];
   readonly changes: string | undefined;
+  readonly approvedAt: string | undefined;
+  readonly previouslyApproved: boolean;
   readonly diffRows: readonly string[];
   readonly readText: () => ToolReviewState;
+  readonly readChanges?: () => ToolReviewState;
 }
 
 export interface InstructionCardRequest {
@@ -150,28 +154,46 @@ function disclosures(question: InstructionCardQuestion, width: number): readonly
   return lines.flatMap((line) => wrapWords(line, width));
 }
 
-function prepareTextReview(name: string, modelText: string): () => ToolReviewState {
+function prepareTextReview(
+  name: string,
+  fields: () => readonly { name: string; value: string }[],
+): () => ToolReviewState {
   let document: ReviewDocument | undefined;
   return () => {
     document ??= createReviewDocument({
       kind: 'operation',
       target: name,
-      fields: scrubSecrets(modelText)
-        .split('\n')
-        .map((line, index) => ({
-          name: String(index + 1),
-          value: instructionDisplayText(line),
-        })),
+      fields: fields(),
     });
     return initialToolReview('details', undefined, document);
   };
 }
 
-function textScreen(card: InstructionCardState, selected = card.selected): InstructionCardState {
+function textScreen(
+  card: InstructionCardState,
+  selected = card.selected,
+  view?: InstructionCardState['textKind'],
+): InstructionCardState {
   const question = card.request.questions[selected];
-  return question === undefined
-    ? { ...card, screen: 'disclosure', selected, page: 0 }
-    : { ...card, screen: 'text', selected, page: 0, textReview: question.readText() };
+  if (question === undefined) return { ...card, screen: 'disclosure', selected, page: 0 };
+  if (view !== 'full' && question.readChanges !== undefined) {
+    return {
+      ...card,
+      screen: 'text',
+      selected,
+      page: 0,
+      textKind: 'changes',
+      textReview: question.readChanges(),
+    };
+  }
+  return {
+    ...card,
+    screen: 'text',
+    selected,
+    page: 0,
+    textKind: 'full',
+    textReview: question.readText(),
+  };
 }
 
 function containsHiddenPath(source: InstructionSource): boolean {
@@ -188,6 +210,7 @@ export function prepareInstructionCard(request: InstructionConsentRequest): Inst
     questions: request.questions.map(({ source, verdict, tokensRead }) => {
       const name = sourceName(source);
       const diff = verdict.diff?.kind === 'known' ? verdict.diff : undefined;
+      const diffRows = diff === undefined ? [] : instructionDiffRows(diff);
       return {
         name,
         link: source.linkTarget === undefined ? undefined : displayPath(source.linkTarget),
@@ -199,8 +222,24 @@ export function prepareInstructionCard(request: InstructionConsentRequest): Inst
         reasons: verdict.reasons.map((reason) => WHY[reason]),
         targets: (verdict.newTargets ?? []).map(instructionDisplayText),
         changes: diff === undefined ? undefined : instructionDiffCount(diff),
-        diffRows: diff === undefined ? [] : instructionDiffRows(diff),
-        readText: prepareTextReview(name, source.model.text),
+        approvedAt: verdict.approvedAt,
+        previouslyApproved: !verdict.reasons.includes('new'),
+        diffRows,
+        readText: prepareTextReview(name, () =>
+          scrubSecrets(source.model.text)
+            .split('\n')
+            .map((line, index) => ({
+              name: String(index + 1),
+              value: instructionDisplayText(line),
+            })),
+        ),
+        ...(diffRows.length === 0
+          ? {}
+          : {
+              readChanges: prepareTextReview(name, () =>
+                diffRows.map((row) => ({ name: 'change', value: row })),
+              ),
+            }),
       };
     }),
   };
@@ -246,6 +285,7 @@ export function projectInstructionCard(
   const width = Math.max(1, Math.min(96, size.cols - 2));
   const bodyRows = reviewRows(size.rows);
   const questions = card.request.questions;
+  const hasChanges = questions[card.selected]?.readChanges !== undefined;
   if (card.screen === 'text' && card.textReview !== undefined) {
     const page = toolReviewPage(card.textReview, width, bodyRows + 3, 3);
     const position = page?.position;
@@ -255,14 +295,17 @@ export function projectInstructionCard(
         : ` · ${COUNT.format(position.above + 1)}–${COUNT.format(position.total - position.below)} of ${COUNT.format(position.total)}`;
     return {
       rows: [
-        `Instruction text · ${COUNT.format(card.selected + 1)}/${COUNT.format(questions.length)}${shown}`,
+        `Instruction ${card.textKind === 'changes' ? 'changes' : 'text'} · ${COUNT.format(card.selected + 1)}/${COUNT.format(questions.length)}${shown}`,
         ...(page?.rows ?? []),
       ],
       keys: legendRows(
         [
           { keys: 'Tab', verb: 'next file' },
           { keys: ['↑/↓', 'PgUp/PgDn'], verb: 'scroll' },
-          { keys: 'p', verb: 'code points' },
+          ...(hasChanges
+            ? [{ keys: 't', verb: card.textKind === 'changes' ? 'full text' : 'changes' }]
+            : []),
+          { keys: 'p', verb: 'file details' },
           ...(canCopy && page?.valid === true ? [{ keys: 'c', verb: 'copy page' }] : []),
         ],
         exitKey.step(['b', 'Esc']),
@@ -296,7 +339,7 @@ export function projectInstructionCard(
         [
           { keys: 'Tab', verb: 'next file' },
           { keys: '↑/↓', verb: 'page' },
-          { keys: 'p', verb: 'read text' },
+          { keys: 'p', verb: hasChanges ? 'read changes' : 'read text' },
         ],
         exitKey.step(['b', 'Esc']),
         width,
@@ -306,9 +349,25 @@ export function projectInstructionCard(
   }
 
   const required: string[] = [];
+  const only = questions.length === 1 ? questions[0] : undefined;
+  const previouslyApproved = only?.previouslyApproved === true;
+  const title =
+    only === undefined
+      ? `Read ${COUNT.format(questions.length)} instruction files from this project?`
+      : previouslyApproved
+        ? only.approvedAt === undefined
+          ? 'Read this instruction file again?'
+          : `${clip(only.name, Math.max(16, width - 16))} changed since you approved it on ${only.approvedAt.slice(0, 10)}. Read it again?`
+        : 'Read this instruction file from this project?';
   const rows = [
-    `${COUNT.format(questions.length)} instruction ${questions.length === 1 ? 'file needs' : 'files need'} your approval`,
+    ...wrapWords(title, width),
     'Files give advice to this chat. They grant no permissions.',
+    ...(previouslyApproved
+      ? ['Approving replaces the approved text and resets the change count.']
+      : [
+          'Approving saves a fingerprint of each file here.',
+          'A later change asks again only when it looks risky.',
+        ]),
   ];
   if (card.request.ledgerUnreadable) rows.push('Saved approvals could not be read.');
   // Reserve two legend rows and one overflow row. Link targets of visible sources take their own row.
@@ -324,8 +383,8 @@ export function projectInstructionCard(
     const link = question.link === undefined ? undefined : `  Resolves to ${question.link}`;
     const needsRows = link === undefined ? 1 : 2;
     const shown = rows.length + needsRows <= summaryLimit;
-    const tags = changes === undefined ? reasons : [`changed ${changes}`, ...reasons];
-    const reason = tags.length === 0 ? '' : ` · ${tags.join(' · ')}`;
+    const tag = changes === undefined ? reasons[0] : `changed ${changes}`;
+    const reason = tag === undefined ? '' : ` · ${tag}`;
     if (shown) {
       rows.push(clip(`${summary}${reason}`, width));
       if (link !== undefined) rows.push(clip(link, width));
@@ -333,13 +392,15 @@ export function projectInstructionCard(
     if (
       !shown ||
       question.hidden ||
-      displayWidth(summary + reason) > width ||
+      displayWidth(name) >= width ||
       (link !== undefined && displayWidth(link) > width)
     ) {
       required.push(...requiredPages(index, disclosures(question, width).length, bodyRows));
     }
   }
   if (omitted !== 0) rows.push(`${COUNT.format(omitted)} more in the preview`);
+  if (previouslyApproved && only.reasons.length > 0 && rows.length < MAX_SHEET_ROWS - 3)
+    rows.push(clip(`It asks because: ${only.reasons.join(', ')}`, width));
   if (hidden) rows.push('Hidden characters are listed in the preview.');
   const pending = required.some((item) => !card.inspected.has(item));
   if (pending && rows.length < MAX_SHEET_ROWS - 3)
@@ -348,9 +409,22 @@ export function projectInstructionCard(
     [
       ...(pending
         ? []
-        : [{ keys: 'Ctrl+Y', verb: hidden ? 'Approve anyway' : 'Approve', ...waitMark(locked) }]),
+        : [
+            {
+              keys: 'Ctrl+Y',
+              verb: hidden
+                ? 'Approve anyway'
+                : previouslyApproved
+                  ? 'Approve the new text'
+                  : 'Approve',
+              ...waitMark(locked),
+            },
+          ]),
       { keys: 'Ctrl+N', verb: 'Skip this session' },
-      { keys: 'v', verb: pending ? 'review details' : 'read the text' },
+      {
+        keys: 'v',
+        verb: pending ? 'review details' : hasChanges ? 'read the changes' : 'read the text',
+      },
     ],
     exitKey.decide('skips this session'),
     width,
@@ -402,6 +476,11 @@ export function reduceInstructionKey(
       next: card.screen === 'text' ? { ...card, screen: 'disclosure', page: 0 } : textScreen(card),
     };
   if (card.screen === 'text' && card.textReview !== undefined) {
+    if (input === 't' && card.request.questions[card.selected]?.readChanges !== undefined)
+      return {
+        kind: 'navigate',
+        next: textScreen(card, card.selected, card.textKind === 'changes' ? 'full' : 'changes'),
+      };
     const reviewed = reduceToolReviewKey(
       card.textReview,
       input,
