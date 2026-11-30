@@ -844,3 +844,9 @@ The compiled CLI ran in macOS pseudoterminals with provider discovery stubbed an
 requests blocked. Home painted the disclosure and all three Notes tabs at 80×24 and 100×30.
 Standalone chat saved an explicit note and displayed it in the Project tab at 80×24 in both
 the alternate screen and inline renderer. These runs do not cover native Windows terminals.
+
+The next recheck found that two insertions of one filename shared the same attachment and that
+the details of a proposal with a body could omit its summary. Each picked occurrence now retains
+its own editor position. Editing its contents or boundaries invalidates quote evidence for that
+draft. Proposal details show the summary, the distinct body and the verified source before
+acceptance. Optional cleanup errors preserve the availability of checked Notes.

@@ -481,8 +481,9 @@ Review remains available through the local save notice and Notes popup.
 `recall_note` requires exactly one valid ID or a query of 3 to 200 code points and at most
 eight terms. An invalid request returns a fixed shape result. Recall omits stale and pending
 entries and never includes the evidence quote. The result is bounded to 2,048 bytes including
-its omission marker. It prints complete entries. If the first matching body cannot fit by
-itself with the label, the lookup returns its complete summary marked `[summary only]`.
+its omission marker. It prints complete entries. If the first matching body cannot fit with
+the required label and omission marker, the lookup returns its complete summary marked
+`[summary only]`.
 
 ### Design references
 
