@@ -5,10 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { diffInstructionLines } from '../../instructions/line-diff.js';
 import type { InstructionQuestion } from '../../instructions/loader.js';
 import { OwnedTtyInput, OwnedTtyOutput } from '../../test-support.js';
+import { redactSourceExcerpt } from '../sanitize.js';
 import { ChatApp } from './chat-ink.js';
 import { createChatStore } from './chat-store.js';
 import {
-  instructionReviewText,
+  instructionModelPreview,
   openInstructionCard,
   prepareInstructionCard,
   reduceInstructionKey,
@@ -216,7 +217,14 @@ it('masks changed rows whose credential label is on an unchanged line', async ()
 it('retains the scrub when the shown prefix ends inside a multiline credential', () => {
   const head = 'Read the fixture.\nsk-ant-api03-fixtureprefixabc';
   const original = head + '\nfixture-proof-tail9876\n';
-  expect(instructionReviewText(original, head.length)).not.toContain('fixtureprefixabc');
+  expect(redactSourceExcerpt(original, head.length)).not.toContain('fixtureprefixabc');
+});
+
+it('uses the source before visible escapes to catch terminal-normalized credentials', () => {
+  const body = `Use the fixture.\nsk-proj-fixture\u001B[31mopaquevalue57486\nKeep ordinary prose.\n`;
+  const { source } = question(body);
+  expect(source.model.text).toContain('<U+001B>');
+  expect(instructionModelPreview(source)).toBe('[REDACTED]\n[REDACTED]\n[REDACTED]\n');
 });
 
 it('requires disclosure when a readable filename pushes the change summary off screen', async () => {

@@ -42,6 +42,8 @@ export type InstructionConsentDelegate = (
   signal: AbortSignal,
 ) => Promise<'approve' | 'skip'>;
 
+type PreviewRead = (budget: InstructionBudget, root: WorkRoot) => ReadonlySet<number>;
+
 export type InstructionEntry =
   | {
       readonly status: 'loaded';
@@ -169,10 +171,11 @@ export class InstructionLoader {
     option: InstructionsOption,
     signal: AbortSignal,
     reload = false,
+    previewRead?: PreviewRead,
   ): Promise<InstructionSnapshot> {
     if (!reload && this.snapshot !== undefined) return Promise.resolve(this.snapshot);
     if (this.flight !== undefined) return this.flight;
-    const flight = this.loadOnce(option, signal, reload)
+    const flight = this.loadOnce(option, signal, reload, previewRead)
       .then((snapshot) => {
         signal.throwIfAborted();
         this.snapshot = snapshot;
@@ -189,6 +192,7 @@ export class InstructionLoader {
     option: InstructionsOption,
     signal: AbortSignal,
     reload: boolean,
+    previewRead: PreviewRead | undefined,
   ): Promise<InstructionSnapshot> {
     if (option.mode === 'off')
       return {
@@ -314,7 +318,13 @@ export class InstructionLoader {
             ),
             option.config,
           );
-    const anticipated = new Map(ifApproved?.parts.map((part) => [part.source, part.bodyTokens]));
+    const shed = ifApproved === undefined ? undefined : previewRead?.(ifApproved, root);
+    const anticipated = new Map(
+      ifApproved?.parts.map((part, index) => [
+        part.source,
+        shed?.has(index) === true ? 0 : part.bodyTokens,
+      ]),
+    );
     const choice =
       questions.length === 0 || option.mode !== 'interactive'
         ? 'skip'
@@ -375,7 +385,9 @@ export class InstructionLoader {
           ? 'trust_flag'
           : declined !== 0 || headlessSkips.length !== 0
             ? 'declined'
-            : entries.some((entry) => entry.status === 'loaded')
+            : entries.some(
+                  (entry) => entry.status === 'loaded' && entry.verdict.kind !== 'notify_only',
+                )
               ? 'ledger'
               : 'none',
     };

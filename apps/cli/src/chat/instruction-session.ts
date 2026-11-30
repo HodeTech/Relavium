@@ -3,6 +3,8 @@ import { homedir } from 'node:os';
 import { scrubSecrets } from '@relavium/llm';
 import { sanitizeModelBoundText } from '@relavium/shared';
 
+import type { WorkRoot } from '../config/work-root.js';
+import type { InstructionBudget } from '../instructions/budget.js';
 import {
   InstructionLoader,
   measureInstructions,
@@ -49,7 +51,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
   if (option.mode === 'off') context.fitInstructions(undefined, undefined);
 
   function project(snapshot: InstructionSnapshot): void {
-    fit = context.fitInstructions(snapshot.budget, window);
+    fit = context.fitInstructions(snapshot.budget, window, snapshot.root);
   }
 
   function resolve(snapshot: InstructionSnapshot): void {
@@ -57,9 +59,14 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
     project(snapshot);
   }
 
+  function previewRead(budget: InstructionBudget, root: WorkRoot): ReadonlySet<number> {
+    if (window === undefined) return new Set();
+    return context.fork().fitInstructions(budget, window, root).shed;
+  }
+
   function prepare(): Promise<boolean> {
     initial ??= loader
-      .load(option, signal)
+      .load(option, signal, false, previewRead)
       .then((snapshot) => {
         resolve(snapshot);
         return true;
@@ -77,7 +84,9 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
   return {
     option,
     loader,
-    environmentBody: context.environmentBody,
+    get environmentBody() {
+      return context.environmentBody;
+    },
     canCapture: () => fit !== undefined && reloading === undefined && !signal.aborted,
     ready: async (): Promise<boolean> => {
       if (reloading !== undefined) await reloading;
@@ -137,7 +146,8 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
           : option;
       reloading ??= prepare()
         .then(async (active) => {
-          if (active && !signal.aborted) resolve(await loader.load(reloadOption, signal, true));
+          if (active && !signal.aborted)
+            resolve(await loader.load(reloadOption, signal, true, previewRead));
         })
         .catch((cause: unknown) => {
           if (!signal.aborted) throw cause;

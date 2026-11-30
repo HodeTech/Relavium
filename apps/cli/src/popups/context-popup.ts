@@ -7,7 +7,7 @@ import {
   instructionDiffRows,
   instructionDisplayPath,
   instructionDisplayText,
-  instructionReviewText,
+  instructionModelPreview,
   instructionSize,
 } from '../render/tui/instruction-consent-card.js';
 import { MEMORY_OFF_CONTEXT, type ContextReading, type ContextRow } from './context-port.js';
@@ -200,7 +200,7 @@ export function contextDetail(row: ContextRow, reading: ContextReading): PopupCo
     else if (row.changed && diskDiff?.kind === 'unknown')
       lines.push('Disk edits exceed the bounded comparison.');
     if (row.modelText !== undefined && row.modelBodyLength !== undefined) {
-      const body = instructionReviewText(source.model.text, row.modelBodyLength);
+      const body = instructionModelPreview(source, row.modelBodyLength);
       const marker = row.modelText.slice(row.modelBodyLength);
       lines.push('', 'Model-bound text', ...(body + marker).split('\n'));
     } else if (row.entry.status === 'loaded') {

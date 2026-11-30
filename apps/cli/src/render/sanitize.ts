@@ -1,4 +1,4 @@
-import { scrubSecrets } from '@relavium/llm/scrub-secrets';
+import { scrubSecrets, secretMaskRanges } from '@relavium/llm/scrub-secrets';
 import { stripTerminalControls } from '@relavium/shared/terminal-safe';
 
 // Re-exported so every existing consumer keeps this import path while the IMPLEMENTATION lives in
@@ -47,6 +47,27 @@ export function sanitizeUntrusted(text: string): string {
 /** {@link sanitizeUntrusted}, collapsed to one row only AFTER its complete secret projection. */
 export function sanitizeUntrustedInline(text: string): string {
   return sanitizeInline(sanitizeUntrusted(text));
+}
+
+/** Check the complete source before taking an excerpt. Preserve line breaks so a diff or
+ * disclosure can retain the source's line numbers and visible control-character findings. */
+export function redactSourceExcerpt(original: string, end = original.length): string {
+  const replacement = '[REDACTED]';
+  const prefix = original.slice(0, end);
+  if (sanitizeUntrusted(original) === replacement) return prefix.replace(/[^\n]+/gu, replacement);
+  const masks = secretMaskRanges(original);
+  if (masks.length === 0) return prefix;
+  let redacted = '';
+  let cursor = 0;
+  for (const mask of masks) {
+    if (mask.start >= end) break;
+    const { start } = mask;
+    const stop = Math.min(end, mask.end);
+    redacted += original.slice(cursor, start);
+    redacted += original.slice(start, stop).replace(/[^\n]+/gu, replacement);
+    cursor = stop;
+  }
+  return redacted + original.slice(cursor, end);
 }
 
 /**

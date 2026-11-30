@@ -1,5 +1,4 @@
 import { sanitizeModelBoundText } from '@relavium/shared';
-import { secretMaskRanges } from '@relavium/llm/scrub-secrets';
 
 import type { InstructionConsentRequest } from '../../instructions/loader.js';
 import type { InstructionSource } from '../../instructions/discover.js';
@@ -7,7 +6,7 @@ import { findInstructionAddresses } from '../../instructions/detection-rules.js'
 import type { InstructionLineDiff } from '../../instructions/line-diff.js';
 import type { InstructionRiskReason } from '../../instructions/risk.js';
 import { formatLineChanges } from '../notation.js';
-import { sanitizeUntrusted } from '../sanitize.js';
+import { redactSourceExcerpt } from '../sanitize.js';
 import type { ChatKey } from './chat-input.js';
 import { exitKey, legendRows, waitMark } from './legend.js';
 import { scrubConsentText } from './run-card-model.js';
@@ -116,32 +115,31 @@ export function instructionDiffCount(
   return formatLineChanges(diff.added.length, diff.removed.length);
 }
 
-/** Mask the complete source before selecting changed rows. A credential can straddle an unchanged
- * line, and retaining each newline keeps visible line numbers tied to the held source. */
-export function instructionReviewText(original: string, end = original.length): string {
-  const replacement = '[REDACTED]';
-  const prefix = original.slice(0, end);
-  if (sanitizeUntrusted(original) === replacement) return prefix.replace(/[^\n]+/gu, replacement);
-  const masks = secretMaskRanges(original);
-  if (masks.length === 0) return prefix;
-  let redacted = '';
-  let cursor = 0;
-  for (const mask of masks) {
-    if (mask.start >= end) break;
-    const { start } = mask;
-    const stop = Math.min(end, mask.end);
-    redacted += original.slice(cursor, start);
-    redacted += original.slice(start, stop).replace(/[^\n]+/gu, replacement);
-    cursor = stop;
-  }
-  return redacted + original.slice(cursor, end);
+/** The raw and model bindings share LF line numbers. Escaping a control can hide a credential
+ * from a scrub of the model text alone, so suppress the corresponding lines in that view. */
+export function instructionModelPreview(
+  source: InstructionSource,
+  end = source.model.text.length,
+): string {
+  const model = redactSourceExcerpt(source.model.text, end);
+  if (source.normalizedText === source.model.text) return model;
+  const raw = redactSourceExcerpt(source.normalizedText);
+  if (raw === source.normalizedText) return model;
+  const originalLines = source.normalizedText.split('\n');
+  const checkedLines = raw.split('\n');
+  return model
+    .split('\n')
+    .map((line, index) =>
+      line === '' || originalLines[index] === checkedLines[index] ? line : '[REDACTED]',
+    )
+    .join('\n');
 }
 
 export function instructionDiffRows(
   diff: Extract<InstructionLineDiff, { kind: 'known' }>,
 ): readonly string[] {
-  const before = instructionReviewText(diff.previousLines.join('\n')).split('\n');
-  const current = instructionReviewText(diff.lines.join('\n')).split('\n');
+  const before = redactSourceExcerpt(diff.previousLines.join('\n')).split('\n');
+  const current = redactSourceExcerpt(diff.lines.join('\n')).split('\n');
   const edits = [
     ...diff.removed.map((index) => ({ index, text: before[index] ?? '', mark: '-' })),
     ...diff.added.map((index) => ({ index, text: current[index] ?? '', mark: '+' })),
@@ -234,7 +232,7 @@ function pathFindings(source: InstructionSource): readonly string[] {
   ];
 }
 
-/** The view store sees display material only. Raw consent snapshots stay with the loader. */
+/** Project the card's display fields and defer scrubbed review document creation until inspection. */
 export function prepareInstructionCard(request: InstructionConsentRequest): InstructionCardRequest {
   return {
     ledgerUnreadable: request.ledgerUnreadable,
@@ -246,7 +244,7 @@ export function prepareInstructionCard(request: InstructionConsentRequest): Inst
       const visibleTargets =
         targets.length === 0
           ? undefined
-          : findInstructionAddresses(instructionReviewText(source.normalizedText));
+          : findInstructionAddresses(redactSourceExcerpt(source.normalizedText));
       return {
         name,
         link:
@@ -268,7 +266,7 @@ export function prepareInstructionCard(request: InstructionConsentRequest): Inst
         approvedAt: verdict.approvedAt,
         previouslyApproved: !verdict.reasons.includes('new'),
         readText: prepareTextReview(name, () =>
-          instructionReviewText(source.model.text)
+          instructionModelPreview(source)
             .split('\n')
             .map((line, index) => ({
               name: String(index + 1),

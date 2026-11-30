@@ -126,6 +126,31 @@ describe('/context over the session’s real instruction and consent state', () 
     expect(app.clipboard.mock.lastCall?.[0]).not.toContain('workspace: project');
   });
 
+  it('refreshes the displayed work root when the user explicitly reloads', async () => {
+    unlinkSync(file);
+    const parent = cwd;
+    cwd = join(parent, 'nested');
+    mkdirSync(cwd);
+    const rig = reportRig();
+    const app = start(rig, () => Promise.resolve('approve'));
+    await app.open();
+    rig.press('', { return: true });
+    expect(rig.words()).toContain('workspace: nested\ndirectory: .');
+    rig.press('', { escape: true });
+    mkdirSync(join(parent, '.git'));
+    rig.show();
+    rig.clock.advance(600);
+    rig.press('r');
+    await vi.waitFor(() =>
+      expect(app.session.environmentBody).toContain('workspace: project\ndirectory: nested'),
+    );
+    await vi.waitFor(() => expect(rig.words()).toContain('Environment'));
+    rig.show();
+    rig.clock.advance(600);
+    rig.press('', { return: true });
+    expect(rig.words()).toContain('workspace: project\ndirectory: nested');
+  });
+
   it('reports the bytes-derived estimate when a file is cut well below its reservation', async () => {
     writeFileSync(file, 'Read this.\n' + 'x'.repeat(20_000));
     const rig = reportRig();
@@ -141,6 +166,22 @@ describe('/context over the session’s real instruction and consent state', () 
     rig.press('', { return: true });
     expect(rig.words()).toContain('Model-bound text\nRead this.');
     expect(rig.words()).not.toContain('x'.repeat(120));
+  });
+
+  it('uses the bound model window in the consent sheet estimate', async () => {
+    writeFileSync(file, 'Read fixture text and use ordinary words.\n'.repeat(210));
+    const rig = reportRig();
+    const ask = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+    const app = start(rig, ask);
+    app.session.bindWindow(4_096);
+    await app.open();
+    expect(ask.mock.lastCall?.[0].questions[0]?.tokensRead).toBe(0);
+    expect(app.session.facts().instructions).toMatchObject({
+      sources: 0,
+      tokens: 0,
+      truncated: 1,
+      skipped: 0,
+    });
   });
 
   it('withdraws only after the measured second step has settled and drops the next projection', async () => {

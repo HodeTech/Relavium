@@ -7,6 +7,7 @@ import {
   fchownSync,
   fstatSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   openSync,
   renameSync,
@@ -161,23 +162,35 @@ export function createExclusive(path: string, content: string): void {
   writeFileSync(path, content, { encoding: 'utf8', flag: 'wx' });
 }
 
-/** Revalidate a reviewed directory on both sides of exclusive open and write through the held file. */
+/** Stage and flush the reviewed bytes, then publish the new name exclusively. */
 export function createReviewedExclusive(
   path: string,
   content: string,
   guard: DirectoryGuard,
 ): FileIdentity {
+  const temp = join(dirname(path), `.relavium-write-${randomUUID()}.tmp`);
   guard();
-  const fd = openSync(path, 'wx');
+  const fd = openSync(temp, 'wx');
+  let identity: FileIdentity | undefined;
   try {
-    const identity = identityOfDescriptor(fd);
-    verifyPlaced(path, identity, guard);
+    identity = identityOfDescriptor(fd);
+    verifyPlaced(temp, identity, guard);
     writeFileSync(fd, content, 'utf8');
     fsyncSync(fd);
+    verifyPlaced(temp, identity, guard);
+    linkSync(temp, path);
     verifyPlaced(path, identity, guard);
     return identity;
   } finally {
     closeSync(fd);
+    if (identity !== undefined) {
+      try {
+        assertHolds(temp, identity);
+        unlinkSync(temp);
+      } catch {
+        // Only a name still holding the staged inode may be removed.
+      }
+    }
   }
 }
 

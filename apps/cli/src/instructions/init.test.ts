@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -11,13 +12,26 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveConfig } from '../config/resolve.js';
 import { checkInstructions } from './doctor.js';
 import { prepareInstructionInit } from './init.js';
 import { InstructionLoader } from './loader.js';
 import { instructionsOptionFor } from './options.js';
+
+const writeFault = vi.hoisted(() => ({ flush: false }));
+
+vi.mock('node:fs', async (load) => {
+  const fs = await load<typeof import('node:fs')>();
+  return {
+    ...fs,
+    fsyncSync: (fd: number) => {
+      if (writeFault.flush) throw new Error('Fixture flush failure');
+      fs.fsyncSync(fd);
+    },
+  };
+});
 
 const TEMPLATE = [
   '# AGENTS.md',
@@ -121,6 +135,20 @@ describe('the Home instruction template and quick doctor', () => {
     expect(existsSync(join(home, '.relavium'))).toBe(false);
   });
 
+  it('leaves the final name available for retry when the staged file cannot flush', () => {
+    const offer = prepareInstructionInit(child, home);
+    if (offer === undefined) throw new Error('Expected an instruction offer');
+    writeFault.flush = true;
+    try {
+      expect(offer.publish(() => {})).toBe('failed');
+    } finally {
+      writeFault.flush = false;
+    }
+    expect(existsSync(join(child, 'AGENTS.md'))).toBe(false);
+    expect(readdirSync(child).some((name) => name.endsWith('.tmp'))).toBe(false);
+    expect(offer.publish(() => {})).toBe('saved');
+  });
+
   it('runs ten local checks without writing approvals or executing a project command', () => {
     const text = '`pnpm absent` may no longer be defined. A\u200BB\n';
     writeFileSync(join(child, 'AGENTS.md'), text);
@@ -161,5 +189,17 @@ describe('the Home instruction template and quick doctor', () => {
     expect(check().find(({ id }) => id === 'instructions-local-ignored')).toMatchObject({
       status: 'warn',
     });
+  });
+
+  it('keeps credentials out of the doctor reference report before extracting paths', () => {
+    const token = 'fixture-only.opaque-value';
+    const instructions = `Read \`docs/missing.md\`.\nBearer \`${token}\`\n`;
+    writeFileSync(join(child, 'AGENTS.md'), instructions);
+    const checks = checkInstructions({ cwd: child, home, config: resolveConfig({}).instructions });
+    expect(checks.find(({ id }) => id === 'instructions-references')).toMatchObject({
+      status: 'warn',
+      detail: 'not found: docs/missing.md',
+    });
+    expect(JSON.stringify(checks)).not.toContain(token);
   });
 });

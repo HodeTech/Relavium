@@ -77,6 +77,19 @@ describe('instruction build and reload decisions', () => {
     ).toThrow(/cannot be used together/);
   });
 
+  it('reports an interactive global source without implying ledger approval', async () => {
+    mkdirSync(state, { mode: 0o700 });
+    writeFileSync(join(state, 'AGENTS.md'), 'Use the local build guide.\n', { mode: 0o600 });
+    const confirm = vi.fn<InstructionConsentDelegate>().mockResolvedValue('skip');
+    const snapshot = await loader().load(instructionsOptionFor(CONFIG, {}, confirm), signal);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(measureInstructions(snapshot, new Set())).toMatchObject({
+      sources: 1,
+      skipped: 0,
+      consent: 'none',
+    });
+  });
+
   it('single-flights an unanswered card and persists only the snapshot the card received', async () => {
     const original = 'Read the development guide.\n';
     const edited = 'Read the build documentation.\n';

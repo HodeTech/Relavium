@@ -13,7 +13,7 @@ import {
 import { estimateTextTokens, scrubSecrets } from '@relavium/llm';
 import { sanitizeModelBoundText } from '@relavium/shared';
 
-import { resolveWorkRoot } from '../config/work-root.js';
+import { resolveWorkRoot, type WorkRoot } from '../config/work-root.js';
 import { instructionLabel, type InstructionBudget } from '../instructions/budget.js';
 import type { InstructionLayer } from '../instructions/discover.js';
 
@@ -279,6 +279,7 @@ export interface ChatRequestContext {
   readonly fitInstructions: (
     budget: InstructionBudget | undefined,
     contextWindowTokens: number | undefined,
+    workRoot?: WorkRoot,
   ) => {
     readonly shed: ReadonlySet<number>;
     readonly totalTokens: number;
@@ -361,55 +362,70 @@ export function createChatRequestContext(
       ? zone
       : 'unknown';
   const physicalHome = resolvedHome(home);
-  const project = isAbsolute(cwd) ? resolveWorkRoot(cwd, home) : undefined;
-  const noProject =
-    project?.via === 'none' ||
-    (isAbsolute(cwd) &&
-      (isNoProjectDirectory(cwd, home) || isNoProjectDirectory(cwd, physicalHome)));
-  const directory =
-    project === undefined || noProject
-      ? '.'
-      : relative(project.root, project.cwd).split(sep).join('/') || '.';
-  const body = [
+  const noProjectDirectory =
+    isAbsolute(cwd) && (isNoProjectDirectory(cwd, home) || isNoProjectDirectory(cwd, physicalHome));
+  const hostFacts = [
     'os: ' + os,
     'arch: ' + arch,
     'shell: ' + shellFamily(process.env['SHELL']),
     'runner: ' + runner(),
     'timezone: ' + resolvedTimeZone,
-    'workspace: ' +
-      (noProject ? 'unknown' : boundedWorkspaceLabel(project?.root ?? cwd, physicalHome)),
-    'directory: ' + boundedWorkspacePath(directory),
-  ].join('\n');
+  ];
   const nonce = randomBytes(8).toString('hex');
-  const bodyTokens = estimateTextTokens(body);
-  const environment = sectionContent(
-    frameRequestContext(nonce, 'host environment', body, environmentAdvisory, bodyTokens, {
-      first: true,
-    }),
+  function buildEnvironment(project: WorkRoot | undefined) {
+    const noProject = noProjectDirectory || project?.via === 'none';
+    const directory =
+      project === undefined || noProject
+        ? '.'
+        : relative(project.root, project.cwd).split(sep).join('/') || '.';
+    const body = [
+      ...hostFacts,
+      'workspace: ' +
+        (noProject ? 'unknown' : boundedWorkspaceLabel(project?.root ?? cwd, physicalHome)),
+      'directory: ' + boundedWorkspacePath(directory),
+    ].join('\n');
+    const tokens = estimateTextTokens(body);
+    const section = (first: boolean) =>
+      sectionContent(
+        frameRequestContext(nonce, 'host environment', body, environmentAdvisory, tokens, {
+          first,
+        }),
+      );
+    return { project, noProject, body, first: section(true), following: section(false) };
+  }
+  const initialEnvironment = buildEnvironment(
+    isAbsolute(cwd) ? resolveWorkRoot(cwd, home) : undefined,
   );
-  const followingEnvironment = sectionContent(
-    frameRequestContext(nonce, 'host environment', body, environmentAdvisory, bodyTokens),
-  );
-  const environmentTokens = environment.tokens;
-  const environmentOnly = [{ origin: 'host environment', normal: environment }] as const;
   let sent = false;
   let shortCacheLifetimeReported = false;
   function projection(
     projectedBudget: InstructionBudget | undefined,
     projectedSections: readonly RequestContextSection[],
     stable: RequestContextCapture,
+    environment: ReturnType<typeof buildEnvironment>,
   ): ChatRequestContext {
     return {
-      environmentBody: body,
-      environmentTokens,
+      get environmentBody() {
+        return environment.body;
+      },
+      get environmentTokens() {
+        return environment.first.tokens;
+      },
       // A staged model switch shares the nonce and held frames while leaving the active view alone.
-      fork: () => projection(projectedBudget, projectedSections, stable),
-      fitInstructions: (budget, contextWindowTokens) => {
+      fork: () => projection(projectedBudget, projectedSections, stable, environment),
+      fitInstructions: (budget, contextWindowTokens, workRoot) => {
+        if (
+          workRoot !== undefined &&
+          (workRoot.root !== environment.project?.root ||
+            workRoot.cwd !== environment.project.cwd ||
+            workRoot.via !== environment.project.via)
+        )
+          environment = buildEnvironment(workRoot);
         if (budget !== projectedBudget) {
           projectedBudget = budget;
           projectedSections = budget === undefined ? [] : instructionSections(nonce, budget);
         }
-        let env = projectedSections.length === 0 ? environment : followingEnvironment;
+        let env = projectedSections.length === 0 ? environment.first : environment.following;
         const sections: RequestContextSection[] = [
           ...projectedSections,
           { origin: 'host environment', normal: env },
@@ -448,9 +464,9 @@ export function createChatRequestContext(
               contextWindowTokens,
             );
           } else {
-            env = environment;
+            env = environment.first;
             stable = fitRequestContext(
-              environmentOnly,
+              [{ origin: 'host environment', normal: env }],
               Number.POSITIVE_INFINITY,
               contextWindowTokens,
             );
@@ -461,7 +477,7 @@ export function createChatRequestContext(
       claimFirstSend: () => {
         if (sent) return undefined;
         sent = true;
-        return noProject ? noProjectContextSentNotice : requestContextSentNotice;
+        return environment.noProject ? noProjectContextSentNotice : requestContextSentNotice;
       },
       claimShortCacheLifetime: () => {
         if (shortCacheLifetimeReported) return false;
@@ -479,6 +495,11 @@ export function createChatRequestContext(
   return projection(
     undefined,
     [],
-    fitRequestContext(environmentOnly, environmentTokens, undefined),
+    fitRequestContext(
+      [{ origin: 'host environment', normal: initialEnvironment.first }],
+      initialEnvironment.first.tokens,
+      undefined,
+    ),
+    initialEnvironment,
   );
 }

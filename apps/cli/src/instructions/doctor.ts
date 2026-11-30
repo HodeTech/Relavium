@@ -10,7 +10,7 @@ import { canonicalProjectPath, globalConfigDir } from '../config/paths.js';
 import type { ResolvedInstructionsConfig } from '../config/resolve.js';
 import { resolveWorkRoot } from '../config/work-root.js';
 import { isWithinFsRoot } from '../engine/tool-host/fs-policy.js';
-import { sanitizeUntrustedInline } from '../render/sanitize.js';
+import { redactSourceExcerpt, sanitizeUntrustedInline } from '../render/sanitize.js';
 import { compileIgnore } from '../render/tui/gitignore.js';
 import {
   discoverInstructions,
@@ -67,7 +67,7 @@ function missingReferences(
   missingPath: (source: InstructionSource, candidate: string) => boolean,
 ): readonly string[] {
   const unknown = new Set<string>();
-  const snippets = source.normalizedText.matchAll(
+  const snippets = redactSourceExcerpt(source.normalizedText).matchAll(
     /`([^`\r\n]{1,256})`|^[\t ]*\$[\t ]+([^\r\n]{1,256})/gmu,
   );
   for (const snippet of snippets) {
