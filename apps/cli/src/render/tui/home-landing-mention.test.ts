@@ -316,6 +316,30 @@ describe('a chosen file is queued exactly as in a chat', () => {
     },
   );
 
+  it('uses the real edit position when a paste reconstructs a unique picked marker', async () => {
+    const r = rig();
+    const name = 'project preferences-policy.md';
+    r.list.mockImplementation(() => Promise.resolve([{ name, type: 'file', path: name }]));
+    r.type('Open this chat.');
+    r.c.handleKey('', ENTER);
+    await until(() => r.c.getSnapshot().mode === 'chat');
+    await settle();
+    await openPicker(r);
+    r.c.handleKey('', ENTER);
+    await settle();
+    expect(r.c.getSnapshot().input.text).toBe(`@${name} `);
+    r.c.handleKey('a', CTRL);
+    for (let i = 0; i < '@project '.length; i += 1) r.c.handleKey('', { rightArrow: true });
+    r.c.handlePaste('preferences-policy.md continuation ');
+    expect(r.c.getSnapshot().input.text).toBe(`@${name} continuation preferences-policy.md `);
+    expect(r.c.getSnapshot().attachments).toHaveLength(1);
+    r.advance(PICK_ENTER_LOCKOUT_MS + 1);
+    r.c.handleKey('', ENTER);
+    await settle();
+    expect(r.sent.at(-1)?.display).toContain(`@${name} continuation preferences-policy.md`);
+    expect(r.sources.at(-1)).toBeUndefined();
+  });
+
   it('the compact `@path` marker is inserted and the file is a pending attachment; its content is never in the draft or a notice', async () => {
     const r = rig();
     await pickNotes(r);

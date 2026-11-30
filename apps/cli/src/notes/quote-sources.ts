@@ -38,6 +38,11 @@ interface PickedMarker {
   readonly text: string;
 }
 
+interface DraftPosition {
+  readonly text: string;
+  readonly cursor: number;
+}
+
 function intactMarker(draft: string, marker: PickedMarker): boolean {
   return (
     draft.indexOf(marker.text) === marker.start &&
@@ -53,24 +58,31 @@ export class NoteDraftMarkers {
 
   add(draft: string, start: number, text: string): boolean {
     const marker = { start, end: start + text.length, text };
-    if (this.#picked.length >= 64 || !intactMarker(draft, marker)) return false;
+    if (draft.length > MAX_BYTES || this.#picked.length >= 64 || !intactMarker(draft, marker))
+      return false;
     this.#picked.push(marker);
     return true;
   }
 
-  edit(previous: string, draft: string): boolean {
-    if (draft === '') this.#picked = [];
-    if (this.#picked.length === 0 || draft === previous) return true;
+  edit(previous: DraftPosition, draft: DraftPosition): boolean {
+    if (draft.text === '') this.#picked = [];
+    if (this.#picked.length === 0 || draft.text === previous.text) return true;
 
-    let from = 0;
-    let oldEnd = previous.length;
-    let newEnd = draft.length;
-    while (from < oldEnd && from < newEnd && previous[from] === draft[from]) from += 1;
-    while (oldEnd > from && newEnd > from && previous[oldEnd - 1] === draft[newEnd - 1]) {
-      oldEnd -= 1;
-      newEnd -= 1;
+    const shift = draft.text.length - previous.text.length;
+    // Insertions start at the old cursor. Deletes leave the cursor at the cut point.
+    const from = shift > 0 ? previous.cursor : draft.cursor;
+    const oldEnd = from + Math.max(0, -shift);
+    const newEnd = from + Math.max(0, shift);
+    if (
+      draft.text.length > MAX_BYTES ||
+      shift === 0 ||
+      (shift > 0 ? draft.cursor !== newEnd : previous.cursor < from || previous.cursor > oldEnd) ||
+      previous.text.slice(0, from) !== draft.text.slice(0, from) ||
+      previous.text.slice(oldEnd) !== draft.text.slice(newEnd)
+    ) {
+      this.#picked = [];
+      return false;
     }
-    const shift = newEnd - oldEnd;
     const moved = [];
     for (const marker of this.#picked) {
       if (from < marker.end && oldEnd > marker.start) {
@@ -81,7 +93,7 @@ export class NoteDraftMarkers {
         oldEnd > marker.start
           ? marker
           : { ...marker, start: marker.start + shift, end: marker.end + shift };
-      if (!intactMarker(draft, next)) {
+      if (!intactMarker(draft.text, next)) {
         this.#picked = [];
         return false;
       }

@@ -1760,7 +1760,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const previous = editorRef.current;
     const value = next(previous);
     editorRef.current = value;
-    if (!noteMarkers.edit(previous.text, value.text)) noteEvidenceIneligible.current = true;
+    if (!noteMarkers.edit(previous, value)) noteEvidenceIneligible.current = true;
     if (value.text === '') noteEvidenceIneligible.current = false;
     setEditor(value);
     keepNamedAttachments(value.text);

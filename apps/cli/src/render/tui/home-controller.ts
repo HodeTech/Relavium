@@ -1526,7 +1526,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const noticeRevision = state.noticeRevision + ('notice' in patch ? 1 : 0);
     const before = state;
     state = { ...state, ...patch, noticeRevision };
-    if (!noteMarkers.edit(before.input.text, state.input.text)) noteEvidenceIneligible = true;
+    if (!noteMarkers.edit(before.input, state.input)) noteEvidenceIneligible = true;
     if (state.input.text === '') noteEvidenceIneligible = false;
     else if (
       patch.input !== undefined &&
