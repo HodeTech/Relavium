@@ -27,6 +27,7 @@
 import type { ModelCatalogEntry } from '@relavium/llm';
 import type { ReasoningEffort } from '@relavium/shared';
 
+import { ConfigError } from '../config/errors.js';
 import type { RefreshReport } from '../engine/model-refresh.js';
 import type { PopupContent, PopupForm } from './frame-model.js';
 import {
@@ -105,6 +106,16 @@ function defaultProviderOf(
     return model === undefined ? own : currentProviderOf(view.entries, model, undefined);
   } catch {
     return undefined;
+  }
+}
+
+function notesForNewChatsOf(models: ModelsSettingsPort): boolean | undefined {
+  try {
+    return models.notesForNewChats?.();
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    // Keep the disclosure visible when live settings cannot be read. The write or reseat still checks current config.
+    return true;
   }
 }
 
@@ -298,7 +309,7 @@ export function openModels(request: SettingsOpenRequest): PopupOpenResult {
           canSaveDefault: models.saveDefault !== undefined,
           providerName: models.providerName,
           notesForThisChat: models.notesForThisChat?.(),
-          notesForNewChats: models.notesForNewChats?.(),
+          notesForNewChats: notesForNewChatsOf(models),
         });
         chosen = { entry, form, sameModel: entry.modelId === marked };
         if (context.setContent(MODELS_STEP.scope, form)) context.goToStep(MODELS_STEP.scope);

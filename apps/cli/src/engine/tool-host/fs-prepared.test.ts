@@ -522,6 +522,7 @@ describe('isProtectedLexicalPath (the arm that may return to the model)', () => 
     ['.env (credential arm only)', at('.env')],
     ['.aws/credentials (credential arm only)', at('.aws', 'credentials')],
     ['a stage-prefixed sibling (credential arm only)', at('.relavium-fs-stage-v1.abc', 'x')],
+    ['a legacy reviewed-text stage (credential arm only)', at('.relavium-write-example.tmp')],
   ])('%s is NOT in the lexical arm', (_name, path) => {
     expect(isProtectedLexicalPath(path)).toBe(false);
   });
@@ -531,6 +532,7 @@ describe('isProtectedLexicalPath (the arm that may return to the model)', () => 
       at('.env'),
       at('.aws', 'credentials'),
       at('.relavium-fs-stage-v1.abc', 'x'),
+      at('.relavium-write-example.tmp'),
     ]) {
       expect(isProtectedPath(path)).toBe(true);
       expect(isProtectedLexicalPath(path)).toBe(false);

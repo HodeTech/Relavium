@@ -953,7 +953,6 @@ export function isProtectedPath(absoluteTarget: string): boolean {
  * after a path is resolved stay fatal.
  */
 export function isProtectedLexicalPath(absoluteTarget: string): boolean {
-  if (isFsStagePath(absoluteTarget)) return true;
   const folded = absoluteTarget.split(/[\\/]/).map(foldPathComponent);
   if (folded.some((segment) => PROTECTED_DIR_SEGMENTS.has(segment))) return true;
   if (PROTECTED_DIR_RUNS.some((run) => hasSegmentRun(folded, run))) return true;

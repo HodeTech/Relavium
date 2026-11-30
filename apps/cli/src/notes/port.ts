@@ -12,7 +12,7 @@ import { NOTE_BOUNDS, type ChatMode, type NoteScope } from '@relavium/shared';
 
 import type { ResolvedNotesConfig } from '../config/resolve.js';
 
-import { scrubPopupText } from '../popups/popup-text.js';
+import { scrubConsentText } from '../render/tui/run-card-model.js';
 
 import { hasNoteSecret, manualNote, proposalContent } from './gate.js';
 import { NOTE_HOLD_TEXT, notesPrivacy, notesTeaching } from './notices.js';
@@ -255,7 +255,7 @@ export class ChatNotes implements NotesSessionPort {
           ? reason === undefined
             ? 'Note proposed · /notes to review'
             : `Note held for you: ${reason} · /notes to review`
-          : `Note saved · ${scrubPopupText(modelNoteText(summary))} · /notes`,
+          : `Note saved · ${scrubConsentText(modelNoteText(summary))} · /notes`,
       );
       if (changed.taught === true && !this.#taughtInProcess) {
         this.#taughtInProcess = true;
