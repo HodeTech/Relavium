@@ -202,6 +202,7 @@ flowchart TD
 | 0156 | [Commands run confined by the operating system where it can, and the product says when it cannot](0156-commands-run-confined-by-the-operating-system-where-it-can.md) | Proposed | 2026-11-29 |
 | 0157 | [Input typed ahead is queued, and it never answers a card](0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) | Proposed | 2026-11-29 |
 | 0158 | [A second model may approve what `auto` would ask, and can never refuse or grant](0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) | Proposed | 2026-11-29 |
+| 0159 | [Notes export publishes a private file through a pinned directory](0159-notes-export-publishes-a-private-file-through-a-pinned-directory.md) | Proposed | 2026-11-30 |
 
 ## Creating a new ADR
 
