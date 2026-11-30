@@ -517,3 +517,19 @@ line coverage was 95.40 percent and branch coverage was 93.04 percent.
 
 The release-package and map checks remain CI-owned because they require the release-complete native
 inventory. Real Windows and the other named terminal-emulator rows remain in the platform runbook.
+
+## U3 design review and approval
+
+On 2026-11-30 the maintainer accepted [ADR-0151](../../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md)
+after reviewing the ADR, the unit plan and the instruction-file reference against the landed request
+region and auto-flow code. The four instruction layers are delivered by U3 and U5 owns both kinds
+of rules, skills and nested discovery. The regular global file keeps its interactive notice. The
+headless loader requires an exact approved current hash and checked target across every source,
+with a guarded `/context` action for the current global and auto-accepted text.
+
+A sheet with hidden characters or a clipped source or link target requires an acknowledged inspection
+before the affirmative chord. A returned sheet receives a fresh acknowledgement. The 25 percent
+growth signal applies at every file size. URL comparison preserves distinct destinations on the same
+host. The consent store reserves room for withdrawal and verifies its result before reporting success.
+The [unit 3 plan](unit-3-instruction-files.md) records the inspection spike, source and ledger work,
+request projection, write floor, surfaces and their verification in one implementation unit.
