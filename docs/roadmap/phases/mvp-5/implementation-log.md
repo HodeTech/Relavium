@@ -846,7 +846,7 @@ Standalone chat saved an explicit note and displayed it in the Project tab at 80
 the alternate screen and inline renderer. These runs do not cover native Windows terminals.
 
 The next recheck found that two insertions of one filename shared the same attachment and that
-the details of a proposal with a body could omit its summary. Each picked occurrence now retains
-its own editor position. Editing its contents or boundaries invalidates quote evidence for that
-draft. Proposal details show the summary, the distinct body and the verified source before
+the details of a proposal with a body could omit its summary. The editor retains the position of
+each unambiguous picker insertion. Edits to its contents or boundaries, or repeated literal
+markers, invalidate quote evidence for that draft. Proposal details show the summary, the distinct body and the verified source before
 acceptance. Optional cleanup errors preserve the availability of checked Notes.
