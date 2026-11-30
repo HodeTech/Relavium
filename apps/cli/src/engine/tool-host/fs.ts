@@ -178,6 +178,14 @@ export class FsScopeDeniedError extends HostDeniedError {
  * host wires onto `ToolHost.fs`; it holds no ambient state beyond the immutable config.
  */
 export function createNodeFsCapability(input: NodeFsCapabilityConfig): FsCapability {
+  return createNodeFsEnvironment(input).capability;
+}
+
+/** Provide the same admitted path policy to the filesystem and its sibling tool capabilities. */
+export function createNodeFsEnvironment(input: NodeFsCapabilityConfig): {
+  readonly capability: FsCapability;
+  readonly pathPolicy: FsPathPolicy | undefined;
+} {
   const snapshot = Object.freeze({
     ...input,
     extraRoots: Object.freeze([...(input.extraRoots ?? [])]),
@@ -304,7 +312,7 @@ export function createNodeFsCapability(input: NodeFsCapabilityConfig): FsCapabil
     }
     return false;
   });
-  return capability;
+  return { capability, pathPolicy: config?.pathPolicy };
 }
 
 /**

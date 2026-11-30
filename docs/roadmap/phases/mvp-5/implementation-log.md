@@ -407,3 +407,31 @@ standalone chat against `e6c783be`. Git status still misses its separate 5 ms ta
 the real filesystem path policy and Git 2.54 on a 5,000-file checkout gave a median added wall time of
 6.855 ms clean and 64.565 ms with all files modified. The path floor and checkout preflight remain in
 force. Unit acceptance is open pending the next review and exact-tree checks.
+
+#### U2 second independent review and corrections
+
+Three new reviewers inspected the cumulative change through `ecd88262`. The revised Git host shares
+the filesystem arm's admitted path policy. It checks the local and worktree configuration before
+working-tree reads, preserves legitimate duplicate and combined conflict records, and revalidates the
+total deadline after native reservation. Commit and index-only operations remain available when a
+working-tree call is refused due to local Git configuration.
+
+An unavailable command preparation now produces an explicit refusal for that call. Prepared commands
+retain the selected invocation spelling for native executables and shebang scripts. The source and
+destination identities are checked after the operands and the native reservation. The withdrawal
+screen names the exact scope taken back, and legacy Once-only rows retain their remembered dates.
+The replay pins each decision's class, scope, answer and latency presence. The migration check exercises
+the prior writer against the upgraded database and the new reader, verifies the existing usage triggers,
+and verifies the reserved reviewer values without a new migration.
+
+The CLI, DB and tools typechecks, scoped lint, DB sync and test-isolation checks passed. The focused
+14-file run passed 558 tests with four opt-in skips. A separate 246-test run passed the withdrawal,
+legacy date and production chat storage checks. The rebuilt macOS CLI passed all six regular and
+bootstrap native witness modes, using its exact configured Git preflight and target sequence.
+
+In the post-correction startup measurement, the p95 added wall times were +0.605 ms for fresh Home,
++2.673 ms for warm Home, +2.571 ms for fresh standalone chat and +2.759 ms for warm standalone chat.
+The 5,000-file Git fixture now uses 30 alternating pairs per cell, the real filesystem policy and the
+same isolated home for both arms. Added Git status latency was median +12.934 ms and p95 +15.235 ms
+when clean, and median +72.983 ms and p95 +77.999 ms with all files modified. The new configuration
+preflight is included. The 5 ms budget disposition and final unit acceptance remain open.

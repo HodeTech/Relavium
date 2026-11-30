@@ -48,7 +48,7 @@ function fakePort(
         ...current,
         session: (current.session ?? []).filter((row) => row.text !== entry.row.text),
       };
-    return { tone: 'done', text: 'Withdrawn. Auto mode asks about it again.' };
+    return { tone: 'done', text: 'Remembered command withdrawn.' };
   });
   const load = vi.fn(() => current);
   const port: PermissionsPort = { surface: 'chat', load, withdraw };

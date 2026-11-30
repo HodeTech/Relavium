@@ -45,7 +45,6 @@ import {
 import { POPUP_NOTICE_MAX_COLUMNS } from './geometry.js';
 import type { ChordRefusal } from './popup-host.js';
 import { POPUP_KEYS, type PopupControl, type PopupSpec } from './popup-reducer.js';
-import { APPROVAL_WHY } from '../chat/approval-why.js';
 import { storedLine } from './home-text.js';
 import { POPUP_TEXT_COLUMNS, scrubPopupText, wrapPopupText } from './popup-text.js';
 
@@ -145,13 +144,13 @@ const HINT_KEY = keyToken('d');
 /** What withdrawing the entry would mean, in one sentence: the highlighted row's effect. */
 export function withdrawHint(entry: PermissionEntry): string {
   if (entry.kind === 'project')
-    return `${HINT_LEAD}${HINT_KEY} to withdraw it: auto mode will ask about this command again.`;
+    return `${HINT_LEAD}${HINT_KEY} to withdraw the remembered approval.`;
   if (entry.kind === 'kind-grant')
     return `${HINT_LEAD}${HINT_KEY} to withdraw the verify grant. Future calls use any exact approval.`;
   if (entry.kind === 'tool') return `${HINT_LEAD}${HINT_KEY} to withdraw this tool approval.`;
   return entry.row.alsoRemembered
     ? `${HINT_LEAD}${HINT_KEY} to withdraw the session approval; the project still remembers it.`
-    : `${HINT_LEAD}${HINT_KEY} to withdraw it: this command will need approval again.`;
+    : `${HINT_LEAD}${HINT_KEY} to withdraw this session approval.`;
 }
 
 /** How a stored word (a command, a label, a date) is made fit to draw: the chat's popup uses {@link permissionText}, the Home's {@link homePermissionText}. */
@@ -224,9 +223,15 @@ function projectRows(
     rows.push({
       id: rowId(at),
       label: padTo(labels[at] ?? '', pad),
-      detail:
-        row.onceOnly === undefined ? draw(row.remembered) : APPROVAL_WHY[`c3_${row.onceOnly}`],
-      ...(entry === undefined ? {} : { effect: withdrawHint(entry) }),
+      detail: draw(row.remembered) + (row.onceOnly === undefined ? '' : ' · Once only'),
+      ...(entry === undefined
+        ? {}
+        : {
+            effect:
+              row.onceOnly === undefined
+                ? withdrawHint(entry)
+                : 'Current rules require Allow once. [d] withdraws this grant.',
+          }),
     });
   });
   return rows;
@@ -476,14 +481,14 @@ export function withdrawLineContent(
     lines.push(
       ...commandLines(`${entryText(entry, draw)} (remembered ${draw(entry.row.remembered)})`),
     );
-    lines.push('Auto mode will ask about this command again.');
+    lines.push('Future calls use any other applicable approvals.');
   } else if (entry.kind === 'session') {
     lines.push('Withdraw this session approval?');
     lines.push(...commandLines(entryText(entry, draw)));
     lines.push(
       entry.row.alsoRemembered
         ? 'The project still remembers it: auto may still run it.'
-        : 'This command will need approval again.',
+        : 'Future calls use any other applicable approvals.',
     );
   } else {
     lines.push(

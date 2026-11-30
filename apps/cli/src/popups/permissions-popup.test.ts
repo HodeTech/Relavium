@@ -140,14 +140,33 @@ describe('the words the lists are made of (the sheet’s tests, kept: review rou
   it('says what withdrawing a row does before it is done, for each kind of row, with the key named', () => {
     const remembered = { id: 'a', label: 'npm, 1 argument', remembered: '2026-11-20 09:12Z' };
     expect(withdrawHint({ kind: 'project', row: remembered })).toBe(
-      'Press [d] to withdraw it: auto mode will ask about this command again.',
+      'Press [d] to withdraw the remembered approval.',
     );
     expect(withdrawHint({ kind: 'session', row: GIT })).toBe(
-      'Press [d] to withdraw it: this command will need approval again.',
+      'Press [d] to withdraw this session approval.',
     );
     expect(withdrawHint({ kind: 'session', row: { ...GIT, alsoRemembered: true } })).toBe(
       'Press [d] to withdraw the session approval; the project still remembers it.',
     );
+  });
+
+  it('keeps the date of an inactive legacy grant and explains its Once-only rule', () => {
+    const remembered = {
+      id: 'legacy',
+      label: 'curl, 1 argument',
+      remembered: '2026-11-20 09:12Z',
+      onceOnly: 'network',
+    } as const;
+    const content = permissionsContent(
+      { project: { ok: true, rows: [remembered] }, session: [] },
+      'auto',
+    );
+    expect(rowsOf(content)).toContainEqual({
+      id: 'entry:0',
+      label: 'curl, 1 argument',
+      detail: '2026-11-20 09:12Z · Once only',
+      effect: 'Current rules require Allow once. [d] withdraws this grant.',
+    });
   });
 
   it('shows a command as the approval card does: a `<`, a bidi override and a tab are visible tokens, never their effect', () => {
@@ -288,7 +307,7 @@ describe('the withdrawal’s line', () => {
       lines: [
         'Withdraw this remembered command?',
         '  npm, 1 argument (remembered 2026-11-20 09:12Z)',
-        'Auto mode will ask about this command again.',
+        'Future calls use any other applicable approvals.',
         WITHDRAW_NARROWS,
       ],
     });
@@ -297,7 +316,7 @@ describe('the withdrawal’s line', () => {
       lines: [
         'Withdraw this session approval?',
         '  pnpm test --filter @acme/billing',
-        'This command will need approval again.',
+        'Future calls use any other applicable approvals.',
         'Withdrawing only narrows what runs without asking.',
       ],
     });

@@ -1013,6 +1013,13 @@ Git configuration. Git's unsafe-owner check remains effective. Git below 2.32 is
 [registry contract](tool-registry.md#proposed-registry-and-host-additions--mvp-5). The
 [Git revision verification reference](https://git-scm.com/docs/git-rev-parse) documents commit resolution.
 
+Before a working-tree status or diff, the host pins the checkout's local configuration files and
+checks the key names using Git's own config reader with includes disabled. The affected operation
+returns a fixed refusal when local configuration declares includes or external clean or process
+filters. History and index-only operations remain available. The host checks the configuration
+pins before native entry and after the Git child closes. See [Git config sources](https://git-scm.com/docs/git-config#FILES)
+and [Git attributes and filters](https://git-scm.com/docs/gitattributes#_filter).
+
 **Scoped output.**
 
 1. Status uses porcelain v2, NUL records, individually listed untracked names and workspace pathspecs. Verify the Git-reported checkout against the admitted containing repository and the prefix against
@@ -1026,6 +1033,7 @@ Git configuration. Git's unsafe-owner check remains effective. Git below 2.32 is
    final operation. Disable rename detection on both passes. Filter each name against scope and the read floor.
    Pass the surviving names as an explicit literal list to the bounded patch or stat. If nothing passes, emit no patch
    or statistics. Verify the raw path records from the result-producing invocation before releasing its patch or stat.
+   Unstaged merge conflicts can repeat a name and use two-parent raw records. Each distinct path passes the same read floor.
    Reject multiply linked working-tree files under the same read floor. A merge show uses first-parent names and
    statistics through this same filter. It reports the
    first-parent basis and omits a combined patch. The first pass handles both narrowed and unrestricted requests.

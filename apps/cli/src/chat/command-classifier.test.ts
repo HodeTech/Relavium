@@ -55,6 +55,15 @@ describe('command classification before permission lookup', () => {
     });
   });
 
+  it('uses the operator script list exactly and keeps the explicit test verb independent', () => {
+    const custom = { ...context, verifyScripts: ['check:types'] };
+    expect(classifyCommand(['pnpm', 'run', 'check:types'], custom).class).toBe('C1');
+    expect(classifyCommand(['pnpm', 'run', 'lint'], custom).class).toBe('C2');
+    const empty = { ...context, verifyScripts: [] };
+    expect(classifyCommand(['npm', 'run', 'test'], empty).class).toBe('C2');
+    expect(classifyCommand(['npm', 'test'], empty).class).toBe('C1');
+  });
+
   it('admits only bounded non-root file operations into the Once-only class', () => {
     expect(classifyCommand(['mv', '-n', 'src/a', 'src/b'], context)).toEqual({
       class: 'F',

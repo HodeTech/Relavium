@@ -13,6 +13,7 @@ import {
   MAX_APPROVAL_DECISION_BATCH,
 } from './approval-decision-store.js';
 import { createClient } from './client.js';
+import { createSessionStore } from './session-store.js';
 
 const migrationsFolder = fileURLToPath(new URL('../drizzle', import.meta.url));
 const approved: ApprovalDecisionRecord = {
@@ -62,7 +63,21 @@ it('preserves the previous session and enables bounded, closed approval measurem
           "VALUES ('s', 'chat', '/workspace', 'project', '{}', 0, 0)",
       )
       .run();
+    const sessionTriggers = client.sqlite.prepare(
+      "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'session_messages' ORDER BY name",
+    );
+    const oldTriggers = sessionTriggers.all();
+    expect(oldTriggers).toHaveLength(3);
     migrate(client.db, { migrationsFolder });
+    expect(sessionTriggers.all()).toEqual(oldTriggers);
+    client.sqlite
+      .prepare(
+        'INSERT INTO session_messages (id, session_id, sequence_number, role, content_parts, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .run('old-writer', 's', 0, 'user', JSON.stringify([{ type: 'text', text: 'fixture' }]), 1);
+    expect(createSessionStore(client.db).loadMessages('s')).toMatchObject([
+      { id: 'old-writer', content: [{ type: 'text', text: 'fixture' }] },
+    ]);
     const decisions = createApprovalDecisionStore(client.db, ['run_command']);
     expect(decisions.recent('s')).toEqual({ rows: [], total: 0 });
     const rejected = { ...approved, scope: 'once', answer: 'reject', denialClass: 'user' } as const;
@@ -81,6 +96,23 @@ it('preserves the previous session and enables bounded, closed approval measurem
         .run(),
     ).toThrow('CHECK constraint failed');
     expect(decisions.recent('s').total).toBe(2);
+    expect(() =>
+      decisions.append('s', [
+        { ...approved, commandClass: 'C2', scope: 'reviewer_pass', latencyMs: null },
+      ]),
+    ).toThrow('Invalid approval decision record');
+    // U9 can use these values without rebuilding U2's table. U2's writer above cannot produce them.
+    const futureReviewer = client.sqlite.prepare(
+      "UPDATE approval_decisions SET command_class = 'C2', scope = 'reviewer_pass', reviewer = 'approve', latency_ms = NULL WHERE answer = 'approve'",
+    );
+    expect(futureReviewer.run().changes).toBe(1);
+    expect(
+      client.sqlite
+        .prepare(
+          "UPDATE approval_decisions SET command_class = 'C1', scope = 'kind', reviewer = NULL, latency_ms = 980 WHERE reviewer = 'approve'",
+        )
+        .run().changes,
+    ).toBe(1);
 
     for (let i = 0; i < 26; i += 1) {
       decisions.append(

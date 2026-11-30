@@ -70,7 +70,7 @@ function permissionsSettings() {
         withdraw: (entry): WithdrawAnswer => {
           withdrawn.push(entry);
           if (entry.kind === 'project') current = { ...current, project: { ok: true, rows: [] } };
-          return { tone: 'done', text: 'Withdrawn. Auto mode asks about it again.' };
+          return { tone: 'done', text: 'Remembered command withdrawn.' };
         },
       },
     },

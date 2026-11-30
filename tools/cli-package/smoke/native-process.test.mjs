@@ -91,8 +91,10 @@ test('preparation group signals remain separate from the exact target sequence',
     { ...evidence.observed[1], target: -38 },
     { operation: 'native-preparation-spawn', pid: 39, phase: 'checkout' },
     { ...evidence.observed[1], target: -39 },
+    { operation: 'native-preparation-spawn', pid: 41, phase: 'config' },
+    { ...evidence.observed[1], target: -41 },
   );
-  evidence.observed.at(-1).observations = 5;
+  evidence.observed.at(-1).observations = 6;
   assert.deepEqual(assertObservedGroupRefusal(evidence), []);
   evidence.observed[1].target = -40;
   assert.throws(() => assertObservedGroupRefusal(evidence));

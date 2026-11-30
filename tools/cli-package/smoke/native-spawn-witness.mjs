@@ -6,7 +6,7 @@ import { clearInterval, setImmediate, setInterval } from 'node:timers';
 import { createNativeSignalDiagnostic } from './native-signal-diagnostic.mjs';
 
 // Independently pin the closed Git profile used by the installed reader. The fixture's copied
-// interpreter carries the native ownership test after the two short preparation children finish.
+// interpreter carries the native ownership test after the short preparation children finish.
 const gitReadArgs = [
   '--no-pager',
   '--literal-pathspecs',
@@ -37,7 +37,23 @@ export const FIXTURE_GIT_STATUS = Object.freeze([
   '--',
   '.',
 ]);
-const FIXTURE_GIT_ROOT = [...gitReadArgs, 'rev-parse', '--show-toplevel', '--show-prefix'];
+const FIXTURE_GIT_ROOT = [
+  ...gitReadArgs,
+  'rev-parse',
+  '--path-format=absolute',
+  '--show-toplevel',
+  '--show-prefix',
+  '--git-dir',
+  '--git-common-dir',
+];
+const FIXTURE_GIT_CONFIG = [
+  ...gitReadArgs,
+  'config',
+  '--no-includes',
+  '--name-only',
+  '--null',
+  '--list',
+];
 
 /** A stdout marker alone is insufficient: match the actual root, its created child and that child's ACK. */
 export function assertNativeFixtureReady(observed, pid, mode) {
@@ -196,15 +212,22 @@ export function createNativeSpawnWitness(configuration, spawn) {
         const root =
           args.length === FIXTURE_GIT_ROOT.length &&
           args.every((value, at) => value === FIXTURE_GIT_ROOT[at]);
-        if (version || root) {
+        const local =
+          args.length === FIXTURE_GIT_CONFIG.length &&
+          args.every((value, at) => value === FIXTURE_GIT_CONFIG[at]);
+        if (version || root || local) {
           assert.equal(options.env?.GIT_CONFIG_NOSYSTEM, '1');
           assert.equal(options.env?.GIT_TERMINAL_PROMPT, '0');
           assert.equal(options.env?.GIT_OPTIONAL_LOCKS, '0');
           assert.equal(options.env?.GIT_NO_LAZY_FETCH, '1');
           assert.equal(options.env?.GIT_ALLOW_PROTOCOL, '');
+          const cwd = config.cwd.replaceAll('\\', '/');
+          const gitDir = cwd + '/.git';
           const stdout = version
             ? 'git version 2.32.0\n'
-            : config.cwd.replaceAll('\\', '/') + '\n\n';
+            : root
+              ? `${cwd}\n\n${gitDir}\n${gitDir}\n`
+              : 'core.bare\0';
           const child = spawn(
             executable,
             ['-e', 'process.stdout.write(' + JSON.stringify(stdout) + ')'],
@@ -216,7 +239,7 @@ export function createNativeSpawnWitness(configuration, spawn) {
           record({
             operation: 'native-preparation-spawn',
             pid: child.pid,
-            phase: version ? 'version' : 'checkout',
+            phase: version ? 'version' : root ? 'checkout' : 'config',
           });
           return child;
         }

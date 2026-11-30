@@ -3,7 +3,7 @@ import type { FsScopeTier, ToolDef, ToolDelegateName, ToolHost, ToolHostArm } fr
 import type { ToolPolicy } from '@relavium/shared';
 
 import { createNodeEgressCapability } from './egress.js';
-import { createNodeFsCapability } from './fs.js';
+import { createNodeFsEnvironment } from './fs.js';
 import type { FsPathPolicy, HostScratchRoot } from './fs-policy.js';
 import { createNodeGitReadCapability } from './git-read.js';
 import { createNodeOsCapability } from './os.js';
@@ -111,32 +111,39 @@ export function assembleToolEnv(opts: AssembleToolEnvOptions): AssembledToolEnv 
   // Each arm reads its own entry, so a profile that leaves only one unwired wires the other, and the pre-flight
   // refuses exactly the arm this host lacks.
   const unwired = unwiredToolArms(opts.profile);
+  // Strings in committed config cannot grant roots. Capture exactly one shared host policy.
+  const { capability: fs, pathPolicy } = createNodeFsEnvironment({
+    tier,
+    workspaceDir: opts.workspaceDir,
+    ...(opts.operatorHomeDir === undefined ? {} : { operatorHomeDir: opts.operatorHomeDir }),
+    ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
+    readOnly,
+    ...(opts.fsPolicy === undefined ? {} : { pathPolicy: opts.fsPolicy }),
+    ...(opts.scratch === undefined ? {} : { scratch: opts.scratch }),
+  });
   const host: ToolHost = {
     yieldControl: () => new Promise<void>((resolve) => setImmediate(resolve)),
-    // Strings in committed config cannot grant roots: only the pre-admitted host policy can widen project scope.
-    fs: createNodeFsCapability({
-      tier,
-      workspaceDir: opts.workspaceDir,
-      ...(opts.operatorHomeDir === undefined ? {} : { operatorHomeDir: opts.operatorHomeDir }),
-      ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
-      readOnly,
-      ...(opts.fsPolicy === undefined ? {} : { pathPolicy: opts.fsPolicy }),
-      ...(opts.scratch === undefined ? {} : { scratch: opts.scratch }),
-    }),
+    fs,
     // The process arm itself has no read-only notion — chat-safety rests ENTIRELY on the policy layer above:
     // the allowlist, which a workflow (no approval regime) still enforces alone, and, in a chat,
     // the mode-aware approval hook, where a command outside the allowlist is a card or a refusal (ADR-0118 §1). `git_status` exposes
     // no model-controlled command. Loosening the chat `allowedCommands` in a future profile is a security-review trigger.
     process: createNodeProcessCapability({
       workspaceDir: opts.workspaceDir,
-      ...(opts.fsPolicy === undefined ? {} : { fsPolicy: opts.fsPolicy }),
+      ...(pathPolicy === undefined ? {} : { fsPolicy: pathPolicy }),
       ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
     }),
-    git: createNodeGitReadCapability({
-      workspaceDir: opts.workspaceDir,
-      ...(opts.fsPolicy === undefined ? {} : { fsPolicy: opts.fsPolicy }),
-      ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
-    }),
+    ...(pathPolicy === undefined
+      ? {}
+      : {
+          git: createNodeGitReadCapability({
+            workspaceDir: opts.workspaceDir,
+            fsPolicy: pathPolicy,
+            ...(opts.nativeProcesses === undefined
+              ? {}
+              : { nativeProcesses: opts.nativeProcesses }),
+          }),
+        }),
     // egress + os: wired ONLY for the full-capability `chat-read-write` profile (ADR-0057 closes the 2.5.A
     // deferral). BOTH are GOVERNED classes that ride the fail-closed approval floor — `egress` (an
     // exfiltration sink) and `os` (`read_clipboard` reads ambient secret-bearing OS state; `notify` paints a

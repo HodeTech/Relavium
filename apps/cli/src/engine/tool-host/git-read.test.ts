@@ -3,12 +3,23 @@ import { link, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createNodeGitReadCapability } from './git-read.js';
+import { createCliInvocation } from '../../process/invocation.js';
+import { nativeProcessesForInvocation } from '../../process/native-process-owner.js';
+import { createFsPathPolicy } from './fs-policy.js';
+import { createNodeGitReadCapability, type GitReadConfig } from './git-read.js';
 
 let repo: string;
 let nested: string;
+
+function readGit(workspaceDir: string, nativeProcesses?: GitReadConfig['nativeProcesses']) {
+  return createNodeGitReadCapability({
+    workspaceDir,
+    fsPolicy: createFsPathPolicy({ workspaceDir }),
+    ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
+  });
+}
 
 function git(...args: string[]): string {
   return execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trimEnd();
@@ -47,7 +58,7 @@ async function changeAll() {
 describe('typed Git reads (ADR-0154)', () => {
   it('scopes status in a subdirectory and filters protected names', async () => {
     await changeAll();
-    const host = createNodeGitReadCapability({ workspaceDir: nested });
+    const host = readGit(nested);
     const result = await host.inspect({ op: 'status' });
     expect(result).toMatchObject({ exitCode: 0, omittedPaths: 1, stderr: '' });
     expect(result.stdout).toContain('"visible.txt"');
@@ -61,7 +72,7 @@ describe('typed Git reads (ADR-0154)', () => {
 
   it('keeps both records for a staged deletion and its untracked replacement', async () => {
     git('rm', '--cached', 'nested/visible.txt');
-    const host = createNodeGitReadCapability({ workspaceDir: nested });
+    const host = readGit(nested);
     const result = await host.inspect({ op: 'status' });
     expect(result).toMatchObject({ exitCode: 0, omittedPaths: 0 });
     expect(result.stdout).toMatch(/^1 D\..*"visible\.txt"$/mu);
@@ -73,7 +84,7 @@ describe('typed Git reads (ADR-0154)', () => {
     await mkdir(folder);
     await writeFile(join(folder, '.env'), 'withheld fixture');
     await writeFile(join(folder, 'guide.txt'), 'public fixture');
-    const result = await createNodeGitReadCapability({ workspaceDir: nested }).inspect({
+    const result = await readGit(nested).inspect({
       op: 'status',
     });
     expect(result).toMatchObject({ exitCode: 0, omittedPaths: 1 });
@@ -92,7 +103,7 @@ describe('typed Git reads (ADR-0154)', () => {
         symlink(join(repo, 'outside.txt'), join(nested, 'outside-link.txt')),
       ]);
       await link(join(repo, 'outside.txt'), join(nested, 'linked-file.txt'));
-      const result = await createNodeGitReadCapability({ workspaceDir: nested }).inspect({
+      const result = await readGit(nested).inspect({
         op: 'status',
       });
       expect(result).toMatchObject({ exitCode: 0, omittedPaths: 3 });
@@ -103,7 +114,7 @@ describe('typed Git reads (ADR-0154)', () => {
 
   it('publishes only the admitted diff and stat while keeping their count', async () => {
     await changeAll();
-    const host = createNodeGitReadCapability({ workspaceDir: nested });
+    const host = readGit(nested);
     const diff = await host.inspect({ op: 'diff' });
     expect(diff).toMatchObject({ exitCode: 0, omittedPaths: 1, stderr: '' });
     expect(diff.stdout).toContain('+visible change');
@@ -117,9 +128,90 @@ describe('typed Git reads (ADR-0154)', () => {
     expect(names.stdout).not.toMatch(/withheld fixture|\.env|outside/);
   });
 
+  it('preserves a legitimate unresolved path in diff, stat, and names-only output', async () => {
+    const base = git('rev-parse', 'HEAD');
+    const file = join(nested, 'visible.txt');
+    await writeFile(file, 'left\n');
+    git('add', 'nested/visible.txt');
+    const left = git('commit-tree', git('write-tree'), '-p', base, '-m', 'left fixture');
+    await writeFile(file, 'right\n');
+    git('add', 'nested/visible.txt');
+    const right = git('commit-tree', git('write-tree'), '-p', base, '-m', 'right fixture');
+    git('read-tree', left);
+    git('read-tree', '-i', '-m', base, left, right);
+    await writeFile(file, 'unresolved fixture\n');
+    const host = readGit(nested);
+    const patch = await host.inspect({ op: 'diff' });
+    expect(patch).toMatchObject({ exitCode: 0, omittedPaths: 0 });
+    expect(patch.stdout).toMatch(/unresolved paths|unresolved fixture/u);
+    const stat = await host.inspect({ op: 'diff', stat: true });
+    expect(stat).toMatchObject({ exitCode: 0, omittedPaths: 0 });
+    expect(stat.stdout).toContain('visible.txt');
+    expect(await host.inspect({ op: 'diff', namesOnly: true })).toMatchObject({
+      exitCode: 0,
+      omittedPaths: 0,
+      stdout: '"visible.txt"\n',
+    });
+  });
+
+  it.each(['filter.fixture.clean', 'filter.fixture.process', 'include.path'])(
+    'refuses a working-tree projection with the local configuration key %s',
+    async (key) => {
+      git('config', '--local', key, key === 'include.path' ? 'missing-fixture' : '');
+      const host = readGit(nested);
+      await expect(host.inspect({ op: 'status' })).rejects.toThrow('requires local configuration');
+      await expect(host.inspect({ op: 'diff', rev: 'HEAD' })).rejects.toThrow(
+        'requires local configuration',
+      );
+      expect(await host.inspect({ op: 'log' })).toMatchObject({ exitCode: 0 });
+    },
+  );
+
+  it('also checks a separate worktree configuration', async () => {
+    git('config', '--local', 'extensions.worktreeConfig', 'true');
+    git('config', '--worktree', 'filter.fixture.clean', '');
+    const host = readGit(nested);
+    await expect(host.inspect({ op: 'status' })).rejects.toThrow('requires local configuration');
+    expect(await host.inspect({ op: 'diff', staged: true })).toMatchObject({ exitCode: 0 });
+  });
+
+  it('never starts a Git child after the shared deadline expires during native reservation', async () => {
+    const owner = nativeProcessesForInvocation(createCliInvocation());
+    if (owner === undefined) throw new Error('Expected native reservation owner');
+    const expired = performance.now() + 31_000;
+    const clock = vi.spyOn(performance, 'now');
+    const bindChild = vi.fn();
+    const abandon = vi.fn();
+    try {
+      const host = readGit(nested, {
+        ...owner,
+        reserve: async (kind) => {
+          const reservation = await owner.reserve(kind);
+          clock.mockReturnValue(expired);
+          return {
+            ...reservation,
+            bindChild: (child) => {
+              bindChild();
+              reservation.bindChild(child);
+            },
+            abandon: () => {
+              abandon();
+              reservation.abandon();
+            },
+          };
+        },
+      });
+      await expect(host.inspect({ op: 'status' })).rejects.toThrow('Git inspection timed out');
+      expect(bindChild).not.toHaveBeenCalled();
+      expect(abandon).toHaveBeenCalledOnce();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('checks an explicit path before Git and emits no patch when every changed path is withheld', async () => {
     await writeFile(join(nested, '.env'), 'withheld fixture change\n');
-    const host = createNodeGitReadCapability({ workspaceDir: nested });
+    const host = readGit(nested);
     const request = host.inspect({ op: 'diff', paths: ['.env'] });
     await expect(request).rejects.toThrow('Git path is unavailable within the workspace');
     const result = await host.inspect({ op: 'diff' });
@@ -131,7 +223,7 @@ describe('typed Git reads (ADR-0154)', () => {
     await changeAll();
     git('add', '.');
     git('commit', '-qm', 'change tracked files');
-    const host = createNodeGitReadCapability({ workspaceDir: nested });
+    const host = readGit(nested);
     const log = await host.inspect({ op: 'log', rev: 'HEAD~1..HEAD', maxCount: 2 });
     expect(log).toMatchObject({ exitCode: 0, stderr: '' });
     expect(log.stdout).toContain('change tracked files');
@@ -154,7 +246,7 @@ describe('typed Git reads (ADR-0154)', () => {
     const initialTree = git('rev-parse', 'HEAD^{tree}');
     const sibling = git('commit-tree', initialTree, '-p', base, '-m', 'second parent');
     const merge = git('commit-tree', changedTree, '-p', base, '-p', sibling, '-m', 'merge fixture');
-    const result = await createNodeGitReadCapability({ workspaceDir: nested }).inspect({
+    const result = await readGit(nested).inspect({
       op: 'show',
       rev: merge,
     });
@@ -167,7 +259,7 @@ describe('typed Git reads (ADR-0154)', () => {
   it('uses the file read floor for multiply linked working-tree files', async () => {
     await writeFile(join(nested, 'visible.txt'), 'synthetic linked contents\n');
     await link(join(nested, 'visible.txt'), join(nested, 'alias.txt'));
-    const read = createNodeGitReadCapability({ workspaceDir: nested });
+    const read = readGit(nested);
     await expect(read.inspect({ op: 'diff', paths: ['visible.txt'] })).rejects.toThrow(
       'Git path is unavailable within the workspace',
     );

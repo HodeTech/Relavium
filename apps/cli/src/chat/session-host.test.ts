@@ -58,6 +58,7 @@ import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { applyChatMode, makeChatModeEnv } from './chat-mode-host.js';
 import { ApprovalCache } from './chat-mode.js';
 import type { ApprovalDecisionRecord, ChatMode } from '@relavium/shared';
+import { createFsPathPolicy } from '../engine/tool-host/fs-policy.js';
 import { createNodeGitReadCapability } from '../engine/tool-host/git-read.js';
 import { createChatRequestContext } from './request-context-port.js';
 import * as nativeMetadata from '../engine/tool-host/fs-native-metadata.js';
@@ -345,7 +346,10 @@ describe('buildChatSession', () => {
                     release: () => undefined,
                   }),
               },
-              git: createNodeGitReadCapability({ workspaceDir: repo }),
+              git: createNodeGitReadCapability({
+                workspaceDir: repo,
+                fsPolicy: createFsPathPolicy({ workspaceDir: repo }),
+              }),
               process: {
                 spawn,
                 prepareCommand: () =>
@@ -399,6 +403,35 @@ describe('buildChatSession', () => {
           expect(prompt).toHaveBeenCalledTimes(after);
           expect(approvals.filter((row) => row.latencyMs !== null)).toHaveLength(after);
           expect(approvals).toHaveLength(steps.length - 4);
+          const write = [null, mode === 'ask' ? 'once' : 'auto_pass', mode === 'ask'];
+          const verifyAsked = ['C1', 'kind', true];
+          const verifyLive = ['C1', 'kind', false];
+          expect(
+            approvals.map(({ commandClass, scope, latencyMs }) => [
+              commandClass,
+              scope,
+              latencyMs !== null,
+            ]),
+          ).toEqual(
+            mode === 'plan'
+              ? [null, null, 'C1', ...(interleaved ? [null] : []), 'C1', 'C1', 'C3', 'C3', 'F'].map(
+                  (classification) => [classification, 'once', false],
+                )
+              : [
+                  write,
+                  write,
+                  verifyAsked,
+                  ...(interleaved ? [write] : []),
+                  interleaved ? verifyAsked : verifyLive,
+                  verifyLive,
+                  ['C3', 'once', true],
+                  ['C3', 'once', true],
+                  ['F', 'once', true],
+                ],
+          );
+          expect(approvals.map(({ answer, denialClass }) => [answer, denialClass])).toEqual(
+            approvals.map(() => (mode === 'plan' ? ['reject', 'mode'] : ['approve', null])),
+          );
           expect(spawn).toHaveBeenCalledTimes(mode === 'plan' ? 0 : 6);
           expect(
             events.filter(

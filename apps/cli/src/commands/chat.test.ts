@@ -1261,13 +1261,13 @@ describe('chatCommand', () => {
             if (sessionRow === undefined) throw new Error('expected the session approval');
             expect(port.withdraw({ kind: 'session', row: sessionRow })).toEqual({
               tone: 'done',
-              text: 'Session approval withdrawn. It needs approval again.',
+              text: 'Session approval withdrawn.',
             });
             const grantRow = listed.project.ok ? listed.project.rows[0] : undefined;
             if (grantRow === undefined) throw new Error('expected the remembered command');
             expect(port.withdraw({ kind: 'project', row: grantRow })).toEqual({
               tone: 'done',
-              text: 'Withdrawn. Auto mode asks about it again.',
+              text: 'Remembered command withdrawn.',
             });
             expect(port.withdraw({ kind: 'project', row: grantRow })).toEqual({
               tone: 'note',
@@ -1350,7 +1350,7 @@ describe('chatCommand', () => {
             if (grantRow === undefined) throw new Error('expected the remembered command');
             expect(port.withdraw({ kind: 'project', row: grantRow })).toEqual({
               tone: 'done',
-              text: 'Withdrawn, with its session approval. It needs approval again.',
+              text: 'Remembered command and its session approval withdrawn.',
             });
             expect(port.load().session).toEqual([]);
             await ctx.processLine('/exit');

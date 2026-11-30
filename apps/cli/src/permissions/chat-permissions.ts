@@ -244,7 +244,7 @@ export function readPermissions(deps: PermissionsDeps): PermissionsSnapshot {
       // The command as the card's title showed it. Nothing is stripped from it here: the sheet shows a control, a bidi override or a
       // tab as a visible token, which a strip would have hidden.
       text: bounded(scrubbedCommandDisplay(approval.argv)),
-      // Whether a remembered grant covers the command NOW: the only thing that keeps `auto` running it after the approval is withdrawn.
+      // A project grant may also cover the command after this session approval is withdrawn.
       alsoRemembered: deps.grants?.matches(approval.argv) === true,
     }),
   );
@@ -306,9 +306,7 @@ const sameArgv = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((element, index) => element === b[index]);
 
 /**
- * Take a remembered command back, by the grant's identity. The answer says what was withdrawn and what that changes, and says nothing a mode
- * could contradict: it names `auto` only for what `auto` does (a withdrawn grant no longer exempts a command there), and where a session
- * approval of the same command still stands it says that approval stands, because it keeps the command approved in every mode that asks.
+ * Take a remembered command back by the grant's identity. Other applicable approvals still govern future calls.
  */
 export function withdrawProjectGrant(row: ProjectGrantRow, deps: PermissionsDeps): WithdrawAnswer {
   const grants = deps.grants;
@@ -322,7 +320,7 @@ export function withdrawProjectGrant(row: ProjectGrantRow, deps: PermissionsDeps
     if (result.reason === 'no-such-grant') return note('That row was already withdrawn.');
     return failed(WITHDRAW_FAILURES[result.reason] ?? FALLBACK_FAILURE);
   }
-  // A Remember in this chat also left a session approval; it goes with the grant, or the command would keep running unasked here.
+  // A Remember in this chat also left a linked session approval. Revocation removes the linked approval too.
   let dropped = 0;
   for (const id of result.ids) dropped += deps.session?.forgetCommandsByGrant?.(id) ?? 0;
   // The approvals THIS grant covered are those that matched before and match no more; of them, the ones still in the cache are plain
@@ -334,8 +332,8 @@ export function withdrawProjectGrant(row: ProjectGrantRow, deps: PermissionsDeps
   if (remaining)
     return note('Withdrawn, but a session approval of it remains: it is still approved here.');
   return dropped > 0
-    ? done('Withdrawn, with its session approval. It needs approval again.')
-    : done('Withdrawn. Auto mode asks about it again.');
+    ? done('Remembered command and its session approval withdrawn.')
+    : done('Remembered command withdrawn.');
 }
 
 /** Take a session approval back, by its exact argv. */
@@ -350,7 +348,7 @@ export function withdrawSessionApproval(
   // A remembered grant that covers the command keeps `auto` running it unasked, so the sentence says so instead of promising a question.
   return covered
     ? note('Session approval withdrawn. It is still remembered; auto may run it unasked.')
-    : done('Session approval withdrawn. It needs approval again.');
+    : done('Session approval withdrawn.');
 }
 
 /** The port a host opens the sheet with, over the store and the cache it already holds. */

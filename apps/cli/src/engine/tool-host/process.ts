@@ -3,7 +3,12 @@ import type { BigIntStats } from 'node:fs';
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
-import type { PreparedCommandFacts, ProcessCapability, ProcessResult } from '@relavium/core';
+import type {
+  PreparedCommand,
+  PreparedCommandFacts,
+  ProcessCapability,
+  ProcessResult,
+} from '@relavium/core';
 import { isForbiddenDeclaredEnvKey, type AbortSignalLike } from '@relavium/shared';
 
 import { findOnPath } from '../find-on-path.js';
@@ -140,28 +145,51 @@ export function createNodeProcessCapability(
     prepareCommand: async (command, args, declaredEnv, opts, signal) => {
       throwIfAborted(signal);
       assertSafeDeclaredEnv(declaredEnv);
+      const scopeRoots = (): readonly string[] => {
+        if (config.fsPolicy === undefined) return [];
+        try {
+          return fsPolicyScopeRoots(config.fsPolicy, config.workspaceDir, 'project');
+        } catch {
+          throw new ProcessDeniedError(
+            'the working directory is unavailable under the admitted file policy',
+          );
+        }
+      };
+      const roots = scopeRoots();
       const cwd = await jailCwd(config.workspaceDir, opts.cwd);
       const workspace = await realpath(config.workspaceDir);
+      const unavailable = (reason: string): PreparedCommand => ({
+        facts: Object.freeze({ cwd, executableTrusted: false, operands: 'unknown' }),
+        dispatch: (signal) => {
+          throwIfAborted(signal);
+          return Promise.reject(new ProcessDeniedError(reason));
+        },
+      });
       let selected: string;
       try {
         selected = await resolveExecutable(command);
       } catch (error) {
-        if (error instanceof ProcessDeniedError) return undefined;
+        if (error instanceof ProcessDeniedError) return unavailable(error.message);
         throw error;
       }
+      const invocationPath = resolve(cwd, selected);
+      const unavailableReason =
+        'the executable or working directory was unavailable during inspection';
       let executable: string;
       let identity: BigIntStats;
       let cwdIdentity: BigIntStats;
+      let invocationIdentity: BigIntStats | undefined;
       try {
-        executable = await realpath(resolve(cwd, selected));
-        [identity, cwdIdentity] = await Promise.all([
+        executable = await realpath(invocationPath);
+        [identity, cwdIdentity, invocationIdentity] = await Promise.all([
           stat(executable, { bigint: true }),
           stat(cwd, { bigint: true }),
+          invocationPath === executable ? undefined : lstat(invocationPath, { bigint: true }),
         ]);
       } catch {
-        return undefined;
+        return unavailable(unavailableReason);
       }
-      if (!identity.isFile() || !cwdIdentity.isDirectory()) return undefined;
+      if (!identity.isFile() || !cwdIdentity.isDirectory()) return unavailable(unavailableReason);
       const argv = [command, ...args];
       const inputs = commandOperands(argv);
       const structural =
@@ -178,12 +206,8 @@ export function createNodeProcessCapability(
       if (isAbsolute(selected) && !/\.(?:bat|cmd)$/iu.test(executable)) {
         try {
           const checkout = await containingCheckout(cwd);
-          const extra =
-            config.fsPolicy === undefined
-              ? []
-              : fsPolicyScopeRoots(config.fsPolicy, config.workspaceDir, 'project');
-          trusted = ![workspace, checkout ?? workspace, ...extra].some((root) =>
-            pathUnder(root, executable),
+          trusted = ![workspace, checkout ?? workspace, ...roots].some(
+            (root) => pathUnder(root, executable) || pathUnder(root, invocationPath),
           );
         } catch {
           // A command with no trustworthy workspace facts must ask.
@@ -199,9 +223,17 @@ export function createNodeProcessCapability(
       const ownedArgs = [...args];
       const env = { ...minimalBaseEnv(), ...declaredEnv };
       const recheck = async (): Promise<void> => {
-        const [current, currentCwd] = await Promise.all([
+        scopeRoots();
+        if (
+          admitted &&
+          !(await checkOperandPaths(operandRoot, cwd, inputs, structural, config.fsPolicy))
+        )
+          throw new ProcessDeniedError('a command operand changed after it was inspected');
+        const [current, currentCwd, currentInvocation, resolvedInvocation] = await Promise.all([
           stat(executable, { bigint: true }),
           stat(cwd, { bigint: true }),
+          invocationIdentity === undefined ? undefined : lstat(invocationPath, { bigint: true }),
+          realpath(invocationPath),
         ]).catch(() => {
           throw new ProcessDeniedError(
             'the executable or working directory changed after inspection',
@@ -209,27 +241,23 @@ export function createNodeProcessCapability(
         });
         if (
           !current.isFile() ||
-          current.dev !== identity.dev ||
-          current.ino !== identity.ino ||
-          current.size !== identity.size ||
-          current.mtimeNs !== identity.mtimeNs ||
-          current.ctimeNs !== identity.ctimeNs
+          resolvedInvocation !== executable ||
+          !sameExecutable(identity, current) ||
+          (invocationIdentity !== undefined &&
+            (currentInvocation === undefined ||
+              !sameExecutable(invocationIdentity, currentInvocation)))
         )
           throw new ProcessDeniedError('the executable changed after it was inspected');
         if (currentCwd.dev !== cwdIdentity.dev || currentCwd.ino !== cwdIdentity.ino)
           throw new ProcessDeniedError('the working directory changed after inspection');
-        if (
-          admitted &&
-          !(await checkOperandPaths(operandRoot, cwd, inputs, structural, config.fsPolicy))
-        )
-          throw new ProcessDeniedError('a command operand changed after it was inspected');
       };
       return {
         facts,
         dispatch: (signal) =>
           runChild({
-            executable,
-            argv0: selected,
+            // Script interpreters receive the executable spelling from the kernel. Preserve it
+            // after checking that it still identifies the same program.
+            executable: selected,
             args: [...ownedArgs],
             env,
             cwd,
@@ -332,14 +360,24 @@ async function checkOperandPaths(
   ).every((allowed) => allowed);
 }
 
+function sameExecutable(before: BigIntStats, after: BigIntStats): boolean {
+  return (
+    before.dev === after.dev &&
+    before.ino === after.ino &&
+    before.size === after.size &&
+    before.mtimeNs === after.mtimeNs &&
+    before.ctimeNs === after.ctimeNs
+  );
+}
+
 interface RunChildOptions {
   readonly executable: string;
-  readonly argv0?: string;
   readonly recheck?: () => Promise<void>;
   readonly args: string[];
   readonly env: Record<string, string>;
   readonly cwd: string;
   readonly timeoutMs: number;
+  readonly readDeadline?: number;
   readonly maxBufferBytes: number;
   readonly signal: AbortSignalLike | undefined;
   readonly nativeProcesses: NativeProcessController;
@@ -360,15 +398,18 @@ export function createGitReadLauncher(
     args: string[],
     cwd: string,
     profile: Readonly<Record<string, string>>,
-    timeoutMs: number,
+    deadline: number,
     signal: AbortSignalLike | undefined,
+    recheck: () => Promise<void>,
   ): Promise<CapturedProcessResult> =>
     captureChild({
       executable,
       args,
       cwd,
       env: { ...minimalBaseEnv(), ...profile },
-      timeoutMs,
+      timeoutMs: Math.ceil(deadline - performance.now()),
+      readDeadline: deadline,
+      recheck,
       maxBufferBytes: DEFAULT_MAX_BUFFER_BYTES,
       signal,
       nativeProcesses,
@@ -387,10 +428,15 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
       throw new ProcessDeniedError(WINDOWS_TEARDOWN_UNAVAILABLE_MESSAGE);
     throw cause;
   });
+  let timeoutMs = opts.timeoutMs;
   try {
     throwIfAborted(opts.signal);
     if (opts.recheck !== undefined) await opts.recheck();
     throwIfAborted(opts.signal);
+    if (opts.readDeadline !== undefined) {
+      timeoutMs = Math.floor(opts.readDeadline - performance.now());
+      if (timeoutMs < 1) throw new ProcessCapabilityError('Git inspection timed out');
+    }
     native.assertAdmitting();
   } catch (cause) {
     native.abandon();
@@ -404,7 +450,6 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     let child: ChildProcess;
     try {
       child = spawn(opts.executable, opts.args, {
-        ...(opts.argv0 === undefined ? {} : { argv0: opts.argv0 }),
         cwd: opts.cwd,
         env: opts.env,
         shell: false, // SECURITY: no shell — no metacharacter/quoting injection (the command was authorized by the engine: the allowlist or the person)
@@ -432,7 +477,7 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
       if (child.exitCode !== null || child.signalCode !== null) return;
       timedOut = true;
       void native.stop();
-    }, opts.timeoutMs);
+    }, timeoutMs);
 
     const onAbort = (): void => {
       aborted = true;

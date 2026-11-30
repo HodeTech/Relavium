@@ -225,14 +225,10 @@ Neither is reachable by the model: the manifest is a CLI projection, not a tool.
 
 ## The command card
 
-A command reaches the person as the approval card the chat already has
-([chat-session.md](chat-session.md#chat-modes--per-tool-approval-25e-adr-0057): docked, bounded, every affirmative
-chord behind the dwell, quiet, typeahead and lockout guards) — in `ask` and `accept-edits` every command, even an allowlisted
-or remembered one (only a *Session* answer given in the current chat removes the card there), and in `auto` every command except one the person
-remembered (while no file write recorded for the project is newer than the grant) or approved for this session; the repository's
-allowlist does not skip the card there — with the additions of
-[ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §1. The `!` escape and a model's
-`run_command` reach the same card; the `!` escape no longer sends anyone to a config file.
+The `!` escape and the model's `run_command` use the same docked approval card. The dwell, quiet, typeahead
+and lockout guards apply to affirmative chords. The policy checks [command classes](#command-classes) first.
+Eligible session and verify grants apply in every mode that shows cards, while a fresh Remember grant
+can also apply in `auto`. The card shows the repository allowlist as standing information.
 
 **What the card shows.**
 
@@ -240,24 +236,13 @@ allowlist does not skip the card there — with the additions of
   (`cat 'a b'`) and `["cat","a","b"]` (`cat a b`) never read alike, a leading or trailing space and an empty argument are
   visible, and a line too long for the title rows is a **shortened target**, which keeps **every approving answer locked**
   until the person has read it all in the full view (`[v]`).
-- One bare row per argument, the program first (the rows carry no labels; an empty argument reads `(empty)`), so each is
-  delimited on its own line. A title that wraps continues under the command (indented by the verb), never at the margin of the
-  argument rows. A command whose rows do not all fit the card (six elements fit at 80×24, with every answer, and a refusal note
-  does not take a row from them) says `⚠ N rows of this command are not shown — press [v]` and offers only *Once* there, because
-  *This session* and *Remember* (where either is offered at all) need every row on screen. The card adds `; This session and Remember
-  are offered only while every row is on screen` when it would otherwise offer *This session* or *Remember*, and the sentence ends at
-  `[v]` when it would offer neither. The sentence names both answers even where one of them is withheld for another reason (a code
-  carrier gets no *Remember*, and nor does a command a grant already covers; the card's own warning and its answer row say so). That holds in the full view too:
-  it lists every row and offers them while the whole command fits on its first page (about eight elements at 80×24, more on a taller
-  terminal); a longer command can be answered *Once* only.
-- `Standing: on this project’s allowlist | remembered for this project | not pre-approved` (the allowlist is the project’s
-  file, not the person’s; a remembered command in `auto` after a file write says `remembered for this project; asks because
-  files changed this session`, or, when the write was recorded in an earlier chat, `remembered for this project; asks because
-  files changed since`; the person's grant outranks the allowlist on this row when both hold), and `Runs in: <directory>` (the session workspace the host pins; never model-supplied; the two
-  share one row while the directory keeps room to say where it is), then the warnings that apply, one row each, each worded as a
-  fact and neither ever refusing a command: `⚠ Runs code: a shell, an inline script or a wrapper. Remember is not offered.` (a *code
-  carrier*, below) and `⚠ Names a protected path (its output goes to the model). Allow once only.` A command card has no
-  tool-identity row: its title already says `Run`, and the rows that are not shown are named in the warnings.
+- One row per argument, with the program first and empty arguments shown as `(empty)`. The card reserves space for the
+  mode, reason and any kind scope. When the remaining rows do not hold the command, it says how many rows are hidden
+  and offers `[v]` for the full view. Standing-grant answers require the complete command to fit on the current page.
+- `Standing` shows the project's allowlist, the person's remembered grant or the absence of pre-approval. A stale
+  remembered grant reports the file change that makes it ask. `Runs in` shows the host's pinned working directory.
+  The card uses the closed [reason row](#the-mode-label-and-the-reason-row) for C3, F and protected paths, and shows the
+  [kind scope](#the-verify-kind) on a C1 card.
 - Secret-shaped spans are masked, labelled (`N masked values in this command`) and counted by the existing masking, **plus every span
   the engine's event preview of the same command masks** (`secretShapedRanges`, [tool-registry.md](../shared-core/tool-registry.md)): the
   two scrubbers do not recognize the same shapes (`password=…`, `--api_key=…`, `secret=…`), and what the event hides the card, its
@@ -285,8 +270,9 @@ allowlist does not skip the card there — with the additions of
 | Answer | Key | Offered when |
 |--------|-----|--------------|
 | Once | `Ctrl+Y` | a card that can be shown; locked until every requirement to read it is met (a shortened target, a masked span) |
-| Allow this session | `Ctrl+G`, then Enter | the command names no protected path, and the page shows the whole command (the card, or the full view) |
-| Allow + remember | `Ctrl+O`, then Enter | the store can write one (key usable, file readable and writable, room under the bounds), the command is not a code carrier, names no protected path, is not covered by a grant that stands (a listed command is offered it; a grant a later file write outdated is offered it to renew), and the page shows the whole command |
+| Allow this session | `Ctrl+G`, then Enter | the card offers an exact session approval and the current page shows the whole command |
+| Allow this kind this session | `Ctrl+G`, then Enter | the card offers the verify kind and the current page shows the whole command |
+| Allow + remember | `Ctrl+O`, then Enter | the store can write one (key usable, file readable and writable, room under the bounds), the command is eligible for a standing grant after classification and is not covered by a grant that stands (a listed command is offered it; a grant a later file write outdated is offered it to renew), and the page shows the whole command |
 | Deny | `Ctrl+N` | always, even on a blocked card; a denial returns to the model |
 | Deny with a reason | `Ctrl+R` | on a card that can be shown; the denial returns to the model with the person's words |
 | Stop | `Esc` or `Ctrl+C` | at the card and outside a text box (in the reason box or a search box `Esc` only closes the box); rejects the call and stops the turn (only `Ctrl+C` also starts the exit window). On the full view `Esc` only steps back to the card, answering nothing, and `Ctrl+C` stops |
@@ -324,15 +310,15 @@ version digits ignored (`python3.12` and `node22` are `python` and `node`). The 
   `exec`, `command`, `ssh`, `watch`, `busybox`, `toybox`, `wsl`, and `find` with `-exec`, `-execdir`, `-ok` or `-okdir`; the wrapped command is not
   parsed, the wrapper is flagged.
 
-A code carrier is answered Once or This session: Remember is not offered, and its card says so. The table does not catch everything (`make`,
+A code carrier requires Once. Its card states why it asks each time. The table does not catch everything (`make`,
 `npm run`, a `git` alias, `awk`, `vim -c` carry code too).
 
 **A protected path.** An argument — and the text after the first `=` or `:` of any argument (`--flag=value`, `KEY=value`,
 `git show HEAD:.env`, `host:.ssh/id_rsa`), after a leading `@` (`curl -d @.env`) or after an attached one-letter option (`-d@.env`) —
 resolved lexically against the working directory is a path the file tools' read floor would refuse (`.env`, `.ssh`, `.aws`, `.docker/config.json`, credential dotfiles,
 `.relavium`) or the write floor protects (`.git`, startup files). The program's own name and a flag are not paths (a workspace that itself sits under a credential directory would otherwise put the
-warning on every command). The card says so (`⚠ Names a protected path (its output goes to the model). Allow once only.`) and the only
-answer that approves is *Once*. Nothing is resolved on disk and no shell expansion is imagined: the command is spawned without a shell.
+warning on every command). The card offers *Once*. The host also checks the physical operands admitted by the C1 and F grammars.
+The process host passes argv directly to the executable.
 
 <a id="in-the-chat-permissions-a-sheet"></a>
 
@@ -349,7 +335,7 @@ This project · remembered (2)
 
 This session · approved (1)
   git status                                   (also remembered)
-Press [d] to withdraw it: auto mode will ask about this command again.
+Press [d] to withdraw the remembered approval.
 ↑/↓ select · [d] / Del withdraw (then Enter) · Esc close
 ```
 
@@ -358,7 +344,7 @@ The sketch shows the lists (the popup's top edge reads `/permissions` and `from 
 ```text
 Withdraw this remembered command?
   npm, 1 argument (remembered 2026-11-19 12:00Z)
-Auto mode will ask about this command again.
+Future calls use any other applicable approvals.
 Withdrawing only narrows what runs without asking.
 Enter withdraw · Esc keep
 ```
@@ -368,7 +354,7 @@ Enter withdraw · Esc keep
 - **Rows.** A remembered row shows the label the store can give (a program's name only where it could be named without risking a credential, and the argument count: `npm, 1 argument`) and when it was remembered, to the minute (UTC) so two grants of one program can be told apart — never an argument. A session row shows the approved command, quoted and **scrubbed by the same function the command card's title uses** (`scrubbedCommandDisplay`), cut to 400 characters once when the popup loads. Every row, the question that names it and the announcement are drawn with each control, invisible or `<` character shown as a visible `<U+…>` or `<TAB>` token, as the card shows it (nothing is stripped first), and then through the popups' one scrub (secrets masked, host glyphs blanked, answer chords and key tokens made inert). A session row is marked `(also remembered)` when a remembered grant covers the command **now** (the store is asked; a link a *Remember* once made proves nothing, the grant may have been revoked elsewhere). There are no row numbers: the cursor is the selection.
 - **Surfaces.** A chat's popup shows both sections under the note `<mode> mode · …`; the Home's (the bare Home's `/permissions` and a bare `relavium permissions` on a terminal, below) shows the project's section and the repository's allowlist read-only, with no session section and no mode. The note says what the mode does with the two kinds of row, and matches the mode table of [ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §1: in `ask` and `accept-edits` `Session-approved commands run unasked here; a remembered one still asks.`; in `auto` `Auto runs approved commands; remembered ones ask again after a file write.`; in `plan` `Plan mode refuses every command; nothing here runs.`; with no chat, `Only auto mode runs a remembered command unasked, in a chat in this project.` (a remembered command in a fresh chat; a *Remember* also approves it for the chat it was made in). An empty list says what to do (`Nothing is remembered for this project. Press [Ctrl+O] on a command card, then Enter, to remember one.`; `plan` has no cards and says only that nothing is remembered), and a popup with nothing to select offers only `Esc close`.
 - **Keys, and typing.** `↑`/`↓` move over the rows, `PgUp`/`PgDn` page and `Home`/`End` jump. `d`, `Delete` or `Backspace` **arms** the highlighted row (the legend names `[d] / Del`; Backspace arms too and is not on it); `Enter` withdraws it. A person who types `/permissions`, `Enter` and goes on typing must not withdraw a grant by accident (a typed line that ends in `d`, then `Enter`, is two steps), and a gap between keys cannot tell typing from choosing, so the rule is about *what* was typed: **once any key that is not navigation has reached the popup since it opened, `d` arms nothing until an arrow key** (or a page key, `Home` or `End`) says the person is choosing a row; a refused `d` says `Nothing withdrawn: a key was typed.` and what to do. On top of that a `d` or an `Enter` in the popup's first half second is dropped without a word (the popup's opening guard, [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §3), and **`Enter` withdraws only between 0.8 s and 10 s after the question's frame was on screen** (the approval card's own minimum, counted from the acknowledged frame, not from the key that armed it), after a quiet gap, outside the lockout of a key that answered something before, and only unmodified (an `Esc` then `Enter` inside a terminal's escape window arrives as `Meta+Enter`). While the 0.8 s holds, the question's legend reads `Enter withdraw (wait) · Esc keep`. An `Enter` that does not count, or a window that ran out, drops the question and says `Nothing withdrawn: too soon. [d] asks again.` (or `time ran out`); an `Enter` that reaches a question always follows a deliberate `d`, so neither it nor the withdrawal it makes counts as typing, and the next `d` arms again. A paste, a letter or any other key that is not navigation disarms the question and counts as typing; an arrow key moves nothing on the question and keeps it. `Esc` keeps the row (back to the lists) and, on the lists, closes the popup; `Ctrl+C` closes the whole popup from either state; neither closing key ever withdraws, and nothing is added or edited here: a grant is a digest of an exact argv, and one can only be made on a command card.
-- **The question** names the row and what withdrawing it does: for a remembered row `Withdraw this remembered command?`, its label and its minute, and `Auto mode will ask about this command again.`; for a session row `Withdraw this session approval?`, the scrubbed command (wrapped, at most six rows, the last ended with `…`) and `This command will need approval again.`, or, when a remembered grant also covers it, `The project still remembers it: auto may still run it.`; and always `Withdrawing only narrows what runs without asking.` The highlighted row's effect under the lists reads, for a remembered row, `Press [d] to withdraw it: auto mode will ask about this command again.`, for a session row `Press [d] to withdraw it: this command will need approval again.`, and for a session row a remembered grant also covers `Press [d] to withdraw the session approval; the project still remembers it.`
+- **The question** names the row and what withdrawing it does: for a remembered row `Withdraw this remembered command?`, its label and its minute, and `Future calls use any other applicable approvals.`; for a session row `Withdraw this session approval?`, the scrubbed command (wrapped, at most six rows, the last ended with `…`) and `Future calls use any other applicable approvals.`, or, when a remembered grant also covers it, `The project still remembers it: auto may still run it.`; and always `Withdrawing only narrows what runs without asking.` The highlighted row's effect under the lists reads, for a remembered row, `Press [d] to withdraw the remembered approval.`, for a session row `Press [d] to withdraw this session approval.`, and for a session row a remembered grant also covers `Press [d] to withdraw the session approval; the project still remembers it.`
 - **After a withdrawal** the popup goes back to the lists, read again, and the result is said on the host's channel (one notification that outlives the popup, never the transcript): `Withdrawn: npm, 1 argument`, `Withdrawn, with a note: …` or `Not withdrawn: …`, the command cut to fit and never the lead. What the store said that the lists alone do not show is a row above them, `Note: …` for what the person needs to know and is neither a success nor a failure (a row that was already gone, `That row was already withdrawn.`; a session approval left standing, `Withdrawn, but a session approval of it remains: it is still approved here.`; a session row a remembered grant still covers, `Session approval withdrawn. It is still remembered; auto may run it unasked.`) and `Not withdrawn: …` for one that could not be made; a plain success adds no row, because the row is gone from the lists. Withdrawing a remembered row also takes the session approval its *Remember* linked to it (only the approvals *this* grant covered count: another remembered command's approval does not).
 - **Withdrawing is by identity.** A remembered row is held by its grant `id` and a session row by its exact argv. The store is read again before a project withdrawal; a row that is gone says `That row was already withdrawn.` and the lists reload. Two records of one argv are one grant and both are withdrawn. Withdrawing a remembered row also takes this chat's linked session approval; a plain session approval of the same command stays, and the answer says it does.
 - **Failures.** A store that cannot be read shows its fixed sentence (`The OS keychain is not available…`, `The remembered-commands file could not be read…`) in place of the rows, and the session section still works; a withdrawal that cannot be written leaves the row and says so (`The remembered-commands file could not be written, so nothing was withdrawn.`). A port that cannot be read at all (a defect, not a store state) opens the popup in an error state (`Could not read the permissions.`, with `Close this and try again.`), and one that cannot be read again after a withdrawal says `Could not read the permissions again.` rather than leave a stale list on screen.
@@ -437,7 +423,7 @@ A positive match: **all** of G-1 to G-8 hold; anything else is not C1.
 
 | Rule | Requirement |
 |------|-------------|
-| G-1 | `argv[0]` is a bare name (`^[A-Za-z0-9._+-]{1,64}$`) that resolves, through the ambient PATH, to an absolute path **outside the workspace root**. A path, a relative PATH entry, resolution inside an admitted worktree or no resolution leaves the command in C2. Spawn receives the same real executable from the host and rechecks its identity. The card uses its ordinary C2 reason |
+| G-1 | `argv[0]` is a bare name (`^[A-Za-z0-9._+-]{1,64}$`) that resolves, through the ambient PATH, to an absolute path **outside the workspace root**. A path, a relative PATH entry, resolution inside an admitted worktree or no resolution leaves the command in C2. The host rechecks the original invocation spelling and its resolved executable just before dispatch. An unresolved C2 preparation stays refused for that call |
 | G-2 | the program and verb are in the table below, exact and case-sensitive: no abbreviation (`npm t`), alias or short-option cluster |
 | G-3 | flags are a **closed set per program**, value-less unless the table gives a value class; a flag outside it makes the argv C2. The sets never contain a flag that selects a configuration, plugin, loader, require, exec or script path, a flag that writes (`--fix`, `--write`, `-u`) or one that does not terminate (`--watch`, `-w`) |
 | G-4 | operands are plain relative paths: `[A-Za-z0-9_./-]`, no leading `-`, no `..`, not absolute, no `~`, lexically under the working directory, and `namesProtectedPath` false. Existing operands must also resolve through the host read floor to the admitted workspace. An absent operand is checked through its nearest existing parent; for the closed Go subtree form the host checks the directory before the suffix. A physical protection or scope refusal takes the Once-only command card before any grant can be used. The charset excludes `=`, `:` and `@`, so `VAR=value`, `HEAD:.env`, `@file` and `host:path` cannot be operands. **At most 8 operands**, inside G-7's 16 elements |
@@ -711,13 +697,13 @@ the 20 latest decisions with the report's navigation keys, and press `Esc` to re
 
 | Section | Rows | Withdrawable |
 |---------|------|--------------|
-| `This session · kinds allowed (n)` | the verify kind: live, or `paused by an edit HH:MM UTC` when the epoch moved | yes: `[d]` then Enter, the same two-step guarded withdrawal; the effect line reads `Press [d] to withdraw it: the next verify command asks again.` |
-| `This session · tools allowed (n)` | one row per tool id that a tool-level `Ctrl+G` answer allowed (until now invisible), labelled with the label from the shared approval tool presentation, with `<tool> calls` as the fallback | yes, by tool id; the effect line reads `Press [d] to withdraw it: <tool> calls ask again.` |
+| `This session · kinds allowed (n)` | the verify kind: live, or `paused by an edit HH:MM UTC` when the epoch moved | yes: `[d]` then Enter, the same two-step guarded withdrawal; the effect line reads `Press [d] to withdraw the verify grant. Future calls use any exact approval.` |
+| `This session · tools allowed (n)` | one row per tool id that a tool-level `Ctrl+G` answer allowed (until now invisible), labelled with the label from the shared approval tool presentation, with `<tool> calls` as the fallback | yes, by tool id; the effect line reads `Press [d] to withdraw this tool approval.` |
 | `Recent decisions` | the last 20 rows of [the record](#the-decision-record), newest first, with the total and a statement that command text is never stored here | read-only report |
 
 **How the note composes (the one rule).** The note line **keeps its mode sentence** (the table of the section above), and for `auto` with OS confinement active the confinement sentence `Auto runs commands confined, or as you approved them.` **replaces** the mode sentence in that line; every other combination keeps today's sentence. `Session approvals end on /clear, a model change or resume.` is **its own dim row** directly under the note line, never a part of it, in every mode and under every confinement state. Under the note and that row the popup carries the OS-confinement section, whose words are listed [below](#confinement-in-auto-and-the-escalation-card) (on, off, or unavailable with a closed reason), and one line `Reviewer: off | shadow | on · <model>`, where `<model>` reads `session model` for the default and the catalog id otherwise ([unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md); a dim second line may add the call count, *proposed — OD-P3*).
 Grants are made on cards. For old grants whose recorded program alone establishes a C3 reason, the project list shows the
-fixed Once-only reason. Grants that need argv to classify get the general project note. The current command rules are applied
+remembered date and a Once-only indicator with its own explanation. Grants that need argv to classify get the general project note. The current command rules are applied
 to the full argv when it is proposed, and the project list keeps withdrawal available.
 
 ```text
@@ -734,7 +720,7 @@ to the full argv when it is proposed, and the project list keeps withdrawal avai
  › verify · tests, lint, type checks, builds     paused by an edit 14:02
  This session · tools allowed (1)
    write_file · every file edit asked about
- Press [d] to withdraw it: the next verify command asks again.
+ Press [d] to withdraw the verify grant. Future calls use any exact approval.
  ↑/↓ select · [d] / Del withdraw (then Enter) · [r] recent decisions · Esc close
 ─────────────────────────────────────────────────────────────────────────
 ```

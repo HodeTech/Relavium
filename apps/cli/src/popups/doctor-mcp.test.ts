@@ -99,8 +99,6 @@ describe('the deep tier in a chat reports MCP and contacts only what its line na
       agentMcpServers: [{ id: 'files' }],
       mcpSkipped: [{ server: 'files', name: 'delete', reason: 'not in allowlist' }],
     });
-    const git = probes.toolHost.git;
-    if (git === undefined) throw new Error('Expected the local Git probe');
     const r = doctorRig();
     r.open({
       probes: {
@@ -110,8 +108,6 @@ describe('the deep tier in a chat reports MCP and contacts only what its line na
         // (the one documented cast: a real manager or transport would connect, which is what this test must not need).
         toolHost: {
           ...probes.toolHost,
-          // The local Git version probe has its own tests. The process spy here witnesses the MCP tier.
-          git: { ...git, availability: () => Promise.resolve('ready') },
           mcp: manager as unknown as NonNullable<ToolHost['mcp']>,
           egress: transport as unknown as NonNullable<ToolHost['egress']>,
         },

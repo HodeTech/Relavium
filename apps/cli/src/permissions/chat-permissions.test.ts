@@ -337,7 +337,7 @@ describe('withdrawProjectGrant', () => {
 
   it('withdraws by the grant’s identity and says what it changes, in a sentence that fits one row whatever the label', () => {
     const d = deps({});
-    expect(withdrawProjectGrant(row, d)).toEqual(done('Withdrawn. Auto mode asks about it again.'));
+    expect(withdrawProjectGrant(row, d)).toEqual(done('Remembered command withdrawn.'));
     expect(d.revokeById).toHaveBeenCalledWith('a');
   });
 
@@ -347,9 +347,19 @@ describe('withdrawProjectGrant', () => {
       linked: [{ argv: ['npm', 'test'], grantId: 'a-twin' }],
     });
     expect(withdrawProjectGrant(row, d)).toEqual(
-      done('Withdrawn, with its session approval. It needs approval again.'),
+      done('Remembered command and its session approval withdrawn.'),
     );
     expect(d.cache.commandApprovals()).toEqual([]);
+  });
+
+  it('withdraws a remembered verify command while leaving the live kind applicable', () => {
+    const d = deps({ linked: [{ argv: ['npm', 'test'], grantId: 'a' }] });
+    d.cache.allowVerify(d.cache.writeEpoch);
+    expect(withdrawProjectGrant(row, d)).toEqual(
+      done('Remembered command and its session approval withdrawn.'),
+    );
+    expect(d.cache.commandApprovals()).toEqual([]);
+    expect(d.cache.verifyKind()).toBe('live');
   });
 
   it('does not promise a question while a plain session approval of the same command still stands: it runs unasked in every mode', () => {
@@ -376,7 +386,7 @@ describe('withdrawProjectGrant', () => {
       live.delete('npm test');
       return { ok: true, id: 'a', ids: ['a'], program: 'npm', args: 1 };
     });
-    expect(withdrawProjectGrant(row, d)).toEqual(done('Withdrawn. Auto mode asks about it again.'));
+    expect(withdrawProjectGrant(row, d)).toEqual(done('Remembered command withdrawn.'));
     expect(d.cache.commandApprovals().map((a) => a.argv)).toEqual([['git', 'status']]);
     // And with a plain approval of A's own command standing beside B's, the answer does say so.
     const live2 = new Set(['npm test', 'git status']);
@@ -407,7 +417,7 @@ describe('withdrawProjectGrant', () => {
       return { ok: true, id: 'a', ids: ['a'], program: 'npm', args: 1 };
     });
     expect(withdrawProjectGrant(row, d)).toEqual(
-      done('Withdrawn, with its session approval. It needs approval again.'),
+      done('Remembered command and its session approval withdrawn.'),
     );
     expect(d.cache.commandApprovals().map((a) => a.argv)).toEqual([['git', 'status']]);
   });
@@ -422,12 +432,12 @@ describe('withdrawProjectGrant', () => {
       live.clear();
       return { ok: true, id: 'a', ids: ['a'], program: 'npm', args: 1 };
     });
-    expect(withdrawProjectGrant(row, d)).toEqual(done('Withdrawn. Auto mode asks about it again.'));
+    expect(withdrawProjectGrant(row, d)).toEqual(done('Remembered command withdrawn.'));
   });
 
   it('an unrelated session approval does not change the answer', () => {
     const d = deps({ session: [['git', 'status']], matches: () => false });
-    expect(withdrawProjectGrant(row, d)).toEqual(done('Withdrawn. Auto mode asks about it again.'));
+    expect(withdrawProjectGrant(row, d)).toEqual(done('Remembered command withdrawn.'));
   });
 
   it('says a row that is already gone is already withdrawn', () => {
@@ -458,6 +468,17 @@ describe('withdrawProjectGrant', () => {
 });
 
 describe('withdrawSessionApproval', () => {
+  it('withdraws the exact approval without claiming the live kind will ask again', () => {
+    const argv = ['npm', 'test'];
+    const d = deps({ session: [argv] });
+    d.cache.allowVerify(d.cache.writeEpoch);
+    expect(withdrawSessionApproval({ argv, text: 'npm test', alsoRemembered: false }, d)).toEqual(
+      done('Session approval withdrawn.'),
+    );
+    expect(d.cache.commandApprovals()).toEqual([]);
+    expect(d.cache.verifyKind()).toBe('live');
+  });
+
   it('withdraws by the exact argv, so a position that moved cannot name another command', () => {
     const d = deps({
       session: [
@@ -470,7 +491,7 @@ describe('withdrawSessionApproval', () => {
         { argv: ['cat', 'a', 'b'], text: 'cat a b', alsoRemembered: false },
         d,
       ),
-    ).toEqual(done('Session approval withdrawn. It needs approval again.'));
+    ).toEqual(done('Session approval withdrawn.'));
     expect(d.cache.commandApprovals().map((a) => a.argv)).toEqual([['cat', 'a b']]);
   });
 
@@ -482,9 +503,7 @@ describe('withdrawSessionApproval', () => {
     );
     // A Remember's link to a grant that has since been revoked elsewhere proves nothing: no grant covers it now.
     const gone = deps({ linked: [{ argv: ['npm', 'test'], grantId: 'a' }], matches: () => false });
-    expect(withdrawSessionApproval(row, gone)).toEqual(
-      done('Session approval withdrawn. It needs approval again.'),
-    );
+    expect(withdrawSessionApproval(row, gone)).toEqual(done('Session approval withdrawn.'));
   });
 
   it('asks the store before it forgets anything: a store that fails on the question leaves the approval where it was (security round 1)', () => {
@@ -523,7 +542,7 @@ describe('createPermissionsPort', () => {
     const entry = { kind: 'session', row: snapshot.session?.[0] } as const;
     if (entry.row === undefined) throw new Error('expected a session row');
     expect(port.withdraw({ kind: 'session', row: entry.row })).toEqual(
-      done('Session approval withdrawn. It needs approval again.'),
+      done('Session approval withdrawn.'),
     );
     expect(port.load().session).toEqual([]);
   });

@@ -989,9 +989,11 @@ workflow-API tightenings, cheap now because no workflow exists yet, never sold a
   and working directory for both classification and dispatch. A verify grant can run project code. It ends
   with its session and pauses on an approved file write. See the
   [permission contract](../reference/cli/command-permissions.md#the-c1-grammar).
-- Both Git read tools use the typed host capability, a pinned executable and checkout, and a fixed
-  read-only profile. Compare the path metadata from the publishing subprocess with the selected paths.
-  Filter sensitive paths and multiply linked working-tree files before returning path-bearing output.
+- Both Git read tools share the filesystem arm's admitted policy. Pin the executable and checkout,
+  disable Git transports and lazy fetches, and refuse working-tree reads with local includes or
+  external conversion filters. Revalidate identity and the total deadline before native entry.
+  Compare the path metadata from the publishing subprocess with the selected paths and apply the
+  read floor before returning path-bearing output.
   See the [Git tool contract](../reference/shared-core/built-in-tools.md#git_inspect--read-only-typed-git).
 - The approval measurement table stores closed labels and answers. An unavailable database leaves
   the decision in force. The full-screen approval bell emits one constant BEL byte through the terminal owner.

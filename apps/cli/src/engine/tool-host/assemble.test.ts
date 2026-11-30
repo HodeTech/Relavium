@@ -253,12 +253,11 @@ describe('assembleToolEnv', () => {
 });
 
 describe('wiredToolIds (advertise-filter)', () => {
-  // The arms are built by the real factory (lazy — no disk I/O until a method is called, and the filter only
-  // checks arm PRESENCE), so no unsafe casts. The workspace path is never touched here.
+  // The real factory pins the workspace. These tests inspect the advertised arms without dispatching work.
   const fsHost: ToolHost = assembleToolEnv({
     profile: 'workflow-read-write',
     fsScopeTier: 'sandboxed',
-    workspaceDir: '/tmp/relavium-advertise-filter',
+    workspaceDir: process.cwd(),
   }).host;
   const mcpHost: ToolHost = { ...fsHost, mcp: { call: () => Promise.resolve(undefined) } };
   const mcpCallDef = BUILTIN_TOOLS.find((d) => d.id === 'mcp_call');

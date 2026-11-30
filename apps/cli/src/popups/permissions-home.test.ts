@@ -48,7 +48,7 @@ function fakeProjectPort(
         ...current,
         project: { ok: true, rows: current.project.rows.filter((row) => row.id !== entry.row.id) },
       };
-    return { tone: 'done', text: 'Withdrawn. Auto mode asks about it again.' };
+    return { tone: 'done', text: 'Remembered command withdrawn.' };
   });
   const load = vi.fn(() => current);
   const port: PermissionsPort = { surface: 'project', load, withdraw };

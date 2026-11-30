@@ -111,6 +111,27 @@ describe('createNodeProcessCapability — execution', () => {
   );
 
   it.skipIf(process.platform === 'win32')(
+    'preserves the selected spelling for an executable script alias',
+    async () => {
+      const script = join(workspace, 'fixture-program');
+      await writeFile(script, '#!/bin/sh\nprintf "%s" "$0"\n', { mode: 0o700 });
+      await symlink(script, join(workspace, 'fixture-alias'));
+      const command = await proc().prepareCommand?.('./fixture-alias', [], {}, {});
+      expect(command).toBeDefined();
+      expect((await command?.dispatch())?.stdout).toBe('./fixture-alias');
+    },
+  );
+
+  it('holds the unavailable preparation result for the same call', async () => {
+    const path = join(workspace, 'fixture');
+    const command = await proc().prepareCommand?.(path, [], {}, {});
+    expect(command?.facts).toMatchObject({ executableTrusted: false, operands: 'unknown' });
+    await writeFile(path, 'ordinary fixture contents');
+    if (command === undefined) throw new Error('Expected a prepared refusal');
+    await expect(command.dispatch()).rejects.toThrow('unavailable during inspection');
+  });
+
+  it.skipIf(process.platform === 'win32')(
     'withholds operand admission for a multiply-linked workspace file',
     async () => {
       const fixture = join(workspace, 'first.txt');

@@ -99,9 +99,9 @@ export function assertObservedGroupRefusal({ platform, mode, result, observed, r
   if (preparations.length !== 0) {
     assert.deepEqual(
       preparations.map(({ phase }) => phase),
-      ['version', 'checkout'],
+      ['version', 'checkout', 'config'],
     );
-    assert.equal(preparation.size, 2);
+    assert.equal(preparation.size, 3);
     assert.ok(preparations.every(({ pid: prep }) => positivePid(prep) && prep !== pid));
   }
   const signals = observed.filter((item) => {
@@ -751,7 +751,8 @@ export async function assertInstalledNativeProcesses(context, { bootstrap = fals
       'Native offline control attempted a provider/keychain/forbidden service',
     );
     // Windows fatal/output modes each own a target plus a real helper; background owns only its target.
-    const prepSpawns = modes.filter((mode) => mode !== 'facility-refusal').length * 2;
+    // Every admitted mode proves the version, checkout and local configuration before status.
+    const prepSpawns = modes.filter((mode) => mode !== 'facility-refusal').length * 3;
     const expectedSpawns = (bootstrap && process.platform === 'win32' ? 5 : 3) + prepSpawns;
     assert.equal(
       observed.filter((call) => call.operation === 'native-owned-spawn').length,
