@@ -141,10 +141,12 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
     const proposal = 'The proposal includes a distinct violet title.';
     const quote = 'We prefer the same release checklist every time.';
     const calls: LlmRequest[] = [];
-    const resultOf = (request: LlmRequest | undefined, id: string) =>
+    const resultOf = (request: LlmRequest | undefined, id: string): unknown =>
       request?.messages
         .flatMap(({ content }) => content)
-        .find((part) => part.type === 'tool_result' && part.toolCallId === id);
+        .flatMap((part) =>
+          part.type === 'tool_result' && part.toolCallId === id ? [part.result] : [],
+        )[0];
     const use = (id: string, name: string, args: object) => {
       const chunks = toolUseTurn(id, name);
       chunks.splice(1, 0, {
@@ -185,10 +187,8 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
       },
     );
     expect(announced).toContain('Note saved · /notes');
-    expect(resultOf(calls[1], 'recall')?.result).toContain(body);
-    expect(resultOf(calls[2], 'propose')).toMatchObject({
-      result: 'Note queued for the user to review.',
-    });
+    expect(resultOf(calls[1], 'recall')).toContain(body);
+    expect(resultOf(calls[2], 'propose')).toBe('Note queued for the user to review.');
     expect(JSON.stringify(calls[3])).not.toContain(proposal);
     const savedRows = store.loadMessages('mode-record-0');
     const savedText = JSON.stringify(savedRows);
