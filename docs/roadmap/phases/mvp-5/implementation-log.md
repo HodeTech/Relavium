@@ -939,3 +939,11 @@ The detail legend fits all applicable action letters at 80 columns. Deletion use
 existing acknowledged `Enter` confirmation. Pending Notes now load after the first paint in
 standalone `chat --no-instructions` and in a Home chat with instruction files disabled, before any
 model turn. The startup regressions exercise both drivers with a pending proposal.
+
+The separate security sitting at `604da09d` found that an edited Inbox note had lost its guarded
+deletion action. Editing leaves it pending and changes its author to the operator. The popup now
+offers `[d]` for that state. The focused regression deletes an edited global draft from the Inbox
+after the acknowledged confirmation. It checks that the draft stays pending until removal. All
+eleven popup tests passed. Real macOS pseudoterminal runs at `604da09d` showed the counted tabs,
+the selection marker and the Notes disclosure at 80×24 and 100×30. Empty tabs now use a text row
+with no disabled-action suffix.
