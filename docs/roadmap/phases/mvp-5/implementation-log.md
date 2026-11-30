@@ -641,6 +641,28 @@ staged replacement, and distinguishing budget cuts from source skips. The instal
 adapter's offline transport verifies that two actual request bodies carry the approved text
 once in the user message. The saved transcript has no copy.
 
+### U3 closure review and security corrections
+
+A fresh functional and terminal review and the separate D64 security sitting at `9e40c7e2`
+found issues in the review displays and in `/init`'s directory custody. The diff, address
+findings and shortened report preview now apply the credential scrub to the complete source
+before they select displayed excerpts. The tests cover a credential whose identifying line is
+unchanged and a display prefix ending inside a credential. The card requires disclosure when
+the source summary is clipped, shows visible escapes for path tags, and puts diff text in its
+own inspection view. Instruction notices use the same author-text and legend scrub.
+
+`/context` exposes the seven environment facts and estimated share that the model receives.
+The environment identifies the work root and gives the working directory relative to that root.
+The report's clipboard includes the environment estimate. Token counts distinguish the source
+body and cut marker actually included from the larger allocation reserved for that source,
+including in the initial JSON event. Doctor reports skips and withdrawals with their reason.
+A confirmed project withdrawal updates the consent outcome as well as the next-turn projection.
+
+`/init` revalidates the reviewed directory's device and inode on both sides of exclusive open.
+It writes through the acquired descriptor, flushes the content, and checks the published file's
+identity again before approving it. Node's path-based open can still leave an empty file after
+a directory change between the preflight and open. A detected change saves no approval.
+
 ### U8 preliminary checkpoint evidence
 
 On the maintainer machine, arm64 macOS 27.0.1 build 26A434, a temporary HOME, workspace, scratch,
