@@ -274,6 +274,15 @@ folding. The exhaustive runtime parity check pins the terminal class across all 
 sanitiser keeps its separate tag, Braille and emoji treatment. The [security standard](../../../standards/security-review.md#u1-model-bound-context)
 now links the required review boundaries.
 
+The fresh engine and CLI/SDK cumulative pass on `875b41e1` reported no medium or higher findings.
+The separate security amendment check reproduced a throwing direct adapter observer, an asynchronous
+chain observer rejection, a provider wrapper whose unused metadata could prevent a send, and a budget
+rounding miss at an eligible high integer price. `a4749bc9` keeps the transport hook private to the
+chain's invocation, uses the already-read method identity and contains returned rejections. A forged
+public observer field stays inert on both direct methods. `32808b2c` keeps eligible cache arithmetic
+exact once the integer product exceeds the JavaScript safe range. The high-rate regression verifies
+that 7,897,683,434,661,007 microcents reserved covers 7,897,683,434,661,005 microcents settled.
+
 ### Catalog approval evidence
 
 The models.dev sync proposed the following additions to the published catalog. The table shows the
