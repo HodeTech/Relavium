@@ -890,3 +890,22 @@ later input arrives. Answers still submit, while the Notes evidence boundary dec
 answers. Typed and pasted single-line punctuation remain equivalent. The macOS CLI published
 the exact reviewed file with mode `0600` in both 80×24 terminal modes. The Windows runbook has
 separate rows for the Notes popup, export permission, cancellation and acknowledgement checks.
+
+The next rigor pass found that the shared editor cleaned coalesced typed chunks before the
+Notes provenance check on the landing, hosted and standalone composers and in a free-text
+question. All four check the original input against the cleaned editor text. Real mounted
+renderers verify that the message still reaches the chat and that removed controls cannot make
+joined text eligible evidence. The next clean submission remains eligible. The focused run
+passed 151 cases, plus the isolated Home shutdown test.
+
+The Home now reuses one checked Notes file cache across popup opens while its resolved Notes
+settings match. Each open still checks the current files and scope. In 25 macOS pseudoterminal
+opens at 80×24 with 200 Notes, p95 was 17.160 ms to the first popup frame and 31.640 ms to the
+loaded list. The first open took 23.358 ms to its frame and 50.687 ms to its loaded list. These
+figures include actual terminal rendering. The performance target in Unit 4 is first paint.
+
+Native ARM64 profiles passed on Linux GNU (glibc 2.28) and musl (1.2.5) using Node 22.0.0.
+Each passed the 52 Rust parent tests and all twelve Node cases, including the private export
+case, as the unprivileged fixture user. The macOS profile covered the native operation and both
+80×24 render modes. The Windows GNU cross-target check covers compilation. Native Windows
+ACL and console evidence remains in the [platform runbook](../../../runbooks/windows-interrupt-evidence.md#notes-mvp-5-unit-4).
