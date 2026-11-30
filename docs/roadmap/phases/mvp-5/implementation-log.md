@@ -289,6 +289,26 @@ receipts. Without the hint, the operator-price fixture reserves and settles 288,
 with the prior calculation. The host's U1 notification contracts require a synchronous return through
 the session, turn, chain and CLI builder boundaries. The compile-time tests pin that contract.
 
+### U1 local acceptance
+
+The [request foundation](unit-1-request-foundation.md) passed on a clean `development` tree at
+`39a9d0187b77c41931b5872fbfd554edbddda5a4` on 2026-11-30. The fresh engine and CLI/SDK reviews
+on this head and the separate security sitting found no remaining medium or higher findings.
+The complete local gate passed in 34 minutes. It ran the build, workspace validation in local and
+CI-mode environments, the offline smoke and wire checks, the usage, filesystem and secrets
+mutation suites, and enforced package coverage (444 files, 11,879 passed and 13 skipped).
+The multi-platform jobs `smoke:cli-package` and `check:map-controls` remain part of pull request
+CI. All six W7 controls rejected the mutation and passed after restoration on the same head.
+
+The offline installed one-shot baseline and candidate sent the same 1,531 request bytes
+(SHA-256 `3fa432029b83b385387bbe5ef568be32d557a490887ddb0f789298e08291e37c`) and no context event.
+A scripted Anthropic reply produced one context event before text in NDJSON and a single notice
+in the compiled PTY. The quiet `1fe6498d` runs measured 0.759 ms p95 added for 240 history entries
+and 0.059 ms p95 added for collecting the host environment. The earlier compiled PTY comparison
+on `875b41e1` measured at most 5.333 ms p95 added across the Home and chat warm and cold runs.
+The performance samples use those measured commits. The exact acceptance head verifies the
+synchronous observer contract and cache settlement corrections that followed.
+
 ### Catalog approval evidence
 
 The models.dev sync proposed the following additions to the published catalog. The table shows the

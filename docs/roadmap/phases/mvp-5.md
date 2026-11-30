@@ -1,6 +1,6 @@
 # MVP-5 — Context and parity, redesigned: instruction files, notes, skills, a fast auto flow, undo and OS confinement
 
-> Status: **U1 in progress — design accepted 2026-11-30.** ADR-0149 and ADR-0150 govern U1. Later ADRs retain their unit gates, including ADR-0156 after the confinement spike. [Current state](../current.md) owns roadmap progress.
+> Status: **U1 passed local acceptance on `development` on 2026-11-30.** ADR-0149 and ADR-0150 govern U1. Later ADRs retain their unit gates, including ADR-0156 after the confinement spike. [Current state](../current.md) owns roadmap progress.
 >
 > **Progress (2026-11-30).** The maintainer approved starting implementation after the three design reviews. The [implementation log](mvp-5/implementation-log.md) records the dispositions and evidence.
 >

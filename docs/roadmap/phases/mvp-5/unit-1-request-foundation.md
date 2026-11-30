@@ -1,6 +1,6 @@
 # MVP-5 unit 1 — The request foundation: measurement baseline, prompt caching, the context region, the environment block, the tail observation and the model-bound sanitiser
 
-> Status: **Accepted design, implementation begins 2026-11-30.** ADR-0149 and ADR-0150 are accepted. The [implementation log](implementation-log.md) owns measured results and completion evidence.
+> Status: **Implemented and locally accepted on `development` on 2026-11-30.** ADR-0149 and ADR-0150 are accepted. The [implementation log](implementation-log.md#u1-local-acceptance) owns measured results and completion evidence.
 > Last updated: 2026-11-30
 
 **Phase:** [MVP-5](../mvp-5.md), unit 1 of 9 (size L, no dependency; U3, U4 and U5 build on it, and U9 uses its cost attribution). **Tier (D64): rigor plus a separate security sitting.** The unit creates the one carrier through which hostile repository text reaches the model and the sanitiser every later unit relies on (floor S1, S5, S6), and it changes the bytes sent to a provider (egress); two review rounds are planned ([per-unit review plan](../mvp-5.md#per-unit-review-plan)). The security sitting attaches to the last fix wave of round 1 and is scoped to [§4](#4-security).
