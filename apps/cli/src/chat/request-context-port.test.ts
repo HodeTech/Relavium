@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { markUntrusted, unwrapUntrusted } from '@relavium/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   createChatRequestContext,
@@ -120,6 +120,31 @@ describe('the host request-context boundary', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('normalizes a missing runtime time zone for both the environment and the turn', () => {
+    const options = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC' }).resolvedOptions();
+    Object.defineProperty(options, 'timeZone', { value: undefined });
+    const resolved = vi
+      .spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+      .mockReturnValue(options);
+    try {
+      const host = createChatRequestContext('/workspace/project', () => 0, '/home/operator');
+      const capture = host.source({ operation: 'turn', turnPolicy: undefined });
+      const section = capture.sections[0];
+      if (section === undefined) throw new Error('Expected an environment frame');
+      expect(unwrapUntrusted(section)).toContain('timezone: unknown\n');
+      expect(capture.tail?.timeZone).toBe('unknown');
+      expect(resolved).toHaveBeenCalledOnce();
+    } finally {
+      resolved.mockRestore();
+    }
+  });
+
+  it('reports an invalid host clock through the capture-fault path', () => {
+    const host = createChatRequestContext('/workspace/project', () => NaN, '/home/operator', 'UTC');
+    expect(() => host.source({ operation: 'turn', turnPolicy: undefined })).toThrow(TypeError);
+    expect(host.source({ operation: 'idle', turnPolicy: undefined }).sections).toHaveLength(1);
   });
 });
 

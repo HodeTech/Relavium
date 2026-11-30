@@ -144,10 +144,7 @@ import {
   type BuiltResumedChatSession,
   type ChatBudgetWarning,
 } from '../chat/session-host.js';
-import {
-  REQUEST_CONTEXT_FAULT_NOTICE,
-  type ChatRequestContext,
-} from '../chat/request-context-port.js';
+import { type ChatRequestContext } from '../chat/request-context-port.js';
 import { faultForTranscript } from '../config/config-error-text.js';
 import { loadResolvedConfig, resolveHomeDir, type LoadedConfig } from '../config/load.js';
 import { findProjectConfigDir } from '../config/paths.js';
@@ -972,7 +969,7 @@ async function chatCommandBody(
       const build = (workOwner?: SessionWorkOwner) =>
         (deps.buildSession ?? buildChatSession)({
           requestContext: 'chat',
-          onRequestContextFault: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_FAULT_NOTICE),
+          onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
           ...(deps.global.json
             ? {}
             : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
@@ -1496,7 +1493,7 @@ async function chatResumeCommandBody(
       const build = (workOwner?: SessionWorkOwner) =>
         (deps.buildResumedSession ?? buildResumedChatSession)({
           requestContext: 'chat',
-          onRequestContextFault: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_FAULT_NOTICE),
+          onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
           ...(deps.global.json
             ? {}
             : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
@@ -3005,7 +3002,7 @@ async function buildFreshChatWiring(
   const build = (workOwner?: SessionWorkOwner) =>
     deps.buildSession({
       requestContext: 'chat',
-      onRequestContextFault: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_FAULT_NOTICE),
+      onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
       ...(deps.global.json
         ? {}
         : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
@@ -3379,7 +3376,7 @@ async function buildReseatWiring(
     deps.buildResumedSession({
       requestContext: 'chat',
       ...(contextState === undefined ? {} : { requestContextState: contextState }),
-      onRequestContextFault: () => emitLiveNotice(deps.io, REQUEST_CONTEXT_FAULT_NOTICE),
+      onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
       ...(deps.global.json
         ? {}
         : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),

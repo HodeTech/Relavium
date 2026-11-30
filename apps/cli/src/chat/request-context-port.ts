@@ -15,6 +15,8 @@ import { sanitizeModelBoundText } from '@relavium/shared';
 
 export const REQUEST_CONTEXT_FAULT_NOTICE =
   'Workspace context could not be loaded for this request.';
+export const REQUEST_CONTEXT_TAIL_FAULT_NOTICE =
+  'Turn details could not be recorded for this request.';
 const requestContextSentNotice = 'Workspace context sent · /cost';
 const noProjectContextSentNotice = 'Workspace context sent · no project in this directory · /cost';
 
@@ -183,6 +185,7 @@ export function frameRequestContext(
 function tailObservation(
   now: number,
   formatter: Intl.DateTimeFormat,
+  timeZone: string,
   hostLabel: string | undefined,
 ): TailObservation | undefined {
   if (!Number.isFinite(now) || Math.abs(now) > 8.64e15) return undefined;
@@ -226,7 +229,7 @@ function tailObservation(
     weekday,
     time: hour + ':' + minute,
     utcOffset: offset === 'GMT' ? '+00:00' : offset.slice(3),
-    timeZone: formatter.resolvedOptions().timeZone,
+    timeZone,
     ...(mode === undefined ? {} : { mode }),
   };
 }
@@ -265,6 +268,11 @@ export function createChatRequestContext(
           ? 'linux'
           : 'other';
   const arch = process.arch === 'arm64' || process.arch === 'x64' ? process.arch : 'other';
+  const zone: unknown = formatter.resolvedOptions().timeZone;
+  const resolvedTimeZone =
+    typeof zone === 'string' && zone.length <= 64 && /^[A-Za-z0-9/_+-]+$/u.test(zone)
+      ? zone
+      : 'unknown';
   const physicalHome = resolvedHome(home);
   const noProject =
     isAbsolute(cwd) && (isNoProjectDirectory(cwd, home) || isNoProjectDirectory(cwd, physicalHome));
@@ -273,7 +281,7 @@ export function createChatRequestContext(
     'arch: ' + arch,
     'shell: ' + shellFamily(process.env['SHELL']),
     'runner: ' + runner(),
-    'timezone: ' + formatter.resolvedOptions().timeZone,
+    'timezone: ' + resolvedTimeZone,
     'workspace: ' + (noProject ? 'unknown' : boundedWorkspaceLabel(cwd, physicalHome)),
     'directory: .',
   ].join('\n');
@@ -311,9 +319,10 @@ export function createChatRequestContext(
       return true;
     },
     source: ({ operation, turnPolicy }) => {
-      const tail =
-        operation === 'turn' ? tailObservation(now(), formatter, turnPolicy?.hostLabel) : undefined;
-      return tail === undefined ? stable : { ...stable, tail };
+      if (operation === 'idle') return stable;
+      const tail = tailObservation(now(), formatter, resolvedTimeZone, turnPolicy?.hostLabel);
+      if (tail === undefined) throw new TypeError('Invalid host clock observation');
+      return { ...stable, tail };
     },
   };
 }

@@ -57,6 +57,7 @@ import {
   scriptedResolver,
   stop,
   textTurn,
+  captureAnthropicTextTurns,
   toolUseTurn,
   unresolvedResolver,
 } from '../chat/test-support.js';
@@ -2178,85 +2179,107 @@ describe('chatCommand', () => {
   it.each(['fresh', 'resumed', 'cleared', 'reseated'] as const)(
     'shares one fixed pending disclosure across standalone %s builders',
     async (surface) => {
-      const requests: LlmRequest[] = [];
-      const { d, err, out, sessionId } = deps([], [], {
-        providers: scriptedResolver([textTurn('seed'), textTurn('reply')], 'anthropic', (request) =>
-          requests.push(request),
-        ),
-      });
-      if (surface === 'resumed')
-        await chatCommand({ agent: undefined }, { ...d, drive: linesDriver(['seed', '/exit']) });
-      const f = invocationFixture(),
-        stdout = new OwnedTtyOutput(),
-        stdin = new OwnedTtyInput();
-      const callbacks: NonNullable<Parameters<typeof buildChatSession>[0]['onEffectAttention']>[] =
-        [];
-      let drives = 0;
-      const overrides = {
-        ...d,
-        ...INERT_HOIST,
-        invocation: f.invocation,
-        io: {
-          ...d.io,
-          stdoutIsTty: true,
-          nativeStdout: stdout,
-          nativeStderr: stdout,
-          nativeStdin: stdin,
-        },
-        buildSession: (options: Parameters<typeof buildChatSession>[0]) => {
-          expect(options.requestContext).toBe('chat');
-          if (options.onEffectAttention === undefined) throw new Error('missing fresh disclosure');
-          callbacks.push(options.onEffectAttention);
-          return buildChatSession(options);
-        },
-        buildResumedSession: (options: Parameters<typeof buildResumedChatSession>[0]) => {
-          expect(options.requestContext).toBe('chat');
-          if (options.onEffectAttention === undefined)
-            throw new Error('missing restored disclosure');
-          callbacks.push(options.onEffectAttention);
-          return buildResumedChatSession(options);
-        },
-        drive: async (ctx: ChatDriveContext): Promise<Awaited<ReturnType<ChatDriver>>> => {
-          ctx.startSession();
-          await ctx.onActivated?.(() => !ctx.shouldStop());
-          const first = drives++ === 0;
-          if (first && surface === 'cleared') {
-            mkdirSync(join(home, '.relavium'), { recursive: true, mode: 0o700 });
-            writeFileSync(
-              join(home, '.relavium', 'config.toml'),
-              '[preferences]\nprompt_cache = "off"\n',
-              { mode: 0o600 },
-            );
-            await ctx.processLine('/clear');
-            return { kind: 'clear' };
-          }
-          if (first && surface === 'reseated') {
-            ctx.onReseat?.({ modelId: 'claude-opus-4-8', provider: 'anthropic' });
-            return { kind: 'reseat' };
-          }
-          callbacks.at(-1)?.('PRIVATE_NOTIFICATION_ARGUMENT');
-          expect(err()).not.toContain(ABORTED_EFFECT_ATTENTION_NOTICE);
-          await ctx.processLine('check context');
-          await ctx.processLine('/exit');
-          return { kind: 'exit' };
-        },
-      };
-      try {
-        if (surface === 'resumed') await chatResumeCommand({ sessionId }, overrides);
-        else await chatCommand({ agent: undefined }, overrides);
-        expect(callbacks).toHaveLength(surface === 'cleared' || surface === 'reseated' ? 2 : 1);
-        const request = requests.at(-1);
-        expect(request?.cache).toEqual(surface === 'cleared' ? undefined : { enabled: true });
-        expect(JSON.stringify(request?.messages)).toContain('origin=\\"host environment\\"');
-        expect(JSON.stringify(request?.messages)).toMatch(/Mode: (ask|auto|plan|edit)\./u);
-        expect(new Set(callbacks).size).toBe(1);
-        expect(err()).toContain(ABORTED_EFFECT_ATTENTION_NOTICE);
-        expect(err()).not.toContain('PRIVATE_NOTIFICATION_ARGUMENT');
-        expect(out()).not.toContain(ABORTED_EFFECT_ATTENTION_NOTICE);
-      } finally {
-        await f.registry.terminate({ kind: 'normal' });
-        stdout.destroy();
-        stdin.destroy();
+      for (const mode of ['auto', 'off'] as const) {
+        const wire = captureAnthropicTextTurns(['seed', 'reply']);
+        vi.stubGlobal('fetch', wire.fetch);
+        let sequence = 0;
+        const sessionId = mode + '-0';
+        const { d, err, out } = deps([], [], {
+          providers: wire.resolver(),
+          uuid: () => mode + '-' + String(sequence++),
+        });
+        const configDir = join(home, '.relavium');
+        mkdirSync(configDir, { recursive: true, mode: 0o700 });
+        const configPath = join(configDir, 'config.toml');
+        const setCacheMode = (value: 'auto' | 'off') =>
+          writeFileSync(configPath, '[preferences]\nprompt_cache = "' + value + '"\n', {
+            mode: 0o600,
+          });
+        setCacheMode(
+          surface === 'cleared' || surface === 'reseated'
+            ? mode === 'auto'
+              ? 'off'
+              : 'auto'
+            : mode,
+        );
+        if (surface === 'resumed')
+          await chatCommand({ agent: undefined }, { ...d, drive: linesDriver(['seed', '/exit']) });
+        const f = invocationFixture(),
+          stdout = new OwnedTtyOutput(),
+          stdin = new OwnedTtyInput();
+        const callbacks: NonNullable<
+          Parameters<typeof buildChatSession>[0]['onEffectAttention']
+        >[] = [];
+        let drives = 0;
+        const overrides = {
+          ...d,
+          ...INERT_HOIST,
+          invocation: f.invocation,
+          io: {
+            ...d.io,
+            stdoutIsTty: true,
+            nativeStdout: stdout,
+            nativeStderr: stdout,
+            nativeStdin: stdin,
+          },
+          buildSession: (options: Parameters<typeof buildChatSession>[0]) => {
+            expect(options.requestContext).toBe('chat');
+            if (options.onEffectAttention === undefined)
+              throw new Error('missing fresh disclosure');
+            callbacks.push(options.onEffectAttention);
+            return buildChatSession(options);
+          },
+          buildResumedSession: (options: Parameters<typeof buildResumedChatSession>[0]) => {
+            expect(options.requestContext).toBe('chat');
+            if (options.onEffectAttention === undefined)
+              throw new Error('missing restored disclosure');
+            callbacks.push(options.onEffectAttention);
+            return buildResumedChatSession(options);
+          },
+          drive: async (ctx: ChatDriveContext): Promise<Awaited<ReturnType<ChatDriver>>> => {
+            ctx.startSession();
+            await ctx.onActivated?.(() => !ctx.shouldStop());
+            const first = drives++ === 0;
+            if (first && surface === 'cleared') {
+              setCacheMode(mode);
+              await ctx.processLine('/clear');
+              return { kind: 'clear' };
+            }
+            if (first && surface === 'reseated') {
+              setCacheMode(mode);
+              ctx.onReseat?.({ modelId: 'claude-opus-4-8', provider: 'anthropic' });
+              return { kind: 'reseat' };
+            }
+            callbacks.at(-1)?.('PRIVATE_NOTIFICATION_ARGUMENT');
+            expect(err()).not.toContain(ABORTED_EFFECT_ATTENTION_NOTICE);
+            await ctx.processLine('check context '.repeat(900));
+            await ctx.processLine('/exit');
+            return { kind: 'exit' };
+          },
+        };
+        try {
+          if (surface === 'resumed') await chatResumeCommand({ sessionId }, overrides);
+          else await chatCommand({ agent: undefined }, overrides);
+          expect(callbacks).toHaveLength(surface === 'cleared' || surface === 'reseated' ? 2 : 1);
+          const request = wire.requests.at(-1);
+          expect(request?.cache).toEqual(mode === 'off' ? undefined : { enabled: true });
+          const body = wire.bodies.at(-1);
+          expect(body).toBeDefined();
+          const directives = body?.match(/"cache_control":/gu)?.length ?? 0;
+          if (mode === 'auto') expect(directives).toBeGreaterThanOrEqual(2);
+          else expect(directives).toBe(0);
+          expect(JSON.stringify(request?.messages)).toContain('origin=\\"host environment\\"');
+          expect(JSON.stringify(request?.messages)).toMatch(/Mode: (ask|auto|plan|edit)\./u);
+          expect(new Set(callbacks).size).toBe(1);
+          expect(err()).toContain(ABORTED_EFFECT_ATTENTION_NOTICE);
+          expect(err()).not.toContain('PRIVATE_NOTIFICATION_ARGUMENT');
+          expect(out()).not.toContain(ABORTED_EFFECT_ATTENTION_NOTICE);
+        } finally {
+          await f.registry.terminate({ kind: 'normal' });
+          stdout.destroy();
+          stdin.destroy();
+          vi.unstubAllGlobals();
+        }
       }
     },
   );

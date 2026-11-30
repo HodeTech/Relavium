@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createCliInvocation } from '../process/invocation.js';
 import { witnessNativeToolProcess } from './native-forwarding.test-support.js';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -8,12 +9,17 @@ import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEffectJournalStore } from '@relavium/db';
 
-import type { LlmRequest, StreamChunk } from '@relavium/llm';
+import type { StreamChunk } from '@relavium/llm';
 import { startMcpClient as realStartMcpClient, type McpConnection } from '@relavium/mcp';
 
 import { buildChatSession } from '../chat/session-host.js';
 import { openSessionStore } from '../history/session-open.js';
-import { scriptedResolver, textTurn, unresolvedResolver } from '../chat/test-support.js';
+import {
+  captureAnthropicTextTurns,
+  scriptedResolver,
+  textTurn,
+  unresolvedResolver,
+} from '../chat/test-support.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import { CliError, isCliError } from '../process/errors.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
@@ -1004,26 +1010,28 @@ describe('agentRunCommand (2.Q)', () => {
   });
 
   it('emits a pure NDJSON session stream under --json (no human chrome, no key leak)', async () => {
-    const requests: LlmRequest[] = [];
-    const { d, out, err } = deps('hi', {
-      json: true,
-      providers: scriptedResolver([textTurn('reply')], 'anthropic', (request) =>
-        requests.push(request),
-      ),
-    });
-    expect(await agentRunCommand({ agent: agentPath(), input: [], allowMcpStdio: [] }, d)).toBe(
-      EXIT_CODES.success,
-    );
+    const wire = captureAnthropicTextTurns(['reply']);
+    vi.stubGlobal('fetch', wire.fetch);
+    const { d, out, err } = deps('hi', { json: true, providers: wire.resolver() });
+    try {
+      expect(await agentRunCommand({ agent: agentPath(), input: [], allowMcpStdio: [] }, d)).toBe(
+        EXIT_CODES.success,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
     // Every stdout line is a valid SessionEvent object (parseNdjson throws on a leaked human line).
     const types = parseNdjson<{ type: string }>(out()).map((e) => e.type);
     expect(types[0]).toBe('session:started'); // the subscription is wired before start() — first line
     expect(types).toContain('session:turn_completed');
     expect(types).not.toContain('session:context_loaded');
-    expect(requests).toHaveLength(1);
-    expect(requests[0]?.cache).toBeUndefined();
-    expect(requests[0]?.messages).toEqual([
-      { role: 'user', content: [{ type: 'text', text: 'hi' }] },
-    ]);
+    expect(wire.bodies).toHaveLength(1);
+    const [body] = wire.bodies;
+    if (body === undefined) throw new Error('Expected the SDK request body');
+    // Captured through the built one-shot command and installed SDK on pre-U1 commit 73408b49.
+    expect(createHash('sha256').update(body).digest('hex')).toBe(
+      '3fa432029b83b385387bbe5ef568be32d557a490887ddb0f789298e08291e37c',
+    );
     expect(types.at(-1)).toBe('session:cancelled'); // the finally's cancel() flushes the terminal BEFORE unsubscribe
     expect(err()).not.toContain('session:'); // no event leaks onto stderr
     expect(out()).not.toContain('test-key'); // the dummy provider key never reaches the stream

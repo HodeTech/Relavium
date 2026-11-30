@@ -46,7 +46,13 @@ import {
   type BuildChatSessionOptions,
 } from '../chat/session-host.js';
 import { applyChatMode, makeChatModeEnv } from '../chat/chat-mode-host.js';
-import { scriptedProvider, scriptedResolver, stop, textTurn } from '../chat/test-support.js';
+import {
+  captureAnthropicTextTurns,
+  scriptedProvider,
+  scriptedResolver,
+  stop,
+  textTurn,
+} from '../chat/test-support.js';
 import { createConsentGate, type ConsentSubject } from '../engine/mcp-consent-gate.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import { findProjectConfigDir } from '../config/paths.js';
@@ -244,6 +250,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
   afterEach(() => {
     if (client.sqlite.open) client.sqlite.close();
     rmSync(testHomeDir, { recursive: true, force: true });
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -476,9 +483,16 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       let props: RootAppProps | undefined;
       const store = createSessionStore(client.db);
       const build = vi.fn(buildResumedChatSession);
-      const requests: LlmRequest[] = [];
+      const wire = captureAnthropicTextTurns(['first answer', 'safe answer', 'restored answer']);
+      vi.stubGlobal('fetch', wire.fetch);
+      const { requests, bodies } = wire;
       let available = true;
       const configPath = join(testHomeDir, 'config.toml');
+      const setCacheMode = (mode: 'auto' | 'off') =>
+        writeFileSync(configPath, '[preferences]\nprompt_cache = "' + mode + '"\n', {
+          mode: 0o600,
+        });
+      setCacheMode(inline ? 'auto' : 'off');
       const { deps } = makeDeps(
         (value) => {
           props = value;
@@ -488,11 +502,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
           openSessionStore: () => ({ store, db: client.db, close: closeSpy }),
           buildResumedSession: build,
           providers: {
-            ...scriptedResolver(
-              [textTurn('first answer'), textTurn('safe answer'), textTurn('restored answer')],
-              'anthropic',
-              (request) => requests.push(request),
-            ),
+            ...wire.resolver(),
             hasKey: () => available,
           },
         },
@@ -525,8 +535,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
         timeout: WAIT_MS,
       });
       available = false;
-      if (!inline)
-        writeFileSync(configPath, '[preferences]\nprompt_cache = "off"\n', { mode: 0o600 });
+      setCacheMode(inline ? 'off' : 'auto');
       home.controller.handleKey('', { downArrow: true });
       expect(home.controller.getSnapshot().stripFocus).toMatchObject({
         kind: 'session',
@@ -575,7 +584,8 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       expect(build.mock.calls[0]?.[0].record.context.workingDir).toBe(realpathSync.native(cwd));
       expect(build.mock.calls[0]?.[0].requestContext).toBe('chat');
       expect(requests).toHaveLength(2);
-      expect(requests[0]?.cache).toEqual({ enabled: true });
+      expect(requests[0]?.cache).toEqual(inline ? { enabled: true } : undefined);
+      expect(bodies[0]?.includes('cache_control')).toBe(inline);
       expect(JSON.stringify(requests[0]?.messages)).toContain('origin=\\"host environment\\"');
       expect(JSON.stringify(requests[0]?.messages)).toContain('Mode: ask.');
       expect(build.mock.calls[0]?.[0].deferMissingKey).toBe(true);
@@ -592,9 +602,10 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       await resumed?.processLine('must not reach the provider');
       expect(requests).toHaveLength(2);
       available = true;
-      await resumed?.processLine('continue with the restored context');
+      await resumed?.processLine('continue with the restored context '.repeat(500));
       expect(requests).toHaveLength(3);
-      expect(requests[2]?.cache).toEqual(inline ? { enabled: true } : undefined);
+      expect(requests[2]?.cache).toEqual(inline ? undefined : { enabled: true });
+      expect(bodies[2]?.includes('cache_control')).toBe(!inline);
       expect(JSON.stringify(requests[2]?.messages)).toContain('origin=\\"host environment\\"');
       expect(JSON.stringify(requests[2]?.messages)).toContain('Mode: ask.');
       expect(requests[2]?.messages[0]).not.toEqual(requests[0]?.messages[0]);

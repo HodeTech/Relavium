@@ -100,7 +100,12 @@ import { sourceLabel } from '../process/source-label.js';
 import type { SessionWorkOwner } from './session-work-owner.js';
 import type { SessionHostOwner } from './session-host-owner.js';
 import { ownSessionNotification } from './session-presentation.js';
-import { createChatRequestContext, type ChatRequestContext } from './request-context-port.js';
+import {
+  createChatRequestContext,
+  REQUEST_CONTEXT_FAULT_NOTICE,
+  REQUEST_CONTEXT_TAIL_FAULT_NOTICE,
+  type ChatRequestContext,
+} from './request-context-port.js';
 import { SHORT_PROMPT_CACHE_LIFETIME_NOTICE } from './repl-info.js';
 
 const SESSION_DURABILITY_FAILURE =
@@ -119,7 +124,7 @@ const SESSION_DURABILITY_FAILURE =
 
 export interface BuildChatSessionOptions {
   readonly requestContext: 'chat' | 'none';
-  readonly onRequestContextFault?: () => void;
+  readonly onRequestContextFault?: (notice: string) => void;
   readonly onRequestContextSent?: (notice: string) => void;
   /** CLI-private resolved start; its invocation authority is never persisted in session state. */
   readonly startingMode?: ChatModeSelection;
@@ -655,8 +660,13 @@ function buildSessionRuntime(
     opts.onRequestContextFault === undefined
       ? undefined
       : ownSessionNotification(opts.workOwner, opts.onRequestContextFault);
-  const contextFault =
-    ownedContextFault === undefined ? undefined : () => ownedContextFault(undefined);
+  const contextFault: SessionDeps['onRequestContextFault'] =
+    ownedContextFault === undefined
+      ? undefined
+      : (kind) =>
+          ownedContextFault(
+            kind === 'tail' ? REQUEST_CONTEXT_TAIL_FAULT_NOTICE : REQUEST_CONTEXT_FAULT_NOTICE,
+          );
   const contextSent =
     opts.onRequestContextSent === undefined
       ? undefined
@@ -687,7 +697,7 @@ function buildSessionRuntime(
     });
     if (contextBuildFault) {
       try {
-        contextFault?.();
+        contextFault?.('capture');
       } catch {
         // Context is advisory, including its unavailability notice.
       }

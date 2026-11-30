@@ -64,10 +64,7 @@ import {
   type BuiltChatSession,
   type ChatBudgetWarning,
 } from '../chat/session-host.js';
-import {
-  REQUEST_CONTEXT_FAULT_NOTICE,
-  type ChatRequestContext,
-} from '../chat/request-context-port.js';
+import { type ChatRequestContext } from '../chat/request-context-port.js';
 import { assembleDoctorProbes } from '../chat/doctor-host.js';
 import { onceEffortNotice } from '../chat/effort-notice.js';
 import { reconcileResumedSessionEffects, type NoticeFlush } from '../engine/effect-retention.js';
@@ -1392,7 +1389,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const build = (workOwner?: SessionWorkOwner) =>
           (deps.buildSession ?? buildChatSession)({
             requestContext: 'chat',
-            onRequestContextFault: () => store.notice(REQUEST_CONTEXT_FAULT_NOTICE),
+            onRequestContextFault: (notice) => store.notice(notice),
             onRequestContextSent: (notice) => store.notice(notice),
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
@@ -1558,7 +1555,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           (deps.buildResumedSession ?? buildResumedChatSession)({
             requestContext: 'chat',
             ...(contextState === undefined ? {} : { requestContextState: contextState }),
-            onRequestContextFault: () => noteToStore(REQUEST_CONTEXT_FAULT_NOTICE),
+            onRequestContextFault: noteToStore,
             onRequestContextSent: noteToStore,
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
