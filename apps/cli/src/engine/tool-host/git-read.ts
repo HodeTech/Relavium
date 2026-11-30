@@ -38,7 +38,8 @@ const READ_FLAGS = [
   '--no-pager',
   '--literal-pathspecs',
   '-c',
-  'core.fsmonitor=false',
+  // An empty value also disables the hook on supported Git predating boolean values.
+  'core.fsmonitor=',
   '-c',
   'core.untrackedCache=false',
   '-c',

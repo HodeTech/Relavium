@@ -143,8 +143,11 @@ const HINT_KEY = keyToken('d');
 
 /** What withdrawing the entry would mean, in one sentence: the highlighted row's effect. */
 export function withdrawHint(entry: PermissionEntry): string {
-  if (entry.kind === 'project')
+  if (entry.kind === 'project') {
+    if (entry.row.onceOnly !== undefined)
+      return `Current rules require Allow once. ${HINT_KEY} withdraws this grant.`;
     return `${HINT_LEAD}${HINT_KEY} to withdraw the remembered approval.`;
+  }
   if (entry.kind === 'kind-grant')
     return `${HINT_LEAD}${HINT_KEY} to withdraw the verify grant. Future calls use any exact approval.`;
   if (entry.kind === 'tool') return `${HINT_LEAD}${HINT_KEY} to withdraw this tool approval.`;
@@ -224,14 +227,7 @@ function projectRows(
       id: rowId(at),
       label: padTo(labels[at] ?? '', pad),
       detail: draw(row.remembered) + (row.onceOnly === undefined ? '' : ' · Once only'),
-      ...(entry === undefined
-        ? {}
-        : {
-            effect:
-              row.onceOnly === undefined
-                ? withdrawHint(entry)
-                : 'Current rules require Allow once. [d] withdraws this grant.',
-          }),
+      ...(entry === undefined ? {} : { effect: withdrawHint(entry) }),
     });
   });
   return rows;
@@ -342,7 +338,11 @@ export function permissionsContent(
   result?: WithdrawAnswer,
 ): PopupContent {
   const entries = permissionEntries(snapshot);
-  if (entries.length === 0 && snapshot.decisions === undefined)
+  if (
+    entries.length === 0 &&
+    (snapshot.decisions?.rows.length ?? 0) === 0 &&
+    (snapshot.decisions?.dropped ?? 0) === 0
+  )
     return {
       kind: 'empty',
       what: snapshot.project.ok ? emptyProjectText(mode) : snapshot.project.text,

@@ -29,7 +29,13 @@ const throwing =
 const baseProbes = (overrides: Partial<DoctorProbes> = {}): DoctorProbes => ({
   keychain: okProbe,
   config: okProbe,
-  toolHost: REAL_HOST,
+  toolHost: {
+    ...REAL_HOST,
+    git: {
+      availability: () => Promise.resolve('ready'),
+      inspect: () => Promise.reject(new Error('the doctor should only probe availability')),
+    },
+  },
   ...overrides,
 });
 

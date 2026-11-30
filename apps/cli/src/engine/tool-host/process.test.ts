@@ -11,6 +11,7 @@ import {
   ProcessDeniedError,
   type NodeProcessCapabilityConfig,
 } from './process.js';
+import { trustedExecutableRoute } from './executable-route.js';
 
 /**
  * The node `process` capability is a 2.5.A security surface — the tests focus on the subprocess ENVIRONMENT
@@ -122,6 +123,20 @@ describe('createNodeProcessCapability — execution', () => {
     },
   );
 
+  it.skipIf(process.platform === 'win32')(
+    'checks the same filesystem spelling as the selected script invocation',
+    async () => {
+      const folder = join(workspace, 'folder');
+      const child = join(folder, 'child');
+      await mkdir(child, { recursive: true });
+      await symlink(child, join(workspace, 'folder-alias'));
+      await writeFile(join(folder, 'fixture'), '#!/bin/sh\nprintf fixture\n', { mode: 0o700 });
+      const command = await proc().prepareCommand?.('./folder-alias/../fixture', [], {}, {});
+      expect(command).toBeDefined();
+      expect((await command?.dispatch())?.stdout).toBe('fixture');
+    },
+  );
+
   it('holds the unavailable preparation result for the same call', async () => {
     const path = join(workspace, 'fixture');
     const command = await proc().prepareCommand?.(path, [], {}, {});
@@ -154,6 +169,24 @@ describe('createNodeProcessCapability — execution', () => {
       } finally {
         await rm(outside, { recursive: true, force: true });
       }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'excludes a directory by identity when the filesystem also accepts a case alias',
+    async ({ skip }) => {
+      const editable = join(workspace, 'Editable');
+      const alternateSpelling = join(workspace, 'EDITABLE');
+      const fixture = join(workspace, 'fixture.txt');
+      await mkdir(editable);
+      const alternate = await realpath(alternateSpelling).catch(() => undefined);
+      if (alternate === undefined) return skip();
+      await writeFile(fixture, 'fixture');
+      await symlink(fixture, join(editable, 'file-alias'));
+      expect(await trustedExecutableRoute(fixture, [editable])).toBe(fixture);
+      expect(
+        await trustedExecutableRoute(join(alternateSpelling, 'file-alias'), [editable]),
+      ).toBeUndefined();
     },
   );
 

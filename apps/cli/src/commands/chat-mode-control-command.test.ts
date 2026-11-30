@@ -59,6 +59,7 @@ describe('the chat mode control, command card wiring', () => {
     void decision?.catch(() => undefined);
     const approval = m.store.getSnapshot().approval;
     expect(approval?.facts).toEqual({
+      commandClass: 'C2',
       standing: 'not-pre-approved',
       filesChanged: false,
       grantOutdated: false,

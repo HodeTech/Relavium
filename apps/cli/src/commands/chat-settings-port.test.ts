@@ -152,7 +152,12 @@ describe('the settings a chat session hands its driver', () => {
       const permissions = ctx.settings?.permissions;
       if (permissions === undefined) throw new Error('no /permissions member');
       expect(permissions.port.surface).toBe('chat');
-      expect(permissions.port.load()).toEqual({ project: { ok: true, rows: [] }, session: [] });
+      expect(permissions.port.load()).toEqual({
+        project: { ok: true, rows: [] },
+        session: [],
+        toolGrants: [],
+        decisions: { dropped: 0, rows: [], total: 0 },
+      });
       expect(permissions.mode?.()).toBe('ask');
       ctx.onModeChange?.('plan');
       expect(permissions.mode?.()).toBe('plan');

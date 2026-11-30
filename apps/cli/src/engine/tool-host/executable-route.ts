@@ -1,4 +1,4 @@
-import { lstat, readlink, realpath } from 'node:fs/promises';
+import { lstat, readlink, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, parse, relative } from 'node:path';
 
 import { isWithinFsRoot } from './fs-policy.js';
@@ -23,6 +23,11 @@ export async function trustedExecutableRoute(
 
   try {
     if (!localRoot(cursor) || excluded(cursor)) return undefined;
+    // A case or short-name alias can enter an excluded directory and leave via a
+    // later link, so the final real path alone cannot identify that traversal.
+    const rootIdentities = await Promise.all(
+      [...new Set(excludedRoots)].map((root) => stat(root, { bigint: true })),
+    );
     for (let steps = 0; pending.length !== 0; steps++) {
       const component = pending.shift();
       if (steps >= MAX_ROUTE_COMPONENTS || component === undefined) return undefined;
@@ -35,7 +40,13 @@ export async function trustedExecutableRoute(
       if (process.platform === 'win32' && component.includes(':')) return undefined;
       const next = join(cursor, component);
       if (excluded(next)) return undefined;
-      if (!(await lstat(next)).isSymbolicLink()) {
+      const entry = await lstat(next, { bigint: true });
+      if (!entry.isSymbolicLink()) {
+        if (
+          entry.isDirectory() &&
+          rootIdentities.some((root) => root.dev === entry.dev && root.ino === entry.ino)
+        )
+          return undefined;
         cursor = next;
         continue;
       }

@@ -228,6 +228,10 @@ const permissionsPopup: Recorder = () => {
     kind: 'project',
     row: remembered,
   });
+  out[label({ effect: 'withdraw', row: 'project once-only' })] = withdrawHint({
+    kind: 'project',
+    row: { ...remembered, onceOnly: 'network' },
+  });
   out[label({ effect: 'withdraw', row: 'session' })] = withdrawHint({
     kind: 'session',
     row: { argv: ['git', 'status'], text: 'git status', alsoRemembered: false },
@@ -235,6 +239,14 @@ const permissionsPopup: Recorder = () => {
   out[label({ effect: 'withdraw', row: 'session also-remembered' })] = withdrawHint({
     kind: 'session',
     row: { argv: ['npm', 'test'], text: 'npm test', alsoRemembered: true },
+  });
+  out[label({ effect: 'withdraw', row: 'verify kind' })] = withdrawHint({
+    kind: 'kind-grant',
+    row: { kind: 'verify', text: 'verify', state: 'live', pausedAt: undefined },
+  });
+  out[label({ effect: 'withdraw', row: 'tool approval' })] = withdrawHint({
+    kind: 'tool',
+    row: { toolId: 'read_file', text: 'read_file' },
   });
   out[label({ empty: 'project', mode: 'ask' })] = emptyProjectText('ask');
   out[label({ empty: 'project', mode: 'plan' })] = emptyProjectText('plan');

@@ -173,9 +173,21 @@ export function createNodeProcessCapability(
         if (error instanceof ProcessDeniedError) return unavailable(error.message);
         throw error;
       }
-      const invocationPath = resolve(cwd, selected);
       const unavailableReason =
         'the executable or working directory was unavailable during inspection';
+      // POSIX walks components in order, including a parent component after a link.
+      // A path with no slash would instead go through a fresh executable search.
+      if (process.platform !== 'win32' && !selected.includes('/'))
+        return unavailable(unavailableReason);
+      // Drive-relative Windows paths depend on hidden per-drive working directories.
+      if (process.platform === 'win32' && /^[a-z]:(?![\\/])/iu.test(selected))
+        return unavailable(unavailableReason);
+      const invocationPath =
+        process.platform === 'win32'
+          ? resolve(cwd, selected)
+          : isAbsolute(selected)
+            ? selected
+            : `${cwd}${cwd.endsWith(sep) ? '' : sep}${selected}`;
       let executable: string;
       let identity: BigIntStats;
       let cwdIdentity: BigIntStats;
@@ -263,7 +275,7 @@ export function createNodeProcessCapability(
           runChild({
             // Script interpreters receive the executable spelling from the kernel. Preserve it
             // after checking that it still identifies the same program.
-            executable: selected,
+            executable: process.platform === 'win32' ? invocationPath : selected,
             args: [...ownedArgs],
             env,
             cwd,

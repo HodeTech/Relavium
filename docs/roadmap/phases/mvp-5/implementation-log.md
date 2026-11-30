@@ -458,3 +458,24 @@ Home, +3.456 ms for fresh standalone chat and +4.288 ms for warm standalone chat
 Git status pairs gave median +12.874 ms and p95 +16.462 ms on a clean working tree, and median
 +69.477 ms and p95 +74.016 ms with 5,000 modified paths. The measurements preserve the admitted path
 policy, executable route check and checkout and configuration preflights.
+
+#### U2 final security corrections and the approved Git status budgets
+
+The follow-up review of `e6bfbeae` checked the remaining options against the Git 2.32 source and
+identified three corrections. The monitor override is now empty, which disables the hook on Git
+versions predating boolean filesystem-monitor values. The executable route excludes each protected
+directory by device and inode as well as spelling. Command preparation checks the path with the same
+component order as the POSIX invocation and uses an absolute, checked invocation on Windows.
+
+The workspace gate on `e6bfbeae` also exposed eight previously missed CLI failures. `/permissions`
+keeps its compact empty state when there are no grants, decision records or recording failures. The
+doctor fixture supplies the Git availability arm, the command card and settings port tests pin the
+new fields, and the reviewed legend records the scope-specific withdrawal copy.
+
+On 2026-11-30 the maintainer kept the Git security checks and approved separate clean and fully
+modified status budgets. The reference thresholds are +20 ms p95 for a clean checkout and +100 ms
+p95 with all 5,000 files modified, measured as differences within alternating pairs. The corrected
+host and fixed-profile Git ran 30 pairs per state on the same isolated macOS arm64 home with Apple
+Git 2.54. Clean added latency was median +13.624 ms and p95 +17.047 ms, and fully modified was
+median +70.883 ms and p95 +78.101 ms. The one-path comparison was supplemental (p95 +23.320 ms
+clean and +15.562 ms fully modified). The measurements include the preflights and shared read floor.

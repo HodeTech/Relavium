@@ -463,7 +463,7 @@ The corpus test also runs **a second implementation** (a deliberately naive, tab
 | `paths: [".env"]`, `[".ssh/id_rsa"]`, `[".git/config"]`, `["../x"]` | the read floor and the lexical checks refuse the **whole call** with the fixed text, the same for every state of the target (no probe oracle) |
 | a range that changes `.env` and `src/a.ts` | pass 1 lists `.env` and `src/a.ts`; the floor withholds `.env`; the patch runs for `src/a.ts` only; the result says `omittedPaths: 1` |
 | a rename of `.env` to `config.txt` | `--no-renames`: the delete of `.env` is withheld, the add of `config.txt` is a path the floor admits (the same bytes `read_file config.txt` returns) |
-| `core.fsmonitor`, a pager, `diff.external`, a textconv driver in the repository's configuration | `-c core.fsmonitor=false`, `--no-pager`, `--no-ext-diff --no-textconv`. The fixed profile excludes global and system configuration |
+| `core.fsmonitor`, a pager, `diff.external`, a textconv driver in the repository's configuration | `-c core.fsmonitor=`, `--no-pager`, `--no-ext-diff --no-textconv`. The empty value disables the monitor on Git versions that interpret a non-empty value as a hook path. The fixed profile excludes global and system configuration |
 | a local configuration include or external clean/process filter | working-tree status and diff return the fixed refusal before their Git subprocess starts. The host checks the admitted checkout's configuration identities and key names. Commit history and index-only operations retain their own fixed projections |
 | configured signature display in Git history | the fixed profile and both history projections disable signature verification helpers |
 | an alias or `core.sshCommand` in the operator's `~/.gitconfig` | `GIT_CONFIG_GLOBAL` is the null device; git older than 2.32 ignores it, so the version is probed and below 2.32 the tool is unavailable (OD-U2-1) |
@@ -485,7 +485,7 @@ All figures are targets to be confirmed on the unit-1 baseline harness; none is 
 | Kind lookup and epoch compare | O(1) |
 | Why-row and kind-row construction | pure, at most 0.2 ms per card; no I/O; no new repaint source |
 | Decision write | off the approval path: the enqueue at most 1 ms p95; one flush per macrotask, at most 5 ms per 100 rows; 5,000-row retention; the `/permissions` read of 20 rows in popup work, at most 5 ms |
-| `git_inspect` | its own cost over `git` itself at most 5 ms; an inspection uses at most five bounded subprocesses after the cached version check; `status` in a 5,000-file repository is git's own time |
+| `git_inspect` | On the 5,000-file reference checkout, paired full-tree `status` overhead at most 20 ms p95 for a clean tree and at most 100 ms p95 with all 5,000 files modified. Compare at least 30 alternating pairs against the fixed-profile Git command with the same output scope and isolated home. Include checkout and config preflights and path policy checks. An inspection uses at most five bounded subprocesses after the cached version check. |
 | Bell | one `setTimeout` per approval sheet; no repaint, no repeating timer; no byte written except the one BEL |
 | Card repaint | no new periodic repaint above 1 Hz (ADR-0147); the first paint of the chat is not slower than the baseline by more than 10 ms p95 |
 

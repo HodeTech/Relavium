@@ -177,6 +177,14 @@ describe('typed Git reads (ADR-0154)', () => {
     expect(await host.inspect({ op: 'diff', staged: true })).toMatchObject({ exitCode: 0 });
   });
 
+  it('uses the compatible empty monitor override for working-tree status', async () => {
+    vi.mocked(spawn).mockClear();
+    expect(await readGit(nested).inspect({ op: 'status' })).toMatchObject({ exitCode: 0 });
+    const invocation = vi.mocked(spawn).mock.calls.find(([, args]) => args.includes('status'));
+    expect(invocation?.[1]).toContain('core.fsmonitor=');
+    expect(invocation?.[1]).not.toContain('core.fsmonitor=false');
+  });
+
   it('disables configured signature display on both Git history projections', async () => {
     git('config', '--local', 'log.showSignature', 'true');
     vi.mocked(spawn).mockClear();

@@ -1010,7 +1010,9 @@ Recheck its identity before spawning. The host chooses the Git discovery ceiling
 and owns the base directory and environment. The `git-readonly` profile disables optional locking, pager, hooks,
 fsmonitor, external diff and text conversion, signature verification in history projections, prompts, network transports
 and lazy object fetching, and operator or system Git configuration. Git's unsafe-owner check remains effective.
-The selected executable's route and endpoint must stay outside admitted project roots, including intermediate links.
+The selected executable's route and endpoint must stay outside admitted project roots. Each directory on the route is
+checked by identity as well as by path. The profile uses an empty filesystem-monitor value to disable helper hooks across
+the supported Git versions.
 Git below 2.32 is unavailable for both read tools and is reported in `/doctor`. See the
 [registry contract](tool-registry.md#proposed-registry-and-host-additions--mvp-5). The
 [Git revision verification reference](https://git-scm.com/docs/git-rev-parse) documents commit resolution.

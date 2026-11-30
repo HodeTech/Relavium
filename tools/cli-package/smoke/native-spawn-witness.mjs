@@ -11,7 +11,7 @@ const gitReadArgs = [
   '--no-pager',
   '--literal-pathspecs',
   '-c',
-  'core.fsmonitor=false',
+  'core.fsmonitor=',
   '-c',
   'core.untrackedCache=false',
   '-c',
