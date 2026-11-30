@@ -590,3 +590,31 @@ has terminal rows for the sheet and report. The initial implementation evidence 
 The initial implementation passed all 24 workspace lint, type-check and test tasks, with 29,890
 passing CLI tests and 15 skips, and all six workspace build tasks. The review and final acceptance
 evidence follow the subsequent changes.
+
+### U3 first review and corrections
+
+Three independent reviews at the initial implementation covered descriptor custody and storage,
+session and request admission, and the terminal surfaces. The corrections keep the consent
+snapshot held before both sends and manual compaction, use the first capability-applicable
+model's window, and defer the Home's instruction work until its chat renderer acknowledges a
+frame. A chat with piped input and terminal output uses the plain driver and the exact headless
+rule. Tests cover rejected and accepted input through that driver.
+
+The storage tests cover a separate process holding the writer claim, POSIX directory flush
+failures and retry, oversized baseline replacement, and a saved group of 129 approvals with 128
+copies retained. Low-risk changes share one checked ledger append. The project reader excludes
+the physical operator-state directory and distinguishes an actual link from a different file-name
+spelling. The command write floor follows literal path components in order under the work root.
+
+The report keeps held text and the current disk comparison distinct, keeps file bodies off its
+clipboard, and offers reload after a recoverable read failure. The exact approval is a child of
+the report. Tests use both chat renderers and both terminal placements, require the disclosure
+frame to be visible, and preserve the report on answer. The inline withdrawal test exercises
+the measured confirmation at 80×24.
+
+The initial implementation's paired standalone PTY measurement used the accepted design
+checkpoint in the other arm, 20 alternating pairs per size and warm or cold home, and the first
+complete flushed chat frame after the command-body entry mark. The added p95 was 1.498 ms and
+2.584 ms at 80×24, and 2.283 ms and 3.025 ms at 100×30, in cold and warm order. The first
+`/context` frame had p95 latencies of 26.344 ms and 25.764 ms at those sizes. These measurements
+describe the initial implementation and are repeated on the accepted tree.
