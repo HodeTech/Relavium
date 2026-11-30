@@ -40,13 +40,14 @@ interface PickedMarker {
 
 function intactMarker(draft: string, marker: PickedMarker): boolean {
   return (
-    draft.slice(marker.start, marker.end) === marker.text &&
+    draft.indexOf(marker.text) === marker.start &&
+    draft.lastIndexOf(marker.text) === marker.start &&
     /\s/u.test(draft[marker.start - 1] ?? ' ') &&
     /\s/u.test(draft[marker.end] ?? ' ')
   );
 }
 
-/** Track the editor positions inserted by the picker, including repeated selections of one path. */
+/** Track picker positions. Identical occurrences make the source ambiguous to a text edit. */
 export class NoteDraftMarkers {
   #picked: PickedMarker[] = [];
 
