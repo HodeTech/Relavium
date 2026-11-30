@@ -16,6 +16,7 @@ import { sanitizeModelBoundText } from '@relavium/shared';
 import { resolveWorkRoot, type WorkRoot } from '../config/work-root.js';
 import { instructionLabel, type InstructionBudget } from '../instructions/budget.js';
 import type { InstructionLayer } from '../instructions/discover.js';
+import { redactSourceExcerpt } from '../render/sanitize.js';
 
 export const REQUEST_CONTEXT_FAULT_NOTICE =
   'Workspace context could not be loaded for this request.';
@@ -118,7 +119,7 @@ function boundedWorkspaceLabel(cwd: string, home: string): string {
 function boundedWorkspacePath(name: string): string {
   if (name === '') return 'unknown';
   const scrubbed = scrubSecrets(
-    sanitizeModelBoundText(scrubSecrets(name), { singleLine: true }).text,
+    sanitizeModelBoundText(redactSourceExcerpt(name), { singleLine: true }).text,
   );
   return [...scrubbed].slice(0, 160).join('') || 'unknown';
 }

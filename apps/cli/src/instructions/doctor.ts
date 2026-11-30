@@ -1,7 +1,6 @@
 import { lstatSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 
-import { scrubSecrets } from '@relavium/llm';
 import { sanitizeModelBoundText } from '@relavium/shared';
 
 import { failCheck, okCheck, warnCheck, type DoctorCheck } from '../chat/doctor.js';
@@ -46,7 +45,7 @@ function check(
 
 function safe(value: string): string {
   return sanitizeUntrustedInline(
-    scrubSecrets(sanitizeModelBoundText(value, { singleLine: true }).text),
+    sanitizeModelBoundText(redactSourceExcerpt(value), { singleLine: true }).text,
   );
 }
 

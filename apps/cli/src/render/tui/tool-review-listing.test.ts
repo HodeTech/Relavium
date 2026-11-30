@@ -32,35 +32,18 @@ import { displayWidth } from './viewport.js';
 /**
  * Masks a test chooses the edges of. The real scrubber only ever returns a mask INSIDE one line (a quoted key) or, when it
  * cannot tell where a secret ends, the whole field; a mask that ends exactly where the next line begins, or begins exactly
- * on a line start, would need a secret that swallows a newline. The table is keyed by the field's whole text, so every other
- * text goes to the real scrubber; `sanitizeUntrusted` is answered with the same projection the document's display-floor check
- * compares against, so a forced span is accepted as a span rather than widened to the whole field.
+ * on a line start, would need a secret that swallows a newline. Supply the forced spans at the display
+ * mask boundary. Text outside the fixture table still goes through the real scrubber.
  */
 const forced = vi.hoisted(() => ({
   spans: new Map<string, readonly { readonly start: number; readonly end: number }[]>(),
 }));
-vi.mock('@relavium/llm/scrub-secrets', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@relavium/llm/scrub-secrets')>();
-  return {
-    ...actual,
-    secretMaskRanges: (text: string) => forced.spans.get(text) ?? actual.secretMaskRanges(text),
-  };
-});
 vi.mock('../sanitize.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../sanitize.js')>();
   return {
     ...actual,
-    sanitizeUntrusted: (text: string) => {
-      const spans = forced.spans.get(text);
-      if (spans === undefined) return actual.sanitizeUntrusted(text);
-      let projected = '',
-        cursor = 0;
-      for (const span of spans) {
-        projected += `${text.slice(cursor, span.start)}[REDACTED]`;
-        cursor = span.end;
-      }
-      return actual.stripTerminalControls(projected + text.slice(cursor));
-    },
+    untrustedSecretMaskRanges: (text: string) =>
+      forced.spans.get(text) ?? actual.untrustedSecretMaskRanges(text),
   };
 });
 /**

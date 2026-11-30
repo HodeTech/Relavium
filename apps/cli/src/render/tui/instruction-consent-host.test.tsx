@@ -9,6 +9,7 @@ import { redactSourceExcerpt } from '../sanitize.js';
 import { ChatApp } from './chat-ink.js';
 import { createChatStore } from './chat-store.js';
 import {
+  instructionDisplayPath,
   instructionModelPreview,
   openInstructionCard,
   prepareInstructionCard,
@@ -225,6 +226,31 @@ it('uses the source before visible escapes to catch terminal-normalized credenti
   const { source } = question(body);
   expect(source.model.text).toContain('<U+001B>');
   expect(instructionModelPreview(source)).toBe('[REDACTED]\n[REDACTED]\n[REDACTED]\n');
+});
+
+it('checks a display path before transparent control escapes', () => {
+  const name = `guides/sk-proj-fixture\u001B[31mopaquevalue57486/AGENTS.md`;
+  expect(instructionDisplayPath(name)).toContain('[REDACTED]');
+  expect(instructionDisplayPath(name)).not.toContain('opaquevalue57486');
+  expect(instructionDisplayPath('guides/fixture\u200B/AGENTS.md')).toContain('<U+200B>');
+  const query = 'https://example.org/?to\u001B[31mken=fixture-query-value';
+  expect(redactSourceExcerpt(query)).not.toContain('fixture-query-value');
+});
+
+it('presents a model-window cut as conditional in the consent estimate', async () => {
+  const f = mount(80, 24, false);
+  const answer = f.request([{ ...question('Read the fixture.'), tokensRead: 0 }]);
+  void answer.catch(() => undefined);
+  await vi.waitFor(() => expect(f.text()).toContain('0 at current limit'));
+  if (f.text().includes('review details')) await f.press('v');
+  else {
+    await f.press('v');
+    await f.press('p');
+  }
+  await vi.waitFor(() => expect(f.text()).toContain('can change the estimate'));
+  await f.press('b');
+  await f.press(CTRL_N);
+  expect(await answer).toBe('skip');
 });
 
 it('requires disclosure when a readable filename pushes the change summary off screen', async () => {

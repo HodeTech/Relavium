@@ -1,6 +1,5 @@
 import { homedir } from 'node:os';
 
-import { scrubSecrets } from '@relavium/llm';
 import { sanitizeModelBoundText } from '@relavium/shared';
 
 import type { WorkRoot } from '../config/work-root.js';
@@ -15,6 +14,7 @@ import {
 import type { InstructionSource } from '../instructions/discover.js';
 import type { InstructionsOption } from '../instructions/options.js';
 import { formatLineChanges } from '../render/notation.js';
+import { redactSourceExcerpt } from '../render/sanitize.js';
 import { scrubConsentText } from '../render/tui/run-card-model.js';
 import type { ChatRequestContext } from './request-context-port.js';
 
@@ -191,7 +191,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
 export type InstructionSession = ReturnType<typeof createInstructionSession>;
 
 function safePath(path: string): string {
-  const escaped = sanitizeModelBoundText(scrubSecrets(path), { singleLine: true }).text;
+  const escaped = sanitizeModelBoundText(redactSourceExcerpt(path), { singleLine: true }).text;
   const chars = [...scrubConsentText(escaped)];
   return chars.length <= 120 ? chars.join('') : `${chars.slice(0, 119).join('')}…`;
 }

@@ -1,3 +1,4 @@
+import { scrubSecrets } from '@relavium/llm';
 import { sanitizeModelBoundText } from '@relavium/shared';
 
 import type { InstructionConsentRequest } from '../../instructions/loader.js';
@@ -86,13 +87,13 @@ const FINDING_NAMES = {
 } as const;
 
 export function instructionDisplayText(text: string): string {
-  return scrubConsentText(sanitizeModelBoundText(text, { singleLine: true }).text);
+  return scrubConsentText(sanitizeModelBoundText(scrubSecrets(text), { singleLine: true }).text);
 }
 
 export function instructionDisplayPath(path: string): string {
   // Keep ambiguous spacing, stripped tags, and literal escape text distinguishable.
   return instructionDisplayText(
-    path
+    redactSourceExcerpt(path)
       .replaceAll('\\', '\\\\')
       .replace(/^ +| +$| {2,}/gu, (spaces) => '\\u0020'.repeat(spaces.length))
       .replace(/[\u{E0000}-\u{E007F}]/gu, (tag) => `\\u{${tag.codePointAt(0)?.toString(16)}}`),
@@ -169,8 +170,11 @@ function disclosures(question: InstructionCardQuestion, width: number): readonly
   const { tokens, tokensRead } = question;
   const estimate = `${instructionSize(question.size)} · ${COUNT.format(tokens)} estimated tokens`;
   const read =
-    tokensRead === undefined || tokensRead >= tokens ? '' : ` · ${COUNT.format(tokensRead)} read`;
+    tokensRead === undefined || tokensRead >= tokens
+      ? ''
+      : ` · ${COUNT.format(tokensRead)} at current limit`;
   const lines = [`File ${question.name}`, estimate + read];
+  if (read !== '') lines.push('The model used for a request can change the estimate.');
   if (question.link !== undefined) lines.push(`Resolves to ${question.link}`);
   if (question.reasons.length > 0) lines.push(`Why it asks: ${question.reasons.join(', ')}`);
   for (const target of question.targets) lines.push(`New address: ${target}`);
@@ -412,7 +416,9 @@ export function projectInstructionCard(
     const { name, size, tokens, tokensRead, changes, reasons } = question;
     const estimate = `~${COUNT.format(tokens)} tokens`;
     const read =
-      tokensRead === undefined || tokensRead >= tokens ? '' : `, ${COUNT.format(tokensRead)} read`;
+      tokensRead === undefined || tokensRead >= tokens
+        ? ''
+        : `, ${COUNT.format(tokensRead)} at current limit`;
     const summary = `${name} · ${instructionSize(size)} · ${estimate}${read}`;
     const link = question.link === undefined ? undefined : `  Resolves to ${question.link}`;
     const needsRows = link === undefined ? 1 : 2;

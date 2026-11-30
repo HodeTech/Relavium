@@ -2,6 +2,7 @@ import { estimateTextTokens } from '@relavium/llm';
 import { sanitizeModelBoundText } from '@relavium/shared';
 
 import type { ResolvedInstructionsConfig } from '../config/resolve.js';
+import { redactSourceExcerpt } from '../render/sanitize.js';
 import type { InstructionSource } from './discover.js';
 
 const MIN_CUT_TOKENS = 200;
@@ -43,7 +44,7 @@ function presentationRank(source: InstructionSource): number {
 export function instructionLabel(source: Pick<InstructionSource, 'path' | 'layer'>): string {
   const label =
     source.layer !== 'global' && source.path.startsWith('~') ? `./${source.path}` : source.path;
-  const chars = [...sanitizeModelBoundText(label, { singleLine: true }).text];
+  const chars = [...sanitizeModelBoundText(redactSourceExcerpt(label), { singleLine: true }).text];
   return chars.length <= 120 ? chars.join('') : `${chars.slice(0, 119).join('')}…`;
 }
 

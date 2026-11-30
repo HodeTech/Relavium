@@ -1,6 +1,5 @@
 import { secretShapedRanges, type ToolPreview } from '@relavium/core';
-import { secretMaskRanges } from '@relavium/llm/scrub-secrets';
-import { sanitizeUntrusted, stripTerminalControls } from '../sanitize.js';
+import { untrustedSecretMaskRanges } from '../sanitize.js';
 import { isNarrowEmojiBase, isWidthRiskCodePoint } from './screen-text.js';
 import { displayWidth, isPrepend } from './viewport.js';
 
@@ -120,17 +119,8 @@ function unionRanges(
  * runs before the engine's are added.
  */
 function analyseText(text: string, command = false): TextAnalysis {
-  let spans: readonly SourceSpan[] = secretMaskRanges(text);
-  let projected = '',
-    cursor = 0;
-  for (const span of spans) {
-    projected += text.slice(cursor, span.start) + '[REDACTED]';
-    cursor = span.end;
-  }
-  projected += text.slice(cursor);
-  if (stripTerminalControls(projected) !== sanitizeUntrusted(text))
-    spans = [{ start: 0, end: text.length }];
-  if (command) spans = unionRanges(spans, secretShapedRanges(text));
+  const diagnostic = untrustedSecretMaskRanges(text);
+  const spans = command ? unionRanges(diagnostic, secretShapedRanges(text)) : diagnostic;
   const byteIndex = [{ offset: 0, bytes: 0 }];
   let offset = 0,
     bytes = 0,
