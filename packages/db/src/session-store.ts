@@ -426,6 +426,7 @@ export interface SessionCostRow {
   readonly modelCatalogId: string | undefined;
   readonly inputTokens: number;
   readonly outputTokens: number;
+  /** Cache totals above the safe integer range are reported as overflow in the CLI. */
   readonly cacheReadTokens: number;
   readonly cacheWriteTokens: number;
   readonly costMicrocents: number;
@@ -628,6 +629,8 @@ type DbTx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 /** What a query runs against: the connection, or an open transaction on it. */
 type Executor = Db | DbTx;
+
+const CACHE_COUNT_OVERFLOW = Number.MAX_SAFE_INTEGER + 1;
 
 export function createSessionStore(db: Db): SessionStore {
   const loadSession = (sessionId: string, on: Executor = db): AgentSessionRecord | undefined => {
@@ -868,8 +871,16 @@ export function createSessionStore(db: Db): SessionStore {
             set: {
               inputTokens: sql`${sessionCosts.inputTokens} + ${entry.inputTokens}`,
               outputTokens: sql`${sessionCosts.outputTokens} + ${entry.outputTokens}`,
-              cacheReadTokens: sql`${sessionCosts.cacheReadTokens} + ${entry.cacheReadTokens ?? 0}`,
-              cacheWriteTokens: sql`${sessionCosts.cacheWriteTokens} + ${entry.cacheWriteTokens ?? 0}`,
+              // SQLite can add both safe counts exactly. Keep the first out-of-range value as a
+              // sentinel so the JS reader cannot round a larger count into an apparently exact one.
+              cacheReadTokens: sql`min(
+                cast(${CACHE_COUNT_OVERFLOW} as integer),
+                cast(${sessionCosts.cacheReadTokens} as integer) + cast(excluded.cache_read_tokens as integer)
+              )`,
+              cacheWriteTokens: sql`min(
+                cast(${CACHE_COUNT_OVERFLOW} as integer),
+                cast(${sessionCosts.cacheWriteTokens} as integer) + cast(excluded.cache_write_tokens as integer)
+              )`,
               costMicrocents: sql`${sessionCosts.costMicrocents} + ${entry.costMicrocents}`,
               callCount: sql`${sessionCosts.callCount} + 1`,
               unpricedCalls: sql`${sessionCosts.unpricedCalls} + ${entry.priced ? 0 : 1}`,

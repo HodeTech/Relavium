@@ -121,3 +121,72 @@ it('adds cache columns in place, keeps old writers working, and folds known coun
     rmSync(temporary, { recursive: true, force: true });
   }
 });
+
+it('marks an overflowing cache total without changing the other counters or money', () => {
+  const client = createClient(':memory:');
+  try {
+    migrate(client.db, { migrationsFolder });
+    client.sqlite
+      .prepare(
+        `INSERT INTO agent_sessions
+      (id, agent_slug, working_dir, fs_scope_tier, context_json, created_at, updated_at)
+      VALUES ('fixture', 'chat', '/workspace', 'project', '{}', 0, 0)`,
+      )
+      .run();
+    const store = createSessionStore(client.db);
+    const cost = {
+      sessionId: 'fixture',
+      model: 'fixture',
+      inputTokens: 3,
+      outputTokens: 1,
+      costMicrocents: 9,
+      priced: true,
+      ts: 1,
+    };
+    const max = Number.MAX_SAFE_INTEGER;
+    expect(
+      store.recordSessionCost({
+        ...cost,
+        id: 'first',
+        cacheReadTokens: max - 2,
+        cacheWriteTokens: 1,
+      }),
+    ).toBe(true);
+    expect(
+      store.recordSessionCost({ ...cost, id: 'exact', cacheReadTokens: 2, cacheWriteTokens: 1 }),
+    ).toBe(true);
+    expect(store.loadSessionCosts('fixture')).toEqual([
+      expect.objectContaining({ cacheReadTokens: max, cacheWriteTokens: 2 }),
+    ]);
+    expect(store.recordSessionCost({ ...cost, id: 'overflow', cacheReadTokens: 3 })).toBe(true);
+    expect(
+      store.recordSessionCost({ ...cost, id: 'later', cacheReadTokens: 1, cacheWriteTokens: 2 }),
+    ).toBe(true);
+    expect(store.loadSessionCosts('fixture')).toEqual([
+      expect.objectContaining({
+        inputTokens: 12,
+        outputTokens: 4,
+        cacheReadTokens: max + 1,
+        cacheWriteTokens: 4,
+        callCount: 4,
+        costMicrocents: 36,
+      }),
+    ]);
+    expect(
+      client.sqlite
+        .prepare(
+          `SELECT CAST(cache_read_tokens AS TEXT) AS value,
+      typeof(cache_read_tokens) AS storage FROM session_costs`,
+        )
+        .get(),
+    ).toEqual({
+      value: '9007199254740992',
+      storage: 'integer',
+    });
+    expect(
+      client.sqlite.prepare('SELECT total_cost_microcents AS total FROM agent_sessions').get(),
+    ).toEqual({ total: 36 });
+  } finally {
+    client.sqlite.close();
+  }
+});
