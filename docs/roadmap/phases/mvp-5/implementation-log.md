@@ -848,5 +848,7 @@ the alternate screen and inline renderer. These runs do not cover native Windows
 The next recheck found that two insertions of one filename shared the same attachment and that
 the details of a proposal with a body could omit its summary. The editor retains the position of
 each unambiguous picker insertion. Edits to its contents or boundaries, or repeated literal
-markers, invalidate quote evidence for that draft. Proposal details show the summary, the distinct body and the verified source before
-acceptance. Optional cleanup errors preserve the availability of checked Notes.
+markers, invalidate quote evidence for that draft. Position checks use the editor's cursor before
+and after the edit, including when a paste recreates the original marker text. Proposal details
+show the summary, the distinct body and the verified source before acceptance. Optional cleanup
+errors preserve the availability of checked Notes.
