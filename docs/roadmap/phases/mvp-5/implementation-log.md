@@ -76,8 +76,79 @@ cache share and composition. Build, lint, typecheck and tests passed all 24 task
 The compiled CLI smoke, the database sync check and the budget replay smoke passed.
 The usage control suite ran all 23 declared mutations and restored the permanent 583-case cohort.
 
-Repeated interactive startup and latency measurements, remaining per-surface wire acceptance, native lowering
-and the independent review rounds remain part of U1 acceptance.
+### Native cache wire and entry-point evidence
+
+The installed-SDK matrix exercises four scenarios per provider and method, for 32 cases. Anthropic emits an
+automatic directive and an explicit text boundary on an eligible request. The other three adapters emit the
+same bytes with and without the hint. Five additional Anthropic cases cover longer-lifetime seam input,
+the three-block limit, same-role folding, ineligible models and native options. The first workspace run
+caught inherited array serialization introduced by the native-option filter. The filter now preserves both
+array iteration and the inert serializer shadow. All 95 installed-SDK ownership cases passed after that correction.
+
+The standalone command tests exercised fresh chat, resume, clear and model reseat. Home tests exercised
+fresh and restored chat in both render modes, including actual provider egress after a key became available.
+The one-shot command sent the original user message and omitted the cache hint and context event.
+
+### Isolated performance evidence
+
+The pre-send A/B used 100 retained user and assistant exchanges, 20 alternating orders and 240 samples per arm.
+Arm A measured 9.099 / 9.716 ms (p50 / p95) and arm B measured 9.190 / 9.994 ms. The paired delta
+was 0.109 / 0.845 ms. A thousand warmed in-process captures and projections measured 1 / 2 µs.
+An earlier run during the workspace tests reached a 5.852 ms paired p95 under scheduler load. The acceptance
+measurement ran with the workspace and PTY tests idle.
+
+In 200 fresh creations, the complete environment port build was 0.042 / 0.063 ms. For 200 paired session
+builds, the delta was 0.042 / 0.060 ms. These measurements use the real environment probes and a hermetic
+session host with no MCP, model network access or operator files.
+
+| Sanitizer fixture (UTF-16 code units) | Mixed p50 / p95 (ms) | ASCII p50 / p95 (ms) |
+|---|---:|---:|
+| 32,768 | 0.636 / 0.717 | 0.021 / 0.022 |
+| 65,536 | 1.255 / 1.317 | 0.043 / 0.047 |
+| 262,144 | 5.058 / 5.323 | 0.171 / 0.179 |
+
+The sanitizer measurements use 100 samples per input after 20 warm-ups. The offline corpus includes an
+exhaustive Unicode walk, exact finding counts and 5,000 seeded inputs with bounded expansion and idempotence.
+
+The first-frame measurement used a 110 × 36 PTY and two private copies of the built CLI. Arm A used the
+`'none'` builder option and arm B used the production chat option. Both copies marked the entry into
+the Home or chat command, and the parent timed receipt of the first complete DEC 2026 frame. Each row
+uses 20 pairs with alternating run order. The cold runs start with fresh operator homes and the warm
+runs reuse initialized homes. A preload blocked network access and intercepted native keychain attempts.
+The first process-launch samples included import and system-load variation, so the table records the
+surface-entry measurement specified in the unit. The last column includes variation across the pairs.
+
+| Surface and cohort | Arm A p50 / p95 (ms) | Arm B p50 / p95 (ms) | Paired p50 / p95 / range (ms) |
+|---|---:|---:|---:|
+| Home, fresh home | 47.161 / 67.651 | 47.431 / 66.622 | 0.216 / 5.528 / 26.401 |
+| Home, initialized home | 36.481 / 38.522 | 36.894 / 39.372 | 0.249 / 3.088 / 7.835 |
+| Chat, fresh home | 87.722 / 131.526 | 91.833 / 123.887 | 2.977 / 9.472 / 80.708 |
+| Chat, initialized home | 66.012 / 74.116 | 68.617 / 71.694 | 2.102 / 5.666 / 15.072 |
+
+The six wire mutation controls rejected each defect, including removal of either Anthropic directive.
+After each mutation the restored 32-case matrix passed. The demotion control failed all 32 mutated cases.
+The full workspace build, lint, typecheck and test run passed 24 tasks, including 29,436 CLI tests and
+15 platform or opt-in skips. The rebuilt CLI sent one SDK request to an in-process fixture with
+`prompt_cache_ttl = "1h"`. The fixture saw the five-minute default directive, the region and tail
+in message content, and one content-free `session:context_loaded` event in stdout. It returned an SSE reply.
+
+Fifteen mutations ran in copied sources with restored passing tests after each one. They removed marker 2,
+reordered the tail, skipped clock validation, skipped workspace sanitization, added a second request
+producer, dropped the tier write price, inserted the region in history, widened the joiner rule and changed the
+context policy at each of the seven entry points. Each failed its targeted assertion. The native wire mutations
+separately cover both Anthropic directives.
+
+| Claim | Main boundary | Evidence |
+|---|---|---|
+| Legacy request shape and stable prefix reuse | `AgentSession` request projection | Pre-U1 SHA-256 fixture, prefix simulator and marker-2 mutation |
+| Projection privacy | Request-only section, tail and marker | Session canaries, durable-part parsing, manual compaction test and content-free CLI stream |
+| Pricing and reservation | Catalog tier, fallback admission, pre-egress bound | Approved snapshot, tier-price mutation, cap/allowance tests and compiled budget replay |
+| Recorded counters | Disjoint provider usage, session cost rows, report | Four-provider cache usage tests, DB upgrade and report parity |
+| Provider lowering | Core cache hint to installed SDK | 32 wire cases, five Anthropic cases and six rejected wire mutations |
+| Surface parity | Fresh, restored, cleared, reseated and one-shot sessions | CLI and Home request captures, seven entry-policy mutations and the rebuilt CLI fixture |
+| Bounded prompt text | Host facts, frame, timestamp and sanitizer | Exhaustive Unicode and seeded corpus, exact hostile fixtures and isolated timings |
+
+The full gate and independent reviews remain part of U1 acceptance.
 
 ### Catalog approval evidence
 

@@ -1701,7 +1701,7 @@ model/provider/cost. If it's deliberately left out, that should be a stated deci
   `bad_request` naming `stream()` rather than surfacing an SDK string.
   *(medium · packages/llm/src/adapters/anthropic.ts; found by the 2.6.Q Step-5 Opus review)*
 
-- [ ] **Cache WRITES are billed at the flat rate, never a context tier's.** `ratesFor` (`packages/llm/src/cost-tracker.ts`)
+- [x] **Cache writes use the selected context tier's rate.** `ratesFor` (`packages/llm/src/cost-tracker.ts`)
   moves input, output and cache-read onto the tier a prompt lands in (ADR-0071 §11), but cache-write stays on the flat
   `cacheWritePerMtokMicrocents` — because models.dev's tier schema publishes `input`, `output` and `cache_read` and
   **no `cache_write`**, so a per-tier write rate is not a number we have. Scaling one from the input tier's multiple
@@ -1714,6 +1714,10 @@ model/provider/cost. If it's deliberately left out, that should be a stated deci
   $0.125), and `toPriceTiers` (`catalog/models-dev-schema.ts`) still drops it. Exposure today is none: no adapter sends
   `cache_control`, so no request writes the cache. The first adapter that does (or a provider that bills writes on its own)
   must carry `cacheWritePerMtokMicrocents` on `CatalogPriceTier` and use it in `ratesFor`; regenerate the snapshot then.
+  **Closed 2026-11-30.** MVP-5 U1 added the tier rate to the estimator and accounting in `7409d866`.
+  The approved models snapshot in `85d89676` carries the 15 published rates. The tier and strict-cap
+  tests exercise billing and reservation across the threshold.
+  [U1 implementation evidence](phases/mvp-5/implementation-log.md#u1-evidence).
   *(medium · packages/llm/src/cost-tracker.ts + catalog/models-dev-schema.ts; found by the 2.6.Q Step-6 Sonnet review)*
 
 - [ ] **Auto-open a PR for additive catalog drift.** ADR-0071 §9 wants new models to "merge automatically" while a

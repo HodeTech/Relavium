@@ -1719,17 +1719,16 @@ are implemented with scoped independent acceptance. The
 tracks W7's final acceptance and approved limits. The
 [canonical roadmap](../../roadmap/current.md) owns subsequent W8 status.
 
-## Proposed prompt-cache hint — MVP-5
+<a id="proposed-prompt-cache-hint--mvp-5"></a>
 
-**Accepted design, unshipped — 2026-11-30.** The decision is
+## Prompt-cache hint — MVP-5
+
+The decision is
 [ADR-0150 (prompt caching is a seam hint with measured accounting)](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md)
 and the stable prefix it asks the provider to keep is the context region of
 [ADR-0149 (the model request has a labelled context region)](../../decisions/0149-the-model-request-has-a-labelled-context-region.md);
-both are Accepted. The build is
-[MVP-5 unit 1](../../roadmap/phases/mvp-5/unit-1-request-foundation.md). Nothing below is in code: until that unit
-lands no adapter sends any cache control, and every section above stays the shipped contract. No number below was
-measured; the 90% read target and the 2,048-token marking floor are design targets that the unit's offline harness
-confirms or corrects.
+both are Accepted. [MVP-5 unit 1](../../roadmap/phases/mvp-5/unit-1-request-foundation.md) implements the hint,
+the 2,048-token marking floor and the offline 90% simulation checks. The simulation measures prefix stability.
 
 This is an additive amendment of the seam, in the style of the ADR-0030 and ADR-0031 amendments above. It amends
 [ADR-0011](../../decisions/0011-internal-llm-abstraction.md)'s statement that caching is reached through
@@ -1786,17 +1785,16 @@ durable unions reuse would make the strict session union accept it, so the unit 
 
 `CapabilityFlags.promptCache` keeps its meaning (the adapter lowers the hint or the provider caches implicitly) and is
 all `true` today. `requiredCapabilities()` never refuses a request because it carries `cache`, and the fallback chain
-never skips an entry for ignoring it. Crossing providers on failover leaves `cache` and the markers unchanged (only
-reasoning parts and signatures are stripped, as above); a cache belongs to one provider, so a failed-over request pays
-a fresh write there, which the usage fields show. `ManagedGatewayProvider` (Phase 2) carries `cache` through
-unchanged and the gateway-side adapters lower it; no new seam type is needed.
+never skips an entry for ignoring it. The chain evaluates eligibility for each attempt, including fallback. It sends
+the canonical hint to eligible candidates and omits it for other candidates. The latter ignore the positional
+markers. Usage accounts for any new write at the selected provider.
 
 ### Engine-side policy this contract assumes
 
 Owned by ADR-0150, restated only so the conformance tests below are well defined.
 
 - The operator keys `[preferences].prompt_cache` (`"auto"` | `"off"`) and `prompt_cache_ttl` (`"5m"` | `"1h"`) map to
-  the request: `auto` sets `cache: { enabled: true, ttl }`, `off` omits the field
+  the request: `auto` sets `cache: { enabled: true }` when the plan has an eligible candidate, and `off` omits the field
   ([config-spec.md](../contracts/config-spec.md) owns the keys).
 - The engine marks **at most two text parts, and relies on the provider's automatic marker for tool rounds** (three markers in all). The region is ordered stable-first: instructions, rules and the skills catalog form the **stable block**, and active skills and rules, Notes and the environment follow it. **Marker 1** is the last text part of the stable block (the last part of the region when no stable section exists), so the prefix `tools + system + stable block` stays readable when something after it changes. **Marker 2** is the last text part of the person's own text in the pending user message, before any host notice and the tail: the tail observation is projection-only (absent from that message in the next request), so a lone automatic marker would write an entry ending in bytes the next turn no longer sends and history would never be read. The automatic marker covers the rounds inside one turn.
 - The engine's 2,048-token floor applies to explicit markers. Anthropic independently checks its model-specific minimum
@@ -1817,13 +1815,9 @@ measured by the harness. A row with both counts at zero is not evidence that cac
 
 **Prerequisite, and a blocker for the unit: no adapter sends any cache control before the write class can be priced.**
 
-1. Cache writes are billed today at the model's flat `cacheWritePerMtokMicrocents`, never at a context tier's rate: the
-   catalog's tier carries `input`, `output` and `cache_read` only, and `toPriceTiers` drops the `cache_write` the upstream
-   source now publishes for some tiers. The deferred-tasks entry "Cache WRITES are billed at the flat rate, never a context
-   tier's" ([deferred-tasks.md](../../roadmap/deferred-tasks.md)) records that its trigger has fired and names the fix:
-   `CatalogPriceTier` carries `cacheWritePerMtokMicrocents`, `ratesFor` uses it, and the snapshot is regenerated through
-   the existing money guard ([ADR-0071](../../decisions/0071-models-dev-as-the-model-metadata-source.md)). That change
-   lands first.
+1. `CatalogPriceTier` includes `cacheWritePerMtokMicrocents`, and `ratesFor` uses the selected tier to bill
+   cache writes. The models snapshot and its money fingerprint carry the tier rates through the existing money
+   guard ([ADR-0071](../../decisions/0071-models-dev-as-the-model-metadata-source.md)).
 2. `cost()` bills `cacheWriteTokens` at `cacheWritePerMtokMicrocents ?? 0`, so a model whose catalog row states no write
    rate would bill its cache writes at zero. Cache control is therefore lowered only for a model whose row states a
    write rate (and, where it has tiers, a tier rate). Otherwise the request goes out without it, whatever `cache` says
@@ -1858,19 +1852,12 @@ All offline; none touches a network. Existing homes are named so the tests land 
   control; `ttl: '1h'` is not sent until a one-hour rate exists. With the estimator's "may write the cache" input set, a strict
   cap that only the write premium crosses refuses the turn, the basis literal stays `non_cached`, and a request without the
   hint is estimated exactly as today.
-- **Ownership and failover.** The owned request keeps `cache` and the markers as frozen inert data; a cross-provider
-  failover leaves both untouched.
+- **Ownership and failover.** The owned request keeps `cache` and the markers as frozen inert data. Each
+  fallback attempt independently checks whether it can use the hint.
 - **Engine prefix test** (scripted provider, MVP-5 harness): the second request of a session reads at least 90% of the
   `tools + system + region` tokens from the scripted cache, and from the third request at least 90% of the previous request's
   tokens up to marker 2 are read; each assertion fails when its marker is removed. This tests the engine's prefix stability,
   not any provider's hit rate, and no real-provider rate is claimed from it.
-- **Control pins.** `tools/wire-conformance/check.mjs` pins the case count (24 today: four providers, generate and
-  stream, three scenarios) and a mutation list. A new scenario changes the count, and a new mutation must show that
-  removing the marker lowering fails the new scenario. Run `pnpm check:wire-mutations` explicitly; the aggregate `ci` run
-  stops before the mutation gates.
-
-### Details left to the unit's design review
-
-The seam-only text arm's exact location in `@relavium/shared`; the drop order when more markers arrive than the provider
-accepts; the one-hour pricing source (OD-C1) and the model-level write-rate rule (OD-C2) above (both ids, and OD-C3 to OD-C6, are defined in the *Open decisions* of ADR-0150); the final scenario count
-of the wire matrix.
+- **Control pins.** `tools/wire-conformance/check.mjs` pins the case count (32 across four providers, generate and
+  stream, four scenarios). Independent mutations remove the automatic and block-level cache directives. Both
+  must fail the wire oracle. The runner is included in `pnpm run ci`.

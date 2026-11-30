@@ -686,6 +686,11 @@ The review report itself is not tracked in git (it lives under the gitignored `d
 | `#197` | `polish` | `packages/llm/src/budget-estimator.ts:39` | `?? maxOutputTokens` fallback in `estimateMaxNextCost` is unreachable given the function's own signature | The ?? maxOutputTokens fallback in estimateMaxNextCost is provably unreachable given the… |
 | `#199` | `polish` | `packages/llm/src/fallback-chain.ts:291` | The documented "single-flight by contract" invariant on a `FallbackChain` instance has no runtime guard | FallbackChain's documented single-flight-by-contract invariant on #lastProviderAcrossCalls has… |
 
+**MVP-5 U1 disposition (2026-11-30).** Closed `#172` with the priced Anthropic wire hint in `b73ec4bd` and
+`#188` with the four-provider usage tests in `49ba22ae`. The cache part of `#189` is resolved by the canonical
+hint. The capability flag remains advisory under ADR-0150. The reasoning-capability observation remains tracked
+under `#171`. [U1 implementation evidence](mvp-5/implementation-log.md#native-cache-wire-and-entry-point-evidence)
+
 #### 2.5.5.C — Data & persistence hardening: SQLite concurrency, media store & catalog/history robustness
 
 | Finding | Severity | Location | Issue | Work item |

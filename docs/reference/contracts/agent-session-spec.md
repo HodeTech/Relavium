@@ -787,19 +787,18 @@ machine resume and does not change its failure behavior.
 
 ## Proposed context region, tail observation and session events — MVP-5
 
-**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Owned by [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md)
+**U1 is implemented on `development`.** Owned by [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md)
 (the labelled context region), with [ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) (cache
 breakpoints), [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) (instruction files),
 [ADR-0152](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) (skills and rules),
 [ADR-0153](../../decisions/0153-relavium-keeps-project-and-global-notes.md) (Notes),
 [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) (undo) and
 [ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) (the reviewer's authored prompt identity);
-all Proposed, none accepted. Built in the
-[MVP-5 plan](../../roadmap/phases/mvp-5.md), mainly by [unit 1](../../roadmap/phases/mvp-5/unit-1-request-foundation.md) (the region, the tail,
-the environment block, the sanitiser, the default-agent changes), with [unit 3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md),
-[unit 4](../../roadmap/phases/mvp-5/unit-4-notes.md), [unit 5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md) and
-[unit 6](../../roadmap/phases/mvp-5/unit-6-undo.md) filling sections. **Nothing here is implemented**: every section above this one remains
-the shipped contract. What the files mean and how they are discovered, consented and budgeted is owned by
+ADR-0149 and ADR-0150 are Accepted. Later ADRs have their own acceptance gates.
+[Unit 1](../../roadmap/phases/mvp-5/unit-1-request-foundation.md) builds the region, tail, environment block and
+sanitizer and updates the built-in agent. The [MVP-5 plan](../../roadmap/phases/mvp-5.md) tracks the units that
+add the remaining sections. The context region currently carries the environment block.
+What the files mean and how they are discovered, consented and budgeted is owned by
 [instruction files](../cli/instruction-files.md), [Notes](../cli/notes.md) and [skills](../cli/skills.md); this section pins what the engine
 and the session own: where the text goes in a request, when it is captured, what is never stored, and the two new session events.
 
@@ -989,7 +988,7 @@ A typed block of **seven** host facts, section 6 of the region. **This section i
 | `workspaceLabel` | `workspace` | final component of the work root | sanitize, scrub and bound the rendered label to 160 code points. `unknown` on an unreadable root, home, an ancestor of home or a filesystem root |
 | `workingDirectory` | `directory` | the working directory relative to the work root, POSIX form | `.` at the root; passes the sanitiser, bounded like the root |
 
-The host reads the basename of `$SHELL` to identify a shell family, normalising `.exe` and case on Windows. Runner markers are presence-only. Raw values, absolute and parent paths, usernames, machine inventory and versions stay outside the block. The first interactive request that carries the block shows `Workspace context sent · /cost`. `--json` uses the content-free event and plain output sends the notice to stderr.
+The host reads the basename of `$SHELL` to identify a shell family, normalising `.exe` and case on Windows. Runner markers are presence-only. Raw values, absolute and parent paths, usernames, machine inventory and versions stay outside the block. After the first turn carrying the block reaches a provider and settles, the interactive CLI shows `Workspace context sent · /cost`. `--json` uses the content-free event and plain output sends the notice to stderr.
 
 **Rendered form.** The block's body prints one `key: value` line per field, in the order of the table, under the **rendered keys** of its second column; the typed names (`shellFamily`, `timeZone`, `workspaceLabel`, `workingDirectory`) are never printed. The frame around it is the region's, with `origin="host environment"`.
 
