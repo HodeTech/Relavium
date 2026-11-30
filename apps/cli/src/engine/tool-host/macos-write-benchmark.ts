@@ -29,6 +29,7 @@ const policy = buildTurnPolicy('auto', {
   governed: governedToolIds(BUILTIN_TOOLS),
   cache: new ApprovalCache(),
   commandPaths: undefined,
+  decisionLog: undefined,
   prompt: () => Promise.reject(new Error('benchmark unexpectedly requested interactive approval')),
 });
 assert.ok(policy.confirm);

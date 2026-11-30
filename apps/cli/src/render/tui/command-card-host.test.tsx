@@ -361,6 +361,42 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     await vi.waitFor(() => expect(once).toEqual([{ outcome: 'approve', scope: 'once' }]));
   });
 
+  it('names the verify kind and applies its guarded two-step answer at 80 columns', async () => {
+    const f = fast();
+    await f.ready();
+    f.store.setMode('auto');
+    const argv = ['pnpm', 'test', 'src/cart.test.ts'];
+    const answers: unknown[] = [];
+    void f.store
+      .requestApproval(
+        request(argv),
+        true,
+        undefined,
+        { callId: 'verify', preview: preview(argv) },
+        {
+          ...facts(),
+          commandClass: 'C1',
+          offers: { session: false, kind: 'verify', remember: true },
+        },
+        { why: 'auto_first_verify', onShown: () => undefined },
+      )
+      .then((answer) => answers.push(answer))
+      .catch(() => undefined);
+    await vi.waitFor(() => {
+      expect(f.text()).toContain('Approval needed Â· auto mode');
+      expect(f.text()).toContain('Asked because: first verify command this session');
+      expect(f.text()).toContain('[Ctrl+G] Allow this kind');
+    });
+    await seen();
+    f.input.push(CTRL_G);
+    await vi.waitFor(() => expect(f.text()).toContain('allow verify commands for this session'));
+    expect(f.text()).toContain('A file edit pauses the grant.');
+    expect(answers).toEqual([]);
+    await confirmWindow();
+    f.input.push('\r');
+    await vi.waitFor(() => expect(answers).toEqual([{ outcome: 'approve', scope: 'kind' }]));
+  });
+
   it('a code carrier says it runs code and has no Remember: the chord and its Enter answer nothing, and Once still works', async () => {
     const f = fast();
     await f.ready();

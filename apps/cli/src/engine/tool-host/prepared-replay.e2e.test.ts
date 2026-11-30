@@ -333,6 +333,7 @@ describe('actual registry and CLI provisional approval cache', () => {
           governed: new Set(['write_file']),
           cache,
           commandPaths: undefined,
+          decisionLog: undefined,
           prompt,
         });
         if (policy.confirm === undefined) throw new Error('missing approval fixture');

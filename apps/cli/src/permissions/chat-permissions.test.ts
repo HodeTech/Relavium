@@ -66,6 +66,36 @@ const GRANTS: ListResult = {
   ],
 };
 
+it('keeps kind and tool withdrawals scoped and reports a log write failure once', () => {
+  const fixture = deps({ session: [['ls']] });
+  fixture.cache.allowVerify(fixture.cache.writeEpoch);
+  fixture.cache.noteWrite();
+  fixture.cache.rememberAlways('edit_file');
+  const port = createPermissionsPort(
+    {
+      ...fixture,
+      decisions: { recent: () => ({ rows: [], total: 0 }), dropped: 2 },
+    },
+    'chat',
+  );
+  const first = port.load();
+  expect(first.kindGrant).toMatchObject({
+    kind: 'verify',
+    state: 'paused',
+  });
+  expect(first.kindGrant?.pausedAt).toBeTypeOf('number');
+  expect(first.toolGrants).toMatchObject([{ toolId: 'edit_file' }]);
+  expect(first.decisions?.dropped).toBe(2);
+  expect(port.load().decisions?.dropped).toBe(0);
+  if (first.kindGrant === undefined || first.toolGrants?.[0] === undefined)
+    throw new Error('Missing session grant rows');
+  expect(port.withdraw({ kind: 'kind-grant', row: first.kindGrant }).tone).toBe('done');
+  expect(port.withdraw({ kind: 'tool', row: first.toolGrants[0] }).tone).toBe('done');
+  expect(port.load().kindGrant).toBeUndefined();
+  expect(port.load().toolGrants).toEqual([]);
+  expect(fixture.cache.isAlwaysCommand(['ls'])).toBe(true);
+});
+
 describe('readPermissions: the repository’s allowlist (ADR-0140 §3)', () => {
   const withAllowlist = (read: NonNullable<PermissionsDeps['allowlist']>): PermissionsDeps => ({
     ...deps({}),

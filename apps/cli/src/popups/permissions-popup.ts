@@ -100,6 +100,9 @@ export function permissionEntries(snapshot: PermissionsSnapshot): readonly Permi
   if (snapshot.project.ok)
     for (const row of snapshot.project.rows) entries.push({ kind: 'project', row });
   for (const row of snapshot.session ?? []) entries.push({ kind: 'session', row });
+  if (snapshot.kindGrant !== undefined)
+    entries.push({ kind: 'kind-grant', row: snapshot.kindGrant });
+  for (const row of snapshot.toolGrants ?? []) entries.push({ kind: 'tool', row });
   return entries;
 }
 
@@ -141,6 +144,9 @@ const HINT_KEY = keyToken('d');
 export function withdrawHint(entry: PermissionEntry): string {
   if (entry.kind === 'project')
     return `${HINT_LEAD}${HINT_KEY} to withdraw it: auto mode will ask about this command again.`;
+  if (entry.kind === 'kind-grant')
+    return `${HINT_LEAD}${HINT_KEY} to withdraw the verify grant. Future calls use any exact approval.`;
+  if (entry.kind === 'tool') return `${HINT_LEAD}${HINT_KEY} to withdraw this tool approval.`;
   return entry.row.alsoRemembered
     ? `${HINT_LEAD}${HINT_KEY} to withdraw the session approval; the project still remembers it.`
     : `${HINT_LEAD}${HINT_KEY} to withdraw it: this command will need approval again.`;
@@ -216,7 +222,10 @@ function projectRows(
     rows.push({
       id: rowId(at),
       label: padTo(labels[at] ?? '', pad),
-      detail: draw(row.remembered),
+      detail:
+        row.onceOnly === undefined
+          ? draw(row.remembered)
+          : 'asks every time · ' + draw(row.onceOnly),
       ...(entry === undefined ? {} : { effect: withdrawHint(entry) }),
     });
   });
@@ -246,6 +255,75 @@ function sessionRows(
   return rows;
 }
 
+function utcMinute(epoch: number | undefined): string {
+  if (epoch === undefined) return '';
+  const date = new Date(epoch);
+  return Number.isFinite(date.getTime()) ? date.toISOString().slice(11, 16) + ' UTC' : '';
+}
+
+function sessionGrantRows(entries: readonly PermissionEntry[]): PopupListRow[] {
+  const rows: PopupListRow[] = [];
+  for (const [index, entry] of entries.entries()) {
+    if (entry.kind === 'kind-grant') {
+      rows.push(section('kind-grants', 'This session · kinds allowed (1)'), {
+        id: rowId(index),
+        label: entryText(entry),
+        detail:
+          entry.row.state === 'live'
+            ? 'live'
+            : ('paused by an edit ' + utcMinute(entry.row.pausedAt)).trimEnd(),
+        effect: withdrawHint(entry),
+      });
+    }
+    if (entry.kind === 'tool') {
+      if (!rows.some((row) => row.id === 'tool-grants'))
+        rows.push(section('tool-grants', 'This session · tools allowed'));
+      rows.push({ id: rowId(index), label: entryText(entry), effect: withdrawHint(entry) });
+    }
+  }
+  return rows;
+}
+
+const DECISION_SCOPE_WORD = {
+  once: 'once',
+  session: 'session',
+  kind: 'kind',
+  remember: 'remembered',
+  tool_always: 'tool approval',
+  auto_pass: 'mode rule',
+  reviewer_pass: 'reviewer',
+} as const;
+
+function decisionRows(decisions: NonNullable<PermissionsSnapshot['decisions']>): PopupListRow[] {
+  const rows = [
+    section(
+      'decisions',
+      `Recent decisions · ${decisions.rows.length} of ${decisions.total} · newest first`,
+    ),
+    section('decision-privacy', 'Command text is never stored here.'),
+  ];
+  if (decisions.dropped > 0)
+    rows.push(...sentence('decision-failure', 'Some approval decisions could not be recorded.'));
+  for (const [index, record] of decisions.rows.entries()) {
+    const label =
+      record.commandClass === null ? record.toolLabel : record.commandClass + ' process';
+    const answer = record.answer === 'approve' ? 'approved' : 'declined';
+    const latency =
+      record.latencyMs === null
+        ? ''
+        : ' · ' +
+          (record.latencyMs < 1000
+            ? String(record.latencyMs) + ' ms'
+            : String(Math.round(record.latencyMs / 1000)) + ' s');
+    rows.push({
+      id: 'decision:' + String(index),
+      label: `${utcMinute(record.createdAt)}  ${record.mode}  ${label}`,
+      detail: answer + ' · ' + DECISION_SCOPE_WORD[record.scope] + latency,
+    });
+  }
+  return rows;
+}
+
 /**
  * The lists, read now, in the chat's mode: what a grant is worth in it ({@link grantNote}), what the last withdrawal said when the list alone
  * does not show it, then the project's remembered commands and this session's approvals, each row's effect the sentence that says what
@@ -257,23 +335,26 @@ export function permissionsContent(
   result?: WithdrawAnswer,
 ): PopupContent {
   const entries = permissionEntries(snapshot);
-  if (entries.length === 0)
+  if (entries.length === 0 && snapshot.decisions === undefined)
     return {
       kind: 'empty',
       what: snapshot.project.ok ? emptyProjectText(mode) : snapshot.project.text,
       next: EMPTY_SESSION_TEXT,
     };
-  return {
-    kind: 'list',
-    rows: [
-      ...sentence('note', `${mode} mode · ${grantNote(mode)}`),
-      ...resultRows(result),
-      section('blank-project', ''),
-      ...projectRows(snapshot, mode, entries),
-      section('blank-session', ''),
-      ...sessionRows(snapshot, entries),
-    ],
-  };
+  const rows = [
+    ...sentence('note', `${mode} mode · ${grantNote(mode)}`),
+    ...sentence('lifetime', 'Session approvals end on /clear, a model change or resume.'),
+    ...resultRows(result),
+    section('blank-project', ''),
+    ...projectRows(snapshot, mode, entries),
+    section('blank-session', ''),
+    ...sessionRows(snapshot, entries),
+    ...sessionGrantRows(entries),
+    ...(snapshot.decisions === undefined ? [] : decisionRows(snapshot.decisions)),
+  ];
+  if (entries.length === 0 && snapshot.decisions?.rows.length === 0)
+    return { kind: 'report', lines: rows.map((row) => row.label) };
+  return { kind: 'list', rows };
 }
 
 /** The most entries of the repository's allowlist the Home's popup draws: its heading, its note and these (the last a count when there are more). */
@@ -382,13 +463,23 @@ export function withdrawLineContent(
       ...commandLines(`${entryText(entry, draw)} (remembered ${draw(entry.row.remembered)})`),
     );
     lines.push('Auto mode will ask about this command again.');
-  } else {
+  } else if (entry.kind === 'session') {
     lines.push('Withdraw this session approval?');
     lines.push(...commandLines(entryText(entry, draw)));
     lines.push(
       entry.row.alsoRemembered
         ? 'The project still remembers it: auto may still run it.'
         : 'This command will need approval again.',
+    );
+  } else {
+    lines.push(
+      entry.kind === 'kind-grant' ? 'Withdraw this kind?' : 'Withdraw this tool approval?',
+    );
+    lines.push(...commandLines(entryText(entry, draw)));
+    lines.push(
+      entry.kind === 'kind-grant'
+        ? 'Future verify commands use any exact approval first.'
+        : 'This chat’s mode decides the next call.',
     );
   }
   lines.push(WITHDRAW_NARROWS);

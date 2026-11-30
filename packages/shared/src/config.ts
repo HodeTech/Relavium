@@ -226,6 +226,11 @@ export const GlobalConfigSchema = z
         // (native scrollback + the emulator's own a11y), the screen-reader fallback; `true` forces it on. The flag
         // overrides this key; a non-TTY / machine (`--json`/CI) path ignores both and always renders inline.
         alt_screen: z.boolean().optional(),
+        attention_bell: z.boolean().optional(),
+        verify_scripts: z
+          .array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_.-]{0,63}$/u))
+          .max(32)
+          .optional(),
         // Terminal MOUSE reporting (DECSET 1002+1006) in the full-screen renderer (2.6.F, ADR-0068 §e). It is what
         // makes the wheel scroll the transcript and what lets Relavium run its OWN click-drag selection, since the
         // emulator forwards clicks to us instead of selecting. DEFAULT ON. `false` (like `--no-mouse`) turns it off

@@ -827,6 +827,11 @@ export class AgentSession {
     return this.#memory;
   }
 
+  /** Index of the next decision within this session, including decisions from a user command. */
+  get completedTurnCount(): number {
+    return this.#turnCount;
+  }
+
   /** The one permission gate consumed by every automatic compaction entry point. */
   get automaticCompactionAllowed(): boolean {
     return this.#automaticCompactionAllowed;

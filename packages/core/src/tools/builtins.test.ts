@@ -35,6 +35,9 @@ function fullHost(): ToolHost {
     process: {
       spawn: () => Promise.resolve({ exitCode: 0, stdout: 'ok', stderr: '', durationMs: 1 }),
     },
+    git: {
+      inspect: () => Promise.resolve({ exitCode: 0, stdout: 'ok', stderr: '', durationMs: 1 }),
+    },
     egress: { fetch: () => Promise.resolve({ status: 200, headers: {}, body: '{}' }) },
     os: { readClipboard: () => Promise.resolve('clip'), notify: () => Promise.resolve() },
     mcp: { call: () => Promise.resolve({ ok: true }) },
@@ -88,7 +91,8 @@ const CASES: readonly ToolCase[] = [
     args: { command: 'ls', args: ['-l'], cwd: '/w', timeoutMs: 5, env: { X: '1' } },
     cap: 'process',
   },
-  { id: 'git_status', args: { command: 'log', args: ['--oneline'] }, cap: 'process' },
+  { id: 'git_status', args: { command: 'log', args: ['--oneline'] }, cap: 'git' },
+  { id: 'git_inspect', args: { op: 'show', rev: 'HEAD~1', paths: ['src/a.ts'] }, cap: 'git' },
   { id: 'git_commit', args: { message: 'm', files: ['a.ts'] }, cap: 'process' },
   {
     id: 'http_request',
@@ -132,9 +136,9 @@ describe('built-in catalog', () => {
     expect(compiled.schema.safeParse(valid).success).toBe(true);
     expect(compiled.schema.safeParse(empty).success).toBe(false);
   });
-  it('registers 17 unique built-ins, all sourced "builtin"', () => {
-    expect(BUILTIN_TOOLS).toHaveLength(17);
-    expect(new Set(BUILTIN_TOOL_IDS).size).toBe(17);
+  it('registers 18 unique built-ins, all sourced "builtin"', () => {
+    expect(BUILTIN_TOOLS).toHaveLength(18);
+    expect(new Set(BUILTIN_TOOL_IDS).size).toBe(18);
     expect(BUILTIN_TOOLS.every((candidate) => candidate.source === 'builtin')).toBe(true);
   });
 

@@ -30,7 +30,7 @@ export interface ModeEffect {
 /** The effect of every mode (the one source; ADR-0148 §6). */
 export const MODE_EFFECT: Readonly<Record<ChatMode, ModeEffect>> = {
   ask: {
-    full: 'Every write, command, network call and OS action asks first.',
+    full: 'Writes, commands, network calls and OS actions ask first. Session approvals and a live verify grant still apply.',
     short: 'every action asks first',
   },
   plan: {
@@ -38,11 +38,11 @@ export const MODE_EFFECT: Readonly<Record<ChatMode, ModeEffect>> = {
     short: 'read-only, nothing is changed',
   },
   'accept-edits': {
-    full: 'Workspace edits apply without asking; commands, network and OS actions still ask, and protected paths stay refused.',
+    full: 'Workspace edits apply without asking. Commands, network calls and OS actions ask unless a session approval or live verify grant applies. Protected file operations are refused.',
     short: 'files are edited without asking',
   },
   auto: {
-    full: 'File edits, network calls and other granted actions run unasked; a command asks unless you approved it in this chat or remembered it since the last file write; protected paths stay refused.',
+    full: 'File edits, network calls, granted OS actions and MCP tools run unasked. A verify command asks once per kind until a file edit pauses it. Other commands ask unless you already approved that exact command or have a fresh Remember grant. Protected file operations are refused.',
     short: 'commands ask; granted actions run unasked',
   },
 };

@@ -17,6 +17,7 @@ import {
   type ApprovalPrompt,
   type CommandGrantsPort,
   type ChatMode,
+  type TurnPolicyDeps,
 } from './chat-mode.js';
 
 /**
@@ -52,6 +53,8 @@ export interface ChatModeEnv {
   readonly commandGrants?: CommandGrantsPort;
   /** Whether a command's card offers "this exact command for the session" and "remember it" (see {@link TurnPolicyDeps.commandSessionGrants}). */
   readonly commandSessionGrants?: boolean;
+  readonly verifyScripts?: readonly string[];
+  readonly decisionLog?: TurnPolicyDeps['decisionLog'];
   /** The directory a command runs in (the session workspace), shown on its card and the anchor of its protected-path check. */
   readonly commandCwd: string;
   /** What the card shortens that directory against (the project and the home); `undefined` ⇒ the card draws it as it is. A required key: see {@link TurnPolicyDeps.commandPaths}. */
@@ -78,6 +81,8 @@ export interface MakeChatModeEnvOptions {
   readonly commandGrants?: CommandGrantsPort;
   /** Whether a command's card offers "this exact command for the session" and "remember it". */
   readonly commandSessionGrants?: boolean;
+  readonly verifyScripts?: readonly string[];
+  readonly decisionLog?: TurnPolicyDeps['decisionLog'];
   /** Where a note for the person goes (a Remember that could not be written). */
   readonly notify?: (message: string) => void;
 }
@@ -98,6 +103,8 @@ export function makeChatModeEnv(opts: MakeChatModeEnvOptions): ChatModeEnv {
     ...(opts.commandSessionGrants === undefined
       ? {}
       : { commandSessionGrants: opts.commandSessionGrants }),
+    ...(opts.verifyScripts === undefined ? {} : { verifyScripts: [...opts.verifyScripts] }),
+    decisionLog: opts.decisionLog,
     commandCwd: opts.workspaceDir,
     commandPaths: opts.commandPaths,
     ...(opts.notify === undefined ? {} : { notify: opts.notify }),
@@ -152,6 +159,8 @@ export function applyChatMode(
     ...(env.commandSessionGrants === undefined
       ? {}
       : { commandSessionGrants: env.commandSessionGrants }),
+    ...(env.verifyScripts === undefined ? {} : { verifyScripts: env.verifyScripts }),
+    decisionLog: env.decisionLog,
     commandCwd: env.commandCwd,
     commandPaths: env.commandPaths,
     ...(env.notify === undefined ? {} : { notify: env.notify }),

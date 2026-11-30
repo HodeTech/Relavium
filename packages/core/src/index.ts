@@ -405,6 +405,7 @@ export { createToolRegistry, scrubbedCommandDisplay } from './tools/registry.js'
 export { secretShapedRanges } from './tools/bounding.js';
 export type { SecretShapedRange } from './tools/bounding.js';
 export { BUILTIN_TOOLS, BUILTIN_TOOL_IDS } from './tools/builtins.js';
+export { receiptLabel } from './engine/turn-receipts.js';
 // `ask_user` (ADR-0132): the question/answer contract a host's card implements, and its closed bounds.
 export { ASK_USER_BOUNDS, ASK_USER_OWN_ANSWER_GLYPH, plainTextRefusal } from './tools/ask-user.js';
 export type {
@@ -469,6 +470,8 @@ export type {
   FsFindResult,
   FsSearchMatch,
   FsSearchResult,
+  PreparedCommand,
+  PreparedCommandFacts,
   ProcessCapability,
   EgressCapability,
   ToolHostCallOptions,
@@ -480,6 +483,9 @@ export type {
   DirEntry,
   DirListing,
   ProcessResult,
+  GitInspectRequest,
+  GitInspectResult,
+  GitReadCapability,
   EgressRequest,
   EgressResponse,
   SpilledResult,

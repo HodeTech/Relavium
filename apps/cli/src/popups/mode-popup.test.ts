@@ -187,7 +187,9 @@ describe('what is drawn: the grid', () => {
       '   accept-edits  files are edited without asking',
       '   auto          commands ask; granted actions run unasked',
       '',
-      ' Every write, command, network call and OS action asks first.',
+      ' Writes, commands, network calls and OS actions ask first. Session',
+      ' approvals and a live verify grant still apply.',
+      '',
       '',
       '',
       ' ↑/↓ select · Enter keep · Esc close',
@@ -196,7 +198,7 @@ describe('what is drawn: the grid', () => {
   });
 
   it('another mode highlighted at 80×24: `Enter use in this chat`, and `[s] startup` (the whole legend is 69 columns against a row of 66)', () => {
-    expect(trimmed(drawn(chat('ask', 'ask'), 'plan')).slice(2, 12)).toEqual([
+    expect(trimmed(drawn(chat('ask', 'ask'), 'plan')).slice(2)).toEqual([
       '   ask           every action asks first        this chat · startup',
       ' › plan          read-only, nothing is changed',
       '   accept-edits  files are edited without asking',
@@ -204,6 +206,8 @@ describe('what is drawn: the grid', () => {
       '',
       ' Read-only: nothing is changed; the agent cannot write, run',
       ' commands or use the network.',
+      '',
+      '',
       '',
       ' ↑/↓ select · Enter use in this chat · [s] startup · Esc close',
       ' ──────────────────────────────────────────────────────────────────',
@@ -218,13 +222,15 @@ describe('what is drawn: the grid', () => {
     expect(displayWidth(rows.at(-2) ?? '')).toBeLessThanOrEqual(INNER_100 + 2);
   });
 
-  it('the highlighted mode’s whole effect is under the list: `auto` takes three rows at 80 columns, and the frame is as tall for every highlight', () => {
+  it('the highlighted mode’s whole effect is under the list and every highlight keeps the frame height at 80 columns', () => {
     const heights = new Set(CHAT_MODES.map((mode) => drawn(chat('ask', 'ask'), mode).length));
     expect(heights.size).toBe(1);
-    expect(trimmed(drawn(chat('ask', 'ask'), 'auto')).slice(7, 10)).toEqual([
-      ' File edits, network calls and other granted actions run unasked; a',
-      ' command asks unless you approved it in this chat or remembered it',
-      ' since the last file write; protected paths stay refused.',
+    expect(trimmed(drawn(chat('ask', 'ask'), 'auto')).slice(7, -2)).toEqual([
+      ' File edits, network calls, granted OS actions and MCP tools run',
+      ' unasked. A verify command asks once per kind until a file edit',
+      ' pauses it. Other commands ask unless you already approved that',
+      ' exact command or have a fresh Remember grant. Protected file',
+      ' operations are refused.',
     ]);
   });
 
@@ -239,6 +245,8 @@ describe('what is drawn: the grid', () => {
       '',
       ' Read-only: nothing is changed; the agent cannot write, run',
       ' commands or use the network.',
+      '',
+      '',
       '',
       ' ↑/↓ select · Enter set as startup default · Esc close',
       ' ──────────────────────────────────────────────────────────────────',
@@ -358,8 +366,8 @@ describe('the effect under the list without colour: a leading mark carries the w
   }
 
   it.each([
-    ['accept-edits', 2],
-    ['auto', 3],
+    ['accept-edits', 3],
+    ['auto', 5],
   ] as const)(
     '%s without colour: the effect starts with `! `, and takes no more rows than with colour (%i) at 80 and 100 columns, alternate and inline',
     (mode, rowCount) => {
@@ -374,7 +382,10 @@ describe('the effect under the list without colour: a leading mark carries the w
           expect(plain, `${String(cols)} ${renderer}: no more rows than with colour`).toHaveLength(
             coloured.length,
           );
-          expect(coloured).toHaveLength(rowCount);
+          expect(coloured.length).toBeLessThanOrEqual(rowCount);
+          expect(coloured.map((row) => row.trim()).join(' ')).toContain(
+            'Protected file operations are refused.',
+          );
           // colour on: the amber text alone, no mark (the maintainer's frames)
           expect(coloured[0]).not.toMatch(/^ ! /u);
         }

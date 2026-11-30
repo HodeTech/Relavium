@@ -31,6 +31,7 @@ export * from './json-schema-compiler.js';
 export * from './ordering.js';
 export * from './terminal-safe.js';
 export * from './constants.js';
+export * from './approval-decisions.js';
 export * from './declared-env.js';
 export * from './existing-ancestor.js';
 export * from './content.js';

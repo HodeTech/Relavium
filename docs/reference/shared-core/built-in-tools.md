@@ -1026,7 +1026,9 @@ remains effective. Git below 2.32 is unavailable for both read tools and is repo
 3. Diff and show first list changed names using the same read-only flags, revision endpoints and path semantics as the
    final operation. Disable rename detection on both passes. Filter each name against scope and the read floor.
    Pass the surviving names as an explicit literal list to the bounded patch or stat. If nothing passes, emit no patch
-   or statistics. A merge show uses first-parent names and statistics through this same filter. It reports the
+   or statistics. Verify the raw path records from the result-producing invocation before releasing its patch or stat.
+   Reject multiply linked working-tree files under the same read floor. A merge show uses first-parent names and
+   statistics through this same filter. It reports the
    first-parent basis and omits a combined patch. The first pass handles both narrowed and unrestricted requests.
 4. Refuse truncated, malformed or inconsistent path metadata with fixed text. The read tool exposes no raw metadata
    from refused or filtered records. The result reports `omittedPaths` for status, diff and show and includes the

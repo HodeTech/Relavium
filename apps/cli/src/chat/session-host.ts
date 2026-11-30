@@ -94,6 +94,7 @@ import {
   unpricedModelNote,
 } from './effort-notice.js';
 import { resolveChatAgentSource, type ResolvedChatAgent } from './agent-source.js';
+import { isBuiltInChatAgent } from './default-agent.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import { hostDeadlineTimer, hostSleep } from '../process/sleep.js';
 import { sourceLabel } from '../process/source-label.js';
@@ -302,6 +303,8 @@ export interface SessionUsageWriter {
 }
 
 export interface BuiltChatSession {
+  readonly verifyScripts?: readonly string[];
+  readonly attentionBell?: boolean;
   readonly longCacheTtlRequested?: boolean;
   readonly requestContextState?: ChatRequestContext;
   readonly announceContextLoaded?: () => void;
@@ -1351,7 +1354,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
     const whenReady = (): Promise<void> =>
       attached.handle?.whenConsumersReady() ?? Promise.resolve();
     const wired = narrowToWired(
-      withMcpGrant(agent, mcp),
+      withMcpGrant(opts.oneShot === true ? agent : withBuiltInGitGrant(agent), mcp),
       host,
       deps.tools,
       opts.askUser !== undefined,
@@ -1473,6 +1476,12 @@ function withMcpGrant(agent: AgentDefinition, mcp: McpClient | undefined): Agent
   if (mcp === undefined || mcp.toolDefs.length === 0) return agent;
   const tools = [...new Set([...(agent.tools ?? []), ...mcp.toolDefs.map((def) => def.id)])];
   return { ...agent, tools };
+}
+
+/** Saved built-in grants retain their snapshot and gain the typed tool at runtime. */
+function withBuiltInGitGrant(agent: AgentDefinition): AgentDefinition {
+  if (agent.tools?.includes('git_inspect') === true || !isBuiltInChatAgent(agent)) return agent;
+  return { ...agent, tools: [...(agent.tools ?? []), 'git_inspect'] };
 }
 
 /**
@@ -1725,7 +1734,12 @@ export async function buildResumedChatSession(
     // would have shipped the bound on one of the two ways a chat starts.
     const attached: { handle?: SessionHandle } = {};
     const sessionAgent = withChatOutputDefault(
-      narrowToWired(withMcpGrant(agent, mcp), host, deps.tools, opts.askUser !== undefined),
+      narrowToWired(
+        withMcpGrant(withBuiltInGitGrant(agent), mcp),
+        host,
+        deps.tools,
+        opts.askUser !== undefined,
+      ),
       chatOutputSettings(opts.chat),
       officialEndpointOf(deps),
     );
@@ -2072,13 +2086,20 @@ async function cleanupFailedSessionBuild(
 function sessionBuildMetadata(
   opts: Pick<
     BuildChatSessionOptions,
-    'startingMode' | 'workOwner' | 'fsPolicy' | 'operatorHomeDir'
+    'startingMode' | 'workOwner' | 'fsPolicy' | 'operatorHomeDir' | 'chat'
   >,
-): Pick<BuiltChatSession, 'startingMode' | 'workOwner' | 'fsPolicy' | 'operatorHomeDir'> {
+): Pick<
+  BuiltChatSession,
+  'startingMode' | 'workOwner' | 'fsPolicy' | 'operatorHomeDir' | 'verifyScripts' | 'attentionBell'
+> {
   return {
     ...(opts.startingMode === undefined ? {} : { startingMode: opts.startingMode }),
     ...(opts.workOwner === undefined ? {} : { workOwner: opts.workOwner }),
     ...(opts.fsPolicy === undefined ? {} : { fsPolicy: opts.fsPolicy }),
     ...(opts.operatorHomeDir === undefined ? {} : { operatorHomeDir: opts.operatorHomeDir }),
+    ...(opts.chat.verifyScripts === undefined
+      ? {}
+      : { verifyScripts: [...opts.chat.verifyScripts] }),
+    ...(opts.chat.attentionBell === undefined ? {} : { attentionBell: opts.chat.attentionBell }),
   };
 }

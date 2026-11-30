@@ -408,7 +408,9 @@ describe('the first chat in ask says how Relavium asks, in three lines and nothi
     // the one source agrees with each clause (a drift in either breaks this)
     expect(MODE_EFFECT.plan.full).toContain('Read-only');
     expect(MODE_EFFECT['accept-edits'].full).toContain('edits apply without asking');
-    expect(MODE_EFFECT.auto.full).toContain('a command asks unless');
-    expect(MODE_EFFECT.auto.full).toContain('network calls and other granted actions run unasked');
+    expect(MODE_EFFECT.auto.full).toContain('Other commands ask unless');
+    expect(MODE_EFFECT.auto.full).toContain(
+      'network calls, granted OS actions and MCP tools run unasked',
+    );
   });
 });

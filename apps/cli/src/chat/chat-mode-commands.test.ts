@@ -53,6 +53,7 @@ function rig(
   const remembered = new Set((options.remembered ?? []).map((argv) => JSON.stringify(argv)));
   const policy = buildTurnPolicy(mode, {
     commandPaths: undefined,
+    decisionLog: undefined,
     governed: new Set(['run_command']),
     prompt: options.canAsk === false ? nonInteractiveApprovalPrompt('here') : prompt,
     cache,
@@ -223,6 +224,7 @@ describe('auto has a hard edge: only a command the OPERATOR pre-approved runs wi
       const cache = new ApprovalCache();
       const edits = buildTurnPolicy('accept-edits', {
         commandPaths: undefined,
+        decisionLog: undefined,
         governed: new Set(['run_command', 'write_file']),
         prompt: vi.fn<ApprovalPrompt>(() => Promise.resolve({ outcome: 'reject' })),
         cache,
@@ -390,6 +392,7 @@ describe('the command card: facts, offers and the Remember answer (ADR-0118 §1,
     const prompt = vi.fn<ApprovalPrompt>(() => Promise.resolve(options.answer));
     const policy = buildTurnPolicy(options.mode ?? 'ask', {
       commandPaths: undefined,
+      decisionLog: undefined,
       governed: new Set(['run_command']),
       prompt,
       cache,
@@ -421,6 +424,7 @@ describe('the command card: facts, offers and the Remember answer (ADR-0118 §1,
     });
     await r.confirm(command(['npm', 'test'], false), undefined, undefined);
     expect(asked(r)).toEqual({
+      commandClass: 'C2',
       standing: 'not-pre-approved',
       filesChanged: false,
       grantOutdated: false,
@@ -515,7 +519,7 @@ describe('the command card: facts, offers and the Remember answer (ADR-0118 §1,
       {
         argv: ['bash', '-c', 'make'],
         store: { ...writable, remember },
-        offers: { session: true, remember: false },
+        offers: { session: false, remember: false },
       },
       {
         argv: ['cat', '.env'],
@@ -541,7 +545,7 @@ describe('the command card: facts, offers and the Remember answer (ADR-0118 §1,
     expect(r.cache.isAlwaysCommand(['cat', '.env'])).toBe(false);
   });
 
-  it('a code carrier is answered Once or Session, and says so', async () => {
+  it('a code carrier is answered Once only, and says so', async () => {
     const r = cardRig({
       answer: { outcome: 'approve', scope: 'always' },
       store: { ...writable, remember: () => Promise.resolve({ ok: true }) },
@@ -553,7 +557,7 @@ describe('the command card: facts, offers and the Remember answer (ADR-0118 §1,
     );
     expect(asked(r)?.runsCode).toBe(true);
     if (decision.outcome === 'approve') decision.onDispatchSucceeded?.();
-    expect(r.cache.isAlwaysCommand(['env', 'FOO=1', 'make'])).toBe(true);
+    expect(r.cache.isAlwaysCommand(['env', 'FOO=1', 'make'])).toBe(false);
   });
 
   it('a denial is a denial: nothing is written and nothing is remembered', async () => {
@@ -611,6 +615,7 @@ describe('the command card hook, round 1 test review: what reaches the prompt an
     const prompt = vi.fn<ApprovalPrompt>(() => Promise.resolve(answer));
     const policy = buildTurnPolicy('ask', {
       commandPaths: undefined,
+      decisionLog: undefined,
       governed: new Set(['run_command']),
       prompt,
       cache,
@@ -699,6 +704,7 @@ describe('the command card hook, round 1 test review: what reaches the prompt an
       prompt,
       cache,
       commandPaths: undefined,
+      decisionLog: undefined,
     });
     const decision = await policy.confirm!(
       {
@@ -719,6 +725,7 @@ describe('the command card hook, round 1 test review: what reaches the prompt an
     const cache = new ApprovalCache();
     const policy = buildTurnPolicy('ask', {
       commandPaths: undefined,
+      decisionLog: undefined,
       governed: new Set(['run_command']),
       prompt: () => Promise.resolve<ApprovalAnswer>({ outcome: 'approve', scope: 'remember' }),
       cache,
@@ -763,6 +770,7 @@ describe('a remembered grant that a recorded file write outdated, a listed comma
     );
     const policy = buildTurnPolicy(mode, {
       commandPaths: undefined,
+      decisionLog: undefined,
       governed: new Set(['run_command', 'fs_write']),
       prompt,
       cache,
@@ -909,6 +917,7 @@ describe('a Remember answered while the call is being cancelled leaves no grant 
     const remember = vi.fn(options.remember);
     const policy = buildTurnPolicy('ask', {
       commandPaths: undefined,
+      decisionLog: undefined,
       governed: new Set(['run_command']),
       prompt,
       cache,

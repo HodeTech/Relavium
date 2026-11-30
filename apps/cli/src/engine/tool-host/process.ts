@@ -1,11 +1,15 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { realpath } from 'node:fs/promises';
-import { isAbsolute, resolve, sep } from 'node:path';
+import { lstat, realpath, stat } from 'node:fs/promises';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
-import type { ProcessCapability, ProcessResult } from '@relavium/core';
+import type { PreparedCommandFacts, ProcessCapability, ProcessResult } from '@relavium/core';
 import { isForbiddenDeclaredEnvKey, type AbortSignalLike } from '@relavium/shared';
 
 import { findOnPath } from '../find-on-path.js';
+import { commandOperands } from '../../chat/command-classifier.js';
+import { isProtectedPath } from './fs.js';
+import { fsPolicyScopeRoots, type FsPathPolicy } from './fs-policy.js';
+import { containingCheckout } from './git-checkout.js';
 import {
   createNativeProcessController,
   type NativeProcessController,
@@ -24,7 +28,7 @@ import {
 /**
  * The Node host **mechanism** half of the `ToolHost.process` capability arm (2.5.A, [ADR-0055](../../../../../docs/decisions/0055-cli-host-capability-seam-tool-environment-factory.md);
  * the engine owns the policy — the authorized command — the host owns the spawn, [ADR-0037](../../../../../docs/decisions/0037-engine-tool-execution-boundary.md)).
- * It backs `git_status` (and `run_command` / `git_commit`, for a command the allowlist admitted; in an interactive chat also a `run_command` the person approved).
+ * It backs `run_command` and `git_commit`. The separate Git read capability shares native process ownership.
  *
  * The discipline is [built-in-tools.md](../../../../../docs/reference/shared-core/built-in-tools.md) §Subprocess
  * environment + [tool-registry.md](../../../../../docs/reference/shared-core/tool-registry.md):
@@ -80,6 +84,7 @@ const WINDOWS_ENV_KEYS = [
 
 export interface NodeProcessCapabilityConfig {
   readonly nativeProcesses?: NativeProcessController;
+  readonly fsPolicy?: FsPathPolicy;
   /** The session/run working directory (absolute) — the default spawn cwd when the tool pins none. */
   readonly workspaceDir: string;
   /** Default timeout (ms) when the tool config pins none (default {@link DEFAULT_TIMEOUT_MS}). */
@@ -126,6 +131,99 @@ export function createNodeProcessCapability(
   const maxBufferBytes = config.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES;
   const nativeProcesses = config.nativeProcesses ?? createNativeProcessController();
   return {
+    prepareCommand: async (command, args, declaredEnv, opts, signal) => {
+      throwIfAborted(signal);
+      assertSafeDeclaredEnv(declaredEnv);
+      const cwd = await jailCwd(config.workspaceDir, opts.cwd);
+      const workspace = await realpath(config.workspaceDir);
+      let selected: string;
+      try {
+        selected = await resolveExecutable(command);
+      } catch (error) {
+        if (error instanceof ProcessDeniedError) return undefined;
+        throw error;
+      }
+      let executable: string;
+      let identity;
+      let cwdIdentity;
+      try {
+        executable = await realpath(resolve(cwd, selected));
+        [identity, cwdIdentity] = await Promise.all([
+          stat(executable, { bigint: true }),
+          stat(cwd, { bigint: true }),
+        ]);
+      } catch {
+        return undefined;
+      }
+      if (!identity.isFile() || !cwdIdentity.isDirectory()) return undefined;
+      const argv = [command, ...args];
+      const inputs = commandOperands(argv);
+      const structural =
+        command === 'mkdir' || command === 'mv' || command === 'rm' || command === 'rmdir';
+      const operandRoot = structural ? cwd : workspace;
+      const admitted = await checkOperandPaths(operandRoot, cwd, inputs, structural);
+      let trusted = false;
+      if (isAbsolute(selected) && !/\.(?:bat|cmd)$/iu.test(executable)) {
+        try {
+          const checkout = await containingCheckout(cwd);
+          const extra =
+            config.fsPolicy === undefined
+              ? []
+              : fsPolicyScopeRoots(config.fsPolicy, config.workspaceDir, 'project');
+          trusted = ![workspace, checkout ?? workspace, ...extra].some((root) =>
+            pathUnder(root, executable),
+          );
+        } catch {
+          // A command with no trustworthy workspace facts must ask.
+        }
+      }
+      throwIfAborted(signal);
+      const facts: PreparedCommandFacts = Object.freeze({
+        cwd,
+        executableTrusted: trusted,
+        operands: admitted ? 'admitted' : 'protected',
+      });
+      const timeoutMs = Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs);
+      const ownedArgs = [...args];
+      const env = { ...minimalBaseEnv(), ...declaredEnv };
+      return {
+        facts,
+        dispatch: async (signal) => {
+          throwIfAborted(signal);
+          const [current, currentCwd] = await Promise.all([
+            stat(executable, { bigint: true }),
+            stat(cwd, { bigint: true }),
+          ]).catch(() => {
+            throw new ProcessDeniedError(
+              'the executable or working directory changed after inspection',
+            );
+          });
+          if (
+            !current.isFile() ||
+            current.dev !== identity.dev ||
+            current.ino !== identity.ino ||
+            current.size !== identity.size ||
+            current.mtimeNs !== identity.mtimeNs ||
+            current.ctimeNs !== identity.ctimeNs
+          )
+            throw new ProcessDeniedError('the executable changed after it was inspected');
+          if (currentCwd.dev !== cwdIdentity.dev || currentCwd.ino !== cwdIdentity.ino)
+            throw new ProcessDeniedError('the working directory changed after inspection');
+          if (admitted && !(await checkOperandPaths(operandRoot, cwd, inputs, structural)))
+            throw new ProcessDeniedError('a command operand changed after it was inspected');
+          return runChild({
+            executable,
+            args: [...ownedArgs],
+            env,
+            cwd,
+            timeoutMs,
+            maxBufferBytes,
+            signal,
+            nativeProcesses,
+          });
+        },
+      };
+    },
     spawn: async (command, args, declaredEnv, opts, signal) => {
       throwIfAborted(signal);
       assertSafeDeclaredEnv(declaredEnv);
@@ -146,6 +244,61 @@ export function createNodeProcessCapability(
   };
 }
 
+function pathUnder(root: string, target: string): boolean {
+  const path = relative(root, target);
+  return path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path);
+}
+
+async function checkOperandPaths(
+  workspace: string,
+  cwd: string,
+  operands: readonly string[],
+  keepBelowCwd: boolean,
+): Promise<boolean> {
+  return (
+    await Promise.all(
+      operands.map(async (operand) => {
+        let target = resolve(cwd, operand);
+        if (!pathUnder(workspace, target) || isProtectedPath(target)) return false;
+        for (;;) {
+          try {
+            const physical = await realpath(target);
+            return (
+              pathUnder(workspace, physical) &&
+              !isProtectedPath(physical) &&
+              (!keepBelowCwd || physical !== cwd || target !== resolve(cwd, operand))
+            );
+          } catch (error) {
+            if (
+              typeof error !== 'object' ||
+              error === null ||
+              !('code' in error) ||
+              error.code !== 'ENOENT'
+            )
+              return false;
+            try {
+              // A broken link is not a missing plain child. Its destination cannot be verified.
+              await lstat(target);
+              return false;
+            } catch (missing) {
+              if (
+                typeof missing !== 'object' ||
+                missing === null ||
+                !('code' in missing) ||
+                missing.code !== 'ENOENT'
+              )
+                return false;
+            }
+            const parent = dirname(target);
+            if (parent === target || !pathUnder(workspace, parent)) return false;
+            target = parent;
+          }
+        }
+      }),
+    )
+  ).every((allowed) => allowed);
+}
+
 interface RunChildOptions {
   readonly executable: string;
   readonly args: string[];
@@ -157,8 +310,42 @@ interface RunChildOptions {
   readonly nativeProcesses: NativeProcessController;
 }
 
+interface CapturedProcessResult {
+  readonly result: ProcessResult;
+  readonly stdoutComplete: boolean;
+}
+
+/** A fixed Git profile uses the same native owner, byte limits and cancellation as a governed process. */
+export function createGitReadLauncher(
+  config: Pick<NodeProcessCapabilityConfig, 'nativeProcesses'>,
+) {
+  const nativeProcesses = config.nativeProcesses ?? createNativeProcessController();
+  return (
+    executable: string,
+    args: string[],
+    cwd: string,
+    profile: Readonly<Record<string, string>>,
+    timeoutMs: number,
+    signal: AbortSignalLike | undefined,
+  ): Promise<CapturedProcessResult> =>
+    captureChild({
+      executable,
+      args,
+      cwd,
+      env: { ...minimalBaseEnv(), ...profile },
+      timeoutMs,
+      maxBufferBytes: DEFAULT_MAX_BUFFER_BYTES,
+      signal,
+      nativeProcesses,
+    });
+}
+
 /** Spawn the resolved child (`shell:false`), wiring the timeout + abort kill and the bounded output capture. */
 async function runChild(opts: RunChildOptions): Promise<ProcessResult> {
+  return (await captureChild(opts)).result;
+}
+
+async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResult> {
   const native = await opts.nativeProcesses.reserve('group').catch((cause: unknown) => {
     if (cause instanceof WindowsTeardownUnavailableError)
       throw new ProcessDeniedError(WINDOWS_TEARDOWN_UNAVAILABLE_MESSAGE);
@@ -172,7 +359,7 @@ async function runChild(opts: RunChildOptions): Promise<ProcessResult> {
     throw cause;
   }
   const start = Date.now();
-  return new Promise<ProcessResult>((resolvePromise, reject) => {
+  return new Promise<CapturedProcessResult>((resolvePromise, reject) => {
     // Check cancellation after executable/cwd resolution and argument copying, at native entry.
     // An already-aborted signal never fires a newly attached listener: refuse before spawning.
     throwIfAborted(opts.signal);
@@ -249,12 +436,14 @@ async function runChild(opts: RunChildOptions): Promise<ProcessResult> {
           } else {
             // Native ownership has joined close and its final group/helper attempt before publication.
             resolvePromise({
-              // An (external) signal-kill exit has `code === null` — report a conventional non-zero so the model
-              // sees a failure exit rather than a misleading `0`.
-              exitCode: code ?? 1,
-              stdout: stdout.text(),
-              stderr: stderr.text(),
-              durationMs: Date.now() - start,
+              result: {
+                // A signal-kill exit has no exit code. Keep the established non-zero result.
+                exitCode: code ?? 1,
+                stdout: stdout.text(),
+                stderr: stderr.text(),
+                durationMs: Date.now() - start,
+              },
+              stdoutComplete: !stdout.truncated,
             });
           }
         }),
@@ -292,6 +481,10 @@ class BoundedBuffer {
   text(): string {
     const body = Buffer.concat(this.#chunks).toString('utf8');
     return this.#truncated ? `${body}\n…[output truncated at ${this.#max} bytes]` : body;
+  }
+
+  get truncated(): boolean {
+    return this.#truncated;
   }
 }
 

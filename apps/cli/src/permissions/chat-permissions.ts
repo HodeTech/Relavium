@@ -1,7 +1,11 @@
 import { scrubbedCommandDisplay } from '@relavium/core';
 import { scrubSecrets } from '@relavium/llm/scrub-secrets';
+import type { ApprovalDecisionRecord } from '@relavium/shared';
 
 import type { SessionCommandApproval } from '../chat/chat-mode.js';
+import { classifyCommand } from '../chat/command-classifier.js';
+import type { SessionApprovalDecisions } from '../chat/approval-decision-log.js';
+import { cardScopePhrase } from '../render/tui/tool-review-card.js';
 import type { CommandGrantStore } from './command-grants.js';
 
 /**
@@ -21,6 +25,11 @@ export interface SessionCommandApprovals {
   readonly forgetCommandApproval: (argv: readonly string[]) => SessionCommandApproval | undefined;
   /** Take back the session approvals a Remember created for this remembered grant; how many were withdrawn. */
   readonly forgetCommandsByGrant?: (grantId: string) => number;
+  readonly verifyKind?: () => 'live' | 'paused' | 'none';
+  readonly verifyPausedAt?: number | undefined;
+  readonly forgetVerify?: () => boolean;
+  readonly alwaysTools?: () => readonly string[];
+  readonly forgetAlways?: (toolId: string) => boolean;
 }
 
 /** What the repository's `[chat]` allowlist says, as the config resolves it: the exact entries and the opt-in glob patterns, either of them absent. */
@@ -39,6 +48,7 @@ export interface PermissionsDeps {
    * on one that does not (a chat's own sheet). It may throw: the snapshot then says the allowlist could not be read.
    */
   readonly allowlist?: (() => RepoAllowlistSource) | undefined;
+  readonly decisions?: Pick<SessionApprovalDecisions, 'recent' | 'dropped'>;
 }
 
 /** A remembered command as the sheet lists it: held by the grant's `id`, shown by its label and when it was remembered. */
@@ -48,6 +58,7 @@ export interface ProjectGrantRow {
   readonly label: string;
   /** `2026-11-19 14:03Z`: the minute, so two grants of one program on one day can be told apart. */
   readonly remembered: string;
+  readonly onceOnly?: string;
 }
 
 /** A command approved for this session as the sheet lists it: held by its exact argv, shown scrubbed. */
@@ -59,10 +70,24 @@ export interface SessionApprovalRow {
   readonly alsoRemembered: boolean;
 }
 
+export interface KindGrantRow {
+  readonly kind: 'verify';
+  readonly state: 'live' | 'paused';
+  readonly pausedAt: number | undefined;
+  readonly text: string;
+}
+
+export interface ToolGrantRow {
+  readonly toolId: string;
+  readonly text: string;
+}
+
 /** One selectable row of the sheet: a remembered command or a session approval. */
 export type PermissionEntry =
   | { readonly kind: 'project'; readonly row: ProjectGrantRow }
-  | { readonly kind: 'session'; readonly row: SessionApprovalRow };
+  | { readonly kind: 'session'; readonly row: SessionApprovalRow }
+  | { readonly kind: 'kind-grant'; readonly row: KindGrantRow }
+  | { readonly kind: 'tool'; readonly row: ToolGrantRow };
 
 /**
  * What a withdrawal says: a sentence and how to draw it. `done` is a withdrawal made (a `✓`, in the success colour), `failed` is one that could
@@ -117,6 +142,13 @@ export interface PermissionsSnapshot {
   readonly session: readonly SessionApprovalRow[] | undefined;
   /** The repository's allowlist, for the surface that lists it; `undefined` where the surface does not (a chat's sheet). */
   readonly allowlist?: RepoAllowlist | undefined;
+  readonly kindGrant?: KindGrantRow;
+  readonly toolGrants?: readonly ToolGrantRow[];
+  readonly decisions?: {
+    readonly rows: readonly ApprovalDecisionRecord[];
+    readonly total: number;
+    readonly dropped: number;
+  };
 }
 
 const plural = (count: number): string =>
@@ -181,11 +213,23 @@ export function readPermissions(deps: PermissionsDeps): PermissionsSnapshot {
       project = listed.ok
         ? {
             ok: true,
-            rows: listed.grants.map((grant) => ({
-              id: grant.id,
-              label: `${grant.program}, ${plural(grant.args)}`,
-              remembered: rememberedAt(grant.grantedAt),
-            })),
+            rows: listed.grants.map((grant) => {
+              const classification =
+                deps.session === undefined
+                  ? undefined
+                  : classifyCommand([grant.program], {
+                      cwd: '',
+                      executableTrusted: false,
+                      operands: 'unknown',
+                      verifyScripts: [],
+                    });
+              return {
+                id: grant.id,
+                label: `${grant.program}, ${plural(grant.args)}`,
+                remembered: rememberedAt(grant.grantedAt),
+                ...(classification?.class === 'C3' ? { onceOnly: classification.c3Reason } : {}),
+              };
+            }),
           }
         : { ok: false, text: PROJECT_FAILURES[listed.reason] ?? FALLBACK_FAILURE };
     } catch {
@@ -204,9 +248,39 @@ export function readPermissions(deps: PermissionsDeps): PermissionsSnapshot {
       alsoRemembered: deps.grants?.matches(approval.argv) === true,
     }),
   );
-  return deps.allowlist === undefined
-    ? { project, session }
-    : { project, session, allowlist: readAllowlist(deps.allowlist) };
+  const verify = deps.session?.verifyKind?.();
+  const tools = deps.session?.alwaysTools?.();
+  return {
+    project,
+    session,
+    ...(deps.allowlist === undefined ? {} : { allowlist: readAllowlist(deps.allowlist) }),
+    ...(verify === undefined || verify === 'none'
+      ? {}
+      : {
+          kindGrant: {
+            kind: 'verify',
+            text: 'verify · tests, lint, type checks, builds',
+            state: verify,
+            pausedAt: deps.session?.verifyPausedAt,
+          },
+        }),
+    ...(tools === undefined
+      ? {}
+      : {
+          toolGrants: tools.map((toolId) => ({
+            toolId,
+            text: `${toolId} · ${cardScopePhrase(toolId)}`,
+          })),
+        }),
+    ...(deps.decisions === undefined
+      ? {}
+      : {
+          decisions: {
+            ...deps.decisions.recent(),
+            dropped: deps.decisions.dropped,
+          },
+        }),
+  };
 }
 
 /** The allowlist, read now and bounded. Never throws: a config that cannot be read is said in a sentence, not drawn as an empty list. */
@@ -284,12 +358,33 @@ export function createPermissionsPort(
   deps: PermissionsDeps,
   surface: 'chat' | 'project',
 ): PermissionsPort {
+  let dropNoticeShown = false;
   return {
     surface,
-    load: () => readPermissions(deps),
-    withdraw: (entry) =>
-      entry.kind === 'project'
-        ? withdrawProjectGrant(entry.row, deps)
-        : withdrawSessionApproval(entry.row, deps),
+    load: () => {
+      const snapshot = readPermissions(deps);
+      if (snapshot.decisions === undefined || snapshot.decisions.dropped === 0) return snapshot;
+      if (!dropNoticeShown) {
+        dropNoticeShown = true;
+        return snapshot;
+      }
+      return { ...snapshot, decisions: { ...snapshot.decisions, dropped: 0 } };
+    },
+    withdraw: (entry) => {
+      switch (entry.kind) {
+        case 'project':
+          return withdrawProjectGrant(entry.row, deps);
+        case 'session':
+          return withdrawSessionApproval(entry.row, deps);
+        case 'kind-grant':
+          return deps.session?.forgetVerify?.() === true
+            ? done('Verify grant withdrawn. Future calls use any exact approval first.')
+            : note('That row was already withdrawn.');
+        case 'tool':
+          return deps.session?.forgetAlways?.(entry.row.toolId) === true
+            ? done('Tool approval withdrawn. This chat’s mode decides the next call.')
+            : note('That row was already withdrawn.');
+      }
+    },
   };
 }

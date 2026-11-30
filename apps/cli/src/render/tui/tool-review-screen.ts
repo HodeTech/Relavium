@@ -382,6 +382,7 @@ export interface FullChromeInput {
   readonly searching: boolean;
   /** A command's facts (ADR-0118 §1); absent for any other call. */
   readonly commandFacts?: CommandCardFacts | undefined;
+  readonly approvalNotes?: readonly string[] | undefined;
   /** What a command's directory is shortened against; absent ⇒ the roots the facts carry, and with none, as the host gave it. */
   readonly paths?: DisplayPathRoots | undefined;
 }
@@ -424,14 +425,17 @@ export function fullChrome(input: FullChromeInput): FullChrome {
     identity: input.identity,
     columns: input.columns,
   });
-  const warnings = fullWarnings({
-    kind: input.kind,
-    document: input.document,
-    pending: input.pending,
-    columns: input.columns,
-    commandFacts: input.commandFacts,
-    paths: input.paths,
-  });
+  const warnings = [
+    ...fullWarnings({
+      kind: input.kind,
+      document: input.document,
+      pending: input.pending,
+      columns: input.columns,
+      commandFacts: input.commandFacts,
+      paths: input.paths,
+    }),
+    ...(input.approvalNotes ?? []),
+  ];
   const nav = fullNavRows({ ...input.nav, columns: input.columns });
   const answers = fullAnswers(input.keys, input.searching);
   const note = fullNote(input.kind, input.commandFacts);

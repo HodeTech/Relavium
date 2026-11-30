@@ -334,6 +334,7 @@ export async function assertInstalledNativeProcesses(context, { bootstrap = fals
     for (const mode of modes) {
       const cwd = join(home, mode);
       mkdirSync(cwd, { mode: 0o700 });
+      mkdirSync(join(cwd, '.git'), { mode: 0o700 });
       const log = join(cwd, 'native.ndjson');
       const release = join(cwd, 'release-close');
       const configuration = join(cwd, 'witness.json');
@@ -734,7 +735,8 @@ export async function assertInstalledNativeProcesses(context, { bootstrap = fals
       'Native offline control attempted a provider/keychain/forbidden service',
     );
     // Windows fatal/output modes each own a target plus a real helper; background owns only its target.
-    const expectedSpawns = bootstrap && process.platform === 'win32' ? 5 : 3;
+    const prepSpawns = modes.filter((mode) => mode !== 'facility-refusal').length * 2;
+    const expectedSpawns = (bootstrap && process.platform === 'win32' ? 5 : 3) + prepSpawns;
     assert.equal(
       observed.filter((call) => call.operation === 'native-owned-spawn').length,
       expectedSpawns,

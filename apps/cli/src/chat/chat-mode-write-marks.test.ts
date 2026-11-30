@@ -81,6 +81,7 @@ function chat(grants: CommandGrantStore, mode: 'auto' | 'accept-edits', answer: 
   const prompt = vi.fn<ApprovalPrompt>(() => Promise.resolve(answer));
   const policy = buildTurnPolicy(mode, {
     commandPaths: undefined,
+    decisionLog: undefined,
     governed: new Set(['run_command', 'fs_write']),
     prompt,
     cache: new ApprovalCache(),

@@ -353,3 +353,22 @@ results will be recorded when the corresponding product paths run.
 The two review reports that quoted the working draft's C1 and C3 inconsistencies identified
 genuine documentation conflicts. The command permission reference and the built-in tool
 reference now own those details. Other open product decisions remain in their owning ADRs and units.
+
+### U2 implementation candidate
+
+The CLI uses prepared command facts for classification and dispatch. The current permission lifetime
+rule is pinned by a replay in which an explicitly approved command runs and both the exact grant and
+verify grant survive it. An approved file write still pauses the verify kind. The eight scripted
+provider runs across the four modes and both verification loops compare the old and new card counts
+and check that the decision record counts the same cards.
+
+The generated `0025` migration is additive. The migration test starts from the prior schema, checks
+the existing session, validates the decision fields, exercises retention and checks cascade deletion.
+The UI carries the verify grant on the existing guarded chord. The Home-hosted chat and the standalone
+chat exercise the two-step answer at 80 columns. Local Git fixtures cover scoped status and log, patch
+and stat filtering, commit resolution, first-parent merge statistics and the hard-link read floor.
+
+Remembered decisions from older builds store a keyed digest, a program label and an argument count.
+`/permissions` marks legacy entries that the program label conclusively classifies as C3. For other
+entries the full C3 check applies when the command is proposed. The grants file keeps its existing
+format.

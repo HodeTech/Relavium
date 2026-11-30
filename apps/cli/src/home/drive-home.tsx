@@ -2555,6 +2555,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // nothing and moves no cursor, so writing it mid-frame cannot corrupt ink's line accounting. ABSENT when
         // `[preferences].copy_on_select = false`: the selection still highlights, and `/copy` still copies.
         reviewClipboard: clipboard,
+        writeApprovalControl: writeControl,
         ...(copyOnSelect ? { clipboard } : {}),
       };
       const mount = () =>

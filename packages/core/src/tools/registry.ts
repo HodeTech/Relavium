@@ -63,6 +63,8 @@ import {
   type ToolResultPart,
   type ToolRegistry,
   type ToolPreview,
+  type PreparedCommand,
+  type PreparedCommandFacts,
   type ToolPreparedCall,
   type ToolApprovalLiveContext,
   type ToolLiveEvent,
@@ -511,6 +513,7 @@ async function dispatch(
   let replayHit = false;
   let replayed: ReplayEnvelope | typeof NOT_REPLAYED = NOT_REPLAYED;
   let prepared: ToolPreparedCall | undefined;
+  let preparedCommand: PreparedCommand | undefined;
   let preview: ToolPreview | undefined;
   let onDispatchSucceeded: (() => void) | undefined;
   let primaryFailure = false;
@@ -575,11 +578,20 @@ async function dispatch(
           publish(prepared.preview);
         } else if (def.preview !== undefined && def.source === 'builtin')
           publish(def.preview(args));
+        if (
+          ctx.approval !== undefined &&
+          def.source === 'builtin' &&
+          def.prepareCommand !== undefined
+        ) {
+          preparedCommand = await def.prepareCommand(args, host, ctx);
+          throwIfAborted(ctx, def.id);
+        }
         const decision = await confirmDispatch(
           def,
           target,
           ctx,
           preview === undefined ? undefined : Object.freeze({ callId, preview }),
+          preparedCommand?.facts,
         );
         onDispatchSucceeded = decision?.onDispatchSucceeded;
         if (tier !== undefined) {
@@ -600,7 +612,11 @@ async function dispatch(
           if (prepared !== undefined) effectDispatched = true;
           dispatchStarted = true;
           const dispatched = takeMediaAttachment(
-            await (prepared === undefined ? def.dispatch(args, host, ctx) : prepared.dispatch(ctx)),
+            await (preparedCommand !== undefined
+              ? preparedCommand.dispatch(ctx.signal)
+              : prepared === undefined
+                ? def.dispatch(args, host, ctx)
+                : prepared.dispatch(ctx)),
           );
           if (tier !== undefined && dispatched.media.length > 0)
             throw new ToolExecutionError(
@@ -918,6 +934,7 @@ async function confirmDispatch(
   target: PolicyTarget,
   ctx: ToolDispatchContext,
   live?: ToolApprovalLiveContext,
+  preparedCommand?: PreparedCommandFacts,
 ): Promise<Extract<ToolApprovalDecision, { outcome: 'approve' }> | undefined> {
   const approval = ctx.approval;
   if (approval === undefined) {
@@ -944,6 +961,7 @@ async function confirmDispatch(
     action,
     preview: previewFor(action, target),
     ...commandRequestFields(action, target, ctx),
+    ...(action === 'process' && preparedCommand !== undefined ? { preparedCommand } : {}),
     // The same field selection, UNSCRUBBED, for CLASSIFICATION only (see the field's own doc). In-process:
     // it never reaches the event, so `preview` stays the one thing crossing the observability boundary.
     unredactedPreview: rawPreviewFor(action, target),

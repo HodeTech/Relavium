@@ -22,6 +22,7 @@ import type {
   Scope,
   SessionAskRecord,
   ToolActionClass,
+  ApprovalDenialClass,
 } from '@relavium/shared';
 
 import type { AskUserDelegate, AskUserTurnState } from './ask-user.js';
@@ -350,7 +351,29 @@ export interface FsListOpts {
   readonly glob?: string | undefined;
 }
 
+/** Host-owned input to command classification. It is process-local. */
+export interface PreparedCommandFacts {
+  readonly cwd: string;
+  readonly executableTrusted: boolean;
+  readonly operands: 'admitted' | 'unknown' | 'protected';
+}
+
+export interface PreparedCommand {
+  readonly facts: PreparedCommandFacts;
+  /** Execute the same command and resolved executable that were inspected. */
+  dispatch(signal?: AbortSignalLike): Promise<ProcessResult>;
+}
+
 export interface ProcessCapability {
+  /** Prepare a command without spawning it. This port supplies no approval. */
+  prepareCommand?(
+    command: string,
+    args: readonly string[],
+    declaredEnv: Readonly<Record<string, string>>,
+    opts: SpawnOpts,
+    signal?: AbortSignalLike,
+  ): Promise<PreparedCommand | undefined>;
+
   /**
    * Spawn an already-authorized command (the allowlist admitted it, or in an interactive chat the person approved it) with `shell: false`. The HOST resolves the executable
    * (platform PATH lookup) and supplies the platform-minimal base env, merging ONLY `declaredEnv`
@@ -424,12 +447,39 @@ export interface SpilledResult {
   readonly byteLength: number;
 }
 
+/** ADR-0154. A Git read request has typed fields and no generic argument or environment channel. */
+export type GitInspectRequest = { readonly paths?: readonly string[] | undefined } & (
+  | { readonly op: 'status'; readonly short?: boolean }
+  | {
+      readonly op: 'log';
+      readonly rev?: string | undefined;
+      readonly maxCount?: number | undefined;
+      readonly oneline?: boolean;
+    }
+  | {
+      readonly op: 'diff';
+      readonly rev?: string | undefined;
+      readonly staged?: boolean | undefined;
+      readonly stat?: boolean | undefined;
+      readonly namesOnly?: boolean;
+    }
+  | { readonly op: 'show'; readonly rev?: string | undefined; readonly stat?: boolean | undefined }
+);
+export interface GitInspectResult extends ProcessResult {
+  readonly omittedPaths?: number;
+}
+export interface GitReadCapability {
+  inspect(request: GitInspectRequest, signal?: AbortSignalLike): Promise<GitInspectResult>;
+  availability?(signal?: AbortSignalLike): Promise<'ready' | 'missing' | 'unsupported'>;
+}
+
 /** The injected capability bundle. A sibling seam to ADR-0036's `ExecutionHost` and `ResolverCapabilities`. */
 export interface ToolHost {
   /** Resolve after a host event-loop turn, allowing input and deadlines to run during bounded work. */
   readonly yieldControl?: () => Promise<void>;
   readonly fs?: FsCapability;
   readonly process?: ProcessCapability;
+  readonly git?: GitReadCapability;
   readonly egress?: EgressCapability;
   readonly os?: OsCapability;
   readonly mcp?: McpCapability;
@@ -555,6 +605,8 @@ export interface ToolApprovalRequest {
    * `command_not_allowed` and never gets here.
    */
   readonly commandAdmitted?: boolean;
+  /** Independent host data for this attempt. The fields are never taken from the model. */
+  readonly preparedCommand?: PreparedCommandFacts;
 }
 
 /** The host's verdict. An optional reject explanation enters the error; embedding hosts own input protection
@@ -580,7 +632,7 @@ export type ToolApprovalDecision =
     };
 
 /** The closed set of refusals an approval hook can report ([ADR-0117](../../../../docs/decisions/0117-a-denied-tool-call-returns-to-the-model.md)). */
-export type ToolDenialClass = 'user' | 'mode' | 'unavailable';
+export type ToolDenialClass = ApprovalDenialClass;
 
 /**
  * The host-injected interactive consent hook. MUST be secret-free and SHOULD honor the `AbortSignal` (an
@@ -740,6 +792,12 @@ export interface ToolDef<Args = unknown, Result = unknown> {
    * session row, so the registry runs the hook of a first-party tool and no other.
    */
   readonly askRecord?: (args: Args, result: Result) => SessionAskRecord | undefined;
+  /** Read-only preparation of a first-party command, bound to the exact later dispatch. */
+  readonly prepareCommand?: (
+    args: Args,
+    host: ToolHost,
+    ctx: ToolDispatchContext,
+  ) => Promise<PreparedCommand | undefined>;
   /** Trusted first-party filesystem declaration; invocation is read-only and precedes approval. */
   readonly prepare?: (
     args: Args,
@@ -784,6 +842,8 @@ export interface ToolDef<Args = unknown, Result = unknown> {
   readonly requiresDelegate?: ToolDelegateName;
   /** A filesystem sub-capability, checked by advertisement and at dispatch. */
   readonly requiresFsMethod?: 'findFiles' | 'searchFiles' | 'prepareWrite';
+  /** The tool dispatches through the typed Git read arm. */
+  readonly requiresGit?: boolean;
   /**
    * Whether THIS call mutates state outside the process, and what the engine can honestly promise about it
    * ([ADR-0080](../../../../docs/decisions/0080-durable-effect-journal-and-the-tiered-effect-contract.md);

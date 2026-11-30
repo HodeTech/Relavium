@@ -43,6 +43,7 @@ import {
   checkConfig,
   checkKeychain,
   checkTools,
+  checkGitRead,
   warnCheck,
   type DoctorCheck,
 } from '../chat/doctor.js';
@@ -251,6 +252,9 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
       if (!live()) return;
       checks.push(checkConfig(port.probes.config));
       checks.push(checkTools(port.probes.toolHost));
+      const git = await checkGitRead(port.probes.toolHost, context.signal);
+      if (!live()) return;
+      if (git !== undefined) checks.push(git);
       await pause();
       if (!live()) return;
       const artifacts = port.probes.globalArtifacts?.();

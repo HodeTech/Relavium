@@ -5,6 +5,7 @@ import type { ToolPolicy } from '@relavium/shared';
 import { createNodeEgressCapability } from './egress.js';
 import { createNodeFsCapability } from './fs.js';
 import type { FsPathPolicy, HostScratchRoot } from './fs-policy.js';
+import { createNodeGitReadCapability } from './git-read.js';
 import { createNodeOsCapability } from './os.js';
 import { createNodeProcessCapability } from './process.js';
 
@@ -128,6 +129,12 @@ export function assembleToolEnv(opts: AssembleToolEnvOptions): AssembledToolEnv 
     // no model-controlled command. Loosening the chat `allowedCommands` in a future profile is a security-review trigger.
     process: createNodeProcessCapability({
       workspaceDir: opts.workspaceDir,
+      ...(opts.fsPolicy === undefined ? {} : { fsPolicy: opts.fsPolicy }),
+      ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
+    }),
+    git: createNodeGitReadCapability({
+      workspaceDir: opts.workspaceDir,
+      ...(opts.fsPolicy === undefined ? {} : { fsPolicy: opts.fsPolicy }),
       ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
     }),
     // egress + os: wired ONLY for the full-capability `chat-read-write` profile (ADR-0057 closes the 2.5.A
@@ -229,6 +236,7 @@ function requiredArmPresent(
   if (def.requiresDelegate !== undefined && !delegates.has(def.requiresDelegate)) return false;
   if (def.policy.fsScoped)
     return host.fs !== undefined && !(readOnly && def.policy.fsWrite === true);
+  if (def.requiresGit === true) return host.git !== undefined;
   if (def.policy.spawnsProcess) return host.process !== undefined;
   if (def.policy.egress === 'mcp') return host.mcp !== undefined; // the `mcp_call` built-in also uses host.mcp
   if (def.policy.egress !== undefined) return host.egress !== undefined; // `http` / `search` → host.egress

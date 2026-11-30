@@ -62,6 +62,9 @@ function stubHost(overrides?: Partial<ToolHost>): ToolHost {
       writeFile: (path, data) => Promise.resolve({ path, bytesWritten: data.length }),
       listDirectory: () => Promise.resolve({ entries: [] }),
     },
+    git: {
+      inspect: () => Promise.resolve({ exitCode: 0, stdout: 'ok', stderr: '', durationMs: 1 }),
+    },
     process: {
       spawn: () => Promise.resolve({ exitCode: 0, stdout: 'ok', stderr: '', durationMs: 1 }),
     },
@@ -227,7 +230,7 @@ describe('ToolRegistry — happy path and outcome shape', () => {
     expect(reg.has('read_file')).toBe(true);
     expect(reg.has('nope')).toBe(false);
     expect(reg.list()).toEqual(BUILTIN_TOOL_IDS);
-    expect(reg.list()).toHaveLength(17);
+    expect(reg.list()).toHaveLength(18);
   });
 
   it('rejects a duplicate tool id at construction', () => {
@@ -1529,32 +1532,32 @@ describe('ToolRegistry — config-only params cannot be model- or mapping-suppli
   });
 
   it('git_status drops a model-supplied args[] (flag-injection closed) (H2)', async () => {
-    const spawn = vi.fn(() =>
+    const inspect = vi.fn(() =>
       Promise.resolve({ exitCode: 0, stdout: '', stderr: '', durationMs: 1 }),
     );
     await createToolRegistry({
       tools: BUILTIN_TOOLS,
-      host: stubHost({ process: { spawn } }),
+      host: stubHost({ git: { inspect } }),
     }).dispatch(
       call('git_status', { command: 'diff', args: ['--no-index', '--', '/etc/passwd'] }),
       ctx(),
     );
     // The model's injected `args` is config-only → stripped; only the safe subcommand runs.
-    expect(spawn).toHaveBeenCalledWith('git', ['diff'], {}, {}, undefined);
+    expect(inspect).toHaveBeenCalledWith({ op: 'diff', stat: false, namesOnly: false }, undefined);
   });
 
   it('git_status runs author-pinned args from config', async () => {
-    const spawn = vi.fn(() =>
+    const inspect = vi.fn(() =>
       Promise.resolve({ exitCode: 0, stdout: '', stderr: '', durationMs: 1 }),
     );
     await createToolRegistry({
       tools: BUILTIN_TOOLS,
-      host: stubHost({ process: { spawn } }),
+      host: stubHost({ git: { inspect } }),
     }).dispatch(
       call('git_status', { command: 'diff' }),
       ctx({ config: { parameters: { args: ['--stat'] } } }),
     );
-    expect(spawn).toHaveBeenCalledWith('git', ['diff', '--stat'], {}, {}, undefined);
+    expect(inspect).toHaveBeenCalledWith({ op: 'diff', stat: true, namesOnly: false }, undefined);
   });
 });
 
@@ -1760,17 +1763,17 @@ describe('ToolRegistry — globMatch is linear-time (no ReDoS) and correct (M-1)
 
 describe('ToolRegistry — remaining hardening regressions (TG-2, TG-4)', () => {
   it('git_status drops an args[] supplied via input_mapping (TG-2)', async () => {
-    const spawn = vi.fn(() =>
+    const inspect = vi.fn(() =>
       Promise.resolve({ exitCode: 0, stdout: '', stderr: '', durationMs: 1 }),
     );
     await createToolRegistry({
       tools: BUILTIN_TOOLS,
-      host: stubHost({ process: { spawn } }),
+      host: stubHost({ git: { inspect } }),
     }).dispatch(
       call('git_status', { command: 'diff' }),
       ctx({ config: { inputMapping: { args: ['--no-index', '/etc/passwd'] } } }),
     );
-    expect(spawn).toHaveBeenCalledWith('git', ['diff'], {}, {}, undefined); // args is config-only; input_mapping cannot supply it
+    expect(inspect).toHaveBeenCalledWith({ op: 'diff', stat: false, namesOnly: false }, undefined);
   });
 
   it('rejects a DEL (0x7f) control char in the authority (TG-4)', async () => {

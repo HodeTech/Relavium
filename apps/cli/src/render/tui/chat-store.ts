@@ -56,6 +56,7 @@ import { TerminalStream } from '../terminal-stream.js';
 import {
   DEFAULT_CHAT_MODE,
   type ApprovalAnswer,
+  type ApprovalPresentation,
   type ApprovalPrompt,
   type ChatMode,
 } from '../../chat/chat-mode.js';
@@ -124,6 +125,7 @@ export interface PendingApproval {
   readonly cacheable: boolean;
   /** A command's standing, directory, warnings and the answers its card offers (ADR-0118 §1); absent for any other call. */
   readonly facts?: CommandCardFacts;
+  readonly why?: ApprovalPresentation['why'];
 }
 
 /** The immutable snapshot the ink component reads each frame (a stable reference between flushes). */
@@ -187,6 +189,9 @@ export interface ChatStore {
 
 /** The store plus the control surface the renderer's frame loop + REPL drive. */
 export interface ChatStoreController extends ChatStore {
+  approvalConfirmationUntil: () => number | undefined;
+  setAttentionBell: (enabled: boolean) => void;
+  attentionBellEnabled: () => boolean;
   applyToolLiveEvent: (event: ToolLiveEvent) => void;
   sealToolPreviews: () => void;
   openDetails: () => void;
@@ -422,14 +427,15 @@ export function createChatStore(
   // on the Home, with the chord cards, so a key typed into a popup is seen by the guards of a card that opens next. Its own when none is given.
   const keyHistory: ChordHistory = options?.history ?? createChordHistory();
   // The session-wide grant is a two-step answer: the review the first `Ctrl+G` was pressed on and when. ENTER confirms it.
-  // `scope` is which answer it asks: the session-wide `Ctrl+G`, or `Ctrl+O` (remember this command for this project).
+  // The card offers a session or kind grant on `Ctrl+G`, or a project grant on `Ctrl+O`.
   let alwaysAsk:
     | {
         readonly review: ToolReviewState;
         readonly at: number;
-        readonly scope: 'always' | 'remember';
+        readonly scope: 'always' | 'remember' | 'kind';
       }
     | undefined;
+  let attentionBell = true;
   // Whether this card has already shown its one refusal note.
   let refusalNoted = false;
   // When the inspection popup (the full view) last stepped back to the card, on the monotonic clock (ADR-0148 §7): an `Esc` that arrives
@@ -500,7 +506,9 @@ export function createChatStore(
       reasoningVisible,
       approval,
       review,
-      alwaysConfirm: alwaysAsked(performance.now()) && alwaysAsk?.scope === 'always',
+      alwaysConfirm:
+        alwaysAsked(performance.now()) &&
+        (alwaysAsk?.scope === 'always' || alwaysAsk?.scope === 'kind'),
       rememberConfirm: alwaysAsked(performance.now()) && alwaysAsk?.scope === 'remember',
       question,
       questionFrame,
@@ -1126,7 +1134,15 @@ export function createChatStore(
       state = { ...state, compacting: false };
       flush();
     },
-    requestApproval: (request, cacheable, signal, live, facts) =>
+    approvalConfirmationUntil: () =>
+      alwaysAsk !== undefined && alwaysAsked(performance.now())
+        ? alwaysAsk.at + APPROVAL_CONFIRM_MAX_MS
+        : undefined,
+    setAttentionBell: (enabled) => {
+      attentionBell = enabled;
+    },
+    attentionBellEnabled: () => attentionBell,
+    requestApproval: (request, cacheable, signal, live, facts, presentation) =>
       new Promise<ApprovalAnswer>((resolve, reject) => {
         // One overlay at a time, in BOTH directions: an approval under an open question card would be unreachable, because the
         // card consumes every key. (Tool calls dispatch sequentially, so this is unreachable today; the guard keeps it so.)
@@ -1182,6 +1198,7 @@ export function createChatStore(
           cacheable,
           ...(live === undefined ? {} : { live }),
           ...(facts === undefined ? {} : { facts }),
+          ...(presentation === undefined ? {} : { why: presentation.why }),
         };
         alwaysAsk = undefined;
         refusalNoted = false; // a card of its own gets its own note
@@ -1197,6 +1214,7 @@ export function createChatStore(
           facts,
         );
         signal?.addEventListener('abort', onAbort);
+        presentation?.onShown();
         flush(); // render the approval card
       }),
     answerApproval: (answer) => {

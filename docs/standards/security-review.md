@@ -982,6 +982,23 @@ workflow-API tightenings, cheap now because no workflow exists yet, never sold a
   without the command; the code-carrier table and the protected-path check are warnings, never refusals, and are not the
   boundary.
 
+### U2 command approvals and Git reads
+
+- Evaluate the closed command grammar before using a session, kind or remembered grant. An F operation,
+  C3 command or protected operand requires an explicit one-time answer. Use the host's checked executable
+  and working directory for both classification and dispatch. A verify grant can run project code. It ends
+  with its session and pauses on an approved file write. See the
+  [permission contract](../reference/cli/command-permissions.md#the-c1-grammar).
+- Both Git read tools use the typed host capability, a pinned executable and checkout, and a fixed
+  read-only profile. Compare the path metadata from the publishing subprocess with the selected paths.
+  Filter sensitive paths and multiply linked working-tree files before returning path-bearing output.
+  See the [Git tool contract](../reference/shared-core/built-in-tools.md#git_inspect--read-only-typed-git).
+- The approval measurement table stores closed labels and answers. An unavailable database leaves
+  the decision in force. The full-screen approval bell emits one constant BEL byte through the terminal owner.
+  See the [decision record](../reference/shared-core/database-schema.md#approval_decisions).
+- D90 leaves granted egress, OS and discovered MCP actions unasked in auto. Revisit that rule before
+  the first of MVP-7 web search or MVP-9 network MCP becomes available in the built-in chat.
+
 ### Expression sandbox (`condition` / `transform` / `merge_fn`)
 
 `condition`, `transform`, and a custom `merge_fn` evaluate author-supplied JavaScript. Per

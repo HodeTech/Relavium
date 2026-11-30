@@ -1,6 +1,11 @@
 import {
+  APPROVAL_DECISION_ANSWERS,
+  APPROVAL_DECISION_SCOPES,
+  APPROVAL_DENIAL_CLASSES,
+  APPROVAL_REVIEWER_OUTCOMES,
   CATALOG_METADATA_ORIGINS,
   CHAT_MODES,
+  COMMAND_CLASSES,
   ERROR_CODES,
   EXECUTION_MODES,
   FS_SCOPE_TIERS,
@@ -9,6 +14,7 @@ import {
   RunStatusSchema,
   SESSION_INTERRUPTION_REASONS,
   SESSION_RECORD_KINDS,
+  TOOL_ACTION_CLASSES,
   SessionStatusSchema,
   type CatalogMetadataOrigin,
   type ExecutionMode,
@@ -679,6 +685,58 @@ export const sessionCosts = sqliteTable(
     // The DB is the system of record: an empty-string model would be a silent, un-attributable money bucket. The
     // event type already forbids it (`cost:updated.model` is a Zod nonEmptyString) — this is the last line.
     check('session_costs_model_nonempty', sql`${t.model} <> ''`),
+  ],
+);
+
+/** Content-free, bounded local measurement of governed chat approvals (ADR-0154). */
+export const approvalDecisions = sqliteTable(
+  'approval_decisions',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    turnIndex: integer('turn_index').notNull(),
+    createdAt: epochMs('created_at').notNull(),
+    actionClass: text('action_class', { enum: TOOL_ACTION_CLASSES }).notNull(),
+    toolLabel: text('tool_label').notNull(),
+    mode: text('mode', { enum: CHAT_MODES }).notNull(),
+    commandClass: text('command_class', { enum: COMMAND_CLASSES }),
+    scope: text('scope', { enum: APPROVAL_DECISION_SCOPES }).notNull(),
+    answer: text('answer', { enum: APPROVAL_DECISION_ANSWERS }).notNull(),
+    denialClass: text('denial_class', { enum: APPROVAL_DENIAL_CLASSES }),
+    latencyMs: integer('latency_ms'),
+    reviewer: text('reviewer', { enum: APPROVAL_REVIEWER_OUTCOMES }),
+  },
+  (t) => [
+    index('idx_approval_decisions_session').on(t.sessionId, desc(t.id)),
+    check(
+      'approval_decisions_turn_index',
+      sql`typeof(${t.turnIndex}) = 'integer' and ${t.turnIndex} between 0 and 9007199254740991`,
+    ),
+    check(
+      'approval_decisions_action_class',
+      sql`${t.actionClass} in (${inList(TOOL_ACTION_CLASSES)})`,
+    ),
+    check('approval_decisions_mode', sql`${t.mode} in (${inList(CHAT_MODES)})`),
+    check(
+      'approval_decisions_command_class',
+      sql`${t.commandClass} is null or (${t.actionClass} = 'process' and ${t.commandClass} in (${inList(COMMAND_CLASSES)}))`,
+    ),
+    check('approval_decisions_scope', sql`${t.scope} in (${inList(APPROVAL_DECISION_SCOPES)})`),
+    check('approval_decisions_answer', sql`${t.answer} in (${inList(APPROVAL_DECISION_ANSWERS)})`),
+    check(
+      'approval_decisions_denial_class',
+      sql`(${t.answer} = 'approve' and ${t.denialClass} is null) or (${t.answer} = 'reject' and ${t.denialClass} is not null and ${t.denialClass} in (${inList(APPROVAL_DENIAL_CLASSES)}))`,
+    ),
+    check(
+      'approval_decisions_latency',
+      sql`${t.latencyMs} is null or (typeof(${t.latencyMs}) = 'integer' and ${t.latencyMs} between 0 and 9007199254740991)`,
+    ),
+    check(
+      'approval_decisions_reviewer',
+      sql`${t.reviewer} is null or ${t.reviewer} in (${inList(APPROVAL_REVIEWER_OUTCOMES)})`,
+    ),
   ],
 );
 

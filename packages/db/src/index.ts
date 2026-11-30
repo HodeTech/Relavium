@@ -303,3 +303,8 @@ export type {
   SessionPageCursor,
   SessionPageOptions,
 } from './session-discovery.js';
+export {
+  createApprovalDecisionStore,
+  MAX_APPROVAL_DECISION_BATCH,
+  type ApprovalDecisionStore,
+} from './approval-decision-store.js';

@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 
 import { isProtectedPath } from '../engine/tool-host/fs.js';
 import type { DisplayPathRoots } from '../render/notation.js';
+import type { CommandClassification } from './command-classifier.js';
 
 /**
  * What the command card says about a command and which answers it offers ([ADR-0118](../../../../docs/decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md)
@@ -193,10 +194,12 @@ export interface CommandOffers {
   readonly session: boolean;
   /** `Ctrl+O`, Enter: this exact argv for this project, kept in the operator's grants file. */
   readonly remember: boolean;
+  readonly kind?: 'verify';
 }
 
 /** Everything a command card needs besides the command itself. */
 export interface CommandCardFacts {
+  readonly commandClass?: CommandClassification['class'];
   readonly standing: CommandStanding;
   /**
    * The command is remembered but asks anyway in `auto`, because this session has approved a file write since (ADR-0118 §2): the
@@ -223,6 +226,7 @@ export interface CommandCardFacts {
 }
 
 export interface CommandFactsInput {
+  readonly classification?: CommandClassification;
   readonly argv: readonly string[];
   readonly commandAdmitted: boolean;
   readonly remembered: boolean;
@@ -247,8 +251,13 @@ export interface CommandFactsInput {
  */
 export function commandCardFacts(input: CommandFactsInput): CommandCardFacts {
   const runsCode = codeCarrier(input.argv) !== undefined;
-  const protectedPath = namesProtectedPath(input.argv, input.cwd);
+  const protectedPath =
+    input.classification?.protectedPath ?? namesProtectedPath(input.argv, input.cwd);
+  const commandClass = input.classification?.class;
+  const onceOnly = protectedPath || commandClass === 'F' || commandClass === 'C3';
+  const verificationOffer = input.sessionOffered && !onceOnly && commandClass === 'C1';
   return {
+    ...(commandClass === undefined ? {} : { commandClass }),
     // The person's own grant outranks the repository's allowlist on the standing row: it is the stronger fact, and the one `auto`
     // acts on (the allowlist pre-approves nothing there).
     standing: commandStanding(input.remembered, input.commandAdmitted),
@@ -259,14 +268,15 @@ export function commandCardFacts(input: CommandFactsInput): CommandCardFacts {
     cwd: input.cwd,
     ...(input.paths === undefined ? {} : { paths: input.paths }),
     offers: {
-      session: input.sessionOffered && !protectedPath,
+      session: input.sessionOffered && !onceOnly && !verificationOffer,
+      ...(verificationOffer ? { kind: 'verify' as const } : {}),
       // Remember is for a command no grant of the person's covers: an unremembered one (a listed command included: the allowlist is the
       // repository's say and `auto` does not run it unasked, so a grant is what the person adds) or a grant a later file write has
       // outdated (renewing it). A grant that stands needs nothing.
       remember:
         input.rememberAvailable &&
         !runsCode &&
-        !protectedPath &&
+        !onceOnly &&
         (!input.remembered || input.grantOutdated === true),
     },
   };

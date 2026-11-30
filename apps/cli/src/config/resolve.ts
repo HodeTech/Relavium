@@ -29,6 +29,9 @@ type ChatConfig = NonNullable<ProjectConfig['chat']>;
  */
 export interface ResolvedChatConfig {
   readonly promptCache?: { readonly mode: 'auto' | 'off'; readonly ttl: '5m' | '1h' } | undefined;
+  /** Operator preferences for approval cards and verify command classification (ADR-0154). */
+  readonly attentionBell?: boolean | undefined;
+  readonly verifyScripts?: readonly string[] | undefined;
   /** Strict project > workspace > operator > ask starting preference (ADR-0116). */
   readonly defaultMode: ChatMode;
   readonly defaultModeSource: 'project' | 'workspace' | 'global' | 'fallback';
@@ -263,6 +266,12 @@ function resolveChat(
     ...(cacheMode === undefined && cacheTtl === undefined
       ? {}
       : { promptCache: { mode: cacheMode ?? 'auto', ttl: cacheTtl ?? '5m' } }),
+    ...(global?.preferences?.attention_bell === undefined
+      ? {}
+      : { attentionBell: global.preferences.attention_bell }),
+    ...(global?.preferences?.verify_scripts === undefined
+      ? {}
+      : { verifyScripts: [...global.preferences.verify_scripts] }),
     fsScope: p?.fs_scope ?? w?.fs_scope,
     extraRoots: p?.extra_roots ?? w?.extra_roots,
     maxTurns: resolveChatLimit('max_turns', p, w, global),

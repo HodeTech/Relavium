@@ -266,9 +266,11 @@ describe('wiredToolIds (advertise-filter)', () => {
   const mcpTool: ToolDef = { ...mcpCallDef, id: 'mcp__server__read', source: 'mcp' };
   const defs = [...BUILTIN_TOOLS, mcpTool];
 
-  it('keeps fs/process tools when those arms are wired', () => {
-    const kept = wiredToolIds(['read_file', 'list_directory', 'git_status'], fsHost, defs);
-    expect(kept).toEqual(['read_file', 'list_directory', 'git_status']);
+  it('keeps fs and Git tools when their arms are wired', () => {
+    const grant = ['read_file', 'list_directory', 'git_status', 'git_inspect'];
+    expect(wiredToolIds(grant, fsHost, defs)).toEqual(grant);
+    const processOnly: ToolHost = fsHost.process === undefined ? {} : { process: fsHost.process };
+    expect(wiredToolIds(grant, processOnly, defs)).toEqual([]);
   });
 
   it('drops egress (http/search) tools when the egress arm is absent', () => {

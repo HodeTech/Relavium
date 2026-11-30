@@ -374,6 +374,7 @@ interface ChatAppProps {
   readonly clipboard?: ClipboardWriter | undefined;
   /** Explicit masked review copy; independent of mouse selection preferences. */
   readonly reviewClipboard?: ClipboardWriter | undefined;
+  readonly writeApprovalControl?: ((sequence: string) => void | Promise<void>) | undefined;
   /**
    * The chat's popup host ([ADR-0148](../../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §2): this
    * root routes keys and pastes to it while a popup is open and draws it in the one overlay slot. Absent ⇒ the chat builds its own, on the
@@ -2952,6 +2953,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             size={{ cols: windowSize.columns, rows: windowSize.rows }}
             hasCustody={() => acceptsInput() && props.suspendPort?.isSuspended() !== true}
             clipboard={props.reviewClipboard}
+            writeControl={props.writeApprovalControl}
             color={color}
             waitClock={waitClock}
           />
@@ -3405,6 +3407,7 @@ export function driveInk(ctx: ChatDriveContext): Promise<ChatDriveOutcome> {
           onSuspend: ctx.onSuspend,
           clipboard: ctx.clipboard,
           reviewClipboard: ctx.reviewClipboard,
+          writeApprovalControl: ctx.writeApprovalControl,
         }),
         {
           ...(workOwner === undefined

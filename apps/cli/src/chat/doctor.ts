@@ -1,4 +1,5 @@
 import type { ToolHost } from '@relavium/core';
+import type { AbortSignalLike } from '@relavium/shared';
 
 import type { ProviderResolver } from '../engine/providers.js';
 import { sanitizeInline } from '../render/sanitize.js';
@@ -99,6 +100,24 @@ export function checkTools(host: ToolHost): DoctorCheck {
   return okCheck('tools', 'wired tools', wired.length > 0 ? wired.join(', ') : 'none');
 }
 
+export async function checkGitRead(
+  host: ToolHost,
+  signal?: AbortSignalLike,
+): Promise<DoctorCheck | undefined> {
+  if (host.git?.availability === undefined) return undefined;
+  try {
+    const available = await host.git.availability(signal);
+    if (available === 'ready') return okCheck('git-read', 'Git inspection', 'available');
+    return warnCheck(
+      'git-read',
+      'Git inspection',
+      available === 'unsupported' ? 'requires Git 2.32 or newer' : 'trusted executable unavailable',
+    );
+  } catch {
+    return warnCheck('git-read', 'Git inspection', 'could not check the local executable');
+  }
+}
+
 // ── the orchestrator ─────────────────────────────────────────────────────────
 
 /** The injected probes the checks run over — fast tier always; the `--deep` async probes only when present. */
@@ -127,6 +146,8 @@ export async function runDoctorChecks(deep: boolean, probes: DoctorProbes): Prom
     checkTools(probes.toolHost),
   ];
   const artifacts = probes.globalArtifacts?.();
+  const git = await checkGitRead(probes.toolHost);
+  if (git !== undefined) checks.push(git);
   if (artifacts !== undefined)
     checks.push(warnCheck('global-artifacts', 'global artifacts', artifacts));
   if (deep) {

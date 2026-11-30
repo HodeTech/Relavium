@@ -324,7 +324,7 @@ export function acknowledgeToolReview(state: ToolReviewState, page: ReviewPage):
 }
 export type ReviewKeyAction =
   | { readonly kind: 'state'; readonly state: ToolReviewState }
-  | { readonly kind: 'approve'; readonly scope: 'once' | 'always' | 'remember' }
+  | { readonly kind: 'approve'; readonly scope: 'once' | 'always' | 'remember' | 'kind' }
   | { readonly kind: 'deny'; readonly reason?: string }
   | { readonly kind: 'abort' | 'copy' | 'close' | 'select' | 'none' };
 
@@ -545,6 +545,7 @@ export function toolReviewPage(
   columns: number,
   rows: number,
   chromeRows?: number,
+  noteRows = 0,
 ): ReviewPage | undefined {
   const document = state.document;
   if (document === undefined || state.screen === 'list') return undefined;
@@ -565,6 +566,7 @@ export function toolReviewPage(
   const cardRowsFor = (changesNotShown: number, linesNotShown: number): number => {
     const cardChrome =
       CARD_RULE_ROWS +
+      noteRows +
       Math.max(1, target?.rows.length ?? 0) +
       // The tool-identity row: a command card has none (its title already says `Run`, and its warnings say what is not shown),
       // which is the row it needs for its facts.
@@ -834,7 +836,15 @@ function reduceApprovalAnswer(
     (answer === 'allow' ||
       reviewOffersAlways(state, page, answer === 'remember' ? rememberOffered : cacheable))
   )
-    return { kind: 'approve', scope: answer === 'allow' ? 'once' : answer };
+    return {
+      kind: 'approve',
+      scope:
+        answer === 'always' && state.facts?.offers.kind === 'verify'
+          ? 'kind'
+          : answer === 'allow'
+            ? 'once'
+            : answer,
+    };
   return { kind: 'none' };
 }
 

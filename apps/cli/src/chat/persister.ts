@@ -167,6 +167,8 @@ export interface SessionPersister {
   withRecordSlot<T>(write: (slot: SessionRecordSlot) => T, landed: (result: T) => boolean): T;
   /** Unsubscribe from the stream (REPL teardown). The persisted session remains resumable. */
   close(): void;
+  /** Flush the best-effort approval measurements before releasing the session's database. */
+  attachApprovalDecisionFlush?(flush: () => void): void;
 }
 
 export function createSessionPersister(
@@ -191,6 +193,7 @@ export function createSessionPersister(
   let pendingUserText: string | undefined;
   let pendingUserDisplayText: string | undefined;
   let hasSavedTurns = false;
+  let flushApprovalDecisions: (() => void) | undefined;
   let assistantText = '';
   // ADR-0059: the CATALOG ID of the model that ACTUALLY produced the in-flight assistant turn — resolved from the
   // LAST `cost:updated.model` of the turn (failover-aware: the final billed egress is the model that produced the
@@ -768,8 +771,18 @@ export function createSessionPersister(
       if (landed(result)) adoptRecordSlot(slot);
       return result;
     },
+    attachApprovalDecisionFlush(flush): void {
+      if (closed) {
+        flush();
+        return;
+      }
+      flushApprovalDecisions?.();
+      flushApprovalDecisions = flush;
+    },
     close(): void {
       closed = true;
+      flushApprovalDecisions?.();
+      flushApprovalDecisions = undefined;
       for (const receipt of usageReceipts.values()) deps.usageStore.retire(receipt);
       usageReceipts.clear();
       unsubscribe?.();

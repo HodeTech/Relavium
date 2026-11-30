@@ -5,6 +5,39 @@ import { isAbsolute } from 'node:path';
 import { clearInterval, setImmediate, setInterval } from 'node:timers';
 import { createNativeSignalDiagnostic } from './native-signal-diagnostic.mjs';
 
+// Independently pin the closed Git profile used by the installed reader. The fixture's copied
+// interpreter carries the native ownership test after the two short preparation children finish.
+const gitReadArgs = [
+  '--no-pager',
+  '--literal-pathspecs',
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.untrackedCache=false',
+  '-c',
+  'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'),
+  '-c',
+  'core.quotePath=true',
+  '-c',
+  'color.ui=false',
+  '-c',
+  'diff.renames=false',
+  '-c',
+  'submodule.recurse=false',
+];
+export const FIXTURE_GIT_STATUS = Object.freeze([
+  ...gitReadArgs,
+  'status',
+  '--porcelain=v2',
+  '-z',
+  '--branch',
+  '--no-renames',
+  '--ignore-submodules=all',
+  '--',
+  '.',
+]);
+const FIXTURE_GIT_ROOT = [...gitReadArgs, 'rev-parse', '--show-toplevel', '--show-prefix'];
+
 /** A stdout marker alone is insufficient: match the actual root, its created child and that child's ACK. */
 export function assertNativeFixtureReady(observed, pid, mode) {
   assert.ok(
@@ -155,10 +188,27 @@ export function createNativeSpawnWitness(configuration, spawn) {
           'facility-refusal',
           'Invalid facility admitted a native target',
         );
-        assert.deepEqual(args, ['status']);
         assert.equal(options?.cwd, config.cwd);
         assert.equal(options?.shell, false);
         assert.equal(options?.detached, process.platform !== 'win32');
+        const version = args.length === 1 && args[0] === '--version';
+        const root =
+          args.length === FIXTURE_GIT_ROOT.length &&
+          args.every((value, at) => value === FIXTURE_GIT_ROOT[at]);
+        if (version || root) {
+          assert.equal(options.env?.GIT_CONFIG_NOSYSTEM, '1');
+          assert.equal(options.env?.GIT_TERMINAL_PROMPT, '0');
+          assert.equal(options.env?.GIT_OPTIONAL_LOCKS, '0');
+          const stdout = version
+            ? 'git version 2.32.0\n'
+            : config.cwd.replaceAll('\\', '/') + '\n\n';
+          return spawn(
+            executable,
+            ['-e', 'process.stdout.write(' + JSON.stringify(stdout) + ')'],
+            options,
+          );
+        }
+        assert.deepEqual(args, FIXTURE_GIT_STATUS);
         const additions = process
           .listeners('exit')
           .filter((listener) => !initialExit.has(listener));
@@ -168,7 +218,7 @@ export function createNativeSpawnWitness(configuration, spawn) {
           'One shipped creation-registry exit callback must precede spawn',
         );
         exitReaper = additions[0];
-        target = spawn(executable, args, options);
+        target = spawn(executable, ['status'], options);
         assert.ok(Number.isSafeInteger(target.pid) && target.pid > 0);
         ownedSignalTargets.add(target.pid);
         if (options.detached) ownedSignalTargets.add(-target.pid);

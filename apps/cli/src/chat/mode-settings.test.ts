@@ -233,7 +233,9 @@ describe('shared explicit mode settings', () => {
       });
       expect(f.runtime.resolve(f.cwd).startingMode.mode).toBe('auto');
       expect(f.flow.confirm).toHaveBeenCalledWith(
-        expect.stringContaining('a command asks unless you approved it in this chat'),
+        expect.stringContaining(
+          'Other commands ask unless you already approved that exact command',
+        ),
         false,
       );
       expect(f.notice).toHaveBeenCalledWith(

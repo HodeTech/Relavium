@@ -271,7 +271,11 @@ export function commandFactRows(
     else rows.push(standing, `${label}${directory(Math.max(8, columns - label.length))}`);
   }
   // One row each: the key that is not offered is already missing from the legend, so these say why in few words.
-  if (facts.runsCode)
+  if (!compact && facts.commandClass === 'C1')
+    rows.push('Kind: verify · tests, lint, type checks, builds · runs project code');
+  if (facts.commandClass === 'C3')
+    rows.push(`${glyph('warning')} Allow once only. This command always asks.`);
+  else if (facts.runsCode)
     rows.push(
       `${glyph('warning')} Runs code: a shell, an inline script or a wrapper. Remember is not offered.`,
     );
@@ -402,6 +406,8 @@ export interface CardKeyInput {
   readonly confirmAlways?: boolean;
   /** The card is a command's (ADR-0118 §1): the grants are worded for THIS exact command, not for a tool. */
   readonly command?: boolean;
+  /** The kind offered by `Ctrl+G` on a verify card. */
+  readonly kind?: 'verify';
   /** Whether `Ctrl+O` (remember this exact command for this project) is offered. */
   readonly remember?: boolean;
   /** The first `Ctrl+O` was pressed and the card is waiting for ENTER. */
@@ -417,6 +423,8 @@ export interface CardKeyInput {
 
 /** The sentence that ends a command card's "rows not shown" warning: what stays unavailable while a row is off screen. */
 function commandRowsOfferNote(offers: CommandCardFacts['offers']): string {
+  if (offers.kind !== undefined)
+    return '; Kind grants are offered only while every row is on screen.';
   return offers.session || offers.remember
     ? '; This session and Remember are offered only while every row is on screen.'
     : '.';
@@ -440,7 +448,12 @@ function allowItems(input: CardKeyInput): readonly LegendItem[] {
   if (input.cacheable)
     items.push({
       keys: 'Ctrl+G',
-      verb: command ? 'Allow this session' : `Allow all ${input.scope} this session`,
+      verb:
+        input.kind === 'verify'
+          ? 'Allow this kind'
+          : command
+            ? 'Allow this session'
+            : `Allow all ${input.scope} this session`,
       role: 'ok',
     });
   if (input.remember === true) items.push({ keys: 'Ctrl+O', verb: 'Allow + remember', role: 'ok' });
@@ -486,6 +499,11 @@ export function cardKeyLegend(input: CardKeyInput): readonly [LegendRender, Lege
       sentenceRow(
         `Press ${enter} to allow this exact command now and remember it for this project`,
       ),
+      exitRow(COMMAND_CONFIRM_ITEMS, stop),
+    ];
+  if (input.confirmAlways === true && input.kind === 'verify')
+    return [
+      sentenceRow(`Press ${enter} to allow verify commands for this session`),
       exitRow(COMMAND_CONFIRM_ITEMS, stop),
     ];
   if (input.confirmAlways === true)

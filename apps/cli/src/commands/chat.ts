@@ -45,12 +45,15 @@ import {
 } from './standalone-provider-setup.js';
 
 import {
+  BUILTIN_TOOL_IDS,
   DEFAULT_SESSION_MAX_TURNS,
   type AgentDefinition,
   type SessionHandle,
   type SessionStreamHandleEvent,
   type UserCommandOutcome,
 } from '@relavium/core';
+import { createApprovalDecisionStore } from '@relavium/db';
+import { batchApprovalDecisions } from '../chat/approval-decision-log.js';
 import type { ProviderId } from '@relavium/llm';
 import {
   REASONING_EFFORTS,
@@ -117,6 +120,7 @@ import {
   nonInteractiveApprovalPrompt,
   parseMode,
   type ApprovalPrompt,
+  type ApprovalDecisionLog,
   type ChatMode,
   type CommandGrantsPort,
 } from '../chat/chat-mode.js';
@@ -515,6 +519,7 @@ export interface ChatDriveContext {
   readonly clipboard?: ClipboardWriter | undefined;
   /** Explicit masked review copy; independent of mouse selection preferences. */
   readonly reviewClipboard?: ClipboardWriter | undefined;
+  readonly writeApprovalControl?: ((sequence: string) => void | Promise<void>) | undefined;
   /**
    * The `/doctor` popup's port (ADR-0148 §8): present on an interactive (TTY, non-`--json`) driver only, where the ink chat opens the popup for
    * a typed or palette-selected `/doctor`; a plain or `--json` driver has none, and `/doctor` prints exactly the text report it printed before.
@@ -1910,11 +1915,19 @@ function refuseModeChangeWhileRunning(
 export function createChatModeControl(
   built: Pick<
     BuiltChatSession,
-    'session' | 'tools' | 'context' | 'agent' | 'fsPolicy' | 'startingMode'
+    | 'session'
+    | 'tools'
+    | 'context'
+    | 'agent'
+    | 'fsPolicy'
+    | 'startingMode'
+    | 'verifyScripts'
+    | 'attentionBell'
   >,
   store: ChatStoreController,
   opts: {
     readonly interactive?: boolean;
+    readonly decisionLog?: ApprovalDecisionLog;
     /** The remembered command grants of this project root (ADR-0118 §2); absent ⇒ nothing is remembered. */
     readonly commandGrants?: CommandGrantsPort;
     /**
@@ -1944,6 +1957,7 @@ export function createChatModeControl(
   // the one-shot `agent run`. `interactive` defaults true (the ink REPL + the Home are always a TTY).
   const interactive =
     (opts?.interactive ?? true) && (built.startingMode?.authority.interactive ?? true);
+  store.setAttentionBell?.(built.attentionBell !== false);
   const prompt: ApprovalPrompt = interactive
     ? store.requestApproval
     : nonInteractiveApprovalPrompt('on this non-interactive driver');
@@ -1956,6 +1970,8 @@ export function createChatModeControl(
     tools: built.tools,
     workspaceDir: built.context.workingDir,
     commandPaths: opts.commandPaths,
+    decisionLog: opts.decisionLog,
+    ...(built.verifyScripts === undefined ? {} : { verifyScripts: built.verifyScripts }),
     ...(built.fsPolicy === undefined ? {} : { fsPolicy: built.fsPolicy }),
     prompt,
     // Remembered grants only mean something where a person can answer: a headless surface degrades `auto` to `ask` and refuses.
@@ -2241,6 +2257,12 @@ export function createChatLineHandler(
   deps: ChatReplDeps,
 ): ChatLineHandler {
   const { built, opened, store, persister, doctorProbes } = wiring;
+  const decisions = batchApprovalDecisions(
+    createApprovalDecisionStore(opened.db, BUILTIN_TOOL_IDS),
+    built.sessionId,
+    () => built.session.completedTurnCount,
+  );
+  persister.attachApprovalDecisionFlush?.(() => decisions.close());
   const readLiveConfig = () =>
     wiring.startingModes?.read(deps.global.cwd) ??
     loadResolvedConfig({
@@ -2298,6 +2320,7 @@ export function createChatLineHandler(
   };
   const modeControl = createChatModeControl(built, store, {
     interactive,
+    decisionLog: decisions,
     ...(commandGrants === undefined ? {} : { commandGrants }),
     // The roots the command card names its directory against (ADR-0145 §8): the same for the stand-alone chat and the one the Home hosts,
     // which both build their handler here.
@@ -2935,7 +2958,7 @@ export function createChatLineHandler(
           // The session's ONE permissions port: nothing else of the handler builds one (the retired sheet's field is gone).
           permissions: {
             port: createPermissionsPort(
-              { grants: commandGrants, session: modeControl.commandApprovals },
+              { grants: commandGrants, session: modeControl.commandApprovals, decisions },
               'chat',
             ),
             mode: () => store.getSnapshot().mode,
@@ -3878,7 +3901,13 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
       // still highlights, and `/copy` still copies the whole transcript.
       ...(hatchPortsForClipboard === undefined
         ? {}
-        : { reviewClipboard: hatchPortsForClipboard.clipboard }),
+        : {
+            reviewClipboard: hatchPortsForClipboard.clipboard,
+            writeApprovalControl: (sequence: string) =>
+              hatchPortsForClipboard.terminal().altActive
+                ? hatchPortsForClipboard.writeControl(sequence)
+                : undefined,
+          }),
       ...(hatchPortsForClipboard === undefined || deps.copyOnSelect !== true
         ? {}
         : {

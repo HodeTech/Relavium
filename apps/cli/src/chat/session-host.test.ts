@@ -57,10 +57,12 @@ import { wrapTranscript } from '../render/tui/chat-projection.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { applyChatMode, makeChatModeEnv } from './chat-mode-host.js';
 import { ApprovalCache } from './chat-mode.js';
+import type { ApprovalDecisionRecord, ChatMode } from '@relavium/shared';
+import { createNodeGitReadCapability } from '../engine/tool-host/git-read.js';
 import { createChatRequestContext } from './request-context-port.js';
 import * as nativeMetadata from '../engine/tool-host/fs-native-metadata.js';
 import { isCliError } from '../process/errors.js';
-import { buildDefaultChatAgent } from './default-agent.js';
+import { buildDefaultChatAgent, RECOGNISED_BUILT_IN_DEFINITIONS } from './default-agent.js';
 import {
   ABORTED_EFFECT_ATTENTION_NOTICE,
   buildChatSession as buildFreshSession,
@@ -228,6 +230,193 @@ async function build(overrides: Partial<Parameters<typeof buildChatSession>[0]> 
 }
 
 describe('buildChatSession', () => {
+  const replayModes: readonly ChatMode[] = ['ask', 'plan', 'accept-edits', 'auto'];
+  it.each(replayModes)(
+    'replays the ordinary verification loop and its intervening edit in %s',
+    async (mode) => {
+      const repo = mkdtempSync(join(tmpdir(), 'relavium-auto-replay-'));
+      try {
+        execFileSync('git', ['init', '-q', '--initial-branch=development'], { cwd: repo });
+        execFileSync(
+          'git',
+          [
+            '-c',
+            'user.email=fixture@example.invalid',
+            '-c',
+            'user.name=Fixture',
+            '-c',
+            'commit.gpgsign=false',
+            'commit',
+            '--allow-empty',
+            '-qm',
+            'baseline',
+          ],
+          { cwd: repo },
+        );
+        for (const interleaved of [false, true]) {
+          const steps = [
+            { id: 'read_file', args: { path: 'src/cart.ts' }, action: 'read' },
+            { id: 'search_files', args: { pattern: 'cart' }, action: 'read' },
+            { id: 'git_inspect', args: { op: 'log' }, action: 'read' },
+            { id: 'git_inspect', args: { op: 'diff' }, action: 'read' },
+            {
+              id: 'edit_file',
+              args: { path: 'src/cart.ts', old_string: 'a', new_string: 'b' },
+              action: 'write',
+            },
+            {
+              id: 'edit_file',
+              args: { path: 'src/cart.test.ts', old_string: 'a', new_string: 'b' },
+              action: 'write',
+            },
+            { id: 'run_command', args: { command: 'pnpm', args: ['test'] }, action: 'process' },
+            ...(interleaved
+              ? [
+                  {
+                    id: 'edit_file',
+                    args: { path: 'src/cart.ts', old_string: 'b', new_string: 'c' },
+                    action: 'write',
+                  },
+                ]
+              : []),
+            {
+              id: 'run_command',
+              args: { command: 'pnpm', args: ['run', 'lint'] },
+              action: 'process',
+            },
+            {
+              id: 'run_command',
+              args: { command: 'pnpm', args: ['run', 'typecheck'] },
+              action: 'process',
+            },
+            {
+              id: 'run_command',
+              args: { command: 'pnpm', args: ['add', 'fixture'] },
+              action: 'process',
+            },
+            {
+              id: 'run_command',
+              args: { command: 'curl', args: ['https://example.invalid'] },
+              action: 'process',
+            },
+            { id: 'run_command', args: { command: 'rm', args: ['src/old.ts'] }, action: 'process' },
+          ];
+          const spawn = vi.fn(() =>
+            Promise.resolve({ exitCode: 0, stdout: '', stderr: '', durationMs: 1 }),
+          );
+          const built = await build({
+            cwd: repo,
+            providers: scriptedResolver(
+              steps.flatMap(({ id, args }, index) => [
+                callWithArgs('call-' + String(index), id, args),
+                textTurn('checked'),
+              ]),
+            ),
+            toolHost: {
+              fs: {
+                readFile: () =>
+                  Promise.resolve({
+                    content: 'a',
+                    mimeType: 'text/plain',
+                    sizeBytes: 1,
+                    lastModified: 'fixture',
+                  }),
+                writeFile: () => Promise.reject(new Error('Expected the prepared write')),
+                listDirectory: () => Promise.resolve({ entries: [] }),
+                searchFiles: () =>
+                  Promise.resolve({
+                    matches: [],
+                    stats: {
+                      entriesVisited: 0,
+                      filesScanned: 0,
+                      bytesScanned: 0,
+                      skippedBinary: 0,
+                      skippedOversize: 0,
+                      unreadable: 0,
+                      incomplete: false,
+                    },
+                  }),
+                prepareWrite: (request) =>
+                  Promise.resolve({
+                    path: request.path,
+                    before: 'a',
+                    after: 'b',
+                    execute: () => Promise.resolve({ path: request.path, bytesWritten: 1 }),
+                    release: () => undefined,
+                  }),
+              },
+              git: createNodeGitReadCapability({ workspaceDir: repo }),
+              process: {
+                spawn,
+                prepareCommand: () =>
+                  Promise.resolve({
+                    facts: { cwd: repo, executableTrusted: true, operands: 'admitted' },
+                    dispatch: spawn,
+                  }),
+              },
+            },
+          });
+          const approvals: ApprovalDecisionRecord[] = [];
+          const prompt = vi.fn<import('./chat-mode.js').ApprovalPrompt>(
+            (_request, _cache, _signal, _live, facts, presentation) => {
+              presentation?.onShown();
+              return Promise.resolve({
+                outcome: 'approve',
+                scope: facts?.offers.kind === 'verify' ? 'kind' : 'once',
+              });
+            },
+          );
+          applyChatMode(
+            makeChatModeEnv({
+              session: built.session,
+              tools: built.tools,
+              workspaceDir: repo,
+              commandPaths: undefined,
+              commandSessionGrants: true,
+              prompt,
+              decisionLog: {
+                turnIndex: () => built.session.completedTurnCount,
+                enqueue: (row) => {
+                  approvals.push(row);
+                },
+              },
+            }),
+            mode,
+          );
+          built.session.start();
+          for (const [index] of steps.entries())
+            await built.session.sendMessage('replay step ' + String(index + 1));
+          built.session.cancel();
+          const events = await built.recordedEvents;
+          const oldCards = steps.filter(
+            ({ action }) =>
+              mode !== 'plan' && (action === 'process' || (action === 'write' && mode === 'ask')),
+          ).length;
+          const before = mode === 'plan' ? 0 : mode === 'ask' ? (interleaved ? 9 : 8) : 6;
+          const after =
+            mode === 'plan' ? 0 : mode === 'ask' ? (interleaved ? 8 : 6) : interleaved ? 5 : 4;
+          expect(oldCards).toBe(before);
+          expect(prompt).toHaveBeenCalledTimes(after);
+          expect(approvals.filter((row) => row.latencyMs !== null)).toHaveLength(after);
+          expect(approvals).toHaveLength(steps.length - 4);
+          expect(spawn).toHaveBeenCalledTimes(mode === 'plan' ? 0 : 6);
+          expect(
+            events.filter(
+              (event) =>
+                event.type === 'agent:tool_result' &&
+                (event.toolId === 'git_inspect' ||
+                  event.toolId === 'search_files' ||
+                  event.toolId === 'read_file') &&
+                event.success,
+            ),
+          ).toHaveLength(4);
+        }
+      } finally {
+        rmSync(repo, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('requires an explicit context policy on both builder ports', () => {
     type ContextChoice = { readonly requestContext: 'chat' | 'none' };
     expectTypeOf<
@@ -683,9 +872,9 @@ describe('buildChatSession', () => {
     expect(tokens).toContain('the answer'); // the post-tool answer reached the stream
   });
 
-  it('dispatches git_status through the process arm end-to-end (2.5.A union pin: session→host→process)', async () => {
-    // The process arm and the session→host dispatch are each covered separately (assemble.test.ts / the
-    // read_file case above); this pins the UNION for a real process-arm tool. git_status is granted to the
+  it('dispatches git_inspect through the Git read arm end-to-end (2.5.A union pin: session→host→Git read)', async () => {
+    // The Git read arm and the session→host dispatch are each covered separately (assemble.test.ts / the
+    // read_file case above); this pins the UNION for a real process-arm tool. git_inspect is granted to the
     // default agent, pre-approved (no confirm gate), and takes no model-controlled args, so it reaches the host.
     const repo = mkdtempSync(join(tmpdir(), 'relavium-git-'));
     try {
@@ -696,24 +885,27 @@ describe('buildChatSession', () => {
       const built = await build({
         ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
         cwd: repo,
-        providers: scriptedResolver([callWithArgs('c1', 'git_status', {}), textTurn('clean')]),
+        providers: scriptedResolver([
+          callWithArgs('c1', 'git_inspect', { op: 'status' }),
+          textTurn('clean'),
+        ]),
       });
       built.session.start();
       await built.session.sendMessage('what changed?');
       built.session.cancel();
       const events = await built.recordedEvents;
 
-      // The git_status tool call was annotated on the stream (the session routed it to the host)…
+      // The git_inspect tool call was annotated on the stream (the session routed it to the host)…
       const toolCall = events.find((e) => e.type === 'agent:tool_call');
-      expect(toolCall?.type === 'agent:tool_call' && toolCall.toolId).toBe('git_status');
-      // …the process arm produced a git_status RESULT that folded back. `success` here means only "the dispatch
+      expect(toolCall?.type === 'agent:tool_call' && toolCall.toolId).toBe('git_inspect');
+      // …the Git read arm produced a git_inspect RESULT that folded back. `success` here means only "the dispatch
       // did not THROW" (the registry stamps it true for any resolved spawn) — it rules out git-not-on-PATH but,
       // crucially, does NOT distinguish a clean run from an exit-128 "not a repository" (a non-zero git exit still
-      // RESOLVES a ProcessResult, so success stays true). The real lock is the summary: the process arm captured
+      // RESOLVES a ProcessResult, so success stays true). The real lock is the summary: the Git read arm captured
       // git's `{exitCode:0,…}` stdout, proving it ran to a CLEAN exit against the repo we init'd (not a silent
       // wrong-cwd/uninit'd error the model could narrate 'clean' over from the cassette regardless).
       const result = events.find((e) => e.type === 'agent:tool_result');
-      expect(result?.type === 'agent:tool_result' && result.toolId).toBe('git_status');
+      expect(result?.type === 'agent:tool_result' && result.toolId).toBe('git_inspect');
       expect(result?.type === 'agent:tool_result' && result.success).toBe(true);
       expect(result?.type === 'agent:tool_result' && result.outputSummary).toContain(
         '"exitCode":0',
@@ -1270,28 +1462,43 @@ describe('buildResumedChatSession (2.N)', () => {
     }
   });
 
-  it('registers the resumed session real process factory under the original invocation', async () => {
+  it('adds the typed Git tool to a frozen built-in grant under the original invocation', async () => {
     const repo = mkdtempSync(join(tmpdir(), 'relavium-resumed-native-'));
     const invocation = createCliInvocation();
     const nativeProcesses = nativeProcessesForInvocation(invocation);
     const register = vi.spyOn(invocation.registry, 'register');
     try {
       execFileSync('git', ['init', '-q'], { cwd: repo });
+      const foundation = RECOGNISED_BUILT_IN_DEFINITIONS[1];
+      if (foundation === undefined) throw new Error('Missing frozen built-in grant');
+      const snapshot = {
+        ...RESUME_AGENT,
+        system_prompt: foundation.systemPrompt,
+        tools: [...foundation.tools],
+      };
       const built = await buildResumedChatSession({
         requestContext: 'none',
         chat: EMPTY_CHAT,
-        record: record({ context: { workingDir: repo, fsScopeTier: 'project' } }),
+        record: record({
+          context: { workingDir: repo, fsScopeTier: 'project' },
+          agentSnapshot: snapshot,
+        }),
         messages: [],
         now: () => Date.parse(ISO),
-        providers: scriptedResolver([callWithArgs('c1', 'git_status', {}), textTurn('clean')]),
+        providers: scriptedResolver([
+          callWithArgs('c1', 'git_inspect', { op: 'status' }),
+          textTurn('clean'),
+        ]),
         ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
       });
+      expect(built.agent.tools).toContain('git_status');
+      expect(built.agent.tools).not.toContain('git_inspect');
       expect(invocation.registry.activeOwners).toBe(0); // construction alone creates no native owner
       await built.session.sendMessage('inspect the repository');
       built.session.cancel();
       const events = await built.recordedEvents;
       const toolResult = events.find((event) => event.type === 'agent:tool_result');
-      expect(toolResult).toMatchObject({ toolId: 'git_status', success: true });
+      expect(toolResult).toMatchObject({ toolId: 'git_inspect', success: true });
       expect(
         toolResult?.type === 'agent:tool_result' ? toolResult.outputSummary : undefined,
       ).toContain('"exitCode":0');

@@ -41,16 +41,16 @@ import { createStartingModeRuntime } from './starting-mode.js';
 describe('the effects', () => {
   it('say what the policy does: plan cannot write, run a command or use the network; accept-edits edits files but still asks for commands, network and OS actions and refuses protected paths; auto still asks for a command nobody approved or remembered since the last file write', () => {
     expect(MODE_EFFECT.ask.full).toBe(
-      'Every write, command, network call and OS action asks first.',
+      'Writes, commands, network calls and OS actions ask first. Session approvals and a live verify grant still apply.',
     );
     expect(MODE_EFFECT.plan.full).toBe(
       'Read-only: nothing is changed; the agent cannot write, run commands or use the network.',
     );
     expect(MODE_EFFECT['accept-edits'].full).toBe(
-      'Workspace edits apply without asking; commands, network and OS actions still ask, and protected paths stay refused.',
+      'Workspace edits apply without asking. Commands, network calls and OS actions ask unless a session approval or live verify grant applies. Protected file operations are refused.',
     );
     expect(MODE_EFFECT.auto.full).toBe(
-      'File edits, network calls and other granted actions run unasked; a command asks unless you approved it in this chat or remembered it since the last file write; protected paths stay refused.',
+      'File edits, network calls, granted OS actions and MCP tools run unasked. A verify command asks once per kind until a file edit pauses it. Other commands ask unless you already approved that exact command or have a fresh Remember grant. Protected file operations are refused.',
     );
   });
 
@@ -140,6 +140,7 @@ async function outcomeOf(
     prompt,
     cache,
     commandPaths: undefined,
+    decisionLog: undefined,
     commandGrants: { matches: () => standing !== 'none', standing: () => standing },
   });
   if (policy.confirm === undefined) throw new Error('a policy always has a confirm hook');
@@ -183,7 +184,7 @@ describe('the sentences follow the policy: each class of action, through the rea
 
   it('so each sentence names exactly the classes that mode asks about or refuses', () => {
     // ask: all four classes of the table above ask.
-    for (const word of ['write', 'command', 'network call', 'OS action'])
+    for (const word of ['Writes', 'command', 'network call', 'OS action'])
       expect(MODE_EFFECT.ask.full, word).toContain(word);
     // plan: refuses all four, and says what the agent cannot do rather than what it will do.
     for (const word of ['cannot write', 'run commands', 'use the network'])
@@ -191,13 +192,13 @@ describe('the sentences follow the policy: each class of action, through the rea
     // accept-edits: the file edit is the one class without a card, and the other three still ask.
     expect(MODE_EFFECT['accept-edits'].full).toContain('Workspace edits apply without asking');
     expect(MODE_EFFECT['accept-edits'].full).toContain(
-      'commands, network and OS actions still ask',
+      'Commands, network calls and OS actions ask',
     );
     // auto: a file edit, a network call and an OS action are unasked; the command is the one that still asks.
     expect(MODE_EFFECT.auto.full).toContain(
-      'File edits, network calls and other granted actions run unasked',
+      'File edits, network calls, granted OS actions and MCP tools run unasked',
     );
-    expect(MODE_EFFECT.auto.full).toContain('a command asks unless');
+    expect(MODE_EFFECT.auto.full).toContain('Other commands ask unless');
   });
 
   it('auto: a command asks unless the person approved it in this chat or remembered it since the last file write (the allowlist never counts)', async () => {

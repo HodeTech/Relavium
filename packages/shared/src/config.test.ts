@@ -5,6 +5,26 @@ import { GlobalConfigSchema, McpServerRegistrationSchema, ProjectConfigSchema } 
 import { MCP_CONNECT_TIMEOUT_CEILING_MS } from './constants.js';
 
 describe('config schemas', () => {
+  it('keeps verify scripts and the attention bell owned by the operator', () => {
+    const preferences = { verify_scripts: ['test', 'check:types'], attention_bell: false };
+    expect(GlobalConfigSchema.safeParse({ preferences }).success).toBe(true);
+    expect(GlobalConfigSchema.safeParse({ preferences: { verify_scripts: [] } }).success).toBe(
+      true,
+    );
+    expect(
+      GlobalConfigSchema.safeParse({ preferences: { verify_scripts: ['--run'] } }).success,
+    ).toBe(false);
+    expect(
+      GlobalConfigSchema.safeParse({
+        preferences: { verify_scripts: Array.from({ length: 33 }, () => 'check') },
+      }).success,
+    ).toBe(false);
+    expect(ProjectConfigSchema.safeParse({ preferences }).success).toBe(false);
+    expect(
+      ProjectConfigSchema.safeParse({ chat: { verify_scripts: ['test'], attention_bell: true } })
+        .success,
+    ).toBe(false);
+  });
   it('accepts a global config.toml shape', () => {
     expect(
       GlobalConfigSchema.safeParse({

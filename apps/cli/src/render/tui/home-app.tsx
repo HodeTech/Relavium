@@ -172,6 +172,7 @@ export interface RootAppProps {
   readonly clipboard?: ClipboardWriter | undefined;
   /** Explicit masked review copy; independent of mouse selection preferences. */
   readonly reviewClipboard?: ClipboardWriter | undefined;
+  readonly writeApprovalControl?: ((sequence: string) => void | Promise<void>) | undefined;
   /** `[preferences].show_banner` (2.6.F Step 5g) — forwarded verbatim to `HomeView` (`showsLandingBlock`: absent or `true` draws page 1's block). */
   readonly showBanner?: boolean | undefined;
   /**
@@ -193,6 +194,7 @@ function ChatRegion(
     reviewSize: { cols: number; rows: number };
     reviewCustody: () => boolean;
     reviewClipboard: ClipboardWriter | undefined;
+    writeApprovalControl: ((sequence: string) => void | Promise<void>) | undefined;
     acknowledgement: TranscriptAcknowledgement;
     editor: EditorState;
     /** What owns the keyboard, as of this render (`overlay-flags.ts`): the region draws no idle prompt under a submode. */
@@ -338,6 +340,7 @@ function ChatRegion(
         size={props.reviewSize}
         hasCustody={props.reviewCustody}
         clipboard={props.reviewClipboard}
+        writeControl={props.writeApprovalControl}
         color={color}
         waitClock={waitClock}
       />
@@ -1149,6 +1152,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
               holdsCustody(liveOverlays())
             }
             reviewClipboard={props.reviewClipboard}
+            writeApprovalControl={props.writeApprovalControl}
             editor={state.input}
             composerCursor={drawing === undefined}
             provider={state.session.provider}
