@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, win32 } from 'node:path';
 
@@ -6,12 +7,16 @@ import { byCodeUnit, sanitizeModelBoundText, type NoteScope } from '@relavium/sh
 import { isWindowsDeviceName } from '../authoring/authoring.js';
 import { resolveWorkRoot } from '../config/work-root.js';
 import { isProtectedPath } from '../engine/tool-host/fs.js';
+import { captureRequiredCreationMask } from '../engine/tool-host/fs-creation-mask.js';
+import { loadNativeMetadataWriteAdapter } from '../engine/tool-host/fs-native-metadata.js';
+import { runNativeStage } from '../engine/tool-host/fs-native-write.js';
+import { normalizeNodeFsIdentity } from '../engine/tool-host/fs-stage-inventory.js';
 import { namesInstructionPath } from '../instructions/write-floor.js';
+import { pinnedDirectoryGuard, type DirectoryGuard } from '../process/forced-write.js';
 import {
-  createReviewedExclusive,
-  pinnedDirectoryGuard,
-  type DirectoryGuard,
-} from '../process/forced-write.js';
+  createNativeProcessController,
+  type NativeProcessController,
+} from '../process/native-process-owner.js';
 
 import { notesDigest } from './journal.js';
 import { modelNoteText } from './projection.js';
@@ -25,6 +30,8 @@ export interface NotesExport {
   readonly content: string;
   readonly digest: string;
   readonly count: number;
+  readonly home: string;
+  readonly parent: ReturnType<typeof normalizeNodeFsIdentity>;
   readonly guard: DirectoryGuard;
   readonly verifyPolicy: () => void;
 }
@@ -110,15 +117,20 @@ export function prepareNotesExport(
     if (!stat.isDirectory() || realpathSync.native(path) !== path)
       throw new Error('Choose an existing directory without symbolic links.');
     const pinned = pinnedDirectoryGuard(path);
-    return () => {
-      pinned();
-      const current = lstatSync(path, { bigint: true });
-      if (!current.isDirectory() || current.dev !== stat.dev || current.ino !== stat.ino)
-        throw new Error('The reviewed Notes export directory changed.');
+    return {
+      identity: normalizeNodeFsIdentity(stat),
+      check: () => {
+        pinned();
+        const current = lstatSync(path, { bigint: true });
+        if (!current.isDirectory() || current.dev !== stat.dev || current.ino !== stat.ino)
+          throw new Error('The reviewed Notes export directory changed.');
+      },
     };
   });
+  const parent = guards.at(-1)?.identity;
+  if (parent === undefined) throw new Error('The Notes export directory is unavailable.');
   const guard = (): void => {
-    for (const check of guards) check();
+    for (const entry of guards) entry.check();
   };
   guard();
   if (lstatSync(target, { throwIfNoEntry: false }) !== undefined)
@@ -132,19 +144,69 @@ export function prepareNotesExport(
     content,
     digest: notesDigest(content),
     count,
+    home: realpathSync.native(home),
+    parent,
     guard,
     verifyPolicy,
   };
 }
 
-export function commitNotesExport(intent: NotesExport, current: NotesSnapshot): void {
-  if (intent.scope === 'project' && intent.projectKey !== current.projectKey)
-    throw new Error('The reviewed Notes export project changed.');
-  const { content } = exportContent(current, intent.scope);
-  if (notesDigest(content) !== intent.digest)
-    throw new Error('Notes changed. Open the export again.');
-  if (isProtectedPath(intent.target) || dirname(intent.target) === intent.target)
-    throw new Error('The export destination is unavailable.');
-  intent.verifyPolicy();
-  createReviewedExclusive(intent.target, intent.content, intent.guard, 0o600, intent.verifyPolicy);
+export async function commitNotesExport(
+  intent: NotesExport,
+  readCurrent: () => NotesSnapshot,
+  signal?: AbortSignal,
+  processes?: NativeProcessController,
+): Promise<void> {
+  const recheck = (): void => {
+    signal?.throwIfAborted();
+    const current = readCurrent();
+    if (intent.scope === 'project' && intent.projectKey !== current.projectKey)
+      throw new Error('The reviewed Notes export project changed.');
+    const { content } = exportContent(current, intent.scope);
+    if (notesDigest(content) !== intent.digest)
+      throw new Error('Notes changed. Open the export again.');
+    if (isProtectedPath(intent.target) || dirname(intent.target) === intent.target)
+      throw new Error('The export destination is unavailable.');
+    intent.verifyPolicy();
+    intent.guard();
+  };
+  recheck();
+  const adapter = await loadNativeMetadataWriteAdapter();
+  if (typeof adapter.preparePrivateNewMetadata !== 'function')
+    throw new Error('Private Notes export is unavailable on this filesystem.');
+  const nativeProcesses = processes ?? createNativeProcessController();
+  const captureMask = () =>
+    captureRequiredCreationMask(
+      nativeProcesses,
+      adapter.requiresCreationMaskProbe() === true,
+      signal,
+    );
+  const stageMask = await captureMask();
+  recheck();
+  const prepared = await adapter.preparePrivateNewMetadata(
+    intent.target,
+    stageMask,
+    intent.parent.dev.toString(),
+    intent.parent.ino.toString(),
+  );
+  try {
+    recheck();
+    await runNativeStage({
+      adapter,
+      prepared,
+      before: null,
+      after: Buffer.from(intent.content),
+      home: intent.home,
+      nonce: randomUUID().replaceAll('-', ''),
+      stageMask,
+      creationMask: async () => {
+        const current = await captureMask();
+        recheck();
+        return current;
+      },
+      ...(signal === undefined ? {} : { signal }),
+    });
+  } finally {
+    await adapter.releaseNewMetadata(prepared);
+  }
 }

@@ -160,6 +160,12 @@ export interface NativeMetadataWriteAdapter extends NativeMetadataProtocol {
   existingMetadataIdentity(prepared: unknown): Promise<unknown>;
   releaseExistingMetadata(prepared: unknown): Promise<unknown>;
   prepareNewMetadata(path: string, mask: number | undefined): Promise<unknown>;
+  preparePrivateNewMetadata?(
+    path: string,
+    mask: number | undefined,
+    parentDevice: string,
+    parentInode: string,
+  ): Promise<unknown>;
   recheckNewMetadata(prepared: unknown, mask: number | undefined): Promise<unknown>;
   releaseNewMetadata(prepared: unknown): Promise<unknown>;
   stageExistingMetadata(

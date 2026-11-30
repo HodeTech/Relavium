@@ -1337,6 +1337,11 @@ impl PublicationProof<'_> {
         use crate::profile_api::Profile;
         self.verify(|path| MacosProfile::verify_inherited_stage(snapshot, self.payload, path))
     }
+
+    pub(crate) fn private_file(&self) -> Result<(), crate::profile_api::NativeFailure> {
+        use crate::profile_api::Profile;
+        self.verify(|_| MacosProfile::verify_private_file(self.payload))
+    }
 }
 
 #[cfg(test)]

@@ -424,7 +424,15 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
             });
             if (answer !== 'allow' || signal.aborted || turnInFlight()) return;
             try {
-              commitNotesExport(intent, notes.store.read(false));
+              await commitNotesExport(
+                intent,
+                () => {
+                  if (turnInFlight()) throw new Error('A chat turn is in progress.');
+                  return notes.store.read(false);
+                },
+                signal,
+                port.nativeProcesses,
+              );
             } catch {
               await flow.done({
                 tone: 'failed',

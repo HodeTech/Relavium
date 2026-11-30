@@ -38,6 +38,7 @@ function load(binary) {
     'existingMetadataIdentity',
     'releaseExistingMetadata',
     'prepareNewMetadata',
+    'preparePrivateNewMetadata',
     'releaseNewMetadata',
     'stageExistingMetadata',
     'stageNewMetadata',
@@ -296,6 +297,56 @@ export async function runLifecycle(binary) {
     writeFileSync(context.target, 'competing creator', { flag: 'wx' });
     await assert.rejects(addon.publishMetadata(stage, MASK, context.token));
     assert.equal(readFileSync(context.target, 'utf8'), 'competing creator');
+  });
+  await run('private-new-directory-binding', async (context) => {
+    const { root, home, token, own } = context;
+    const destination = join(root, 'shared-destination');
+    mkdirSync(destination);
+    if (process.platform !== 'win32') chmodSync(destination, 0o770);
+    const target = join(destination, 'notes.md');
+    const identity = statSync(destination, { bigint: true });
+    const other = statSync(home, { bigint: true });
+    const prepare = (path, parent) =>
+      addon.preparePrivateNewMetadata(
+        path,
+        MASK,
+        BigInt.asUintN(64, parent.dev).toString(),
+        BigInt.asUintN(64, parent.ino).toString(),
+      );
+    await assert.rejects(prepare(target, other), {
+      message: 'RELAVIUM_NATIVE_WRITE:changed:not_needed',
+    });
+    const bytes = Buffer.from('private synthetic Notes text\n');
+    const stage = async (path, cancellation) => {
+      const prepared = own(await prepare(path, identity), 'releaseNewMetadata');
+      return own(
+        await addon.stageNewMetadata(prepared, home, bytes, nonce(), MASK, cancellation),
+        'releaseMetadataStage',
+      );
+    };
+    const published = await stage(target, token);
+    assert.equal(existsSync(target), false);
+    assert.equal(await addon.publishMetadata(published, MASK, token), true);
+    assert.deepEqual(readFileSync(target), bytes);
+    if (process.platform !== 'win32')
+      assert.equal(statSync(target, { bigint: true }).mode & 0o777n, 0o600n);
+
+    const occupied = join(destination, 'occupied.md');
+    const competing = await stage(occupied, token);
+    writeFileSync(occupied, 'competing creator', { flag: 'wx' });
+    await assert.rejects(addon.publishMetadata(competing, MASK, token));
+    assert.equal(readFileSync(occupied, 'utf8'), 'competing creator');
+
+    const cancelled = addon.createWriteCancellation();
+    const abandoned = join(destination, 'abandoned.md');
+    const pending = await stage(abandoned, cancelled);
+    addon.cancelWrite(cancelled);
+    await assert.rejects(addon.publishMetadata(pending, MASK, cancelled));
+    assert.equal(existsSync(abandoned), false);
+    assert.equal(
+      readdirSync(destination).some((name) => name.startsWith('.relavium-fs-stage-v1.')),
+      false,
+    );
   });
   await run('existing-byte-change-refusal', async (context) => {
     writeFileSync(context.target, 'before');

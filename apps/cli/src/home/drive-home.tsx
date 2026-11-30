@@ -2154,6 +2154,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 home: homeDir,
                 extraInstructions: () =>
                   startingModes.read(deps.global.cwd).config.instructions.extraFiles,
+                nativeProcesses,
                 modelContextEnabled: fresh.notes.indexTokens > 0,
                 flow: nativePrompt.flow,
               },

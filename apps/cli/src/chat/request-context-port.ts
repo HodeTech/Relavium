@@ -581,7 +581,7 @@ export function createChatRequestContext(
         capturedNotesTokens = notes?.modelContextEnabled === true ? shown.tokens : undefined;
         const tail = tailObservation(now(), formatter, resolvedTimeZone, turnPolicy?.hostLabel);
         if (tail === undefined) throw new TypeError('Invalid host clock observation');
-        return { ...stable, tail };
+        return { ...stable, ...(shown.tokens > 0 ? { privateContext: true } : {}), tail };
       },
     };
   }

@@ -512,6 +512,15 @@ describe('pasting (ADR-0132 §3)', () => {
     expect(state.field?.text).toBe('pasted words');
   });
 
+  it('withholds Notes evidence if a multiline answer flattened a shell line', () => {
+    const state = pasteIntoQuestion(fieldState(), 'I use paper tags.\n!a harmless fixture', true);
+    expect(state.field?.text).toBe('I use paper tags. !a harmless fixture');
+    expect(state.noteEvidenceIneligible).toBe(true);
+    expect(
+      pasteIntoQuestion(fieldState(), 'Two normal\nlines of prose.', true).noteEvidenceIneligible,
+    ).toBeUndefined();
+  });
+
   it('refuses a paste that would pass the limit WHOLE, leaving the text untouched', () => {
     const base = pasteIntoQuestion(
       fieldState(),

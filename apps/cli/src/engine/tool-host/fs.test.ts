@@ -761,6 +761,19 @@ describe('createNodeFsCapability — protected paths (denied in EVERY mode, auto
 });
 
 describe('createNodeFsCapability — sensitive-read floor (credential/secret stores refused) — ADR-0057 review', () => {
+  it('keeps current and orphaned reviewed-text stages outside model filesystem authority', async () => {
+    const staged = '.relavium-write-01234567-89ab-4cde-8f01-23456789abcd.tmp';
+    await writeFile(join(workspace, staged), 'private illustration', { mode: 0o600 });
+    const host = sandboxed();
+    await expect(host.readFile(staged, {})).rejects.toBeInstanceOf(FsScopeDeniedError);
+    await expect(host.writeFile(staged, 'replacement', {})).rejects.toBeInstanceOf(
+      FsScopeDeniedError,
+    );
+    expect((await host.listDirectory('.', {})).entries.some(({ name }) => name === staged)).toBe(
+      false,
+    );
+  });
+
   it('refuses to read inside `.ssh/` (private keys / authorized_keys / known_hosts)', async () => {
     await mkdir(join(workspace, '.ssh'), { recursive: true });
     await writeFile(join(workspace, '.ssh', 'id_rsa'), 'PRIVATE KEY');

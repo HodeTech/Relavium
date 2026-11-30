@@ -3032,6 +3032,7 @@ export function createChatLineHandler(
                   cwd: built.context.workingDir,
                   home: built.operatorHomeDir ?? homedir(),
                   extraInstructions: () => readLiveConfig().config.instructions.extraFiles,
+                  nativeProcesses: nativeProcessesForInvocation(deps.invocation),
                   flow: deps.notesFlow,
                   changed: built.publishContextLoaded,
                 },

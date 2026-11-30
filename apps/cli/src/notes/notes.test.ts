@@ -1,6 +1,7 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -398,7 +399,7 @@ describe('Notes storage and session policy', () => {
     ).toBe('wrong_scope');
   });
 
-  it('exports pinned and stale notes as literal Markdown and exclusively publishes the reviewed target', () => {
+  it('exports pinned and stale notes as private literal Markdown and exclusively publishes the reviewed target', async () => {
     const rig = fixture();
     const notes = rig.open();
     const text = 'Review [these links](https://example.test) before releases.';
@@ -425,7 +426,7 @@ describe('Notes storage and session policy', () => {
       prepareNotesExport(current, 'project', 'AGENTS.md', rig.cwd, rig.home, extras),
     ).toThrow();
     writeFileSync(bundle.target, 'Existing file');
-    expect(() => commitNotesExport(bundle, current)).toThrow();
+    await expect(commitNotesExport(bundle, () => current)).rejects.toThrow();
     expect(readFileSync(bundle.target, 'utf8')).toBe('Existing file');
     const safe = prepareNotesExport(
       current,
@@ -435,11 +436,12 @@ describe('Notes storage and session policy', () => {
       rig.home,
       extras,
     );
-    commitNotesExport(safe, current);
+    await commitNotesExport(safe, () => current);
     expect(readFileSync(safe.target, 'utf8')).toBe(safe.content);
+    if (process.platform !== 'win32') expect(lstatSync(safe.target).mode & 0o777).toBe(0o600);
   });
 
-  it('rechecks changed instruction configuration and the work root at export publication', () => {
+  it('rechecks changed instruction configuration and the work root at export publication', async () => {
     const rig = fixture();
     const child = join(rig.cwd, 'child');
     mkdirSync(child);
@@ -456,7 +458,9 @@ describe('Notes storage and session policy', () => {
       () => extras,
     );
     extras = ['EXTRA.md'];
-    expect(() => commitNotesExport(reconfigured, snapshot)).toThrow(/instruction paths/u);
+    await expect(commitNotesExport(reconfigured, () => snapshot)).rejects.toThrow(
+      /instruction paths/u,
+    );
     expect(existsSync(reconfigured.target)).toBe(false);
     const moved = prepareNotesExport(
       snapshot,
@@ -467,8 +471,34 @@ describe('Notes storage and session policy', () => {
       () => extras,
     );
     mkdirSync(join(rig.cwd, '.git'));
-    expect(() => commitNotesExport(moved, snapshot)).toThrow(/work root changed/u);
+    await expect(commitNotesExport(moved, () => snapshot)).rejects.toThrow(/work root changed/u);
     expect(existsSync(moved.target)).toBe(false);
+  });
+
+  it('rejects export when the reviewed directory or Notes snapshot changes', async () => {
+    const rig = fixture();
+    const notes = rig.open();
+    notes.remember('project', 'Review the Notes export.');
+    const first = notes.snapshot();
+    const directory = join(rig.cwd, 'reports');
+    mkdirSync(directory);
+    const destination = prepareNotesExport(
+      first,
+      'project',
+      'reports/notes.md',
+      rig.cwd,
+      rig.home,
+      () => [],
+    );
+    notes.remember('project', 'A second note changes the reviewed bytes.');
+    await expect(commitNotesExport(destination, () => notes.snapshot())).rejects.toThrow(
+      /Notes changed/u,
+    );
+    renameSync(directory, join(rig.cwd, 'old-reports'));
+    mkdirSync(directory);
+    await expect(commitNotesExport(destination, () => first)).rejects.toThrow();
+    expect(readdirSync(directory)).toEqual([]);
+    expect(readdirSync(join(rig.cwd, 'old-reports'))).toEqual([]);
   });
 });
 

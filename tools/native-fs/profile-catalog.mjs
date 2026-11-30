@@ -5,6 +5,7 @@ export const NODE_LIFECYCLE_CASES = Object.freeze([
   'existing-append-exact-bytes',
   'new-parent-inheritance',
   'new-no-clobber',
+  'private-new-directory-binding',
   'existing-byte-change-refusal',
   'cancel-before-stage',
   'cancel-before-publish',

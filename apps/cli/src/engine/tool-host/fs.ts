@@ -21,6 +21,7 @@ import {
 } from '@relavium/core';
 import { deepestExistingReal, type AbortSignalLike } from '@relavium/shared';
 
+import { isReviewedTextStageName } from '../../process/forced-write.js';
 import {
   createNativeProcessController,
   type NativeProcessController,
@@ -887,7 +888,8 @@ export function isFsStagePath(path: string): boolean {
     return (
       folded === FS_PRIVATE_INDEX_PARENT ||
       folded === FS_STAGE_DIRECTORY ||
-      folded.startsWith(`${FS_STAGE_DIRECTORY}.`)
+      folded.startsWith(`${FS_STAGE_DIRECTORY}.`) ||
+      isReviewedTextStageName(folded)
     );
   });
 }
@@ -949,6 +951,7 @@ export function isProtectedPath(absoluteTarget: string): boolean {
  * after a path is resolved stay fatal.
  */
 export function isProtectedLexicalPath(absoluteTarget: string): boolean {
+  if (isFsStagePath(absoluteTarget)) return true;
   const folded = absoluteTarget.split(/[\\/]/).map(foldPathComponent);
   if (folded.some((segment) => PROTECTED_DIR_SEGMENTS.has(segment))) return true;
   if (PROTECTED_DIR_RUNS.some((run) => hasSegmentRun(folded, run))) return true;

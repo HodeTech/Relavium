@@ -748,6 +748,7 @@ mod producer_tests {
             parent_path: root.clone(),
             parent_snapshot,
             target: "target".into(),
+            private: false,
         };
         let cancelled = AtomicBool::new(false);
         let stage = stage_new(
@@ -773,6 +774,7 @@ mod producer_tests {
             parent_path: root.clone(),
             parent_snapshot,
             target: "cancelled".into(),
+            private: false,
         };
         let staged = stage_new(
             prepared,
@@ -897,6 +899,7 @@ pub struct PreparedNew {
     parent_path: PathBuf,
     parent_snapshot: <CurrentProfile as Profile>::ParentSnapshot,
     target: std::ffi::OsString,
+    private: bool,
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -1014,6 +1017,7 @@ mod macos_publication_tests {
                         parent_path: fixture.0.clone(),
                         parent_snapshot,
                         target: "target".into(),
+                        private: false,
                     },
                     &home,
                     bytes,
@@ -1310,7 +1314,7 @@ mod macos_publication_tests {
                         for index in 0..110 {
                             let started = std::time::Instant::now();
                             proof
-                                .new_file(&state.snapshot)
+                                .new_file(state.snapshot.as_ref().expect("inherited fixture"))
                                 .expect("verified published target");
                             if index >= 10 {
                                 samples.push(started.elapsed().as_nanos());
@@ -1336,7 +1340,7 @@ pub struct StagedNew {
     payload: File,
     #[cfg(target_os = "macos")]
     payload_length: u64,
-    snapshot: <CurrentProfile as Profile>::NewFileSnapshot,
+    snapshot: Option<<CurrentProfile as Profile>::NewFileSnapshot>,
     owned: crate::stage_index::OwnedStage<CurrentProfile>,
 }
 
@@ -1403,42 +1407,55 @@ fn stage_new(
         let template = format!(".relavium-fs-stage-v1.template.{nonce}");
         #[cfg(test)]
         crate::test_hooks::checkpoint("stage-template-create");
-        let payload = trace_failure!(
-            "first-template",
-            CurrentProfile::create_inherited_empty(
-                &prepared.parent,
-                &prepared.parent_snapshot,
-                mask,
+        let payload = if prepared.private {
+            CurrentProfile::create_private_file_owned(
                 &stage_directory,
-                std::ffi::OsStr::new(&template),
                 std::ffi::OsStr::new("payload"),
-                &mut |payload| {
-                    #[cfg(test)]
-                    if crate::test_hooks::fail("template-adoption-hardlink") {
-                        std::fs::hard_link(
-                            &payload_path,
-                            prepared.parent_path.join("fixture-alias"),
-                        )
-                        .map_err(|_| NativeFailure::Unsupported)?;
-                        return Err(NativeFailure::Changed);
-                    }
-                    #[cfg(test)]
-                    if crate::test_hooks::fail("template-adoption") {
-                        return Err(NativeFailure::Unsupported);
-                    }
-                    owned.adopt_empty(&stage_directory, payload)
-                },
-            )
-        )?;
+                &mut |payload| owned.adopt_empty(&stage_directory, payload),
+            )?
+        } else {
+            trace_failure!(
+                "first-template",
+                CurrentProfile::create_inherited_empty(
+                    &prepared.parent,
+                    &prepared.parent_snapshot,
+                    mask,
+                    &stage_directory,
+                    std::ffi::OsStr::new(&template),
+                    std::ffi::OsStr::new("payload"),
+                    &mut |payload| {
+                        #[cfg(test)]
+                        if crate::test_hooks::fail("template-adoption-hardlink") {
+                            std::fs::hard_link(
+                                &payload_path,
+                                prepared.parent_path.join("fixture-alias"),
+                            )
+                            .map_err(|_| NativeFailure::Unsupported)?;
+                            return Err(NativeFailure::Changed);
+                        }
+                        #[cfg(test)]
+                        if crate::test_hooks::fail("template-adoption") {
+                            return Err(NativeFailure::Unsupported);
+                        }
+                        owned.adopt_empty(&stage_directory, payload)
+                    },
+                )
+            )?
+        };
         #[cfg(test)]
         if crate::test_hooks::fail("diagnostic-unwrapped-primary") {
             return Err(NativeFailure::Changed);
         }
-        let snapshot = CurrentProfile::capture_inherited_stage(
-            &prepared.parent_snapshot,
-            &payload,
-            &payload_path,
-        )?;
+        let snapshot = if prepared.private {
+            CurrentProfile::verify_private_file(&payload)?;
+            None
+        } else {
+            Some(CurrentProfile::capture_inherited_stage(
+                &prepared.parent_snapshot,
+                &payload,
+                &payload_path,
+            )?)
+        };
         #[cfg(test)]
         crate::test_hooks::checkpoint("stage-pin");
         trace_failure!(
@@ -1503,7 +1520,7 @@ fn stage_new(
         }
         trace_failure!(
             "first-payload-verify",
-            CurrentProfile::verify_inherited_stage(&snapshot, &payload, &payload_path)
+            verify_new_payload(snapshot.as_ref(), &payload, &payload_path)
         )?;
         #[cfg(target_os = "macos")]
         crate::macos::verify_payload_length(&payload, after.len() as u64)?;
@@ -1523,6 +1540,17 @@ fn stage_new(
         snapshot,
         owned,
     })
+}
+
+fn verify_new_payload(
+    snapshot: Option<&<CurrentProfile as Profile>::NewFileSnapshot>,
+    payload: &File,
+    path: &Path,
+) -> std::result::Result<(), crate::profile_api::NativeFailure> {
+    match snapshot {
+        Some(snapshot) => CurrentProfile::verify_inherited_stage(snapshot, payload, path),
+        None => CurrentProfile::verify_private_file(payload),
+    }
 }
 
 #[allow(dead_code)]
@@ -1548,8 +1576,8 @@ fn publish_staged_new(
             mask,
         )?;
         CurrentProfile::verify_private_directory(state.owned.stage_path(), &state.stage_directory)?;
-        CurrentProfile::verify_inherited_stage(
-            &state.snapshot,
+        verify_new_payload(
+            state.snapshot.as_ref(),
             &state.payload,
             &state.owned.stage_path().join("payload"),
         )?;
@@ -1564,17 +1592,35 @@ fn publish_staged_new(
             &state.prepared.target,
         )?;
         #[cfg(target_os = "macos")]
-        crate::macos::PublicationProof {
-            payload: &state.payload,
-            parent: &state.prepared.parent,
-            parent_path: &state.prepared.parent_path,
-            target: &state.prepared.target,
-            parent_snapshot: &state.prepared.parent_snapshot,
-            payload_length: state.payload_length,
-            mask,
+        {
+            let proof = crate::macos::PublicationProof {
+                payload: &state.payload,
+                parent: &state.prepared.parent,
+                parent_path: &state.prepared.parent_path,
+                target: &state.prepared.target,
+                parent_snapshot: &state.prepared.parent_snapshot,
+                payload_length: state.payload_length,
+                mask,
+            };
+            match state.snapshot.as_ref() {
+                Some(snapshot) => proof.new_file(snapshot),
+                None => proof.private_file(),
+            }
+            .map_err(|_| NativeFailure::PossiblyPublished)?;
         }
-        .new_file(&state.snapshot)
-        .map_err(|_| NativeFailure::PossiblyPublished)?;
+        #[cfg(not(target_os = "macos"))]
+        if state.prepared.private {
+            CurrentProfile::verify_private_file(&state.payload)
+                .map_err(|_| NativeFailure::PossiblyPublished)?;
+            let named_parent = CurrentProfile::open_parent(&state.prepared.parent_path)
+                .and_then(|parent| CurrentProfile::identity(&parent))
+                .map_err(|_| NativeFailure::PossiblyPublished)?;
+            let pinned_parent = CurrentProfile::identity(&state.prepared.parent)
+                .map_err(|_| NativeFailure::PossiblyPublished)?;
+            if named_parent != pinned_parent {
+                return Err(NativeFailure::PossiblyPublished);
+            }
+        }
         state
             .owned
             .recheck_authority()
@@ -1651,6 +1697,7 @@ pub fn cancel_write(cancellation: External<Cancellation>) {
 pub struct PrepareNewTask {
     path: PathBuf,
     mask: Option<u32>,
+    expected_parent: Option<(u64, u64)>,
 }
 impl Task for PrepareNewTask {
     type Output = SharedNew;
@@ -1666,6 +1713,12 @@ impl Task for PrepareNewTask {
         let parent_path = self.path.parent().ok_or_else(refusal)?.to_path_buf();
         let target = self.path.file_name().ok_or_else(refusal)?.to_os_string();
         let parent = CurrentProfile::open_parent(&parent_path).map_err(native_error)?;
+        if let Some(expected) = self.expected_parent {
+            let observed = CurrentProfile::identity(&parent).map_err(native_error)?;
+            if (observed.node_dev, observed.node_ino) != expected {
+                return Err(native_error(crate::profile_api::NativeFailure::Changed));
+            }
+        }
         let parent_snapshot =
             CurrentProfile::capture_parent(&parent, self.mask).map_err(native_error)?;
         Ok(Arc::new(Mutex::new(Some(PreparedNew {
@@ -1673,6 +1726,7 @@ impl Task for PrepareNewTask {
             parent_path,
             parent_snapshot,
             target,
+            private: self.expected_parent.is_some(),
         }))))
     }
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -1685,7 +1739,26 @@ pub fn prepare_new_metadata(path: String, mask: Option<u32>) -> AsyncTask<Prepar
     AsyncTask::new(PrepareNewTask {
         path: PathBuf::from(path),
         mask,
+        expected_parent: None,
     })
+}
+
+#[napi]
+pub fn prepare_private_new_metadata(
+    path: String,
+    mask: Option<u32>,
+    parent_dev: String,
+    parent_ino: String,
+) -> Result<AsyncTask<PrepareNewTask>> {
+    let expected_parent = (
+        parent_dev.parse::<u64>().map_err(|_| refusal())?,
+        parent_ino.parse::<u64>().map_err(|_| refusal())?,
+    );
+    Ok(AsyncTask::new(PrepareNewTask {
+        path: PathBuf::from(path),
+        mask,
+        expected_parent: Some(expected_parent),
+    }))
 }
 
 pub struct StageExistingTask {
@@ -2191,6 +2264,7 @@ mod producer_crash_tests {
                 parent_path: root.clone(),
                 parent_snapshot,
                 target: "target".into(),
+                private: false,
             };
             crate::test_hooks::checkpoint("child-stage-new");
             let result = stage_new(
@@ -2508,6 +2582,7 @@ mod template_cleanup_tests {
             parent_path: root.to_owned(),
             parent_snapshot,
             target: "target".into(),
+            private: false,
         }
     }
 

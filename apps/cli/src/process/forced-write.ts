@@ -62,6 +62,12 @@ export interface PlainFile {
 export type DirectoryGuard = () => void;
 
 const noGuard: DirectoryGuard = () => undefined;
+const TEMPORARY_PREFIX = '.relavium-write-';
+
+/** Reviewed text stages are reserved for the host, including after an interrupted write. */
+export function isReviewedTextStageName(name: string): boolean {
+  return name.startsWith(TEMPORARY_PREFIX) && name.endsWith('.tmp');
+}
 
 /** The refusal for a pinned directory that no longer resolves to itself, before anything was written: fixed words, no path. */
 export const DIRECTORY_CHANGED =
@@ -168,9 +174,8 @@ export function createReviewedExclusive(
   content: string,
   guard: DirectoryGuard,
   mode?: number,
-  beforePublish?: () => void,
 ): FileIdentity {
-  const temp = join(dirname(path), `.relavium-write-${randomUUID()}.tmp`);
+  const temp = join(dirname(path), `${TEMPORARY_PREFIX}${randomUUID()}.tmp`);
   guard();
   const fd = openSync(temp, 'wx', mode);
   let identity: FileIdentity | undefined;
@@ -180,8 +185,6 @@ export function createReviewedExclusive(
     writeFileSync(fd, content, 'utf8');
     fsyncSync(fd);
     verifyPlaced(temp, identity, guard);
-    beforePublish?.();
-    guard();
     linkSync(temp, path);
     verifyPlaced(path, identity, guard);
     return identity;
@@ -236,7 +239,7 @@ export function replacePlainFile(
   existing: PlainFile,
   guard: DirectoryGuard = noGuard,
 ): void {
-  const temp = join(dirname(path), `.relavium-write-${randomUUID()}.tmp`);
+  const temp = join(dirname(path), `${TEMPORARY_PREFIX}${randomUUID()}.tmp`);
   let fd: number | undefined;
   try {
     guard();
