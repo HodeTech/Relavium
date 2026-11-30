@@ -40,6 +40,8 @@ function fixture(
     readonly tools?: readonly ToolDef[];
     readonly beforeReply?: () => Promise<void>;
     readonly candidateWindows?: { readonly primary: number; readonly fallback: number };
+    readonly requiresContext?: true;
+    readonly overloadPrimary?: true;
   } = {},
 ) {
   const requests: LlmRequest[] = [];
@@ -62,6 +64,10 @@ function fixture(
     async *stream(request) {
       requests.push(request);
       await opts.beforeReply?.();
+      if (opts.overloadPrimary === true && request.model === 'claude-haiku-4-5')
+        throw new LlmProviderError(
+          makeLlmError({ provider: 'anthropic', kind: 'rate_limit', message: 'Fixture busy' }),
+        );
       if (opts.failProvider === true)
         throw new LlmProviderError(
           makeLlmError({ provider: 'anthropic', kind: 'auth', message: 'Fixture auth failure' }),
@@ -89,7 +95,7 @@ function fixture(
       ? provider
       : {
           ...provider,
-          supports: { ...provider.supports, streaming: false },
+          supports: { ...provider.supports, streaming: opts.overloadPrimary === true },
           contextLimit: () => windows.primary,
         };
   const fallback: LlmProvider | undefined =
@@ -102,6 +108,7 @@ function fixture(
     model: 'claude-haiku-4-5',
     provider: 'anthropic',
     system_prompt: system,
+    ...(opts.requiresContext === true ? { max_tokens: 64 } : {}),
     ...(opts.tools === undefined ? {} : { tools: opts.tools.map(({ id }) => id) }),
     ...(opts.memory === undefined ? {} : { memory: opts.memory }),
     ...(fallback === undefined
@@ -115,6 +122,7 @@ function fixture(
     context: { workingDir: '/fixture', fsScopeTier: 'sandboxed' },
     deps: {
       requestContext,
+      ...(opts.requiresContext === true ? { requiresRequestContext: () => true } : {}),
       promptCache: { enabled: true },
       ...(opts.failNotice === undefined ? {} : { onRequestContextFault: opts.failNotice }),
       onRequestContextSent: () => opts.sentNotice?.(events),
@@ -213,6 +221,30 @@ describe('session request context projection', () => {
     await session.sendMessage('Select the applicable fixture model.');
     expect(windowTokens).toEqual([24_000]);
     expect(requests.map(({ model }) => model)).toEqual(['gpt-4o']);
+  });
+
+  it('sends a fitting explicit skill when the provider has no authoritative window', async () => {
+    const { session, requests } = fixture(
+      (input) => ({ ...capture(input), requiredContext: true }),
+      { requiresContext: true },
+    );
+    await session.sendMessage('Use the selected guidance.');
+    expect(requests).toHaveLength(1);
+    expect(JSON.stringify(requests[0])).toContain('workspace canary');
+  });
+
+  it('skips a known-size fallback that cannot carry the prepared explicit-skill request', async () => {
+    const { session, requests } = fixture(
+      (input) => ({ ...capture(input), requiredContext: true }),
+      {
+        requiresContext: true,
+        overloadPrimary: true,
+        candidateWindows: { primary: 100_000, fallback: 250 },
+      },
+    );
+    await session.sendMessage('Review the complete example. '.repeat(75));
+    expect(requests.length).toBeGreaterThan(0);
+    expect(requests.every(({ model }) => model === 'claude-haiku-4-5')).toBe(true);
   });
 
   it('omits all context and hints for memoryless agents', async () => {

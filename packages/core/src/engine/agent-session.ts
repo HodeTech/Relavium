@@ -2351,6 +2351,7 @@ export class AgentSession {
     turnPolicy: SessionTurnPolicy | undefined,
   ): Promise<AgentTurnResult> {
     const initial = this.#turnParams(signal, turnPolicy, { capture: true });
+    const requiresContext = this.#deps.requiresRequestContext?.() === true;
     let prepared = this.#limitCacheMarks(prepareAgentTurnRequest(initial), initial);
     const tools = prepared.request.tools;
     const regionTokens = this.#requestContext?.tokens ?? 0;
@@ -2386,22 +2387,30 @@ export class AgentSession {
         prepared = prepareAgentTurnRequest({ ...params, messages: this.#turnMessages() });
       else suppressRecovery = true;
     }
-    if (this.#deps.requiresRequestContext?.() === true && prepared.firstEntry !== undefined) {
-      const first = prepared.firstEntry;
-      const window = authoritativeContextWindow(first);
-      if (
-        window === undefined ||
-        assertMeasuredInput(prepared) +
-          preparedOutputReservation(prepared, first, this.#maxTokensEstimate) >
-          window
-      )
-        throw new AgentTurnError(
-          'validation',
-          'The requested context does not fit. No message was sent.',
-          false,
+    const capture = (current: PreparedAgentTurnRequest) => {
+      let planEntries = params.planEntries;
+      if (requiresContext) {
+        const input = assertMeasuredInput(current);
+        const tooSmall = new Set(
+          current.attemptableEntries.filter((entry) => {
+            const window = authoritativeContextWindow(entry);
+            return (
+              window !== undefined &&
+              input + preparedOutputReservation(current, entry, this.#maxTokensEstimate) > window
+            );
+          }),
         );
-    }
-    const outcome = await captureAgentTurnOutcome({ ...params, preparedRequest: prepared.request });
+        if (current.firstEntry !== undefined && tooSmall.has(current.firstEntry))
+          throw new AgentTurnError(
+            'validation',
+            'The requested context does not fit. No message was sent.',
+            false,
+          );
+        if (tooSmall.size > 0) planEntries = planEntries.filter((entry) => !tooSmall.has(entry));
+      }
+      return captureAgentTurnOutcome({ ...params, planEntries, preparedRequest: current.request });
+    };
+    const outcome = await capture(prepared);
     if (outcome.kind === 'succeeded') return outcome.result;
     this.#failedTurnAccounting = {
       engaged: outcome.engaged,
@@ -2427,10 +2436,7 @@ export class AgentSession {
       handleCompaction(compacted);
       if (compacted.kind === 'compacted') {
         prepared = prepareAgentTurnRequest({ ...params, messages: this.#turnMessages() });
-        const retry = await captureAgentTurnOutcome({
-          ...params,
-          preparedRequest: prepared.request,
-        });
+        const retry = await capture(prepared);
         const usage = {
           input:
             outcome.usage.input +
