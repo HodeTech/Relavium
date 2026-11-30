@@ -988,7 +988,7 @@ A typed block of **seven** host facts, section 6 of the region. **This section i
 | `workspaceLabel` | `workspace` | final component of the work root | sanitize, scrub and bound the rendered label to 160 code points. `unknown` on an unreadable root, home, an ancestor of home or a filesystem root |
 | `workingDirectory` | `directory` | the working directory relative to the work root, POSIX form | `.` at the root; passes the sanitiser, bounded like the root |
 
-The host reads the basename of `$SHELL` to identify a shell family, normalising `.exe` and case on Windows. Runner markers are presence-only. Raw values, absolute and parent paths, usernames, machine inventory and versions stay outside the block. After the first turn carrying the block reaches a provider and settles, the interactive CLI shows `Workspace context sent · /cost`. `--json` uses the content-free event and plain output sends the notice to stderr.
+The host reads the basename of `$SHELL` to identify a shell family, normalising `.exe` and case on Windows. Runner markers are presence-only. Raw values, absolute and parent paths, usernames, machine inventory and versions stay outside the block. As the first request carrying the block is handed to the provider, the interactive CLI shows `Workspace context sent · /cost`. At home, an ancestor of home or the filesystem root it shows `Workspace context sent · no project in this directory · /cost`. `--json` uses the content-free event and plain output sends the notice to stderr.
 
 **Rendered form.** The block's body prints one `key: value` line per field, in the order of the table, under the **rendered keys** of its second column; the typed names (`shellFamily`, `timeZone`, `workspaceLabel`, `workingDirectory`) are never printed. The frame around it is the region's, with `origin="host environment"`.
 
@@ -1046,10 +1046,9 @@ ignores an unknown type), both are produced by the **host that owns the work** t
 
 Consumers: the persister lists both in its no-op arms (an exhaustive switch must name them); the CLI view model may show a status segment or a
 transcript notice; `relavium chat --json` emits both like every session event, and `relavium agent run --json` emits **neither** (its build is
-`'none'`, so `session:context_loaded` is not produced, and it has no `/undo`). Both names join `SESSION_EVENT_TYPES`. `session:context_loaded` is emitted by the **host** through the session event sink (after
-`session:started`, or after the resume returns), and a subscriber that attaches after the build may not receive a resumed session's event; the
-surface-level test reads the `--json` stream of a resumed chat and, if the event is lost, the emission moves to the surface's resume start
-point (unit 1, R-U1-8).
+`'none'`, so `session:context_loaded` is not produced, and it has no `/undo`). Both names join `SESSION_EVENT_TYPES`. The
+[event schema](sse-event-schema.md#proposed-context-loaded-undo-and-cache-accounting-events--mvp-5) owns emission
+order. The surface-level resume test exercises subscriber attachment through `--json`.
 
 ### The default chat agent
 

@@ -288,6 +288,13 @@ Each prompt you type is one user turn; the assistant turn that follows may inclu
 
 Messages are **append-only** and persisted per turn; the loop is the same code path a workflow `agent` node uses — the difference is the entry point and lifetime, not the execution.
 
+The model request includes the [workspace environment and turn observation](../contracts/agent-session-spec.md#the-environment-block).
+They live in the request, outside the saved messages, and are omitted for agents with `memory: none`. The observation and workspace
+block stay outside the summarizer's input when the chat compacts. On first use the CLI points to `/cost`, which shows the workspace
+block's estimated share of the last provider request and cache reads and writes from recorded usage across the session. The
+report shows the five-minute lifetime when the current request uses explicit caching and the operator selected one hour.
+See [prompt-cache preferences](../contracts/config-spec.md#preferences-additions) and [ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md).
+
 A small, **alias-free**, curated set of slash commands drives the REPL itself (not the agent) — the in-REPL surface of the command system ([ADR-0056](../../decisions/0056-cli-in-app-slash-command-system-and-manifest.md), 2.5.C; the curated REPL set is `apps/cli/src/commands/repl-commands.ts`, distinct from the shell command surface). The `/help` list, the unknown-slash hint, and the `/` palette all derive from that one registry, so they cannot disagree. A slash command never spawns a shell subcommand. Under [ADR-0122](../../decisions/0122-the-home-is-the-interactive-product.md) every routine task gets an in-TUI form that re-hosts the same core as its subcommand, milestone by milestone; until a task has one, it is reached through its subcommand.
 
 | Command | Effect |

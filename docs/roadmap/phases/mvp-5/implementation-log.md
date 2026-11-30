@@ -39,7 +39,7 @@ These are one sweep of the synthetic fixture. The real default-chat arm, PTY sta
 - Commit `aad4d35f` adds migration 0024. The full DB package passed 1,328 tests, and `pnpm db:sync-check` confirmed the committed schema. The upgrade test preserves the legacy row, legacy writer, unique index and the three usage triggers.
 - Commit `7409d866` carries tier write rates through the catalog normaliser, CLI DB projection, money fingerprint and tracker. The strict-cap fixture refuses a request whose write premium alone crosses the cap. The allowance quote uses the same bound. The budget-replay smoke passed in a PTY with six offline workers and no provider calls.
 - The maintainer approved the 15 tier cache-write rates below on 2026-11-30. The live recheck matched the approved fingerprints, and data comparison verified that the regenerated snapshot adds exactly those rates. The sync check passed for 84 models (SHA prefix `5d5a43b370a6`). This closes ADR-0150 P1.
-- Fresh and resumed JSON delivery, tool-detail ordering, model reseat and native shutdown acknowledgement passed 21 targeted CLI checks. The first-use notice is delivered after the completed turn, which preserves one copy of the reply in inline Ink.
+- Fresh and resumed JSON delivery, tool-detail ordering, model reseat and native shutdown acknowledgement passed 21 targeted CLI checks.
 - The W7 control needed the existing shared subpath aliases in its isolated Vitest configuration. With those aliases, all six mutations failed their target assertions and the restored suites passed. The resumed NDJSON assertions extend the existing case, keeping the usage control cohort count fixed.
 - The synthetic arm B drives the same 15 attempts and adds exactly 12 active-turn captures for the ordinary and three-turn-window runs. The memoryless arm captures zero times and simulates zero explicit writes.
 
@@ -148,7 +148,32 @@ separately cover both Anthropic directives.
 | Surface parity | Fresh, restored, cleared, reseated and one-shot sessions | CLI and Home request captures, seven entry-policy mutations and the rebuilt CLI fixture |
 | Bounded prompt text | Host facts, frame, timestamp and sanitizer | Exhaustive Unicode and seeded corpus, exact hostile fixtures and isolated timings |
 
-The full gate and independent reviews remain part of U1 acceptance.
+### First independent implementation review
+
+Three reviewers assessed `73408b49..948e2583` without editing the tree. The engine pass reproduced
+premature schema inspection before the owned-request boundary and a coercible non-string tail field.
+The CLI pass traced cancellation past the first-use notification, stale operator preferences at rebuild,
+and inaccurate cache and request-composition lines. The SDK pass checked the wire and ownership controls.
+The local gate on that checkpoint was stopped after the confirmed findings.
+
+- Cache thresholds now use the owned request and its measurement. Most eligible turns reuse the
+  prepared request without a second projection. The regression asserts zero schema accessor calls and zero egress.
+- The engine validates primitive clock fields before formatting. No user-supplied coercion runs in the carrier.
+- The context notice follows the actual adapter invocation, before the session can retire its notification
+  owner. The one-hour setting gets one short-lifetime notice per chat when an eligible adapter is invoked.
+  The environment block and no-project notice account for an aliased operator home. Native SIGINT fixtures
+  check the plain notice while the provider and MCP shutdown acknowledgements are held. A built inline
+  terminal run printed one reply and one notice. A second run disclosed the send before the operator
+  cancelled the held request.
+- `/cost` reads the measured size and cache choice of the latest dispatched foreground attempt. Compaction and
+  overflow tests check that the summary calls receive no workspace text, foreground builds share their capture
+  and admission failures leave no report for a never-invoked request.
+- Fresh operator cache preferences reach sessions built from the Home or rebuilt through clear, restore or reseat.
+  Tests change the setting while a surface is open and verify that the next request omits the explicit hint.
+
+The corrected pre-send sample over 100 retained exchanges measured 9.011 / 9.712 ms for arm A
+and 9.107 / 9.851 ms for arm B. The paired p95 delta was 0.678 ms. The second review, separate security
+sitting and full gate remain part of U1 acceptance.
 
 ### Catalog approval evidence
 
