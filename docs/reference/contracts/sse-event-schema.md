@@ -690,12 +690,14 @@ event log, so the replay carve-out under [Forward-compatibility](#forward-compat
 (`sessionId`, `timestamp`, `sequenceNumber`). The host that owns the work produces them through the session event sink; when each is emitted is
 owned by the [agent-session spec](agent-session-spec.md#proposed-context-region-tail-observation-and-session-events--mvp-5). The CLI host emits `session:context_loaded` after `session:started` for a fresh chat. For a resumed chat,
 the host waits for the surface's start callback so subscribe-only consumers, including `--json`, can read it.
-A model reseat sends the counts from the held bundle. These emissions require the builder's `requestContext: 'chat'`
-choice. The `relavium agent run` builder uses `'none'`. Consumers treat the event as optional.
+A model reseat sends the counts from the held bundle. If the first applicable model changes how the
+bundle fits, the host publishes the revised counts before invoking that request. These emissions
+require the builder's `requestContext: 'chat'` choice. The `relavium agent run` builder uses `'none'`.
+Consumers treat the event as optional.
 
 | `type` | Meaning | Key payload fields |
 | --- | --- | --- |
-| `session:context_loaded` | The model-facing [context region](agent-session-spec.md#proposed-context-region-tail-observation-and-session-events--mvp-5) was (re)built for this session: how much of each kind was loaded, cut, skipped or accepted, and how large it is. Once per session build and per reload, **not** per turn. | `instructions`, `rules`, `skills`, `notes`, `environment`, `totalTokens` |
+| `session:context_loaded` | The model-facing [context region](agent-session-spec.md#proposed-context-region-tail-observation-and-session-events--mvp-5) was rebuilt for this session: how much of each kind was loaded, cut, skipped or accepted, and how large it is. Emitted after a build, reload or change in the fitted region. | `instructions`, `rules`, `skills`, `notes`, `environment`, `totalTokens` |
 | `session:undo_applied` | An `/undo` finished: how many files it considered and what it did to them. Once per completed undo. | `turn`, `files`, `restored`, `deleted`, `skipped` |
 
 ```ts

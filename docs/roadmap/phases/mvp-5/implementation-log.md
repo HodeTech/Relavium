@@ -618,3 +618,39 @@ complete flushed chat frame after the command-body entry mark. The added p95 was
 2.584 ms at 80×24, and 2.283 ms and 3.025 ms at 100×30, in cold and warm order. The first
 `/context` frame had p95 latencies of 26.344 ms and 25.764 ms at those sizes. These measurements
 describe the initial implementation and are repeated on the accepted tree.
+
+### U3 second review and corrections
+
+Three fresh reviewers worked from `cdba6fee`. They exercised the mounted dialogs, the instruction
+loader and both chat drivers, and reproduced the ledger retry, staged model replacement and
+fallback reporting defects on isolated fixtures. The fixes require a successful ledger file
+flush even when an interrupted withdrawal's tombstones are already visible. The report retains
+the retry action while withdrawal is unverified. A bounded wait admits an overlapping writer
+and a separate-process test verifies both records survive.
+
+The changed-file sheet leads with the diff and keeps a full-text view. The approval states
+what the fingerprint saves and when a later change will ask. The report now identifies the
+no-project case. Doctor uses the existing lexical ignore matcher and checks bounded project
+references. Bare `www` addresses retain their destinations when followed by prose punctuation.
+
+Model staging owns its own projection of the retained bundle. The model switch keeps the
+same nonce and skips disk discovery when it already has a valid bundle. JSON waits for the
+initial content-free context event before ordinary input and publishes revised counts if a
+smaller first applicable window cuts the region. Fixture tests cover immediate exit, fallback,
+staged replacement, and distinguishing budget cuts from source skips. The installed Anthropic
+adapter's offline transport verifies that two actual request bodies carry the approved text
+once in the user message. The saved transcript has no copy.
+
+### U8 preliminary checkpoint evidence
+
+On the maintainer machine, arm64 macOS 27.0.1 build 26A434, a temporary HOME, workspace, scratch,
+and sibling output directory were used with the draft Seatbelt rule form. Each operation first
+passed unconfined. The confined workspace and scratch writes passed. An outside write, a write
+to the protected instruction filename, and reading a synthetic operator-state file each
+returned status 1 with `Operation not permitted`. The invoked program received literal option
+arguments. Forty alternating `/usr/bin/true` pairs measured 4.985 ms added median and 5.508 ms
+added p95.
+
+The local Docker context had no running daemon. This checkpoint supplies preliminary macOS
+results. The Unit 8 gate still requires the published platform matrix, the verify and lifecycle
+fixtures, and its full boundary evidence before ADR-0156 is submitted for approval.
