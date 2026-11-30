@@ -762,7 +762,7 @@ design. The accepted ADR-0153 and the canonical Notes reference settle known-cle
 disk resume, argument and result privacy, contiguous typed provenance, staged cross-process
 publication, and the narrow pending-inbox amendment to ADR-0130. Original arXiv abstracts
 support the cited study identifiers and measurements. Unit 4 uses the existing runtime SQLite
-dependency for bounded writer admission. No new ADR file or runtime dependency is required.
+dependency for bounded writer admission. This design uses the existing runtime dependencies.
 
 ### U4 implementation candidate
 
@@ -852,3 +852,21 @@ markers, invalidate quote evidence for that draft. Position checks use the edito
 and after the edit, including when a paste recreates the original marker text. Proposal details
 show the summary, the distinct body and the verified source before acceptance. Optional cleanup
 errors preserve the availability of checked Notes.
+
+### U4 separate security sitting and corrections
+
+The cumulative rigor recheck at `2abc71ce` passed 107 targeted cases with no medium or higher
+finding. The separate security sitting then verified three privacy findings and a provenance
+finding. Ambient SDK debug settings logged direct Notes tool data, and a provider rejection could
+repeat it in the terminal session event. An `ask_user` paste could lose a shell-line evidence
+boundary. The previous operator export staged plaintext in the workspace and used pathnames for
+publication. The maintainer approved the [private native export](../../../decisions/0159-notes-export-publishes-a-private-file-through-a-pinned-directory.md).
+
+The SDKs suppress request diagnostics and the session maps errors from requests carrying private
+Notes to fixed prose. The mock-network tests exercise the installed OpenAI, DeepSeek, Anthropic,
+and Gemini adapters. The input path withholds evidence when flattening erases a shell-line
+boundary. The model file-tool floor reserves old reviewed-text stages. New exports use a
+directory handle, owner-only staging and exclusive publication through the native adapter. The
+host rechecks the reviewed digest, scope, directory, and current instruction policy before
+publication. macOS passed 327 focused tests with one opt-in benchmark omitted, 84 Rust tests,
+and the twelve Node lifecycle cases. Windows GNU cross-target type checking passed.

@@ -1188,6 +1188,12 @@ gate that decides what is ever sent (including the rule that the reviewer is idl
 ["When a review is mandatory"](#when-a-review-is-mandatory) from the date its unit lands: the model-bound sanitiser, the consent ledger and baselines, the instruction-path floor, the command classifier or its C3 table,
 the kind grant, the decision record, the undo capture and restore, the confinement provider, the quote check and the auto-save content gate, the Notes, rule and skill stores, and the reviewer's prompt, input builder, parser and class gate. Adding those names to that list is part of the unit that lands them.
 
+For Notes, verify private publication under the reviewed directory identity, owner-only stage and
+final permissions, and exclusive creation after the confirmation. Include stale scope, digest and
+instruction policy checks, no model file-tool access to a live or orphaned stage, and joined
+cancellation. Exercise provider rejections and installed SDKs with ambient debug settings enabled
+when the request carries direct Notes data. [ADR-0159](../decisions/0159-notes-export-publishes-a-private-file-through-a-pinned-directory.md)
+
 #### U1 model-bound context
 
 Review changes to the model-bound sanitiser, provenance frame, capture port and request projection
