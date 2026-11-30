@@ -38,7 +38,7 @@ import {
   type McpConnection,
 } from '@relavium/mcp';
 import type { AbortSignalLike, Agent, AgentSessionRecord, SessionMessage } from '@relavium/shared';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import type { ResolvedChatConfig } from '../config/resolve.js';
 import {
@@ -228,6 +228,16 @@ async function build(overrides: Partial<Parameters<typeof buildChatSession>[0]> 
 }
 
 describe('buildChatSession', () => {
+  it('requires an explicit context policy on both builder ports', () => {
+    type ContextChoice = { readonly requestContext: 'chat' | 'none' };
+    expectTypeOf<
+      Pick<Parameters<typeof buildFreshSession>[0], 'requestContext'>
+    >().toEqualTypeOf<ContextChoice>();
+    expectTypeOf<
+      Pick<Parameters<typeof buildRestoredSession>[0], 'requestContext'>
+    >().toEqualTypeOf<ContextChoice>();
+  });
+
   it('reports the applied short cache lifetime once per chat with a one-hour preference', async () => {
     const requests: LlmRequest[] = [];
     const notices: string[] = [];

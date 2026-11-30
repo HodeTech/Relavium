@@ -72,12 +72,17 @@ function costContextLines(rows: readonly SessionCostRow[], opts: CostPresentatio
     written += row.cacheWriteTokens;
   }
   if (observed) {
-    const writeClause = written > 0 ? `, ${written} written` : '';
-    lines.push(
-      read + written === 0
-        ? 'Cache: no cache tokens recorded'
-        : `Cache: ${read} tok read${writeClause} · ${percentOf(read, input + read + written)}% of recorded input from cache`,
-    );
+    const promptTokens = input + read + written;
+    if (read === 0 && written === 0) {
+      lines.push('Cache: no cache tokens recorded');
+    } else if (!Number.isSafeInteger(promptTokens)) {
+      lines.push('Cache: recorded token totals exceed the reporting range');
+    } else {
+      const writeClause = written > 0 ? `, ${written} written` : '';
+      lines.push(
+        `Cache: ${read} tok read${writeClause} · ${percentOf(read, promptTokens)}% of recorded input from cache`,
+      );
+    }
   }
   const composition = opts.composition;
   if (opts.longCacheTtlRequested === true && composition?.cacheEnabled === true) {
@@ -176,7 +181,10 @@ export function costParts(
       return { head: `${money}  `, model: r.model, tail: `  (no completed call)${held}` };
     }
     const calls = `${r.callCount} ${r.callCount === 1 ? 'call' : 'calls'}`;
-    const tokens = `${r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens} tok`;
+    const tokenTotal = r.inputTokens + r.outputTokens + r.cacheReadTokens + r.cacheWriteTokens;
+    const tokens = Number.isSafeInteger(tokenTotal)
+      ? `${tokenTotal} tok`
+      : 'token total out of range';
     const unpriced =
       r.unpricedCalls > 0 ? `  — price unknown for ${r.unpricedCalls} of ${calls}` : '';
     return {

@@ -73,4 +73,31 @@ describe('recorded prompt cache usage in /cost', () => {
       'Workspace context: not sent (this agent keeps no memory)',
     ]);
   });
+
+  it('qualifies an out-of-range row or cross-model sum on both surfaces', () => {
+    const max = Number.MAX_SAFE_INTEGER;
+    const oversizedRow = usage({ cacheReadTokens: max + 1 });
+    const exactModelRows = [
+      usage({ model: 'primary', inputTokens: 0, outputTokens: 0, cacheReadTokens: max }),
+      usage({ model: 'fallback', inputTokens: 0, outputTokens: 0, cacheWriteTokens: 2 }),
+    ];
+    for (const rows of [[oversizedRow], exactModelRows]) {
+      const message = 'Cache: recorded token totals exceed the reporting range';
+      expect(costNotice(0, rows).split('\n').at(-1)).toBe(message);
+      expect(
+        costReportLines(
+          {
+            totalCostMicrocents: 0,
+            rows,
+            coverage: undefined,
+            models: undefined,
+            governor: undefined,
+          },
+          100,
+        ).at(-1),
+      ).toBe(message);
+    }
+    expect(costParts(0, [oversizedRow]).rows[0]?.tail).toBe('  (1 call, token total out of range)');
+    expect(costParts(0, exactModelRows).rows[0]?.tail).toBe(`  (1 call, ${max} tok)`);
+  });
 });

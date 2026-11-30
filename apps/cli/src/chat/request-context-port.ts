@@ -270,7 +270,9 @@ export function createChatRequestContext(
   const arch = process.arch === 'arm64' || process.arch === 'x64' ? process.arch : 'other';
   const zone: unknown = formatter.resolvedOptions().timeZone;
   const resolvedTimeZone =
-    typeof zone === 'string' && zone.length <= 64 && /^[A-Za-z0-9/_+-]+$/u.test(zone)
+    typeof zone === 'string' &&
+    zone.length <= 64 &&
+    /^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+){0,2}$/u.test(zone)
       ? zone
       : 'unknown';
   const physicalHome = resolvedHome(home);
