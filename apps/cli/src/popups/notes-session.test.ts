@@ -107,13 +107,16 @@ it('requires the evidence rows that the first and last page markers cover', asyn
   r.ui.clock.advance(1);
   r.ui.press('', { return: true });
   r.ui.show();
+  expect(r.ui.words()).toContain('Summary · The user prefers short decision examples.');
+  expect(r.ui.words()).toContain('Body · An example follows.');
+  expect(r.ui.words()).toContain('From your words:');
   r.ui.press('', { end: true });
   r.ui.show();
   r.ui.press('a');
   await pause();
   expect(r.ui.step()).toBe(1);
   expect(r.notes.store.read().project?.notes[0]?.record.status).toBe('inbox');
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < 12; i += 1) {
     r.ui.press('', { upArrow: true });
     r.ui.show();
   }

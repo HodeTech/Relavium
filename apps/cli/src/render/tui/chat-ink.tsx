@@ -1,4 +1,5 @@
 import {
+  NoteDraftMarkers,
   hasLossyNoteInput,
   oversizedNotePaste,
   type SubmittedNoteSource,
@@ -1754,9 +1755,12 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // folded buffer, never a stale capture.
   const editorRef = useRef<EditorState>(emptyEditor());
   const noteEvidenceIneligible = useRef(false);
+  const [noteMarkers] = useState(() => new NoteDraftMarkers());
   const applyEditor = (next: (current: EditorState) => EditorState): void => {
-    const value = next(editorRef.current);
+    const previous = editorRef.current;
+    const value = next(previous);
     editorRef.current = value;
+    if (!noteMarkers.edit(previous.text, value.text)) noteEvidenceIneligible.current = true;
     if (value.text === '') noteEvidenceIneligible.current = false;
     setEditor(value);
     keepNamedAttachments(value.text);
@@ -2073,11 +2077,14 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     void reader.read(path).then(
       ({ content, sizeBytes }) => {
         if (!acceptsInput() || submitGenRef.current !== gen) return; // a sealed mount cannot publish late input
+        const offset = editorRef.current.cursor;
+        const marker = mentionMarker(path);
         applyEditor((current) => {
           historyRef.current = resetHistoryNav(historyRef.current); // a real edit ends history navigation
-          if (!mentionOpensAt(current.text, current.cursor)) noteEvidenceIneligible.current = true;
-          return insertAtCursor(current, `${mentionMarker(path)} `);
+          return insertAtCursor(current, `${marker} `);
         });
+        if (!noteMarkers.add(editorRef.current.text, offset, marker))
+          noteEvidenceIneligible.current = true;
         addAttachment({ kind: 'file', path, content, sizeBytes });
         const warn = fileAttachmentWarning(path, content, sizeBytes);
         if (warn !== undefined) props.store.note(warn);

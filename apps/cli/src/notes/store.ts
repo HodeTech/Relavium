@@ -617,7 +617,13 @@ export class NotesStore {
     if (now - (this.#lastCleanup.get(folder.path) ?? -Infinity) < HOUR) return;
     if (this.#lastCleanup.size >= NOTE_BOUNDS.projects + 8) this.#lastCleanup.clear();
     this.#lastCleanup.set(folder.path, now);
-    for (const name of boundedNames(folder)) {
+    let names: readonly string[];
+    try {
+      names = boundedNames(folder);
+    } catch {
+      return;
+    }
+    for (const name of names) {
       if (!STAGED_NOTE_FILE.test(name)) continue;
       try {
         const path = join(folder.path, name);
@@ -634,11 +640,7 @@ export class NotesStore {
 
   #maintainIndex(scope: NotesScope | undefined): boolean {
     if (scope?.folder === undefined) return true;
-    try {
-      this.#cleanup(scope.folder);
-    } catch {
-      /* An already validated snapshot does not depend on housekeeping. */
-    }
+    this.#cleanup(scope.folder);
     return updateIndex({ ...scope, folder: scope.folder });
   }
 

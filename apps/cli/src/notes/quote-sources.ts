@@ -32,6 +32,65 @@ export function hasLossyNoteInput(raw: string, editorText: string): boolean {
   );
 }
 
+interface PickedMarker {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}
+
+function intactMarker(draft: string, marker: PickedMarker): boolean {
+  return (
+    draft.slice(marker.start, marker.end) === marker.text &&
+    /\s/u.test(draft[marker.start - 1] ?? ' ') &&
+    /\s/u.test(draft[marker.end] ?? ' ')
+  );
+}
+
+/** Track the editor positions inserted by the picker, including repeated selections of one path. */
+export class NoteDraftMarkers {
+  #picked: PickedMarker[] = [];
+
+  add(draft: string, start: number, text: string): boolean {
+    const marker = { start, end: start + text.length, text };
+    if (this.#picked.length >= 64 || !intactMarker(draft, marker)) return false;
+    this.#picked.push(marker);
+    return true;
+  }
+
+  edit(previous: string, draft: string): boolean {
+    if (draft === '') this.#picked = [];
+    if (this.#picked.length === 0 || draft === previous) return true;
+
+    let from = 0;
+    let oldEnd = previous.length;
+    let newEnd = draft.length;
+    while (from < oldEnd && from < newEnd && previous[from] === draft[from]) from += 1;
+    while (oldEnd > from && newEnd > from && previous[oldEnd - 1] === draft[newEnd - 1]) {
+      oldEnd -= 1;
+      newEnd -= 1;
+    }
+    const shift = newEnd - oldEnd;
+    const moved = [];
+    for (const marker of this.#picked) {
+      if (from < marker.end && oldEnd > marker.start) {
+        this.#picked = [];
+        return false;
+      }
+      const next =
+        oldEnd > marker.start
+          ? marker
+          : { ...marker, start: marker.start + shift, end: marker.end + shift };
+      if (!intactMarker(draft, next)) {
+        this.#picked = [];
+        return false;
+      }
+      moved.push(next);
+    }
+    this.#picked = moved;
+    return true;
+  }
+}
+
 export function eligibleNoteSegments({ text, fileMarkers = [] }: SubmittedNoteSource): string[] {
   const ranges: { start: number; end: number }[] = [];
   for (const match of text.matchAll(/^[\t ]*!.*$/gmu)) {

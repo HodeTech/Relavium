@@ -289,6 +289,26 @@ describe('a chosen file is queued exactly as in a chat', () => {
     expect(r.sources.at(-1)).toBeUndefined();
   });
 
+  it('tracks each picker insertion when repeated paths share a single attachment', async () => {
+    const r = rig();
+    r.type('Open this chat.');
+    r.c.handleKey('', ENTER);
+    await until(() => r.c.getSnapshot().mode === 'chat');
+    await settle();
+    await pickNotes(r);
+    await pickNotes(r);
+    expect(r.c.getSnapshot().input.text).toBe('@notes.md @notes.md ');
+    r.c.handleKey('a', CTRL);
+    r.c.handleKey('', { rightArrow: true });
+    r.c.handleKey('', { backspace: true });
+    expect(r.c.getSnapshot().attachments).toHaveLength(1);
+    r.advance(PICK_ENTER_LOCKOUT_MS + 1);
+    r.c.handleKey('', ENTER);
+    await settle();
+    expect(r.sent.at(-1)?.display).toContain('notes.md @notes.md');
+    expect(r.sources.at(-1)).toBeUndefined();
+  });
+
   it('the compact `@path` marker is inserted and the file is a pending attachment; its content is never in the draft or a notice', async () => {
     const r = rig();
     await pickNotes(r);

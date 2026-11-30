@@ -124,7 +124,10 @@ function detail(row: Row): PopupContent {
     lines: [
       `${record.scope === 'global' ? 'Global' : 'Project'} · ${record.id} · ${record.origin === 'user' ? 'Written by you' : 'Proposed by the assistant'}`,
       '',
-      ...wrapPopupText(displayText(record.body ?? record.summary)),
+      ...wrapPopupText(`Summary · ${displayText(record.summary)}`),
+      ...(record.body === undefined || record.body === record.summary
+        ? []
+        : ['', ...wrapPopupText(`Body · ${displayText(record.body)}`)]),
       ...(record.quote === undefined
         ? []
         : ['', ...wrapPopupText(`From your words: ${displayText(record.quote)}`)]),

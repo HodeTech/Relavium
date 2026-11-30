@@ -1,4 +1,5 @@
 import {
+  NoteDraftMarkers,
   hasLossyNoteInput,
   oversizedNotePaste,
   type SubmittedNoteSource,
@@ -1520,10 +1521,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (stripFocus !== undefined) state = { ...state, stripFocus };
   };
   let noteEvidenceIneligible = false;
+  const noteMarkers = new NoteDraftMarkers();
   const set = (patch: Partial<HomeControllerState>): void => {
     const noticeRevision = state.noticeRevision + ('notice' in patch ? 1 : 0);
     const before = state;
     state = { ...state, ...patch, noticeRevision };
+    if (!noteMarkers.edit(before.input.text, state.input.text)) noteEvidenceIneligible = true;
     if (state.input.text === '') noteEvidenceIneligible = false;
     else if (
       patch.input !== undefined &&
@@ -4005,8 +4008,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           content,
           sizeBytes,
         });
-        if (!mentionOpensAt(state.input.text, state.input.cursor)) noteEvidenceIneligible = true;
-        set({ input: insertAtCursor(state.input, `${mentionMarker(path)} `), attachments: list });
+        const offset = state.input.cursor;
+        const marker = mentionMarker(path);
+        set({ input: insertAtCursor(state.input, `${marker} `), attachments: list });
+        if (!noteMarkers.add(state.input.text, offset, marker)) noteEvidenceIneligible = true;
         if (dropped > 0) {
           owner.note(
             `pending attachment limit (${MAX_PENDING_ATTACHMENTS}) reached — oldest dropped`,
