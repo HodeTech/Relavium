@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { LlmProviderError, makeLlmError } from './llm-error.js';
+import { CostTracker } from './cost-tracker.js';
 import { FallbackChain, type PreAttemptInfo } from './fallback-chain.js';
 import { LlmRequestSchema, type LlmProvider, type LlmRequest } from './types.js';
 
@@ -97,6 +98,8 @@ describe('candidate-specific prompt-cache admission', () => {
   it('drops the hint on non-Anthropic and custom attempts and restores it on an eligible fallback', async () => {
     const requests: LlmRequest[] = [];
     const preflight: PreAttemptInfo[] = [];
+    const costTracker = new CostTracker();
+    const record = vi.spyOn(costTracker, 'record');
     const refusing =
       (id: LlmProvider['id']): LlmProvider['generate'] =>
       (input) => {
@@ -134,6 +137,7 @@ describe('candidate-specific prompt-cache admission', () => {
         },
       ],
       {
+        costTracker,
         keyFor: () => 'fixture',
         sleep: () => Promise.resolve(),
         preAttempt: (info) => {
@@ -149,5 +153,10 @@ describe('candidate-specific prompt-cache admission', () => {
       undefined,
       true,
     ]);
+    expect(record).toHaveBeenCalledExactlyOnceWith(
+      request.model,
+      { inputTokens: 1, outputTokens: 1 },
+      true,
+    );
   });
 });

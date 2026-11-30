@@ -275,8 +275,8 @@ export interface FallbackChainOptions {
    * See {@link PreAttemptHook}.
    */
   readonly preAttempt?: PreAttemptHook;
-  /** Selected chat request at provider dispatch, after admission and credential resolution. */
-  readonly onProviderInvoked?: (info: PreAttemptInfo, request: LlmRequest) => void;
+  /** Synchronous host observer of the selected chat request at provider dispatch. */
+  readonly onProviderInvoked?: (info: PreAttemptInfo, request: LlmRequest) => undefined;
   readonly beginUsageInvocation?: (info: PreAttemptInfo) => Promise<UsageInvocation>;
   /** Execution-local lifetime entry before invoking a raw producer; never request data or admission. */
   readonly retainWork?: <T>(factory: () => Promise<T>) => Promise<T>;
@@ -1064,8 +1064,7 @@ export class FallbackChain {
     let captured: LlmResult;
     try {
       usage = knownUsage;
-      folded =
-        knownUsage === undefined ? { unpriced: false } : this.#foldUsage(entry.model, knownUsage);
+      folded = knownUsage === undefined ? { unpriced: false } : this.#foldUsage(record, knownUsage);
       if (captureFailure !== undefined) throw captureFailure.error;
       if (projection === undefined) throw new Error('generated response capture is missing');
       if (!projection.ok) throw projection.error;
@@ -1217,7 +1216,7 @@ export class FallbackChain {
     try {
       if (error.usage !== undefined) {
         usage = ownUsageEvidence(error.usage);
-        folded = this.#foldUsage(record.model, usage);
+        folded = this.#foldUsage(record, usage);
       }
     } catch (cause) {
       error = Object.freeze({
@@ -1532,7 +1531,7 @@ export class FallbackChain {
     }
     let folded: FoldedUsage;
     try {
-      folded = this.#foldUsage(entry.model, usage);
+      folded = this.#foldUsage(record, usage);
     } catch (err) {
       // A FIXED message, with the original only as `cause`. The raw text is arbitrary — a custom tracker's
       // throw — and this message is serialized into `session:turn_completed.error` / `node:failed.error`,
@@ -2048,11 +2047,15 @@ export class FallbackChain {
    * defect — without also swallowing a throw from the attempt observer, which is the consumer's bug and keeps
    * propagating on both paths exactly as before.
    */
-  #foldUsage(model: string, usage: UsageEvidence): FoldedUsage {
+  #foldUsage(record: InternalAttemptRecord, usage: UsageEvidence): FoldedUsage {
     if (usage.kind !== 'complete') return { unpriced: false };
     let cost: CostUpdate | undefined;
     try {
-      cost = this.#options.costTracker?.record(model, usage.usage);
+      const tracker = this.#options.costTracker;
+      cost =
+        record.preAttemptInfo?.cacheWritePossible === true
+          ? tracker?.record(record.model, usage.usage, true)
+          : tracker?.record(record.model, usage.usage);
     } catch (error_) {
       let unknownModel = false;
       try {
@@ -2099,7 +2102,7 @@ export class FallbackChain {
     void receiptPending;
     let folded: FoldedUsage;
     try {
-      folded = this.#foldUsage(record.model, usage);
+      folded = this.#foldUsage(record, usage);
     } catch (cause) {
       const error = makeLlmError({
         provider: record.provider,

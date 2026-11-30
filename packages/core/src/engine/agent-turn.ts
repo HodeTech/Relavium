@@ -2482,7 +2482,7 @@ async function driveAgentTurn(
     ...(params.onRequestInvoked === undefined
       ? {}
       : {
-          onProviderInvoked: (info: PreAttemptInfo, request: LlmRequest) =>
+          onProviderInvoked: (info: PreAttemptInfo, request: LlmRequest) => {
             params.onRequestInvoked?.({
               totalTokens:
                 request.system === round.request.system &&
@@ -2492,7 +2492,9 @@ async function driveAgentTurn(
                   ? round.inputTokensEstimate
                   : estimateOwnedInput(request),
               cacheEnabled: info.cacheWritePossible === true,
-            }),
+            });
+            return undefined;
+          },
         }),
     ...(params.retainWork === undefined ? {} : { retainWork: params.retainWork }),
     ...(params.money?.beginUsageInvocation === undefined

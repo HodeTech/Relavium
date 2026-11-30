@@ -268,8 +268,18 @@ export function snapshotAccountableUsage(modelId: string, usage: Usage): Usage {
   return Object.freeze(snapshot);
 }
 
-export function cost(modelId: string, usage: Usage, overlay?: PricingOverlay): MediaCost {
-  return costSnapshot(modelId, snapshotAccountableUsage(modelId, usage), overlay);
+export function cost(
+  modelId: string,
+  usage: Usage,
+  overlay?: PricingOverlay,
+  cacheWritePossible = false,
+): MediaCost {
+  return costSnapshot(
+    modelId,
+    snapshotAccountableUsage(modelId, usage),
+    overlay,
+    cacheWritePossible,
+  );
 }
 
 /** Eligible cache rates are whole microcents. Keep their half-up rounding exact at large values. */
@@ -282,7 +292,12 @@ export function roundedCacheTokenCharge(tokens: number, rate: number): number {
   return Number((BigInt(tokens) * BigInt(rate) + units / 2n) / units);
 }
 
-function costSnapshot(modelId: string, usage: Usage, overlay?: PricingOverlay): MediaCost {
+function costSnapshot(
+  modelId: string,
+  usage: Usage,
+  overlay: PricingOverlay | undefined,
+  cacheWritePossible: boolean,
+): MediaCost {
   const p = priceModel(modelId, overlay);
   const cacheReadTokens = usage.cacheReadTokens ?? 0;
   const cacheWriteTokens = usage.cacheWriteTokens ?? 0;
@@ -291,9 +306,7 @@ function costSnapshot(modelId: string, usage: Usage, overlay?: PricingOverlay): 
   const rates = ratesFor(p, usage.inputTokens + cacheReadTokens + cacheWriteTokens);
   const perClass = (tokens: number, ratePerMtok: number): number =>
     Math.round((tokens * ratePerMtok) / TOKENS_PER_MTOK);
-  const promptCharge = hasCachePrice(rates.input, rates.cachedInput, rates.cacheWrite)
-    ? roundedCacheTokenCharge
-    : perClass;
+  const promptCharge = cacheWritePossible ? roundedCacheTokenCharge : perClass;
   // Media is a DISJOINT addend (1.AF/D17, ADR-0044 §3) — priced per image / audio-second / video-second,
   // never mixed into the token cost path, so the cumulative figure folds realized media spend.
   const media = mediaCost(p, usage.mediaUnits);
@@ -411,9 +424,9 @@ export class CostTracker {
    * defence, but a tracker is also handed to custom hosts and callers, so the invariant is asserted here too,
    * where the arithmetic actually happens. Fail loud: a bad number is a defect, never something to round away.
    */
-  record(modelId: string, usage: Usage): CostUpdate {
+  record(modelId: string, usage: Usage, cacheWritePossible = false): CostUpdate {
     const snapshot = snapshotAccountableUsage(modelId, usage);
-    const priced = costSnapshot(modelId, snapshot, this.#overlay);
+    const priced = costSnapshot(modelId, snapshot, this.#overlay, cacheWritePossible);
     // The PRICED part is what folds into the running total. An unpriced modality adds nothing here on purpose:
     // fabricating a figure for it would put an invented number inside the cap, which is worse than a known gap.
     // The gap rides out on `unpricedModalities` so the caller can mark the egress unpriced (ADR-0089 §4).

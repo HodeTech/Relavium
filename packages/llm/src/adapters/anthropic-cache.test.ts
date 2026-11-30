@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { FallbackChain } from '../fallback-chain.js';
+import { FallbackChain, type FallbackChainOptions } from '../fallback-chain.js';
 import type { LlmInvocationOptions, LlmRequest } from '../types.js';
 import { createAnthropicAdapter } from './anthropic.js';
 
@@ -76,12 +76,16 @@ describe('Anthropic native cache controls', () => {
       return rejected;
     });
     const temperatureModel = 'claude-haiku-4-5';
-    const chain = new FallbackChain([{ model: temperatureModel, provider, maxAttempts: 1 }], {
+    const chainOptions: FallbackChainOptions = {
       keyFor: () => 'fixture',
       sleep: () => Promise.resolve(),
-      // eslint-disable-next-line @typescript-eslint/no-misused-promises -- Exercise observer rejection isolation.
-      onProviderInvoked,
-    });
+    };
+    // A forged asynchronous observer is outside the typed host contract.
+    Object.defineProperty(chainOptions, 'onProviderInvoked', { value: onProviderInvoked });
+    const chain = new FallbackChain(
+      [{ model: temperatureModel, provider, maxAttempts: 1 }],
+      chainOptions,
+    );
     const source = { ...base, model: temperatureModel, cache: { enabled: true } };
     const refused = [];
     for await (const chunk of chain.stream({ ...source, temperature: 1.5 })) refused.push(chunk);

@@ -1792,8 +1792,8 @@ markers. Usage accounts for any new write at the selected provider.
 
 A native chat adapter notifies the chain at the transport handoff after local preparation. This
 notification carries the selected owned request so that composition reflects any fallback-time removal
-of reasoning or tool signatures. The chain associates the process-local observer with its exact invocation.
-The observer is independent of admission and usage settlement.
+of reasoning or tool signatures. The chain associates the process-local, synchronous host observer with
+its exact invocation. The observer is independent of admission and usage settlement.
 
 ### Engine-side policy this contract assumes
 
@@ -1830,8 +1830,9 @@ measured by the harness. A row with both counts at zero is not evidence that cac
    *(OD-C2: the smallest rule that keeps a money path from billing a written token at zero)*.
    The cache-aware reservation allows one additional microcent for independent net, read and write rounding
    when the estimated input can split into multiple charged classes. The reported rate basis is unchanged.
-   Eligible cache rates are whole microcents. The estimator and realized prompt charges use exact integer
-   products when multiplication exceeds the safe-integer range.
+   Eligible cache rates are whole microcents. While the admitted hint is active, the estimator and
+   settlement use exact integer products when multiplication exceeds the safe-integer range.
+   Cache-disabled attempts preserve the prior arithmetic in both paths.
 3. A one-hour write is priced differently from a five-minute write, and the seam keeps one write class. Until the catalog
    carries a rate that prices a one-hour write, the engine never sends `ttl: '1h'`; the operator setting then resolves to
    `'5m'` and the host says so *(OD-C1; wording is the unit's)*.

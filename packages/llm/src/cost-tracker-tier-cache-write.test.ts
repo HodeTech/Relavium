@@ -181,7 +181,32 @@ describe('ADR-0150 cache write pricing', () => {
           outputTokens: 1,
         },
         pricing,
+        true,
       ).microcents,
     ).toBe(7_897_683_434_661_005);
+  });
+
+  it('keeps cache-disabled admission and settlement on the same legacy arithmetic', () => {
+    const pricing = overlay({
+      ...price,
+      contextTiers: [],
+      inputPerMtokMicrocents: 1_259_999_500_000,
+      cachedInputPerMtokMicrocents: 100_000,
+      cacheWritePerMtokMicrocents: 100_000_000,
+      outputPerMtokMicrocents: 1_000_000,
+    });
+    const usage = {
+      inputTokens: 228_755,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      outputTokens: 1,
+    };
+    expect(
+      estimateResolvedRequestCost(model, usage.inputTokens, usage.outputTokens, [], pricing),
+    ).toMatchObject({
+      kind: 'priced',
+      microcents: 288_231_185_623,
+    });
+    expect(cost(model, usage, pricing).microcents).toBe(288_231_185_623);
   });
 });
