@@ -634,8 +634,19 @@ export const mutations = [
   control(
     'run-action-stdin-forwarding',
     'apps/cli/src/commands/specs.ts',
-    '      options[option.binding] = readOption(raw, option.binding);',
-    "      options[option.binding] = executorId === 'run' && option.binding === 'secretInputsStdin' ? undefined : readOption(raw, option.binding);",
+    `      options[option.binding] = inherited
+        ? readOption(parent.opts(), option.binding)
+        : option.negated && command.getOptionValueSource(option.binding) === 'default'
+          ? undefined
+          : readOption(raw, option.binding);`,
+    `      options[option.binding] =
+        executorId === 'run' && option.binding === 'secretInputsStdin'
+          ? undefined
+          : inherited
+            ? readOption(parent.opts(), option.binding)
+            : option.negated && command.getOptionValueSource(option.binding) === 'default'
+              ? undefined
+              : readOption(raw, option.binding);`,
     ['apps/cli/src/commands/specs-forwarding.test.ts'],
     14,
     'SECRETS_CAUSAL_RUN_STDIN_FLAG_FORWARDED: run forwards the boolean through its real action',
