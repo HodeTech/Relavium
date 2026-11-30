@@ -90,7 +90,7 @@ function needsScan(text: string, singleLine: boolean): boolean {
   );
 }
 
-/** Bound before scanning. The result carries a bounded record of transformations for the host. */
+/** Bound raw input before scanning. Visible escapes can expand the result beyond that input limit. */
 export function sanitizeModelBoundText(
   input: string,
   options: ModelBoundOptions = {},

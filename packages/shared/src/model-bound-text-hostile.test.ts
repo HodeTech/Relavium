@@ -103,7 +103,21 @@ it('only processes the bounded prefix of very large inputs', () => {
   });
 });
 
-it('keeps output idempotent over 5,000 seeded strings', () => {
+it('bounds raw input before sanitizing and retains the full visible escape', () => {
+  const result = sanitizeModelBoundText('1234567\u200Btail', { maxCodeUnits: 8 });
+  expect(result).toEqual({
+    text: '1234567<U+200B>',
+    findings: [{ kind: 'invisible_escaped', codePoint: 0x200b, count: 1, line: 1 }],
+    truncated: true,
+  });
+  expect(sanitizeModelBoundText(result.text, { maxCodeUnits: result.text.length })).toEqual({
+    text: result.text,
+    findings: [],
+    truncated: false,
+  });
+});
+
+it('keeps in-bound output idempotent over 5,000 seeded strings', () => {
   const corpus = 'a😀\u202E\u200D\u200B\uFE0F\uD800\x1b\u{E0001}\r\n\t';
   const characters = Array.from(corpus);
   let seed = 0x149;
