@@ -1651,39 +1651,32 @@ path or counted as telemetry.
 
 ### `session_active_context`
 
-The **active set** of a session: which skills, scoped rules and nested instruction files the model has been given, by
-path and hash, so each request can re-project them and verify them. It stores no body, no front matter, no description.
+Migration `0026` adds content-free rows for the session's skills, scoped rules and nested instructions.
+The [Skills reference](../cli/skills.md#6-the-active-set) owns activation and projection behavior.
 
 | Column | Type | Constraints |
 |--------|------|-------------|
 | `session_id` | TEXT | NOT NULL REFERENCES `agent_sessions(id)` ON DELETE CASCADE |
-| `kind` | TEXT | NOT NULL — `CHECK` in (`skill`, `rule`, `nested_instruction`) |
-| `rel_path` | TEXT | NOT NULL — `CHECK (length BETWEEN 1 AND 1024)`. Forward slashes; no leading `/`, no `..` segment, no control character. The path of the file whose hash `sha256` is (for a skill, its `SKILL.md`), the same path the consent ledger keys on. A leading `~/` means home-relative (a global skill, `~/.agents/skills/<name>/SKILL.md`) and anything else is relative to the work root (`.agents/skills/<name>/SKILL.md`, `.relavium/rules/<name>.md`, `<dir>/AGENTS.md`) *(proposed — OD-D4)*; the stored path is what the active-set listing shows |
-| `sha256` | TEXT | NOT NULL — 64 lowercase hex (`CHECK (length = 64 AND sha256 NOT GLOB '*[^0-9a-f]*')`): the hash of the exact bytes handed to the model, the same hash the consent ledger keys on |
-| `activated_seq` | INTEGER | NOT NULL — safe non-negative integer: the session's next free `session_messages.sequence_number` when the item was activated; orders the set |
+| `kind` | TEXT | NOT NULL, one of `skill`, `rule`, `nested_instruction` |
+| `rel_path` | TEXT | NOT NULL, length 1–1024. The checked consent ledger path, relative to the work root or `~/` for an operator skill |
+| `root_key` | TEXT | NOT NULL, 64 lowercase hexadecimal digits. The bound work root or operator scope |
+| `sha256` | TEXT | NOT NULL, 64 lowercase hexadecimal digits. Digest of the checked source bytes |
+| `real_digest` | TEXT | NOT NULL, 64 lowercase hexadecimal digits. Digest of the checked filesystem route |
+| `state` | TEXT | NOT NULL, `active` or `suppressed`. Suppression is valid for `rule` rows |
+| `activated_seq` | INTEGER | NOT NULL, non-negative safe integer. The transcript sequence at activation |
+| `activated_ordinal` | INTEGER | NOT NULL, non-negative safe integer. The order inside the activation transaction |
 
-```sql
-CREATE UNIQUE INDEX idx_session_active_context_item  ON session_active_context (session_id, kind, rel_path);
-CREATE INDEX        idx_session_active_context_order ON session_active_context (session_id, activated_seq);
-```
+The primary key is `(session_id, kind, rel_path)`. `idx_session_active_context_order` indexes
+`(session_id, activated_seq, activated_ordinal)`. The store retains up to 32 active items, including
+at most 16 scoped rules. The checked name limit also bounds persisted rule suppressions per session.
+The repository compares the prior set inside the write transaction. A concurrent stale update fails
+with a fixed error and the transaction rolls back.
 
-There is no surrogate `id` (the unique index is the identity, as in `session_usage_coverage`). Activating an item that is
-already in the set with the **same** `sha256` changes nothing (the order and the cache prefix stay put); re-activating one
-whose file changed and was approved again is an upsert of `sha256` and `activated_seq`.
-
-**Rules this page pins** (the engine behaviour is ADR-0152's and the [skills reference](../cli/skills.md)'s):
-
-- The set is held in memory with the bytes that were hashed and re-projected into every request from them, in ascending
-  `activated_seq` so the stable prefix stays stable; each capture re-hashes the held bytes **in memory** and compares them with
-  `sha256` (no file is read on the capture path). The table is read, and each item's file re-read and its hash compared with
-  `sha256`, only on **resume and on a reload** (`/context` `[r]`). An item whose file is gone or whose hash differs is dropped
-  from the set with one visible line, its row is **deleted at once**, and the file goes through the consent evaluation again.
-- A row is inserted when the item is activated (`use_skill`, `/skills <name>` or the rule and nested-instruction triggers).
-  **The row is written in the activating turn's own transaction, so a rolled-back turn leaves none** (OD-D5 is closed by this decision, and the session spec's OD-SES5 says the same).
-- `/clear` empties the set (the new session starts with no rows). A model reseat keeps it. Compaction never touches it, because the items are re-projected and are
-  not part of the summary. A resume loads the rows and then verifies them as above.
-- The store refuses more rows than the active-set cap of the skills reference (32 items, proposed there as OD-S1), so a
-  loop of activations cannot grow the table without bound. The region's own token budget limits what is projected.
+A completed turn applies its context changes in the same `writeTurn` transaction as the transcript.
+Idle operator actions use a separate owned transaction. A stopped rule remains suppressed after resume
+and reseat until explicit restoration or a new session. The host revalidates checked routes, hashes and
+current consent when it restores or reloads active items. Request capture uses the held, verified
+projection. The rows carry no descriptions, file text, arguments or provider output.
 
 ### `session_costs` — two additive columns
 

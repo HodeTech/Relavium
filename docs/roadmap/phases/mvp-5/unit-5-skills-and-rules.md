@@ -406,28 +406,7 @@ Rule faults are `bad_yaml`, `unknown_key`, `paths_not_list`, `bad_glob` (with th
 
 An **active item** is a skill (`kind: skill`), a rule (`rule`) or a nested instruction file (`nested_instruction`) whose text joins every request until the conversation ends.
 
-**The table** (new; additive; the next free migration number at landing, computed with `ls packages/db/drizzle`):
-
-```ts
-// packages/db/src/schema.ts (proposed)
-export const sessionActiveContext = sqliteTable('session_active_context', {
-  sessionId: text('session_id').notNull().references(() => agentSessions.id, { onDelete: 'cascade' }),
-  kind: text('kind', { enum: ['skill', 'rule', 'nested_instruction'] }).notNull(),
-  relPath: text('rel_path').notNull(),     // the file's path, as in the ledger key: work-root-relative for a project item; `~/…` (home-relative) for a global skill
-  sha256: text('sha256').notNull(),        // of the bytes that were consented (what is sent is a pure function of them)
-  activatedSeq: integer('activated_seq').notNull(),
-  activatedOrdinal: integer('activated_ordinal').notNull(), // deterministic order within the committed turn or idle transaction
-}, (t) => [
-  uniqueIndex('idx_session_active_context_item').on(t.sessionId, t.kind, t.relPath),
-  index('idx_session_active_context_order').on(t.sessionId, t.activatedSeq, t.activatedOrdinal),
-  check('session_active_context_kind_check', sql`${t.kind} in ('skill', 'rule', 'nested_instruction')`),
-  check('session_active_context_path_check', sql`length(${t.relPath}) between 1 and 1024`),
-  check('session_active_context_hash_check', sql`length(${t.sha256}) = 64 and ${t.sha256} not glob '*[^0-9a-f]*'`),
-  check('session_active_context_seq_check', sql`typeof(${t.activatedSeq}) = 'integer' and ${t.activatedSeq} between 0 and 9007199254740991`),
-]);
-```
-
-No text, description, argument or model output is stored (S6); [database-schema.md](../../../reference/shared-core/database-schema.md) is the canonical home of the columns, the checks and the cap, and this block follows it. The flow is the repository's: edit `schema.ts`, `pnpm --filter @relavium/db db:generate`, `pnpm db:sync-check`, update `database-schema.md`, add a `migration-00NN-upgrade.test.ts` beside `migration-0023-upgrade.test.ts`. An older binary ignores the table.
+**The table.** Migration `0026` adds the [active-context table](../../../reference/shared-core/database-schema.md#session_active_context), including the scope and route digests, activation ordinal and rule suppression. Its upgrade test covers the previous schema and rollback of a stale completed-turn update.
 
 **Transaction seam.** During a turn, stage additions against a host-owned snapshot. An explicitly invoked skill joins the candidate projection before its first capture. A same-turn tool can return a bounded body. The existing `writeTurn` transaction commits the content-free deltas with the message rows. Publish the durable version after the persister acknowledges that operation. Rollback, abort and interruption discard turn-local deltas. Idle use, deactivation and restoration are separate owned transactions. Message sequence and activation ordinal determine a stable order even when several tools activate in one turn.
 

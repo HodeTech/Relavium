@@ -1030,7 +1030,7 @@ of every later request.
    (`<name> changed since it was activated · use it again to reload`), counted as skipped in `session:context_loaded` and listed by `/context`, and
    **its row is deleted at once**, so it does not come back by itself when the file returns to the recorded bytes: using it again activates it anew
    (a changed project file then needs consent as a new hash; [ADR-0152](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) owns the rule).
-   Within a live session the verified bytes are held by the host and re-hashed in memory at each capture (no file is read on the capture path), and a model reseat reuses them.
+   Within a live session the host holds an immutable verified projection. Capture reads that projection and a model reseat reuses it.
 3. The count and token bound of the active set is fixed by unit 5's design review and applies before the compaction floor is computed
    (`proposed — OD-SES3`).
 
