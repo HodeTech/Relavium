@@ -173,11 +173,10 @@ export function createReviewedExclusive(
   path: string,
   content: string,
   guard: DirectoryGuard,
-  mode?: number,
 ): FileIdentity {
   const temp = join(dirname(path), `${TEMPORARY_PREFIX}${randomUUID()}.tmp`);
   guard();
-  const fd = openSync(temp, 'wx', mode);
+  const fd = openSync(temp, 'wx');
   let identity: FileIdentity | undefined;
   try {
     identity = identityOfDescriptor(fd);

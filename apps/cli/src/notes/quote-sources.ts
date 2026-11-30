@@ -106,8 +106,11 @@ export class NoteDraftMarkers {
 
 export function eligibleNoteSegments({ text, fileMarkers = [] }: SubmittedNoteSource): string[] {
   const ranges: { start: number; end: number }[] = [];
-  for (const match of text.matchAll(/^[\t ]*!.*$/gmu)) {
-    ranges.push({ start: match.index, end: match.index + match[0].length });
+  for (const match of text.matchAll(/^.+$/gmu)) {
+    // Match the shell entry's whitespace rules within each original line.
+    const line = match[0];
+    if (line.trimStart().startsWith('!'))
+      ranges.push({ start: match.index, end: match.index + line.length });
   }
   for (const marker of fileMarkers) {
     if (!marker.startsWith('@')) continue;

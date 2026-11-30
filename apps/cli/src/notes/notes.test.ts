@@ -519,6 +519,20 @@ describe('quote eligibility and bounds', () => {
     ).toBe('no_match');
   });
 
+  it.each(['\n', '\r\n', '\r', '\u2028', '\u2029'])(
+    'keeps Unicode-indented shell lines outside Notes evidence at each line boundary',
+    (separator) => {
+      const first = 'Use paper tags.';
+      const last = 'Keep the receipt.';
+      for (const padding of ['\u00a0', '\u2003', '\u3000']) {
+        const segments = eligibleNoteSegments({
+          text: [first, `${padding}!harmless fixture text`, last].join(separator),
+        }).map((part) => part.trim());
+        expect(segments).toEqual([first, last]);
+      }
+    },
+  );
+
   it('uses code-point bounds and requires the complete folded character boundary', () => {
     const text = 'Please note İ matters here.';
     const entries = [{ source: 'typed' as const, segments: [text] }];
