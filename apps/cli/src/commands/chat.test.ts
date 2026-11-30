@@ -3337,6 +3337,25 @@ describe('chatCommand', () => {
         }),
       );
     }
+
+    const resumed = captureIo();
+    expect(
+      await chatResumeCommand(
+        { sessionId: 'id-0' },
+        {
+          ...d,
+          io: { ...resumed.io, stdin: Readable.from(['next\n']) },
+          providers: scriptedResolver([textTurn('resumed reply')]),
+        },
+      ),
+    ).toBe(EXIT_CODES.chatEnded);
+    const events = parseNdjson<{ type: string; totalTokens?: number }>(resumed.out());
+    expect(events[0]?.type).toBe('session:context_loaded');
+    expect(events[0]?.totalTokens).toBeGreaterThan(0);
+    expect(events.filter(({ type }) => type === 'session:context_loaded')).toHaveLength(1);
+    expect(events.map(({ type }) => type)).not.toContain('session:started');
+    expect(resumed.out()).not.toContain('relavium-context');
+    expect(resumed.err()).not.toContain('Workspace context sent');
   });
 
   it.each(['success', 'failure', 'cancelled'] as const)(
@@ -4265,30 +4284,6 @@ describe('chatResumeCommand (2.N)', () => {
       'user',
       'assistant',
     ]);
-  });
-
-  it('delivers one content-free context event on the resumed NDJSON stream before the first turn', async () => {
-    const store = createSessionStore(client.db);
-    await chatCommand({ agent: undefined }, freshDeps(['hello', '/exit'], [textTurn('hi')], store));
-    const { d } = resumeDeps([], [textTurn('resumed reply')], store);
-    const { io, out, err } = captureIo();
-    const result = await chatResumeCommand(
-      { sessionId: 'id-0' },
-      {
-        ...d,
-        io: { ...io, stdin: Readable.from(['next\n']) },
-        global: { ...d.global, json: true },
-        drive: driveJson,
-      },
-    );
-    expect(result).toBe(EXIT_CODES.chatEnded);
-    const events = parseNdjson<{ type: string; totalTokens?: number }>(out());
-    expect(events[0]?.type).toBe('session:context_loaded');
-    expect(events[0]?.totalTokens).toBeGreaterThan(0);
-    expect(events.filter(({ type }) => type === 'session:context_loaded')).toHaveLength(1);
-    expect(events.map(({ type }) => type)).not.toContain('session:started');
-    expect(out()).not.toContain('origin="host environment"');
-    expect(err()).not.toContain('Workspace context sent');
   });
 
   it('ends a RESUMED session on /cancel with exit 4 (the resumable-cancel contract holds on the resume path)', async () => {
