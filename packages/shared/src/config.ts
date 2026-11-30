@@ -12,6 +12,7 @@ import {
 import { validateDeclaredEnv } from './declared-env.js';
 import { FS_ROOT_LIMITS } from './fs-root-limits.js';
 import { foldPathComponent } from './fs-path-component.js';
+import { OperatorNotesSchema } from './notes.js';
 export { FS_ROOT_LIMITS } from './fs-root-limits.js';
 import {
   CHAT_MODES,
@@ -218,6 +219,7 @@ export const GlobalConfigSchema = z
   .object({
     update_channel: UpdateChannelSchema.optional(),
     instructions: OperatorInstructionsSchema.optional(),
+    notes: OperatorNotesSchema.optional(),
     /**
      * The model-metadata catalog ([ADR-0071](../../../docs/decisions/0071-models-dev-as-the-model-metadata-source.md) §4).
      *
