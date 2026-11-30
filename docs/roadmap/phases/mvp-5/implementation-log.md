@@ -672,6 +672,11 @@ with the active window. Doctor applies the whole-source scrub before extracting 
 the full and partial preview account for credentials recognized in the text before control
 characters were escaped for the model.
 
+The review of `d0833510` confirmed the work-root reload and staged creation. Its remaining
+disclosure findings tightened the order of filename and target scrubbing and clarified that
+the consent sheet's model limit is conditional. A later first applicable model can change the
+estimate. The full size and held fingerprint still identify the source being approved.
+
 ### U8 preliminary checkpoint evidence
 
 On the maintainer machine, arm64 macOS 27.0.1 build 26A434, a temporary HOME, workspace, scratch,
