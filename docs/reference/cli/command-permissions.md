@@ -381,7 +381,8 @@ add and remove belong to those sections, not to command grants.
 
 ## Proposed command classes, the verify kind, reasons and decisions — MVP-5
 
-**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Decided by the Proposed
+**ADR-0154 is Accepted as of 2026-11-30.** Unit 2 implements the command classes, verify grant, reason row,
+decision history, attention bell and typed Git inspection on `development`. See
 [ADR-0154 (the policy of asking in `auto`)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md), with
 [ADR-0155 (undo)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
 [ADR-0156 (OS confinement)](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md),
@@ -389,10 +390,9 @@ add and remove belong to those sections, not to command grants.
 [ADR-0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) for the parts they own (Proposed; not yet
 accepted by the maintainer; scope rulings D90, D91, D96, D99, D100, D101). Planned in [MVP-5 unit 2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md) (classes, the verify kind, the
 reasons, the record, the bell), [unit 3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md) (the instruction-path floor) and
-[unit 8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) (OS confinement) and [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) (the reviewer); the milestone is [mvp-5.md](../../roadmap/phases/mvp-5.md). **Nothing here is built and nothing was run.**
-The sections above describe current behaviour, and where they differ (a code carrier answered *Session*, a command card with no mode or reason) this section replaces
-them only when its unit lands. This section is the **reference form** of the decision: the tables, the grammar and the exact strings; ADR-0154 owns the reasoning and the
-alternatives, and where this page adds a row or a wording beyond that ADR it says *(proposed — OD-Pn)* and the unit's design review fixes it. Every number is a target.
+[unit 8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) (OS confinement) and [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) (the reviewer); the milestone is [mvp-5.md](../../roadmap/phases/mvp-5.md).
+This section owns the current card and grant rules where they supersede the original MVP-4 behavior above.
+The instruction-path, undo, confinement and reviewer rules follow their respective units.
 
 ### What changes
 
@@ -410,9 +410,6 @@ alternatives, and where this page adds a row or a wording beyond that ADR it say
 | Directory, move and delete operations reach the agent only as commands that ask each time | The typed `make_directory`, `move_file` and `delete_file` run without a card in `accept-edits` and `auto` **only while undo covers the call**; otherwise the card asks with `undo cannot cover this · asks every time` |
 
 Egress, OS and MCP actions stay **approved without a card in `auto`** (D90); that exposure and the condition that re-opens it are [below](#what-auto-still-leaves-silent-the-r5-exposure).
-
-**Design status.** ADR-0154 is Accepted for U2 on 2026-11-30. The reference describes the design
-until the U2 implementation ships. Reviewer, undo and confinement behavior still depends on its own unit.
 
 ### Command classes
 
@@ -708,16 +705,20 @@ The accessibility reading is [accessibility.md](accessibility.md).
 
 ### `/permissions`: kinds, tools and decisions
 
-The popup ([the section above](#in-the-chat-permissions-a-popup)) keeps *This project · remembered* and the exact-argv session rows and gains, **in a chat only**, three sections after them:
+The popup ([the section above](#in-the-chat-permissions-a-popup)) keeps *This project · remembered* and the exact-argv session rows.
+In chat it also shows kind and tool grants. Press `[r]` on the list to open the read-only recent-decisions report. Scroll through
+the 20 latest decisions with the report's navigation keys, and press `Esc` to return to the grants.
 
 | Section | Rows | Withdrawable |
 |---------|------|--------------|
 | `This session · kinds allowed (n)` | the verify kind: live, or `paused by an edit HH:MM UTC` when the epoch moved | yes: `[d]` then Enter, the same two-step guarded withdrawal; the effect line reads `Press [d] to withdraw it: the next verify command asks again.` |
 | `This session · tools allowed (n)` | one row per tool id that a tool-level `Ctrl+G` answer allowed (until now invisible), labelled with the label from the shared approval tool presentation, with `<tool> calls` as the fallback | yes, by tool id; the effect line reads `Press [d] to withdraw it: <tool> calls ask again.` |
-| `Recent decisions · <k> of <n> · newest first · no command text kept` | the last 20 rows of [the record](#the-decision-record), one per line, with a reviewer outcome where there is one | no: read-only |
+| `Recent decisions` | the last 20 rows of [the record](#the-decision-record), newest first, with the total and a statement that command text is never stored here | read-only report |
 
 **How the note composes (the one rule).** The note line **keeps its mode sentence** (the table of the section above), and for `auto` with OS confinement active the confinement sentence `Auto runs commands confined, or as you approved them.` **replaces** the mode sentence in that line; every other combination keeps today's sentence. `Session approvals end on /clear, a model change or resume.` is **its own dim row** directly under the note line, never a part of it, in every mode and under every confinement state. Under the note and that row the popup carries the OS-confinement section, whose words are listed [below](#confinement-in-auto-and-the-escalation-card) (on, off, or unavailable with a closed reason), and one line `Reviewer: off | shadow | on · <model>`, where `<model>` reads `session model` for the default and the catalog id otherwise ([unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md); a dim second line may add the call count, *proposed — OD-P3*).
-The popup still adds nothing: a grant is made on a card. A remembered grant whose argv is now C3 shows `asks every time (kind: <reason in words>)` and has no withdraw effect line beyond its own.
+Grants are made on cards. For old grants whose recorded program alone establishes a C3 reason, the project list shows the
+fixed Once-only reason. Grants that need argv to classify get the general project note. The current command rules are applied
+to the full argv when it is proposed, and the project list keeps withdrawal available.
 
 ```text
 ─ /permissions ───────────────────────────────────────────── from chat ─
@@ -733,13 +734,8 @@ The popup still adds nothing: a grant is made on a card. A remembered grant whos
  › verify · tests, lint, type checks, builds     paused by an edit 14:02
  This session · tools allowed (1)
    write_file · every file edit asked about
- Recent decisions · 20 of 143 · newest first · no command text kept
-   14:07  auto  C1 process     approved · kind
-   14:05  auto  write_file     approved · mode rule
-   14:02  auto  C2 process     approved · once · 6 s
- ▼ 17 more
  Press [d] to withdraw it: the next verify command asks again.
- ↑/↓ select · [d] / Del withdraw (then Enter) · Esc close
+ ↑/↓ select · [d] / Del withdraw (then Enter) · [r] recent decisions · Esc close
 ─────────────────────────────────────────────────────────────────────────
 ```
 
@@ -754,7 +750,7 @@ built-in tool id, else `other_tool`); and the words are:
 | `reject`, `denial_class: user` | `denied · by you` | `scope: session` | `session` |
 | `reject`, `denial_class: mode` | `refused · by the mode` | `scope: kind` | `kind` |
 | `reject`, `denial_class: unavailable` | `refused · unavailable` | `scope: remember` | `remembered` |
-| `latency_ms` present | `· <n> s` (a card was shown) | `scope: tool_always` | `tool` |
+| `latency_ms` present | `· <n> ms` below a second, otherwise rounded to seconds | `scope: tool_always` | `tool` |
 | `latency_ms` null | no wait shown (no card) | `scope: auto_pass` | `mode rule` |
 | `reviewer: approve` (with `scope: reviewer_pass`) | `reviewer` (read: `approved · reviewer`) | `reviewer: abstain` | `reviewer unsure` (then the card's answer follows) |
 | `reviewer: timeout`, `error` | `reviewer failed` (then the card's answer follows) | `reviewer: shadow_approve`, `shadow_abstain` | `reviewer would approve`, `reviewer would ask` |
@@ -796,7 +792,8 @@ the file: the content-hash consent is the primary defence, and the floor makes t
 One **content-free** row is written for every governed decision, **from inside the approval hook**, to a new table `approval_decisions` (the columns and their closed vocabularies are
 [database-schema.md](../shared-core/database-schema.md)'s). It records: the session and turn, the time, the action class (`fs_write`, `process`, `egress`, `os`), a tool label from the closed built-in id set (else
 `other_tool`: an MCP tool's name is never stored), the mode in force, the command class, the **basis** (`once`, `session`, `kind` (a kind grant), `remember`, `tool_always`, `auto_pass`, and, from unit 9, `reviewer_pass`), the answer, the denial class and the wait in
-milliseconds, which is **null when no card was shown**; that null is what makes a *card* countable. From unit 9 a row also carries the nullable `reviewer` outcome (`approve`, `abstain`, `timeout`, `error`, `shadow_approve`, `shadow_abstain`); there is no `why` column.
+milliseconds from the renderer's first acknowledgement of the card to its answer, which is **null when no card was shown**.
+A Remember committed while the call is being cancelled is recorded with its committed scope. From unit 9 a row also carries the nullable `reviewer` outcome (`approve`, `abstain`, `timeout`, `error`, `shadow_approve`, `shadow_abstain`); there is no `why` column.
 
 - A write is best effort and **never changes the outcome**; a failure is counted and told once per session in `/permissions`. A call cancelled before an answer is not recorded; an `Esc` at the card is a user rejection; reads that
   never reach the hook (C0) are not rows.
@@ -810,7 +807,7 @@ milliseconds, which is **null when no card was shown**; that null is what makes 
 |------|-------|
 | What | one BEL (`U+0007`) after a docked **approval sheet** has waited about 30 seconds, **once per sheet** |
 | Default and switch | on; `[preferences].attention_bell` (global config only) |
-| Where | the **full-screen renderer only**; never in plain, `--json`, one-shot or the inline renderer (the accessible mode); never while a two-step chord confirmation is on the sheet |
+| Where | the **full-screen renderer only**; never in plain, `--json`, one-shot or the inline renderer (the accessible mode); never while a two-step chord confirmation is on the sheet or while the host has released terminal custody |
 | How | one write through the host's existing control-write path, from **one one-shot, `unref`'d timeout started by the sheet host** when the sheet's identity appears (not a tick of the one-second wait clock, which skips a tick whose text did not change); display-side state in no snapshot, so **no guard reads it** and the acknowledged-frame proof and every dwell are untouched; it never feeds a key (focus reporting would, so it is not used) |
 | Not used | OSC desktop notifications (terminal-specific, and a new sink for text) |
 | What is not claimed | what a BEL does is a terminal setting (a tab marker, a sound, a taskbar flash, or nothing). Before any page says it works in a terminal the unit records an experiment in tmux, the VS Code terminal, iTerm2 and Windows Terminal (one row each in the Windows runbook for the last). It is advisory: a missing bell changes no decision |

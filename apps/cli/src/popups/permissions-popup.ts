@@ -45,11 +45,12 @@ import {
 import { POPUP_NOTICE_MAX_COLUMNS } from './geometry.js';
 import type { ChordRefusal } from './popup-host.js';
 import { POPUP_KEYS, type PopupControl, type PopupSpec } from './popup-reducer.js';
+import { APPROVAL_WHY } from '../chat/approval-why.js';
 import { storedLine } from './home-text.js';
 import { POPUP_TEXT_COLUMNS, scrubPopupText, wrapPopupText } from './popup-text.js';
 
 /** The popup's steps: the lists (its first), and the withdrawal's line, reached from the lists by `[d]`. */
-export const PERMISSIONS_STEP = { list: 0, withdraw: 1 } as const;
+export const PERMISSIONS_STEP = { list: 0, withdraw: 1, decisions: 2 } as const;
 
 /** The control that arms the withdrawal of the highlighted row: `[d]`, or the Delete key (`[d] / Del withdraw (then Enter)`). */
 export const WITHDRAW_CONTROL: PopupControl = {
@@ -57,6 +58,7 @@ export const WITHDRAW_CONTROL: PopupControl = {
   verb: `withdraw (then ${POPUP_KEYS.enter})`,
   deleteKey: true,
 };
+export const DECISIONS_CONTROL: PopupControl = { key: 'r', verb: 'recent decisions' };
 
 /** What the lists say when they cannot be read at all (the port promises not to throw: this is a defect's state, never a stale list). */
 export const PERMISSIONS_UNREADABLE_CONTENT: PopupContent = {
@@ -223,9 +225,7 @@ function projectRows(
       id: rowId(at),
       label: padTo(labels[at] ?? '', pad),
       detail:
-        row.onceOnly === undefined
-          ? draw(row.remembered)
-          : 'asks every time · ' + draw(row.onceOnly),
+        row.onceOnly === undefined ? draw(row.remembered) : APPROVAL_WHY[`c3_${row.onceOnly}`],
       ...(entry === undefined ? {} : { effect: withdrawHint(entry) }),
     });
   });
@@ -289,25 +289,31 @@ const DECISION_SCOPE_WORD = {
   session: 'session',
   kind: 'kind',
   remember: 'remembered',
-  tool_always: 'tool approval',
+  tool_always: 'tool',
   auto_pass: 'mode rule',
   reviewer_pass: 'reviewer',
 } as const;
 
-function decisionRows(decisions: NonNullable<PermissionsSnapshot['decisions']>): PopupListRow[] {
-  const rows = [
-    section(
-      'decisions',
-      `Recent decisions · ${decisions.rows.length} of ${decisions.total} · newest first`,
-    ),
-    section('decision-privacy', 'Command text is never stored here.'),
+const DECISION_REFUSAL_WORD = {
+  user: 'denied · by you',
+  mode: 'refused · by the mode',
+  unavailable: 'refused · unavailable',
+} as const;
+
+export function recentDecisionsContent(
+  decisions: NonNullable<PermissionsSnapshot['decisions']>,
+): PopupContent {
+  const lines = [
+    `${decisions.rows.length} of ${decisions.total} decisions · newest first`,
+    'Command text is never stored here.',
   ];
-  if (decisions.dropped > 0)
-    rows.push(...sentence('decision-failure', 'Some approval decisions could not be recorded.'));
-  for (const [index, record] of decisions.rows.entries()) {
+  for (const record of decisions.rows) {
     const label =
       record.commandClass === null ? record.toolLabel : record.commandClass + ' process';
-    const answer = record.answer === 'approve' ? 'approved' : 'declined';
+    const answer =
+      record.answer === 'approve'
+        ? 'approved · ' + DECISION_SCOPE_WORD[record.scope]
+        : DECISION_REFUSAL_WORD[record.denialClass ?? 'user'];
     const latency =
       record.latencyMs === null
         ? ''
@@ -315,13 +321,9 @@ function decisionRows(decisions: NonNullable<PermissionsSnapshot['decisions']>):
           (record.latencyMs < 1000
             ? String(record.latencyMs) + ' ms'
             : String(Math.round(record.latencyMs / 1000)) + ' s');
-    rows.push({
-      id: 'decision:' + String(index),
-      label: `${utcMinute(record.createdAt)}  ${record.mode}  ${label}`,
-      detail: answer + ' · ' + DECISION_SCOPE_WORD[record.scope] + latency,
-    });
+    lines.push(`${utcMinute(record.createdAt)}  ${record.mode}  ${label} · ${answer}${latency}`);
   }
-  return rows;
+  return { kind: 'report', lines };
 }
 
 /**
@@ -347,13 +349,20 @@ export function permissionsContent(
     ...resultRows(result),
     section('blank-project', ''),
     ...projectRows(snapshot, mode, entries),
+    ...(snapshot.project.ok && snapshot.project.rows.length > 0
+      ? sentence(
+          'project-rule',
+          'Current command rules apply when a remembered command is proposed.',
+        )
+      : []),
     section('blank-session', ''),
     ...sessionRows(snapshot, entries),
     ...sessionGrantRows(entries),
-    ...(snapshot.decisions === undefined ? [] : decisionRows(snapshot.decisions)),
+    ...(snapshot.decisions?.dropped
+      ? sentence('decision-failure', 'Some approval decisions could not be recorded.')
+      : []),
   ];
-  if (entries.length === 0 && snapshot.decisions?.rows.length === 0)
-    return { kind: 'report', lines: rows.map((row) => row.label) };
+  if (entries.length === 0) return { kind: 'report', lines: rows.map((row) => row.label) };
   return { kind: 'list', rows };
 }
 
@@ -431,7 +440,12 @@ export function homePermissionsContent(
 
 /** The letters the lists answer to: `[d]` only while there is a row to withdraw. */
 export function permissionsControls(snapshot: PermissionsSnapshot): readonly PopupControl[] {
-  return permissionEntries(snapshot).length > 0 ? [WITHDRAW_CONTROL] : [];
+  return [
+    ...(permissionEntries(snapshot).length > 0 ? [WITHDRAW_CONTROL] : []),
+    ...(snapshot.decisions !== undefined && snapshot.decisions.rows.length > 0
+      ? [DECISIONS_CONTROL]
+      : []),
+  ];
 }
 
 /** `text` wrapped under the question, at most {@link MAX_COMMAND_LINES} rows, the last one ending in `…` when the command is longer. */
@@ -513,6 +527,15 @@ export function permissionsSpec(
         chord: { verb: 'withdraw', key: 'enter' },
         exitVerb: 'keep',
       },
+      ...(origin === 'chat'
+        ? [
+            {
+              name: 'Recent decisions',
+              content: { kind: 'report' as const, lines: [] },
+              back: PERMISSIONS_STEP.list,
+            },
+          ]
+        : []),
     ],
   };
 }

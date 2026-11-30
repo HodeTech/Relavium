@@ -27,6 +27,8 @@ import type {
   WithdrawAnswer,
 } from '../permissions/chat-permissions.js';
 import {
+  DECISIONS_CONTROL,
+  recentDecisionsContent,
   entryOfRow,
   PERMISSIONS_STEP,
   PERMISSIONS_UNREADABLE_AGAIN_CONTENT,
@@ -100,7 +102,13 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
 
   const handlers: PopupHandlers = {
     control: (context, key, row) => {
-      if (key !== WITHDRAW_CONTROL.key || context.stepIndex() !== PERMISSIONS_STEP.list) return;
+      if (context.stepIndex() !== PERMISSIONS_STEP.list) return;
+      if (key === DECISIONS_CONTROL.key && snapshot?.decisions !== undefined) {
+        context.setContent(PERMISSIONS_STEP.decisions, recentDecisionsContent(snapshot.decisions));
+        context.goToStep(PERMISSIONS_STEP.decisions);
+        return;
+      }
+      if (key !== WITHDRAW_CONTROL.key) return;
       const entry = snapshot === undefined ? undefined : entryOfRow(snapshot, row);
       if (entry === undefined) return;
       armed = entry;

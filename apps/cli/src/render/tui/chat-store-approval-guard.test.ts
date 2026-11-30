@@ -134,6 +134,28 @@ const approvals = (answers: readonly unknown[]): { outcome: string; scope?: stri
   });
 
 describe('the real defaults', () => {
+  it('starts decision timing once when the card frame is acknowledged', async () => {
+    const r = rig();
+    const onShown = vi.fn();
+    const pending = r.store.requestApproval(
+      REQUEST,
+      true,
+      undefined,
+      { callId: 'measured', preview: SMALL },
+      undefined,
+      { why: 'mode_ask', onShown },
+    );
+    at(500);
+    expect(onShown).not.toHaveBeenCalled();
+    r.show();
+    expect(onShown).toHaveBeenCalledOnce();
+    at(600);
+    r.show();
+    expect(onShown).toHaveBeenCalledOnce();
+    r.store.answerApproval({ outcome: 'reject' });
+    expect(await pending).toMatchObject({ outcome: 'reject' });
+  });
+
   it('are named, exported numbers', () => {
     expect(APPROVAL_SETTLE_MS).toBe(400);
     expect(APPROVAL_QUIET_MS).toBe(300);

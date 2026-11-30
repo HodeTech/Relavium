@@ -1,6 +1,6 @@
 import type { CommandClass } from '@relavium/shared';
 
-import { codeCarrier, namesProtectedPath, programName } from './command-facts.js';
+import { codeCarrier, commandFamily, namesProtectedPath, programName } from './command-facts.js';
 
 export const DEFAULT_VERIFY_SCRIPTS = [
   'test',
@@ -252,10 +252,6 @@ function fileOperation(program: string, tail: readonly string[]): boolean {
   );
 }
 
-function familyName(name: string): string {
-  return name.replace(/[0-9]+(?:\.[0-9]+)*$/u, '');
-}
-
 function hasAny(args: readonly string[], values: ReadonlySet<string>): boolean {
   return args.some((arg) => values.has(arg));
 }
@@ -268,17 +264,16 @@ function pairedVerb(args: readonly string[], verb: string, next: string): boolea
   return args.some((arg, index) => arg === verb && args[index + 1] === next);
 }
 
-function hasAttachedInlineCode(args: readonly string[]): boolean {
-  for (const arg of args) {
-    if (arg === '--' || !arg.startsWith('-')) return false;
-    if (/^-[ceEpr]./u.test(arg)) return true;
-  }
-  return false;
+function goOperand(arg: string): string | undefined {
+  if (arg === './...') return '.';
+  if (!arg.startsWith('./') || arg.length <= 2 || !validOperand(arg)) return undefined;
+  const base = arg.endsWith('/...') ? arg.slice(0, -4) : arg;
+  return base.includes('...') ? undefined : base;
 }
 
 function classThree(program: string, tail: readonly string[]): C3Reason | undefined {
   const name = programName(program).replace(/\.(?:cmd|bat)$/u, '');
-  const family = familyName(name);
+  const family = commandFamily(name);
   const git = name === 'git';
   if (PRIVILEGE.has(name)) return 'privilege';
   if (
@@ -295,7 +290,7 @@ function classThree(program: string, tail: readonly string[]): C3Reason | undefi
     (name === 'find' && tail.includes('-delete')) ||
     (git &&
       (hasAny(tail, GIT_DESTRUCTIVE) ||
-        pairedVerb(tail, 'branch', '-D') ||
+        (tail.includes('branch') && tail.includes('-D')) ||
         pairedVerb(tail, 'stash', 'drop')))
   )
     return 'destructive';
@@ -311,7 +306,6 @@ function classThree(program: string, tail: readonly string[]): C3Reason | undefi
     LINKED_TOOLS.has(name) ||
     codeCarrier([name, ...tail]) !== undefined ||
     (PYTHON.has(family) && tail.some((arg) => arg.startsWith('-m'))) ||
-    (INTERPRETERS.has(family) && hasAttachedInlineCode(tail)) ||
     (git &&
       (tail[0]?.startsWith('-') === true ||
         tail.includes('config') ||
@@ -354,7 +348,7 @@ function verifyCommand(
       return (
         tail[0] === 'test' &&
         tail.length <= MAX_OPERANDS + 1 &&
-        tail.slice(1).every((arg) => arg.startsWith('./') && arg.length > 2 && validOperand(arg))
+        tail.slice(1).every((arg) => goOperand(arg) !== undefined)
       );
     case 'cargo':
       return (
@@ -392,7 +386,7 @@ function scriptOperand(args: readonly string[], flags: ReadonlySet<string>): str
 }
 
 function scriptFact(program: string, tail: readonly string[]): string | undefined {
-  const family = familyName(program);
+  const family = commandFamily(program);
   let candidate: string | undefined;
   if (PACKAGE_MANAGERS.has(program) && tail[0] === 'run') {
     candidate = tail[1];
@@ -447,8 +441,8 @@ export function commandOperands(argv: readonly string[]): readonly string[] {
           ? []
           : tail
               .slice(1)
-              .filter(validOperand)
-              .map((path) => (path.endsWith('/...') ? path.slice(0, -4) : path));
+              .map(goOperand)
+              .filter((path) => path !== undefined);
       default:
         input = tail;
     }
@@ -476,12 +470,7 @@ export function classifyCommand(
   const c3Reason = classThree(program, tail);
   if (c3Reason !== undefined) return { class: 'C3', c3Reason, protectedPath };
 
-  if (
-    bounded &&
-    trusted &&
-    checkedOperands &&
-    verifyCommand(program, tail, context.verifyScripts)
-  )
+  if (bounded && trusted && checkedOperands && verifyCommand(program, tail, context.verifyScripts))
     return { class: 'C1', kind: 'verify', protectedPath };
 
   return {

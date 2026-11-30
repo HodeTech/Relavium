@@ -129,7 +129,7 @@ Enter confirm · any other key cancels, allowing nothing · Esc stops the turn
 == Approval needed · auto mode =========================== waiting 0:07 ===
 ```
 
-**D. `/permissions` in a chat** (a popup, 68 columns at 80×24; the three new sections are *kinds allowed*, *tools allowed* and *Recent decisions*; a selected kind row is withdrawn with the existing two-step `[d]` then Enter; the note line is today's `auto` sentence, wrapped, and the third line, `Session approvals end on /clear, a model change or resume.`, is its own dim row, never part of the note line, which for `auto` with confinement active reads the confinement sentence instead):
+**D. `/permissions` in a chat** (a popup, 68 columns at 80×24; the grants list adds *kinds allowed* and *tools allowed*, and `[r]` opens the *Recent decisions* report; a selected kind row is withdrawn with the existing two-step `[d]` then Enter; the note line is today's `auto` sentence, wrapped, and the third line, `Session approvals end on /clear, a model change or resume.`, is its own dim row, never part of the note line, which for `auto` with confinement active reads the confinement sentence instead):
 
 ```text
 ─ /permissions ───────────────────────────────────────────── from chat ─
@@ -145,13 +145,8 @@ Enter confirm · any other key cancels, allowing nothing · Esc stops the turn
  › verify · tests, lint, type checks, builds     paused by an edit 14:02
  This session · tools allowed (1)
    write_file · every file edit asked about
- Recent decisions · 20 of 143 · newest first · no command text kept
-   14:07  auto  C1 process     approved · kind
-   14:05  auto  write_file     approved · mode rule
-   14:02  auto  C2 process     approved · once · 6 s
- ▼ 17 more
  Press [d] to withdraw it: the next verify command asks again.
- ↑/↓ select · [d] / Del withdraw (then Enter) · Esc close
+ ↑/↓ select · [d] / Del withdraw (then Enter) · [r] recent decisions · Esc close
 ─────────────────────────────────────────────────────────────────────────
 ```
 
@@ -165,14 +160,14 @@ Withdrawing only narrows what runs without asking.
 Enter withdraw · Esc keep
 ```
 
-A row of *tools allowed* is withdrawn the same way (`Withdraw this tool approval?`, `Every call of this tool will need approval again.`). *Recent decisions* rows are read-only and never selectable; a live kind reads `live`, a paused one `paused by an edit HH:MM UTC` (UTC, as the other times on the page). A decision row says what the person needs (time, mode, class or tool, the basis, and for a card how long it waited) and never a command, path or host.
+A row of *tools allowed* is withdrawn the same way (`Withdraw this tool approval?`, `Every call of this tool will need approval again.`). *Recent decisions* is a read-only, scrollable report reached from the grants. Esc returns to the grants. In the grants list, a live kind reads `live`, a paused one `paused by an edit HH:MM UTC` (UTC, as the other times on the page). A decision row says what the person needs (time, mode, class or tool, the basis, and for a card how long it waited) and never a command, path or host.
 
 ### 2.4 Notices, the bell and the mode copy
 
 - **When a kind is allowed** (one notification, never the transcript, through the `notify` channel *Remember* already uses): `Verify commands allowed for this chat until a file is written.`
 - **At the moment the first approved write pauses a live kind** (once per grant): `A file was written: verify commands ask again in this chat.` The cause is told when it happens, not only at the next card.
 - **When a kind ends** (`/clear`, a model change, a resume): the notices that already say approvals end gain the words `and allowed kinds`; nothing is restored, and `/permissions` says so in its own `Session approvals end…` row.
-- **The attention bell.** After an approval sheet has waited about 30 seconds the chat writes one terminal bell (BEL), once for that sheet, so a person who looked away learns the agent is blocked on them. It is on by default (`[preferences].attention_bell`, operator-owned). It is written only in the full-screen renderer and never in plain, `--json`, one-shot or the inline (accessible) renderer, never while a two-step chord question is open, and never carries text. What a terminal does with a bell (a tab marker, a sound, a taskbar flash, nothing) is that terminal's setting, so no document claims support for a terminal before the experiment of [section 3.8](#38-the-attention-bell) is recorded.
+- **The attention bell.** After an approval sheet has waited about 30 seconds the chat writes one terminal bell (BEL), once for that sheet, so a person who looked away learns the agent is blocked on them. It is on by default (`[preferences].attention_bell`, operator-owned). It is written only in the full-screen renderer and never in plain, `--json`, one-shot or the inline (accessible) renderer, never while a two-step chord question is open or the host lacks terminal custody, and never carries text. What a terminal does with a bell (a tab marker, a sound, a taskbar flash, nothing) is that terminal's setting, so no document claims support for a terminal before the experiment of [section 3.8](#38-the-attention-bell) is recorded.
 - **The mode copy.** `MODE_EFFECT.auto.full` becomes *File edits, network calls, granted OS actions and MCP tools run unasked. A verify command asks once per kind until a file edit pauses it. Other commands ask unless you already approved that exact command or have a fresh Remember grant. Protected file operations are refused.* The compact labels cover existing grants. The ask and accept-edits full text name live verify and exact session approvals. The built-in agent's prompt names `git_inspect`, the kind and the C3 rule (section 3.9). Both strings are pinned by their tests.
 
 ## 3. Technical design
@@ -310,7 +305,7 @@ The DDL, vocabularies and retention are owned by [database-schema.md](../../../r
 
 - **One row per governed decision**, written from inside `confirmFor` after `decide` returns and before the decision goes back to the registry: an approval, a rejection, a `plan` mode refusal, an *unavailable* refusal, and a pass without a card. A refusal that repeats an identical call within a turn is not a new decision and writes no additional row (OD-D2 of database-schema.md). A read (C0, `git_inspect`) never reaches the hook and writes nothing, which makes the denominator "governed decisions". A call cancelled before an answer writes nothing; `Esc` at the card is a user rejection (ADR-0115).
 - **`scope` is the basis**: `once` (a card answer, and every rejection), `session` (a pass or answer by exact argv), `kind` (the kind grant, as an answer or a pass), `remember` (a remembered grant), `tool_always` (a tool-level grant), `auto_pass` (a rule of the mode: an `accept-edits` write, everything `auto` passes). `command_class` is set for `process` and null otherwise. `mode` is the mode in force after the no-approver degrade (a headless `auto` is recorded as `ask`); `turn_index` is the session's completed-turn count at the decision, `!` commands included. `tool_label` comes from `BUILTIN_TOOL_IDS` or `other_tool` (no `CHECK`, validated at the store's boundary): an MCP name is never stored. **This unit creates the table with the nullable `reviewer` column and with `reviewer_pass` already in the `scope` `CHECK` list** (database-schema.md owns the DDL), so unit 9 needs no migration and no table rebuild for the decision record; this unit's writer never sets either: `reviewer` stays NULL and no row carries the scope `reviewer_pass` until unit 9 writes them. No argv, path, host, reason text or MCP name is stored, so nothing is read back into a prompt, a snapshot or the ADR-0026 export.
-- **The trace.** `modeDecision` returns, beside the unchanged engine decision, a small internal trace: the basis, the class, whether a card was shown, and two monotonic clock reads (card shown, answered). `latency_ms` is their difference, and is **null when no card was shown** (database-schema.md and ADR-0154 agree), which is what makes a card countable; the replay test still counts cards through the prompt stub and cross-checks the column.
+- **The trace.** `modeDecision` returns, beside the unchanged engine decision, a small internal trace: the basis, the class, whether a card was shown, and two monotonic clock reads (the first acknowledged card frame and the answer). `latency_ms` is their difference, and is **null when no card was shown** (database-schema.md and ADR-0154 agree), which is what makes a card countable; the replay test still counts cards through the prompt stub and cross-checks the column.
 - **The port.** `decisionLog` is a **required** key of `TurnPolicyDeps` whose absence is spelled `undefined` (as `commandPaths` is): a field was lost between a call site and its consumer twice, so every host sets it and a surface-level test per host proves it is reached. The hosts are the stand-alone chat, the Home-hosted chat and the one-shot `agent run` (which sets it to `undefined` explicitly).
 - **Best effort, off the render path.** The sink enqueues; a single flush per macrotask writes the batch with one prepared statement inside one transaction. A failed write drops the row, is counted and told once per session in `/permissions`, and **never changes the outcome** (the record is a measurement aid, not an audit log, and not a gate).
 - **Retention.** At most 5,000 rows per database, oldest first, pruned at session start and every 100th insert.

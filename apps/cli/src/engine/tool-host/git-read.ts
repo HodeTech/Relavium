@@ -1,5 +1,5 @@
-import { lstat, realpath, stat } from 'node:fs/promises';
-import { delimiter, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { lstat, opendir, realpath, stat } from 'node:fs/promises';
+import { basename, delimiter, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import type { GitInspectRequest, GitInspectResult, GitReadCapability } from '@relavium/core';
 import type { AbortSignalLike } from '@relavium/shared';
@@ -26,6 +26,7 @@ const GIT_TIMEOUT_MS = 30_000;
 const MAX_DIFF_PATHS = 200;
 const MAX_NAME_RECORDS = 16_384;
 const MAX_PATH_BYTES = 4096;
+const MIN_SHARED_STATUS_PATHS = 32;
 const GIT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null';
 const READ_FLAGS = [
@@ -128,6 +129,8 @@ function profileFor(checkout: string): Readonly<Record<string, string>> {
     GIT_CONFIG_GLOBAL: NULL_DEVICE,
     GIT_TERMINAL_PROMPT: '0',
     GIT_OPTIONAL_LOCKS: '0',
+    GIT_NO_LAZY_FETCH: '1',
+    GIT_ALLOW_PROTOCOL: '',
     GIT_CEILING_DIRECTORIES: ceiling,
     GIT_ATTR_NOSYSTEM: '1',
     LC_ALL: 'C',
@@ -142,6 +145,12 @@ function outputPath(value: string): boolean {
   );
 }
 
+function pathVisible(target: string, policy: FsPathPolicy | undefined): boolean {
+  return policy === undefined
+    ? !isSensitiveReadPath(target)
+    : !fsPolicyFloorPaths(policy, target).some(isSensitiveReadPath);
+}
+
 /**
  * Check the lexical name and its physical destination using the filesystem capability's read floor.
  * The nearest existing directory owns a deleted or historic path that has no working-tree entry.
@@ -153,12 +162,8 @@ async function pathAllowed(
 ): Promise<boolean> {
   if (!outputPath(path)) return false;
   const lexical = resolve(workspace, ...path.split('/'));
-  const visible = (target: string) =>
-    policy === undefined
-      ? !isSensitiveReadPath(target)
-      : !fsPolicyFloorPaths(policy, target).some(isSensitiveReadPath);
   try {
-    if (!isWithinFsRoot(workspace, lexical) || !visible(lexical)) return false;
+    if (!isWithinFsRoot(workspace, lexical) || !pathVisible(lexical, policy)) return false;
     let ancestor = lexical;
     for (;;) {
       const current = await lstat(ancestor).catch((error: unknown) => {
@@ -168,9 +173,10 @@ async function pathAllowed(
       if (current !== undefined) {
         const canonical = await realpath(ancestor);
         const destination = resolve(canonical, relative(ancestor, lexical));
-        if (!isWithinFsRoot(workspace, destination) || !visible(destination)) return false;
+        if (!isWithinFsRoot(workspace, destination) || !pathVisible(destination, policy))
+          return false;
         const physical = current.isSymbolicLink() ? await stat(canonical) : current;
-        if (physical.isFile() && physical.nlink > 1) return false;
+        if (!physical.isDirectory() && (!physical.isFile() || physical.nlink > 1)) return false;
         if (policy !== undefined) assertFsPolicyPath(policy, lexical, destination);
         return true;
       }
@@ -180,6 +186,66 @@ async function pathAllowed(
   } catch {
     return false;
   }
+}
+
+/** Share exact directory entries within this result while retaining the read floor for every name. */
+function statusPathCheck(
+  workspace: string,
+  policy: FsPathPolicy | undefined,
+  paths: readonly string[],
+  assertActive: () => void,
+  checkPath: CheckPath,
+): CheckPath {
+  const counts = new Map<string, number>();
+  for (const path of paths) {
+    const directory = path.slice(0, path.lastIndexOf('/') + 1);
+    counts.set(directory, (counts.get(directory) ?? 0) + 1);
+  }
+  type DirectoryView = { readonly path: string; readonly plain: ReadonlySet<string> };
+  const directories = new Map<string, Promise<DirectoryView | undefined>>();
+  let remainingEntries = MAX_NAME_RECORDS;
+  const readDirectory = async (directory: string): Promise<DirectoryView | undefined> => {
+    try {
+      const physical = await realpath(directory);
+      if (!isWithinFsRoot(workspace, physical)) return undefined;
+      const dir = await opendir(physical, { bufferSize: 128 });
+      const plain = new Set<string>();
+      for await (const entry of dir) {
+        if (entry.isFile() || entry.isDirectory()) plain.add(entry.name);
+        if (--remainingEntries <= 0) return undefined;
+      }
+      return { path: physical, plain };
+    } catch {
+      return undefined;
+    }
+  };
+  return async (path) => {
+    assertActive();
+    const directory = path.slice(0, path.lastIndexOf('/') + 1);
+    if ((counts.get(directory) ?? 0) < MIN_SHARED_STATUS_PATHS) return checkPath(path);
+    if (!outputPath(path)) return false;
+    const lexical = resolve(workspace, ...path.split('/'));
+    try {
+      if (!isWithinFsRoot(workspace, lexical) || !pathVisible(lexical, policy)) return false;
+      const parent = dirname(lexical);
+      let reading = directories.get(parent);
+      if (reading === undefined) {
+        reading = readDirectory(parent);
+        directories.set(parent, reading);
+      }
+      const view = await reading;
+      const name = basename(lexical);
+      if (view === undefined || !view.plain.has(name)) return checkPath(path);
+      const canonical = resolve(view.path, name);
+      const info = await lstat(canonical);
+      if (!info.isDirectory() && (!info.isFile() || info.nlink > 1)) return false;
+      if (canonical !== lexical && !pathVisible(canonical, policy)) return false;
+      if (policy !== undefined) assertFsPolicyPath(policy, lexical, canonical);
+      return true;
+    } catch {
+      return false;
+    }
+  };
 }
 
 function sanitizedFailure(result: GitInspectResult): GitInspectResult {
@@ -198,7 +264,11 @@ function nulRecords(stdout: string, complete: boolean): string[] {
   return records;
 }
 
-async function filterNames(names: readonly string[], allowed: CheckPath): Promise<string[]> {
+async function filterNames(
+  names: readonly string[],
+  allowed: CheckPath,
+  limit = MAX_NAME_RECORDS,
+): Promise<string[]> {
   const selected: string[] = [];
   const unique = [...new Set(names)];
   requireMetadata(unique.length === names.length && unique.length <= MAX_NAME_RECORDS);
@@ -206,6 +276,7 @@ async function filterNames(names: readonly string[], allowed: CheckPath): Promis
     const batch = unique.slice(start, start + 16);
     const pass = await Promise.all(batch.map(allowed));
     selected.push(...batch.filter((_, index) => pass[index]));
+    if (selected.length >= limit) return selected.slice(0, limit);
   }
   return selected;
 }
@@ -216,6 +287,8 @@ function finish(
   stdout: string,
   omittedPaths?: number,
 ): GitInspectResult {
+  if (performance.now() - startedAt >= GIT_TIMEOUT_MS)
+    throw new ProcessCapabilityError('Git inspection timed out');
   return {
     exitCode: result.exitCode,
     stdout:
@@ -233,11 +306,15 @@ function finish(
 
 function statusEntry(record: string): { readonly headline: string; readonly path: string } {
   const normal =
-    /^(1 [ .MTADRCU]{2} [NS][.CMU]{3}(?: [0-7]{6}){3}(?: [0-9a-f]{40,64}){2}) (.+)$/u.exec(record);
+    /^(1 [ .MTADRCU]{2} [NS][.CMU]{3}(?: [0-7]{6}){3}(?: [0-9a-f]{40,64}){2}) ([\s\S]+)$/u.exec(
+      record,
+    );
   if (normal?.[1] !== undefined && normal[2] !== undefined)
     return { headline: normal[1], path: normal[2] };
   const conflict =
-    /^(u [ .MTADRCU]{2} [NS][.CMU]{3}(?: [0-7]{6}){4}(?: [0-9a-f]{40,64}){3}) (.+)$/u.exec(record);
+    /^(u [ .MTADRCU]{2} [NS][.CMU]{3}(?: [0-7]{6}){4}(?: [0-9a-f]{40,64}){3}) ([\s\S]+)$/u.exec(
+      record,
+    );
   if (conflict?.[1] !== undefined && conflict[2] !== undefined)
     return { headline: conflict[1], path: conflict[2] };
   requireMetadata(record.startsWith('? ') || record.startsWith('! '));
@@ -248,7 +325,7 @@ async function inspectStatus(
   call: GitCall,
   request: Extract<GitInspectRequest, { op: 'status' }>,
   prefix: string,
-  allowed: CheckPath,
+  allowed: (paths: readonly string[]) => CheckPath,
   startedAt: number,
 ): Promise<GitInspectResult> {
   const { result, stdoutComplete } = await call([
@@ -258,6 +335,7 @@ async function inspectStatus(
     '--branch',
     '--no-renames',
     '--ignore-submodules=all',
+    '--untracked-files=all',
     '--',
     ...(request.paths ?? ['.']),
   ]);
@@ -265,7 +343,7 @@ async function inspectStatus(
   const records = nulRecords(result.stdout, stdoutComplete);
   const header: string[] = [];
   const entries: { readonly headline: string; readonly path: string }[] = [];
-  let outOfScope = 0;
+  const outOfScope = new Set<string>();
   for (const record of records) {
     if (record.startsWith('# ')) {
       if (request.short !== true) header.push(record);
@@ -273,17 +351,13 @@ async function inspectStatus(
     }
     const { headline, path } = statusEntry(record);
     if (!path.startsWith(prefix)) {
-      outOfScope++;
+      outOfScope.add(path);
       continue;
     }
     entries.push({ headline, path: path.slice(prefix.length) });
   }
-  const admitted = new Set(
-    await filterNames(
-      entries.map(({ path }) => path),
-      allowed,
-    ),
-  );
+  const paths = [...new Set(entries.map(({ path }) => path))];
+  const admitted = new Set(await filterNames(paths, allowed(paths)));
   const visible = entries
     .filter(({ path }) => admitted.has(path))
     .map(({ headline, path }) => {
@@ -302,7 +376,7 @@ async function inspectStatus(
     result,
     startedAt,
     stdout === '' ? '' : stdout + '\n',
-    entries.length - visible.length + outOfScope,
+    paths.length - admitted.size + outOfScope.size,
   );
 }
 
@@ -395,8 +469,7 @@ async function inspectDiff(
   ]);
   if (scan.result.exitCode !== 0) return sanitizedFailure(scan.result);
   const all = nulRecords(scan.result.stdout, scan.stdoutComplete);
-  const permitted = await filterNames(all, allowed);
-  const names = permitted.slice(0, MAX_DIFF_PATHS);
+  const names = await filterNames(all, allowed, MAX_DIFF_PATHS);
   const omitted = all.length - names.length;
   const mergeNote = merge ? 'Merge commit compared with its first parent.\n' : '';
   if (names.length === 0) return finish(scan.result, startedAt, mergeNote, omitted);
@@ -428,7 +501,9 @@ async function inspectDiff(
 
 export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapability {
   const launch = createGitReadLauncher(config);
-  let version: { readonly executable: string; readonly identity: FileIdentity } | undefined;
+  let version:
+    | { readonly executable: string; readonly identity: FileIdentity; readonly supported: boolean }
+    | undefined;
   return {
     availability: async (signal) => {
       throwIfAborted(signal, 'Git inspection was cancelled');
@@ -445,7 +520,7 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
       if (executable === undefined) return 'missing';
       const identity = await identify(executable);
       if (version?.executable === executable && sameFile(version.identity, identity))
-        return 'ready';
+        return version.supported ? 'ready' : 'unsupported';
       const check = await launch(
         executable,
         ['--version'],
@@ -456,14 +531,12 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
       );
       if (!sameFile(identity, await identify(executable)))
         throw new ProcessDeniedError('Git executable changed during inspection');
-      if (
-        check.result.exitCode !== 0 ||
-        !check.stdoutComplete ||
-        !gitVersionSupported(check.result.stdout)
-      )
-        return 'unsupported';
-      version = { executable, identity };
-      return 'ready';
+      const supported =
+        check.result.exitCode === 0 &&
+        check.stdoutComplete &&
+        gitVersionSupported(check.result.stdout);
+      version = { executable, identity, supported };
+      return supported ? 'ready' : 'unsupported';
     },
     inspect: async (request: GitInspectRequest, signal?: AbortSignalLike) => {
       const start = performance.now();
@@ -478,15 +551,17 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
           stderr: 'No Git checkout in the workspace.',
           durationMs: 0,
         };
-      const workspaceIdentity = await identify(workspace);
-      const checkoutIdentity = await identify(checkout);
       const marker = resolve(checkout, '.git');
-      const markerIdentity = await identify(marker);
       const roots =
         config.fsPolicy === undefined
           ? [checkout]
           : [checkout, ...fsPolicyScopeRoots(config.fsPolicy, config.workspaceDir, 'project')];
-      const executable = await selectGit(roots);
+      const [workspaceIdentity, checkoutIdentity, markerIdentity, executable] = await Promise.all([
+        identify(workspace),
+        identify(checkout),
+        identify(marker),
+        selectGit(roots),
+      ]);
       if (executable === undefined)
         throw new ProcessDeniedError('A trusted Git executable is unavailable');
       const executableIdentity = await identify(executable);
@@ -511,8 +586,13 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
         )
           throw new ProcessDeniedError('Git executable or checkout changed during inspection');
       };
-      const allowed: CheckPath = (path) => {
+      const assertActive = (): void => {
         throwIfAborted(signal, 'Git inspection was cancelled');
+        if (performance.now() - start >= GIT_TIMEOUT_MS)
+          throw new ProcessCapabilityError('Git inspection timed out');
+      };
+      const allowed: CheckPath = (path) => {
+        assertActive();
         return pathAllowed(workspace, path, config.fsPolicy);
       };
       if (
@@ -527,18 +607,19 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
         if (remaining < 1) throw new ProcessCapabilityError('Git inspection timed out');
         const result = await launch(executable, args, workspace, profile, remaining, signal);
         await assertIdentity();
+        assertActive();
         return result;
       };
       if (version?.executable !== executable || !sameFile(version.identity, executableIdentity)) {
         const probe = await capture(['--version']);
-        if (
-          probe.result.exitCode !== 0 ||
-          !probe.stdoutComplete ||
-          !gitVersionSupported(probe.result.stdout)
-        )
-          throw new ProcessDeniedError('Git inspection requires Git 2.32 or newer');
-        version = { executable, identity: executableIdentity };
+        const supported =
+          probe.result.exitCode === 0 &&
+          probe.stdoutComplete &&
+          gitVersionSupported(probe.result.stdout);
+        version = { executable, identity: executableIdentity, supported };
       }
+      if (!version.supported)
+        throw new ProcessDeniedError('Git inspection requires Git 2.32 or newer');
       const call: GitCall = (args) => capture([...READ_FLAGS, ...args]);
       const metadata = await call(['rev-parse', '--show-toplevel', '--show-prefix']);
       const reported = metadata.result.stdout.split('\n');
@@ -555,7 +636,14 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
           reported[1] === gitPrefix &&
           reported[2] === '',
       );
-      if (request.op === 'status') return inspectStatus(call, request, gitPrefix, allowed, start);
+      if (request.op === 'status')
+        return inspectStatus(
+          call,
+          request,
+          gitPrefix,
+          (paths) => statusPathCheck(workspace, config.fsPolicy, paths, assertActive, allowed),
+          start,
+        );
       if (request.op === 'diff' || request.op === 'show')
         return inspectDiff(call, request, allowed, start);
       const endpoint = await resolveRevisions(call, request.rev ?? 'HEAD');

@@ -993,8 +993,8 @@ a future feature, not an implemented or exercised mapping producer in this wave.
 
 ## Proposed registry and host additions — MVP-5
 
-**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Only what changes in the registry and the host contract is listed here;
-everything else on this page stands. The tools themselves, their arguments and their approval behaviour are in
+The typed Git read capability, prepared process facts and decision labels described here are implemented on
+`development`. The other additions follow their owning units. The tool arguments and approval behavior are in
 [built-in-tools.md](built-in-tools.md#proposed-tools-for-notes-skills-git-inspection-and-file-structure--mvp-5). The
 decisions are [ADR-0155 (file changes are snapshotted and can be undone)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
 [ADR-0154 (the policy of asking in auto)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md),
@@ -1002,7 +1002,7 @@ decisions are [ADR-0155 (file changes are snapshotted and can be undone)](../../
 [ADR-0152 (skills are a catalog the model and the user can open)](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md),
 [ADR-0156 (commands run confined by the operating system where it can)](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md)
 and, for one note on the confinement hint, [ADR-0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md);
-all are Proposed. The builds are MVP-5 units [2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md),
+the builds are MVP-5 units [2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md),
 [4](../../roadmap/phases/mvp-5/unit-4-notes.md), [5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md),
 [6](../../roadmap/phases/mvp-5/unit-6-undo.md) and [8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md). Every addition
 is additive and optional, so an older host and a host that wires none of them keep working; new core exports go through
@@ -1134,7 +1134,11 @@ the read floor as documented by the [built-in tool reference](built-in-tools.md#
 
 The environment profile sets `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` to the platform's null device,
 `GIT_TERMINAL_PROMPT=0` and `GIT_CEILING_DIRECTORIES` to the parent of the admitted checkout. Host-owned
-values override the base environment. Declared `GIT_*` keys remain forbidden. The profile supplies the
+values override the base environment. `GIT_NO_LAZY_FETCH=1` disables on-demand object hydration where supported, and
+an empty `GIT_ALLOW_PROTOCOL` denies every transport across the supported Git versions.
+See [Git lazy-fetch configuration](https://git-scm.com/docs/git#Documentation/git.txt-GITNOLAZYFETCH) and
+[Git 2.32 transport configuration](https://git-scm.com/docs/git/2.32.0#Documentation/git.txt-GITALLOWPROTOCOL).
+Declared `GIT_*` keys remain forbidden. The profile supplies the
 platform-specific empty hooks location and uses the same resolved executable and total deadline for
 every operation. The executable and workspace identities do not come from model arguments.
 

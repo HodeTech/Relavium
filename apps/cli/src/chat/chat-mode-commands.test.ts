@@ -8,7 +8,7 @@ import {
   type ApprovalAnswer,
   type ApprovalPrompt,
 } from './chat-mode.js';
-import type { ChatMode } from '@relavium/shared';
+import type { ApprovalDecisionRecord, ChatMode } from '@relavium/shared';
 import type { CommandCardFacts } from './command-facts.js';
 
 /**
@@ -910,6 +910,7 @@ describe('a Remember answered while the call is being cancelled leaves no grant 
   }) {
     const cache = new ApprovalCache();
     const notes: string[] = [];
+    const decisions: ApprovalDecisionRecord[] = [];
     const prompt = vi.fn<ApprovalPrompt>(() => {
       options.beforeAnswer?.();
       return Promise.resolve({ outcome: 'approve', scope: 'remember' });
@@ -917,7 +918,7 @@ describe('a Remember answered while the call is being cancelled leaves no grant 
     const remember = vi.fn(options.remember);
     const policy = buildTurnPolicy('ask', {
       commandPaths: undefined,
-      decisionLog: undefined,
+      decisionLog: { turnIndex: () => 1, enqueue: (record) => decisions.push(record) },
       governed: new Set(['run_command']),
       prompt,
       cache,
@@ -927,7 +928,7 @@ describe('a Remember answered while the call is being cancelled leaves no grant 
       commandGrants: { matches: () => false, canRemember: () => ({ ok: true }), remember },
     });
     if (policy.confirm === undefined) throw new Error('a policy always has a confirm hook');
-    return { confirm: policy.confirm, cache, notes, remember, prompt };
+    return { confirm: policy.confirm, cache, notes, remember, prompt, decisions };
   }
 
   /** What the hook rejects with, or `undefined` when it resolved. */
@@ -956,6 +957,7 @@ describe('a Remember answered while the call is being cancelled leaves no grant 
     expect(r.remember, 'no standing grant behind a cancelled call').not.toHaveBeenCalled();
     expectAbortError(error);
     expect(r.notes, 'nothing is claimed as allowed or remembered').toEqual([]);
+    expect(r.decisions).toEqual([]);
     expect(r.cache.isAlwaysCommand(ARGV), 'and no session approval either').toBe(false);
   });
 
@@ -975,6 +977,7 @@ describe('a Remember answered while the call is being cancelled leaves no grant 
       'the grant stands, so the person is told it does; never the success notice',
     ).toEqual([NOTE_CANCELLED]);
     expect(r.cache.isAlwaysCommand(ARGV), 'a cancelled call is not a session approval').toBe(false);
+    expect(r.decisions).toMatchObject([{ answer: 'approve', scope: 'remember', turnIndex: 1 }]);
   });
 
   it('a cancelled write that FAILED is not announced as a remembered grant', async () => {

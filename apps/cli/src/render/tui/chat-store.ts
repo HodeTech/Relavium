@@ -415,6 +415,7 @@ export function createChatStore(
   // When the checkpoint's current frame was acknowledged (monotonic), `undefined` while it has not been: `Ctrl+Y` waits for it.
   let checkpointShownAt: number | undefined;
   let review: ToolReviewState | undefined;
+  let markApprovalShown: (() => void) | undefined;
   // What makes an affirmative approval key a DELIBERATE one (PR #99 security sitting E1 and the corrective sitting G1): the
   // review whose frame was acknowledged last and when, when the previous key of any kind arrived, when the last FOREIGN key
   // (one the card has no use for) arrived, and when a card was last resolved by a key. See `approvalKeyRefusal`. Every one
@@ -740,6 +741,9 @@ export function createChatStore(
     },
     acknowledgeReviewFrame: (expected, page) => {
       if (review !== expected) return;
+      const shown = markApprovalShown;
+      markApprovalShown = undefined;
+      shown?.();
       // The host acknowledges the same review again on every re-render (its wait clock's second, a flush for coalesced state, the lapsing
       // confirmation's tick); only a DIFFERENT review — a new card, a resize, a screen change, any state change — is a new frame the person
       // must be given time to read, so only that restarts the dwell.
@@ -1169,6 +1173,7 @@ export function createChatStore(
         }
         const clear = (): void => {
           approval = undefined;
+          markApprovalShown = undefined;
           review = undefined;
           acknowledgedReview = undefined;
           reviewPage = undefined;
@@ -1214,7 +1219,7 @@ export function createChatStore(
           facts,
         );
         signal?.addEventListener('abort', onAbort);
-        presentation?.onShown();
+        markApprovalShown = presentation?.onShown;
         flush(); // render the approval card
       }),
     answerApproval: (answer) => {

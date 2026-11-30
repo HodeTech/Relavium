@@ -32,7 +32,7 @@ setInterval(() => {
 }, 100).unref();
 record({ operation: 'native-fixture-root', pid: process.pid });
 if (config.mode === 'exit-fallback') {
-  process.stdout.write('RELAVIUM_NATIVE_FIXTURE_READY\n');
+  process.stderr.write('RELAVIUM_NATIVE_FIXTURE_READY\n');
   setInterval(() => {}, 1000);
 } else {
   const descendant = spawn(config.node, [config.descendant, config.log, String(config.owner)], {

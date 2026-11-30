@@ -905,7 +905,12 @@ describe('what the card draws: the question is its own line (W1 X-6, O-10)', () 
             'a blank row between the risk text and the question',
           ).toBe('');
           // the risk text is above it and ends its own paragraph (its last words are on the row before the blank one)
-          expect(rows[question - 2]).toMatch(/protected paths stay refused\.$/u);
+          expect(
+            rows
+              .slice(0, question - 1)
+              .map((row) => row.trim())
+              .join(' '),
+          ).toMatch(/Protected file operations are refused\.$/u);
           expect(rows.some((row) => row.includes('refused. Save'))).toBe(false);
           expect(rows.some((row) => row.includes(CONFIRM_AUTO_LINE))).toBe(true);
         }

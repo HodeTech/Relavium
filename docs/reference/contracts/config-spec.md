@@ -681,7 +681,7 @@ The settings are owned by
 [9](../../roadmap/phases/mvp-5/unit-9-reviewer.md)); the decision rows are in [current.md](../../roadmap/current.md).
 `GlobalConfigSchema` accepts the two prompt-cache preferences on `development`. Eligible chat attempts use the
 five-minute default, and `prompt_cache = "off"` omits the explicit hint. ADR-0150 owns eligibility and accounting.
-The remaining keys land with the units named in the tables. The behaviour a setting
+Unit 2 adds the global `attention_bell` and `verify_scripts` preferences. The remaining keys land with the units named in the tables. The behaviour a setting
 switches is owned by the page named beside it ([instruction files](../cli/instruction-files.md),
 [Notes](../cli/notes.md), [skills](../cli/skills.md), [command permissions](../cli/command-permissions.md),
 [the seam](../shared-core/llm-provider-seam.md); the reviewer's behaviour is ADR-0158's and its unit plan's); this section

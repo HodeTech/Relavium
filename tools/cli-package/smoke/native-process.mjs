@@ -94,7 +94,23 @@ export function assertObservedGroupRefusal({ platform, mode, result, observed, r
   assert.ok(positivePid(pid));
   assert.equal(started[0].detached, true);
   assert.equal(started[0].exitCallbacksBeforeEntry, 1);
-  const signals = observed.filter((item) => item.operation === 'native-signal-observed');
+  const preparations = observed.filter((item) => item.operation === 'native-preparation-spawn');
+  const preparation = new Set(preparations.map((item) => item.pid));
+  if (preparations.length !== 0) {
+    assert.deepEqual(
+      preparations.map(({ phase }) => phase),
+      ['version', 'checkout'],
+    );
+    assert.equal(preparation.size, 2);
+    assert.ok(preparations.every(({ pid: prep }) => positivePid(prep) && prep !== pid));
+  }
+  const signals = observed.filter((item) => {
+    if (item.operation !== 'native-signal-observed') return false;
+    if (!preparation.has(-item.target)) return true;
+    assert.equal(item.owned, true);
+    assert.equal(item.signal, 'SIGKILL');
+    return false;
+  });
   assert.equal(signals.length, 3);
   for (const item of signals) {
     assert.equal(item.owned, true);

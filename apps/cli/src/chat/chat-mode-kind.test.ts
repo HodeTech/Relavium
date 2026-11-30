@@ -146,4 +146,45 @@ describe('ADR-0154 verify grant', () => {
     expect(cache.verifyKind()).toBe('paused');
     expect(cache.verifyPausedAt).toBeTypeOf('number');
   });
+
+  it('approves the epoch the person answered in when a write lands while the card is open', async () => {
+    const cache = new ApprovalCache();
+    const ask = buildTurnPolicy('ask', {
+      cache,
+      commandPaths: undefined,
+      decisionLog: undefined,
+      commandSessionGrants: true,
+      governed: new Set(['run_command']),
+      prompt: () => {
+        cache.noteWrite();
+        return Promise.resolve({ outcome: 'approve', scope: 'kind' });
+      },
+    });
+    finish(await ask.confirm?.(processRequest(['pnpm', 'test'])));
+    expect(cache.verifyKind()).toBe('live');
+  });
+
+  it('keeps the verify kind live when approval only delivers an already saved file result', async () => {
+    const cache = new ApprovalCache();
+    cache.allowVerify(cache.writeEpoch);
+    const prompt = vi.fn<ApprovalPrompt>(() =>
+      Promise.resolve({ outcome: 'approve', scope: 'once' }),
+    );
+    const auto = buildTurnPolicy('auto', {
+      cache,
+      prompt,
+      commandPaths: undefined,
+      decisionLog: undefined,
+      commandSessionGrants: true,
+      governed: new Set(['edit_file']),
+    });
+    finish(
+      await auto.confirm?.(write, undefined, {
+        callId: 'saved',
+        preview: { kind: 'saved-result', fields: [] },
+      }),
+    );
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(cache.verifyKind()).toBe('live');
+  });
 });

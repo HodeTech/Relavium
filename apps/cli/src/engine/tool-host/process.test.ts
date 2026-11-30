@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { access, link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -93,6 +93,33 @@ describe('createNodeProcessCapability — execution', () => {
     const r = await proc().spawn(NODE, ['-e', 'process.stdout.write(process.cwd())'], {}, {});
     expect(await realpath(r.stdout)).toBe(workspace);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'preserves the selected argv0 when dispatching a prepared executable alias',
+    async () => {
+      const alias = join(workspace, 'fixture-alias');
+      await symlink(NODE, alias);
+      const command = await proc().prepareCommand?.(
+        './fixture-alias',
+        ['-p', 'process.argv0'],
+        {},
+        {},
+      );
+      expect(command).toBeDefined();
+      expect((await command?.dispatch())?.stdout.trim()).toBe('./fixture-alias');
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'withholds operand admission for a multiply-linked workspace file',
+    async () => {
+      const fixture = join(workspace, 'first.txt');
+      await writeFile(fixture, 'fixture');
+      await link(fixture, join(workspace, 'alias.txt'));
+      const command = await proc().prepareCommand?.('mkdir', ['alias.txt'], {}, {});
+      expect(command?.facts.operands).toBe('protected');
+    },
+  );
 });
 
 describe('createNodeProcessCapability — environment (no secret leak)', () => {

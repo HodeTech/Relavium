@@ -202,6 +202,7 @@ function harness(mode = 'injected-error', gate = 'none') {
     exitCode: null,
     signalCode: null,
     stdout: new EventEmitter(),
+    stderr: new EventEmitter(),
   });
   const helper = Object.assign(new EventEmitter(), { pid: 80, exitCode: null, signalCode: null });
   const spawn = (...args) => {
@@ -305,7 +306,7 @@ test('callback capture uses the exact pre-entry function and releases only after
     process.on('exit', h.exit);
     h.witness.trySpawn(h.config.executable, FIXTURE_GIT_STATUS, h.options);
     h.acknowledgeReady();
-    h.target.stdout.emit('data', Buffer.from('RELAVIUM_NATIVE_FIXTURE_READY\n'));
+    h.target.stderr.emit('data', Buffer.from('RELAVIUM_NATIVE_FIXTURE_READY\n'));
     await new Promise(setImmediate);
     assert.equal(h.reaped(), 1);
     assert.equal(
@@ -343,7 +344,7 @@ test('synthetic native error is explicit and delayed real-close delivery cannot 
       process.off('exit', h.exit);
     });
     h.acknowledgeReady();
-    h.target.stdout.emit('data', Buffer.from('RELAVIUM_NATIVE_FIXTURE_READY\n'));
+    h.target.stderr.emit('data', Buffer.from('RELAVIUM_NATIVE_FIXTURE_READY\n'));
     await new Promise(setImmediate);
     assert.equal(errors, 1);
     h.target.emit('close', null, 'SIGKILL');

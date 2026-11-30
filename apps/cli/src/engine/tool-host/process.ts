@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
+import type { BigIntStats } from 'node:fs';
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
@@ -7,8 +8,13 @@ import { isForbiddenDeclaredEnvKey, type AbortSignalLike } from '@relavium/share
 
 import { findOnPath } from '../find-on-path.js';
 import { commandOperands } from '../../chat/command-classifier.js';
-import { isProtectedPath } from './fs.js';
-import { fsPolicyScopeRoots, type FsPathPolicy } from './fs-policy.js';
+import { isProtectedPath, isSensitiveReadPath } from './fs.js';
+import {
+  assertFsPolicyPath,
+  fsPolicyFloorPaths,
+  fsPolicyScopeRoots,
+  type FsPathPolicy,
+} from './fs-policy.js';
 import { containingCheckout } from './git-checkout.js';
 import {
   createNativeProcessController,
@@ -144,8 +150,8 @@ export function createNodeProcessCapability(
         throw error;
       }
       let executable: string;
-      let identity;
-      let cwdIdentity;
+      let identity: BigIntStats;
+      let cwdIdentity: BigIntStats;
       try {
         executable = await realpath(resolve(cwd, selected));
         [identity, cwdIdentity] = await Promise.all([
@@ -161,7 +167,13 @@ export function createNodeProcessCapability(
       const structural =
         command === 'mkdir' || command === 'mv' || command === 'rm' || command === 'rmdir';
       const operandRoot = structural ? cwd : workspace;
-      const admitted = await checkOperandPaths(operandRoot, cwd, inputs, structural);
+      const admitted = await checkOperandPaths(
+        operandRoot,
+        cwd,
+        inputs,
+        structural,
+        config.fsPolicy,
+      );
       let trusted = false;
       if (isAbsolute(selected) && !/\.(?:bat|cmd)$/iu.test(executable)) {
         try {
@@ -186,33 +198,38 @@ export function createNodeProcessCapability(
       const timeoutMs = Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs);
       const ownedArgs = [...args];
       const env = { ...minimalBaseEnv(), ...declaredEnv };
+      const recheck = async (): Promise<void> => {
+        const [current, currentCwd] = await Promise.all([
+          stat(executable, { bigint: true }),
+          stat(cwd, { bigint: true }),
+        ]).catch(() => {
+          throw new ProcessDeniedError(
+            'the executable or working directory changed after inspection',
+          );
+        });
+        if (
+          !current.isFile() ||
+          current.dev !== identity.dev ||
+          current.ino !== identity.ino ||
+          current.size !== identity.size ||
+          current.mtimeNs !== identity.mtimeNs ||
+          current.ctimeNs !== identity.ctimeNs
+        )
+          throw new ProcessDeniedError('the executable changed after it was inspected');
+        if (currentCwd.dev !== cwdIdentity.dev || currentCwd.ino !== cwdIdentity.ino)
+          throw new ProcessDeniedError('the working directory changed after inspection');
+        if (
+          admitted &&
+          !(await checkOperandPaths(operandRoot, cwd, inputs, structural, config.fsPolicy))
+        )
+          throw new ProcessDeniedError('a command operand changed after it was inspected');
+      };
       return {
         facts,
-        dispatch: async (signal) => {
-          throwIfAborted(signal);
-          const [current, currentCwd] = await Promise.all([
-            stat(executable, { bigint: true }),
-            stat(cwd, { bigint: true }),
-          ]).catch(() => {
-            throw new ProcessDeniedError(
-              'the executable or working directory changed after inspection',
-            );
-          });
-          if (
-            !current.isFile() ||
-            current.dev !== identity.dev ||
-            current.ino !== identity.ino ||
-            current.size !== identity.size ||
-            current.mtimeNs !== identity.mtimeNs ||
-            current.ctimeNs !== identity.ctimeNs
-          )
-            throw new ProcessDeniedError('the executable changed after it was inspected');
-          if (currentCwd.dev !== cwdIdentity.dev || currentCwd.ino !== cwdIdentity.ino)
-            throw new ProcessDeniedError('the working directory changed after inspection');
-          if (admitted && !(await checkOperandPaths(operandRoot, cwd, inputs, structural)))
-            throw new ProcessDeniedError('a command operand changed after it was inspected');
-          return runChild({
+        dispatch: (signal) =>
+          runChild({
             executable,
+            argv0: selected,
             args: [...ownedArgs],
             env,
             cwd,
@@ -220,8 +237,8 @@ export function createNodeProcessCapability(
             maxBufferBytes,
             signal,
             nativeProcesses,
-          });
-        },
+            recheck,
+          }),
       };
     },
     spawn: async (command, args, declaredEnv, opts, signal) => {
@@ -254,20 +271,36 @@ async function checkOperandPaths(
   cwd: string,
   operands: readonly string[],
   keepBelowCwd: boolean,
+  policy: FsPathPolicy | undefined,
 ): Promise<boolean> {
+  const protectedPath = (path: string) =>
+    (policy === undefined ? [path] : fsPolicyFloorPaths(policy, path)).some(
+      (view) => isProtectedPath(view) || isSensitiveReadPath(view),
+    );
   return (
     await Promise.all(
       operands.map(async (operand) => {
-        let target = resolve(cwd, operand);
-        if (!pathUnder(workspace, target) || isProtectedPath(target)) return false;
+        const lexical = resolve(cwd, operand);
+        let target = lexical;
+        if (!pathUnder(workspace, lexical) || protectedPath(lexical)) return false;
         for (;;) {
           try {
             const physical = await realpath(target);
-            return (
-              pathUnder(workspace, physical) &&
-              !isProtectedPath(physical) &&
-              (!keepBelowCwd || physical !== cwd || target !== resolve(cwd, operand))
-            );
+            const destination = resolve(physical, relative(target, lexical));
+            if (
+              !pathUnder(workspace, destination) ||
+              protectedPath(destination) ||
+              (keepBelowCwd && destination === cwd)
+            )
+              return false;
+            const identity = await stat(physical);
+            if (
+              !identity.isDirectory() &&
+              (target !== lexical || !identity.isFile() || identity.nlink !== 1)
+            )
+              return false;
+            if (policy !== undefined) assertFsPolicyPath(policy, lexical, destination);
+            return true;
           } catch (error) {
             if (
               typeof error !== 'object' ||
@@ -301,6 +334,8 @@ async function checkOperandPaths(
 
 interface RunChildOptions {
   readonly executable: string;
+  readonly argv0?: string;
+  readonly recheck?: () => Promise<void>;
   readonly args: string[];
   readonly env: Record<string, string>;
   readonly cwd: string;
@@ -346,12 +381,15 @@ async function runChild(opts: RunChildOptions): Promise<ProcessResult> {
 }
 
 async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResult> {
+  throwIfAborted(opts.signal);
   const native = await opts.nativeProcesses.reserve('group').catch((cause: unknown) => {
     if (cause instanceof WindowsTeardownUnavailableError)
       throw new ProcessDeniedError(WINDOWS_TEARDOWN_UNAVAILABLE_MESSAGE);
     throw cause;
   });
   try {
+    throwIfAborted(opts.signal);
+    if (opts.recheck !== undefined) await opts.recheck();
     throwIfAborted(opts.signal);
     native.assertAdmitting();
   } catch (cause) {
@@ -366,6 +404,7 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     let child: ChildProcess;
     try {
       child = spawn(opts.executable, opts.args, {
+        ...(opts.argv0 === undefined ? {} : { argv0: opts.argv0 }),
         cwd: opts.cwd,
         env: opts.env,
         shell: false, // SECURITY: no shell — no metacharacter/quoting injection (the command was authorized by the engine: the allowlist or the person)

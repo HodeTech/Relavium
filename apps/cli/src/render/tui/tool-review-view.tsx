@@ -164,6 +164,8 @@ export function ToolReviewHost(
   );
   const app = useApp();
   const { stdout } = useStdout();
+  const latest = useRef(props);
+  latest.current = props;
   const pending = snapshot.approval;
   const rang = useRef<PendingApproval | undefined>(undefined);
   useEffect(() => {
@@ -179,7 +181,11 @@ export function ToolReviewHost(
       return undefined;
     const write = props.writeControl;
     return armApprovalBell(
-      () => props.store.getSnapshot().approval === pending && stdout.writable && !stdout.destroyed,
+      () =>
+        props.store.getSnapshot().approval === pending &&
+        stdout.writable &&
+        !stdout.destroyed &&
+        latest.current.hasCustody(),
       props.store.approvalConfirmationUntil,
       (sequence) => {
         rang.current = pending;
@@ -188,8 +194,6 @@ export function ToolReviewHost(
     );
   }, [pending, props.store, props.waitClock, props.writeControl, stdout]);
   const ref = useRef<DOMElement | null>(null);
-  const latest = useRef(props);
-  latest.current = props;
   const pageRef = useRef<ReviewPage | undefined>(undefined);
   const [blocked, setBlocked] = useState<typeof review>(undefined);
   const [acknowledgement] = useState(() =>

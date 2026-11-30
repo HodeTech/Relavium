@@ -372,3 +372,38 @@ Remembered decisions from older builds store a keyed digest, a program label and
 `/permissions` marks legacy entries that the program label conclusively classifies as C3. For other
 entries the full C3 check applies when the command is proposed. The grants file keeps its existing
 format.
+
+#### U2 first independent review and corrections
+
+Three reviewers inspected the committed candidate at `14f762c5` across command policy, Git and native
+processes, and the two chat surfaces. The corrections preserve the user's selected permission lifetime.
+They bind verify renewal to the answer and successful dispatch, leave the grant live when a card only
+delivers a saved result, and record a committed Remember that survives cancellation. Prepared commands
+preserve their invocation name and repeat executable, working directory and operand checks after the
+native reservation. The classifier checks the same Go paths that the host admits, and its C1 grammar
+has an independent cross-product oracle and the C2 fact vectors.
+
+Git disables all network transports and lazy object fetching. Status enumerates untracked names,
+checks the read floor and keeps both records of a staged deletion with an untracked replacement. The
+native witness observes preparation groups and keeps the readiness marker on stderr so the porcelain
+parser receives only Git data. The permissions popup gives decision history a scrollable read-only
+report. The bell checks terminal custody and decision timing begins at the first acknowledged frame.
+The production chat test reads the resulting content-free decision from SQLite through the popup port.
+
+The CLI typecheck, scoped lint and 59 native witness tests passed. The broader CLI selection ran 623
+files with 20,339 passes and 13 opt-in skips, exposing three stale assertions in the mode confirmation
+and doctor tests. The corrected focused rerun passed 671 tests across ten files. The local compiled
+artifact passed the normal and bootstrap native witness cohorts. Release-package evidence still needs
+the CI-owned release-complete native inventory.
+
+An isolated tmux server ran the compiled chat in full-screen mode with an offline provider fixture.
+With `bell-action any` and `monitor-bell on`, the waiting approval emitted one standalone BEL at the
+default setting and set tmux's window bell flag. With `attention_bell = false`, the same card emitted
+zero BELs and left the flag clear. Audio and the other named terminals remain unclaimed.
+
+Twenty alternating pairs per first-frame cell on the same macOS host measured p95 changes of +3.558 ms
+for fresh Home, +2.493 ms for warm Home, +3.892 ms for fresh standalone chat and +3.600 ms for warm
+standalone chat against `e6c783be`. Git status still misses its separate 5 ms target. Fifteen pairs with
+the real filesystem path policy and Git 2.54 on a 5,000-file checkout gave a median added wall time of
+6.855 ms clean and 64.565 ms with all files modified. The path floor and checkout preflight remain in
+force. Unit acceptance is open pending the next review and exact-tree checks.

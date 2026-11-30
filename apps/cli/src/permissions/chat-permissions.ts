@@ -3,7 +3,7 @@ import { scrubSecrets } from '@relavium/llm/scrub-secrets';
 import type { ApprovalDecisionRecord } from '@relavium/shared';
 
 import type { SessionCommandApproval } from '../chat/chat-mode.js';
-import { classifyCommand } from '../chat/command-classifier.js';
+import { classifyCommand, type C3Reason } from '../chat/command-classifier.js';
 import type { SessionApprovalDecisions } from '../chat/approval-decision-log.js';
 import { cardScopePhrase } from '../render/tui/tool-review-card.js';
 import type { CommandGrantStore } from './command-grants.js';
@@ -58,7 +58,7 @@ export interface ProjectGrantRow {
   readonly label: string;
   /** `2026-11-19 14:03Z`: the minute, so two grants of one program on one day can be told apart. */
   readonly remembered: string;
-  readonly onceOnly?: string;
+  readonly onceOnly?: C3Reason;
 }
 
 /** A command approved for this session as the sheet lists it: held by its exact argv, shown scrubbed. */
@@ -215,7 +215,7 @@ export function readPermissions(deps: PermissionsDeps): PermissionsSnapshot {
             ok: true,
             rows: listed.grants.map((grant) => {
               const classification =
-                deps.session === undefined
+                deps.session === undefined || (grant.program === 'rm' && grant.args > 0)
                   ? undefined
                   : classifyCommand([grant.program], {
                       cwd: '',

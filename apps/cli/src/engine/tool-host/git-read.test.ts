@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { link, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -58,6 +58,48 @@ describe('typed Git reads (ADR-0154)', () => {
       omittedPaths: 0,
     });
   });
+
+  it('keeps both records for a staged deletion and its untracked replacement', async () => {
+    git('rm', '--cached', 'nested/visible.txt');
+    const host = createNodeGitReadCapability({ workspaceDir: nested });
+    const result = await host.inspect({ op: 'status' });
+    expect(result).toMatchObject({ exitCode: 0, omittedPaths: 0 });
+    expect(result.stdout).toMatch(/^1 D\..*"visible\.txt"$/mu);
+    expect(result.stdout).toMatch(/^\? "visible\.txt"$/mu);
+  });
+
+  it('screens untracked directories by their actual file names', async () => {
+    const folder = join(nested, 'new-folder');
+    await mkdir(folder);
+    await writeFile(join(folder, '.env'), 'withheld fixture');
+    await writeFile(join(folder, 'guide.txt'), 'public fixture');
+    const result = await createNodeGitReadCapability({ workspaceDir: nested }).inspect({
+      op: 'status',
+    });
+    expect(result).toMatchObject({ exitCode: 0, omittedPaths: 1 });
+    expect(result.stdout).toContain('"new-folder/guide.txt"');
+    expect(result.stdout).not.toContain('.env');
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'screens links and protected names when status shares directory metadata',
+    async () => {
+      await Promise.all([
+        ...Array.from({ length: 40 }, (_, index) =>
+          writeFile(join(nested, `visible-${index}.txt`), 'public fixture'),
+        ),
+        writeFile(join(nested, '.env'), 'withheld fixture change'),
+        symlink(join(repo, 'outside.txt'), join(nested, 'outside-link.txt')),
+      ]);
+      await link(join(repo, 'outside.txt'), join(nested, 'linked-file.txt'));
+      const result = await createNodeGitReadCapability({ workspaceDir: nested }).inspect({
+        op: 'status',
+      });
+      expect(result).toMatchObject({ exitCode: 0, omittedPaths: 3 });
+      expect(result.stdout.match(/^\? "visible-\d+\.txt"$/gmu)).toHaveLength(40);
+      expect(result.stdout).not.toMatch(/\.env|outside-link|linked-file/);
+    },
+  );
 
   it('publishes only the admitted diff and stat while keeping their count', async () => {
     await changeAll();

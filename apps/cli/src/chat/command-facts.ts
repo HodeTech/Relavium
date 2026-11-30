@@ -41,6 +41,7 @@ const INTERPRETERS: ReadonlySet<string> = new Set([
   'nodejs',
   'pypy',
   'py',
+  'rscript',
 ]);
 /** The flags that hand an interpreter a program inline. `node build.js` and `python -m pytest` carry none of them. */
 const INLINE_CODE_FLAGS: ReadonlySet<string> = new Set([
@@ -73,7 +74,9 @@ const WRAPPERS: ReadonlySet<string> = new Set([
 ]);
 /** The option-like arguments before the first operand: where an interpreter's own flags live (`python -Bc 'code'`, `node -pe …`). */
 function leadingOptions(rest: readonly string[]): readonly string[] {
-  const end = rest.findIndex((argument) => !argument.startsWith('-') || argument === '-');
+  const end = rest.findIndex(
+    (argument) => !argument.startsWith('-') || argument === '-' || argument === '--',
+  );
   return end < 0 ? rest : rest.slice(0, end);
 }
 
@@ -83,6 +86,7 @@ function givesInlineCode(rest: readonly string[]): boolean {
   return leadingOptions(rest).some(
     (argument) =>
       /^--(?:eval|command|print)=/u.test(argument) ||
+      /^-[ceEpr]./u.test(argument) ||
       (/^-[A-Za-z]{2,}$/u.test(argument) && /[cEepr]/u.test(argument)),
   );
 }
@@ -95,6 +99,14 @@ function stripTrailing(text: string, drop: (character: string) => boolean): stri
   let end = text.length;
   while (end > 0 && drop(text.charAt(end - 1))) end -= 1;
   return text.slice(0, end);
+}
+
+/** The family of a name already normalized to its base program. */
+export function commandFamily(name: string): string {
+  return stripTrailing(
+    name,
+    (character) => character === '.' || (character >= '0' && character <= '9'),
+  );
 }
 
 /** The program's base name, compared case-folded and without a trailing `.exe` (`C:\Tools\Python.EXE` is `python`). */
@@ -119,11 +131,8 @@ export function codeCarrier(argv: readonly string[]): CodeCarrierKind | undefine
   const rest = argv.slice(1);
   if (SHELLS.has(name)) return 'shell';
   // `python3.12`, `node22`, `perl5.36`: the version is not part of the family.
-  const family = stripTrailing(
-    name,
-    (character) => character === '.' || (character >= '0' && character <= '9'),
-  );
-  if (name === 'deno' && rest[0] === 'eval') return 'inline-code';
+  const family = commandFamily(name);
+  if (family === 'deno' && rest[0] === 'eval') return 'inline-code';
   if ((INTERPRETERS.has(name) || INTERPRETERS.has(family)) && givesInlineCode(rest))
     return 'inline-code';
   if (WRAPPERS.has(name)) return 'wrapper';

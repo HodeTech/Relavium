@@ -33,6 +33,7 @@ export const FIXTURE_GIT_STATUS = Object.freeze([
   '--branch',
   '--no-renames',
   '--ignore-submodules=all',
+  '--untracked-files=all',
   '--',
   '.',
 ]);
@@ -199,14 +200,25 @@ export function createNativeSpawnWitness(configuration, spawn) {
           assert.equal(options.env?.GIT_CONFIG_NOSYSTEM, '1');
           assert.equal(options.env?.GIT_TERMINAL_PROMPT, '0');
           assert.equal(options.env?.GIT_OPTIONAL_LOCKS, '0');
+          assert.equal(options.env?.GIT_NO_LAZY_FETCH, '1');
+          assert.equal(options.env?.GIT_ALLOW_PROTOCOL, '');
           const stdout = version
             ? 'git version 2.32.0\n'
             : config.cwd.replaceAll('\\', '/') + '\n\n';
-          return spawn(
+          const child = spawn(
             executable,
             ['-e', 'process.stdout.write(' + JSON.stringify(stdout) + ')'],
             options,
           );
+          assert.ok(Number.isSafeInteger(child.pid) && child.pid > 0);
+          ownedSignalTargets.add(child.pid);
+          if (options.detached) ownedSignalTargets.add(-child.pid);
+          record({
+            operation: 'native-preparation-spawn',
+            pid: child.pid,
+            phase: version ? 'version' : 'checkout',
+          });
+          return child;
         }
         assert.deepEqual(args, FIXTURE_GIT_STATUS);
         const additions = process
@@ -232,7 +244,7 @@ export function createNativeSpawnWitness(configuration, spawn) {
         });
         holdClose(target, 'target');
         let output = '';
-        target.stdout.on('data', (chunk) => {
+        target.stderr.on('data', (chunk) => {
           output += chunk.toString();
           assert.ok(Buffer.byteLength(output) <= 4096);
           if (triggered || !output.includes('RELAVIUM_NATIVE_FIXTURE_READY\n')) return;

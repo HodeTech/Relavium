@@ -912,16 +912,14 @@ Because `@relavium/core` has **zero platform-specific imports**, the engine cann
 
 ## Proposed tools for notes, skills, git inspection and file structure — MVP-5
 
-**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Eight built-in tools join the catalog, taking it from **17 to 25** (unit 2 alone adds `git_inspect`, **17 to 18**; the reviewer of unit 9 adds no tool, so 25 is the total). The
+Unit 2 adds `git_inspect` and hardens `git_status` on `development`. The catalog now has **18** built-ins. The remaining additions bring it to **25** when their units land. The
 decisions are [ADR-0154 (the policy of asking in auto)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md)
 for `git_inspect` and the approval behaviour, [ADR-0153 (Relavium keeps project and global notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md)
 for the note tools, [ADR-0152 (skills are a catalog the model and the user can open)](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md)
 for the skill tools and [ADR-0155 (file changes are snapshotted and can be undone)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md)
-for the file-structure tools; all are Proposed. The builds are MVP-5 units
+for the file-structure tools. The builds are MVP-5 units
 [2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md), [4](../../roadmap/phases/mvp-5/unit-4-notes.md),
-[5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md) and [6](../../roadmap/phases/mvp-5/unit-6-undo.md). Nothing
-below is in code, and none of these tools is in the catalog table above. Every cap, count and fixed text is a design value,
-not a measurement. This page is the catalog's home: the **registry rows** (id, grant, advertise rule, governance class,
+[5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md) and [6](../../roadmap/phases/mvp-5/unit-6-undo.md). The Git tool entries describe the implemented contract; the notes, skills and structural-tool entries describe their designs. This page is the catalog's home: the **registry rows** (id, grant, advertise rule, governance class,
 approval per mode), the argument schemas, the bounds and the fixed result texts of the note and skill tools. Their
 behaviour in full (the quote rule, the capture policy and the auto-save content gate, the confinement steps, the active-set
 caps) is owned by the [notes reference](../cli/notes.md) and the [skills reference](../cli/skills.md), which this page does
@@ -1010,17 +1008,18 @@ exposure. A host without the path floor or a supported Git executable makes the 
 worktree and other writable project roots. Use that same executable for preparation, enumeration and result production.
 Recheck its identity before spawning. The host chooses the Git discovery ceiling at the parent of the admitted checkout
 and owns the base directory and environment. The `git-readonly` profile disables optional locking, pager, hooks,
-fsmonitor, external diff and text conversion, prompts, and operator or system Git configuration. Git's unsafe-owner check
-remains effective. Git below 2.32 is unavailable for both read tools and is reported in `/doctor`. See the
+fsmonitor, external diff and text conversion, prompts, network transports and lazy object fetching, and operator or system
+Git configuration. Git's unsafe-owner check remains effective. Git below 2.32 is unavailable for both read tools and is reported in `/doctor`. See the
 [registry contract](tool-registry.md#proposed-registry-and-host-additions--mvp-5). The
 [Git revision verification reference](https://git-scm.com/docs/git-rev-parse) documents commit resolution.
 
 **Scoped output.**
 
-1. Status uses porcelain v2, NUL records and workspace pathspecs. Verify the Git-reported checkout against the admitted containing repository and the prefix against
+1. Status uses porcelain v2, NUL records, individually listed untracked names and workspace pathspecs. Verify the Git-reported checkout against the admitted containing repository and the prefix against
    the pinned workspace. Normalize paths to workspace-relative literals, screen every path-bearing record and exclude
    any out-of-scope or protected name. Branch headers may contain ordinary untrusted branch metadata. Explicit status
-   paths are checked and narrow the query. [Git status format](https://git-scm.com/docs/git-status#_porcelain_format_version_2)
+   paths are checked and narrow the query. Both records survive when a staged deletion and an untracked replacement
+   refer to the same admitted path. The omission count counts distinct names. [Git status format](https://git-scm.com/docs/git-status#_porcelain_format_version_2)
 2. The fixed log format emits commit metadata without e-mail addresses. The pathspec limits history to the workspace
    or its admitted explicit paths. Treat commit subjects as untrusted text.
 3. Diff and show first list changed names using the same read-only flags, revision endpoints and path semantics as the

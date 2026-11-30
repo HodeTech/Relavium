@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   classifyCommand,
+  commandOperands,
   DEFAULT_VERIFY_SCRIPTS,
   type CommandClassifyContext,
 } from './command-classifier.js';
@@ -113,6 +114,7 @@ const corpus = [
   ['C2', ['pnpm', 'test', '--watch']],
   ['C2', ['pnpm', 'test', '--', '../x.test.ts']],
   ['C2', ['pnpm', 'test', '/outside/fixture']],
+  ['C2', ['pnpm', 'test', '~/fixture']],
   ['C2', ['pnpm', 'test', '.env']],
   ['C2', ['npm', 'run', 'test;', 'curl', 'x']],
   ['C2', ['npm run test; curl x']],
@@ -124,9 +126,12 @@ const corpus = [
   ['C1', ['vitest', 'run']],
   ['C2', ['vitest', 'run', '--reporter=./fixture.js']],
   ['C2', ['pnpm', '--filter', 'web', 'test']],
+  ['C2', ['pnpm', '--dir', '/outside', 'run', 'test']],
+  ['C2', ['pnpm', '-C', '../fixture', 'test']],
   ['C3', ['pnpm', 'exec', 'vitest', 'run']],
   ['C3', ['npm', 'ci']],
   ['C2', ['pnpm', 'run', 'test:unit']],
+  ['C2', ['pnpm', 'run', 'TEST']],
   ['C2', ['pnpm', 'test', '$literal']],
   ['C2', ['pnpm', 'test', '>', 'output']],
   ['C2', ['pnpm', 'test', 'a\nb']],
@@ -137,25 +142,34 @@ const corpus = [
   ['C3', ['git', 'reset', '--hard', 'HEAD~1']],
   ['C3', ['curl', '-s', 'https://example.invalid/health']],
   ['C3', ['/usr/bin/curl', 'x']],
+  ['C3', ['./curl', 'x']],
   ['C3', ['curl', ...Array.from({ length: 20 }, () => 'pad')]],
   ['C3', ['sudo', 'pnpm', 'test']],
   ['C3', ['chown', 'fixture', '.']],
   ['F', ['rm', 'src/old.ts']],
   ['C3', ['rm', '-r', 'src']],
   ['C3', ['rm', '.']],
+  ['C3', ['rm', '../fixture']],
   ['F', ['mkdir', '-p', 'src/new']],
   ['C2', ['mv', 'a', 'b', 'c']],
   ['C1', ['make', 'test']],
   ['C2', ['make', 'test', 'CC=fixture']],
   ['C1', ['go', 'test', './...']],
   ['C2', ['go', 'run', 'main.go']],
+  ['C2', ['go', 'generate', './...']],
   ['C1', ['cargo', 'test', '--workspace']],
   ['C3', ['cargo', 'install', 'fixture']],
   ['C2', ['cargo', 'build', '--manifest-path', 'fixture.toml']],
   ['C1', ['pytest', '-q', 'tests/']],
   ['C2', ['pytest', '-p', 'fixture']],
   ['C1', ['eslint', '.']],
+  ['C1', ['prettier', '--check', '.']],
+  ['C1', ['tsc', '--noEmit']],
+  ['C1', ['ruff', 'check', '.']],
+  ['C1', ['mypy', 'src']],
   ['C2', ['eslint', '--fix', '.']],
+  ['C2', ['prettier', '--write', '.']],
+  ['C2', ['tsc']],
   ['C2', ['ll'], { executableTrusted: false }],
   ['C2', ['pnpm.cmd', 'test']],
   ['C2', ['pnpm', 'test', 'x'.repeat(241)]],
@@ -176,10 +190,18 @@ const corpus = [
   ['C3', ['pip3', 'uninstall', 'fixture']],
   ['C3', ['node', '-e', '1']],
   ['C3', ['bun', 'publish']],
+  ['C3', ['cargo', 'publish']],
+  ['C3', ['gem', 'push']],
+  ['C3', ['twine', 'upload']],
   ['C3', ['git', '-Cproject', 'status']],
   ['C3', ['python3.12', '-c1']],
   ['C3', ['npm.cmd', 'install']],
   ['C3', ['taskkill.exe']],
+  ['C3', ['icacls.exe']],
+  ['C3', ['reg.exe']],
+  ['C3', ['schtasks.exe']],
+  ['C3', ['robocopy.exe']],
+  ['C2', ['vitest', 'watch']],
   ['C2', ['vitest', 'dev']],
   ['C2', ['pnpm', 'test', 'src/test.ts'], { operands: 'protected' }],
 ] as const;
@@ -191,8 +213,186 @@ it.each(corpus.map(([expected, argv, overrides]) => ({ expected, argv, overrides
   },
 );
 
+// Independent positive grammar for G-1 through G-8. It shares only the public input/output contract.
+const oracleRules: readonly {
+  programs: string[];
+  prefix: string[];
+  limit: number;
+  minimum?: number;
+  separator?: boolean;
+  flags?: string[];
+  go?: boolean;
+}[] = [
+  { programs: ['npm', 'pnpm', 'yarn', 'bun'], prefix: ['test'], limit: 8, separator: true },
+  ...['test', 'lint', 'typecheck', 'type-check', 'check', 'build'].map((script) => ({
+    programs: ['npm', 'pnpm', 'yarn', 'bun'],
+    prefix: ['run', script],
+    limit: 8,
+    separator: true,
+  })),
+  { programs: ['vitest'], prefix: ['run'], limit: 8 },
+  { programs: ['jest'], prefix: [], limit: 8, flags: ['--runInBand', '--silent'] },
+  { programs: ['pytest'], prefix: [], limit: 8, flags: ['-q', '-x', '-v'] },
+  { programs: ['go'], prefix: ['test'], limit: 8, go: true },
+  ...['test', 'check', 'clippy', 'build'].map((verb) => ({
+    programs: ['cargo'],
+    prefix: [verb],
+    limit: 0,
+    flags: ['--workspace', '--all-targets', '--release', '--locked'],
+  })),
+  { programs: ['tsc'], prefix: ['--noEmit'], limit: 0 },
+  { programs: ['tsc'], prefix: ['--noEmit', '-p'], minimum: 1, limit: 1 },
+  { programs: ['eslint', 'mypy'], prefix: [], limit: 8 },
+  { programs: ['ruff'], prefix: ['check'], limit: 8 },
+  { programs: ['prettier'], prefix: ['--check'], limit: 8 },
+  ...['test', 'check', 'lint', 'build'].map((target) => ({
+    programs: ['make'],
+    prefix: [target],
+    limit: 0,
+  })),
+];
+
+function oracleOperand(value: string, go: boolean): boolean {
+  if (go) {
+    if (value === './...') return true;
+    if (!value.startsWith('./')) return false;
+    const path = value.endsWith('/...') ? value.substring(0, value.length - 4) : value;
+    if (path.length === 2 || path.includes('...')) return false;
+  }
+  const components = value.toLowerCase().split('/');
+  return (
+    /^[a-z0-9_.][a-z0-9_./-]*$/iu.test(value) &&
+    components.every((part) => part !== '..' && part !== '.env' && part !== '.git')
+  );
+}
+
+function oracleAdmitsVerify(argv: readonly string[], facts: CommandClassifyContext): boolean {
+  if (!facts.executableTrusted || facts.operands !== 'admitted' || argv.length > 16) return false;
+  if (
+    argv.some(
+      (value) =>
+        value.length > 240 ||
+        [...value].some((character) => {
+          const code = character.charCodeAt(0);
+          return code < 32 || (code >= 127 && code <= 159);
+        }),
+    )
+  )
+    return false;
+  return oracleRules.some((rule) => {
+    if (!rule.programs.some((program) => argv[0] === program)) return false;
+    if (!rule.prefix.every((expected, index) => argv[index + 1] === expected)) return false;
+    const tail = argv.slice(1 + rule.prefix.length);
+    const parameters = rule.separator === true && tail[0] === '--' ? tail.slice(1) : tail;
+    const operands = parameters.filter((parameter) => !rule.flags?.includes(parameter));
+    return (
+      operands.length >= (rule.minimum ?? 0) &&
+      operands.length <= rule.limit &&
+      operands.every((value) => oracleOperand(value, rule.go === true))
+    );
+  });
+}
+
+it('never admits verify outside the independent grammar on the cross-product and corpus perturbations', () => {
+  const programs = [...new Set(oracleRules.flatMap(({ programs }) => programs))];
+  const verbs = [
+    ...new Set(oracleRules.flatMap(({ prefix }) => [prefix.join(' '), '', 'watch', 'unknown'])),
+  ];
+  const suffixes = [
+    ...new Set(oracleRules.flatMap(({ flags }) => flags ?? [])),
+    'src/a',
+    './...',
+    '--',
+    '--unknown',
+    '-p',
+    '..',
+    '.env',
+  ];
+  const verify = (argv: readonly string[], facts: CommandClassifyContext): void => {
+    if (classifyCommand(argv, facts).class === 'C1')
+      expect(oracleAdmitsVerify(argv, facts), JSON.stringify(argv)).toBe(true);
+  };
+  for (const program of programs) {
+    for (const verb of verbs) {
+      for (const suffix of suffixes)
+        verify([program, ...verb.split(' ').filter(Boolean), suffix], context);
+    }
+  }
+  for (const [, argv, overrides] of corpus) {
+    const facts = { ...context, ...overrides };
+    verify(argv, facts);
+    for (let index = 0; index < argv.length; index++) {
+      for (const perturbation of ['..', '=', '-', '\n', 'x'.repeat(241), 'ℓ']) {
+        verify(
+          argv.map((original, position) =>
+            position === index ? perturbation + original : original,
+          ),
+          facts,
+        );
+      }
+    }
+  }
+});
+
+it.each([
+  [['ls', '-la'], false, false, false],
+  [['git', 'log', '--oneline'], false, false, false],
+  [['git', 'tag', 'v1.2.0'], false, false, true],
+  [['git', 'commit', '-m', 'fix rounding'], true, false, true],
+  [['git', 'add', '-A'], true, false, true],
+  [['git', 'merge', 'feature'], true, true, true],
+  [['make', 'release'], true, true, true, 'release'],
+  [['pnpm', 'run', 'seed'], true, true, true, 'seed'],
+  [['python3', 'tools/gen.py', '--out', 'build/x.json'], true, true, true, 'gen.py'],
+  [['python3', '-u', 'tools/gen.py'], true, true, true, 'gen.py'],
+  [['python3', '--unknown', 'tools/gen.py'], true, true, true],
+  [['node', 'scripts/migrate.js'], true, true, true, 'migrate.js'],
+  [['just', 'deploy'], true, true, true, 'deploy'],
+  [['./bin/tool'], true, true, true],
+  [['mytool', '--flag'], true, true, true],
+  [['npm', 'run', 'a b'], true, true, true],
+] as const)(
+  'derives the documented C2 facts for %j',
+  (...[argv, runsProjectCode, writesWorkspace, writesGit, script]) => {
+    expect(classifyCommand(argv, context)).toEqual({
+      class: 'C2',
+      protectedPath: false,
+      facts: {
+        runsProjectCode,
+        writesWorkspace,
+        writesGit,
+        ...(script === undefined ? {} : { script }),
+      },
+    });
+  },
+);
+
 it('requires a known executable and physically checked operands for F', () => {
   const argv = ['rm', 'src/fixture'];
   expect(classifyCommand(argv, { ...context, executableTrusted: false }).class).toBe('C3');
   expect(classifyCommand(argv, { ...context, operands: 'unknown' }).class).toBe('C3');
+});
+
+it.each(['./pkg...', './pkg/.../sub', './pk...g/...'])(
+  'leaves unsupported Go wildcard %s outside the verify kind',
+  (operand) => {
+    const argv = ['go', 'test', operand];
+    expect(classifyCommand(argv, context).class).toBe('C2');
+    expect(commandOperands(argv)).toEqual([]);
+  },
+);
+
+it('classifies the documented Go subtree and checks its base', () => {
+  const argv = ['go', 'test', './...', './pkg/...'];
+  expect(classifyCommand(argv, context).class).toBe('C1');
+  expect(commandOperands(argv)).toEqual(['.', './pkg']);
+});
+
+it.each([
+  [['git', 'branch', '--quiet', '-D', 'fixture'], 'destructive'],
+  [['bun', '-e1'], 'carrier'],
+  [['osascript', '-e1'], 'carrier'],
+  [['deno2.1', 'eval', 'fixture'], 'carrier'],
+] as const)('keeps the documented %j shape once-only', (argv, c3Reason) => {
+  expect(classifyCommand(argv, context)).toMatchObject({ class: 'C3', c3Reason });
 });

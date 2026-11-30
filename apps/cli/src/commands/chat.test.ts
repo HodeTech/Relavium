@@ -66,6 +66,7 @@ import { EXIT_CODES } from '../process/exit-codes.js';
 import type { GlobalOptions } from '../process/options.js';
 import { ChatApp, selectChatDriver } from '../render/tui/chat-ink.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
+import { toolReviewPage } from '../render/tui/tool-review-model.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { MAX_CATALOG_FILES } from '../workflows/catalog.js';
 import { formatTurnSummary, errorRecoveryHint } from '../render/tui/chat-projection.js';
@@ -1226,9 +1227,28 @@ describe('chatCommand', () => {
               session: true,
               remember: true,
             });
+            const review = ctx.store.getSnapshot().review;
+            if (review === undefined) throw new Error('Expected the approval card');
+            ctx.store.acknowledgeReviewFrame(review, toolReviewPage(review, 80, 24));
             ctx.store.answerApproval({ outcome: 'approve', scope: 'always' }); // "this session"
             await turn;
+            await vi.waitFor(() => {
+              expect(port.load().decisions).toMatchObject({
+                total: 1,
+                dropped: 0,
+                rows: [
+                  {
+                    answer: 'approve',
+                    scope: 'session',
+                    commandClass: 'C2',
+                    toolLabel: 'run_command',
+                  },
+                ],
+              });
+            });
             const listed = port.load();
+            expect(listed.decisions?.rows[0]?.latencyMs).toBeTypeOf('number');
+            expect(JSON.stringify(listed.decisions)).not.toMatch(/--version|Run node/);
             expect(listed.project).toMatchObject({
               ok: true,
               rows: [{ label: 'npm, 1 argument' }],

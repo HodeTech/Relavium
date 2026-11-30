@@ -186,7 +186,7 @@ A sheet opens with **one rule**, built by `sheetRule(label, clock, width)` in [`
 
 | Card | Rule label | Clock |
 | --- | --- | --- |
-| Approval (a file edit and a command) | `Approval needed` | yes |
+| Approval (a file edit, a command, a network, OS or MCP action) | `Approval needed · <mode> mode` | yes |
 | The agent's question | `Question from the agent · not an approval` | yes |
 | The continue checkpoint | `Checkpoint` | yes |
 | The run gate and the budget gate (on the Home) | `Waiting for you`, then `Run gate` once nothing waits | only while it waits |
@@ -299,8 +299,7 @@ Also update the page that owns the surface (§ See also), never this page's tabl
 [4](../../roadmap/phases/mvp-5/unit-4-notes.md), [5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md),
 [6](../../roadmap/phases/mvp-5/unit-6-undo.md), [7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md),
 [8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) and [9](../../roadmap/phases/mvp-5/unit-9-reviewer.md); the milestone is
-[mvp-5.md](../../roadmap/phases/mvp-5.md). **Nothing here is built and nothing was run.** The tables above describe the built language; this section is
-what changes in them, and a row here becomes a row there when its unit lands. It adds **no surface class, no group and no glyph**: the language stays two
+[mvp-5.md](../../roadmap/phases/mvp-5.md). Unit 2 supplies the mode label and the approval reason and kind rows. The rest follows the owning units. It adds **no surface class, no group and no glyph**: the language stays two
 kinds of surface (popup and sheet) plus status segments and notifications, and every new surface exists inline with the same content and keys. Names marked
 *(proposed — OD-SLn)* are the smallest reasonable choice where the decisions are silent; the owning unit's design review fixes them, and [the list at the end of this section](#open-decisions-of-this-section) defines each id.
 

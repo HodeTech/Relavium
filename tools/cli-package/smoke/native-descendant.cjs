@@ -23,5 +23,5 @@ appendFileSync(
   { mode: 0o600 },
 );
 process.send('ready');
-process.stdout.write('RELAVIUM_NATIVE_FIXTURE_READY\n');
+process.stderr.write('RELAVIUM_NATIVE_FIXTURE_READY\n');
 setInterval(() => {}, 1000);

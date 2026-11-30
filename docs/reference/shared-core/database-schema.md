@@ -1539,7 +1539,8 @@ Byte/format verification and exact host shapes live in the
 
 ## Proposed approval-decision and active-context tables — MVP-5
 
-**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Four additions, each owned by a Proposed ADR and built by one MVP-5 unit:
+The prompt-cache counters and approval decisions are implemented on `development`. Active context and reviewer
+outcomes follow their owning units.
 
 | Addition | Decision | Build |
 |----------|----------|-------|
@@ -1548,7 +1549,8 @@ Byte/format verification and exact host shapes live in the
 | table `session_active_context` | [ADR-0152 (skills are a catalog the model and the user can open)](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) | [unit 5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md) |
 | one nullable column `reviewer` on `approval_decisions`, and the scope value `reviewer_pass`: **created with the table** (no second migration, no rebuild) | [ADR-0158 (a second model may approve what auto would ask and can never refuse or grant)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) | created by [unit 2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md), written by [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) |
 
-The cache counters are in `packages/db/src/schema.ts` as of migration `0024`. The remaining DDL blocks are the **shape** the
+The cache counters and approval decisions are in `packages/db/src/schema.ts` as of migrations `0024` and `0025`.
+The DDL blocks below describe the **shape** each
 unit implements, not the generated migration (drizzle-kit writes that). Vocabularies are closed lists written from the code's
 own constants, as the tables above do. Where this page picks a value the proposed design leaves open, it says
 *(proposed — OD-D…)* and the unit's design review confirms it.
@@ -1631,8 +1633,9 @@ C3 carrier, network, privilege, destructive or install) are owned by ADR-0154 an
 **Write rule** (owned by ADR-0154 §7). The row is written from inside `confirmFor`, the one choke point every governed
 dispatch passes, after the decision is fixed and before it returns to the registry, by a required decision-log port. The
 write is best effort and never changes the outcome; a failure is counted and told once per session in `/permissions`. A call
-cancelled before an answer is not recorded; an `Esc` at the card is recorded as a user rejection. A refusal that repeats an
-identical call within a turn (the "repeat" text of ADR-0117) is not a new decision and writes no row *(proposed — OD-D2)*.
+cancelled before an answer is not recorded. A committed Remember surviving cancellation is recorded. An `Esc` at the
+card is recorded as a user rejection. A repeated refusal of an identical call within the same turn
+(the "repeat" text of ADR-0117) reuses the original decision (OD-D2).
 
 **Retention: at most 5,000 rows per database, oldest first.** The prune runs at session start and on every 100th insert, so
 the table can reach 5,100 rows before it is cut back. The cut is one statement, for example

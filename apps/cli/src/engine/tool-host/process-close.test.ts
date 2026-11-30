@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -10,7 +10,11 @@ import {
   nativeProcessesForInvocation,
   type NativeProcessController,
 } from '../../process/native-process-owner.js';
-import { createNodeProcessCapability, ProcessCapabilityError } from './process.js';
+import {
+  createNodeProcessCapability,
+  ProcessCapabilityError,
+  ProcessDeniedError,
+} from './process.js';
 
 vi.mock('node:child_process', { spy: true });
 const native = await vi.importActual<typeof import('node:child_process')>('node:child_process');
@@ -78,6 +82,26 @@ function start(signal?: AbortSignal): Promise<unknown> {
 }
 
 describe('native child resource lifetime after an error (ADR-0103)', () => {
+  it('validates the prepared executable after acquiring the native reservation', async () => {
+    const real = nativeProcessesForInvocation(createCliInvocation());
+    if (real === undefined) throw new Error('explicit invocation missing');
+    const path = join(workspace, 'fixture');
+    await writeFile(path, 'fixture contents');
+    const nativeProcesses: NativeProcessController = {
+      ...real,
+      reserve: async (kind) => {
+        const reservation = await real.reserve(kind);
+        await writeFile(path, 'replacement fixture contents');
+        return reservation;
+      },
+    };
+    const capability = createNodeProcessCapability({ workspaceDir: workspace, nativeProcesses });
+    const command = await capability.prepareCommand?.(path, [], {}, {});
+    if (command === undefined) throw new Error('Expected the prepared fixture');
+    await expect(command.dispatch()).rejects.toBeInstanceOf(ProcessDeniedError);
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
   it('rejects only after the actual native child and stdio close', async () => {
     const capture = captureChild();
     const call = start().catch((error: unknown) => error);

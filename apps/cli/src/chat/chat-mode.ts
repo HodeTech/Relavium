@@ -315,9 +315,10 @@ export class ApprovalCache {
    * longer runs unasked in `auto`, because the write may have changed what the command does (`package.json`'s `test` script, a
    * Makefile). A session approval of the exact argv, which the person gave knowingly, is not affected.
    */
-  noteWrite(): boolean {
-    const wasLive = this.verifyKind() === 'live';
+  noteWrite(pauseVerify = true): boolean {
     this.#wrote = true;
+    if (!pauseVerify) return false;
+    const wasLive = this.verifyKind() === 'live';
     this.#writeEpoch += 1;
     this.#lastWriteAt = Date.now();
     if (wasLive) this.#pausedAt = this.#lastWriteAt;
@@ -638,7 +639,7 @@ async function rememberCommand(
     deps.notify?.(
       'Remembered for this project, but the call was cancelled. /permissions lists it and takes it back.',
     );
-    throwIfAborted(signal);
+    return { scope: 'always', grantId: written.id };
   }
   if (written.ok) {
     deps.notify?.(
@@ -702,7 +703,6 @@ async function askAboutCommand(
       grants?.remember !== undefined &&
       grants.canRemember?.(argv).ok === true,
   });
-  const epoch = deps.cache.writeEpoch;
   const why = commandWhy(trace, classification, deps.cache, facts, savedResult);
   const answer = await promptDecision(
     deps,
@@ -718,6 +718,7 @@ async function askAboutCommand(
   let scope = answer.scope;
   if (scope === 'kind') {
     if (facts.offers.kind !== 'verify') return { outcome: 'approve' };
+    const epoch = deps.cache.writeEpoch;
     trace.scope = 'kind';
     return {
       outcome: 'approve',
@@ -780,7 +781,7 @@ function confirmFor(mode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHook {
     };
     const decision = await modeDecision(request, deps, trace, argv, signal, live);
     if (decision.outcome === 'approve' && request.action === 'fs_write') {
-      if (deps.cache.noteWrite())
+      if (deps.cache.noteWrite(live?.preview.kind !== 'saved-result'))
         deps.notify?.('A file was written: verify commands ask again in this chat.');
       deps.commandGrants?.noteFileWrite?.();
     }
@@ -806,6 +807,8 @@ function confirmFor(mode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHook {
         // A measurement port is advisory. Its failure cannot alter a settled approval.
       }
     }
+    // A committed Remember remains a settled decision even when the call is cancelled.
+    if (trace.scope === 'remember') throwIfAborted(signal);
     return decision;
   };
 }

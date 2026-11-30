@@ -136,6 +136,54 @@ describe('opening', () => {
   });
 });
 
+describe('recent approval decisions', () => {
+  it.each([{ session: [] }, { session: FULL.session ?? [] }])(
+    'opens a scrollable report independently of the grants ($session)',
+    ({ session }) => {
+      const { port, withdraw } = fakePort({
+        project: { ok: true, rows: [] },
+        session,
+        decisions: {
+          rows: Array.from({ length: 20 }, (_, index) => ({
+            turnIndex: 21 - index,
+            createdAt: Date.UTC(2026, 10, 30, 12, 21 - index),
+            mode: 'ask',
+            actionClass: 'process',
+            toolLabel: 'run_command',
+            commandClass: 'C2',
+            answer: 'approve',
+            scope: 'once',
+            denialClass: null,
+            latencyMs: 600,
+          })),
+          total: 23,
+          dropped: 0,
+        },
+      });
+      const popup = opened(port);
+      popup.press('r');
+      popup.host.shown(popup.host.getSnapshot());
+      expect(popup.step()).toBe(PERMISSIONS_STEP.decisions);
+      const report = popup.content();
+      expect(report?.kind).toBe('report');
+      if (report?.kind !== 'report') throw new Error('Expected a report');
+      expect(report.lines[0]).toBe('20 of 23 decisions · newest first');
+      expect(report.lines.at(-1)).toContain('12:02 UTC');
+      expect(popup.highlighted()).toBeUndefined();
+      popup.clock.advance(600);
+      popup.press('', { end: true });
+      const frame = popup.host.getSnapshot().frame;
+      if (frame === undefined) throw new Error('Expected the popup to be open');
+      expect(currentStep(frame).state.offset).toBeGreaterThan(0);
+      popup.press('d');
+      popup.press('', ENTER);
+      expect(withdraw).not.toHaveBeenCalled();
+      popup.press('', ESC);
+      expect(popup.step()).toBe(PERMISSIONS_STEP.list);
+    },
+  );
+});
+
 describe('a withdrawal: [d], then Enter through the host’s guard', () => {
   it('`[d]` arms the highlighted row’s line, which names it; Enter 800 ms after the line was seen withdraws exactly it, by identity', () => {
     const { port, withdraw, load } = fakePort();
