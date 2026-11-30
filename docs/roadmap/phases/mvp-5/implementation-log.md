@@ -677,6 +677,10 @@ disclosure findings tightened the order of filename and target scrubbing and cla
 the consent sheet's model limit is conditional. A later first applicable model can change the
 estimate. The full size and held fingerprint still identify the source being approved.
 
+The first measurement after that correction found that repeatedly scrubbing the omission
+footer's path labels exceeded the 0.2 ms budget-algorithm target. Discovery now computes the
+same bounded label once on each checked source. Budget fitting and request projection reuse it.
+
 ### U8 preliminary checkpoint evidence
 
 On the maintainer machine, arm64 macOS 27.0.1 build 26A434, a temporary HOME, workspace, scratch,
