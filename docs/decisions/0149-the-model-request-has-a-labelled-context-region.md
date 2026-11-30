@@ -271,3 +271,7 @@ Nothing in this ADR was built, run or measured. The 25% ceiling, the 300-token e
 ## Acceptance
 
 The session contract's pin list is the canonical one (capture once, never persisted, placement, the gating table, the recognition list, the required-key compile test and one test per call site). This ADR adds: the sanitiser corpus (tag, right-to-left override, zero-width space, C0, C1, lone CR, lone surrogate, and a set of emoji ZWJ, skin-tone, keycap and flag sequences left unchanged) with idempotence and expansion bounds; the class-table drift test against the running engine's properties; the budget applied after sanitising; the region ceiling and the shed order, with a small-window case that compaction can still satisfy; the summariser canary; a single-producer pin; the attribute-name allowlist (no consent word); `memory: none` sending neither region nor tail on the wire of every adapter; and a mutation that removes the required key's propagation at each hop and fails the surface-level tests. The unit is a rigor increment with a separate security sitting that covers the sanitiser and the carrier.
+
+> **Implementation clarification (2026-11-30).** The idempotence test in §7 applies when the
+> already-sanitised text fits the input limit. Escapes can expand the result beyond that limit.
+> Apply the input cap before scanning raw text and sanitise each source once before framing.

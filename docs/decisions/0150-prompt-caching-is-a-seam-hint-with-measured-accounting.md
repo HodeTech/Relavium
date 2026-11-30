@@ -192,3 +192,8 @@ Recorded as dated blockquotes when this ADR is Accepted:
 ## Acceptance
 
 The seam page's conformance list is canonical for the wire (a directive with `enabled: true` and one marked part, the TTL on both, no `cache_control` anywhere with `enabled: false` by a recursive scan, byte-equal bodies for the ignoring adapters, the marker refused or dropped by the session and durable schemas, ownership and failover). This ADR adds: the order of P1 to P6 visible in the log; the tier-write cost test and the money-guard run; the no-write-rate eligibility test; the strict-cap estimate test with no widened literal; a scripted two-request session whose second `cost:updated` carries `cacheReadTokens`; the baseline report with request and attempt counts asserted; the 90% scripted test with its honest title; the three-policy comparison; a test that marker 1 sits at the end of the stable block when one exists and at the end of the region otherwise, and that a change in a section after it leaves marker 1's entry readable; the churn table and the prefix-identity pin; a surface-level test per call site that `prompt_cache` reaches the request; and the control pins of the wire-conformance tool, run explicitly with their mutation checks. The unit is a rigor increment; its separate security sitting covers the stripping of the marker from durable schemas.
+
+> **Implementation clarification (2026-11-30).** P3's cache-aware estimate also covers the one-microcent
+> rounding difference between the combined input estimate and up to three disjoint, rounded input
+> classes. Both admission and quote use the same kernel. The selected rate and `non_cached` basis
+> are recorded as specified above.

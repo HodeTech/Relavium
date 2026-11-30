@@ -1167,6 +1167,15 @@ gate that decides what is ever sent (including the rule that the reviewer is idl
 ["When a review is mandatory"](#when-a-review-is-mandatory) from the date its unit lands: the model-bound sanitiser, the consent ledger and baselines, the instruction-path floor, the command classifier or its C3 table,
 the kind grant, the decision record, the undo capture and restore, the confinement provider, the quote check and the auto-save content gate, the Notes, rule and skill stores, and the reviewer's prompt, input builder, parser and class gate. Adding those names to that list is part of the unit that lands them.
 
+#### U1 model-bound context
+
+Review changes to the model-bound sanitiser, provenance frame, capture port and request projection
+together. The [session contract](../reference/contracts/agent-session-spec.md#proposed-context-region-tail-observation-and-session-events--mvp-5)
+owns the Unicode treatment, one-capture boundary, first-send disclosure and durable exclusions.
+The review checks the class table against runtime Unicode, verifies that the provider gets user-role
+context and exercises the transcript, snapshot, export and compaction canaries. The carrier gives
+the model advisory text. Tool authority remains with the session policy.
+
 **Recorded exposure: `auto` keeps egress, OS and MCP actions silent (R5, D90).** In `auto`, network calls (`http_request`, `web_search`, `mcp_call`), ambient OS actions (`read_clipboard`, `notify`) and every
 discovered MCP tool are **approved without a card**. A prompt-injected model that holds any such tool can send data out, or change something outside the machine, with no card. Today that means every tool of an MCP server
 the operator registered and consented to start, and any network or clipboard tool an authored agent grants; the built-in default grant holds neither, so a person who has registered no MCP server and uses the built-in agent
@@ -1246,7 +1255,8 @@ traversal, a duty the pure engine delegates to each host**, **the CLI chat input
 read path, the `!`-shell `runUserCommand` boundary, the `[chat].allowed_commands` set, or the read-side
 confidentiality floor (`isSensitiveReadPath`) ([ADR-0061](../decisions/0061-cli-input-layer-file-injection-and-shell-escape.md)); the remembered-command grant store and the command card
 ([ADR-0118](../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md), [command-permissions.md](../reference/cli/command-permissions.md))**,
-node `tools:` narrowing or `secret`-typed input handling, prompt/tool-call construction, **media byte delivery (`read_media` /
+node `tools:` narrowing or `secret`-typed input handling, prompt/tool-call construction, **the U1 model-bound
+sanitiser and context carrier** ([review scope](#u1-model-bound-context)), **media byte delivery (`read_media` /
 Range / upload) and the media `url` carrier**, the DB encryption path, or a new dependency. For
 **managed mode**, also: the gateway authn/z path, key-pool selection, the metering/billing
 path, and the master-key vault. When in doubt, run the checklist.

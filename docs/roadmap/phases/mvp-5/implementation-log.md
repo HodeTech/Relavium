@@ -255,6 +255,25 @@ confirms that already-sanitized text is stable when it fits the supplied limit.
   attempts. Report the nearest-rank p50 and p95 of each arm and the paired differences, including
   the range of those differences. Preserve the first-paint samples separately from build timings.
 
+### Cumulative D64 review and corrections
+
+The fresh cumulative reviews of `73408b49..94c762a6` covered the engine, all CLI entry points,
+the installed SDKs and migrated SQLite with receipt rollback and retry. The review reproduced
+three product findings and a wire-regression proof gap. The gate on that candidate was stopped
+when the findings required another code change.
+
+| Finding | Correction and regression proof |
+|---|---|
+| Local Anthropic validation could emit the first-send notice before a request reached the SDK. | `2a047548` observes native handoff. The offline stream test refuses an unsupported temperature with zero transport calls or dispatch observations, then sees one observation and a successful dispatch for a valid request. |
+| `/cost` could show the pre-strip input size after a fallback removed a provider's signed history. | `2a047548` uses the actual selected owned request for composition. The test checks both dispatched requests against the estimator and keeps the conservative pre-egress quote unchanged. |
+| Separate cache-class rounding could exceed the reservation by one microcent. | `e8959a8b` retains the recorded rate and supplies the rounding margin in the common admission and quote kernel. The test uses the measured split and refuses a cap one microcent below the settled charge. |
+| The replay oracle accepted JSON-equivalent payloads without proving equal serialized bytes. | `fd96869e` captures both bodies, including an unmarked baseline without the cache hint, and compares all six ignoring-provider paths byte for byte within the existing 32-case fixture. |
+
+`ab723a93` shares the explicit Unicode class source between model-bound sanitising and terminal-only
+folding. The exhaustive runtime parity check pins the terminal class across all code points while the
+sanitiser keeps its separate tag, Braille and emoji treatment. The [security standard](../../../standards/security-review.md#u1-model-bound-context)
+now links the required review boundaries.
+
 ### Catalog approval evidence
 
 The models.dev sync proposed the following additions to the published catalog. The table shows the

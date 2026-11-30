@@ -244,6 +244,7 @@ interface LlmInvocationOptions {
   readonly retainWork: <T>(factory: () => Promise<T>) => Promise<T>;
   readonly beforeNativeRetry?: (error: LlmError) => Promise<void>;
   readonly nativeInvocationStarted?: () => void;
+  readonly chatDispatched?: () => void; // observational notification after handoff to the adapter's transport
 }
 
 interface LlmProvider {
@@ -1790,6 +1791,10 @@ Both the catalog and the effective pricing row must identify the selected provid
 to eligible candidates and omits it for other candidates. The latter ignore the positional
 markers. Usage accounts for any new write at the selected provider.
 
+A native chat adapter notifies the chain at the transport handoff after local preparation. This
+notification carries the selected owned request so that composition reflects any fallback-time removal
+of reasoning or tool signatures. It is process-local and independent of admission and usage settlement.
+
 ### Engine-side policy this contract assumes
 
 Owned by ADR-0150, restated only so the conformance tests below are well defined.
@@ -1823,6 +1828,8 @@ measured by the harness. A row with both counts at zero is not evidence that cac
    rate would bill its cache writes at zero. Cache control is therefore lowered only for a model whose row states a
    write rate (and, where it has tiers, a tier rate). Otherwise the request goes out without it, whatever `cache` says
    *(OD-C2: the smallest rule that keeps a money path from billing a written token at zero)*.
+   The cache-aware reservation allows one additional microcent for independent net, read and write rounding
+   when the estimated input can split into multiple charged classes. The reported rate basis is unchanged.
 3. A one-hour write is priced differently from a five-minute write, and the seam keeps one write class. Until the catalog
    carries a rate that prices a one-hour write, the engine never sends `ttl: '1h'`; the operator setting then resolves to
    `'5m'` and the host says so *(OD-C1; wording is the unit's)*.
