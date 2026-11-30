@@ -272,6 +272,16 @@ export function cost(modelId: string, usage: Usage, overlay?: PricingOverlay): M
   return costSnapshot(modelId, snapshotAccountableUsage(modelId, usage), overlay);
 }
 
+/** Eligible cache rates are whole microcents. Keep their half-up rounding exact at large values. */
+export function roundedCacheTokenCharge(tokens: number, rate: number): number {
+  const scaled = tokens * rate;
+  if (Number.isSafeInteger(scaled) || !Number.isInteger(tokens) || !Number.isSafeInteger(rate)) {
+    return Math.round(scaled / TOKENS_PER_MTOK);
+  }
+  const units = BigInt(TOKENS_PER_MTOK);
+  return Number((BigInt(tokens) * BigInt(rate) + units / 2n) / units);
+}
+
 function costSnapshot(modelId: string, usage: Usage, overlay?: PricingOverlay): MediaCost {
   const p = priceModel(modelId, overlay);
   const cacheReadTokens = usage.cacheReadTokens ?? 0;
@@ -281,15 +291,18 @@ function costSnapshot(modelId: string, usage: Usage, overlay?: PricingOverlay): 
   const rates = ratesFor(p, usage.inputTokens + cacheReadTokens + cacheWriteTokens);
   const perClass = (tokens: number, ratePerMtok: number): number =>
     Math.round((tokens * ratePerMtok) / TOKENS_PER_MTOK);
+  const promptCharge = hasCachePrice(rates.input, rates.cachedInput, rates.cacheWrite)
+    ? roundedCacheTokenCharge
+    : perClass;
   // Media is a DISJOINT addend (1.AF/D17, ADR-0044 §3) — priced per image / audio-second / video-second,
   // never mixed into the token cost path, so the cumulative figure folds realized media spend.
   const media = mediaCost(p, usage.mediaUnits);
   return {
     microcents:
-      perClass(usage.inputTokens, rates.input) +
+      promptCharge(usage.inputTokens, rates.input) +
       perClass(usage.outputTokens, rates.output) +
-      perClass(cacheReadTokens, rates.cachedInput) +
-      perClass(cacheWriteTokens, rates.cacheWrite) +
+      promptCharge(cacheReadTokens, rates.cachedInput) +
+      promptCharge(cacheWriteTokens, rates.cacheWrite) +
       media.microcents,
     unpricedModalities: media.unpricedModalities,
   };

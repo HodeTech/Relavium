@@ -15,6 +15,7 @@ export type {
 
 import {
   priceModel,
+  roundedCacheTokenCharge,
   worstCaseRateBasis,
   worstCaseRates,
   type MediaCost,
@@ -99,9 +100,11 @@ export function estimateResolvedRequestCost(
   }
   const media: MediaEstimateBasis[] = [];
   const gaps = new Set<MediaBilledModality>();
+  const inputCharge = cacheWritePossible
+    ? roundedCacheTokenCharge(Math.ceil(inputTokensEstimate), inputRate)
+    : Math.round((inputTokensEstimate * inputRate) / TOKENS_PER_MTOK);
   let amount =
-    Math.round((inputTokensEstimate * inputRate) / TOKENS_PER_MTOK) +
-    Math.round((outputTokensReservation * selected.rates.output) / TOKENS_PER_MTOK);
+    inputCharge + Math.round((outputTokensReservation * selected.rates.output) / TOKENS_PER_MTOK);
   // Realized usage rounds the net, read and write classes separately. Their sum can be
   // one microcent above rounding the same prompt once, even at the maximum input rate.
   if (cacheWritePossible && inputTokensEstimate >= 2 && inputRate > 0) amount += 1;

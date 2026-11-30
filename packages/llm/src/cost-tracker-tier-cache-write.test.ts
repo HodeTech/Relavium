@@ -155,4 +155,33 @@ describe('ADR-0150 cache write pricing', () => {
       basis: { inputRateKind: 'non_cached', inputPerMtokMicrocents: 900 },
     });
   });
+
+  it('rounds eligible cache input classes exactly at large safe-integer prices', () => {
+    const rate = 9_007_199_244_839_591;
+    const pricing = overlay({
+      ...price,
+      contextTiers: [],
+      inputPerMtokMicrocents: rate,
+      cachedInputPerMtokMicrocents: rate - 1,
+      cacheWritePerMtokMicrocents: rate,
+      outputPerMtokMicrocents: 1_000_000,
+    });
+    expect(estimateResolvedRequestCost(model, 876_819, 1, [], pricing, true)).toMatchObject({
+      kind: 'priced',
+      microcents: 7_897_683_434_661_007,
+      basis: { inputPerMtokMicrocents: rate, inputRateKind: 'non_cached' },
+    });
+    expect(
+      cost(
+        model,
+        {
+          inputTokens: 337_311,
+          cacheReadTokens: 330_675,
+          cacheWriteTokens: 208_833,
+          outputTokens: 1,
+        },
+        pricing,
+      ).microcents,
+    ).toBe(7_897_683_434_661_005);
+  });
 });
