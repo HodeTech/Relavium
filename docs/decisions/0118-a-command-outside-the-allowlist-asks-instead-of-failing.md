@@ -571,3 +571,5 @@ Dated blockquotes were added beneath the sentences of this ADR that the code and
 ### Amendment note — 2026-11-22 (ADR-0139 and ADR-0140, MVP-8)
 
 A workflow run hosted in the Home is unattended, as in the shell: its `run_command` is allowlist-only, with no card and no remembered grant, although a person is present in the Home. The 'a workflow runs unattended' premise holds for hosted runs ([ADR-0139](0139-a-workflow-run-is-hosted-inside-the-home.md) §7).
+
+> **Amended 2026-11-30 by [ADR-0154](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md).** ADR-0154 adds the approved command-class policy and makes carriers and recognized file operations Once-only. Classify and apply protected-operand checks before any approval lookup. The authored allowlist grammar in §3 continues to apply.

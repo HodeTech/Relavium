@@ -986,8 +986,8 @@ guarantees and links here instead of restating the fields, and the unit plan bui
 |-------|-------|
 | `op` | required: `status`, `log`, `diff` or `show` |
 | `rev` | optional; one revision of at most 100 characters, or one range (two revisions joined by exactly one `..` or `...`, `log` and `diff` only, at most 203 characters). `log`: the starting point (default `HEAD`). `show`: the commit (default `HEAD`). `diff`: what to compare (absent means the working tree against the index) |
-| `paths` | optional; 1 to 32 entries, each at most 4,096 UTF-8 bytes, passed as a literal path and never a pattern |
-| `staged` | optional boolean, `diff` only: compare the index with `HEAD`; default `false` |
+| `paths` | optional on all four operations; 1 to 32 entries, each at most 4,096 UTF-8 bytes. Each entry is a literal workspace-relative path. |
+| `staged` | optional boolean, `diff` only, default `false`. When true it compares the index with `HEAD` and rejects a supplied `rev`. |
 | `stat` | optional boolean, `diff` and `show` only: a change summary and no patch; default `false` |
 | `maxCount` | optional integer 1 to 100, `log` only; default 20 |
 
@@ -997,56 +997,53 @@ An argument that does not belong to the `op`, an unknown field and any value out
 **The revision grammar** (strict, and this page is its home). One revision is **at most 100 characters in all** (the `~` and `^`
 suffixes included) and matches `^(?=.{1,100}$)[A-Za-z0-9_][A-Za-z0-9._/+-]*(?:[~^][0-9]{0,3}){0,4}$` and contains no `..`; a
 range is two such revisions joined by exactly one `..` or `...` (at most 100 + 3 + 100 = 203 characters). There is no `:`, no `@`, no `{`, no whitespace or control character, no backslash and no glob
-character. A leading `-` is therefore impossible (no option injection), `<rev>:<path>` (`git show HEAD:.env`) cannot be
-written, and the tool has no operation that prints a blob at a revision. A path (`RepoPath`) is at most 4,096 UTF-8 bytes,
-has no NUL or control character, is relative, has no `..` segment, stays inside the workspace when resolved lexically, and
-passes the read floor; it is a literal file name (`--literal-pathspecs`) and never a pattern.
+character. The host resolves each admitted endpoint to a full commit object ID before any history or patch command. A
+range retains its original operator with the two resolved commit IDs. This check accepts a tag that resolves to a commit
+and refuses a noncommit revision with a fixed error. Tool operands cannot select arbitrary blobs.
 
-**The command.** A fixed argv template, never a string the model shaped: the global flags `--no-pager --no-optional-locks
---literal-pathspecs`, the overrides `-c core.fsmonitor=false` and `-c core.hooksPath=<a path that holds no hooks>` (core names the override; the
-**host** supplies the value, because the engine never produces a platform-specific path: a path the host chooses that holds no
-hooks, the null device; an empty value is not used because git treats it differently across versions, and the unit pins the
-chosen value against the git versions in the CI matrix), `--no-ext-diff --no-textconv --no-renames --relative` on **every** operation that produces a diff or a name list, `diff`,
-`show` and the name-list pass of both (so every printed path stays inside the workspace), fixed per-operation output flags (colour off, `status` as `--porcelain=v2
---branch -z`, one fixed `log` format that prints no e-mail), then `--end-of-options`, the validated revisions, `--` and the
-validated paths. The host runs it under the fixed `git-readonly` environment profile (`GIT_CONFIG_NOSYSTEM=1`,
-`GIT_CONFIG_GLOBAL` set to the platform's null device, `GIT_TERMINAL_PROMPT=0` and `GIT_CEILING_DIRECTORIES` set to the
-operator's home; see the [registry contract](tool-registry.md#proposed-registry-and-host-additions--mvp-5)). The user's global
-git configuration is therefore not read, and a repository git treats as unsafely owned is reported by git as an error, not
-worked around.
+Each `RepoPath` is written with reviewed POSIX separators. Drive-qualified, absolute and parent paths, controls,
+backslashes, colons, tildes and glob characters fail validation. A model-supplied `paths` entry must pass the physical
+read floor at the admitted workspace root before any Git operation. Names returned by Git pass that same floor before
+exposure. A host without the path floor or a supported Git executable makes the tool unavailable.
 
-**The read floor applies to what a patch would print.**
+**Host preparation.** Use an absolute, real executable chosen from trusted absolute PATH entries outside the containing
+worktree and other writable project roots. Use that same executable for preparation, enumeration and result production.
+Recheck its identity before spawning. The host chooses the Git discovery ceiling at the parent of the admitted checkout
+and owns the base directory and environment. The `git-readonly` profile disables optional locking, pager, hooks,
+fsmonitor, external diff and text conversion, prompts, and operator or system Git configuration. Git's unsafe-owner check
+remains effective. Git below 2.32 is unavailable for both read tools and is reported in `/doctor`. See the
+[registry contract](tool-registry.md#proposed-registry-and-host-additions--mvp-5). The
+[Git revision verification reference](https://git-scm.com/docs/git-rev-parse) documents commit resolution.
 
-1. Every entry of `paths` is checked against the [read floor](#cli-authority-and-floors) and the protected-path check before
-   anything is spawned; one that fails refuses the whole call with a single fixed text that is the same for every state of the
-   target: `git_inspect: a path is protected and cannot be inspected; choose a different path` *(final wording pinned by the
-   unit)*.
-2. For a range the model did not narrow, the host first lists the changed paths with the same hardened flags
-   (`--name-only -z --no-renames --relative`), drops every path the floor refuses, and runs the patch for the remainder as an
-   explicit literal list (`--literal-pathspecs` disables exclude magic, so enumerate-then-filter is the mechanism). At most 200
-   files are patched; `status` entries the floor refuses are dropped and counted the same way.
-3. The result carries `omittedPaths` (present for `diff`, `show` and `status`; `0` when nothing was withheld) and, whenever it
-   is greater than zero, ends with the line `[omitted: N paths the file tools cannot read or over the 200-file cap]`. The count
-   shows that *some* sensitive path changed and never which one (a recorded, accepted disclosure).
-4. A merge commit's `show` is the file names and `--stat` only, and says so, because a combined diff cannot be filtered per
-   path.
+**Scoped output.**
 
-**Result.** The host's process result with the count: `{ exitCode, stdout, stderr, durationMs, omittedPaths? }`, the trailer
-line above appended to `stdout`. A non-zero git exit (not a repository, an unknown revision) is a normal result, not a thrown
-error; a missing `git` binary is the existing `ProcessDeniedError` (`the command was not found on PATH`). The process
-capability's 1 MiB cap per stream and 30 s default timeout apply to each of the at most three git processes (for `show`, the
-merge check; then the name list; then the patch). The result then passes the standard model-facing bounding (50 KB and 2,000
-lines, spill above that) and is untrusted data like any tool result; commit messages in a log are repository-origin text.
+1. Status uses porcelain v2, NUL records and workspace pathspecs. Verify the Git-reported checkout against the admitted containing repository and the prefix against
+   the pinned workspace. Normalize paths to workspace-relative literals, screen every path-bearing record and exclude
+   any out-of-scope or protected name. Branch headers may contain ordinary untrusted branch metadata. Explicit status
+   paths are checked and narrow the query. [Git status format](https://git-scm.com/docs/git-status#_porcelain_format_version_2)
+2. The fixed log format emits commit metadata without e-mail addresses. The pathspec limits history to the workspace
+   or its admitted explicit paths. Treat commit subjects as untrusted text.
+3. Diff and show first list changed names using the same read-only flags, revision endpoints and path semantics as the
+   final operation. Disable rename detection on both passes. Filter each name against scope and the read floor.
+   Pass the surviving names as an explicit literal list to the bounded patch or stat. If nothing passes, emit no patch
+   or statistics. A merge show uses first-parent names and statistics through this same filter. It reports the
+   first-parent basis and omits a combined patch. The first pass handles both narrowed and unrestricted requests.
+4. Refuse truncated, malformed or inconsistent path metadata with fixed text. The read tool exposes no raw metadata
+   from refused or filtered records. The result reports `omittedPaths` for status, diff and show and includes the
+   count in the footer when nonzero. The counter can reveal that a path was withheld. Limit patches and stats to 200
+   admitted paths and apply one 30-second budget across at most five subprocesses after the cached version check. The process output, byte limits and
+   ordinary untrusted-result bounding remain in force. [Git diff options](https://git-scm.com/docs/git-diff)
 
-**Availability.** Offered wherever a read tool is, headless surfaces included: it carries no `policyTarget`, no gate flag and
-no delegate, and it is in the default chat grant in place of `git_status`. Whether git below 2.32 is refused or reported by a
-doctor row is open in ADR-0154 (OD-U2-1).
+`status`, `diff` and `show` return the existing process result shape plus `omittedPaths`. An unknown or unavailable
+target has a fixed refusal, consistent with the file-tool read floor. Command failures may expose fixed classifications.
+No raw path from preparation is added to a model-visible error.
 
-**`git_status`, hardened in place.** Its schema is unchanged: `command` of `status`, `log` or `diff`, and config-only `args`.
-It gains the same global flags, overrides and `git-readonly` profile, so it stops reading the operator's configuration and
-running configured helpers, and it leaves the default chat grant. It keeps no model-supplied revision or path, and its
-`diff` can still print a tracked sensitive file's diff; whether it also gets the omission above is open in ADR-0154
-(OD-U2-2). A session resumed from before this change keeps `git_status` in its frozen snapshot and so gets the hardened one.
+**`git_status`, hardened in place.** The legacy model schema still exposes only its operation. Frozen built-in grants
+and authored agents use the same executable profile, version floor and checked status and diff output. The config-only
+argument channel accepts the documented read projections (`--short` for status, `--oneline` for log, and
+`--stat` or `--name-only` for diff). Any other argument receives a fixed validation refusal before dispatch. The
+same typed implementation owns path enumeration and filtering for both tool IDs. Retain the process result shape for
+existing admitted callers.
 
 ### `propose_note` and `recall_note` — notes through a host delegate
 

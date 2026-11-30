@@ -1,11 +1,11 @@
 # MVP-5 unit 2 — A fast auto flow: command classes, git_inspect, session kind grants, honest cards, a decision record and the attention bell
 
-> Status: **Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** The implementation plan of unit 2 of [MVP-5](../mvp-5.md). Nothing in this file is in code, and nothing in it was run or measured: every budget is a target, every count a design value, and every frame a drawing, not a screenshot. The decision it builds is ADR-0154 (the policy of asking in `auto`), which is **Proposed**: the maintainer accepts it, and no step below starts until it is Accepted.
-> Last updated: 2026-11-29
+> Status: **Accepted design — 2026-11-30.** The maintainer approved implementation following three design reviews. The [implementation log](implementation-log.md#u2-design-review) records the decisions. Benchmarks and acceptance numbers below are targets.
+> Last updated: 2026-11-30
 
 - **Decisions it builds**: [ADR-0154 (the policy of asking in auto: classes, kind grants and a decision record)](../../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md); the maintainer's rulings D90 (`auto` keeps egress, OS and MCP silent, with a revisit trigger), D91 (the verify kind and its suspension), D94 (the attention bell), D96 (a reviewer, an optional second model, is built as unit 9; this unit supplies what it reads and the principles that bind it), D101 (the reviewer's domain stays as drafted and its risk is disclosed: this unit supplies the closed C2 facts it is shown and does not claim the C3 table is a boundary) and the two rulings it must not contradict, D99 (the structural file tools are cardless only while undo covers the call) and D100 (with OS confinement active a command the person approved runs as approved), recorded in [current.md](../../current.md). It amends ADR-0118 (a command outside the allowlist asks: §1 four sentences, §2 and §4, **not** §3), ADR-0130 (chat modes), ADR-0137 (the permissions sheet) and ADR-0138 (file-write marks) by dated notes written when ADR-0154 is accepted. ADR-0155 (undo), ADR-0156 (OS confinement) and ADR-0158 (the reviewer) are other units' decisions: this unit leaves their hook points and builds none of them.
 - **Tier (D64)**: **rigor** (one new complete cumulative round with no blocker, high or medium finding) plus a **separate security sitting**; where each attaches is [section 7](#7-work-steps).
-- **Order**: U1, **U2**, U3, U4, U5, U6, U8, U7, U9. U2 does not depend on U1; U6 (undo), U8 (confinement) and U9 (the reviewer) depend on it.
+- **Order**: U1, **U2**, U3, U4, U5, U6, U8, U7, U9. U2 uses the U1 request baseline and built-in definition recognition list; U6 (undo), U8 (confinement) and U9 (the reviewer) depend on it.
 - **Neighbours**: [unit 1](unit-1-request-foundation.md) (the offline baseline harness the replay may reuse, the built-in recognition list, an additive migration), [unit 4](unit-4-notes.md) (reads one session fact from the decision choke point), [unit 6](unit-6-undo.md) (the typed structural file tools, cardless in `accept-edits` and `auto` only while undo covers the call, which count as writes and which the model is steered to instead of an F command: F itself still asks in every mode), [unit 8](unit-8-os-confinement.md) (confinement in `auto`, the `escalation` why code) and [unit 9](unit-9-reviewer.md) (the reviewer: it reads the class and the C2 facts and writes the `reviewer` column and the `reviewer_pass` scope that the table this unit creates already carries, so it needs no migration for that table, and it produces `reviewer_abstained`).
 - **Reads first**: [command-permissions.md](../../../reference/cli/command-permissions.md), [chat-session.md](../../../reference/cli/chat-session.md#chat-modes--per-tool-approval-25e-adr-0057), [surface-language.md](../../../reference/cli/surface-language.md), [ADR-0118](../../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md), [ADR-0129](../../../decisions/0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md), [ADR-0130](../../../decisions/0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md), [ADR-0137](../../../decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md), [ADR-0138](../../../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md), [ADR-0147](../../../decisions/0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md), [security-review.md](../../../standards/security-review.md#sandbox-and-tool-policy-run_command-node-tools-secret-inputs), [testing.md](../../../standards/testing.md). The model of this document is [MVP-11 unit 9](../mvp-11/unit-9-plan.md).
 - **Canonical homes it links and does not restate**: the tool spec ([built-in-tools.md](../../../reference/shared-core/built-in-tools.md#proposed-tools-for-notes-skills-git-inspection-and-file-structure--mvp-5)), the table DDL ([database-schema.md](../../../reference/shared-core/database-schema.md#proposed-approval-decision-and-active-context-tables--mvp-5)), the config keys ([config-spec.md](../../../reference/contracts/config-spec.md#proposed-instruction-notes-skills-undo-and-prompt-cache-settings--mvp-5)). Where this plan and one of those differ, the page that owns the artifact governs and the difference is listed in [section 9](#9-risks-and-open-decisions).
@@ -14,7 +14,7 @@
 
 **Goal.** A person who runs `auto` wants flow: the agent works, and the product interrupts only for something that deserves a person, and says why. Today it interrupts for every command (a coding session runs dozens of distinct test, lint and build argv), the card does not say which mode or which rule made it appear, the read-only git tool inherits the operator's git configuration, the tool-level "allow all" answers cannot be seen or withdrawn, and nobody can say how often the product asks. This unit makes five changes, and no answer chord, input guard, lock or dwell of ADR-0129 or ADR-0147 changes:
 
-1. **Classes.** One pure, allowlist-shaped `classifyCommand` sorts every command into C0, C1, F, C2 or C3 (default C2: ask). C3 (carriers, network, privilege, destructive, installs) is answered **once only**.
+1. **Classes.** One pure, allowlist-shaped `classifyCommand` sorts every command into C0, C1, F, C2 or C3. Unknown commands default to C2. F and C3 offer **Allow once** in modes that show command cards.
 2. **A typed way to read git.** `git_inspect` needs no card in any mode, `plan` included, and cannot print what the read floor refuses. `git_status` is hardened in place.
 3. **A session grant for a kind.** On a C1 card, `Ctrl+G` allows the **verify kind** for this chat; any approved file write pauses it.
 4. **Honest cards.** The sheet's rule names the mode, one closed row says why the card appeared, and `/permissions` lists kinds, tool-level grants and recent decisions.
@@ -76,7 +76,7 @@ Every card has the same frame ([surface-language.md section 4.1](../../../refere
 | C2 | existing rows | `auto asks about commands it was not told to trust` (`auto`), or `OS confinement is unavailable here, so auto asks` where confinement is unavailable (unit 8); the mode's own row elsewhere | Once · `Ctrl+G` this exact command for the session · Remember |
 | C2, repository allowlist admits it (`auto`) | `Standing: on this project’s allowlist` | `the repository lists it; in auto only your own approval counts` | as C2 |
 | C3 | **`⚠ Allow once only: this kind of command is never remembered.`** (replaces today's carrier row `⚠ Runs code: … Remember is not offered.`, which the why row now says) | the reason, then `· asks every time`: `needs elevated rights`, `can reach the network`, `can delete or overwrite data`, `installs software`, `runs other code, shell or wrapper` | `Ctrl+Y` Allow once · `Ctrl+N` · `Ctrl+R` |
-| F | existing rows | `a file operation by command: not undoable` | as C2 |
+| F | existing rows | `a file operation by command: not undoable` | Allow once |
 | Any command naming a protected path | existing `⚠ Names a protected path (its output goes to the model). Allow once only.` | `names a protected path: once only` | Once only |
 | File edit (`ask`) | existing diff rows | `ask mode asks before every action` | Once · `Ctrl+G` Allow all file edits this session · `Ctrl+N` · `Ctrl+R` |
 | A write to an instruction file, a structural file tool undo does not cover, a command the reviewer was consulted on and did not approve (reserved here, produced by units 3, 6 and 9) | the host's own rows | `changes a file that steers the agent` / `undo cannot cover this · asks every time` (in `accept-edits` and `auto`; in `ask` the card says `ask mode asks before every action`) / `the reviewer was not sure` | Once only for the first two; the class's own offers for the third |
@@ -85,7 +85,7 @@ Every card has the same frame ([surface-language.md section 4.1](../../../refere
 
 `Esc` still stops the turn and its effect is still written on the key row; `[v]` still opens the full view. A three-element C1 card is ten rows (drawing A); when the 12-row sheet budget is short the command's argument rows give way first, never the rule, the why row or the key rows (the budget is derived from the code's constants, not from this sentence).
 
-**What the model sees.** Its tool list changes (`git_inspect` for `git_status`, section 3.9), its denied calls return as they do today (ADR-0117: a fixed text that does not depend on the target), and it is told **nothing** about classes, kinds or why codes (S9): a model that is told which command shapes are free would shape its commands to them, and the card is for the person. The mode it is in reaches it through the context region of unit 1, not through this unit.
+**What the model sees.** Its tool list changes (`git_inspect` for `git_status`, section 3.9), its denied calls return as they do today (ADR-0117: a fixed text that does not depend on the target), and it is told no class, command grammar or why code. The built-in prompt can describe a verify permission the person granted (S9): a model that is told which command shapes are free would shape its commands to them, and the card is for the person. The mode it is in reaches it through the context region of unit 1, not through this unit.
 
 ### 2.3 Drawings
 
@@ -165,7 +165,7 @@ Withdrawing only narrows what runs without asking.
 Enter withdraw · Esc keep
 ```
 
-A row of *tools allowed* is withdrawn the same way (`Withdraw this tool approval?`, `Every call of this tool will need approval again.`). *Recent decisions* rows are read-only and never selectable; a live kind reads `live`, a paused one `paused by an edit HH:MM` (UTC, as the other times on the page). A decision row says what the person needs (time, mode, class or tool, the basis, and for a card how long it waited) and never a command, path or host.
+A row of *tools allowed* is withdrawn the same way (`Withdraw this tool approval?`, `Every call of this tool will need approval again.`). *Recent decisions* rows are read-only and never selectable; a live kind reads `live`, a paused one `paused by an edit HH:MM UTC` (UTC, as the other times on the page). A decision row says what the person needs (time, mode, class or tool, the basis, and for a card how long it waited) and never a command, path or host.
 
 ### 2.4 Notices, the bell and the mode copy
 
@@ -173,7 +173,7 @@ A row of *tools allowed* is withdrawn the same way (`Withdraw this tool approval
 - **At the moment the first approved write pauses a live kind** (once per grant): `A file was written: verify commands ask again in this chat.` The cause is told when it happens, not only at the next card.
 - **When a kind ends** (`/clear`, a model change, a resume): the notices that already say approvals end gain the words `and allowed kinds`; nothing is restored, and `/permissions` says so in its own `Session approvals end…` row.
 - **The attention bell.** After an approval sheet has waited about 30 seconds the chat writes one terminal bell (BEL), once for that sheet, so a person who looked away learns the agent is blocked on them. It is on by default (`[preferences].attention_bell`, operator-owned). It is written only in the full-screen renderer and never in plain, `--json`, one-shot or the inline (accessible) renderer, never while a two-step chord question is open, and never carries text. What a terminal does with a bell (a tab marker, a sound, a taskbar flash, nothing) is that terminal's setting, so no document claims support for a terminal before the experiment of [section 3.8](#38-the-attention-bell) is recorded.
-- **The mode copy.** `MODE_EFFECT.auto.full` becomes *File edits, network calls and MCP tools run unasked; a verify command asks once per kind until a file edit pauses it; other commands ask; protected paths stay refused.* (`short` is unchanged; the other three modes are unchanged.) The built-in agent's prompt names `git_inspect`, the kind and the C3 rule (section 3.9). Both strings are pinned by their tests.
+- **The mode copy.** `MODE_EFFECT.auto.full` becomes *File edits, network calls, granted OS actions and MCP tools run unasked. A verify command asks once per kind until a file edit pauses it. Other commands ask unless you already approved that exact command or have a fresh Remember grant. Protected file operations are refused.* The compact labels cover existing grants. The ask and accept-edits full text name live verify and exact session approvals. The built-in agent's prompt names `git_inspect`, the kind and the C3 rule (section 3.9). Both strings are pinned by their tests.
 
 ## 3. Technical design
 
@@ -191,8 +191,8 @@ A row of *tools allowed* is withdrawn the same way (`Withdraw this tool approval
 | `apps/cli/src/render/tui/tool-review-model.ts`, `tool-review-card.ts`, `tool-review-view.tsx`, `chat-store.ts` | the `Ctrl+G` mapping, the kind rows and question, the label verb, the rule label as a function of the mode, the why row |
 | `apps/cli/src/render/tui/attention-bell.ts` (new, pure) | `ATTENTION_BELL_AFTER_MS`, `BEL`, the due-time rule |
 | `apps/cli/src/permissions/chat-permissions.ts`, `apps/cli/src/popups/permissions-popup.ts`, `permissions-session.ts` | `PermissionEntry` kinds `kind-grant` and `tool`; the three sections |
-| `packages/core/src/tools/builtins.ts`, `git-argv.ts` (new, pure), `types.ts` | `git_inspect`; `git_status` through the same builder; the closed `SpawnOpts` profile field; an optional `FsCapability` read-floor check |
-| `apps/cli/src/engine/tool-host/process.ts`, `fs.ts` | the `git-readonly` profile merged after the declared-environment check; the read-floor check exposed on the fs capability (no change to the floor itself) |
+| `packages/core/src/tools/builtins.ts`, `types.ts` | The typed Git argument validation and optional Git capability shared by `git_inspect` and `git_status` |
+| `apps/cli/src/engine/tool-host/` | The CLI Git capability owns the fixed profile and subprocesses and uses the filesystem read floor |
 | `packages/shared/src/config.ts` | `[preferences].attention_bell` and `[preferences].verify_scripts` in the global schema only |
 | `packages/db/src/schema.ts` and a generated migration | `approval_decisions` ([database-schema.md](../../../reference/shared-core/database-schema.md#proposed-approval-decision-and-active-context-tables--mvp-5) owns the DDL) |
 
@@ -228,7 +228,7 @@ declare function classifyCommand(argv: readonly string[], ctx: ClassifyContext):
 
 **C0 is never returned for a `run_command` argv in this unit.** The typed read tools (`read_file`, `list_directory`, `search_files`, `find_files`, `git_inspect`, `git_status`) are the C0 class and never reach the approval hook; the value exists so the record, the cards and a later grammar share one vocabulary. A command a model could have read with a typed tool (`cat`, `ls`, `git log`) is C2 and asks, and the default prompt steers the model to the typed tool.
 
-The caller (`askAboutCommand`) resolves the program once (`findOnPath`, then `realpath`, positive answers cached for the session) and passes the result in, so the function stays synchronous; the real-path comparison is what makes a symlink into the workspace untrusted.
+The CLI process host prepares the executable and physical operand facts used by both classification and dispatch. The classifier stays synchronous. A resolution cache, if used, must preserve the validated identity at dispatch.
 
 **Evaluation order, first match wins** (ADR-0154 section 1 carries the same list).
 
@@ -241,42 +241,10 @@ The caller (`askAboutCommand`) resolves the program once (`findOnPath`, then `re
 
 `protectedPath` is computed for every class and is independent of the class: an argv that names a protected path can never satisfy G-4, so it lands in C2, F-invalid or C3 with the flag set, and the flag makes the card **once only** in every mode.
 
-**The C1 grammar** (the rule names are ADR-0154's; the ADR governs and the unit's data module is the list). All of G-1 to G-8 must hold.
-
-| Rule | Content |
-|---|---|
-| G-1 | `argv[0]` matches `^[A-Za-z0-9._+-]{1,64}$` and `ctx.program` is a real path **not inside `workspaceRoot`**. A path (`./node_modules/.bin/vitest`), an assignment (`FOO=1`), a lookalike letter, a program that resolves into the tree (a relative or empty `PATH` entry, `node_modules/.bin` on the `PATH`) and one that resolves nowhere are C2 |
-| G-2 | The program and verb are in the table below, exact and case-sensitive: no `npm t`, no alias, no short-option cluster; `pnpm.cmd` is not `pnpm` |
-| G-3 | Flags are a closed set per program, value-less unless the table gives a value class; a flag outside it is C2. No set contains a flag that selects a configuration, plugin, loader, require, exec or script path, a flag that writes (`--fix`, `--write`, `-u`) or one that does not terminate (`--watch`, `-w`) |
-| G-4 | An operand matches `^[A-Za-z0-9_./-]+$`, has no leading `-`, no `..` segment, is not absolute, contains no `~`, stays under `cwd` when resolved lexically, and `namesProtectedPath` is false. `=`, `:` and `@` are outside the charset, so `VAR=x`, `HEAD:.env`, `@responsefile` and `host:path` cannot be operands. At most 8 operands |
-| G-5 | For `pnpm`, `npm`, `yarn`, `bun`: `<pm> test` or `<pm> run <S>` with `S` in `[preferences].verify_scripts` (default `test`, `lint`, `typecheck`, `type-check`, `check`, `build`), then an optional single `--`, then operands; `bun test` is bun's own runner. The list is operator-owned: a repository file that sets it fails the strict config parse |
-| G-6 | `make` takes exactly one target from `test`, `check`, `lint`, `build` and nothing else (`CC=x`, `-f`, `-C` make it C2) |
-| G-7 | At most 16 elements and 240 characters each |
-| G-8 | The tables are the whole list; adding a program, verb or flag is an amendment that cites counts from the decision record, not an edit |
-
-| Program | Accepted shape after the program | Closed flags |
-|---|---|---|
-| `pnpm`, `npm`, `yarn`, `bun` | G-5 | none |
-| `vitest` | optional `run`, then operands | none |
-| `jest` | operands | none |
-| `pytest` | operands | `-q`, `-x`, `-v` |
-| `go` | `test`, then operands `./...` or `./<path>` or `./<path>/...` | none |
-| `cargo` | `test`, `check`, `clippy` or `build` | `--workspace`, `--all-targets`, `--release`, `--locked` |
-| `tsc` | `--noEmit`, optionally `-p <operand>` | none |
-| `eslint`, `mypy` | operands | none |
-| `ruff` | `check`, then operands | none |
-| `prettier` | `--check`, then operands | none |
-| `make` | G-6 | none |
-
-**The C3 table** (a deny-list used only to choose the card and the answers, never to let anything pass). Names compare as `programName` does. ADR-0154 owns the rows; this is the build list. **The table has gaps and the corpus cannot prove it complete** (D101): a verb or program it misses is C2, which costs the wrong card and, where the optional reviewer is `on` and confinement is unavailable, can reach the reviewer (ADR-0154 §1.2; ADR-0158 §3). The 2026-11-30 additions (`chmod`, `chattr`, `setfacl`, `kill`, `pkill`, `killall`, `open`, `xdg-open`, `python -m`, `uninstall` and `remove` as installs) are a drafting-pass choice awaiting the maintainer (OD-U2-13).
-
-| Reason | Matches |
-|---|---|
-| `privilege` | `sudo`, `doas`, `su`, `pkexec`, `runas`, `chown`, `chgrp`, `setcap`, `chmod`, `chattr`, `setfacl` |
-| `network` | `curl`, `wget`, `nc`, `ncat`, `netcat`, `ssh`, `scp`, `sftp`, `rsync`, `ftp`, `telnet`; `git` with `clone`, `fetch`, `pull`, `push`, `remote`, `submodule`; a package manager with `publish`; `docker`, `podman`, `kubectl`, `terraform`, `aws`, `gcloud`, `az` |
-| `destructive` | an `rm` that is not F, `dd`, `mkfs*`, `shred`, `truncate`, `kill`, `pkill`, `killall`, `find` with `-delete`; `git` with `reset`, `clean`, `checkout`, `restore`, `rebase`, `branch -D`, `stash drop`, `gc` |
-| `install` | a package manager (`npm`, `pnpm`, `yarn`, `bun`) with `install`, `i`, `add`, `ci`, `update`, `upgrade`, `remove`, `link`, `dlx`, `exec`; `npx`, `bunx`, `pnpx`, `uvx`; `pip`, `pip3`, `pipx`, `uv`, `poetry` with `install`, `uninstall`, `add`, `remove`, `sync`; `cargo install`, `go install`, `gem install`, `bundle install`; `brew`, `apt`, `apt-get`, `dnf`, `yum`, `pacman`, `apk`, `winget`, `choco`, `scoop`, `corepack` (the reason covers removal too; its card text does not change) |
-| `carrier` | the existing `codeCarrier` table (shells; interpreters given inline code with `-c`, `-e`, `-E`, `-p`, `-r`, `--eval`, `--command` or `--print`; wrappers; `find -exec`), unchanged; **plus** an interpreter of the `python` family (`python`, `python3`, `py`, `pypy`) given `-m` (any module: `-m pip`, `-m http.server`, `-m venv`; today's `codeCarrier` leaves `python -m pytest` alone; the classifier adds this row on top of it), `open` and `xdg-open` (an OS action: they hand a file or URL to another program), and `git` carrying a global option before its verb (`-c`, `-C`, `--config-env`, `--exec-path`, `--git-dir`, `--work-tree`: `git -c core.pager=sh log` is a carrier) |
+**Canonical grammars.** The [permission reference](../../../reference/cli/command-permissions.md#the-c1-grammar) owns
+G-1 through G-8 and the [C3 table](../../../reference/cli/command-permissions.md#the-c3-table). Share the host's executable
+resolution with the spawn, validate physical operands and keep the classifier pure. The
+[C2 fact rules](../../../reference/cli/command-permissions.md#c2-facts-for-the-reviewer) own optional script extraction.
 
 **F** (recognised for display; asks in every mode, confinement included; never silent; not in the confinement set of unit 8, whose unasked run covers only C1 and C2): `mkdir [-p] <path>+`, `mv [-n] <src> <dst>`, `rm <file>+` (no flags), `rmdir <dir>+`; 1 to 8 operands, each a G-4 operand that is a **strict descendant** of `cwd` (not `cwd`, not an ancestor, so `rm -rf .` and `mv .. x` fail), not under a protected directory, with G-1 holding for the program.
 
@@ -287,30 +255,20 @@ The caller (`askAboutCommand`) resolves the program once (`findOnPath`, then `re
 | Class | `Ctrl+Y` once | `Ctrl+G` | `Ctrl+O` Remember |
 |---|---|---|---|
 | C1 | yes | **the kind** (replaces the exact-argv session answer) | yes (as today: store usable, not covered by a fresh grant) |
-| F, C2 | yes | this exact argv for the session | yes |
+| F | yes | — | — |
+| C2 | yes | this exact argv for the session | yes |
 | C3, or any class with `protectedPath` | yes | no | no |
 
-The three **plug-in points**: (1) `commandCardFacts` takes the class and computes the offers, the `Kind:` row and the why code; (2) `askAboutCommand` returns an approval, after its exact-argv session check, when the class is C1 and the kind is live (`isKindLive('verify')`), and **never** when the class is C3 or `protectedPath` is true; (3) the `auto` arm of `modeDecision` classifies once before `isPreApproved`, and a C3 or `protectedPath` command is never pre-approved: classification precedes every grant lookup, so a remembered `npm install` written before this unit never matches again and stays listed in `/permissions` with the note `asks every time (kind: installs)`. The same rule **replaces** the existing code-carrier answer (*Once or This session*, ADR-0118 section 1): a carrier is C3 and is answered once only, and the dated note on ADR-0118 says so. Where unit 8 later adds its branch for an unattended C1 or C2 command nothing approved, it sits **after** these three points and only replaces a question: a command the person approved (a card answer, the session answer, a remembered grant, the kind) reaches its spawn as approved (D100).
+**Grant resolution.** Classify before any cache or remembered-grant lookup. Plan or a missing approver
+follows the existing refusal. A C3 command, an F command or a protected operand takes the Once-only card.
+For remaining C1/C2 commands, check the exact session answer, then the live verify kind for C1, then the
+fresh project grant in `auto`. One person-approval predicate reports the consumed basis. Unit 8 consumes
+that same predicate for D100. The current grant lifetime rules in §3.3 apply.
 
-The command path in the hook after this unit (file edits and the other action classes are as in section 2.1; a reject at any card is a user rejection; the diagram is the order, the code is the oracle):
-
-```mermaid
-flowchart TD
-  A[run_command reaches confirmFor] --> B[classifyCommand once: class and protectedPath]
-  B --> C{mode}
-  C -->|plan| R[refuse: fixed mode text returns to the model]
-  C -->|ask, accept-edits, auto| D{C3 or protectedPath}
-  D -->|yes| K[card: Once only]
-  D -->|no| E{exact argv approved this session}
-  E -->|yes| P1[pass, scope session]
-  E -->|no| F{C1 and the kind is live}
-  F -->|yes| P2[pass, scope kind]
-  F -->|no| G{auto, fresh remembered grant, no write since}
-  G -->|yes| P3[pass, scope remember]
-  G -->|no| H[card: the offers of the class]
-```
-
-`CommandStanding` (`allowlisted`, `remembered`, `not-pre-approved`) gains no member: a command a live kind covers never reaches a card, and a paused kind is a why code (`kind_paused_by_edit`), not a standing. `CommandOffers` gains `kind`.
+**Command card.** Derive the offers, the `Kind:` row and the why code from that decision. Present the stable
+copy and ordering from [the permission reference](../../../reference/cli/command-permissions.md#the-matrix-after-this-section).
+Pin independent cases for remembered and session-approved C3, F and protected operands so an old approval
+cannot bypass the earlier branch.
 
 ### 3.3 The kind, its suspension and its answer
 
@@ -327,31 +285,16 @@ flowchart TD
 
 ### 3.4 `git_inspect`
 
-The tool spec and field bounds are [built-in-tools.md](../../../reference/shared-core/built-in-tools.md#git_inspect--read-only-typed-git), the canonical home, and ADR-0154 section 2 links to it instead of restating the fields; this section is the build list and adds what that page leaves to the unit (the strict grammar below is the one that page states).
+The [built-in tools reference](../../../reference/shared-core/built-in-tools.md#git_inspect--read-only-typed-git)
+owns the revision and path schemas, Git host prerequisites and output limits. Introduce a closed git-readonly
+profile and one typed host read-floor capability. Pin the executable and workspace, peel revisions to full commit
+IDs, filter names and all path-bearing results, and use one total deadline. A host that cannot provide the complete
+capability refuses before output. Legacy `git_status` shares the same profile and filter. Its config-only read
+projections stay explicit and model arguments stay limited to its operation.
 
-```ts
-// Strict (Zod) object; an argument that does not apply to the op, an unknown field and a value out of bound are invalid_args naming the field.
-const GitInspectArgs = z.object({
-  op: z.enum(['status', 'log', 'diff', 'show']),
-  rev: GitRev.optional(),                       // log: start (default HEAD); show: the commit (default HEAD); diff: one rev, or a range for log/diff
-  paths: z.array(RepoPath).min(1).max(32).optional(),
-  staged: z.boolean().optional(),               // diff only
-  stat: z.boolean().optional(),                 // diff and show only
-  maxCount: z.number().int().min(1).max(100).optional(), // log only, default 20
-}).strict();
-```
-
-- **`GitRev`** (the grammar built-in-tools.md states): one rev matches `^[A-Za-z0-9_][A-Za-z0-9._/+-]{0,99}(?:[~^][0-9]{0,3}){0,4}$` and contains no `..`; a **range** is two revs joined by exactly one `..` or `...`, allowed for `log` and `diff` only. No `:`, no `@`, no `{`, no whitespace, no backslash, no glob character. A leading `-` is impossible, so no option can be injected, and `<rev>:<path>` is impossible, so `git show HEAD:.env` is not expressible.
-- **`RepoPath`**: at most 4,096 UTF-8 bytes, no NUL or control character, not absolute, no `..` segment, resolved lexically against the workspace it stays inside, and **passed through the read floor** (below). It is a literal path, never a pattern.
-- **The argv template** (built by `git-argv.ts`, pure, in `@relavium/core`; the host spawns it):
-  `git --no-pager --no-optional-locks --literal-pathspecs -c core.fsmonitor=false <op> <fixed output flags> [--no-ext-diff --no-textconv --no-renames --relative] --end-of-options <rev…> -- <paths…>` plus the `core.hooksPath` override that the host's profile supplies (below) (`--no-ext-diff --no-textconv --no-renames` on **every** diff-producing op, the name-list pass and the patch pass alike). **Core names, the host resolves** (the project's non-negotiable rule 5: the engine holds no platform-specific import or path): `git-argv.ts` emits only closed, platform-free flags and names the `git-readonly` profile; the value of `core.hooksPath` is **a path the host chooses that holds no hooks** (the null device; an empty value is not used, because git treats it differently across versions) and is resolved by `apps/cli`, as is the platform's null device for `GIT_CONFIG_GLOBAL`.
-  `status` uses `--porcelain=v2 --branch -z`; `log` one fixed `--format` (hash, date, author name, subject: no e-mail); a patch op never receives a user flag. The host's `core.hooksPath` value is pinned by the unit against the git versions of the CI matrix. `--relative` keeps every printed path inside the workspace; `--end-of-options` needs git 2.24 or later, `GIT_CONFIG_GLOBAL` needs 2.32 (OD-U2-1).
-- **The `git-readonly` profile.** `SpawnOpts` gains one optional field whose value is a closed enumeration (`'git-readonly'`; the field is named by the design review, OD-U2-8). `createNodeProcessCapability` (host code) merges, after `assertSafeDeclaredEnv` and over the minimal base environment: `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=<the platform's null device>`, `GIT_TERMINAL_PROMPT=0` and `GIT_CEILING_DIRECTORIES=<the operator's home>` so git never discovers a repository at or above `$HOME` (the four variables are the profile in ADR-0154 and tool-registry.md), and supplies the `core.hooksPath` override of the argv template (an argument pair added by the profile, or a `GIT_CONFIG_*` entry: OD-U2-8 chooses). `GIT_*` stays forbidden in a **declared** environment (ADR-0084 section 4); the profile is host-internal, neither the model nor an author can name another value, and an unknown value is a deterministic `ProcessDeniedError`.
-- **The read floor applies to what a patch prints.** (1) A `paths` entry is refused when the fs capability's read-floor check refuses it (`isSensitiveReadPath`, or a `.git` or `.relavium` segment), before anything is spawned, with one fixed text for every state of the target: `git_inspect: a path is protected and cannot be inspected; choose a different path` (ADR-0117). (2) For `diff` and `show` the host first runs the same hardened argv with `--name-only -z --no-renames --relative`, drops every path the floor refuses, and runs the patch for the **remaining paths as an explicit literal list** (`--literal-pathspecs` disables exclude magic, so exclusion by pattern cannot be used). At most 200 files are patched. (3) The result carries `omittedPaths` and, when it is non-zero, ends with `[omitted: N paths the file tools cannot read or over the 200-file cap]`; the count reveals that *some* path changed, never which. (4) A merge commit's `show` is names and `--stat` only, and says so. (5) No operation prints a blob at a revision; `status` lists names only.
-- **How the core tool reaches the floor.** `@relavium/core` cannot import `isSensitiveReadPath` (it lives in the CLI host). The plan adds an **optional** `FsCapability` method that applies the read floor to a path and refuses with the standard fixed text (the style of `acknowledgeReadResult?`); a host that does not provide it makes `git_inspect` refuse every `paths` entry (fail closed). The alternative, a typed `git` capability on `ToolHost`, is larger and is OD-U2-8's other branch.
-- **Bounds.** The result passes the standard model-facing bounding (50 KB and 2,000 lines, spill above that); each git process has the capability's 30 s default timeout and 1 MiB per stream; a patch op is at most three processes (for `show`, the merge check; then the name list; then the patch).
-- **`git_status`, hardened in place.** Schema unchanged (`command` in `status`, `log`, `diff`; config-only `args`). It builds its argv through the same function (same global flags, same `-c` overrides, `--no-ext-diff --no-textconv`, same profile) and leaves `DEFAULT_CHAT_TOOLS`. It does **not** get the omission filter unless OD-U2-2 is ruled yes: its `diff` can still print a tracked sensitive file's diff, which is why it is no longer in the default grant.
-- **Wiring.** `git_inspect` has no `policyTarget` and no gate flag, so `isGovernedTool` is false: advertised wherever a read tool is (every mode, headless included), never gated. `BUILTIN_TOOLS` goes from 17 to 18 and `BUILTIN_TOOL_IDS` (so the receipt labels and `approval_decisions.tool_label`) follow automatically.
+Use the existing built-in version registry and grant union from U1 when swapping the default tool list. Neither
+read tool presents an approval card. The tests exercise older and authored grants, nested workspaces and absence
+of either the policy floor or trusted Git. No git or platform-native import enters core.
 
 ### 3.5 Honest cards
 
@@ -365,7 +308,7 @@ const GitInspectArgs = z.object({
 
 The DDL, vocabularies and retention are owned by [database-schema.md](../../../reference/shared-core/database-schema.md#proposed-approval-decision-and-active-context-tables--mvp-5); this section is the unit's behaviour.
 
-- **One row per governed decision**, written from inside `confirmFor` after `decide` returns and before the decision goes back to the registry: an approval, a rejection, a `plan` mode refusal, an *unavailable* refusal, and a pass without a card. A refusal that repeats an identical call within a turn is not a new decision and writes no row *(proposed — OD-D2 of database-schema.md)*. A read (C0, `git_inspect`) never reaches the hook and writes nothing, which makes the denominator "governed decisions". A call cancelled before an answer writes nothing; `Esc` at the card is a user rejection (ADR-0115).
+- **One row per governed decision**, written from inside `confirmFor` after `decide` returns and before the decision goes back to the registry: an approval, a rejection, a `plan` mode refusal, an *unavailable* refusal, and a pass without a card. A refusal that repeats an identical call within a turn is not a new decision and writes no additional row (OD-D2 of database-schema.md). A read (C0, `git_inspect`) never reaches the hook and writes nothing, which makes the denominator "governed decisions". A call cancelled before an answer writes nothing; `Esc` at the card is a user rejection (ADR-0115).
 - **`scope` is the basis**: `once` (a card answer, and every rejection), `session` (a pass or answer by exact argv), `kind` (the kind grant, as an answer or a pass), `remember` (a remembered grant), `tool_always` (a tool-level grant), `auto_pass` (a rule of the mode: an `accept-edits` write, everything `auto` passes). `command_class` is set for `process` and null otherwise. `mode` is the mode in force after the no-approver degrade (a headless `auto` is recorded as `ask`); `turn_index` is the session's completed-turn count at the decision, `!` commands included. `tool_label` comes from `BUILTIN_TOOL_IDS` or `other_tool` (no `CHECK`, validated at the store's boundary): an MCP name is never stored. **This unit creates the table with the nullable `reviewer` column and with `reviewer_pass` already in the `scope` `CHECK` list** (database-schema.md owns the DDL), so unit 9 needs no migration and no table rebuild for the decision record; this unit's writer never sets either: `reviewer` stays NULL and no row carries the scope `reviewer_pass` until unit 9 writes them. No argv, path, host, reason text or MCP name is stored, so nothing is read back into a prompt, a snapshot or the ADR-0026 export.
 - **The trace.** `modeDecision` returns, beside the unchanged engine decision, a small internal trace: the basis, the class, whether a card was shown, and two monotonic clock reads (card shown, answered). `latency_ms` is their difference, and is **null when no card was shown** (database-schema.md and ADR-0154 agree), which is what makes a card countable; the replay test still counts cards through the prompt stub and cross-checks the column.
 - **The port.** `decisionLog` is a **required** key of `TurnPolicyDeps` whose absence is spelled `undefined` (as `commandPaths` is): a field was lost between a call site and its consumer twice, so every host sets it and a surface-level test per host proves it is reached. The hosts are the stand-alone chat, the Home-hosted chat and the one-shot `agent run` (which sets it to `undefined` explicitly).
@@ -376,7 +319,7 @@ The DDL, vocabularies and retention are owned by [database-schema.md](../../../r
 
 ### 3.7 `/permissions`
 
-`PermissionEntry` gains `{ kind: 'kind-grant'; row }` (the kind, its state `live` or `paused by an edit HH:MM`) and `{ kind: 'tool'; row }` (a tool id and the card's own phrase, `file edits` or `<tool> calls`); `PermissionsSnapshot` gains the two lists and a read-only `decisions` list with its total. Both new entries are withdrawn by the existing two-step guarded `[d]` then Enter (the typed-keys rule, the 0.8 to 10 s window, the opening guard and the lockout are unchanged), by identity: the kind by its key, the tool by its id. The note line **keeps its mode sentence** (for `auto` with confinement active unit 8 replaces it with `Auto runs commands confined, or as you approved them.`) and the popup gains `Session approvals end on /clear, a model change or resume.` as **its own dim row** under it, so the two never compete for one line ([command-permissions.md](../../../reference/cli/command-permissions.md) states the rule). A decision row that carries a reviewer outcome (unit 9) reads it as a word beside the basis (`reviewer` for a `reviewer_pass`; the tool-row suffix `· reviewed` is a different surface); the popup's line `Reviewer: off | shadow | on · <model>` is unit 9's. The popup still adds nothing: a grant is created only on a card. Each remembered grant whose argv is now C3 is listed with `asks every time (kind: <reason>)`. The Home's variant (no session) is unchanged.
+`PermissionEntry` gains `{ kind: 'kind-grant'; row }` (the kind, its state `live` or `paused by an edit HH:MM UTC`) and `{ kind: 'tool'; row }` (a tool id and the card's own phrase, `file edits` or `<tool> calls`); `PermissionsSnapshot` gains the two lists and a read-only `decisions` list with its total. Both new entries are withdrawn by the existing two-step guarded `[d]` then Enter (the typed-keys rule, the 0.8 to 10 s window, the opening guard and the lockout are unchanged), by identity: the kind by its key, the tool by its id. The note line **keeps its mode sentence** (for `auto` with confinement active unit 8 replaces it with `Auto runs commands confined, or as you approved them.`) and the popup gains `Session approvals end on /clear, a model change or resume.` as **its own dim row** under it, so the two never compete for one line ([command-permissions.md](../../../reference/cli/command-permissions.md) states the rule). A decision row that carries a reviewer outcome (unit 9) reads it as a word beside the basis (`reviewer` for a `reviewer_pass`; the tool-row suffix `· reviewed` is a different surface); the popup's line `Reviewer: off | shadow | on · <model>` is unit 9's. The popup still adds nothing: a grant is created only on a card. Each remembered grant whose argv is now C3 is listed with `asks every time (kind: <reason>)`. The Home's variant (no session) is unchanged.
 
 ### 3.8 The attention bell
 
@@ -502,6 +445,13 @@ Each row is the argv the `!` tokenizer or the model's `command` plus `args` yiel
 | 69 | `python3 -m pip install x` | C3 carrier | the module row (the `pip` here is an argument of `-m`, so the reason is the carrier) |
 | 70 | `pip3 install x` / `pip3 uninstall x` / `pipx uninstall x` | C3 install | the install row, `uninstall` added |
 | 71 | `node -e "1"` / `node -p "1"` / `ruby -e "1"` / `perl -e "1"` / `python3 -c "1"` | C3 carrier | the existing inline-code flags, now a pinned row |
+| 72 | `bun publish`, `cargo publish`, `gem push`, `twine upload` | C3 network | the explicit publishing rows |
+| 73 | `git -C project status` and attached or abbreviated global option shapes | C3 carrier | the global-option rule |
+| 74 | versioned Python with an attached inline option | C3 carrier | interpreter family and attached option rule |
+| 75 | `npm.cmd install` | C3 install | Windows shim normalization applies to C3 |
+| 76 | approved Windows program-name cases for system changes, bulk file movement and termination | C3 privilege or destructive | the named platform rows, tested case by case |
+| 77 | `vitest watch` and `vitest dev` | C2 | verification requires explicit `run` |
+| 78 | a known verification program with a physically refused operand | C2, `protectedPath` | physical confinement/refusal before grants |
 
 **What the corpus does not prove.** It pins what the tables name; it cannot show them complete. A program or verb that no row names is C2, and where the optional reviewer is `on` and confinement is unavailable a C2 command the table should have made once-only can be approved by the reviewer (D101: accepted and disclosed; ADR-0154 §1.2). Rows 60 to 71 are the 2026-11-30 additions, one row per entry (OD-U2-13); rows 1 to 59 are the first draft's.
 
@@ -534,11 +484,11 @@ All figures are targets to be confirmed on the unit-1 baseline harness; none is 
 | Path | Target |
 |---|---|
 | `classifyCommand` | pure, O(total characters of at most 16 elements of at most 240 characters): p95 at most 0.1 ms; no allocation proportional to anything but the element count |
-| Program resolution | one `findOnPath` plus `realpath` per distinct program name per session, positive answers cached: at most 5 ms cold, 0 afterwards; never on a render path |
+| Program resolution | at most 5 ms p95 for cold resolution; any reused resolution keeps its spawn identity checks. Resolution stays outside the render path |
 | Kind lookup and epoch compare | O(1) |
 | Why-row and kind-row construction | pure, at most 0.2 ms per card; no I/O; no new repaint source |
 | Decision write | off the approval path: the enqueue at most 1 ms p95; one flush per macrotask, at most 5 ms per 100 rows; 5,000-row retention; the `/permissions` read of 20 rows in popup work, at most 5 ms |
-| `git_inspect` | its own cost over `git` itself at most 5 ms; a patch op is at most three processes; `status` in a 5,000-file repository is git's own time |
+| `git_inspect` | its own cost over `git` itself at most 5 ms; an inspection uses at most five bounded subprocesses after the cached version check; `status` in a 5,000-file repository is git's own time |
 | Bell | one `setTimeout` per approval sheet; no repaint, no repeating timer; no byte written except the one BEL |
 | Card repaint | no new periodic repaint above 1 Hz (ADR-0147); the first paint of the chat is not slower than the baseline by more than 10 ms p95 |
 
@@ -552,7 +502,7 @@ All figures are targets to be confirmed on the unit-1 baseline harness; none is 
 | `apps/cli/src/chat/command-class-oracle.test.ts` | the second implementation over the generated set: no oracle C2, C3 or F is C1 |
 | `apps/cli/src/chat/command-class-facts.test.ts` | every vector of command-permissions.md's *C2 facts for the reviewer*; an unknown program is `yes`, `yes`, `yes`; `script` is absent outside `^[A-Za-z0-9._+-]{1,64}$`; the facts exist only on a C2 result, read no file, and change neither the class nor any gate (a mutation that gates on them must fail a test) |
 | `apps/cli/src/chat/command-class-bounds.test.ts` | 16, 17 elements; 240, 241 characters; a hang-ceiling run over adversarial 240-character elements |
-| `apps/cli/src/chat/chat-mode-kind.test.ts` | a kind live in `ask`, `accept-edits`, `auto`; paused by each approved write; not paused by a card-approved command, a kind answer or a read; granted at the answer's epoch (a write between answer and dispatch pauses it); dropped by a new cache; never offered for C3 or `protectedPath`; `Ctrl+G` on C2, F and a non-command card unchanged |
+| `apps/cli/src/chat/chat-mode-kind.test.ts` | a kind live in `ask`, `accept-edits`, `auto`; paused by each approved write; not paused by a card-approved command, a kind answer or a read; granted at the answer's epoch (a write between answer and dispatch pauses it); dropped by a new cache; never offered for C3 or `protectedPath`; `Ctrl+G` on C2 and a non-command card unchanged |
 | `apps/cli/src/chat/chat-mode-c3-once-only.test.ts` | a remembered grant, a session approval and a live kind are not consulted for C3; a remembered argv that is now C3 asks in `auto` |
 | `apps/cli/src/chat/chat-mode-saved-result-auto.test.ts` | the `auto` saved-result card, not cacheable, never a grant |
 | `apps/cli/src/chat/why-asked.test.ts` | every code of the one closed table is reachable from some fact set (the five reserved ones, `instruction_file`, `undo_uncovered`, `escalation`, `auto_no_confinement` and `reviewer_abstained`, from a stub fact set here and from their producer in units 3, 6, 8 and 9); the precedence, which is the order of the one table: `escalation` (reactive card only) and `reviewer_abstained` ahead of the `auto_*` codes, a proactive C3 card showing its `c3_*` code, `auto_no_confinement` only for an unrecognised C2 command in `auto` and ranked after `auto_first_verify` (so drawing A reads `auto_first_verify` on a platform with no confinement) and replacing `auto_command_unknown` there; no model string reaches the row |
@@ -588,11 +538,11 @@ Ordered; each step ends with its done-criteria met on a committed tree. **One in
 
 | # | Step | Done when |
 |---|---|---|
-| 0 | **ADR-0154 is Accepted** and the open questions marked "before step n" in section 9 are ruled | the ADR's status line says Accepted; the dated notes on ADR-0118, 0130, 0137 and 0138 are written |
+| 0 | **ADR-0154 is Accepted**, the U2 schema allocation OD-U9-6 is ruled and any other prerequisite decisions in §9 are recorded | the ADR's status line says Accepted; the dated notes on ADR-0118, 0130, 0137 and 0138 are written |
 | 1 | **The contract commit**: the types of section 3.2 and 3.3, the closed code list, the two data modules (fence pair updated), the constants, empty bodies that fail closed (everything C2) | typecheck and lint green; the corpus file and the oracle exist and fail |
 | 2 | **The classifier** and its corpus, the second-implementation oracle, the bounds test | section 4.1 passes row by row; the oracle property holds; the mutation list for the classifier is run and each mutant is killed |
 | 3 | **Kinds and the hook**: `ApprovalCache` kinds and epoch, the three plug-in points, the scope, the `Ctrl+G` mapping, the chat-store two-step, the C3 once-only offers and the grant-lookup guard, the saved-result fix, the `verify_scripts` and `attention_bell` config keys | `chat-mode-kind`, `chat-mode-c3-once-only`, `chat-mode-saved-result-auto` pass; the floor pins of the card suites pass **unchanged** |
-| 4 | **`git_inspect`**: the pure argv builder, the tool, the `git_status` hardening, the profile in `process.ts`, the optional fs read-floor method, the grant swap, the recognition-list entry and the runtime union | the git suites pass, including the real-`git` suite; the abuse table of 4.2 is each a test |
+| 4 | **`git_inspect`**: the typed host capability, profile and path checks, fixed argv templates for both Git tools, the grant swap, the recognition-list entry and the runtime union | the git suites pass, including the real-`git` suite; the abuse table of 4.2 is each a test |
 | 5 | **Honest cards**: the rule label, the why row and its codes, the `Kind:` row, the kind question, the label fit rule, the prompt and mode copy, the `notify` notices | drawings A to C reproduce in the card tests at 80×24 and 100×30, alternate and inline, colour on and off; the row budget is derived from the code's constants |
 | 6 | **The decision record**: schema, generated migration, sink, `decisionLog` on every host, the trace in `confirmFor`, `/permissions` kinds, tools and recent decisions | the upgrade test and `pnpm db:sync-check` pass; a surface-level test per host proves `decisionLog` is reached; the popup suites pass |
 | 7 | **The bell**: the pure module, the host timer, the experiments | the bell tests pass; the byte-count test allows one BEL and no other new byte; the experiment matrix has a row for each named terminal or "not claimed" |
@@ -604,10 +554,10 @@ Ordered; each step ends with its done-criteria met on a committed tree. **One in
 
 Each is a command or a count, not an opinion.
 
-1. **The replay protocol.** `apps/cli/src/chat/auto-flow-replay.test.ts` runs the S12 script of section 2.1 through `buildChatSession` with a scripted provider (an args-carrying extension of `scriptedProvider` in `apps/cli/src/chat/test-support.ts`, whose current `toolUseTurn` emits no arguments), a temporary Node repository with a real `git`, a stub process capability that records argv and returns exit 0 for `pnpm`, `curl` and `rm`, and a prompt stub that answers `Ctrl+G`-equivalent (`kind`) on a C1 card and `once` elsewhere. It counts calls to the prompt stub per mode and asserts: **`ask` 6, `plan` 0, `accept-edits` 4, `auto` 4** for S12, and **8, 0, 5, 5** for S12B (the edit between steps 7 and 8). The *before* numbers (**8, 0, 6, 6** and **9, 0, 6, 6**) are constants asserted against a frozen copy of the pre-unit policy (a table-driven oracle of today's `modeDecision`), so the test shows the change and not only the new value. In `plan` the script forces the governed calls and asserts eight mode refusals. The mutation "make the kind outlive a write" must change S12B's counts.
+1. **The replay protocol.** `apps/cli/src/chat/auto-flow-replay.test.ts` runs the S12 script of section 2.1 through `buildChatSession` with the real `applyChatMode` hook with a scripted provider (an args-carrying extension of `scriptedProvider` in `apps/cli/src/chat/test-support.ts`, whose current `toolUseTurn` emits no arguments), a temporary Node repository with a real `git`, a stub process capability that records argv and returns exit 0 for `pnpm`, `curl` and `rm`, and a prompt stub that answers `Ctrl+G`-equivalent (`kind`) on a C1 card and `once` elsewhere. It counts calls to the prompt stub per mode and asserts: **`ask` 6, `plan` 0, `accept-edits` 4, `auto` 4** for S12, and **8, 0, 5, 5** for S12B (the edit between steps 7 and 8). The *before* numbers (**8, 0, 6, 6** and **9, 0, 6, 6**) are constants asserted against a frozen copy of the pre-unit policy (a table-driven oracle of today's `modeDecision`), so the test shows the change and not only the new value. In `plan` the script forces the governed calls and asserts eight mode refusals. The mutation "make the kind outlive a write" must change S12B's counts.
 2. **The decision record** after each replay run holds one row per governed call (`ask` 8, `plan` 8 refusals, `accept-edits` 8 including the two `auto_pass` writes, `auto` 8), with the scopes of section 3.6 (steps 5 and 6 `once` in `ask` and `auto_pass` in `accept-edits` and `auto`; step 7 `kind` on a card; steps 8 and 9 `kind` with no card; steps 10 to 12 `once`) and no content in any column.
 3. **Every drawing** of section 2.3 is reproduced, row for row, by the card and popup builders at 80×24 and 100×30 in the alternate screen and inline, with and without colour; no row exceeds the terminal; the `Esc` effect is on a key row.
-4. **The classifier**: the 71 corpus rows (59 of the first draft and the 12 of the 2026-11-30 C3 additions), every facts vector and the oracle property pass; classification precedes every grant lookup (a remembered C3 never matches); no corpus row changes when padded with 20 elements.
+4. **The classifier**: all numbered corpus rows, with the distinct argv cases counted separately, every facts vector and the oracle property pass; classification precedes every grant lookup (a remembered C3 never matches); a C3 row retains its reason beyond the argv bound, and an oversized C1 form becomes C2.
 5. **`git_inspect`**: the abuse table of section 4.2 is a test each; a hostile repository configuration runs nothing; a range containing `.env` omits it and counts it; no probe returns a different text for an existing and a missing protected path.
 6. **Floors unchanged:** the approval guards, locks, dwell, lockout and the measured-frame acknowledgement pass their existing suites without edits; a thousand clock ticks leave the acknowledgement valid and `shown` called once; `Esc` and `Ctrl+C` never approve.
 7. **The bell** rings once at 30 s of a pending approval sheet in the alternate screen and never in plain, `--json`, one-shot or inline; a guard outcome is identical with the bell on and off.
@@ -615,27 +565,43 @@ Each is a command or a count, not an opinion.
 9. **Gate:** `pnpm run ci` and `pnpm coverage:enforced` pass on a still tree; the four control suites pass; the mutation list of section 6 is run and each mutant is killed.
 10. **Owed, stated, not claimed:** the bell experiment rows; the Windows runbook rows for the label, the kind and the corpus rows 54 and the `.cmd` shim; a real-terminal drive of S12 on the built CLI (rebuilt first); the measurement baseline of ADR-0154's counting queries on a contributor's own database.
 
+### Review additions to the acceptance matrix
+
+- Decide F, protected operands and C3 before looking up old permissions. An F card offers Allow once.
+- Count the approved classifier rows and the expanded argv cases separately. Include the reviewed Windows
+  tool and shim names, versioned interpreter recognition, publishing commands, attached Git options,
+  physical operand refusal and explicit Vitest run grammar. Use harmless symbolic argv fixtures.
+- Exercise commit-only revision admission, merge statistics through the read floor, nested status scope,
+  trusted executable pinning, absent floor, budget exhaustion and legacy diff filtering. Cover malformed
+  and out-of-scope names without executing untrusted binaries or hooks.
+- Take the kind suspension time from the host's recorded epoch transition and render it in UTC. Assert
+  both fresh and resumed copy, one logging fault shown in `/permissions`, and a bell from Home only while
+  it hosts a full-screen approval sheet. Unit 6 pins the undo-triggered epoch change.
+- Report latency and first-frame p95 with the same isolated PTY method as U1 and explicit paired builds.
+  Give the replay and `/permissions` benchmarks their own measurement command and record the baseline.
+
+
 ## 9. Risks and open decisions
 
 | Id | Open decision or risk | Plan's default | Needed before |
 |---|---|---|---|
 | **OD-A** | A *verify-after-edit* setting. Off confinement, an edit-then-verify loop asks once per cycle (the S12B saving is one card). If the replay and the counting query show the suspension makes the kind ineffective in real use, a setting that lets a write to a file that cannot define a script (not `package.json`, a Makefile, a lockfile, a tool configuration, a CI file) leave the kind live needs the maintainer's ruling | no setting; keep suspension | after step 8, from the measurements |
 | OD-U2-1 | Git below 2.32 ignores `GIT_CONFIG_GLOBAL` | probe the version once per session; below 2.32 `git_inspect` is unavailable (a fixed text) and `/doctor` reports the version | step 4 |
-| OD-U2-2 | Does `git_status`'s `diff` also get the omission filter | no (it leaves the default grant) | step 4 |
-| OD-U2-3 | `latency_ms` null when no card was shown and `scope` `once` for a rejection | settled: database-schema.md and ADR-0154 say so; the replay test cross-checks the column against the prompt stub | step 6 |
+| OD-U2-2 | Does `git_status`'s `diff` also get the omission filter | yes, keep protected contents out of legacy and resumed diff output | step 4 |
+| OD-U2-3 | `latency_ms` is null when no card was shown and `scope` `once` for a rejection | settled: database-schema.md and ADR-0154 say so; the replay test cross-checks the column against the prompt stub | step 6 |
 | OD-U2-4 | A `why` column in `approval_decisions` (the code is not stored; it would sharpen the counts) | none | step 6 |
 | OD-U2-5 | Widening thresholds (proposed: at least 200 card decisions in at least 20 sessions, approval rate 98 % or more) | the maintainer's | after measurement |
 | OD-U2-6 | The bell for the agent's question and the continue checkpoint | approval sheets only | step 7 |
 | OD-U2-7 | `git` with a global option before its verb is C3 carrier | settled: ADR-0154 section 1 carries the row | step 2 |
-| OD-U2-8 | The closed `SpawnOpts` profile field's name; the optional `FsCapability` read-floor method versus a typed `git` capability on `ToolHost` (`GIT_CEILING_DIRECTORIES` in the profile is settled); how the host supplies the `core.hooksPath` override (an argument pair added by the profile, or a `GIT_CONFIG_*` entry) | the optional method; the name by design review | step 4 |
+| OD-U2-8 | The closed `SpawnOpts` profile field's name; the optional `FsCapability` read-floor method versus a typed `git` capability on `ToolHost` (`GIT_CEILING_DIRECTORIES` in the profile is settled); how the host supplies the `core.hooksPath` override (an argument pair added by the profile, or a `GIT_CONFIG_*` entry) | one typed read capability on the tool host and the closed git-readonly spawn profile | step 4 |
 | OD-U2-9 | C3 is evaluated before the malformed gate | settled: ADR-0154 section 1 carries the order | step 2 |
 | OD-U2-10 | The key-row label and layout at 80 columns | settled: the label is `Allow this kind`, the legend grammar is ` · `, and the C3 texts end ` · asks every time` | step 5 |
 | OD-U2-11 | Show the script body (`package.json` `scripts.test`, through the read floor) on a C1 card | no; the first card shows the argv only | later |
-| OD-U2-12 | Should an approved F command or an approved install also pause the kind (ADR-0138's "a command approved on a card is not a write" stands today) | no; revisit after unit 6 | after unit 6 |
-| OD-U2-13 | The C3 additions of 2026-11-30: `chmod`, `chattr`, `setfacl` (privilege); `kill`, `pkill`, `killall` (destructive); `open`, `xdg-open` and `python`-family `-m` (carrier); `uninstall` and `remove` as installs. A drafting-pass choice awaiting the maintainer; striking a row only moves that program back to C2 | in (rows 60 to 71 of the corpus) | step 2 |
-| OD-U2-14 | The closed tables behind the C2 facts (the inert list, the git rows, the `script` shapes) and the rule "unknown means yes". A drafting-pass choice; widening the inert list is an amendment that cites the decision counts | as command-permissions.md states them | step 2 |
+| OD-U2-12 | Should an approved F command or an approved install also pause the kind (ADR-0138's "a command approved on a card is not a write" stands today) | retain the current command-write and grant behavior by maintainer ruling. U8 owns a separate decision on unconfined reuse after a confined operation. | after unit 6 |
+| OD-U2-13 | The reviewed C3 additions of 2026-11-30: `chmod`, `chattr`, `setfacl` (privilege); `kill`, `pkill`, `killall` (destructive); `open`, `xdg-open` and `python`-family `-m` (carrier); `uninstall` and `remove` as installs. included in the accepted canonical table along with the verified review additions | in (rows 60 to 71 of the corpus) | step 2 |
+| OD-U2-14 | The closed tables behind the C2 facts (the inert list, the git rows, the `script` shapes) and the rule "unknown means yes". accepted as a closed table. Widening the inert list cites the decision counts | as command-permissions.md states them | step 2 |
 
-**Risks.** (1) **The kind is the largest authority this unit adds.** It covers repository code and is broader than the command on the card; the pause, the `Kind:` row and the question are the mitigation, and confinement (unit 8) is the bound. (2) **The suspension may make the kind feel useless** in a tight edit loop; the measurement is built into this unit so the answer is a count. (3) **A deny-list is the router of C3 cards, and it has gaps.** A gap costs a wrong card where nothing else approves a C2 command; where the optional reviewer is `on` and confinement is unavailable, a missed C3 verb is a C2 command that the reviewer may approve (D101: accepted and disclosed, not a boundary; ADR-0154 §1.2). Nothing passes by not being in the table unless the reviewer approves it. (4) **The label change touches ~17 pinned lines in 4 files and the why row costs a card row**; the command's argument rows give way first. (5) **Sibling documents drifted once and were aligned on 2026-11-29**: the `approval_decisions` shape is database-schema.md's (integer `id`, `latency_ms` null when no card was shown, no `why` column, `tool_label` without a `CHECK`), the `git_inspect` fields are built-in-tools.md's, the why codes are ADR-0154's one table; a later drift is corrected in the page that owns the artifact, in the same change. (6) **Real-`git` tests depend on the CI image's git version.** (7) **Frames are drawings**; the text governs where they differ.
+**Risks.** (1) **The kind is the largest authority this unit adds.** It covers repository code and is broader than the command on the card; the pause, the `Kind:` row and the question are the mitigation, and confinement (unit 8) is the bound. (2) **The suspension may make the kind feel useless** in a tight edit loop; the measurement is built into this unit so the answer is a count. (3) **A deny-list is the router of C3 cards, and it has gaps.** A gap costs a wrong card where nothing else approves a C2 command; where the optional reviewer is `on` and confinement is unavailable, a missed C3 verb is a C2 command that the reviewer may approve (D101: accepted and disclosed, not a boundary; ADR-0154 §1.2). Nothing passes by not being in the table unless the reviewer approves it. (4) **The label change touches the complete sibling inventory for the old label and the why row costs a card row**; the command's argument rows give way first. (5) **Sibling documents drifted once and were aligned on 2026-11-29**: the `approval_decisions` shape is database-schema.md's (integer `id`, `latency_ms` null when no card was shown, no `why` column, `tool_label` without a `CHECK`), the `git_inspect` fields are built-in-tools.md's, the why codes are ADR-0154's one table; a later drift is corrected in the page that owns the artifact, in the same change. (6) **Real-`git` tests depend on the CI image's git version.** (7) **Frames are drawings**; the text governs where they differ.
 
 ## 10. Documentation to update on landing
 

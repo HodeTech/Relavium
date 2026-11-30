@@ -1127,35 +1127,20 @@ interface SpawnOpts {
 
 ### 4. The `git-readonly` environment profile
 
-Today the host builds the child environment as the platform's minimal base environment plus the engine's `declaredEnv`, and
-`isForbiddenDeclaredEnvKey` refuses any declared variable under the `GIT_` prefix. **That rule does not change**: the
-engine can never supply a `GIT_*` variable.
+`ToolHost` provides an optional typed Git read capability for the two built-in Git inspection tools.
+A host without that capability returns a fixed unavailability result. The core tool passes the closed
+operation and validated arguments. The host owns physical roots, the Git binary, revision admission and
+the read floor as documented by the [built-in tool reference](built-in-tools.md#git_inspect--read-only-typed-git).
 
-The host gains a closed set of **named, host-owned environment profiles**, with one member, `git-readonly`:
+The environment profile sets `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` to the platform's null device,
+`GIT_TERMINAL_PROMPT=0` and `GIT_CEILING_DIRECTORIES` to the parent of the admitted checkout. Host-owned
+values override the base environment. Declared `GIT_*` keys remain forbidden. The profile supplies the
+platform-specific empty hooks location and uses the same resolved executable and total deadline for
+every operation. The executable and workspace identities do not come from model arguments.
 
-| Variable | Value |
-|----------|-------|
-| `GIT_CONFIG_NOSYSTEM` | `1` |
-| `GIT_CONFIG_GLOBAL` | the platform's null device |
-| `GIT_TERMINAL_PROMPT` | `0` |
-| `GIT_CEILING_DIRECTORIES` | the operator's home directory, so git never discovers a repository at or above it |
-
-- The merge order is the base environment, then `declaredEnv`, then the profile, so the profile always wins.
-- A call selects a profile by **name** through a typed option on the spawn call (its name is fixed by unit 2); the engine
-  passes only the closed name, never a value. `git_inspect` and the in-place-hardened `git_status` select `git-readonly`.
-- The host does **not** infer the profile from the program name. A model-controlled `run_command` that runs `git` gets no
-  profile and keeps the operator's identity and configuration, because that command passed its own card.
-- The argv-level hardening (`-c core.fsmonitor=false`, `-c core.hooksPath=<a path that holds no hooks>`, `--no-optional-locks`,
-  `--no-pager`, `--literal-pathspecs`, `--no-ext-diff`, `--no-textconv`, `--no-renames`, `--relative`, `--end-of-options`;
-  `--no-ext-diff`, `--no-textconv`, `--no-renames` and `--relative` go on **every** operation that produces a diff or a name list,
-  that is `diff`, `show` and the name-list pass of both, not only the name-list pass) is built by the tool's pure `dispatch`,
-  not by the host, **except the one platform-specific value**: the engine has zero platform-specific imports and never produces a
-  platform-specific path. Core **names** the `git-readonly` profile and the `core.hooksPath` override; the **host**
-  (`apps/cli`) **resolves** the path when it applies the profile: a path the host chooses that holds no hooks (the null
-  device). An empty value is not used, because git treats it differently across versions; the unit pins the chosen value
-  against the git versions of the CI matrix. How the value reaches the argv (a profile-supplied option pair or a placeholder
-  the host fills) is unit 2's design review *(proposed — OD-R1)*. The optional `FsCapability` read-floor check that lets the core tool refuse a protected `paths` entry (the
-  engine cannot import the floor) is unit 2's, named by its design review (a host without it refuses every entry).
+The host neither selects the profile by command name nor applies it to `run_command`. That tool uses
+its separate governed process path. Plain chat, the Home, resumed and authored grants share the same
+specific Git read capability.
 
 ### 5. Receipt and decision labels derive from the catalog
 
@@ -1169,7 +1154,7 @@ identifier-order, builtins, registry and model-schema tests, and the CLI default
 
 | Tool | Capability / delegate | Guardrail |
 |------|----------------------|-----------|
-| `git_inspect` | `host.process` under the `git-readonly` profile | typed arguments, revision grammar, read-floor paths, fixed argv template; no `policyTarget`, so ungoverned like `git_status` |
+| `git_inspect`, `git_status` | `host.git` under the `git-readonly` profile | typed arguments, revision grammar, read-floor paths, fixed argv template; no `policyTarget`, so ungoverned like `git_status` |
 | `make_directory` / `move_file` / `delete_file` | `host.fs` (the prepared structural method) | scope tier and floors; `fs_write` approval, decided on typed undo `coverage`; undo copy first |
 | `propose_note` / `recall_note` | the notes delegate | quote evidence, limits and the auto-save content gate in the host; capture policy; not governed |
 | `use_skill` / `read_skill_file` | the skills delegate | consent covers the file's hash; confined to the skill folder; not governed |

@@ -334,3 +334,22 @@ new write rate per million tokens above the existing context threshold. The addi
 
 Primary references for the write classes are [Claude Haiku 5.5 pricing](https://platform.claude.com/docs/en/models/haiku-5-5/overview)
 and [OpenAI API pricing](https://developers.openai.com/api/docs/pricing). The proposed alias rates above are the values returned by models.dev.
+
+## U2 design review
+
+The maintainer supplied and approved action on three design reviews on 2026-11-30.
+The resulting ADR-0154 is Accepted. This checkpoint covers design. Implementation
+results will be recorded when the corresponding product paths run.
+
+| Review area | Disposition |
+|---|---|
+| Grant order and file operations | F has an exact bounded shape and an Allow-once card. F, C3 and protected operands are evaluated before the session, kind or project grant. U2 and U8 use a common person-approval predicate. |
+| Permission lifetimes | The maintainer kept the existing exact Session and Remember behavior and the approved-file-write suspension rule. A command such as an approved pull can change what a later grant executes. Unit 8's spike explicitly owns the new confinement-related permission freshness decision before unasked confined execution. A new human approval keeps D100's behavior. |
+| Git tools | Pin the executable and checkout, validate commit IDs, scope porcelain status to the workspace, and apply the read floor to every path-bearing result, including merge statistics and the legacy diff. Unsupported author-pinned flags get a fixed validation refusal. Both tools require the typed host capability and the same version floor. |
+| Classifier and reviewer facts | The permission reference owns closed tables, interpreter option treatment, reason copy and checked operand rules. The numbered corpus covers the reviewed publishing, Windows, shim, global-option, attached and explicit run cases. Unknown facts remain conservative. The reviewer domain is still D101's and no runtime reviewer is built in U2. |
+| UX and measurements | Mode copy includes the live grant and exact approval exceptions. The screen reports the suspension time in UTC and the decision-log fault once. Home bells require a full-screen approval sheet. Replay uses the real policy and a separate baseline. The first-frame comparison follows U1's PTY protocol. |
+| Decision storage and sibling units | U2 creates the future reviewer fields with the table and leaves them unwritten. ADR-0158 still gates their use. Use a bounded, host-owned decision batch. The Notes dispatch fact belongs to ADR-0153, and U6 owns the undo epoch test. The DB journal selects the generated migration after U1's 0024. |
+
+The two review reports that quoted the working draft's C1 and C3 inconsistencies identified
+genuine documentation conflicts. The command permission reference and the built-in tool
+reference now own those details. Other open product decisions remain in their owning ADRs and units.

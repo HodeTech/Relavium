@@ -1,6 +1,6 @@
 # MVP-5 — Context and parity, redesigned: instruction files, notes, skills, a fast auto flow, undo and OS confinement
 
-> Status: **U1 passed local acceptance on `development` on 2026-11-30.** ADR-0149 and ADR-0150 govern U1. Later ADRs retain their unit gates, including ADR-0156 after the confinement spike. [Current state](../current.md) owns roadmap progress.
+> Status: **U1 passed local acceptance on `development` on 2026-11-30.** ADR-0149 and ADR-0150 govern U1. ADR-0154 is Accepted for U2. The remaining ADRs retain their unit gates, including ADR-0156 after the confinement spike. [Current state](../current.md) owns roadmap progress.
 >
 > **Progress (2026-11-30).** The maintainer approved starting implementation after the three design reviews. The [implementation log](mvp-5/implementation-log.md) records the dispositions and evidence.
 >
@@ -814,7 +814,6 @@ These are for the maintainer. The recommendation is this plan's; "needed by" is 
 | Choice (where it is specified) | Why the drafting pass chose it | If the maintainer strikes or changes it |
 |---|---|---|
 | **OD-J: `$HOME`, its ancestors and `/` are "no project"** ([§4.8](#48-a-directory-with-no-project), [§7.2](#72-open-decisions)) | A home-directory `AGENTS.md`, rule, skill or note must never apply to every folder beneath it | Project-scoped instructions, rules, skills and Notes would resolve a root at `$HOME` and apply to every directory below it |
-| **OD-U9-6 and F8: the decision table carries the `reviewer` column and the `reviewer_pass` scope from unit 2** ([§5.5](#55-events-and-the-database)) | A column added later needs a migration and a table rebuild for a CHECK; creating it with the table costs one nullable column | Unit 2 creates the table without them and unit 9 adds a migration with a rebuild |
 | **F1: the Home takes no instruction flags** (`--trust-instructions` and `--no-instructions` belong to `relavium chat`; `agent run` refuses them) ([commands.md](../../reference/cli/commands.md#the-instruction-flags)) | The Home asks through the consent sheet, so a flag on the bare invocation would only create a second route to the same file | The bare `relavium` accepts them and the Home needs headless semantics for the chat it hosts |
 | **F2: `/init` writes `<cwd>/AGENTS.md`, only when the chain holds none** ([§12 Appendix A](#appendix-a--names-inventory)) | The folder the person is in is the one they mean; an existing file is never overwritten | The work root, or an overwrite offer, would be the target |
 | **B1: the consent sheet has two answers** (Approve; Skip this session on `Ctrl+N`, `Esc` and `Ctrl+C`) ([§4.2](#42-first-session-in-a-project-with-an-agentsmd)) | The approval is the memory (a content hash in the ledger); a refusal is never remembered across sessions | A third answer ("allow and remember" or a remembered refusal) needs a ledger kind the plan does not define |

@@ -1639,7 +1639,7 @@ the table can reach 5,100 rows before it is cut back. The cut is one statement, 
 `DELETE FROM approval_decisions WHERE id <= (SELECT id FROM approval_decisions ORDER BY id DESC LIMIT 1 OFFSET 5000)`.
 A physical delete of a session cascades its rows; a soft-deleted session (`deleted_at` set) keeps them until the prune.
 
-**Why unit 9 adds no migration (OD-D6, resolved 2026-11-29).** Unit 2's migration creates `approval_decisions` **with** the nullable `reviewer` column and with `reviewer_pass` already in the `scope` check. SQLite cannot alter a `CHECK`, so widening the check later would rebuild the table (copy, drop, rename); carrying both from the start avoids that rebuild at the price of a column and a value that nothing writes until unit 9. Unit 9 therefore changes the table's writer and reader and adds no DDL; the upgrade test of unit 2 asserts the column and the scope value exist from the first migration.
+**Why unit 9 adds no migration (OD-D6 and OD-U9-6, accepted with ADR-0154 on 2026-11-30).** Unit 2's migration creates `approval_decisions` **with** the nullable `reviewer` column and with `reviewer_pass` already in the `scope` check. SQLite cannot alter a `CHECK`, so widening the check later would rebuild the table (copy, drop, rename); carrying both from the start avoids that rebuild at the price of a nullable column and an enumerated scope that have no U2 producer. Their use starts after ADR-0158 is accepted and U9 lands. Unit 9 therefore changes the table's writer and reader and adds no DDL; the upgrade test of unit 2 asserts the column and the scope value exist from the first migration.
 
 **Reads.** `/permissions` reads the newest 20 rows of the current session (a reviewer outcome, where there is one, reads as a word beside the basis). A contributor reads the table with plain queries
 on their own database to measure how often cards appear, how they are answered and how long they wait, before any class is
@@ -1709,7 +1709,7 @@ Migration 0024 implements the [session cost columns](#session_costs) in unit 1.
 
 | Id | Question | State |
 |----|----------|-------|
-| OD-D2 | A refusal that repeats an identical call within a turn (the "repeat" text of ADR-0117) writes no `approval_decisions` row | proposed: no row |
+| OD-D2 | A refusal that repeats an identical call within a turn (the "repeat" text of ADR-0117) writes no `approval_decisions` row | accepted for U2: reuse the original refusal record |
 | OD-D4 | The stored form of `rel_path`: a leading `~/` means home-relative (a global skill), anything else is work-root-relative | proposed as written in the table |
 | OD-D5 | What a rolled-back turn leaves in `session_active_context` | **closed**: the row is written in the activating turn's own transaction, so a rolled-back turn leaves none (the session spec's OD-SES5 says the same) |
 | OD-D6 | Whether unit 9 needs a migration for the `reviewer` column | **resolved** 2026-11-29: unit 2's migration creates the column and the `reviewer_pass` scope value, so unit 9 adds none |
