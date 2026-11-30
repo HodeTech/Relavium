@@ -1,6 +1,6 @@
 # MVP-5 unit 4 — Notes: project and global notes the agent proposes and the user owns
 
-> Status: **Accepted design — 2026-11-30.** The maintainer approved the revisions to ADR-0153. Implementation and measurements are pending. The [Notes reference](../../../reference/cli/notes.md) owns the formats, gate and copy.
+> Status: **Local acceptance passed on `development` — 2026-12-01.** The [implementation log](implementation-log.md#u4-local-acceptance) records the checked tree, timings, terminal checks and the separate security review. The [Notes reference](../../../reference/cli/notes.md) owns the formats, gate and copy.
 
 **Plan**: [MVP-5](../mvp-5.md) · **Order**: U1, U2, U3, **U4**, U5, U6, U8, U7, U9 (unit 4 of 9) · **Depends on**: [unit 1](unit-1-request-foundation.md) (the context region, the model-bound sanitiser, the text estimator); [unit 9](unit-9-reviewer.md) depends on this unit only softly, for the in-memory ring of typed messages of §3.4 (if this unit is cut, unit 9 builds the ring) · **Tier**: D64 **rigor** plus a **separate security sitting** · **Decisions**: D86, D88, D93, D97, D98 · **Security floor**: S1, S5 to S9, S14.
 

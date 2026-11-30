@@ -961,6 +961,35 @@ stage prefix and old reviewed-text temporary names stay behind the existing fata
 The exact staging directory remains in the lexical floor. Both mounted configuration refusal
 cases and the 161 focused filesystem, lazy-load and popup tests passed after these corrections.
 
+### U4 local acceptance
+
+Unit 4 passed local acceptance on `development` on 2026-12-01. The checked CLI correction was
+`fd7bf76b` and the still-tree verification head was `5ef6c748`. The maintainer accepted ADR-0153
+before the build and ADR-0159 before the native export correction. The two requested independent
+rounds, the final cumulative review and the separate D64 security sitting closed with no open
+blocker, high or medium finding.
+
+The complete local gate passed in 34 minutes on the verified tree. Workspace validation passed
+41,959 tests with 29 skips. The CI-environment repeat passed 41,958 tests with 30 skips. All 1,194
+acceptance-tool tests passed. Build, formatting, lint, type checks, DB sync, bundle closure,
+local smoke and all four mutation families passed. Enforced package coverage passed 11,919 tests
+in 446 files with 13 skips. Aggregate line coverage was 95.16 percent and branch coverage was
+92.99 percent. The local profile leaves the release-complete package and map checks to CI.
+
+The isolated macOS timing at the verification head used 200 Notes split across the two scopes.
+Warm load p95 was 2.889 ms, cold in-process load p95 with a warm OS cache was 14.450 ms, memoised
+projection p95 was 0.007 ms and lookup p95 was 2.398 ms. First publication was 64.332 ms p95 in
+25 runs. Initialized automatic and Inbox publication were 38.492 and 29.899 ms p95 in 40 runs
+each. The content gate was 0.786 ms p95. In 25 real 80×24 Home opens with 200 Notes on the same
+build, first paint was 15.716 ms p95 and the loaded list was 36.413 ms p95. The first open took
+17.420 ms to first paint and 50.092 ms to the loaded list. The separate concurrent load result
+and the isolated repeat above record the environment dependence of the warm-load measurement.
+
+The real macOS terminals covered Notes startup, browsing, guarded acceptance and deletion, the
+edited Global draft, and private exclusive export. The macOS and Linux GNU/musl ARM64 native
+developer profiles passed. The Windows GNU target compiled. Native Windows ACL and console
+verification remains due in [rows 62 and 63](../../../runbooks/windows-interrupt-evidence.md#notes-mvp-5-unit-4).
+
 ### U5 design acceptance
 
 The maintainer approved [ADR-0152](../../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md)
@@ -968,4 +997,4 @@ and the [Unit 5 plan](unit-5-skills-and-rules.md#10-design-acceptance) on 2026-1
 covers nearest-name precedence, global exact approval in headless chat, durable rule suppression,
 completed-turn publication, and separate consent for bounded includes. Unit 5 is one review unit
 with an ordered build plan. The [Skills reference](../../../reference/cli/skills.md) owns the
-formats and limits. Unit 5 implementation begins after the Notes acceptance checks.
+formats and limits. Unit 5 implementation follows local acceptance of Notes.

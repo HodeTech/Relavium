@@ -1,7 +1,7 @@
 # Notes
 
-> Status: Accepted design — 2026-11-30. Unit 4 is in implementation.
-> Last updated: 2026-11-30
+> Status: Implemented on `development`. Unit 4 passed local acceptance on 2026-12-01.
+> Last updated: 2026-12-01
 
 - **Surface**: the interactive CLI: `/remember`, `/notes`, two model tools, the context region and the status line.
 - **Decisions**: D88 (capture: saved at once in `auto` when a proposal passes the content gate, an inbox elsewhere), D93 (the product term is **Notes**), D98 (the text of a note is written by the model, with a quote of the person's own words as evidence). Security floor S1, S6, S7, S8, S14 of the milestone.
@@ -9,7 +9,7 @@
 
 This page is the canonical home of **Notes**: short statements that Relavium keeps on the person's machine between conversations, in two scopes, written by the person or **proposed by the model with a quote of the person's own words as evidence**, offered to the model as labelled context, and always shown, edited and deleted on request. It states formats, algorithms and exact strings; why is in ADR-0153. The `[notes]` schema, the tool registry rows and the event live in [config-spec.md](../contracts/config-spec.md), [built-in-tools.md](../shared-core/built-in-tools.md) and [sse-event-schema.md](../contracts/sse-event-schema.md) (their *Proposed … MVP-5* sections); this page links them and does not copy them.
 
-Benchmark results and platform evidence are recorded in the [Unit 4 implementation log](../../roadmap/phases/mvp-5/implementation-log.md#u4-implementation-candidate). A published evaluation of repository-level context files ([2602.11988](https://arxiv.org/abs/2602.11988)) found they do not generally improve task success and raise inference cost by over 20% on average. Another study ([2608.11095](https://arxiv.org/abs/2608.11095)) found that across 247,694 instruction lifetimes in 1,867 repositories agent instruction files more than tripled over their lifetime (+226%). These findings inform the size, expiry, and visibility of Notes. The content gate in [§3](#the-auto-save-content-gate) uses a bounded list of heuristics.
+Benchmark results and platform evidence are recorded in the [Unit 4 implementation log](../../roadmap/phases/mvp-5/implementation-log.md#u4-local-acceptance). A published evaluation of repository-level context files ([2602.11988](https://arxiv.org/abs/2602.11988)) found they do not generally improve task success and raise inference cost by over 20% on average. Another study ([2608.11095](https://arxiv.org/abs/2608.11095)) found that across 247,694 instruction lifetimes in 1,867 repositories agent instruction files more than tripled over their lifetime (+226%). These findings inform the size, expiry, and visibility of Notes. The content gate in [§3](#the-auto-save-content-gate) uses a bounded list of heuristics.
 
 ## 1. What Notes are, and are not
 

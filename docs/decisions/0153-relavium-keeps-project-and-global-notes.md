@@ -1,6 +1,6 @@
 # ADR-0153: Relavium keeps project notes and global notes, as files the operator owns, with the model's text tied to a quote of the user's own words
 
-- **Status**: Accepted — 2026-11-30. Unit 4 is in implementation.
+- **Status**: Accepted — 2026-11-30.
 - **Date**: 2026-11-29
 - **Decides**: the product term **Notes**; the store (location, layout, scopes, ids, file format, modes, caps, concurrency); why files and not `history.db` or the repository; the tools `propose_note { scope, summary, body?, quote }` and `recall_note`; the capture policy and the **auto-save content gate**; the quote rule (evidence for a model-written note, not its text); the commands `/remember` and `/notes`; how Notes enter the model's request; how they stay visible; what excludes them; the threat table and the honest residual risk of a model-written, auto-saved note.
 - **Amends**: [ADR-0130](0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md) to permit validated pending Notes in `plan`.
