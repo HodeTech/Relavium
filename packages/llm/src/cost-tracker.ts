@@ -87,7 +87,10 @@ function hasCachePrice(
 
 /** Explicit caching needs a stated write price and a read discount at every available tier. */
 export function canBillCacheWrites(modelId: string, overlay?: PricingOverlay): boolean {
-  const price = overlay?.get(modelId) ?? catalogPricing(modelId);
+  return hasCacheWriteRates(overlay?.get(modelId) ?? catalogPricing(modelId));
+}
+
+function hasCacheWriteRates(price: ModelPricing | undefined): boolean {
   return (
     price !== undefined &&
     hasCachePrice(
@@ -114,11 +117,14 @@ export function canUseExplicitPromptCache(
   },
   overlay?: PricingOverlay,
 ): boolean {
+  if (candidate.provider !== 'anthropic' || candidate.endpoint !== 'official') return false;
+  const catalog = catalogPricing(candidate.model);
+  const effective = overlay?.get(candidate.model) ?? catalog;
   return (
-    candidate.provider === 'anthropic' &&
-    candidate.endpoint === 'official' &&
-    canBillCacheWrites(candidate.model) &&
-    canBillCacheWrites(candidate.model, overlay)
+    catalog?.provider === candidate.provider &&
+    effective?.provider === candidate.provider &&
+    hasCacheWriteRates(catalog) &&
+    (effective === catalog || hasCacheWriteRates(effective))
   );
 }
 

@@ -20,6 +20,7 @@ import {
 } from '@relavium/shared';
 import type { AbortSignalLike, LlmProviderId } from '@relavium/shared';
 import { isPreparedOutputCapPlan, type PreparedOutputCapPlan } from './output-cap.js';
+import { PromptCacheHintSchema } from './request-cache.js';
 
 /**
  * The **`LLMProvider` seam** — the provider-agnostic boundary every multi-LLM call in Relavium
@@ -327,10 +328,7 @@ export const LlmRequestSchema = z.object({
   stopSequences: z.array(z.string()).optional(),
   signal: abortSignalLikeSchema.optional(),
   providerOptions: z.record(z.string(), z.unknown()).optional(), // typed escape hatch
-  cache: z
-    .object({ enabled: z.boolean(), ttl: z.enum(['5m', '1h']).optional() })
-    .strict()
-    .optional(),
+  cache: PromptCacheHintSchema.optional(),
   // Ephemeral, Relavium-owned measured candidate plans, never forwarded as vendor options.
   preparedOutputCaps: z.array(z.custom<PreparedOutputCapPlan>(isPreparedOutputCapPlan)).optional(),
 });

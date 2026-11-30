@@ -2,6 +2,7 @@ import { catalogModel } from './catalog/lookup.js';
 import { requestSupportReason } from './capabilities.js';
 import { LlmConfigError, UnsupportedRequestDataError } from './errors.js';
 import { copyInertDataInto } from './inert-data.js';
+import { assertOwnedCacheFields } from './request-cache.js';
 import type { CapabilityFlags, LlmRequest, ProviderId } from './types.js';
 import type { EndpointKind } from '@relavium/shared';
 
@@ -672,6 +673,7 @@ export function ownLlmRequest(
     });
   }
   const payload = captureRequestData(request, inspected);
+  assertOwnedCacheFields(payload);
   // A public captured projection cannot reconstruct the controls discarded by another dialect.
   // Only our private association can carry the other already-captured candidate plans across it.
   const hasOriginalControls = plans.every((plan) => originalControlsMatch(plan, inspected));

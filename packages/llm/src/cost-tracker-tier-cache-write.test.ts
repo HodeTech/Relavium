@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { catalogPricing } from './catalog/pricing.js';
+import { clearCatalogRefresh, installCatalogRefresh } from './catalog/lookup.js';
 import { CATALOG_SNAPSHOT } from './catalog/snapshot.js';
 import { moneyFingerprint } from './catalog/snapshot-guard.js';
-import { canBillCacheWrites, cost } from './cost-tracker.js';
+import { canBillCacheWrites, canUseExplicitPromptCache, cost } from './cost-tracker.js';
 import { estimateResolvedRequestCost } from './budget-estimator.js';
 import type { ModelPricing } from './pricing.js';
 
@@ -92,6 +93,39 @@ describe('ADR-0150 cache write pricing', () => {
           priced.cachedInputPerMtokMicrocents < priced.inputPerMtokMicrocents &&
           everyTierSpecified,
       );
+    }
+  });
+
+  it('requires cache prices to belong to the candidate provider in the catalog and overlay', () => {
+    const candidate = {
+      model: 'claude-haiku-5-5',
+      provider: 'anthropic',
+      endpoint: 'official',
+    } as const;
+    const anthropicPrice = catalogPricing(candidate.model);
+    if (anthropicPrice === undefined) throw new Error('Expected an Anthropic fixture');
+    expect(canUseExplicitPromptCache(candidate)).toBe(true);
+    // This shipped OpenAI alias has sufficient cache prices but belongs to another provider.
+    expect(canBillCacheWrites('gpt-5.6')).toBe(true);
+    expect(canUseExplicitPromptCache({ ...candidate, model: 'gpt-5.6' })).toBe(false);
+    const mismatched = new Map([
+      [candidate.model, { ...anthropicPrice, provider: 'openai' as const }],
+    ]);
+    expect(canUseExplicitPromptCache(candidate, mismatched)).toBe(false);
+
+    const shipped = CATALOG_SNAPSHOT[candidate.model];
+    if (shipped === undefined) throw new Error('Expected the shipped row');
+    const refreshedId = 'claude-fixture-mismatched';
+    try {
+      expect(
+        installCatalogRefresh({
+          [refreshedId]: { ...shipped, modelId: refreshedId, provider: 'openai' },
+        }),
+      ).toBe(1);
+      expect(canBillCacheWrites(refreshedId)).toBe(true);
+      expect(canUseExplicitPromptCache({ ...candidate, model: refreshedId })).toBe(false);
+    } finally {
+      clearCatalogRefresh();
     }
   });
 

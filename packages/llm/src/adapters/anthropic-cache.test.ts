@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { LlmRequest } from '../types.js';
 import { createAnthropicAdapter } from './anthropic.js';
@@ -51,6 +51,23 @@ async function capture(request: LlmRequest): Promise<unknown> {
 }
 
 describe('Anthropic native cache controls', () => {
+  it('rejects invalid cache options before the SDK sends a request', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const provider = createAnthropicAdapter({ fetch });
+    const invalid = { ...base };
+    Object.defineProperty(invalid, 'cache', {
+      enumerable: true,
+      value: { enabled: true, ttl: '2h' },
+    });
+    await expect(provider.generate(invalid, 'fixture')).rejects.toMatchObject({
+      code: 'unsupported_request_data',
+    });
+    const chunks = [];
+    for await (const chunk of provider.stream(invalid, 'fixture')) chunks.push(chunk);
+    expect(chunks).toMatchObject([{ type: 'error', error: { kind: 'bad_request' } }]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('keeps exactly three explicit boundaries in the folded messages and uses one TTL', async () => {
     const body = await capture({
       ...base,
@@ -88,6 +105,10 @@ describe('Anthropic native cache controls', () => {
     {
       label: 'an unpriced model',
       request: { ...base, model: 'unpriced-model', cache: { enabled: true } },
+    },
+    {
+      label: 'priced by a different provider',
+      request: { ...base, model: 'gpt-5.6', cache: { enabled: true } },
     },
   ])('removes every native directive when the hint is $label', async ({ request }) => {
     const body = await capture({

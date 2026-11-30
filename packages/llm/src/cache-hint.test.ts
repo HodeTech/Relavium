@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { LlmProviderError, makeLlmError } from './llm-error.js';
 import { FallbackChain, type PreAttemptInfo } from './fallback-chain.js';
@@ -51,6 +51,48 @@ describe('candidate-specific prompt-cache admission', () => {
       LlmRequestSchema.safeParse({ ...request, cache: { enabled: true, vendor: 'value' } }).success,
     ).toBe(false);
   });
+
+  it.each([
+    { ...request, cache: { enabled: true, ttl: '2h' } },
+    { ...request, cache: { enabled: true, vendor: 'value' } },
+    { ...request, cache: { enabled: 'true' } },
+    {
+      ...request,
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'fixture', cacheBreakpoint: false }] },
+      ],
+    },
+    {
+      ...request,
+      messages: [
+        {
+          role: 'tool',
+          content: [
+            { type: 'tool_result', toolCallId: 'fixture', result: 'done', cacheBreakpoint: true },
+          ],
+        },
+      ],
+    },
+  ])(
+    'refuses malformed inert authority before preflight, key lookup or adapter invocation %#',
+    async (invalid) => {
+      const generate = vi.fn<LlmProvider['generate']>();
+      const preAttempt = vi.fn();
+      const keyFor = vi.fn(() => 'fixture');
+      const chain = new FallbackChain(
+        [{ model: request.model, provider: adapter('anthropic', generate), maxAttempts: 1 }],
+        { keyFor, preAttempt, sleep: () => Promise.resolve() },
+      );
+      const input: LlmRequest = { ...request };
+      Object.defineProperties(input, Object.getOwnPropertyDescriptors(invalid));
+      await expect(chain.generate(input)).rejects.toMatchObject({
+        llmError: { kind: 'bad_request' },
+      });
+      expect(preAttempt).not.toHaveBeenCalled();
+      expect(keyFor).not.toHaveBeenCalled();
+      expect(generate).not.toHaveBeenCalled();
+    },
+  );
 
   it('drops the hint on non-Anthropic and custom attempts and restores it on an eligible fallback', async () => {
     const requests: LlmRequest[] = [];
