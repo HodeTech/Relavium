@@ -6,6 +6,7 @@ import type { AbortSignalLike, ContentPart, StopReason } from '@relavium/shared'
 
 import { assertStreamable, assertSupported } from '../capabilities.js';
 import { catalogModel, modelAccepts } from '../catalog/lookup.js';
+import { canUseExplicitPromptCache } from '../cost-tracker.js';
 import { UnsupportedRequestDataError } from '../errors.js';
 import {
   mutableOutputCapNativeOptions,
@@ -271,11 +272,38 @@ export function anthropicErrorToLlmError(err: unknown): LlmError {
 
 // --- Request building: canonical → Anthropic wire --------------------------------------------
 
+interface AnthropicCache {
+  readonly directive: Anthropic.CacheControlEphemeral;
+  remaining: number;
+}
+
+function cacheForRequest(req: LlmRequest): AnthropicCache | undefined {
+  if (
+    req.cache?.enabled !== true ||
+    !canUseExplicitPromptCache({ model: req.model, provider: PROVIDER, endpoint: 'official' })
+  )
+    return undefined;
+  return {
+    directive: { type: 'ephemeral', ...(req.cache.ttl === '1h' ? { ttl: '1h' } : {}) },
+    remaining: 3,
+  };
+}
+
 function toAnthropicBlock(
   part: Exclude<ContentPart, { type: 'reasoning' } | { type: 'media' }>,
+  cache: AnthropicCache | undefined,
 ): Anthropic.ContentBlockParam {
   switch (part.type) {
     case 'text':
+      if (
+        part.cacheBreakpoint === true &&
+        part.text !== '' &&
+        cache !== undefined &&
+        cache.remaining > 0
+      ) {
+        cache.remaining -= 1;
+        return { type: 'text', text: part.text, cache_control: cache.directive };
+      }
       return { type: 'text', text: part.text };
     case 'tool_call':
       return { type: 'tool_use', id: part.id, name: part.name, input: part.args };
@@ -364,6 +392,7 @@ function toAnthropicMediaBlock(
 function pushNonMediaBlock(
   part: Exclude<ContentPart, { type: 'media' }>,
   blocks: Anthropic.ContentBlockParam[],
+  cache: AnthropicCache | undefined,
 ): void {
   if (part.type === 'reasoning') {
     if (part.redacted === true || part.signature === undefined) {
@@ -372,22 +401,28 @@ function pushNonMediaBlock(
     blocks.push({ type: 'thinking', thinking: part.text, signature: part.signature });
     return;
   }
-  blocks.push(toAnthropicBlock(part));
+  blocks.push(toAnthropicBlock(part, cache));
 }
 
-function toAnthropicContentBlocks(content: readonly ContentPart[]): Anthropic.ContentBlockParam[] {
+function toAnthropicContentBlocks(
+  content: readonly ContentPart[],
+  cache: AnthropicCache | undefined,
+): Anthropic.ContentBlockParam[] {
   const blocks: Anthropic.ContentBlockParam[] = [];
   for (const part of content) {
     if (part.type === 'media') {
       blocks.push(toAnthropicMediaBlock(part));
       continue;
     }
-    pushNonMediaBlock(part, blocks);
+    pushNonMediaBlock(part, blocks, cache);
   }
   return blocks;
 }
 
-function toAnthropicMessage(message: LlmMessage): Anthropic.MessageParam {
+function toAnthropicMessage(
+  message: LlmMessage,
+  cache: AnthropicCache | undefined,
+): Anthropic.MessageParam {
   if (message.role === 'assistant') {
     const content: Anthropic.ContentBlockParam[] = [];
     for (const part of message.content) {
@@ -398,13 +433,13 @@ function toAnthropicMessage(message: LlmMessage): Anthropic.MessageParam {
           'assistant-role media is not supported (provider output media is not replayed)',
         );
       }
-      pushNonMediaBlock(part, content);
+      pushNonMediaBlock(part, content, cache);
     }
     return { role: 'assistant', content };
   }
   // User turns (media or not) lower through the same path — toAnthropicContentBlocks maps any media
   // and pushes every non-media block, so a media-free user message produces the identical blocks.
-  return { role: 'user', content: toAnthropicContentBlocks(message.content) };
+  return { role: 'user', content: toAnthropicContentBlocks(message.content, cache) };
 }
 
 /** Normalize a message's content to a block array (Anthropic allows a bare string for a text turn). */
@@ -533,6 +568,52 @@ function applyAnthropicReasoning(
   // A model that publishes NO usable control gets the reasoning field WITHHELD.
 }
 
+/** Copy the native option graph before removing directives. It can share references with canonical data. */
+function withoutNativeCacheDirectives(
+  options: Readonly<Record<string, unknown>> | undefined,
+): Record<string, unknown> {
+  if (options === undefined) return {};
+  type Container = Record<string, unknown> | unknown[];
+  const body: Record<string, unknown> = {};
+  Object.setPrototypeOf(body, null);
+  const copies = new WeakMap<object, Container>([[options, body]]);
+  const pending: { source: Container; target: Container }[] = [{ source: options, target: body }];
+  while (pending.length > 0) {
+    const entry = pending.pop();
+    if (entry === undefined) break;
+    const { source, target } = entry;
+    const type = isRecord(source) ? source['type'] : undefined;
+    for (const [key, value] of Object.entries(source)) {
+      if (key === 'cache_control') continue;
+      let next: unknown = value;
+      const authoredData =
+        key === 'input_schema' ||
+        (type === 'json_schema' && key === 'schema') ||
+        ((type === 'tool_use' || type === 'server_tool_use') && key === 'input');
+      if (!authoredData && (Array.isArray(value) || isRecord(value))) {
+        let copy = copies.get(value);
+        if (copy === undefined) {
+          copy = Array.isArray(value) ? new Array<unknown>(value.length) : {};
+          // The SDK iterates arrays. Shadow inherited serialization like the owned request does.
+          if (Array.isArray(copy))
+            Object.defineProperty(copy, 'toJSON', { value: undefined, configurable: true });
+          else Object.setPrototypeOf(copy, null);
+          copies.set(value, copy);
+          pending.push({ source: value, target: copy });
+        }
+        next = copy;
+      }
+      Object.defineProperty(target, key, {
+        value: next,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
+  }
+  return body;
+}
+
 /** The shared request body (everything except the `stream` discriminant each method sets). */
 function buildCommonBody(
   req: LlmRequest,
@@ -547,11 +628,15 @@ function buildCommonBody(
   // Anthropic always has its required mapped default in the shared plan.
   const maxTokens = capPlan.mappedValue;
   if (maxTokens === undefined) throw new InvalidOutputCapPlanError();
+  const cache = cacheForRequest(req);
   const body: Omit<Anthropic.MessageCreateParamsNonStreaming, 'stream'> = {
     model: req.model,
     max_tokens: maxTokens,
-    messages: mergeAdjacentSameRole(req.messages.map(toAnthropicMessage)),
+    messages: mergeAdjacentSameRole(
+      req.messages.map((message) => toAnthropicMessage(message, cache)),
+    ),
   };
+  if (cache !== undefined) body.cache_control = cache.directive;
   if (req.system !== undefined) {
     body.system = req.system;
   }
@@ -609,7 +694,10 @@ function buildCommonBody(
   // `metadata`) the common path doesn't model. `body` is spread LAST so the mapped common-path
   // fields (model / messages / max_tokens / tools / …) always win — providerOptions can only ADD,
   // never override or smuggle past the canonical request.
-  return { ...mutableOutputCapNativeOptions(capPlan, req.providerOptions), ...body };
+  return {
+    ...withoutNativeCacheDirectives(mutableOutputCapNativeOptions(capPlan, req.providerOptions)),
+    ...body,
+  };
 }
 
 /** Bridge the host's `AbortSignalLike` (a real `AbortSignal` at runtime) to the SDK's signal option. */

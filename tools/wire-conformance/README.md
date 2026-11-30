@@ -3,21 +3,23 @@
 Run `pnpm check:wire-mutations` after installing dependencies and building workspaces. This offline
 required-CI and author/reviewer check exercises the permanent [canonical SDK HTTP matrix](../../packages/llm/src/conformance/canonical-wire.test.ts).
 The ordinary package tests already run that matrix in required CI; the mutation
-runner additionally proves that three distinct production lowering defects and a counter-preserving evidence demotion are caught.
+runner additionally proves that five production lowering defects and a counter-preserving evidence demotion are caught.
 It uses no keys, provider calls, new dependency or branch checkout.
 
 The runner copies the current LLM source and test configuration to a uniquely owned
 OS temporary directory, with links to the checkout's installed dependencies. It runs
-the complete 24-case matrix before mutations. Independently, it then changes:
+the complete 32-case matrix before mutations. It changes each of these independently.
 
 1. Anthropic's system-instruction lowering.
 2. OpenAI's tool-result continuation identifier.
 3. Gemini's tool-call continuation signature.
-4. Complete evidence demoted to partial while preserving every observed quantity.
+4. Anthropic's automatic cache directive.
+5. Anthropic's explicit cache breakpoint on a text block.
+6. Complete evidence demoted to partial while preserving every observed quantity.
 
 Each mutation changes the actual copied production adapter source. It must fail a
 test with the strict oracle's `request_mismatch`; the evidence demotion must fail all
-24 cases with the declared literal complete/partial evidence diagnostic. An unrelated runner or
+32 cases with the declared literal complete/partial evidence diagnostic. An unrelated runner or
 suite failure is insufficient. The original source bytes are restored and the entire matrix must
 pass again before the next mutation. The pinned case count and zero pending/todo
 counts prevent an empty or silently reduced run from passing. Update the expected

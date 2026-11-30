@@ -32,6 +32,11 @@ describe('current-request estimator (ADR-0096)', () => {
     }
   });
 
+  it('counts marked and unmarked text alike, including escapes', () => {
+    const part = { type: 'text' as const, text: 'a\\"\n😀'.repeat(100) };
+    expect(estimate([{ ...part, cacheBreakpoint: true }])).toBe(estimate([part]));
+  });
+
   it('retains complete opaque args/results, reasoning/signatures and tool-schema floors', () => {
     const nestedMedia = {
       type: 'media',

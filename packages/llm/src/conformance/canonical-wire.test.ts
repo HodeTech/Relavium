@@ -239,6 +239,40 @@ describe('canonical wire matrix through installed SDK HTTP (W8 Step 3)', () => {
         }
       });
 
+      it(`${provider} ${method}: explicit cache keeps the input unchanged on exact HTTP`, async () => {
+        const replay = createExchangeReplay([
+          canonicalWireExchange(provider, method, 'cache'),
+          canonicalWireExchange(provider, method, 'cache', false),
+        ]);
+        try {
+          const instance = adapter(provider, replay);
+          for (const enabled of [true, false]) {
+            const result = await call(
+              instance,
+              {
+                ...structuredRequest(provider),
+                ...(provider === 'anthropic' ? { model: 'claude-haiku-5-5' } : {}),
+                messages: [
+                  {
+                    role: 'user',
+                    content: [
+                      { type: 'text', text: 'Prefix. ', cacheBreakpoint: true },
+                      { type: 'text', text: 'Return JSON.' },
+                    ],
+                  },
+                ],
+                cache: { enabled },
+              },
+              method,
+            );
+            expect(result.content).toEqual([{ type: 'text', text: '{"ok":true}' }]);
+            assertUsage(provider, result);
+          }
+        } finally {
+          assertConsumed(replay);
+        }
+      });
+
       it(`${provider} ${method}: advertised tool schema and named choice match exact HTTP`, async () => {
         const replay = createExchangeReplay([canonicalWireExchange(provider, method, 'named')]);
         try {

@@ -44,6 +44,10 @@ function mediaTokens(part: MediaPart): number {
 function partTokens(part: ContentPart): number {
   try {
     if (part.type === 'media') return mediaTokens(part);
+    if (part.type === 'text' && part.cacheBreakpoint === true) {
+      const { cacheBreakpoint, ...text } = part;
+      if (cacheBreakpoint) return serializedTokens(text);
+    }
     if (part.type === 'tool_result') {
       // Only this typed media position is exempt. Media-looking objects inside args/result are
       // ordinary opaque data and keep their complete serialized-length floor.
