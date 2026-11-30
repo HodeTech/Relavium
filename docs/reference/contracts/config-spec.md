@@ -755,7 +755,7 @@ Read by [Notes](../cli/notes.md). The storage layout is that page's; this table 
 | Key | Type | Default | Accepted values or bounds | Effect | Unit |
 |---|---|---|---|---|---|
 | `capture` | string | `"mode"` | `"off"`, `"inbox"`, `"mode"` | `"off"` disables model proposals. `"inbox"` holds all verified proposals. `"mode"` enables gate-checked automatic capture in `auto` and holds verified proposals in other modes. `index_tokens = 0` disables model use. Local management remains available. |
-| `index_tokens` | integer | `2000` | `0`, or 200 to 8,000† | Token cap of the `notes` section of the region. `0` turns Notes off: no `notes` section is sent and the model's note tools are not offered. | U4 |
+| `index_tokens` | integer | `2000` | `0`, or 200 to 8,000† | Token cap for the note lines sent in the context region. The labels and omission marker count against the overall region budget. `0` disables model use of Notes and leaves local management available. | U4 |
 | `stale_days` | integer | `90` | `0`, or 7 to 730† | A note the person has not touched for this many days is left out of the region unless pinned. `0`: a note never goes stale. | U4 |
 | `max_notes_per_scope` | integer | `200` | 20 to 1,000† | Notes kept per scope (global, and each project). The load-time budget is verified at 200 only. | U4 |
 

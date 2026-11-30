@@ -909,3 +909,9 @@ Each passed the 52 Rust parent tests and all twelve Node cases, including the pr
 case, as the unprivileged fixture user. The macOS profile covered the native operation and both
 80×24 render modes. The Windows GNU cross-target check covers compilation. Native Windows
 ACL and console evidence remains in the [platform runbook](../../../runbooks/windows-interrupt-evidence.md#notes-mvp-5-unit-4).
+
+The `3962d930` cumulative review confirmed the original-input checks and Home cache. It found a
+remaining difference between the chat's Unicode whitespace handling and the quote filter. The
+filter now classifies each unexpanded source line using the same trimming semantics and keeps
+shell-shaped lines as evidence boundaries. The acceptance vectors cover Unicode indentation,
+LF, CRLF, CR, and both Unicode line separators. The focused correction run passed 175 tests.
