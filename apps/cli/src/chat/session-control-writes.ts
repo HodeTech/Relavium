@@ -24,7 +24,10 @@ export class SessionControlWrites {
   }
 
   readonly write = (text: string): Promise<void> => {
+    // A standalone terminal bell is advisory. Keep its actual write owned until it settles.
+    const advisory = text === '\u0007';
     if (this.#invocation.registry.budget.remainingMs() === 0) {
+      if (advisory) return Promise.resolve();
       const cause = new CliError('cli_internal', '');
       this.#report(cause);
       throw cause;
@@ -32,18 +35,20 @@ export class SessionControlWrites {
     try {
       const raw = this.#scope.retainWork(() => this.#write(text));
       if (this.#scope.observationFailed) this.#report(new CliError('cli_internal', ''));
-      this.#active.add(raw);
-      void raw.then(
+      const delivery = advisory ? raw.catch(() => undefined) : raw;
+      this.#active.add(delivery);
+      void delivery.then(
         () => {
-          this.#active.delete(raw);
+          this.#active.delete(delivery);
         },
         (cause: unknown) => {
-          this.#active.delete(raw);
+          this.#active.delete(delivery);
           this.#report(cause);
         },
       );
-      return raw;
+      return delivery;
     } catch (cause) {
+      if (advisory) return Promise.resolve();
       this.#report(cause);
       throw cause;
     }

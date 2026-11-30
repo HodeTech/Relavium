@@ -32,7 +32,7 @@ const flush = async (): Promise<void> => {
 };
 
 /** The owned Home over a temporary directory, its job control the test's, and every acknowledged control write held until the test delivers it. */
-function rig(duringStop: (props: RootAppProps) => void = () => undefined) {
+function rig(duringStop: (props: RootAppProps) => void = () => undefined, refuseBell = false) {
   const cwd = mkdtempSync(join(tmpdir(), 'relavium-home-job-control-'));
   paths.push(cwd);
   const db = createClient(':memory:');
@@ -42,6 +42,7 @@ function rig(duringStop: (props: RootAppProps) => void = () => undefined) {
   let leaving = false;
   /** Every control write the Home entered, and the way to deliver it. */
   const writes: Array<{ readonly text: string; readonly deliver: () => void }> = [];
+  const bell = vi.fn(() => Promise.reject(new CliError('output_unavailable', '')));
   const io: CliIo = {
     nativeStdin: new OwnedTtyInput(),
     nativeStdout: new OwnedTtyOutput(),
@@ -53,10 +54,12 @@ function rig(duringStop: (props: RootAppProps) => void = () => undefined) {
     writeOut: () => {},
     writeErr: () => {},
     writeOutAcknowledged: (text) =>
-      new Promise<void>((resolve) => {
-        if (leaving) resolve();
-        else writes.push({ text, deliver: resolve });
-      }),
+      refuseBell && text === '\u0007'
+        ? bell()
+        : new Promise<void>((resolve) => {
+            if (leaving) resolve();
+            else writes.push({ text, deliver: resolve });
+          }),
     writeErrAcknowledged: async () => {},
   };
   let props: RootAppProps | undefined;
@@ -116,6 +119,8 @@ function rig(duringStop: (props: RootAppProps) => void = () => undefined) {
   };
   const running = driveHome(deps);
   return {
+    bell,
+    registry: fixture.registry,
     writes,
     suspendSelf,
     refreshSize,
@@ -137,6 +142,18 @@ function rig(duringStop: (props: RootAppProps) => void = () => undefined) {
 }
 
 describe('a stop while a control write of the terminal is entered (an owned Home, no Ink tree)', () => {
+  it('treats a failed approval bell as advisory under the actual Home owner', async () => {
+    const r = rig(undefined, true);
+    const props = await r.mounted();
+    try {
+      await props.writeApprovalControl?.('\u0007');
+      expect(r.bell).toHaveBeenCalledOnce();
+    } finally {
+      await r.end(props);
+    }
+    expect(r.registry.observations.exitCode()).not.toBe(9);
+  });
+
   it('D06 the process does not stop until the control write entered before it was delivered', async () => {
     const r = rig();
     const p = await r.mounted();

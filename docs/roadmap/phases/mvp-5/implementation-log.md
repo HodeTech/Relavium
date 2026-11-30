@@ -435,3 +435,26 @@ The 5,000-file Git fixture now uses 30 alternating pairs per cell, the real file
 same isolated home for both arms. Added Git status latency was median +12.934 ms and p95 +15.235 ms
 when clean, and median +72.983 ms and p95 +77.999 ms with all files modified. The new configuration
 preflight is included. The 5 ms budget disposition and final unit acceptance remain open.
+
+#### U2 separate security sitting and corrections
+
+The separate D64 review of `d62d0ff5` found that local Git signature display could invoke a
+verifier, PATH checks could miss an intermediate link into a project, and a failed approval bell
+could mark the invocation failed. The corrections disable signature verification in the two Git
+history projections, check the selected executable's route through every link, and keep BEL delivery
+with the terminal owner while treating a delivery rejection as advisory. The first local gate also
+found the missing `git_inspect` expectation in the engine's all-tools model schema tests. The table
+and the Git tool's argument descriptions now cover all four provider lowerings.
+
+The corrective run passed 162 focused tests including failed bell delivery through both terminal
+owners, Git history flags, executable route admission and model schemas. A full-screen standalone
+chat in an isolated tmux server ran the 13 S12B steps with a scripted provider and benign process
+fixtures. The edit turns first read their targets through the real reader. The result was five cards
+and nine content-free decisions in SQLite, with the file write pausing verify and the following kind
+answer restoring it. The offline guard observed no network request.
+
+The corrected build's paired opening p95 deltas were +7.323 ms for fresh Home, +2.197 ms for warm
+Home, +3.456 ms for fresh standalone chat and +4.288 ms for warm standalone chat. Thirty alternating
+Git status pairs gave median +12.874 ms and p95 +16.462 ms on a clean working tree, and median
++69.477 ms and p95 +74.016 ms with 5,000 modified paths. The measurements preserve the admitted path
+policy, executable route check and checkout and configuration preflights.

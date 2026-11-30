@@ -989,14 +989,16 @@ workflow-API tightenings, cheap now because no workflow exists yet, never sold a
   and working directory for both classification and dispatch. A verify grant can run project code. It ends
   with its session and pauses on an approved file write. See the
   [permission contract](../reference/cli/command-permissions.md#the-c1-grammar).
-- Both Git read tools share the filesystem arm's admitted policy. Pin the executable and checkout,
-  disable Git transports and lazy fetches, and refuse working-tree reads with local includes or
+- Both Git read tools share the filesystem arm's admitted policy. Check the executable's lookup route and
+  pin its endpoint and checkout. Disable Git transports, lazy fetches and history signature helpers.
+  Refuse working-tree reads with local includes or
   external conversion filters. Revalidate identity and the total deadline before native entry.
   Compare the path metadata from the publishing subprocess with the selected paths and apply the
   read floor before returning path-bearing output.
   See the [Git tool contract](../reference/shared-core/built-in-tools.md#git_inspect--read-only-typed-git).
 - The approval measurement table stores closed labels and answers. An unavailable database leaves
-  the decision in force. The full-screen approval bell emits one constant BEL byte through the terminal owner.
+  the decision in force. The terminal owner tracks the full-screen bell delivery while keeping a
+  standalone BEL write failure advisory.
   See the [decision record](../reference/shared-core/database-schema.md#approval_decisions).
 - D90 leaves granted egress, OS and discovered MCP actions unasked in auto. Revisit that rule before
   the first of MVP-7 web search or MVP-9 network MCP becomes available in the built-in chat.

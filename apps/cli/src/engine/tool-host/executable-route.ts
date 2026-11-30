@@ -1,0 +1,56 @@
+import { lstat, readlink, realpath } from 'node:fs/promises';
+import { dirname, isAbsolute, join, parse, relative } from 'node:path';
+
+import { isWithinFsRoot } from './fs-policy.js';
+
+const MAX_ROUTE_COMPONENTS = 256;
+const MAX_SYMBOLIC_LINKS = 40;
+const SEPARATORS = process.platform === 'win32' ? /[\\/]+/u : '/';
+
+/** Check the route as well as the endpoint. An external alias can pass through a writable project. */
+export async function trustedExecutableRoute(
+  input: string,
+  excludedRoots: readonly string[],
+): Promise<string | undefined> {
+  if (!isAbsolute(input)) return undefined;
+  let cursor = parse(input).root;
+  let pending = input.slice(cursor.length).split(SEPARATORS);
+  let links = 0;
+  const localRoot = (root: string): boolean =>
+    process.platform !== 'win32' || /^[a-z]:[\\/]$/iu.test(root);
+  const excluded = (path: string): boolean =>
+    excludedRoots.some((root) => isWithinFsRoot(root, path));
+
+  try {
+    if (!localRoot(cursor) || excluded(cursor)) return undefined;
+    for (let steps = 0; pending.length !== 0; steps++) {
+      const component = pending.shift();
+      if (steps >= MAX_ROUTE_COMPONENTS || component === undefined) return undefined;
+      if (component === '' || component === '.') continue;
+      if (component === '..') {
+        cursor = dirname(cursor);
+        if (excluded(cursor)) return undefined;
+        continue;
+      }
+      if (process.platform === 'win32' && component.includes(':')) return undefined;
+      const next = join(cursor, component);
+      if (excluded(next)) return undefined;
+      if (!(await lstat(next)).isSymbolicLink()) {
+        cursor = next;
+        continue;
+      }
+      if (++links > MAX_SYMBOLIC_LINKS) return undefined;
+      const target = await readlink(next);
+      const root = parse(target).root;
+      if (root !== '') {
+        if (!isAbsolute(target) || !localRoot(root) || excluded(root)) return undefined;
+        cursor = root;
+      }
+      pending = [...target.slice(root.length).split(SEPARATORS), ...pending];
+    }
+    const physical = await realpath(input);
+    return relative(cursor, physical) === '' && !excluded(physical) ? physical : undefined;
+  } catch {
+    return undefined;
+  }
+}

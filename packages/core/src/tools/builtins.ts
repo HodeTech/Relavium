@@ -881,9 +881,19 @@ const gitInspectTool = defineBuiltin({
   llmVisibleParams: {
     type: 'object',
     properties: {
-      op: { type: 'string', enum: ['status', 'log', 'diff', 'show'] },
+      op: {
+        type: 'string',
+        enum: ['status', 'log', 'diff', 'show'],
+        description: 'Choose status, commit history, changes, or a single commit.',
+      },
       rev: { type: 'string', description: 'One revision, or a range for log and diff.' },
-      paths: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 32 },
+      paths: {
+        type: 'array',
+        items: { type: 'string', description: 'One literal relative path, up to 4 KiB.' },
+        minItems: 1,
+        maxItems: 32,
+        description: 'Limit inspection to literal paths relative to the workspace.',
+      },
       staged: { type: 'boolean', description: 'Diff only. Compare the index with HEAD.' },
       stat: { type: 'boolean', description: 'Diff and show only. Return a change summary.' },
       maxCount: { type: 'integer', minimum: 1, maximum: 100, description: 'Log only. Default 20.' },

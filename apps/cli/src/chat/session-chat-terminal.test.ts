@@ -41,6 +41,27 @@ function fixture(write?: (text: string) => Promise<void>) {
 }
 
 describe('persistent chat terminal and actual child mounts', () => {
+  it('joins a rejected approval bell without marking the terminal or invocation failed', async () => {
+    let rejectBell: (cause: unknown) => void = () => undefined;
+    const raw = new Promise<void>((_, reject) => {
+      rejectBell = reject;
+    });
+    const f = fixture((text) => (text === '\u0007' ? raw : Promise.resolve()));
+    const delivery = f.terminal.writeControl('\u0007');
+    let closed = false;
+    const closing = f.terminal.close().then(() => {
+      closed = true;
+    });
+    await turn();
+    expect(closed).toBe(false);
+    rejectBell(new CliError('output_unavailable', ''));
+    await delivery;
+    await closing;
+    expect(f.writes).toContain('\u0007');
+    expect(f.lifetime.surface.work.firstFailure).toBeUndefined();
+    expect(f.lifetime.surface.work.hasCleanupUncertainty).toBe(false);
+  });
+
   it('reports late adopted job disposal refusal without escaping the sealed terminal', async () => {
     const f = fixture();
     await f.terminal.close();

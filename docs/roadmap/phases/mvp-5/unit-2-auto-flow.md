@@ -465,6 +465,7 @@ The corpus test also runs **a second implementation** (a deliberately naive, tab
 | a rename of `.env` to `config.txt` | `--no-renames`: the delete of `.env` is withheld, the add of `config.txt` is a path the floor admits (the same bytes `read_file config.txt` returns) |
 | `core.fsmonitor`, a pager, `diff.external`, a textconv driver in the repository's configuration | `-c core.fsmonitor=false`, `--no-pager`, `--no-ext-diff --no-textconv`. The fixed profile excludes global and system configuration |
 | a local configuration include or external clean/process filter | working-tree status and diff return the fixed refusal before their Git subprocess starts. The host checks the admitted checkout's configuration identities and key names. Commit history and index-only operations retain their own fixed projections |
+| configured signature display in Git history | the fixed profile and both history projections disable signature verification helpers |
 | an alias or `core.sshCommand` in the operator's `~/.gitconfig` | `GIT_CONFIG_GLOBAL` is the null device; git older than 2.32 ignores it, so the version is probed and below 2.32 the tool is unavailable (OD-U2-1) |
 | a repository above `$HOME` (a dotfiles repo) | `GIT_CEILING_DIRECTORIES` |
 | `HOME`, `GIT_DIR`, `GIT_EXTERNAL_DIFF` in a declared environment | forbidden by `isForbiddenDeclaredEnvKey`; the model has no `env` argument on this tool |

@@ -5,6 +5,7 @@ import type { GitInspectRequest, GitInspectResult, GitReadCapability } from '@re
 import type { AbortSignalLike } from '@relavium/shared';
 
 import { findOnPath } from '../find-on-path.js';
+import { trustedExecutableRoute } from './executable-route.js';
 import { throwIfAborted } from './errors.js';
 import {
   assertFsPolicyPath,
@@ -50,6 +51,8 @@ const READ_FLAGS = [
   'diff.renames=false',
   '-c',
   'submodule.recurse=false',
+  '-c',
+  'log.showSignature=false',
 ];
 const DIFF_FLAGS = [
   '--relative',
@@ -124,9 +127,8 @@ async function selectGit(roots: readonly string[]): Promise<string | undefined> 
       pathExt: '.EXE',
     });
     if (found === undefined) continue;
-    const physical = await realpath(found).catch(() => undefined);
-    if (physical !== undefined && !roots.some((root) => isWithinFsRoot(root, physical)))
-      return physical;
+    const physical = await trustedExecutableRoute(found, roots);
+    if (physical !== undefined) return physical;
   }
   return undefined;
 }
@@ -495,7 +497,7 @@ async function inspectDiff(
   }
   const query =
     request.op === 'show'
-      ? ['show', '--format=', '--diff-merges=first-parent', ...DIFF_FLAGS]
+      ? ['show', '--no-show-signature', '--format=', '--diff-merges=first-parent', ...DIFF_FLAGS]
       : ['diff', ...DIFF_FLAGS, ...(request.staged === true ? ['--cached'] : [])];
   const revision = endpoint === undefined ? [] : [endpoint];
   const scan = await call([
@@ -736,6 +738,7 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
       const endpoint = await resolveRevisions(call, request.rev ?? 'HEAD');
       const log = await call([
         'log',
+        '--no-show-signature',
         '--format=' + (request.oneline === true ? '%h %s' : LOG_FORMAT),
         '--no-notes',
         '--max-count=' + String(request.maxCount ?? 20),

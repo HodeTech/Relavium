@@ -13,6 +13,7 @@ import { isForbiddenDeclaredEnvKey, type AbortSignalLike } from '@relavium/share
 
 import { findOnPath } from '../find-on-path.js';
 import { commandOperands } from '../../chat/command-classifier.js';
+import { trustedExecutableRoute } from './executable-route.js';
 import { isProtectedPath, isSensitiveReadPath } from './fs.js';
 import {
   assertFsPolicyPath,
@@ -202,13 +203,13 @@ export function createNodeProcessCapability(
         structural,
         config.fsPolicy,
       );
-      let trusted = false;
+      let trustedRoots: readonly string[] | undefined;
       if (isAbsolute(selected) && !/\.(?:bat|cmd)$/iu.test(executable)) {
         try {
           const checkout = await containingCheckout(cwd);
-          trusted = ![workspace, checkout ?? workspace, ...roots].some(
-            (root) => pathUnder(root, executable) || pathUnder(root, invocationPath),
-          );
+          const excluded = [workspace, checkout ?? workspace, ...roots];
+          if ((await trustedExecutableRoute(invocationPath, excluded)) === executable)
+            trustedRoots = excluded;
         } catch {
           // A command with no trustworthy workspace facts must ask.
         }
@@ -216,7 +217,7 @@ export function createNodeProcessCapability(
       throwIfAborted(signal);
       const facts: PreparedCommandFacts = Object.freeze({
         cwd,
-        executableTrusted: trusted,
+        executableTrusted: trustedRoots !== undefined,
         operands: admitted ? 'admitted' : 'protected',
       });
       const timeoutMs = Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs);
@@ -229,6 +230,11 @@ export function createNodeProcessCapability(
           !(await checkOperandPaths(operandRoot, cwd, inputs, structural, config.fsPolicy))
         )
           throw new ProcessDeniedError('a command operand changed after it was inspected');
+        if (
+          trustedRoots !== undefined &&
+          (await trustedExecutableRoute(invocationPath, trustedRoots)) !== executable
+        )
+          throw new ProcessDeniedError('the executable route changed after it was inspected');
         const [current, currentCwd, currentInvocation, resolvedInvocation] = await Promise.all([
           stat(executable, { bigint: true }),
           stat(cwd, { bigint: true }),

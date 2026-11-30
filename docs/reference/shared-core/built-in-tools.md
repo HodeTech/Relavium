@@ -1008,8 +1008,10 @@ exposure. A host without the path floor or a supported Git executable makes the 
 worktree and other writable project roots. Use that same executable for preparation, enumeration and result production.
 Recheck its identity before spawning. The host chooses the Git discovery ceiling at the parent of the admitted checkout
 and owns the base directory and environment. The `git-readonly` profile disables optional locking, pager, hooks,
-fsmonitor, external diff and text conversion, prompts, network transports and lazy object fetching, and operator or system
-Git configuration. Git's unsafe-owner check remains effective. Git below 2.32 is unavailable for both read tools and is reported in `/doctor`. See the
+fsmonitor, external diff and text conversion, signature verification in history projections, prompts, network transports
+and lazy object fetching, and operator or system Git configuration. Git's unsafe-owner check remains effective.
+The selected executable's route and endpoint must stay outside admitted project roots, including intermediate links.
+Git below 2.32 is unavailable for both read tools and is reported in `/doctor`. See the
 [registry contract](tool-registry.md#proposed-registry-and-host-additions--mvp-5). The
 [Git revision verification reference](https://git-scm.com/docs/git-rev-parse) documents commit resolution.
 

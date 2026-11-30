@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { link, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,8 @@ import { createCliInvocation } from '../../process/invocation.js';
 import { nativeProcessesForInvocation } from '../../process/native-process-owner.js';
 import { createFsPathPolicy } from './fs-policy.js';
 import { createNodeGitReadCapability, type GitReadConfig } from './git-read.js';
+
+vi.mock('node:child_process', { spy: true });
 
 let repo: string;
 let nested: string;
@@ -173,6 +175,22 @@ describe('typed Git reads (ADR-0154)', () => {
     const host = readGit(nested);
     await expect(host.inspect({ op: 'status' })).rejects.toThrow('requires local configuration');
     expect(await host.inspect({ op: 'diff', staged: true })).toMatchObject({ exitCode: 0 });
+  });
+
+  it('disables configured signature display on both Git history projections', async () => {
+    git('config', '--local', 'log.showSignature', 'true');
+    vi.mocked(spawn).mockClear();
+    const host = readGit(nested);
+    expect(await host.inspect({ op: 'log' })).toMatchObject({ exitCode: 0 });
+    expect(await host.inspect({ op: 'show' })).toMatchObject({ exitCode: 0 });
+    const observations = vi.mocked(spawn).mock.calls.map(([, args]) => args);
+    for (const operation of ['log', 'show']) {
+      const invocation = observations.find(
+        (args) => Array.isArray(args) && args.includes(operation),
+      );
+      expect(invocation).toContain('log.showSignature=false');
+      expect(invocation).toContain('--no-show-signature');
+    }
   });
 
   it('never starts a Git child after the shared deadline expires during native reservation', async () => {

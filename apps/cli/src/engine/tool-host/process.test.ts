@@ -132,6 +132,32 @@ describe('createNodeProcessCapability — execution', () => {
   });
 
   it.skipIf(process.platform === 'win32')(
+    'checks the physical route of an alias before trusting the executable',
+    async () => {
+      const outside = await realpath(await mkdtemp(join(tmpdir(), 'relavium-proc-alias-')));
+      try {
+        const tool = join(outside, 'direct');
+        const directoryAlias = join(outside, 'directory');
+        await symlink(NODE, tool);
+        await symlink(workspace, directoryAlias);
+        await symlink(NODE, join(workspace, 'tool'));
+        const capability = proc();
+        const direct = await capability.prepareCommand?.(tool, ['--version'], {}, {});
+        expect(direct?.facts.executableTrusted).toBe(true);
+        const throughWorkspace = await capability.prepareCommand?.(
+          join(directoryAlias, 'tool'),
+          ['--version'],
+          {},
+          {},
+        );
+        expect(throughWorkspace?.facts.executableTrusted).toBe(false);
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
     'withholds operand admission for a multiply-linked workspace file',
     async () => {
       const fixture = join(workspace, 'first.txt');

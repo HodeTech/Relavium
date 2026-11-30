@@ -24,6 +24,8 @@ const gitReadArgs = [
   'diff.renames=false',
   '-c',
   'submodule.recurse=false',
+  '-c',
+  'log.showSignature=false',
 ];
 export const FIXTURE_GIT_STATUS = Object.freeze([
   ...gitReadArgs,
