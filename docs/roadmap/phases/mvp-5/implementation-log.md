@@ -947,3 +947,12 @@ after the acknowledged confirmation. It checks that the draft stays pending unti
 eleven popup tests passed. Real macOS pseudoterminal runs at `604da09d` showed the counted tabs,
 the selection marker and the Notes disclosure at 80×24 and 100×30. Empty tabs now use a text row
 with no disabled-action suffix.
+
+### U5 design acceptance
+
+The maintainer approved [ADR-0152](../../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md)
+and the [Unit 5 plan](unit-5-skills-and-rules.md#10-design-acceptance) on 2026-12-01. The decision
+covers nearest-name precedence, global exact approval in headless chat, durable rule suppression,
+completed-turn publication, and separate consent for bounded includes. Unit 5 is one review unit
+with an ordered build plan. The [Skills reference](../../../reference/cli/skills.md) owns the
+formats and limits. Unit 5 implementation begins after the Notes acceptance checks.

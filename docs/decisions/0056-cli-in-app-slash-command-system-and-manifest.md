@@ -128,3 +128,10 @@ core decision — the slash registry, the palette, the manifest, and the `--help
 >   shell command when both call one core.
 >
 > This note does not claim implementation landing.
+
+## Skill and rule data — 2026-12-01
+
+> The maintainer accepted [ADR-0152](0152-skills-are-a-catalog-the-model-and-the-user-can-open.md).
+> The static `/skills` command opens a bounded catalogue of Markdown and scoped guidance. Its
+> admission uses checked files and content-hash consent. The Phase 3 deferral of user-defined
+> commands, TOML command manifests, executable plugins and plugin tool sources continues to apply.
