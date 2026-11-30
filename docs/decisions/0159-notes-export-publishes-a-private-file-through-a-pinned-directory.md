@@ -1,6 +1,6 @@
 # ADR-0159: Notes export publishes a private file through a pinned directory
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-11-30)
 - **Date**: 2026-11-30
 - **Decides**: the host-owned creation path for the Markdown file exported by `/notes`
 - **Related**: [ADR-0153](0153-relavium-keeps-project-and-global-notes.md), [ADR-0125](0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md), [Notes reference](../reference/cli/notes.md), [MVP-5 Unit 4](../roadmap/phases/mvp-5/unit-4-notes.md)
@@ -26,7 +26,7 @@ Notes needs a private creation profile with its own mode or ACL invariant, inclu
 Markdown file. Relavium has tested the operator-only creation and recovery behavior of the store.
 The export path needs equivalent verification at its own boundary.
 
-## Proposed decision
+## Decision
 
 Reuse the checked native CLI adapter and stage inventory for a host-owned private creation profile.
 The CLI keeps ownership of consent, live instruction exclusions, file contents, and the session and
@@ -76,4 +76,4 @@ interruption.
 platform-specific permission tests. The popup gives a fixed refusal where the platform cannot
 prove private, non-overwriting publication.
 
-Implementation of the private native profile starts after maintainer approval.
+The maintainer approved the private native creation profile on 2026-11-30.

@@ -783,7 +783,7 @@ At the unit's close (and the matching rows of the phase register), in this order
 
 The separate security sitting identified a private export staging and directory custody gap.
 [ADR-0159](../../../decisions/0159-notes-export-publishes-a-private-file-through-a-pinned-directory.md)
-proposes descriptor-bound publication using the existing native component and awaits approval.
+records the approved descriptor-bound publication using the existing native component.
 
 - A disk-opened chat routes proposals to the inbox with or without prior tool rows. Capture
   exposure before a qualifying admitted tool starts, including in aborted and unsuccessful
