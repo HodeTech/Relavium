@@ -2356,6 +2356,9 @@ export class AgentSession {
     const tools = prepared.request.tools;
     const regionTokens = this.#requestContext?.tokens ?? 0;
     const systemTokens = estimateTextTokens(prepared.request.system ?? '');
+    const sendsHostNotice =
+      this.#requestContext?.notices?.some((notice) => renderHostNotice(notice) !== undefined) ===
+      true;
     const memoryNone = this.#memory?.type === 'none';
     const params: AgentTurnParams = {
       ...initial,
@@ -2369,7 +2372,7 @@ export class AgentSession {
           memoryNone,
           cacheEnabled,
         });
-        if (regionTokens > 0) this.#deps.onRequestContextSent?.(cacheEnabled);
+        if (regionTokens > 0 || sendsHostNotice) this.#deps.onRequestContextSent?.(cacheEnabled);
       },
     };
     const compactionDecision = this.#compactionDecision(prepared, params);

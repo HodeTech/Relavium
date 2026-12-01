@@ -300,6 +300,40 @@ describe('session request context projection', () => {
     expect(notices).toMatchObject([{ type: 'session:turn_started' }]);
   });
 
+  it('acknowledges an undo notice when the stable region has no tokens', async () => {
+    let sent = 0;
+    const { session, requests, events } = fixture(
+      () => ({
+        sections: [],
+        sectionTokens: [],
+        stableCount: 0,
+        tokens: 0,
+        notices: [
+          {
+            kind: 'undo',
+            turns: 1,
+            changed: 1,
+            kept: 0,
+            paths: ['workspace-fixture.txt'],
+            keptPaths: [],
+            withheld: 0,
+            changedSince: false,
+          },
+        ],
+      }),
+      {
+        sentNotice: () => {
+          sent += 1;
+        },
+      },
+    );
+    await session.sendMessage('Continue with the inspected files.');
+    expect(sent).toBe(1);
+    expect(JSON.stringify(requests[0]?.messages)).toContain('Paths: workspace-fixture.txt.');
+    expect(JSON.stringify(events)).not.toContain('workspace-fixture.txt');
+    expect(session.lastRequestComposition()?.regionTokens).toBe(0);
+  });
+
   it('discloses context before an in-flight provider can be cancelled', async () => {
     const notices: string[] = [];
     let entered = () => {};
