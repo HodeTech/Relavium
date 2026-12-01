@@ -39,9 +39,9 @@ afterEach(async () => {
 });
 
 describe('session confinement admission', () => {
-  it.each([true, false])(
+  it.each(['approve', 'reject', 'guard-refusal', 'reject-and-abort'] as const)(
     'offers an explicit release after a runtime refusal (%s)',
-    async (approve) => {
+    async (decision) => {
       const marker = join(workspace, 'ran');
       const active = { kind: 'active', mechanism: 'bubblewrap', version: 'fixture' } as const;
       const wrap = vi.fn(() =>
@@ -64,26 +64,35 @@ describe('session confinement admission', () => {
         {},
       );
       if (prepared === undefined) throw new Error('Expected prepared command.');
-      const beforeRelease = vi.fn();
-      const onConfined = vi.fn();
-      const offerToolchainRelease = vi.fn(async () => {
-        await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
-        return approve;
+      const beforeRelease = vi.fn(() => {
+        if (decision === 'guard-refusal') throw new Error('The release is no longer admitted.');
       });
-      const outcome = prepared.dispatch(undefined, {
+      const onConfined = vi.fn();
+      const controller = new AbortController();
+      const offerToolchainRelease = vi.fn<() => Promise<'approve' | 'reject'>>(async () => {
+        await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+        if (decision === 'reject-and-abort') controller.abort();
+        return decision === 'approve' || decision === 'guard-refusal' ? 'approve' : 'reject';
+      });
+      const outcome = prepared.dispatch(controller.signal, {
         kind: 'require',
         beforeRelease,
         onConfined,
         offerToolchainRelease,
       });
-      if (approve) {
+      if (decision === 'approve') {
         await expect(outcome).resolves.toMatchObject({ exitCode: 0 });
         await expect(readFile(marker, 'utf8')).resolves.toBe('once');
         expect(beforeRelease).toHaveBeenCalledOnce();
       } else {
-        await expect(outcome).rejects.toMatchObject({ reason: 'confinement_start_failed' });
+        await expect(outcome).rejects.toMatchObject({
+          reason:
+            decision === 'guard-refusal'
+              ? 'confinement_start_failed'
+              : 'confinement_release_declined',
+        });
         await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
-        expect(beforeRelease).not.toHaveBeenCalled();
+        expect(beforeRelease).toHaveBeenCalledTimes(decision === 'guard-refusal' ? 1 : 0);
       }
       expect(offerToolchainRelease).toHaveBeenCalledOnce();
       expect(onConfined).not.toHaveBeenCalled();

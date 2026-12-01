@@ -794,7 +794,7 @@ async function askAboutCommand(
             signal?.aborted === true ||
             !deps.cache.takeConfinementOffer(turn, argv)
           )
-            return false;
+            return 'unavailable';
           const fallback: DecisionTrace = {
             ...trace,
             scope: 'once',
@@ -812,10 +812,9 @@ async function askAboutCommand(
             oneTimeReleaseFacts(),
           );
           recordDecision(deps, request, fallback, toDecision(answer, request, deps.cache, false));
-          if (answer.outcome === 'approve') return true;
+          if (answer.outcome === 'approve') return 'approve';
           deps.cache.declineConfinementOffer(argv);
-          throwIfAborted(signal);
-          return false;
+          return 'reject';
         },
         offerRelease: async (result) => {
           const reason = confinementFailure(result);

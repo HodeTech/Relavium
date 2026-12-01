@@ -6,6 +6,8 @@ import type {
   ConfinementAvailability,
   ConfinementState,
 } from '../engine/tool-host/confinement/state.js';
+import { createChatStore } from '../render/tui/chat-store.js';
+import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { ApprovalCache, buildTurnPolicy, type ApprovalPrompt } from './chat-mode.js';
 
 const VERIFY = ['npm', 'test'];
@@ -111,9 +113,9 @@ describe('attempt-bound confinement in auto', () => {
     });
     prompt.mockResolvedValue({ outcome: 'reject' });
     const first = required(await confirm(request(VERIFY)));
-    await expect(first.offerToolchainRelease?.()).resolves.toBe(false);
+    await expect(first.offerToolchainRelease?.()).resolves.toBe('reject');
     const later = required(await confirm(request(VERIFY)));
-    await expect(later.offerToolchainRelease?.()).resolves.toBe(false);
+    await expect(later.offerToolchainRelease?.()).resolves.toBe('unavailable');
     expect(prompt).toHaveBeenCalledTimes(1);
     expect(prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false, remember: false });
     expect(prompt.mock.calls[0]?.[5]?.why).toBe('auto_unverified_toolchain');
@@ -122,6 +124,35 @@ describe('attempt-bound confinement in auto', () => {
       'reject',
       'approve',
     ]);
+  });
+
+  it('keeps the toolchain card rejection when Escape also aborts the turn', async () => {
+    const { confirm, prompt, enqueue } = setup({
+      kind: 'active',
+      mechanism: 'bubblewrap',
+      version: 'fixture',
+    });
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const controller = new AbortController();
+    prompt.mockImplementation(store.requestApproval);
+    const disposition = required(
+      await confirm(request(VERIFY), controller.signal, {
+        callId: 'test-command',
+        preview: {
+          kind: 'operation',
+          target: VERIFY.join(' '),
+          fields: VERIFY.map((value) => ({ name: '', value })),
+        },
+      }),
+    );
+    const answer = disposition.offerToolchainRelease?.();
+    await vi.waitFor(() =>
+      expect(store.getSnapshot().approval?.request.toolId).toBe('run_command'),
+    );
+    expect(store.handleReviewInput('', { escape: true })).toBe('abort');
+    controller.abort();
+    await expect(answer).resolves.toBe('reject');
+    expect(enqueue.mock.lastCall?.[0].answer).toBe('reject');
   });
 
   it('offers one fresh escalation and records a denial without remembering it', async () => {

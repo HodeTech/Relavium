@@ -319,16 +319,27 @@ export function createNodeProcessCapability(
                 throw new ToolPreparationError('confinement_start_cancelled');
             };
             checkReleaseCancellation();
-            let approved: boolean;
+            let answer: Awaited<ReturnType<typeof disposition.offerToolchainRelease>>;
             try {
-              approved = await disposition.offerToolchainRelease();
+              answer = await disposition.offerToolchainRelease();
             } catch {
               checkReleaseCancellation();
               throw new ToolPreparationError('confinement_start_failed');
             }
+            if (answer === 'reject') throw new ToolPreparationError('confinement_release_declined');
             checkReleaseCancellation();
-            if (!approved) throw new ToolPreparationError('confinement_start_failed');
-            return runChild({ ...opts, beforeSpawn: disposition.beforeRelease });
+            if (answer !== 'approve') throw new ToolPreparationError('confinement_start_failed');
+            return runChild({
+              ...opts,
+              beforeSpawn: () => {
+                try {
+                  disposition.beforeRelease?.();
+                } catch {
+                  checkReleaseCancellation();
+                  throw new ToolPreparationError('confinement_start_failed');
+                }
+              },
+            });
           }
           const { result } = capture;
           disposition.onConfined?.();
