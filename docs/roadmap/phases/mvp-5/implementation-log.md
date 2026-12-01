@@ -1237,3 +1237,64 @@ turn and stopped after 256 slots in 48.083 ms. In the same single-worker run,
 capture was 1.842 / 1.773 / 2.145 ms p95 at 1 KiB / 64 KiB / 1 MiB, Check was
 12.573 / 0.076 ms p95 cold / warm, and Confirm was 48.911 ms p95 at 200 files
 and 20 MiB. The two test files passed all 26 tests with timing fixtures enabled.
+
+### U6 verification checkpoint
+
+The focused D64 recheck confirmed private ACL validation before image writes,
+grant marks before settlement, and protected handoff on a model reseat. It
+also found an unrecorded interval while allocating the retention staging
+directory. Commit `07262bd6` publishes the sweep intent before allocation and
+recovers either side of the empty directory creation. It also shows an
+exhausted index when no covered turns remain. The narrower publication-to-mark
+interval is still open if the CLI process stops after the native filesystem
+effect and before its outcome reaches JavaScript. A proposed permissions
+decision is with the maintainer. The unit stays in local acceptance.
+
+The OS terminal fixture completed Check, Confirm, guarded approval and a
+byte-identical restore at 80×24 and 100×30, in colour and monochrome, on both
+standalone and Home in alternate and inline rendering. Standalone and Home
+resume both reopened the retained undo history and restored the recorded file.
+The standalone fixture closed immediately after the revert and reopened.
+Across four scripted provider invocations the next-request notice appeared
+once. The planted pre-image marker was present in the private image and
+absent from the provider body, the SQLite history, the agent snapshot and
+the actual workflow export. The notice itself was also absent from the
+history and export. The request-context regression covers a sent notice
+with a zero-token stable region. An agent that disables memory retains
+local undo history while following ADR-0149's request contract.
+
+The workspace lint, typechecks and test matrix passed on the isolated committed
+`07262bd6` tree (30,120 CLI tests, 23 skipped). The isolated controls
+`workspace-admission`, `resume-grants` and `undo-capture` passed their
+fixed/mutated/restored assertions on that same tree. The fresh unprivileged
+GNU Linux ARM64 addon run at `be5307c5` reported 164 passes and eight skips in
+the structural, journal and session-host files. The latest macOS native test
+run reported 84 passes and five ignored. Windows was cross-checked at compile
+time. The full gate on the final accepted tree, controlled first-paint
+measurement and real Windows runtime remain open.
+
+## U8 preliminary confinement evidence
+
+**2026-12-01.** Phase 0 ran disposable fixtures only. On macOS 27.0.1 arm64
+(26A434), the candidate Seatbelt profile allowed an in-workspace write and
+refused an outside write, a private fixture read and a connection to the
+host test listener. A profile with explicit write denials also protected
+the fixture's existing `.git`, `.relavium` and `AGENTS.md` in three trials
+with working unconfined controls. The added warm `true` startup p95 ranged
+from 10.531 to 12.937 ms in those three 30-pair trials.
+
+Bubblewrap 0.12.0 passed the equivalent fixture on an isolated Debian 13
+arm64 guest and an Alpine 3.23 x86-64 userspace on the development Mac.
+The paired warm p95 observations with the protected-path mounts were
+9.427 ms and 11.185 ms respectively. The default unprivileged container
+refused namespace creation. A simple second Seatbelt wrapper succeeded
+inside the first on the local macOS build, so the negative nested case
+requires a behavioural test.
+
+These are preliminary observations with a small fixture and a partial
+environment matrix. G1–G6 remain open, and ADR-0156 remains Proposed.
+GitHub [retired the hosted macOS 14 runner](https://github.com/actions/runner-images/issues/13518)
+on 2026-11-02. The maintainer has the options for preserving the actual
+macOS 14 leg or changing the confinement-specific OS floor, and the
+separate decision on reused permissions after a potentially modifying
+confined run.
