@@ -180,7 +180,7 @@ describe.each(['sandboxed', 'project'] as const)('scratch plus policy in %s', (t
         pathPolicy: policy,
       });
       await expect(original.readFile(join(scratch, 'artifact.txt'), {})).rejects.toThrow(
-        /credential/,
+        /credential|confidential/,
       );
     },
   );
@@ -355,10 +355,14 @@ it.each(['workspace', 'grant', 'selector'] as const)(
           );
     const fs = assembled(policy, 'project', descriptor, kind === 'workspace' ? grant : workspace);
     const target = join(grant, 'ok.txt');
-    await expect(fs.readFile(target, {})).rejects.toThrow(/credential/);
+    await expect(fs.readFile(target, {})).rejects.toThrow(/credential|confidential/);
     await expect(fs.writeFile(target, 'denied', {})).rejects.toThrow(/protected|credential/);
-    await expect(fs.listDirectory(grant, { recursive: true })).rejects.toThrow(/credential/);
-    await expect(fs.readFile(join(grant, '*.txt'), { glob: true })).rejects.toThrow(/credential/);
+    await expect(fs.listDirectory(grant, { recursive: true })).rejects.toThrow(
+      /credential|confidential/,
+    );
+    await expect(fs.readFile(join(grant, '*.txt'), { glob: true })).rejects.toThrow(
+      /credential|confidential/,
+    );
     expect(observed.open).not.toHaveBeenCalled();
     expect(observed.readdir).not.toHaveBeenCalled();
     expect(readFileSync(target, 'utf8')).toBe('grant');

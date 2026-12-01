@@ -28,6 +28,7 @@ import {
   FsScopeDeniedError,
   isProtectedLexicalPath,
   readJailedFile,
+  sensitiveReadRefusal,
   type NodeFsCapabilityConfig,
 } from './fs.js';
 import { issueHostScratchRoot } from './fs-policy.js';
@@ -106,20 +107,95 @@ describe('createNodeFsCapability — read (jailed)', () => {
     }
   });
 
-  it('a confidentiality-floor read refusal is FATAL (recoverable:false) — no secret-store probe oracle (Step 14)', async () => {
-    // A secret/credential store read (.ssh here) is refused as a FsScopeDeniedError like a scope escape, but it
-    // must NOT be fed back to the model (that would leak a "this path is a secret store" oracle) — it stays fatal.
+  it('a credential-store read decided from the path TEXT returns to the model with ONE fixed text, whether or not the target exists (ADR-0117, 2026-12-01)', async () => {
+    // The lexical arm of the confidentiality floor is decided before any resolution, so its outcome cannot depend on the
+    // target's state: that is the test ADR-0117 sets for a refusal that may return to the model (no probe oracle).
     await mkdir(join(workspace, '.ssh'), { recursive: true });
     await writeFile(join(workspace, '.ssh', 'id_rsa'), 'PRIVATE');
-    const err: unknown = await sandboxed()
-      .readFile('.ssh/id_rsa', {})
-      .catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(FsScopeDeniedError);
-    if (err instanceof FsScopeDeniedError) {
-      expect(err.code).toBe('tool_denied');
-      expect(err.recoverable).toBe(false); // the confidentiality boundary stays fatal (unlike a scope escape)
+    await writeFile(join(workspace, '.env.example'), 'KEY=');
+    const refusals = new Map<string, FsScopeDeniedError>();
+    for (const path of [
+      '.ssh/id_rsa', // exists
+      '.ssh/never-created', // does not exist
+      '.env.example', // exists, a dotenv spelling
+      '.env.never-created', // does not exist
+      join(outside, '.relavium', 'config.toml'), // absolute, outside the scope tier and absent: the scope text must not win
+    ]) {
+      const err: unknown = await sandboxed()
+        .readFile(path, {})
+        .catch((e: unknown) => e);
+      expect(err, path).toBeInstanceOf(FsScopeDeniedError);
+      if (err instanceof FsScopeDeniedError) refusals.set(path, err);
+    }
+    expect(refusals.size).toBe(5);
+    for (const [path, err] of refusals) {
+      expect(err.code, path).toBe('tool_denied');
+      expect(err.retryable, path).toBe(false);
+      expect(err.recoverable, path).toBe(true); // returns to the model on the interactive surfaces
+      expect(err.message, path).toBe(sensitiveReadRefusal('read_file'));
+    }
+    // The one text names neither the confidential list nor any target, and still tells the model what it can do.
+    const text = sensitiveReadRefusal('read_file');
+    expect(text).not.toMatch(/\.ssh|\.env|\.relavium|\.aws|credential|secret|\//u);
+    expect(text).toContain('ask the user to share');
+  });
+
+  it('every read-side tool answers its lexical confidential path with its own fixed text, existing or not', async () => {
+    await mkdir(join(workspace, '.ssh'), { recursive: true });
+    await writeFile(join(workspace, '.ssh', 'id_rsa'), 'PRIVATE');
+    const cap = sandboxed();
+    const outcomes = await Promise.all(
+      (['.ssh', '.never-created/.ssh'] as const)
+        .flatMap(
+          (dir) =>
+            [
+              ['list_directory', cap.listDirectory(dir, {})],
+              ['discovery', cap.findFiles?.(dir, { glob: '*' })],
+              ['discovery', cap.searchFiles?.(dir, { pattern: 'x', glob: '*' })],
+              ['read_file', cap.readFile(`${dir}/*`, { glob: true })],
+            ] as const,
+        )
+        .map(async ([tool, operation]) => ({
+          tool,
+          err: await (operation ?? Promise.reject(new Error('missing capability'))).catch(
+            (e: unknown) => e,
+          ),
+        })),
+    );
+    expect(outcomes).toHaveLength(8);
+    for (const { tool, err } of outcomes) {
+      expect(err, tool).toBeInstanceOf(FsScopeDeniedError);
+      if (err instanceof FsScopeDeniedError) {
+        expect(err.recoverable, tool).toBe(true);
+        expect(err.message, tool).toBe(sensitiveReadRefusal(tool));
+      }
     }
   });
+
+  itPosix(
+    'a read that only RESOLUTION reveals as a credential store stays FATAL — a link is not disclosed (ADR-0117)',
+    async () => {
+      // The link's own spelling is innocent, so the lexical arm cannot refuse it; the realpath check does, and its text
+      // must not be the returned one (saying so would tell the model which names are links).
+      await mkdir(join(workspace, '.ssh'), { recursive: true });
+      await writeFile(join(workspace, '.ssh', 'id_rsa'), 'PRIVATE');
+      await symlink(join(workspace, '.ssh', 'id_rsa'), join(workspace, 'innocent.txt'));
+      await symlink(join(workspace, '.ssh'), join(workspace, 'innocent-dir'), 'dir');
+      const cap = sandboxed();
+      const outcomes = await Promise.all([
+        cap.readFile('innocent.txt', {}).catch((e: unknown) => e),
+        cap.listDirectory('innocent-dir', {}).catch((e: unknown) => e),
+      ]);
+      for (const err of outcomes) {
+        expect(err).toBeInstanceOf(FsScopeDeniedError);
+        if (err instanceof FsScopeDeniedError) {
+          expect(err.recoverable).toBe(false);
+          expect(err.message).not.toBe(sensitiveReadRefusal('read_file'));
+          expect(err.message).not.toBe(sensitiveReadRefusal('list_directory'));
+        }
+      }
+    },
+  );
 
   it('rejects an absolute path outside the workspace', async () => {
     await writeFile(join(outside, 'secret.txt'), 'TOP SECRET');

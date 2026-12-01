@@ -277,11 +277,11 @@ describe.each(['sandboxed', 'project', 'full'] as const)('credential floors in %
       mkdirSync(dirname(secret), { recursive: true });
       writeFileSync(secret, 'synthetic-credential');
       const fs = capability(createFsPathPolicy({ workspaceDir: workspace }), tier);
-      await expect(fs.readFile(path, {})).rejects.toThrow(/credential/);
+      await expect(fs.readFile(path, {})).rejects.toThrow(/credential|confidential/);
       await expect(fs.writeFile(path, 'replacement', { createDirs: true })).rejects.toThrow(
         /credential|protected/,
       );
-      await expect(createMentionReader(fs).read(path)).rejects.toThrow(/credential/);
+      await expect(createMentionReader(fs).read(path)).rejects.toThrow(/credential|confidential/);
       const listing = await fs.listDirectory('.', { recursive: true });
       expect(listing.entries.map((entry) => entry.name)).not.toContain(path);
       expect((await fs.readFile('*.txt', { glob: true })).content).not.toContain(
@@ -305,7 +305,7 @@ describe.each(['sandboxed', 'project', 'full'] as const)('credential floors in %
       tier,
     );
     for (const path of ['innocent/config', '.azure/ok.txt']) {
-      await expect(fs.readFile(path, {})).rejects.toThrow(/credential/);
+      await expect(fs.readFile(path, {})).rejects.toThrow(/credential|confidential/);
       await expect(fs.writeFile(path, 'bad', {})).rejects.toThrow(/credential|protected/);
     }
     expect((await fs.readFile('ok.txt', {})).content).toBe('workspace');
@@ -340,8 +340,8 @@ describe.each([
       const mention = createMentionReader(fs);
 
       for (const path of [secret, canonicalAlias, lexicalAlias]) {
-        await expect(fs.readFile(path, {})).rejects.toThrow(/credential/);
-        await expect(mention.read(path)).rejects.toThrow(/credential/);
+        await expect(fs.readFile(path, {})).rejects.toThrow(/credential|confidential/);
+        await expect(mention.read(path)).rejects.toThrow(/credential|confidential/);
       }
       for (const path of [secret, lexicalAlias]) {
         await expect(fs.writeFile(path, 'replacement', { createDirs: true })).rejects.toThrow(
@@ -420,8 +420,8 @@ describe.each([
     );
     const mention = createMentionReader(fs);
     for (const path of [secret, canonicalAlias, lexicalAlias]) {
-      await expect(fs.readFile(path, {})).rejects.toThrow(/credential/);
-      await expect(mention.read(path)).rejects.toThrow(/credential/);
+      await expect(fs.readFile(path, {})).rejects.toThrow(/credential|confidential/);
+      await expect(mention.read(path)).rejects.toThrow(/credential|confidential/);
       await expect(fs.writeFile(path, 'replacement', {})).rejects.toThrow(
         /protected|credential|symlink/,
       );
@@ -563,10 +563,14 @@ it.each(['workspace', 'grant', 'selector'] as const)(
       pathPolicy: policy,
     });
     const target = join(grant, 'ok.txt');
-    await expect(fs.readFile(target, {})).rejects.toThrow(/credential/);
+    await expect(fs.readFile(target, {})).rejects.toThrow(/credential|confidential/);
     await expect(fs.writeFile(target, 'no', {})).rejects.toThrow(/credential|protected/);
-    await expect(fs.listDirectory(grant, { recursive: true })).rejects.toThrow(/credential/);
-    await expect(fs.readFile(join(grant, '*.txt'), { glob: true })).rejects.toThrow(/credential/);
+    await expect(fs.listDirectory(grant, { recursive: true })).rejects.toThrow(
+      /credential|confidential/,
+    );
+    await expect(fs.readFile(join(grant, '*.txt'), { glob: true })).rejects.toThrow(
+      /credential|confidential/,
+    );
     expect(observed.open).not.toHaveBeenCalled();
     expect(observed.readdir).not.toHaveBeenCalled();
     expect(readFileSync(target, 'utf8')).toBe('grant');

@@ -191,11 +191,14 @@ class FsReadBudgetError extends HostCapabilityError {}
  * Recoverability (Step 14): fatal by default (`recoverable=false`, inherited). ONE throw opts in — the pure
  * **scope-tier escape** ("the path escapes the allowed filesystem scope") passes `recoverable: true`, so on the
  * `recoverToolFailures` surface (chat / Home / one-shot `agent run`) it is fed back as a correctable tool result
- * and the model can adapt to an in-bounds path (conversational recovery). The **confidentiality** refusal (a
- * secret/credential store read), the protected-path write decided after resolution or by the credential arm, and the
- * symlink/hard-link refusals stay fatal — feeding those back would leak a probe oracle or risk nothing useful.
+ * and the model can adapt to an in-bounds path (conversational recovery). The **confidentiality** refusal of a read
+ * that only resolution reveals (a link into a secret/credential store), the protected-path write decided after
+ * resolution or by the credential arm, and the symlink/hard-link refusals stay fatal — feeding those back would leak a
+ * probe oracle or risk nothing useful.
  * The second throw that opts in (ADR-0117's 2026-11-19 amendment and implementation note) is the **lexical protected-path arm**
  * ({@link PROTECTED_PATH_REFUSAL}): decided from the path text alone, so its text is the same for every target state.
+ * The third is the **lexical confidentiality arm of a read** ({@link sensitiveReadRefusal}, ADR-0117's 2026-12-01
+ * amendment): the same test, on the read side — the path text names a credential/secret store, whatever the target is.
  */
 export class FsScopeDeniedError extends HostDeniedError {
   constructor(message: string, opts?: { recoverable?: boolean }) {
@@ -449,6 +452,12 @@ async function readOne(
       throw new FsCapabilityError('read_file: range cannot be combined with glob');
     return { value: await readGlob(config, maxReadBytes, maxGlobMatches, path, signal, stage) };
   }
+  // The lexical arm first (recoverable: returns to the model, ADR-0117 2026-12-01 amendment), then the fatal checks.
+  assertLexicalPathNotSensitiveRead(
+    resolve(config.workspaceDir, path),
+    config.pathPolicy,
+    'read_file',
+  );
   assertNotSensitiveReadPath(resolve(config.workspaceDir, path), config.pathPolicy);
   const inScope = buildScopeChecker(config);
   const real = await jailExisting(config, inScope, path);
@@ -1165,6 +1174,41 @@ function isSensitivePolicyReadPath(path: string, policy: FsPathPolicy | undefine
   } catch (error) {
     if (error instanceof FsPolicyError) return true;
     throw error;
+  }
+}
+
+/** The tools whose lexical read refusal names them, spelled as their other refusals spell them. */
+type SensitiveReadTool = 'read_file' | 'list_directory' | 'discovery';
+
+/**
+ * The model-facing refusal of the lexical confidentiality arm of a read: ONE fixed sentence per tool, naming neither the
+ * confidential list nor the target, so it is the same whether or not the target exists
+ * ([ADR-0117](../../../../../docs/decisions/0117-a-denied-tool-call-returns-to-the-model.md) §2 and its 2026-12-01
+ * amendment). It also says what the model can still do: ask the person to share the content.
+ */
+export function sensitiveReadRefusal(tool: SensitiveReadTool): string {
+  return `${tool}: this path is confidential and cannot be read; ask the user to share any content you need`;
+}
+
+/**
+ * The FIRST confidentiality check of a read, made on the lexical target before any filesystem resolution: a path whose
+ * TEXT names a credential/secret store (the same predicate as {@link isSensitiveReadPath}) is a refusal the model can
+ * answer, so it is `recoverable` and returns to the model with {@link sensitiveReadRefusal}. The views are the lexical
+ * ones — no scratch-subtree `lstat` — so the outcome is a function of the path text alone and carries no probe oracle.
+ * {@link assertNotSensitiveReadPath} still runs afterwards, on the same text with the inspecting views and then on the
+ * resolved path, and stays fatal: a link into a store is revealed only by resolution, and saying so would tell the model
+ * which names are links. The operator skill store keeps its own fatal refusal, so it is left to that check.
+ */
+function assertLexicalPathNotSensitiveRead(
+  lexicalTarget: string,
+  policy: FsPathPolicy | undefined,
+  tool: SensitiveReadTool,
+): void {
+  if (policy !== undefined && fsPolicyOperatorSkillPath(policy, lexicalTarget)) return;
+  const views =
+    policy === undefined ? [lexicalTarget] : fsPolicyLexicalFloorPaths(policy, lexicalTarget);
+  if (views.some(isSensitiveReadPath)) {
+    throw new FsScopeDeniedError(sensitiveReadRefusal(tool), { recoverable: true });
   }
 }
 
@@ -2628,6 +2672,11 @@ async function listOne(
   stage: FsStageInventory,
 ): Promise<DirListing> {
   throwIfAborted(signal);
+  assertLexicalPathNotSensitiveRead(
+    resolve(config.workspaceDir, path),
+    config.pathPolicy,
+    'list_directory',
+  );
   assertNotSensitiveReadPath(resolve(config.workspaceDir, path), config.pathPolicy);
   const inScope = buildScopeChecker(config);
   const realRoot = await jailExisting(config, inScope, path);
@@ -2776,7 +2825,9 @@ async function discover(
   const glob = find?.glob ?? search?.glob;
   assertDiscoveryArguments(path, glob, search);
   const inScope = buildScopeChecker(config);
-  assertNotSensitiveReadPath(lexicalTarget(config, path), config.pathPolicy);
+  const lexicalRoot = lexicalTarget(config, path);
+  assertLexicalPathNotSensitiveRead(lexicalRoot, config.pathPolicy, 'discovery');
+  assertNotSensitiveReadPath(lexicalRoot, config.pathPolicy);
   const root = await jailExisting(config, inScope, path);
   assertNotSensitiveReadPath(root, config.pathPolicy);
   stage.assertIdentity(await stat(root, { bigint: true }));
@@ -3601,7 +3652,9 @@ async function collectGlobFiles(
   const slash = portablePattern.lastIndexOf('/', meta < 0 ? portablePattern.length : meta);
   // Keep the trailing separator: C:/ must not become the drive-relative C: spelling.
   const prefix = slash < 0 ? '.' : portablePattern.slice(0, slash + 1);
-  assertNotSensitiveReadPath(lexicalTarget(config, prefix), config.pathPolicy);
+  const lexicalBase = lexicalTarget(config, prefix);
+  assertLexicalPathNotSensitiveRead(lexicalBase, config.pathPolicy, 'read_file');
+  assertNotSensitiveReadPath(lexicalBase, config.pathPolicy);
   const base = await jailExisting(config, inScope, prefix);
   assertNotSensitiveReadPath(base, config.pathPolicy);
   stage.assertIdentity(await stat(base, { bigint: true }));

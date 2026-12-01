@@ -1120,7 +1120,9 @@ security invariants** a review must confirm are:
   decided without any filesystem resolution; one fixed text that names neither the list nor the target) —
   the floor still denies every attempt (no bypass; the bounded workspace-boundary signal a probing model
   could gather is accepted, matching the pre-existing not-found-read feedback).
-  Every OTHER `tool_denied` — confidentiality (secret-store) refusals, a protected path only resolution
+  A read whose path *text* names a credential/secret store returns the same way (one fixed text per tool,
+  decided before any resolution; ADR-0117's 2026-12-01 amendment).
+  Every OTHER `tool_denied` — a confidentiality (secret-store) refusal only resolution reveals, a protected path only resolution
   reveals, symlink/hard-link, egress-SSRF and a guardrail — stays FATAL, **except the person's own
   rejection, a mode refusal and the headless *unavailable* refusal, which return as one fixed text per class**
   ([ADR-0117](../decisions/0117-a-denied-tool-call-returns-to-the-model.md), MVP-3b; a text never depends on the

@@ -530,6 +530,7 @@ description, so the two must change together.
 | `unavailable` | No one is available to approve this action in this session, so it was not run. Nothing was changed. Continue without it, or describe what you would have done. |
 | repeat | The user already declined an identical call in this turn, so it was not run again. Nothing was run or changed. Propose something different, or ask the user what they prefer. |
 | protected path *(a write the host refuses from the path text alone)* | `write_file: this path is protected and cannot be written; choose a different path`. A fixed string (`PROTECTED_PATH_REFUSAL` in `apps/cli/src/engine/tool-host/fs.ts`) that names neither the protected list nor the target, so it is the same whether or not the target exists. |
+| confidential path *(a read the host refuses from the path text alone)* | `<tool>: this path is confidential and cannot be read; ask the user to share any content you need`, with `<tool>` one of `read_file` (a single read and a glob read), `list_directory` or `discovery` (`find_files`, `search_files`). One fixed sentence per tool (`sensitiveReadRefusal` in `apps/cli/src/engine/tool-host/fs.ts`) that names neither the confidential list nor the target, so it is the same whether or not the target exists. |
 
 A repeat is the same tool name with the same canonical arguments within one turn.
 Each returned refusal counts toward the correction budget, which counts
@@ -549,6 +550,17 @@ reveals (a link into a protected directory), stay **fatal**: saying so would tel
 model which paths hold credentials or which names are links. (`.ssh`, `.relavium` and
 `.gitconfig` are members of both predicates; the lexical check runs first, so a write to them
 returns.)
+
+**Which confidential-path refusals return (reads).** The same split applies on the read side
+([ADR-0117](../../decisions/0117-a-denied-tool-call-returns-to-the-model.md), 2026-12-01 amendment). A read whose
+path *text* names a credential/secret store (the read floor listed under [CLI authority and floors](#cli-authority-and-floors) —
+`.ssh`, `.relavium`, `.aws`, `.env` and `.env.*`, a git `config`, the credential dotfiles) is refused **before any
+filesystem resolution**, with the fixed text above, and **returns to the model**: the turn continues, the model can say it cannot read the
+path and ask the person to share what it needs, and each refusal draws on the correction budget. The text names no list and no
+target, so it is the same for a path that exists and one that does not (ADR-0117's own test). Two read refusals stay **fatal**:
+a path whose own spelling is innocent but whose *resolved* target is a credential store (a link into one), because saying so
+would tell the model which names are links; and the operator skill store's refusal. A write to a credential store stays fatal as
+above. A workflow agent node (`recoverToolFailures` off) keeps failing fast on every one of them.
 
 ## Tool result bounding
 
