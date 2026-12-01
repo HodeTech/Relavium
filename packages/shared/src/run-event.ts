@@ -1219,6 +1219,19 @@ export const SessionExportedEventSchema = z.object({
   workflowPath: nonEmptyString,
 });
 
+/** ADR-0155: the outcome counts of a user-started revert that changed the filesystem. */
+export const SessionUndoAppliedEventSchema = z
+  .object({
+    type: z.literal('session:undo_applied'),
+    ...sessionBase,
+    turn: positiveInt,
+    files: positiveInt,
+    restored: nonNegativeInt,
+    deleted: nonNegativeInt,
+    skipped: nonNegativeInt,
+  })
+  .strip();
+
 /** One compaction lifecycle across idle, pre-send and one-shot overflow recovery (ADR-0096/0099). */
 export const SessionCompactionReasonSchema = z.enum([
   'manual',
@@ -1314,6 +1327,7 @@ export const SessionEventSchema = z.discriminatedUnion('type', [
   SessionTurnCompletedEventSchema,
   SessionCancelledEventSchema,
   SessionExportedEventSchema,
+  SessionUndoAppliedEventSchema,
   SessionCompactingEventSchema,
   SessionCompactedEventSchema,
   SessionCompactionFailedEventSchema,
@@ -1400,6 +1414,7 @@ export type SessionTurnStartedEvent = z.infer<typeof SessionTurnStartedEventSche
 export type SessionTurnCompletedEvent = z.infer<typeof SessionTurnCompletedEventSchema>;
 export type SessionCancelledEvent = z.infer<typeof SessionCancelledEventSchema>;
 export type SessionExportedEvent = z.infer<typeof SessionExportedEventSchema>;
+export type SessionUndoAppliedEvent = z.infer<typeof SessionUndoAppliedEventSchema>;
 
 /** The decision applied to resume a human gate (`engine.resume(runId, gateId, decision)`). */
 export const GateDecisionSchema = z.object({

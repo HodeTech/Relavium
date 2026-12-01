@@ -213,6 +213,27 @@ const OperatorInstructionsSchema = z
     { path: ['max_file_tokens'], message: 'max_file_tokens must not exceed max_tokens' },
   );
 
+export const UNDO_DEFAULTS = Object.freeze({
+  enabled: true,
+  retentionDays: 14,
+  maxSessionMb: 256,
+  maxStoreMb: 1024,
+});
+
+const OperatorUndoSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    retention_days: z.number().int().min(1).max(90).optional(),
+    max_session_mb: z.number().int().min(16).max(2048).optional(),
+    max_store_mb: z.number().int().min(64).max(16384).optional(),
+  })
+  .strict()
+  .refine(
+    ({ max_session_mb, max_store_mb }) =>
+      (max_session_mb ?? UNDO_DEFAULTS.maxSessionMb) <= (max_store_mb ?? UNDO_DEFAULTS.maxStoreMb),
+    { path: ['max_session_mb'], message: 'max_session_mb must not exceed max_store_mb' },
+  );
+
 /** `~/.relavium/config.toml` — global preferences + MCP registrations.
  *  `.strict()`: a typo in a committed config key fails loudly rather than being silently dropped —
  *  config files are strict too per ADR-0033 (which amends ADR-0023's config carve-out). */
@@ -222,6 +243,7 @@ export const GlobalConfigSchema = z
     instructions: OperatorInstructionsSchema.optional(),
     notes: OperatorNotesSchema.optional(),
     skills: OperatorSkillsSchema.optional(),
+    undo: OperatorUndoSchema.optional(),
     /**
      * The model-metadata catalog ([ADR-0071](../../../docs/decisions/0071-models-dev-as-the-model-metadata-source.md) §4).
      *

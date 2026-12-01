@@ -1208,6 +1208,15 @@ const validSession: Record<string, Record<string, unknown>> = {
   },
   'session:cancelled': { type: 'session:cancelled', ...senv },
   'session:exported': { type: 'session:exported', ...senv, workflowPath: '/w/x.relavium.yaml' },
+  'session:undo_applied': {
+    type: 'session:undo_applied',
+    ...senv,
+    turn: 1,
+    files: 3,
+    restored: 1,
+    deleted: 4,
+    skipped: 1,
+  },
   'session:compacting': { type: 'session:compacting', ...senv, reason: 'manual' },
   'session:compaction_failed': {
     type: 'session:compaction_failed',
@@ -1253,6 +1262,7 @@ describe('SessionEvent union — the agent-first namespace', () => {
       'session:turn_completed',
       'session:cancelled',
       'session:exported',
+      'session:undo_applied',
       'session:compacting', // ADR-0062 — the "Summarizing…" moment START
       'session:compaction_failed', // ADR-0096/0099
       'session:compaction_budget_refused', // ADR-0099
@@ -1262,6 +1272,14 @@ describe('SessionEvent union — the agent-first namespace', () => {
     expect(SessionEventSchema.options).toHaveLength(CONTRACT_NAMES.length);
     expect(new Set(SESSION_EVENT_TYPES)).toEqual(new Set(CONTRACT_NAMES));
     expect(Object.keys(validSession)).toEqual(CONTRACT_NAMES);
+  });
+
+  it('strips private fields from an undo event and rejects negative counts', () => {
+    const undo = validSession['session:undo_applied'];
+    expect(
+      SessionEventSchema.parse({ ...undo, path: '/private/source', content: 'pre-image' }),
+    ).toEqual(undo);
+    expect(SessionEventSchema.safeParse({ ...undo, skipped: -1 }).success).toBe(false);
   });
 
   it('binds session:compacting.reason to the four entry points (ADR-0062 — the moment START)', () => {
