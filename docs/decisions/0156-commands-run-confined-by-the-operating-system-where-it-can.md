@@ -8,6 +8,8 @@
 
 > **2026-12-01 implementation decision.** The maintainer approved implementation after the macOS 15 and Ubuntu 22.04 preflight passes. The Ubuntu 24.04 runners reported `userns-denied` on both architectures. Systems with that result keep the current command approval policy.
 
+> **Amended 2026-12-01.** [ADR-0161](0161-linux-confinement-requires-a-verified-filesystem-view.md) replaces the Linux host-root mount policy. Linux qualification requires a verified filesystem view and checked workspace publication. The maintainer approved beginning with a measured prototype.
+
 **Evidence boundary.** Unit 8 product behaviour remains unverified. The [implementation log](../roadmap/phases/mvp-5/implementation-log.md#u8-preliminary-confinement-evidence) records preliminary mechanism measurements and the hosted preflight. The integrated product and platform qualification are tested under §9.
 
 ## Context

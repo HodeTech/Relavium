@@ -814,6 +814,8 @@ The verify loop's cost is dominated by cold scratch caches (Go, Rust) on the fir
 
 **2026-12-01.** The minimum macOS release for confinement is 15. [§3.1](#31-phase-0--the-spike) lists the verification legs.
 
+**2026-12-01.** The maintainer accepted [ADR-0161](../../../decisions/0161-linux-confinement-requires-a-verified-filesystem-view.md). It replaces the Linux host-root mount policy and takes precedence over OD-U8-4. Start with a prototype that measures an isolated workspace and checked publication, including concurrent changes. Evaluate macOS under its existing acceptance criteria.
+
 **OD-U8-15.** A still-valid Session, Remember or verify-kind approval keeps its effect even after an unattended confined command changes workspace files. The existing expiry, withdrawal and file-publication checks in [ADR-0138](../../../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md) and [ADR-0160](../../../decisions/0160-native-file-publication-suspends-remembered-commands.md) apply. A fresh answer still runs as approved under D100. The [risk disclosure](../../../reference/cli/chat-session.md#4-the-mode-text-when-os-confinement-is-active) is visible before choosing `auto`. Verify this ordering with a disposable workspace and a harmless change to what a previously permitted command prints.
 
 ## 10. Documentation to update on landing
