@@ -89,6 +89,16 @@ function samePolicy(before, after) {
     for (const key of ['uid', 'gid']) assert.equal(after[key], before[key]);
   if (process.platform !== 'win32') assert.equal(after.mode & 0o7777n, before.mode & 0o7777n);
 }
+
+function checkPublishedIdentity(receipt, stats) {
+  // Some filesystems cannot report a birth time through the native handle.
+  if (receipt === undefined || receipt === null) return;
+  assert.deepEqual(Object.keys(receipt).sort(), ['birthNs', 'dev', 'ino']);
+  assert.equal(receipt.dev, BigInt.asUintN(64, stats.dev).toString());
+  assert.equal(receipt.ino, BigInt.asUintN(64, stats.ino).toString());
+  assert.equal(receipt.birthNs, stats.birthtimeNs.toString());
+  assert.match(receipt.birthNs, /^[1-9]\d*$/u);
+}
 function counts(value, removed, retained) {
   assert.deepEqual(Object.keys(value).sort(), ['removed', 'retained']);
   assert.equal(value.removed, removed);
@@ -254,9 +264,11 @@ export async function runLifecycle(binary) {
         const policy = statSync(context.target, { bigint: true });
         const stage = await stageExisting(addon, context, before, after, append);
         assert.deepEqual(readFileSync(context.target), before);
-        assert.equal(await addon.publishMetadata(stage, MASK, context.token), true);
+        const receipt = await addon.publishMetadata(stage, MASK, context.token);
         assert.deepEqual(readFileSync(context.target), after);
-        samePolicy(policy, statSync(context.target, { bigint: true }));
+        const published = statSync(context.target, { bigint: true });
+        samePolicy(policy, published);
+        checkPublishedIdentity(receipt, published);
         await assert.rejects(addon.publishMetadata(stage, MASK, context.token));
       },
     );
@@ -281,8 +293,9 @@ export async function runLifecycle(binary) {
     const after = Buffer.from('new reviewed bytes\n');
     const stage = await stageNew(addon, context, after);
     assert.equal(existsSync(context.target), false);
-    assert.equal(await addon.publishMetadata(stage, MASK, context.token), true);
+    const receipt = await addon.publishMetadata(stage, MASK, context.token);
     assert.deepEqual(readFileSync(context.target), after);
+    checkPublishedIdentity(receipt, statSync(context.target, { bigint: true }));
     samePolicy(policy, statSync(context.target, { bigint: true }));
     const sharedAfter = statSync(shared, { bigint: true });
     assert.equal(sharedAfter.dev, sharedBefore.dev);
@@ -326,8 +339,9 @@ export async function runLifecycle(binary) {
     };
     const published = await stage(target, token);
     assert.equal(existsSync(target), false);
-    assert.equal(await addon.publishMetadata(published, MASK, token), true);
+    const receipt = await addon.publishMetadata(published, MASK, token);
     assert.deepEqual(readFileSync(target), bytes);
+    checkPublishedIdentity(receipt, statSync(target, { bigint: true }));
     if (process.platform !== 'win32')
       assert.equal(statSync(target, { bigint: true }).mode & 0o777n, 0o600n);
 
