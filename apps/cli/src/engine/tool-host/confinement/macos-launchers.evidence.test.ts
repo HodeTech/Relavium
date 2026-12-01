@@ -54,6 +54,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
     try {
       await Promise.all([mkdir(seed), mkdir(home)]);
       vi.stubEnv('HOME', home);
+      vi.stubEnv('PATH', '/usr/bin:/bin');
       // Use the system Xcode selection, as the process host does for the stock launchers.
       const xcode = (...args: string[]) =>
         execFileSync('/usr/bin/xcrun', args, {
@@ -67,13 +68,15 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
         timeout: 10_000,
       }).trim();
       setup = { sdk, osBuild };
+      const system = { make: '/usr/bin/make', git: '/usr/bin/git' };
       const profiles = [
-        { name: 'system', make: '/usr/bin/make', git: '/usr/bin/git', cc: '/usr/bin/cc' },
+        { name: 'system-default', ...system, declaredEnv: {} },
+        { name: 'system-explicit-sdk', ...system, declaredEnv: { SDKROOT: sdk } },
         {
           name: 'xcode',
           make: await realpath(xcode('--find', 'make')),
           git: await realpath(xcode('--find', 'git')),
-          cc: await realpath(xcode('--find', 'clang')),
+          declaredEnv: { SDKROOT: sdk, CC: await realpath(xcode('--find', 'clang')) },
         },
       ];
       const git = (...args: string[]) =>
@@ -82,7 +85,10 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
           env: { HOME: home, PATH: '/usr/bin:/bin', GIT_CONFIG_NOSYSTEM: '1' },
           timeout: 10_000,
         });
-      await writeFile(join(seed, 'fixture.c'), 'int main(void) { return 0; }\n');
+      await writeFile(
+        join(seed, 'fixture.c'),
+        '#include <stdio.h>\nint main(void) { puts("fixture"); return 0; }\n',
+      );
       await writeFile(
         join(seed, 'Makefile'),
         'test:\n\t$(CC) fixture.c -o fixture-program\n\t./fixture-program\n',
@@ -125,7 +131,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
               const command = await host.prepareCommand?.(
                 profile[program],
                 args,
-                { CC: profile.cc, SDKROOT: sdk },
+                profile.declaredEnv,
                 { timeoutMs: 10_000 },
                 deadline,
               );
