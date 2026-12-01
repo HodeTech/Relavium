@@ -113,52 +113,62 @@ describe('an allowlist miss under an approval regime reaches the host (ADR-0118 
     },
   );
 
-  it('rechecks trusted host admission after an escalation approval', async () => {
-    let admitted = true;
-    let reran = false;
-    const initial = context([], () =>
-      Promise.resolve({
-        outcome: 'approve',
-        commandDisposition: {
-          kind: 'require',
-          offerRelease: () => {
-            admitted = false;
-            return Promise.resolve(true);
+  it.each(['escalation', 'toolchain'] as const)(
+    'rechecks trusted host admission after %s release approval',
+    async (kind) => {
+      let admitted = true;
+      let reran = false;
+      const approve = () => {
+        admitted = false;
+        return Promise.resolve(true);
+      };
+      const initial = context([], () =>
+        Promise.resolve({
+          outcome: 'approve',
+          commandDisposition: {
+            kind: 'require',
+            ...(kind === 'escalation'
+              ? { offerRelease: approve }
+              : { offerToolchainRelease: approve }),
           },
+        }),
+      );
+      const confinedResult = { exitCode: 1, stdout: '', stderr: 'fixture', durationMs: 1 };
+      const host: ToolHost = {
+        process: {
+          spawn: () => Promise.reject(new Error('Expected prepared command dispatch.')),
+          prepareCommand: () =>
+            Promise.resolve({
+              facts: { cwd: '/fixture', executableTrusted: true, operands: 'admitted' },
+              dispatch: async (_signal, disposition) => {
+                if (disposition?.kind !== 'require')
+                  throw new Error('Expected required confinement.');
+                const approved =
+                  kind === 'escalation'
+                    ? await disposition.offerRelease?.(confinedResult)
+                    : await disposition.offerToolchainRelease?.();
+                if (approved) {
+                  disposition.beforeRelease?.();
+                  reran = true;
+                }
+                return confinedResult;
+              },
+            }),
         },
-      }),
-    );
-    const confinedResult = { exitCode: 1, stdout: '', stderr: 'fixture', durationMs: 1 };
-    const host: ToolHost = {
-      process: {
-        spawn: () => Promise.reject(new Error('Expected prepared command dispatch.')),
-        prepareCommand: () =>
-          Promise.resolve({
-            facts: { cwd: '/fixture', executableTrusted: true, operands: 'admitted' },
-            dispatch: async (_signal, disposition) => {
-              if (disposition?.kind !== 'require')
-                throw new Error('Expected required confinement.');
-              if (await disposition.offerRelease?.(confinedResult)) {
-                disposition.beforeRelease?.();
-                reran = true;
-              }
-              return confinedResult;
-            },
-          }),
-      },
-    };
-    const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host });
-    await expect(
-      registry.dispatch(call('cat', ['fixture']), {
-        ...initial,
-        beforeDispatch: () => {
-          if (!admitted) throw new Error('Live admission expired.');
-        },
-      }),
-    ).rejects.toMatchObject({ recoverable: false, retryable: false });
-    expect(admitted).toBe(false);
-    expect(reran).toBe(false);
-  });
+      };
+      const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host });
+      await expect(
+        registry.dispatch(call('cat', ['fixture']), {
+          ...initial,
+          beforeDispatch: () => {
+            if (!admitted) throw new Error('Live admission expired.');
+          },
+        }),
+      ).rejects.toMatchObject({ recoverable: false, retryable: false });
+      expect(admitted).toBe(false);
+      expect(reran).toBe(false);
+    },
+  );
 
   it('asks with the exact argv and commandAdmitted false, and runs the command when the host approves', async () => {
     const { host, spawned } = recordingHost();

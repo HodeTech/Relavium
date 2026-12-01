@@ -630,7 +630,11 @@ async function dispatch(
               retryable: false,
             },
           );
-        if (commandDisposition?.kind === 'require' && commandDisposition.offerRelease !== undefined)
+        if (
+          commandDisposition?.kind === 'require' &&
+          (commandDisposition.offerRelease !== undefined ||
+            commandDisposition.offerToolchainRelease !== undefined)
+        )
           commandDisposition = {
             ...commandDisposition,
             beforeRelease: () => {
