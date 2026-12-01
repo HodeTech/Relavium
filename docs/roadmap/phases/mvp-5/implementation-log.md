@@ -1282,6 +1282,25 @@ state, and a warm run reused it. Undo added 4.954 / 7.661 ms paired p95 in
 standalone cold / warm and 6.812 / 3.984 ms in Home cold / warm. The startup runs
 alongside the workspace suite showed substantially higher timing variance.
 
+### U6 permission-publication review and evidence
+
+**2026-12-01.** The maintainer accepted [ADR-0160](../../../decisions/0160-native-file-publication-suspends-remembered-commands.md)
+after three supplied reviews. `b4508148` records the decision. `b1601baa` and `89465df8` wire the guard through the approved host dispatch and the Undo operation.
+
+| Review | Verified corrections |
+|---|---|
+| First independent round | `3f6a5f3a` reads under the checked claim and preserves retirement ordering. Proved no-effect refusals retire without ageing a grant. An unverifiable native result preserves recovery evidence. |
+| Second independent round | `8f918b49` verifies effective macOS directory custody, samples the current key at admission, distinguishes pending and unavailable card reasons, and admits Undo at the first actual publication. `84875f92` verifies covered and uncovered registry dispatch and saved-result delivery. |
+| Separate security sitting and recheck | `7f41aaff` preserves inherited deny-only ACLs, keeps native loading off Home startup and listing, and writes a global mark when changed retirement cannot verify key continuity. The main Undo result is recorded separately from a kept-directory reason. The regression reopens the journal and verifies the user's file. `3d8a79dc` rechecks the key when the advisory Remember path recovers a stopped owner. |
+
+The process fixtures stop a real uncovered move and a real reverse move before permission acquisition, after acquisition, after native publication and after the combined mark is published. Real staged restoration also stops after publication. Recreation uses the same guard when the host can verify the creation profile. The macOS fixture explicitly verifies refusal when that profile cannot be proved. Two live processes verify that retirement preserves their independent records. An installation-key change between the advisory read and the recovery claim leaves the record in place for the matching reader.
+
+On `7f41aaff`, 358 focused macOS tests passed with two timing cases left to their opt-in harness. The same source on Debian GNU/Linux ARM64 passed 224 focused cases with four platform or timing skips. The two core suites passed 251 cases. A separate exact `3d8a79dc` macOS run passed the 56 permanent publication and Home-card cases. On `7f41aaff`, all four isolated controls failed the named assertions with the guard removed and passed after restoration. The controls cover structural admission, retirement without the write mark, reverse move admission, and staged restore admission. The Windows x86-64 native cross-check built the updated source.
+
+On the macOS APFS host, a keychain fixture, 20 warm-up iterations and 100 measured iterations exercised admission and no-effect retirement. The process used the checked synchronous native barrier. On `3d8a79dc` the combined p95 was 1.775 ms with no other records, 1.854 ms with one other record, and 2.961 ms when admitting record 256. Lookup p95 at 0, 1 and 256 records was 0.327, 0.568 and 1.372 ms. The guard meets the 15 ms target. Earlier fallback measurements with the platform's stronger Node sync exceeded it. The quiet second-round structural moves of 1 KiB, 64 KiB and 1 MiB took 3.901, 3.952 and 4.585 ms p95. Preview and confirmed Undo together took 55.967, 55.644 and 54.921 ms p95 on those file sizes.
+
+The full still-tree gate runs on `3d8a79dc`. Real NTFS and Windows terminal evidence remains in [rows 66–68](../../../runbooks/windows-interrupt-evidence.md#undo-mvp-5-unit-6).
+
 ## U8 preliminary confinement evidence
 
 **2026-12-01.** Phase 0 ran disposable fixtures only. On macOS 27.0.1 arm64

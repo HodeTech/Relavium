@@ -2,6 +2,7 @@
 
 > Status: **ADR-0155 accepted 2026-12-01. Implemented on `development`, local acceptance in progress.**
 > The [implementation log](implementation-log.md#u6-implementation-and-review-evidence) owns the native proofs, review corrections and measured results.
+> [ADR-0160](../../../decisions/0160-native-file-publication-suspends-remembered-commands.md) is accepted. Its [review and evidence](implementation-log.md#u6-permission-publication-review-and-evidence) covers interrupted publication and permission recovery.
 >
 > Last updated: 2026-12-01
 
