@@ -1333,7 +1333,40 @@ check therefore needs to consider the observed sandbox behavior on each OS build
 These are preliminary observations with a small fixture and a partial
 environment matrix. G1–G6 remain open, and ADR-0156 remains Proposed.
 GitHub [retired the hosted macOS 14 runner](https://github.com/actions/runner-images/issues/13518)
-on 2026-11-02. The maintainer has the options for preserving the actual
-macOS 14 leg or changing the confinement-specific OS floor, and the
-separate decision on reused permissions after a potentially modifying
-confined run.
+on 2026-11-02. On 2026-12-01 the maintainer set macOS 15 as the minimum for
+confinement and kept the current Session, Remember and verify-kind lifetimes
+after unattended confined workspace changes. The mode picker will disclose
+the risk before selection. The [Unit 8 rulings and matrix](unit-8-os-confinement.md#maintainer-rulings)
+record the choices and the remaining gate.
+
+### U8 local compatibility checks
+
+**2026-12-01.** The design review checked the already shipped Unit 2 seams.
+The registry holds a prepared command and can return a saved result without
+dispatch. The proposed confinement decision now follows that single prepared
+attempt. The separate typed Git launcher retains its checked executable,
+read-only environment and shared read budget.
+
+On macOS 27.0.1 arm64 (26A434), a disposable workspace, scratch directory
+and fake home exercised Node v22.23.1 and the system Git. Under the preliminary
+Seatbelt profile, V01–V03 matched the unconfined output after stripping Node’s
+elapsed-time rows. Exit codes 0, 1, 2, 126, 127 and 137, stdout and stderr, and
+SIGTERM delivery matched their direct controls. Two sets of 200 interleaved
+warm pairs after 20 warm-up pairs measured p95 added startup of 4.742 ms for
+`true` and 6.018 ms for `node -e 0` on that preliminary profile.
+
+The first V19 and V20 checks failed because the fixture profile denied a
+write-open of `/dev/null`. This reproduced with both the system launcher and
+the selected developer-tool Git. With only the literal `/dev/null` write
+allowance added, the system launcher matched the direct controls for status
+and log. This confirms the need for the candidate exception already listed
+in the unit plan. These are local checks of the mechanism. The complete
+verify corpus, product-path lifecycle, containment and repeated hosted
+matrix still need verification for ADR-0156.
+
+A sizing check used the existing popup wrapper and geometry at 80×24,
+with the plain warning marker and two other rows reserved for inline
+rendering. The draft active, unavailable with an acting reviewer, and
+Home unknown-state views used 16, 20 and 15 rows respectively in both
+placements. This sizes the proposed copy. The mounted `/mode` views and
+startup-default confirmation remain Phase 1 acceptance cases.

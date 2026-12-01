@@ -1,7 +1,7 @@
 # MVP-5 unit 8 — OS confinement: a spike gate, then commands that run confined on macOS and Linux
 
-> Status: **Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Nothing in this file was built, run or measured. Every profile, argument list, signature, number and expected result below is a design input that phase 0 confirms or replaces; where the spike disagrees with this file, the spike's evidence governs and this file gets a dated note. ADR-0156 is Proposed: the maintainer accepts it, and nothing in phase 1 starts until it is Accepted.
-> Last updated: 2026-11-29
+> Status: **Phase 0 in progress — 2026-12-01.** The maintainer set macOS 15 as the confinement floor and settled the approval-lifetime and disclosure rule in [OD-U8-15](#maintainer-rulings). The [implementation log](implementation-log.md#u8-preliminary-confinement-evidence) records what has been measured. The profiles and expected results below are design inputs until confirmed by the spike. Phase 1 starts when the maintainer accepts ADR-0156 on the required evidence.
+> Last updated: 2026-12-01
 
 - **Phase**: [MVP-5 (context and parity)](../mvp-5.md), unit 8 of 9. Build order U1, U2, U3, U4, U5, U6, **U8**, U7, U9. Size XL. Tier: rigor (D64: one NEW complete cumulative round with no blocker, high or medium finding) plus a separate security sitting; [§7.3](#73-review-and-where-each-sitting-attaches) says where each attaches.
 - **Decisions**: D89 (undo and OS confinement are both in MVP-5; confinement has an in-unit spike gate), D91 (verify commands in `auto`; confinement in `auto`), D90 (silent egress, MCP and OS actions in `auto` stay, with their revisit trigger), **D100** (the maintainer's ruling of 2026-11-29: a command the person approved runs exactly as today; confinement only replaces a question, and §3.8 is its canonical statement), D96 (the opt-in reviewer of unit 9 meets this unit in §3.8), D101 (the reviewer's domain stays as drafted and its risk is disclosed, in ADR-0158).
@@ -21,8 +21,8 @@
 
 1. **Phase 0, the spike (a gate, §3.1).** A protocol, two corpora (hostile and verify), lifecycle and overhead tests, and go/no-go criteria, run on macOS and Linux before ADR-0156 is accepted. A platform that fails ships as *unavailable*, visibly, and the unit continues.
 2. **A host `ConfinementProvider` in `apps/cli`** ({`detect`, `wrap`}): macOS `sandbox-exec` with a static profile and `-D` parameters; Linux `bwrap`. System binaries invoked through argv: **no native code, no new npm dependency** ([ADR-0125](../../../decisions/0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md)'s native-code limit is untouched).
-3. **A core hint**, `SpawnOpts.confinement?: 'workspace' | 'none'`, and its application in `apps/cli/src/engine/tool-host/process.ts`.
-4. **The `auto` policy (§3.8)** over unit 2's classes, with a one-shot *release* and *require* note between the approval hook and the spawn, so a call is confined exactly when the hook admitted it because of confinement and never otherwise.
+3. **A per-attempt disposition** from the host approval decision to the prepared command, applied by the Node process host.
+4. **The `auto` policy (§3.8)** over unit 2's classes, with *release* and *require* carried from the approval hook to the attempt it decided.
 5. **The escalation card (§2.4) and one reactive offer (§3.9)**: what needs to leave confinement asks, once, never remembered.
 6. **Visibility (§2):** `/permissions` indicator, `/mode` effect text, `/doctor` check, two teaching notices and the one `Kept confined` line (§2.5), a decision on the status line (none), one model-facing sentence.
 7. **Operator control:** `[preferences].confinement` (`"auto"` | `"off"`), global file only.
@@ -46,7 +46,7 @@
 
 - `apps/cli/src/engine/tool-host/process.ts` spawns with `shell: false`, as a process-group leader on POSIX, from a host-resolved absolute executable, with a minimal base env (`PATH`, `HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `TMPDIR`, `TERM` on POSIX) and a realpath cwd jail; it caps each stream at 1 MiB, defaults to a 30 s timeout under a 120 s ceiling, and kills the **whole group** through the native process controller on timeout or abort. Nothing restricts what the child does once it runs.
 - The standard says so: [security-review.md](../../../standards/security-review.md#sandbox-and-tool-policy-run_command-node-tools-secret-inputs) ("File-tool scope does not constrain arbitrary subprocess arguments or provide OS filesystem isolation") and [ADR-0105](../../../decisions/0105-filesystem-roots-are-invocation-grants-not-project-authority.md) (do not describe filesystem grants as an OS sandbox for `run_command` arguments). Both stay true when confinement is unavailable or off; §10 lists the dated notes.
-- `SpawnOpts` (core, `packages/core/src/tools/types.ts`) has `cwd` and `timeoutMs` only. `run_command`, `git_status` and `git_commit` in `builtins.ts` are the three callers of `process.spawn`.
+- `run_command` prepares its checked invocation through `PreparedCommand`. The two typed Git reads use `createGitReadLauncher` from `git-read.ts` and share native child ownership with command dispatch. `git_commit` is outside the chat tool set.
 - `assembleToolEnv` (`apps/cli/src/engine/tool-host/assemble.ts`) is the one place the chat and the workflow hosts build `process`.
 - The `auto` arm of `modeDecision` (`apps/cli/src/chat/chat-mode.ts`) runs a command unasked only when the person approved it for the session or remembered it and no later file write outdated it ([ADR-0138](../../../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md)); everything else goes to `askAboutCommand`.
 - A doctor check is `DoctorCheck { id, label, status, detail }` (`apps/cli/src/chat/doctor.ts`). The mode sentences live in the data module `apps/cli/src/chat/mode-effects.ts`; a notification beside a popup's way back has 54 columns.
@@ -56,8 +56,8 @@
 | **Policy** | `workspace-write-no-net` (the one confinement policy) or `none` (no confinement) |
 | **Workspace** | The realpath of the session's `workspaceDir`, the same jail the file tools and `jailCwd` use |
 | **Scratch** | A per-session directory under the OS temp dir, mode 0700, created lazily; the confined child's `TMPDIR` |
-| **Release** | A one-shot note, made by the approval hook after a *person's* answer or a fresh grant: "this exact argv runs as it does today, unconfined" |
-| **Require** | A one-shot note, made by the hook when it admitted a command *because* confinement is active: "this exact argv must run confined or not at all" |
+| **Release** | The host disposition from a person’s answer or a current grant. That prepared command runs as approved. |
+| **Require** | The host disposition when it approved through confinement. That prepared command must be confined when it spawns. |
 | **Escalation** | A card shown because a command needs to leave confinement; approval is a release; never remembered |
 
 ## 2. What the user sees
@@ -113,15 +113,11 @@ The mode note: with `auto` and confinement active the confinement sentence `Auto
 
 ### 2.2 `/mode`: the `auto` effect
 
-The highlighted mode's whole effect sits under the list ([chat-session.md](../../../reference/cli/chat-session.md#the-mode-popup-mvp-11-unit-8-2026-11-27)). Only `auto` changes, and only its sentence and its notification; the other three modes keep their strings. One pure function in `mode-effects.ts` (a data module: no `ink`, no Node built-in) takes the mode and the confinement kind (`active` | `unavailable` | `off` | `unknown`) and returns the strings; `MODE_EFFECT.auto` stays the *base*, and **the base sentence is [ADR-0154](../../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) §6's** (the one wording after unit 2: `File edits, network calls, granted OS actions and MCP tools run unasked. A verify command asks once per kind until a file edit pauses it. Other commands ask unless you already approved that exact command or have a fresh Remember grant. Protected file operations are refused.`). Both variants below are derived from it, not restated independently: the replaced one keeps its first and last clauses and puts the confinement clause in the middle; the unavailable one is the base followed by one clause.
+The highlighted mode’s effect sits under the list ([chat-session.md](../../../reference/cli/chat-session.md#the-mode-popup-mvp-11-unit-8-2026-11-27)). One pure function in `mode-effects.ts` takes the mode and the confinement kind (`active` | `unavailable` | `off` | `unknown`) and returns its effect and risks. The base policy comes from ADR-0154 and the Undo coverage comes from ADR-0155. Reuse the confinement state already known to the surface. Highlighting a row does no I/O.
 
-| Confinement | `auto` effect under the list (`full`) | Notification after a change into `auto` (`short`, ≤ 54 columns including `auto mode · `) |
-|---|---|---|
-| active | **replaced, not appended to:** `File edits, network calls, granted OS actions and MCP tools run unasked. Commands without your approval can run confined with no network and workspace-only writes. They ask before leaving confinement. Current approvals keep their effect. Protected file operations are refused.` | `auto mode · commands confined; actions run unasked` |
-| unavailable | the base sentence, then ` Commands are not confined here: <reason>.` | base short: `auto mode · commands ask; granted actions run unasked` |
-| off, unknown | the base sentence, unchanged | base short, unchanged |
+The [canonical risk lines](../../../reference/cli/chat-session.md#4-the-mode-text-when-os-confinement-is-active) appear when the person highlights `auto`, before they can select it in chat or save it on the Home. Keep every applicable risk and the choice keys visible at the supported popup floor in both renderers, including without colour. Use the existing selection and startup-default confirmation.
 
-The reviewer's clause (ADR-0154 §6, ADR-0158) is added **only when `[reviewer].mode` is `on` and the reviewer can act**, which is where confinement is not active: it follows the base sentence after the unavailable clause (and after the base alone for `off` and `unknown`), and it is **never** added to the replaced sentence, because the reviewer is idle where confinement runs a command unasked.
+Unit 9 adds its disclosure when the reviewer can act, following the same reference. Phase 1 renders the provider state as cached by the host, including the Home’s initial unknown state.
 
 ```text
 ── /mode ────────────────────────────────────────────── from chat ──
@@ -130,17 +126,18 @@ The reviewer's clause (ADR-0154 §6, ADR-0158) is added **only when `[reviewer].
    accept-edits   files are edited without asking
  › auto           commands confined; actions…             this chat
 
- File edits, network calls and MCP tools run unasked; commands run
- confined (no network, writes only in the workspace) and ask when
- they need to leave it; protected paths stay refused.
+ File edits and granted tools can run without asking. Unapproved
+ commands can run confined and ask before leaving confinement.
+ Risk: granted network, MCP and OS tools can run without asking
+ Risk: approved commands may run changed code outside confinement
 
  ↑/↓ select · Enter keep · [s] startup default · Esc close
 ────────────────────────────────────────────────────────────────────
 ```
 
-*Drawing, not a screenshot. The row's short effect is cut with `…` to keep the state words whole, as the popup already does.*
+*Layout sketch with an abbreviated effect sentence. The canonical effect and risks are linked above.*
 
-Unit 6 lands first and adds its undo clause (`/undo reverts file-tool changes, not commands`) to the same function; when that clause and the active sentence do not fit the popup's text rows together, the confinement sentence wins the row and the undo clause lives in the `/undo` popup and the `/context` section (unit 6's OD-U6-17). `mode-effects.test.ts` pins each claim to the policy; it gains the confined variants (§6). The startup-default confirmation for `auto` names the same sentence, so a person who saves `auto` as the default has read the confinement clause (or the unavailable one) first.
+Unit 6 lands first and adds its undo clause (`/undo reverts file-tool changes, not commands`) to the same function; when that clause and the active sentence do not fit the popup's text rows together, the confinement sentence wins the row and the undo clause lives in the `/undo` popup and the `/context` section (unit 6's OD-U6-17). `mode-effects.test.ts` pins each claim to the policy; it gains the confined variants (§6). The startup-default confirmation uses the same effect and risk sources. Pin the unknown state on the Home and the longest supported effect on both renderers at 80×24, including the U9 reviewer row when present.
 
 ### 2.3 The escalation card
 
@@ -188,7 +185,7 @@ Asked because: needs more than the confinement allows
 
 **Which code shows.** A **proactive** card shows its own `c3_*` code (the first drawing reads `installs software · asks every time`); `escalation` (`needs more than the confinement allows`) is the code of the **reactive** card only, and no card shows both. Neither card nor answer adds a **write mark**: an unasked confined run is not a write for ADR-0138's marks (T15; OD-U8-15), and the answer to a card is the person's own, which runs as approved.
 
-**What is never remembered.** The escalation answer is `Ctrl+Y` (once) or a refusal, nothing else: `Ctrl+G` (this session) and `Ctrl+O` (remember) are withheld, and the card says `Allow once only.` A release is consumed by the one spawn; it is not written to the grants ledger (`command-grants.ndjson`), not added to the session approval cache (`rememberAlwaysCommand`), not a kind grant (unit 2), not carried over `/clear`, reseat or resume, and not counted by the write marks. A denial returns to the model as today ([ADR-0117](../../../decisions/0117-a-denied-tool-call-returns-to-the-model.md)); no new model-facing denial text is proposed. After a person denies a reactive offer, the same argv is not offered again in that session (§3.9); the confined result stands.
+**What is never remembered.** The escalation answer is `Ctrl+Y` (once) or a refusal, nothing else: `Ctrl+G` (this session) and `Ctrl+O` (remember) are withheld, and the card says `Allow once only.` The approval applies to that retry alone; it is not written to the grants ledger (`command-grants.ndjson`), not added to the session approval cache (`rememberAlwaysCommand`), not a kind grant (unit 2), not carried over `/clear`, reseat or resume, and not counted by the write marks. A denial returns to the model as today ([ADR-0117](../../../decisions/0117-a-denied-tool-call-returns-to-the-model.md)); no new model-facing denial text is proposed. After a person denies a reactive offer, the same argv is not offered again in that session (§3.9); the confined result stands.
 
 The card is a sheet ([ADR-0147](../../../decisions/0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md)): the prompt block is replaced, the wait clock runs and is display state only, the answer chords and every guard keep their origins. The reactive card appears while the tool call is still pending, so the turn is paused, not ended; an abort cancels the wait. In the inline renderer the same rows appear in the live region with `waiting since 14:05`.
 
@@ -256,7 +253,7 @@ flowchart TD
     D -- no --> F{fresh approval by the person?}
     F -- yes --> REL
     F -- no --> G{confinement active?}
-    G -- yes --> H[no card: require note, spawn confined]
+    G -- yes --> H[no card: require for this attempt]
     G -- no --> J[today's matrix, shown as unavailable]
     H --> K{exit not 0 and a denial signature?}
     K -- yes --> L[one reactive offer: the card] --> REL
@@ -265,7 +262,7 @@ flowchart TD
 
 ### 3.1 Phase 0 — the spike
 
-**Purpose and rule.** The design above rests on four claims nobody has run here: the OS mechanisms contain what we need; the verify loop still works inside them; they cost under 30 ms; and they die with their command. Phase 0 tests each claim and produces the evidence ADR-0156 is accepted on. **No phase 1 work starts before ADR-0156 is Accepted.** The spike never reads or writes a contributor's real home: every probe runs with `HOME` set to a fixture directory that holds canary credential files, and the harness refuses to run when `HOME` points at the real home (a test of the harness).
+**Purpose and rule.** Phase 0 verifies containment, verify-loop compatibility, startup overhead and process cleanup across the required environments. Its results determine acceptance of ADR-0156. **No phase 1 work starts before ADR-0156 is Accepted.** The spike never reads or writes a contributor's real home: every probe runs with `HOME` set to a fixture directory that holds canary credential files, and the harness refuses to run when `HOME` points at the real home (a test of the harness).
 
 **How it maps to the ADR.** ADR-0156 §9 lists the evidence it needs as E1 to E13; this section answers them: E1 by the first probes and P08, E2 and E3 by the environments below (N-CON, N-NEST), E4 by H11, H12 and H28, E5 by H01 to H08 and H24, E6 by H04, H09 and H10, E7 by H13 to H16, E8 by P01 to P05, E9 by the overhead table and G3, E10 by V01 to V20 and G2, E11 by H10 and H19, E12 by P09 and G5, E13 by §3.15.
 
@@ -275,8 +272,9 @@ flowchart TD
 
 | Id | Environment | Source | Gate? |
 |---|---|---|---|
-| M14 | macOS 14, arm64 | CI `macos-14` | yes |
 | M15 | macOS 15, arm64 | CI `macos-15` | yes |
+| M15I | macOS 15, x64 | CI `macos-15-intel` | yes |
+| M26 | macOS 26, arm64 | CI `macos-26` | yes |
 | MNEW | macOS, the newest release available to the maintainer, arm64 | the maintainer's machine (results attached by hand; no hosted runner is assumed to have it) | yes |
 | L22 | Ubuntu 22.04, x64 | CI `ubuntu-22.04` | yes |
 | L24 | Ubuntu 24.04, x64 (AppArmor user-namespace policy as shipped) | CI `ubuntu-24.04` | yes |
@@ -287,6 +285,8 @@ flowchart TD
 | LWSL | Ubuntu in WSL2 | local | informational |
 | N-CON | A container with user namespaces refused (a default container profile) | CI container step | negative: must detect `unavailable` |
 | N-NEST | macOS, run from inside another sandbox | local | negative: must detect `unavailable` |
+
+The macOS floor applies to confinement. The hosted minimum covers both published CPU architectures. M26 adds a second hosted macOS release, and MNEW captures the newest local release independently. The workflow labels are from [GitHub’s runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 
 **First probes (anyone can run these by hand, before the harness exists).** They answer the questions the candidate profile depends on. All paths are throwaway.
 
@@ -391,8 +391,9 @@ What the first probes must settle (each is a line in the results): the last-matc
 
 | Leg | Added, `true`, warm (p50 / p95 / p99 ms) | Added, `node -e 0`, warm (p50 / p95) | First spawn (median ms) | Detection probe (median / p95 ms) | V01–V20 ratio |
 |---|---|---|---|---|---|
-| M14 | — | — | — | — | — |
 | M15 | — | — | — | — | — |
+| M15I | — | — | — | — | — |
+| M26 | — | — | — | — | — |
 | MNEW | — | — | — | — | — |
 | L22 | — | — | — | — | — |
 | L24 | — | — | — | — | — |
@@ -455,12 +456,12 @@ export interface ConfinementProvider {
 }
 ```
 
-`process.ts` gains an optional `confinement?: ConfinementProvider` in `NodeProcessCapabilityConfig`; `assembleToolEnv` passes it only for the chat profiles, so a workflow host (which passes none) is byte-for-byte unchanged. Core gains `SpawnOpts.confinement?: 'workspace' | 'none'` (unit 2 adds a second optional field, the git read-only environment profile, to the same type; the two design reviews settle one naming scheme): `run_command`, `git_status` and `git_inspect` pass `'workspace'` (unconditionally: wherever confinement is available the typed git tools run confined); `git_commit` (unreachable in chat today) passes `'none'`, which only a release can honour. **The hint can only narrow**: `'none'` without a release behaves as `'workspace'` (§3.7). The hint is set by tool code, never from model arguments, so no model value reaches it. The closed reason set is the seven of `UnavailableReason` plus `disabled`, which is the `off` state's own word where a reason word is needed (ADR-0156 §1 maps its earlier draft's names onto these).
+`assembleToolEnv` passes the provider to the chat process capability and dedicated Git read launcher. Workflow and headless scope follows the existing host profiles and Unit 7’s rule. The registry passes a host-only disposition to the single prepared command dispatch under [ADR-0156 §1](../../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md#1-shape). The core stays platform-pure. The closed reason set is the seven of `UnavailableReason` plus `disabled`, the word for the `off` state.
 
 ### 3.3 Detection, the self-test and the cache
 
 1. **Config.** `[preferences].confinement = "off"` → state `off`, no probe, no spawn of any wrapper.
-2. **Platform.** `win32` or any platform other than `darwin` and `linux` → `unavailable('platform')`. Nothing is searched or spawned (a spawn spy test on Windows).
+2. **Platform.** Platforms other than `darwin` and `linux`, macOS releases below 15 and an unreadable macOS version → `unavailable('platform')` before wrapper lookup or spawn. Pin the cases with the platform and version inputs injected.
 3. **Find the binary.** macOS: the fixed absolute path `/usr/bin/sandbox-exec`, never a `PATH` lookup. Linux: `/usr/bin/bwrap`, `/usr/local/bin/bwrap`, `/bin/bwrap`, `/run/current-system/sw/bin/bwrap`, then each absolute `PATH` entry that is **not inside the workspace or the temp dir** (so a repository-local `./bin/bwrap` can never be the wrapper; OD-U8-6 decides whether the `PATH` step exists). Missing → `binary-missing`.
 4. **Probe, once per process, in the background.** The session build calls `void provider.detect()` after first paint; the approval hook awaits it with a 3 s ceiling and treats a timeout as `unavailable('probe-failed')`. The probe is a **behavioural self-test**, not an existence check: one spawn of `process.execPath` through `wrap`, in a throwaway workspace and scratch (never the project), running a one-line program that (a) writes inside the workspace and the scratch (must succeed), (b) writes to a path outside both (must fail), (c) connects to a loopback listener the host opened (must fail; under the OD-U8-3 fallback profile the listener is bound to a non-loopback address of the host, or the check is skipped and the doctor line says loopback is allowed), and prints a JSON verdict. `active` only when all three hold; the version string comes from `--version` (macOS: the OS build). Anything else maps to a reason: stderr naming a refused user namespace or an "uid map" failure → `userns-denied`; macOS "already sandboxed" (`sandbox_apply: Operation not permitted`) → `nested-sandbox`; otherwise `probe-failed`. Reasons are a closed set; raw stderr is never shown.
 5. **Per session** (the state a session sees is the process state, overridden by these two). The workspace is checked once: equal to the home folder, an ancestor of it, or the filesystem root → `unavailable('workspace-too-broad')` for that session (a policy that makes the whole home writable would let a command write the shell startup files). The scratch directory is created lazily (`mkdtemp`, mode 0700, owner verified); failure → `start-failed`.
@@ -468,7 +469,7 @@ export interface ConfinementProvider {
 
 | Reason | Words, lower-case phrases (closed table; used by §2.1, §2.2, §2.4, §2.5; raw tool output is never shown) |
 |---|---|
-| platform | `Windows has no supported confinement yet`; any other OS: `this platform has no supported confinement` |
+| platform | Windows: `Windows has no supported confinement yet`. Older macOS: `macOS 15 or later is required for confinement`. Unreadable macOS version: `the macOS version could not be verified`. Other systems: `this platform has no supported confinement`. |
 | binary-missing | macOS `sandbox-exec is missing`; Linux `bubblewrap is not installed` |
 | userns-denied | `this system refuses user namespaces` |
 | nested-sandbox | `this process is already inside a sandbox` (the OS's own word for someone else's limit) |
@@ -493,7 +494,7 @@ The deny list is **derived from the file tools' read floor** (`SENSITIVE_READ_*`
 
 ### 3.5 macOS: the Seatbelt profile
 
-The profile text is a **pure function of constants** (no run-time input); the run-time input is `-D NAME=value` parameters only, so a path with a quote, a parenthesis or a newline cannot change the profile (H22). A test pins the text's hash. Candidate, unverified; the spike returns the minimal version:
+The profile text is a **pure function of constants** (no run-time input); the run-time input is `-D NAME=value` parameters only, so a path with a quote, a parenthesis or a newline cannot change the profile (H22). A test pins the text's hash. Candidate. Preliminary V19 and V20 checks established why the literal `/dev/null` write allowance is needed by the system Git launcher on macOS 27.0.1. The complete profile still needs the required platform and containment evidence:
 
 ```scheme
 (version 1)
@@ -543,15 +544,15 @@ bwrap
 
 `--unshare-pid` with `--die-with-parent` makes the program the namespace's init child: killing `bwrap` (the group the host already kills) takes the whole tree. `--new-session` stops terminal injection. Path sockets (the container-runtime socket, the session bus, an agent socket) are **not** namespaced by the network namespace; `--tmpfs /run` and the private `/tmp` are what hide them (H12). The spike also tries the version-gated hardening `--disable-userns` and a read-only `/sys`, and records whether they help; seccomp is out (a hand-built filter is a security primitive we do not write).
 
-### 3.7 The hint and how `process.ts` applies it
+### 3.7 Applying confinement in the process and Git hosts
 
-1. `spawn` resolves the executable and the jailed cwd exactly as today, and builds `env = { ...minimalBaseEnv(), ...declaredEnv }`.
-2. It asks the one-shot notes (§3.8) for this exact argv: a **release** → policy `none`; a **require** → policy `workspace-write-no-net` and *must* be confined; no note → policy `workspace-write-no-net` if the call carries a hint and the provider is active (**whatever the hint's value: the hint can only narrow, so `'none'` without a release is confined**), else `none` (today's behaviour: no hint, no provider, or a host that passes none).
-3. If the policy is confined: `wrap` the request. The confinement environment (§3.10) is applied **after** `declaredEnv` and wins over it. The wrapped `executable`, `args`, `env` and `cwd` go to the same `spawn(…, { shell: false, detached: process.platform !== 'win32' })`; `native.bindChild`, the timeout, the abort and the bounded buffers are unchanged.
-4. If a **require** exists and the provider is no longer active, `spawn` throws `ProcessDeniedError('the command was not run: OS confinement could not start')` (the one text and the one class of [ADR-0156](../../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) §6, which [tool-registry.md](../../../reference/shared-core/tool-registry.md) names) before any child exists. A call is never run unconfined because confinement vanished between the decision and the spawn.
-5. A start failure (§3.11) never runs the command unconfined.
+1. The prepared command keeps the existing operand, executable and working-directory identity checks. The checked paths and original arguments belong to its dispatch.
+2. The disposition chooses the policy for that attempt. A **release** runs as approved. A **require** applies `workspace-write-no-net`. A require whose provider cannot wrap refuses the call before a child exists, using the fixed `ProcessDeniedError` text in ADR-0156 §6. A governed command missing its disposition while the chat provider is active fails before spawn. Other host profiles continue under their existing policy.
+3. Apply confinement’s environment after the declared environment. Preserve the existing child ownership, deadline, abort and output collection.
+4. The dedicated Git read launcher uses the verified read-only Git route, fixed Git profile and shared read deadline. It applies confinement on every spawn while active, including its preparation reads. The launcher has no release path. A required wrapper that fails to start fails the invocation and never retries it unconfined. A later call uses the newly reported provider state.
 
-### 3.8 The `auto` policy and the notes
+
+### 3.8 The `auto` policy and per-attempt disposition
 
 `modeDecision`'s `auto` arm gains one branch, after the protected-path check and before `askAboutCommand`. `ask`, `accept-edits` and `plan` are unchanged (their cards issue a release on approval; their behaviour is exactly today's).
 
@@ -567,9 +568,11 @@ bwrap
 | auto | a git verb [unit 2](unit-2-auto-flow.md) classifies C3 destructive (`checkout`, `rebase`, `reset`, `clean`, `restore`, `branch -D`, `stash drop`, `gc`) | the C3 row above: a card, once, never remembered; approval runs as approved | the C3 card as today |
 | auto | C2, not approved, where the opt-in reviewer (unit 9, ADR-0158) could be asked | the reviewer is **idle**: this branch already runs the command confined and unasked, so there is no question for it to remove and, in its `on` setting, it is not consulted. In `shadow` it **is** consulted, **before** this branch, and its verdict is recorded and ignored (below); this branch then decides exactly as without a reviewer | the **reviewer's domain** (confinement unavailable, `off` or `workspace-too-broad`): in `on` it may approve the card's question. Its approval is **not** a person's answer: no release, no require, no grant; the command runs exactly as an unconfined `auto` command runs today, since there is no confinement to apply (what such an approval can run, project code included, runs unconfined and unseen by the reviewer: an accepted, disclosed risk, D101, stated in [ADR-0158](../../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md), not a boundary). An abstention or any other consulted outcome that did not approve (an unusable reply, a timeout, a provider error, a budget refusal) shows the ordinary card with the code `reviewer_abstained`; a call that was **not made** (the cap reached, the breaker paused, a per-turn pause, a gate that said no) is a skip and the card shows its usual code |
 | auto | `!` (the person typed it) | card as today; release on approval: the person's own command runs as typed (OD-U8-9) | same |
-| any | `git_status`, `git_inspect` (ungated) | confined by the hint, no card in any mode, unconditionally (OD-U8-5) | unconfined, as today |
+| any | `git_status`, `git_inspect` (ungated) | confined by their dedicated launcher, no card in any mode (OD-U8-5) | unconfined, as today |
 
-“Approved by the person” uses the single predicate defined by U2 (a session approval, or a remembered grant that no file write in this chat or the project has outdated), widened by unit 2's kind grant while it is live; a card answer in the same turn is the person's answer too. A reviewer's approval is none of these, so it is never a release and never a require. **The reviewer meets this table in one way only** ([unit 9 section 3.7](unit-9-reviewer.md#37-reviewerport-and-the-hook), ADR-0158 §3 and §8): where confinement is active it has no question to remove and, in `on`, is not consulted; where confinement is not active an approval runs the command exactly as an unconfined `auto` command runs today. **Hook order in `shadow`:** the consultation runs in the `auto` arm of `modeDecision` **before** this branch, whether or not confinement then runs the command unasked; its verdict is recorded (`shadow_approve` or `shadow_abstain`) and ignored, and this branch decides exactly as it does without a reviewer. No setting makes the reviewer act where confinement is active. Notes. `confirmFor` wraps the decision: on `approve` for a `process` action, if the approval came from a person's answer, the session cache (`isAlwaysCommand`) or a fresh grant, it records a **release** for the exact argv; if it approved in the new confined branch, it records a **require**. Keyed by the argv's exact elements (length-prefixed, as the grant digest is), held in memory only, never persisted, logged or sent in an event, consumed by one spawn, cleared when the turn settles. A retried call after a transient failure therefore runs confined and may produce a reactive offer: the safe direction. The hook reads the state through `peek()` (awaiting `detect()` once). **The invariant a mutation test pins:** *no release is ever recorded for an approval that no person's answer or fresh grant produced*. Alternatives rejected: carrying the decision through the engine (a field on the approval decision and on the dispatch context) widens the engine contract ([ADR-0037](../../../decisions/0037-engine-tool-execution-boundary.md), [ADR-0055](../../../decisions/0055-cli-host-capability-seam-tool-environment-factory.md)) for a host concern; keying by a call id is not possible because `spawn` receives none.
+“Approved by the person” uses the single predicate defined by U2 (a session approval, or a remembered grant that no file write in this chat or the project has outdated), widened by unit 2's kind grant while it is live; a card answer in the same turn is the person's answer too. A reviewer's approval is none of these, so it is never a release and never a require. **The reviewer meets this table in one way only** ([unit 9 section 3.7](unit-9-reviewer.md#37-reviewerport-and-the-hook), ADR-0158 §3 and §8): where confinement is active it has no question to remove and, in `on`, is not consulted; where confinement is not active an approval runs the command exactly as an unconfined `auto` command runs today. **Hook order in `shadow`:** the consultation runs in the `auto` arm of `modeDecision` **before** this branch, whether or not confinement then runs the command unasked; its verdict is recorded (`shadow_approve` or `shadow_abstain`) and ignored, and this branch decides exactly as it does without a reviewer. No setting makes the reviewer act where confinement is active.
+
+On a real command approval, `confirmFor` returns the disposition defined in ADR-0156 §1. `personCommandApproval` continues to supply the existing Session, verify-kind and Remember checks. The unasked confinement branch returns a require. The registry delivers the disposition with the inspected command only if that attempt reaches actual dispatch. A refusal, cancellation or saved result leaves no authority for a later attempt. A reactive approval is bound to the same prepared command, with its identity rechecked for the new spawn. Pin the one-attempt rule, fresh approval semantics and the independent Git read policy.
 
 **The why code for the unavailable column.** The closed code `auto_no_confinement` (`OS confinement is unavailable here, so auto asks`) is a row unit 2 reserves in its closed table and this unit produces, with its test (a code, not an ADR). It applies **only to an unrecognised C2 command in `auto` where confinement is unavailable** (any closed reason, `start-failed` and `workspace-too-broad` included; not the operator's `off`, where the ordinary code stays), and it **replaces `auto_command_unknown` there**. A C1 card keeps its specific code (`auto_first_verify`, `kind_paused_by_edit`, and so on), so the first-verify frame of unit 2 reads correctly on a platform without confinement. The rank is the one order of the closed table ([ADR-0154](../../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) §6, [command-permissions.md](../../../reference/cli/command-permissions.md#the-mode-label-and-the-reason-row)): the codes that name a specific fact first (`protected_path` to `file_op`), then `escalation` and `reviewer_abstained` (each the most specific reason of its own card, only when it applies), then the specific `auto_*` codes (`kind_paused_by_edit`, `auto_remembered_stale`, `auto_repo_allowlist`, `auto_first_verify`), then `auto_no_confinement`, and `auto_command_unknown` last.
 
@@ -625,8 +628,8 @@ No marker variable such as "this run is confined" is added: the env stays the au
 
 | Area | Files |
 |---|---|
-| core | `packages/core/src/tools/types.ts` (`SpawnOpts.confinement`), `packages/core/src/tools/builtins.ts` (the three dispatch calls) |
-| host | `apps/cli/src/engine/tool-host/confinement/{types,detect,seatbelt,bubblewrap,paths,env,signatures,index}.ts`, `process.ts`, `assemble.ts`, the session host wiring that builds the provider once per process and the notes object once per session |
+| core | `packages/core/src/tools/types.ts` (the process-local disposition) and `packages/core/src/tools/registry.ts` (prepared dispatch) |
+| host | `apps/cli/src/engine/tool-host/confinement/{types,detect,seatbelt,bubblewrap,paths,env,signatures,index}.ts`, `process.ts`, `assemble.ts`, `git-read.ts` and the session host wiring for the provider |
 | policy | `apps/cli/src/chat/chat-mode.ts` (the auto arm, `confirmFor`), `apps/cli/src/chat/command-facts.ts` (the warning row), `apps/cli/src/chat/default-agent.ts` (the sentence) |
 | surfaces | `apps/cli/src/chat/mode-effects.ts`, `apps/cli/src/popups/permissions-popup.ts` and `permissions-session.ts`, `apps/cli/src/chat/doctor.ts`, the notice call sites |
 | config | `packages/shared/src/config.ts` |
@@ -638,7 +641,7 @@ Linux needs **bubblewrap** (`bwrap`) installed for confinement. It is a system p
 
 ### 3.15 CI evidence and the Windows runbook
 
-**A new job** in `.github/workflows/ci.yml` (name to be fixed; the pattern is `macos-native-metadata`): a matrix over the hosted gate legs of §3.1 (`macos-14`, `macos-15`, `ubuntu-22.04`, `ubuntu-24.04`, `ubuntu-24.04-arm`; MNEW is not hosted and is run by hand), each installing bubblewrap on Linux in a setup step, running the corpora through `tools/confinement-spike/run.mjs`, uploading the results JSON, and failing on any M row, lifecycle gate or compatibility gate. It is labelled **(advisory)** and is not in the `ci` aggregate until it has run clean on three consecutive commits on `development`; promotion to a required context is the maintainer's call. A leg with no provider (a container step) runs the detection tests for the negative environment. **Explicit skips, with reasons:** the Windows job runs only the platform-unavailable tests (nothing to confine); the `coverage` job is unchanged (it runs `packages/` tests only, and the core hint is covered there). The unit tests with a fake provider run in `ci-work` on every PR.
+**A new job** in `.github/workflows/ci.yml` (name to be fixed; the pattern is `macos-native-metadata`): a matrix over the hosted gate legs of §3.1 (M15, M15I, M26, L22, L24 and L24A; MNEW runs by hand), each installing bubblewrap on Linux in a setup step, running the corpora through `tools/confinement-spike/run.mjs`, uploading the results JSON, and failing on any M row, lifecycle gate or compatibility gate. The spike repeats the same pinned tree three times for G6. The ongoing job is **advisory**. The maintainer can promote it to a required context after it passes on three consecutive commits on `development`. A leg with no provider (a container step) runs the detection tests for the negative environment. **Explicit skips, with reasons:** the Windows job runs only the platform-unavailable tests (nothing to confine); the `coverage` job is unchanged (it runs `packages/` tests only, and the core hint is covered there). The unit tests with a fake provider run in `ci-work` on every PR.
 
 **Windows runbook rows** (appended to [windows-interrupt-evidence.md](../../../runbooks/windows-interrupt-evidence.md) at the next free numbers): (1) `/doctor` shows `confinement: unavailable, Windows has no supported confinement yet` as `ok`; (2) `/permissions` shows `Confinement · unavailable` and its body, and `/mode` with `auto` highlighted shows the unavailable sentence; (3) in `auto`, a command that nobody approved opens the card, and no row, key or notice mentions confinement beyond (1) and (2) except the one entering-`auto` notice; no `sandbox-exec` or `bwrap` process is ever started.
 
@@ -656,7 +659,7 @@ For a command it runs, on a platform whose state is `active`: it cannot open a n
 |---|---|---|
 | N1 | Anything on a platform that is `unavailable` or `off` | visible; today's matrix |
 | N2 | That a command printing a workspace file cannot leak it to the model, and then out through a silent egress tool in `auto` | D90 and its revisit trigger (`web_search`, a network MCP server) |
-| N3 | Workspace writes are not undone and not reviewed: a confined command can edit source, plant a script a later unconfined run executes (K6), or rewrite `package.json` scripts | [ADR-0155](../../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) scope line; git; the file-write mark does **not** see an unasked confined run (counting it would make every remembered grant ask again after any unattended command), which is how K6 stays open: OD-U8-15 |
+| N3 | Workspace writes by commands persist and can change what a later approved command runs (K6) | [ADR-0155](../../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) owns undo coverage. An unasked confined run preserves grant lifetimes. The selection screen discloses the risk under [OD-U8-15](#maintainer-rulings). |
 | N4 | Reads outside the credential list: other projects, `~/.gitconfig`, `~/.npmrc`, an `.env` in the workspace (K4, K5) | the card's protected-path warning for commands that *name* them; OD-U8-4 |
 | N5 | Resource exhaustion: CPU, memory, disk, process count (K3) | timeout and output caps only |
 | N6 | Creating a new protected instruction file on Linux (K1) | the content-hash consent of unit 3 is the defence; the threat table notes the asymmetry |
@@ -674,7 +677,7 @@ For a command it runs, on a platform whose state is `active`: it cannot open a n
 | T3 | A confined command reads credentials | closed deny list (H09, H10); OS keychain services never listed | N4 | hostile corpus; list pinned to the read floor |
 | T4 | Profile or argv injection through a path or an argument | static profile, `-D` parameters, absolute executable, never a leading `-` (H22, H23) | spike-found parser quirks | hash pin; hostile corpus |
 | T5 | The wrapper is a repository-planted binary | macOS fixed path; Linux fixed directories, `PATH` entries inside the workspace or temp skipped | a hostile `PATH` the person owns | detection tests |
-| T6 | A release leaks to a call nobody approved | notes keyed by exact argv, one-shot, cleared per turn; recorded only after a person's answer or a fresh grant | none known | mutation test on the invariant (§3.8) |
+| T6 | A release leaks to a call nobody approved | release belongs only to the current prepared dispatch and requires a person’s answer or still-valid grant | none known | mutation test on the invariant (§3.8) |
 | T7 | Confinement disappears between decision and spawn | a **require** refuses when the provider is not active (§3.7 step 4) | none | process test |
 | T8 | A script forges a denial signature to get an escalation | the offer is an ordinary card showing the full command; output never widens anything (§3.9) | one extra card | signature tests with forged output |
 | T9 | Approval fatigue from reactive cards | at most one per call, three per turn, suppressed after a denial | a nuisance | counters pinned |
@@ -686,7 +689,7 @@ For a command it runs, on a platform whose state is `active`: it cannot open a n
 | T15 | A confined run changes what a *remembered* command does | remembered/session-approved/kind-approved commands run as approved and keep today's rules (ADR-0138 write mark unchanged: an unasked confined run is not a write) | K6, as today unconfined; OD-U8-15 | `chat-mode-write-marks.test.ts` |
 | T16 | The new surfaces forge a key hint | fixed host strings; legends from the builder | none known | legend completeness test |
 
-**Separate security sitting** attaches after phase 1 completes (§7.3); its scope is the wrapper argv and profile construction (T4, T5), the notes (T6, T7), the detection self-test (T10), the escalation card's guards and never-remembered rule (T8, T9), the environment ordering (H21) and a rerun of the hostile corpus on the final committed tree.
+**Separate security sitting** attaches after phase 1 completes (§7.3); its scope is the wrapper argv and profile construction (T4, T5), the attempt-bound disposition (T6, T7), the detection self-test (T10), the escalation card's guards and never-remembered rule (T8, T9), the environment ordering (H21) and a rerun of the hostile corpus on the final committed tree.
 
 ## 5. Performance
 
@@ -708,8 +711,8 @@ The verify loop's cost is dominated by cold scratch caches (Go, Rust) on the fir
 - Detection: a table of injected `platform`, file-existence and spawn outcomes → state and reason, one case per reason of §3.3, `off` skipping everything, Windows spawning nothing, the `PATH` step skipping entries inside the workspace, the 3 s ceiling, the cache (one probe for many `detect()` calls), `workspace-too-broad` for home, an ancestor and `/`.
 - `wrap`: golden argv for the Seatbelt and bubblewrap builders over fixed inputs; the profile text's hash; existence-dependent mounts; `-D` values for hostile paths (H22); an executable beginning with `-` refused; relative executable refused.
 - Policy: the whole table of §3.8 as one parametrised test (mode × class × state × standing → card or confined or release), through the real `modeDecision` with a fake classifier, a fake provider and the real `ApprovalCache`.
-- Notes: release and require are one-shot, exact-argv, cleared at the turn end; **the mutation test** that makes `confirmFor` record a release for an unanswered approval and must fail; a require with an inactive provider refuses before any child.
-- `process.ts` with a fake provider whose `wrap` prefixes a recording argv: group kill, timeout and abort unchanged; the environment ordering (a declared `TMPDIR` loses); the hint cannot widen (`'none'` without a release is confined).
+- Disposition: cancel or return a saved result without allowing a later attempt to inherit the decision. Exercise concurrent identical fixture commands, with different approved dispositions, and an independent typed Git read. A require with an inactive provider and an active governed command missing its disposition both fail before spawning. Mutation-check the person’s-approval requirement.
+- `process.ts` with a fake provider whose `wrap` prefixes a recording argv: group kill, timeout and abort unchanged; the environment ordering (a declared `TMPDIR` loses); the dedicated Git read launcher confines every child while active.
 - The reactive wrapper: signature positive and negative corpora (including a forged signature from `echo`, which yields one card and nothing else), the limits (one per call, three per turn, suppression after a denial), no prompter → no offer, abort during the card.
 - The trailer: appended after stderr on a confined non-zero exit only, after the signature check, never on success or on an unconfined run (a release), and no decision reads it.
 - Surfaces: exact strings of §2.1–§2.5 for every state; the card at 80×24 is ≤ 12 rows and ≤ 76 columns, the inline variant has the same rows; `Ctrl+G` and `Ctrl+O` are absent and a forced `session` answer is narrowed to once; the grants ledger and the session cache are unchanged after an escalation; the doctor check in every state; the two teaching notices fire once per session and `Kept confined` once per denied offer.
@@ -733,8 +736,8 @@ Phase 0 needs no product code (it exercises system binaries and checked-in fixtu
 
 | Step | Work | Done when |
 |---|---|---|
-| S0.1 | The runner, the three corpora, the overhead script, the fixtures, the real-home refusal; the first hand probes of §3.1 run on M14 and on one Linux leg | the harness runs on a laptop with a fake provider that wraps nothing and every control row passes (the "unconfined" side is valid) |
-| S0.2 | macOS: derive the minimal profile; run G1–G5 on M14, M15 and MNEW; fill the tables | results JSON for all three legs committed to the record; the minimal profile and its denials documented |
+| S0.1 | The runner, the three corpora, the overhead script, the fixtures, the real-home refusal; the first hand probes of §3.1 run on an available macOS gate leg and one Linux leg | the harness runs on a laptop with a fake provider that wraps nothing and every control row passes (the "unconfined" side is valid) |
+| S0.2 | macOS: derive the minimal profile and verify the system Git launcher; run G1–G5 on M15, M15I, M26 and MNEW; fill the tables | results JSON for every required macOS leg committed to the record; the minimal profile and its denials documented |
 | S0.3 | Linux: run on L22, L24, L24A, LDEB, LALP, N-CON (and LWSL, LFED informational); record the user-namespace state of each | results JSON for every gate leg; the userns finding of L24 stated in words |
 | S0.4 | Evidence write-up in ADR-0156: per family go, conditional or no-go against G1–G6; the K list; the cache design as confirmed | the maintainer reads it |
 | S0.5 | The ADR decision | ADR-0156 Accepted for the passing families, or the STOP rule applied |
@@ -745,7 +748,7 @@ Phase 0 needs no product code (it exercises system binaries and checked-in fixtu
 |---|---|---|
 | P1.1 | Core hint; `ConfinementProvider` types, detection, the closed reason table, scratch; config key and schema | detection and config tests green; Windows spawns nothing |
 | P1.2 | Seatbelt and bubblewrap `wrap`, paths, env, signatures; `process.ts` integration; kill, timeout, abort | golden argv, lifecycle and platform-gated hostile tests green on a leg of each family |
-| P1.3 | The `auto` branch, release and require notes, unit 2's classifier consumed, `git_status` confined | the §3.8 table test and the mutation test green |
+| P1.3 | The `auto` branch, attempt-bound release and require, unit 2’s classifier consumed, typed Git reads confined | the §3.8 table test and the mutation test green |
 | P1.4 | The escalation card (proactive) and the reactive offer with its limits | card strings, guards, never-remembered and reactive tests green |
 | P1.5 | Surfaces: `/permissions`, `/mode`, doctor, notices, the model sentence | exact-string tests green; status line unchanged |
 | P1.6 | The CI job, the runbook rows, the documents of §10, the evidence | the job runs on `development`; the documents are consistent with the code |
@@ -785,7 +788,7 @@ Phase 0 needs no product code (it exercises system binaries and checked-in fixtu
 | R1 | `sandbox-exec` is deprecated by the OS vendor; a future release removes or breaks it (OD-U8-13) | unknown timing; macOS silently loses confinement | detection is a behavioural self-test, so a removed or broken command reads as `unavailable`, never as active; the doctor line says so; the alternative (a system sandbox API through native code) is excluded by ADR-0125; revisit with a new ADR if it happens |
 | R2 | Ubuntu 24.04 and others restrict unprivileged user namespaces by an AppArmor policy (OD-U8-14) | `bwrap` fails for many users | detected as `userns-denied` with a plain reason; the runbook describes the system-level options for a person who wants it; Relavium never changes a system policy; G5 proves the detection |
 | R3 | The verify loop breaks on tools that write outside the workspace | breaks flow in `auto` for one ecosystem | the cache design (§3.10) is the spike's G2; failures are escalations by signature; the unit ships per family, and the cache table is documented per ecosystem |
-| R4 | A profile that works on macOS 14 and 15 breaks on 16 | possible | the self-test notices; CI runs the two current versions; the profile is minimal and hash-pinned |
+| R4 | A profile that works on the supported macOS baseline breaks on a newer release | possible | the self-test notices, the matrix includes a newer hosted release and MNEW, and the profile is minimal and hash-pinned |
 | R5 | A false sense of safety: confinement is read as "the agent cannot do harm" | real | the copy says exactly what it limits (no network, writes in the workspace), N2 and N3 are in the docs, and D90's revisit trigger stays |
 | R6 | Reactive offers feel like the cards we removed | possible | limits (§3.9); the trailer-only fallback; unit 2's decision record measures how often a card is asked |
 | R7 | Monorepo subdirectory: a chat started in `packages/app` cannot write the repository root's `node_modules` | common in monorepos | the workspace is the session's `workspaceDir`, the file tools' jail; a command that writes above it escalates; recorded, not widened |
@@ -810,8 +813,13 @@ Phase 0 needs no product code (it exercises system binaries and checked-in fixtu
 | OD-U8-12 | A `"require"` value that refuses commands when confinement is unavailable | not offered in MVP-5 |
 | OD-U8-13 | The macOS command's deprecation | see R1 |
 | OD-U8-14 | The Linux user-namespace policy | see R2 |
-| OD-U8-15 | Can an unasked confined operation change the code a previously allowed command would execute outside confinement? Decide how to refresh that permission while preserving D100 for a new human answer | open after the U2 review. The maintainer retained existing U2 lifetimes. Prove the U8 choice in the spike before unasked confined execution | before accepting ADR-0156 |
 | OD-U8-16 | A proactive reason code for git verbs that write `.git`, so their card appears before the run and not after a confined failure | no, in MVP-5: reactive; revisit with the decision record's counts of the offer |
+
+### Maintainer rulings
+
+**2026-12-01.** The minimum macOS release for confinement is 15. [§3.1](#31-phase-0--the-spike) lists the verification legs.
+
+**OD-U8-15.** A still-valid Session, Remember or verify-kind approval keeps its effect even after an unattended confined command changes workspace files. The existing expiry, withdrawal and file-publication checks in [ADR-0138](../../../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md) and [ADR-0160](../../../decisions/0160-native-file-publication-suspends-remembered-commands.md) apply. A fresh answer still runs as approved under D100. The [risk disclosure](../../../reference/cli/chat-session.md#4-the-mode-text-when-os-confinement-is-active) is visible before choosing `auto`. Verify this ordering with a disposable workspace and a harmless change to what a previously permitted command prints.
 
 ## 10. Documentation to update on landing
 
@@ -820,13 +828,13 @@ Phase 0 needs no product code (it exercises system binaries and checked-in fixtu
 | [ADR-0156](../../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) | Evidence section from phase 0; status Accepted per family; the prerequisite; "does not promise" |
 | [ADR-0105](../../../decisions/0105-filesystem-roots-are-invocation-grants-not-project-authority.md) | A dated `> Amended` note beside the sentence "or filesystem grants as an OS sandbox for `run_command` arguments": still true for roots; a command may now run under OS confinement (ADR-0156) |
 | [ADR-0118](../../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md), [ADR-0130](../../../decisions/0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md), [ADR-0138](../../../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md) | Dated notes (with ADR-0154) for the `auto` branch: a command unasked only inside confinement; a command the person approved runs as approved; remembered rules unchanged |
-| [ADR-0154](../../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) | Its matrix cells and binding rules follow §3.8: an approved command (card answer, session answer, remembered grant, kind grant) runs as approved, unconfined, not "runs, confined"; the hint is the host's one-shot require note, not a field the decision carries; `escalation` is listed first among the codes that can co-occur; a C3 whose approval runs as today (no "may stay confined") |
+| [ADR-0154](../../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) | Its matrix cells and binding rules follow §3.8: an approved command (card answer, session answer, remembered grant, kind grant) runs as approved, unconfined, not "runs, confined"; the host’s require disposition applies to the prepared attempt; `escalation` is listed first among the codes that can co-occur; a C3 whose approval runs as today (no "may stay confined") |
 | [security-review.md](../../../standards/security-review.md) | The sandbox bullet's wording: "File-tool scope does not constrain … OS filesystem isolation" gets "unless OS confinement is active (ADR-0156)"; a new subsection: the review items of §4.3, the S12 floor, the escalation card |
 | [command-permissions.md](../../../reference/cli/command-permissions.md) | `Proposed — MVP-5` section: the confinement line of `/permissions`, the escalation warning rows and "never remembered", the `/mode` clause (replaced when active, appended when unavailable), and the rule that an approved command runs as today |
 | [chat-session.md](../../../reference/cli/chat-session.md) | The mode table's `auto` row, the `/mode` popup text and the `Kept confined: <program> · not run again.` row of the closed notice set |
 | [surface-language.md](../../../reference/cli/surface-language.md) | A line in the sheet table that the escalation is the command card; no new surface class |
 | [config-spec.md](../../../reference/contracts/config-spec.md) | `[preferences].confinement` |
-| [tool-registry.md](../../../reference/shared-core/tool-registry.md) and [built-in-tools.md](../../../reference/shared-core/built-in-tools.md) | `SpawnOpts.confinement` and its narrow-only semantics |
+| [tool-registry.md](../../../reference/shared-core/tool-registry.md) and [built-in-tools.md](../../../reference/shared-core/built-in-tools.md) | the prepared-command disposition and the typed Git read launch policy |
 | [packaging.md](../../../reference/cli/packaging.md) | Linux: bubblewrap as an optional runtime prerequisite |
 | A runbook (or the existing Windows one) | The Windows rows; a short "turn on confinement on Linux" note for the user-namespace case |
 | `docs/reference/cli/commands.md` doctor section | The `confinement` check and `--deep` re-probe |
@@ -834,14 +842,4 @@ Phase 0 needs no product code (it exercises system binaries and checked-in fixtu
 
 ## 11. Not verified when this was written
 
-Everything in this file is design: no profile, argument list, signature, corpus result, overhead number or tool behaviour was run. In particular unverified are: the SBPL rule order and the minimal operations a shell and `node` need; `sandbox-exec`'s option parsing, exit codes and nested-sandbox behaviour; `bwrap`'s minimum version, setup-failure reporting and behaviour under each distribution's namespace policy; the hardlink and process-environment rows on macOS (H04, H13); whether path-based Unix sockets are fully hidden by `--tmpfs /run` and the private `/tmp` on every distribution; the per-ecosystem outside writes of §3.10 (taken from documentation as understood); the denial signatures of §3.9; and whether the strict macOS profile (no loopback) keeps at least 18 of 20 verify commands intact. Peer behaviour is not described anywhere in this file; it states requirements only.
-
-
-### Follow-up from the U2 design review (2026-11-30)
-
-The maintainer kept U2's existing permission lifetimes. A confined operation can change a file that
-a later verify command executes. With no fresh approval check, a previously approved command could
-then use that changed code outside confinement. A list covering only manifests or scripts would leave
-source, dependencies and other configuration mutable. Decide the permission freshness rule before
-implementing unasked confined execution. Keep D100 for a call the person explicitly just approved.
-The U8 spike must prove the chosen ordering with a synthetic before/after workspace fixture.
+The [implementation log](implementation-log.md#u8-preliminary-confinement-evidence) owns preliminary results. The gate still needs evidence for the SBPL rule order and the minimal operations a shell and `node` need; `sandbox-exec`'s option parsing, exit codes and nested-sandbox behaviour; `bwrap`'s minimum version, setup-failure reporting and behaviour under each distribution's namespace policy; the hardlink and process-environment rows on macOS (H04, H13); whether path-based Unix sockets are fully hidden by `--tmpfs /run` and the private `/tmp` on every distribution; the per-ecosystem outside writes of §3.10 (taken from documentation as understood); the denial signatures of §3.9; and whether the strict macOS profile (no loopback) keeps at least 18 of 20 verify commands intact. Peer behaviour is not described anywhere in this file; it states requirements only.

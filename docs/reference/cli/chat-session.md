@@ -1119,8 +1119,7 @@ draws **no** notice line at all; the status segment `instr N` and `/context` are
 
 [ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) changes the sentence `auto` says about itself, **only** where confinement is active (macOS or Linux,
 `[preferences].confinement = "auto"`, the host able to wrap). It appears in the `/mode` popup's effect text for `auto` (the line under the highlighted mode), in the notification on switching into it and in the
-startup-default confirmation; the other three modes do not change, because only `auto` runs commands unasked. The words are [unit 8's](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) (its §2.2), where one pure function in `mode-effects.ts`
-takes the mode and the confinement state and returns the strings. The *base* sentence is [ADR-0154](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) §6's, the one wording after unit 2 (`File edits, network calls, granted OS actions and MCP tools run unasked. A verify command asks once per kind until a file edit pauses it. Other commands ask unless you already approved that exact command or have a fresh Remember grant. Protected file operations are refused.`); the two variants below are **derived from it**, not restated independently (the replaced one keeps the first and last clauses and puts the confinement clause between them):
+startup-default confirmation; the other three modes do not change, because only `auto` runs commands unasked. A pure function in `mode-effects.ts` takes the mode and the confinement state and returns the strings. The base effect follows [ADR-0154](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) and the Undo coverage in [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md).
 
 | Confinement | `auto` effect under the list | Notification after a change into `auto` (at most 54 columns, `auto mode · ` included) |
 |-------------|------------------------------|--------------------------------------------------------------------------------------|
@@ -1133,18 +1132,18 @@ There is **no status-line segment** for confinement ([surface-language.md](surfa
 **The reviewer's clause** *(proposed — OD-CS4; unit 9's design review fixes the words)*: only when `[reviewer].mode` is `on` **and the reviewer can act**, which is where OS confinement is unavailable, off or `workspace-too-broad` (with confinement active it is idle and the clause would be false, so it is absent), the full `auto` effect gains one sentence,
 `A second model may approve unfamiliar commands that would otherwise ask.`, after whichever sentence above applies, and before the risk rows below. The short notification is unchanged, and `shadow` adds nothing (it records and never decides).
 
-**The risk lines** *(proposed — OD-CS5; D101)*: the `full` effect of `auto` in the `/mode` popup (the view under the highlighted mode, never the short notification, which is unchanged) lists **one dim row per exposure that is active**, each a closed text that begins with the word `Risk:` so that it reads as a warning in every renderer without colour (the popup's amber and the plain `! ` lead of accessibility.md apply as for any mode that approves without a card):
+**Risk disclosure** *(proposed — OD-CS5, D101 and the 2026-12-01 Unit 8 ruling).* The mode picker shows the applicable rows under the highlighted `auto` option before selection, including when saving the startup default from the Home. Each row starts with `Risk:` and remains legible in both renderers without colour.
 
-| Exposure | Row | Shown when |
+| Exposure | Row | Shown when `auto` is highlighted |
 |----------|-----|------------|
-| Network, MCP and OS actions run without a card (D90) | `Risk: network calls, MCP tools and OS actions run without asking` | the highlighted mode is `auto` |
+| Granted network, MCP and OS actions can run without a card (D90) | `Risk: granted network, MCP and OS tools can run without asking` | always |
+| Changed project code can run outside confinement under a current approval (OD-U8-15) | `Risk: approved commands may run changed code outside confinement` | confinement is active |
+| Approved commands run with the operator's permissions | `Risk: approved commands can run with your permissions` | confinement is off, unavailable or not yet known |
 | A second model may approve a command | `Risk: a second model may approve unfamiliar commands and can be wrong` | `[reviewer].mode = "on"` and the reviewer can act (never when it is idle, `shadow`, unavailable or paused) |
-| Commands are not confined | `Risk: commands are not confined here and run with your permissions` | OS confinement is unavailable, for any closed reason of unit 8 (`workspace-too-broad` included); not for the operator's `off` and not while it is active |
 
-The rows follow the effect sentence in that order, wrap at the popup width and are one string each in `mode-effects.ts` (unit 8's pure function), so the popup, the typed list and a pin read the same words. [command-permissions.md](command-permissions.md) lists the same exposures in "What `auto` can still get wrong".
+The rows follow the effect in that order. At the 80×24 popup floor, keep each applicable warning and the selection keys fully visible in both renderers, wrapping as needed. Shorten the effect copy or use the existing compact list treatment if the text needs more room. Changing the mode in the current chat keeps the existing single selection. The startup-default confirmation reads the same strings. The switch notification uses the short effect. [command-permissions.md](command-permissions.md#what-auto-can-still-get-wrong) gives the details and limits.
 
-[ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) adds the structural coverage condition to the effect text of `accept-edits` and `auto`
-(final copy fixed by the unit). The mode table's `auto` row is [command-permissions.md](command-permissions.md#proposed-command-classes-the-verify-kind-reasons-and-decisions--mvp-5)'s; these clauses are only its words.
+[ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) owns the structural coverage condition in the effect text of `accept-edits` and `auto`. The mode table's `auto` row is [command-permissions.md](command-permissions.md#proposed-command-classes-the-verify-kind-reasons-and-decisions--mvp-5)'s; these clauses are only its words.
 The approval card's rule carries the mode (`Approval needed · auto mode`) in every mode.
 
 ### 5. Notes in a session
