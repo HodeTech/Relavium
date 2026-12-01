@@ -63,6 +63,8 @@ export function linuxOverlayArgs(
     '--die-with-parent',
     '--new-session',
     '--unshare-all',
+    // Wait for the kernel to tear down this PID namespace before reading its output layer.
+    '--as-pid-1',
     '--cap-drop',
     'ALL',
     '--dev',

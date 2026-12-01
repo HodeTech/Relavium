@@ -1,10 +1,11 @@
 import { constants, lstatSync, type BigIntStats } from 'node:fs';
-import { mkdir, open, opendir, rm, type FileHandle, writeFile } from 'node:fs/promises';
+import { mkdir, open, opendir, readFile, rm, type FileHandle, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { AbortSignalLike } from '@relavium/shared';
 
 import { throwIfAborted } from '../errors.js';
+import { isSensitiveReadPath } from '../fs.js';
 
 const MAX_ENTRIES = 20_000;
 const MAX_DEPTH = 64;
@@ -19,6 +20,7 @@ interface FileVersion {
   readonly ino: bigint;
   readonly size: bigint;
   readonly mode: bigint;
+  readonly birthtimeNs: bigint;
   readonly mtimeNs: bigint;
   readonly ctimeNs: bigint;
 }
@@ -50,6 +52,7 @@ export function sameLinuxFileVersion(a: FileVersion, b: FileVersion): boolean {
     a.ino === b.ino &&
     a.size === b.size &&
     a.mode === b.mode &&
+    a.birthtimeNs === b.birthtimeNs &&
     a.mtimeNs === b.mtimeNs &&
     a.ctimeNs === b.ctimeNs
   );
@@ -59,8 +62,21 @@ function descriptorPath(handle: FileHandle): string {
   return `/proc/self/fd/${handle.fd}`;
 }
 
-function unverified(): Error {
-  return new Error('The Linux confinement workspace could not be verified.');
+export class LinuxWorkspaceUnsupportedError extends Error {
+  constructor(message = 'The Linux confinement workspace could not be verified.') {
+    super(message);
+  }
+}
+
+function unverified(): LinuxWorkspaceUnsupportedError {
+  return new LinuxWorkspaceUnsupportedError();
+}
+
+async function mountId(handle: FileHandle): Promise<string> {
+  const info = await readFile(`/proc/self/fdinfo/${handle.fd}`, 'utf8');
+  const id = /^mnt_id:\s*([0-9]+)$/mu.exec(info)?.[1];
+  if (id === undefined) throw unverified();
+  return id;
 }
 
 async function readExact(path: FileHandle, before: BigIntStats): Promise<Buffer> {
@@ -87,6 +103,7 @@ async function readExact(path: FileHandle, before: BigIntStats): Promise<Buffer>
 
 interface WalkOptions {
   readonly signal?: AbortSignalLike | undefined;
+  readonly excludes?: (path: string) => boolean;
   readonly directory: (path: string, info: BigIntStats) => void | Promise<void>;
   readonly file: (path: string, handle: FileHandle, info: BigIntStats) => void | Promise<void>;
 }
@@ -100,6 +117,7 @@ async function walk(root: string, options: WalkOptions): Promise<void> {
   const start = await open(root, LINUX_OPEN_PATH);
   try {
     const device = (await start.stat({ bigint: true })).dev;
+    const mount = await mountId(start);
     const visit = async (handle: FileHandle, path: string, depth: number): Promise<void> => {
       throwIfAborted(options.signal, 'Confinement workspace verification cancelled.');
       if (depth > MAX_DEPTH) throw unverified();
@@ -110,10 +128,12 @@ async function walk(root: string, options: WalkOptions): Promise<void> {
       for await (const entry of await opendir(anchored, { bufferSize: 128 })) {
         throwIfAborted(options.signal, 'Confinement workspace verification cancelled.');
         if (++entries > MAX_ENTRIES || entry.name.includes('\uFFFD')) throw unverified();
-        if (!entry.isDirectory() && !entry.isFile()) throw unverified();
         const childPath = path === '' ? entry.name : `${path}/${entry.name}`;
+        if (options.excludes?.(childPath) === true) continue;
+        if (!entry.isDirectory() && !entry.isFile()) throw unverified();
         const child = await open(join(anchored, entry.name), LINUX_OPEN_PATH);
         try {
+          if ((await mountId(child)) !== mount) throw unverified();
           if (entry.isDirectory()) await visit(child, childPath, depth + 1);
           else {
             const info = await child.stat({ bigint: true });
@@ -146,11 +166,13 @@ export async function prepareLinuxLowerTree(
   directory: string,
   signal?: AbortSignalLike,
 ): Promise<LinuxLowerTree> {
+  if (isSensitiveReadPath(source)) throw unverified();
   const entries = new Map<string, WorktreeEntry>();
   await mkdir(directory, { mode: 0o700 });
   try {
     await walk(source, {
       signal,
+      excludes: (path) => isSensitiveReadPath(join(source, path)),
       directory: async (path, version) => {
         entries.set(path, { type: 'directory', version });
         if (path !== '') await mkdir(join(directory, path), { mode: 0o700 });
@@ -201,6 +223,7 @@ export async function matchesLinuxLowerTree(
       const childPath = path === '' ? name : `${path}/${name}`;
       const prior = tree.entries.get(childPath);
       if (prior === undefined) {
+        if (isSensitiveReadPath(join(tree.source, childPath))) continue;
         matches = false;
         break;
       }
@@ -241,19 +264,33 @@ export async function inspectLinuxUpperTree(
 ): Promise<readonly LinuxOverlayChange[]> {
   const changes: LinuxOverlayChange[] = [];
   let outputBytes = 0;
+  const protectedOutput = (path: string): boolean =>
+    protects(path) || isSensitiveReadPath(join(lower.source, path));
   await walk(upper, {
     signal,
-    directory: (path) => {
+    directory: (path, version) => {
       if (path === '') return;
       const before = lower.entries.get(path);
       // An existing upper directory may carry an overlay opacity marker. A file-only
       // inventory cannot distinguish a copied directory from a replaced subtree.
-      if (protects(path) || before !== undefined) throw unverified();
+      if (
+        protectedOutput(path) ||
+        before !== undefined ||
+        (version.mode & 0o7777n) !== BigInt(0o700 & ~process.umask())
+      )
+        throw unverified();
       changes.push({ path, action: 'make-directory' });
     },
     file: async (path, handle, version) => {
       const before = lower.entries.get(path);
-      if (protects(path) || before?.type === 'directory') throw unverified();
+      if (protectedOutput(path) || before?.type === 'directory') throw unverified();
+      const expectedMode =
+        before === undefined
+          ? BigInt(0o666 & ~process.umask())
+          : (before.version.mode & 0o111n) === 0n
+            ? 0o600n
+            : 0o700n;
+      if ((version.mode & 0o7777n) !== expectedMode) throw unverified();
       outputBytes += Number(version.size);
       if (outputBytes > MAX_OUTPUT_BYTES) throw unverified();
       const bytes = await readExact(handle, version);

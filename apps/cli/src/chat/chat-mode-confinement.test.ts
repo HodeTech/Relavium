@@ -2,7 +2,10 @@ import type { ToolApprovalDecision, ToolApprovalRequest } from '@relavium/core';
 import type { ApprovalDecisionRecord } from '@relavium/shared';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { ConfinementState } from '../engine/tool-host/confinement/state.js';
+import type {
+  ConfinementAvailability,
+  ConfinementState,
+} from '../engine/tool-host/confinement/state.js';
 import { ApprovalCache, buildTurnPolicy, type ApprovalPrompt } from './chat-mode.js';
 
 const VERIFY = ['npm', 'test'];
@@ -23,6 +26,7 @@ function setup(
   state = ACTIVE,
   cache = new ApprovalCache(),
   peek: () => ConfinementState | undefined = () => state,
+  commandAvailable?: ConfinementAvailability['commandAvailable'],
 ) {
   const prompt = vi.fn<ApprovalPrompt>(() =>
     Promise.resolve({ outcome: 'approve', scope: 'once' }),
@@ -37,7 +41,11 @@ function setup(
     instructionFloor: undefined,
     commandSessionGrants: true,
     decisionLog: { enqueue, turnIndex: () => 1 },
-    confinement: { detect, peek },
+    confinement: {
+      detect,
+      peek,
+      ...(commandAvailable === undefined ? {} : { commandAvailable }),
+    },
   });
   if (policy.confirm === undefined) throw new Error('Expected an approval hook.');
   return { confirm: policy.confirm, prompt, detect, enqueue };
@@ -79,6 +87,19 @@ describe('attempt-bound confinement in auto', () => {
     await expect(confirm(request(COMMAND))).resolves.toMatchObject({
       commandDisposition: { kind: 'release' },
     });
+    expect(prompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks about an unsupported executable while continuing to confine supported commands', async () => {
+    const linux: ConfinementState = { kind: 'active', mechanism: 'bubblewrap', version: 'fixture' };
+    const commandAvailable = vi.fn((executable: string) => Promise.resolve(executable === 'git'));
+    const { confirm, prompt } = setup(linux, new ApprovalCache(), () => linux, commandAvailable);
+    await expect(confirm(request(['custom-tool', '--version']))).resolves.toMatchObject({
+      commandDisposition: { kind: 'release' },
+    });
+    expect(prompt.mock.calls[0]?.[5]?.why).toBe('auto_no_confinement');
+    required(await confirm(request(COMMAND)));
+    expect(commandAvailable).toHaveBeenCalledWith('git', '/fixture');
     expect(prompt).toHaveBeenCalledTimes(1);
   });
 

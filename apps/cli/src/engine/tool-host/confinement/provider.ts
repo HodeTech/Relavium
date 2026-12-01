@@ -30,6 +30,7 @@ import {
   type NativeProcessController,
 } from '../../../process/native-process-owner.js';
 import { trustedExecutableRoute } from '../executable-route.js';
+import { findOnPath } from '../../find-on-path.js';
 import { isWithinFsRoot } from '../fs-policy.js';
 import { linuxOverlayArgs } from './linux-overlay.js';
 import { createLinuxWorkspace } from './linux-run.js';
@@ -47,7 +48,10 @@ interface Launch {
 export interface ConfinedLaunch extends Launch {
   readonly mechanism: Mechanism;
   readonly runtimeFds?: readonly number[];
-  readonly publish?: (signal?: AbortSignalLike) => Promise<void>;
+  readonly publish?: (
+    signal: AbortSignalLike | undefined,
+    output: 'publish' | 'require-empty',
+  ) => Promise<void>;
   readonly cleanup?: () => Promise<void>;
 }
 
@@ -59,6 +63,10 @@ export interface SessionConfinement extends ConfinementAvailability {
 
 type Mechanism = Extract<ConfinementState, { kind: 'active' }>['mechanism'];
 type Unavailable = Extract<ConfinementState, { kind: 'unavailable' }>['reason'];
+type StoppedReason = Extract<
+  Unavailable,
+  'start-failed' | 'workspace-protection' | 'linux-workspace-output'
+>;
 
 interface Backend {
   readonly executable: string;
@@ -181,20 +189,20 @@ function unavailable(reason: Unavailable): ConfinementState {
   return { kind: 'unavailable', reason };
 }
 
-function unqualifiedPlatform(
+function unavailablePlatform(
   qualified: ReadonlySet<Mechanism> | undefined,
 ): Unavailable | undefined {
-  const coversHost = (mechanism: Mechanism) =>
-    qualified?.has(mechanism) ??
-    qualifications.some(
-      (entry) =>
-        entry.mechanism === mechanism && entry.arch === process.arch && entry.kernel === release(),
-    );
   switch (process.platform) {
     case 'darwin':
-      return coversHost('seatbelt') ? undefined : 'qualification-pending';
+      return (qualified?.has('seatbelt') ??
+        qualifications.some(
+          ({ mechanism, arch, kernel }) =>
+            mechanism === 'seatbelt' && arch === process.arch && kernel === release(),
+        ))
+        ? undefined
+        : 'qualification-pending';
     case 'linux':
-      return coversHost('bubblewrap') ? undefined : 'qualification-pending';
+      return qualified?.has('bubblewrap') === false ? 'qualification-pending' : undefined;
     case 'win32':
       return 'windows-platform';
     default:
@@ -233,6 +241,7 @@ async function platformBackend(
     await realpath('/var/tmp'),
   ];
   const candidates = [...LINUX_WRAPPERS, ...path.slice(0, 32).map((dir) => join(dir, 'bwrap'))];
+  let missingOverlay = false;
   for (const candidate of new Set(candidates)) {
     if (performance.now() >= work.deadline) return 'probe-failed';
     const executable = await trustedExecutableRoute(candidate, excludedRoots);
@@ -247,9 +256,12 @@ async function platformBackend(
         help.code !== 0 ||
         !/^\s+--overlay-src\s/mu.test(help.stdout) ||
         !/^\s+--overlay\s/mu.test(help.stdout) ||
-        !/^\s+--ro-bind-fd\s/mu.test(help.stdout)
-      )
-        return 'overlay-unavailable';
+        !/^\s+--ro-bind-fd\s/mu.test(help.stdout) ||
+        !/^\s+--as-pid-1\s/mu.test(help.stdout)
+      ) {
+        missingOverlay = true;
+        continue;
+      }
       return {
         executable,
         mechanism: 'bubblewrap',
@@ -257,7 +269,7 @@ async function platformBackend(
       };
     }
   }
-  return 'bubblewrap-missing';
+  return missingOverlay ? 'overlay-unavailable' : 'bubblewrap-missing';
 }
 
 async function systemOwnedParents(executable: string): Promise<boolean> {
@@ -357,6 +369,9 @@ function isolatedEnvironment(env: Launch['env'], scratch: string): Launch['env']
     npm_config_audit: 'false',
     npm_config_fund: 'false',
     npm_config_offline: 'true',
+    YARN_CACHE_FOLDER: join(scratch, 'yarn-cache'),
+    YARN_GLOBAL_FOLDER: join(scratch, 'yarn-global'),
+    YARN_PREFIX: join(scratch, 'yarn-prefix'),
     NO_UPDATE_NOTIFIER: '1',
     GOCACHE: join(scratch, 'go'),
     GOTELEMETRYDIR: join(scratch, 'go-telemetry'),
@@ -377,7 +392,14 @@ function buildLaunch(
 ): ConfinedLaunch {
   if (!isAbsolute(command.executable) || !isWithinFsRoot(workspace.root, command.cwd))
     throw new Error('Confinement requires a checked working directory and executable.');
-  const env = isolatedEnvironment(command.env, scratch);
+  const env = {
+    ...isolatedEnvironment(command.env, scratch),
+    // Keep the preinstalled manager readable under Seatbelt and all its writes under the existing policy.
+    COREPACK_HOME: join(workspace.home, '.cache', 'node', 'corepack'),
+    COREPACK_DEFAULT_TO_LATEST: '0',
+    COREPACK_ENABLE_NETWORK: '0',
+    COREPACK_ENABLE_AUTO_PIN: '0',
+  };
   const args = [command.executable, ...command.args];
   const paths = protectedPaths;
   if (backend.mechanism !== 'seatbelt') throw new Error('Linux publication is unavailable.');
@@ -593,6 +615,7 @@ async function linuxProbeRuntime(work: ProbeWork, node: string): Promise<readonl
 }
 
 async function pinLinuxRuntime(files: readonly string[]) {
+  if (files.length > 64) throw new Error('Too many Linux confinement runtime files.');
   const handles: FileHandle[] = [];
   const close = async (): Promise<void> => {
     const outcomes = await Promise.allSettled(handles.map((handle) => handle.close()));
@@ -600,26 +623,37 @@ async function pinLinuxRuntime(files: readonly string[]) {
       throw new Error('A Linux confinement runtime handle could not be closed.');
   };
   try {
-    for (const file of files) {
-      const handle = await open(await realpath(file), LINUX_OPEN_PATH);
-      handles.push(handle);
-      const info = await handle.stat({ bigint: true });
-      if (
-        !info.isFile() ||
-        (info.mode & 0o022n) !== 0n ||
-        (info.uid !== 0n && info.uid !== BigInt(process.getuid?.() ?? -1))
-      )
-        throw new Error('The Linux confinement runtime path could not be verified.');
-    }
+    const opened = await Promise.allSettled(
+      files.map(async (file) => {
+        const handle = await open(await realpath(file), LINUX_OPEN_PATH);
+        handles.push(handle);
+        const info = await handle.stat({ bigint: true });
+        if (
+          !info.isFile() ||
+          (info.mode & 0o022n) !== 0n ||
+          (info.uid !== 0n && info.uid !== BigInt(process.getuid?.() ?? -1))
+        )
+          throw new Error('The Linux confinement runtime path could not be verified.');
+        return handle.fd;
+      }),
+    );
     return {
       mounts: files.map((path, index) => ({ path, fd: index + 4 })),
-      fds: handles.map((handle) => handle.fd),
+      fds: opened.map((result) => {
+        if (result.status === 'rejected') throw result.reason;
+        return result.value;
+      }),
       close,
     };
   } catch (cause) {
     await close();
     throw cause;
   }
+}
+
+async function linuxCommandExecutable(executable: string): Promise<string | undefined> {
+  const [selected, node] = await Promise.all([realpath(executable), realpath(process.execPath)]);
+  return selected === node || selected === '/usr/bin/git' ? selected : undefined;
 }
 
 async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | undefined> {
@@ -760,7 +794,7 @@ export function createSessionConfinement(
     readonly workspace: string;
     readonly home?: string | undefined;
     readonly preference?: 'auto' | 'off' | undefined;
-    readonly onStopped?: (reason: 'start-failed' | 'workspace-protection') => void;
+    readonly onStopped?: (reason: StoppedReason) => void;
     readonly nativeProcesses?: NativeProcessController | undefined;
     readonly extraInstructionPaths?: readonly string[];
     readonly discoveredInstructionPaths?: () => readonly string[];
@@ -827,7 +861,7 @@ export function createSessionConfinement(
     if (previous !== undefined) return Promise.resolve(previous);
     if (closed) return Promise.resolve(unavailable('start-failed'));
     if (detection !== undefined) return detection;
-    const platform = unqualifiedPlatform(candidateMechanisms);
+    const platform = unavailablePlatform(candidateMechanisms);
     if (platform !== undefined) return Promise.resolve((state = unavailable(platform)));
     let timer: ReturnType<typeof setTimeout> | undefined;
     inspection = inspect(performance.now() + 3_000).catch(() => unavailable('probe-failed'));
@@ -859,7 +893,7 @@ export function createSessionConfinement(
     }
   }
 
-  function stopped(reason: 'start-failed' | 'workspace-protection'): void {
+  function stopped(reason: StoppedReason): void {
     if (state?.kind === 'unavailable' && state.reason === reason) return;
     state = unavailable(reason);
     try {
@@ -871,12 +905,26 @@ export function createSessionConfinement(
 
   return {
     detect,
+    async commandAvailable(name, cwd) {
+      const current = peek();
+      if (current?.kind !== 'active') return false;
+      if (current.mechanism === 'seatbelt') return true;
+      try {
+        const selected =
+          name.includes('/') || name.includes('\\') ? resolve(cwd, name) : await findOnPath(name);
+        return selected !== undefined && (await linuxCommandExecutable(selected)) !== undefined;
+      } catch {
+        return false;
+      }
+    },
     refresh: async () => {
       if (
         closed ||
         state?.kind === 'off' ||
         (state?.kind === 'unavailable' &&
-          (state.reason === 'start-failed' || state.reason === 'workspace-protection')) ||
+          (state.reason === 'start-failed' ||
+            state.reason === 'workspace-protection' ||
+            state.reason === 'linux-workspace-output')) ||
         (backend !== undefined && failedBackends.has(backend.mechanism))
       )
         return detect();
@@ -922,9 +970,8 @@ export function createSessionConfinement(
           launch = buildLaunch(backend, workspace, scratchPath, command, paths, suffixes);
         } else {
           const fs = options.linuxFs?.();
-          const executable = await realpath(command.executable);
-          const node = await realpath(process.execPath);
-          if (fs === undefined || (executable !== node && executable !== '/usr/bin/git'))
+          const executable = await linuxCommandExecutable(command.executable);
+          if (fs === undefined || executable === undefined)
             throw new Error('The Linux runtime does not include the requested executable.');
           let runtime = linuxRuntimes.get(command.executable);
           if (runtime === undefined) {
@@ -960,6 +1007,7 @@ export function createSessionConfinement(
               runtimeFiles: pinned.mounts,
               protects,
               scratch: scratchPath,
+              onUnsupportedOutput: () => stopped('linux-workspace-output'),
             });
             launch = {
               ...prepared,
@@ -970,9 +1018,14 @@ export function createSessionConfinement(
               env: isolatedEnvironment(command.env, scratchPath),
               cleanup: async () => {
                 try {
-                  await prepared.cleanup();
-                } finally {
-                  await pinned.close();
+                  try {
+                    await prepared.cleanup();
+                  } finally {
+                    await pinned.close();
+                  }
+                } catch {
+                  // Session teardown still owns the scratch. Retain the command's primary outcome.
+                  if (peek()?.kind === 'active') stopped('workspace-protection');
                 }
               },
             };

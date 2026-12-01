@@ -759,7 +759,12 @@ async function askAboutCommand(
       ? await deps.confinement?.detect(signal)
       : undefined;
   throwIfAborted(signal);
-  if (confinement?.kind === 'active') {
+  const unsupportedRuntime =
+    confinement?.kind === 'active' &&
+    argv[0] !== undefined &&
+    (await deps.confinement?.commandAvailable?.(argv[0], cwd)) === false;
+  throwIfAborted(signal);
+  if (confinement?.kind === 'active' && !unsupportedRuntime) {
     trace.scope = 'auto_pass';
     return {
       outcome: 'approve',
@@ -848,7 +853,8 @@ async function askAboutCommand(
   const baseWhy = commandWhy(trace, classification, deps.cache, facts, savedResult);
   const why = instructionPath
     ? 'instruction_file'
-    : baseWhy === 'auto_command_unknown' && confinement?.kind === 'unavailable'
+    : baseWhy === 'auto_command_unknown' &&
+        (confinement?.kind === 'unavailable' || unsupportedRuntime)
       ? 'auto_no_confinement'
       : baseWhy;
   const currentConfinement = deps.confinement?.peek();
@@ -911,7 +917,7 @@ function confinementFailure(result: ProcessResult): ConfinementEscalation['reaso
     stripTerminalControls(result.stdout.slice(-4096)),
   ].join('\n');
   if (
-    /\b(?:network is unreachable|temporary failure in name resolution|could not resolve host|ENETUNREACH|ENOTFOUND|getaddrinfo)\b|\b(?:socket|connect)\b[^\r\n]{0,32}\boperation not permitted\b/iu.test(
+    /\b(?:network is unreachable|network access disabled by the environment|temporary failure in name resolution|could not resolve host|ENETUNREACH|ENOTFOUND|getaddrinfo)\b|\b(?:socket|connect)\b[^\r\n]{0,32}\boperation not permitted\b/iu.test(
       tail,
     )
   )

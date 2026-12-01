@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { FsCapability } from '@relavium/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { recordNativeDirectoryCreation } from '../fs-touch.js';
 import { linuxOverlayArgs } from './linux-overlay.js';
 import { publishLinuxChanges } from './linux-publication.js';
 import {
@@ -35,7 +36,7 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     await expect(readFile(join(lower, 'source.txt'), 'utf8')).resolves.toBe('fixture');
     await expect(matchesLinuxLowerTree(tree)).resolves.toBe(true);
     await Promise.all([
-      writeFile(join(upper, 'source.txt'), 'modified'),
+      writeFile(join(upper, 'source.txt'), 'modified', { mode: 0o600 }),
       writeFile(join(upper, 'result.txt'), 'result'),
     ]);
     const plan = await inspectLinuxUpperTree(tree, upper, () => false);
@@ -63,10 +64,36 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     ).rejects.toThrow('could not be verified');
   });
 
+  it('keeps credential and operator paths out of the private input and publication plan', async () => {
+    await mkdir(join(source, '.relavium'));
+    await Promise.all([
+      writeFile(join(source, '.env'), 'synthetic fixture'),
+      writeFile(join(source, '.relavium', 'state'), 'synthetic state'),
+    ]);
+    const tree = await prepareLinuxLowerTree(source, lower);
+    await expect(readFile(join(lower, '.env'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(join(lower, '.relavium', 'state'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+    await expect(matchesLinuxLowerTree(tree)).resolves.toBe(true);
+    await writeFile(join(upper, '.npmrc'), 'synthetic fixture');
+    await expect(inspectLinuxUpperTree(tree, upper, () => false)).rejects.toThrow(
+      'could not be verified',
+    );
+  });
+
+  it('refuses an output whose permissions the checked writer would discard', async () => {
+    const tree = await prepareLinuxLowerTree(source, lower);
+    await writeFile(join(upper, 'program'), 'fixture', { mode: 0o700 });
+    await expect(inspectLinuxUpperTree(tree, upper, () => false)).rejects.toThrow(
+      'could not be verified',
+    );
+  });
+
   it('publishes create and replacement through checked writes without a structural adapter', async () => {
     const tree = await prepareLinuxLowerTree(source, lower);
     await Promise.all([
-      writeFile(join(upper, 'source.txt'), 'replacement'),
+      writeFile(join(upper, 'source.txt'), 'replacement', { mode: 0o600 }),
       writeFile(join(upper, 'result.txt'), 'created'),
     ]);
     const plan = await inspectLinuxUpperTree(tree, upper, () => false);
@@ -94,7 +121,7 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
 
   it('keeps a concurrent edit even when it occurs during checked write preparation', async () => {
     const tree = await prepareLinuxLowerTree(source, lower);
-    await writeFile(join(upper, 'source.txt'), 'replacement');
+    await writeFile(join(upper, 'source.txt'), 'replacement', { mode: 0o600 });
     const plan = await inspectLinuxUpperTree(tree, upper, () => false);
     const execute = vi.fn(() => Promise.resolve({ path: 'source.txt', bytesWritten: 11 }));
     const release = vi.fn();
@@ -108,6 +135,44 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     expect(execute).not.toHaveBeenCalled();
     expect(release).toHaveBeenCalledOnce();
     await expect(readFile(join(source, 'source.txt'), 'utf8')).resolves.toBe('operator edit');
+  });
+
+  it('does not publish into a concurrently replaced directory created by the same plan', async () => {
+    const tree = await prepareLinuxLowerTree(source, lower);
+    await mkdir(join(upper, 'result'), { mode: 0o700 });
+    await writeFile(join(upper, 'result', 'child'), 'fixture');
+    const plan = await inspectLinuxUpperTree(tree, upper, () => false);
+    const prepareWrite = vi.fn<NonNullable<FsCapability['prepareWrite']>>();
+    const prepareStructural: NonNullable<FsCapability['prepareStructural']> = (request) => {
+      if (request.kind !== 'mkdir') throw new Error('Expected mkdir.');
+      const path = join(source, request.path);
+      return Promise.resolve({
+        preview: { kind: 'operation', fields: [] },
+        coverage: { state: 'uncovered', reason: 'undo_off' },
+        targets: [path],
+        async execute() {
+          await mkdir(path, { mode: 0o700 });
+          const stat = await lstat(path, { bigint: true });
+          const result = { path, created: true };
+          recordNativeDirectoryCreation(result, {
+            dev: String(stat.dev),
+            ino: String(stat.ino),
+            birthNs: String(stat.birthtimeNs),
+          });
+          await rename(path, join(source, 'former-result'));
+          await mkdir(path, { mode: 0o700 });
+          return result;
+        },
+        release() {},
+      });
+    };
+    await expect(
+      publishLinuxChanges({ prepareWrite, prepareStructural }, tree, plan),
+    ).rejects.toThrow('workspace changed');
+    expect(prepareWrite).not.toHaveBeenCalled();
+    await expect(readFile(join(source, 'result', 'child'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
   });
 
   it('rejects unsupported bytes throughout the plan before preparing a write', async () => {

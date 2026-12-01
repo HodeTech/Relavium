@@ -664,7 +664,10 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     const result = await captured;
     if (preparedLaunch?.publish !== undefined) {
       try {
-        await preparedLaunch.publish(opts.signal);
+        await preparedLaunch.publish(
+          opts.signal,
+          opts.readDeadline === undefined ? 'publish' : 'require-empty',
+        );
       } catch {
         throwIfAborted(opts.signal);
         throw new ProcessDeniedError(

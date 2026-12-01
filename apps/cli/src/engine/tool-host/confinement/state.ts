@@ -10,6 +10,7 @@ const UNAVAILABLE = {
   'bubblewrap-missing': 'bubblewrap is not installed',
   'overlay-unavailable': 'bubblewrap does not support the required copy-on-write workspace',
   'linux-publication-pending': 'Linux workspace publication is still being verified',
+  'linux-workspace-output': 'Linux could not verify the workspace changes',
   'userns-denied': 'this system refuses user namespaces',
   'nested-sandbox': 'this process is already inside a sandbox',
   'probe-failed': 'a test run under confinement failed',
@@ -30,6 +31,7 @@ export type ConfinementState =
 export interface ConfinementAvailability {
   readonly detect: (signal?: AbortSignalLike) => Promise<ConfinementState>;
   readonly peek: () => ConfinementState | undefined;
+  readonly commandAvailable?: (executable: string, cwd: string) => Promise<boolean>;
   readonly refresh?: () => Promise<ConfinementState>;
 }
 

@@ -57,7 +57,11 @@ import {
   runNativeStage,
 } from './fs-native-write.js';
 import { foldPathComponent } from './fs-path-component.js';
-import { recordNativeFileTouch, recordUndoOutcome } from './fs-touch.js';
+import {
+  recordNativeDirectoryCreation,
+  recordNativeFileTouch,
+  recordUndoOutcome,
+} from './fs-touch.js';
 import { literalFailureTable, scanLiteral } from './literal-search.js';
 import {
   captureFsStageInventory,
@@ -1766,7 +1770,10 @@ async function prepareStructural(
       await held?.settle({ dirs: created });
       if (mutated) await report(coverage);
       const result = { path: relWorkspace(config, path), created: mutated };
-      if (mutated) recordUndoOutcome(result, coverage);
+      if (mutated) {
+        recordUndoOutcome(result, coverage);
+        recordNativeDirectoryCreation(result, parentIdentity);
+      }
       return result;
     };
   } else {

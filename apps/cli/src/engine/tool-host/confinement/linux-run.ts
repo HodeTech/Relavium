@@ -8,6 +8,7 @@ import { linuxOverlayArgs, type LinuxRuntimeMount } from './linux-overlay.js';
 import { publishLinuxChanges } from './linux-publication.js';
 import {
   inspectLinuxUpperTree,
+  LinuxWorkspaceUnsupportedError,
   matchesLinuxLowerTree,
   prepareLinuxLowerTree,
   type LinuxLowerTree,
@@ -68,6 +69,7 @@ export function createLinuxWorkspace(source: string, parent: string) {
       readonly protects: (path: string) => boolean;
       readonly fs: Pick<FsCapability, 'prepareWrite' | 'prepareStructural'>;
       readonly signal: AbortSignalLike | undefined;
+      readonly onUnsupportedOutput: () => void;
     }) {
       const generation = await acquire(input.signal);
       let directory: string | undefined;
@@ -104,15 +106,30 @@ export function createLinuxWorkspace(source: string, parent: string) {
         let cleaned = false;
         return {
           args,
-          publish: async (signal?: AbortSignalLike): Promise<void> => {
+          publish: async (
+            signal: AbortSignalLike | undefined,
+            output: 'publish' | 'require-empty',
+          ): Promise<void> => {
             const operation = publishing.then(async () => {
-              const changes = await inspectLinuxUpperTree(
-                generation.tree,
-                upper,
-                input.protects,
-                signal,
-              );
-              await publishLinuxChanges(input.fs, generation.tree, changes, signal);
+              try {
+                const changes = await inspectLinuxUpperTree(
+                  generation.tree,
+                  upper,
+                  input.protects,
+                  signal,
+                );
+                if (output === 'require-empty') {
+                  if (changes.length !== 0)
+                    throw new LinuxWorkspaceUnsupportedError(
+                      'A read-only confined command changed the private workspace.',
+                    );
+                  return;
+                }
+                await publishLinuxChanges(input.fs, generation.tree, changes, signal);
+              } catch (cause) {
+                if (cause instanceof LinuxWorkspaceUnsupportedError) input.onUnsupportedOutput();
+                throw cause;
+              }
             });
             publishing = operation.catch(() => undefined);
             await operation;

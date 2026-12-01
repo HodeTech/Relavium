@@ -20,6 +20,7 @@ import {
   type EffectCorrelation,
   type EffectDispatchPort,
   type EffortGateResult,
+  type FsCapability,
   reconstructSessionState,
   RunEventBus,
   type AskUserDelegate,
@@ -118,7 +119,7 @@ import { ChatUndo, UNDO_SCOPE, UNDO_TEACHING_NOTICE } from '../undo/session.js';
 import { ChatNotes } from '../notes/port.js';
 import { ChatSkills } from '../skills/session.js';
 import { nativeFileTouches, toolUndoOutcome } from '../engine/tool-host/fs-touch.js';
-import { undoCoverageText } from '../engine/tool-host/fs.js';
+import { createNodeFsCapability, undoCoverageText } from '../engine/tool-host/fs.js';
 
 import {
   createChatRequestContext,
@@ -635,6 +636,7 @@ function buildSessionRuntime(
     opts.instructions.mode === 'off'
       ? (opts.instructions.extraFiles ?? [])
       : opts.instructions.config.extraFiles;
+  let confinedOutput: FsCapability | undefined;
   const confinement =
     opts.oneShot === true ||
     opts.requestContext !== 'chat' ||
@@ -646,7 +648,19 @@ function buildSessionRuntime(
           home: opts.operatorHomeDir,
           preference: opts.chat.confinement,
           nativeProcesses: opts.nativeProcesses,
-          linuxFs: () => factoryEnv.host.fs,
+          linuxFs: () =>
+            (confinedOutput ??= createNodeFsCapability({
+              workspaceDir: context.workingDir,
+              ...(opts.operatorHomeDir === undefined
+                ? {}
+                : { operatorHomeDir: opts.operatorHomeDir }),
+              ...(opts.nativeProcesses === undefined
+                ? {}
+                : { nativeProcesses: opts.nativeProcesses }),
+              tier: 'sandboxed',
+              readOnly: false,
+              structuralOperations: true,
+            })),
           extraInstructionPaths,
           discoveredInstructionPaths: () => {
             const discovery = instructions?.loader.writeFloorDiscovery();
@@ -663,7 +677,9 @@ function buildSessionRuntime(
             opts.onRequestContextFault?.(
               reason === 'start-failed'
                 ? 'OS confinement stopped working this session. Current command approvals still apply.'
-                : 'OS confinement could not verify workspace protection. Current command approvals still apply.',
+                : reason === 'linux-workspace-output'
+                  ? 'OS confinement could not verify the command’s workspace changes. Current command approvals still apply.'
+                  : 'OS confinement could not verify workspace protection. Current command approvals still apply.',
             );
           },
         });
