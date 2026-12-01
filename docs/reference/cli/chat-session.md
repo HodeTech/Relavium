@@ -1138,8 +1138,8 @@ There is **no status-line segment** for confinement ([surface-language.md](surfa
 | Exposure | Row | Shown when `auto` is highlighted |
 |----------|-----|------------|
 | Granted network, MCP and OS actions can run without a card (D90) | `Risk: granted network, MCP and OS tools can run without asking` | always |
-| Changed project code can run outside confinement under a current approval (OD-U8-15) | `Risk: approved commands may run changed code outside confinement` | confinement is active |
-| Approved commands run with the operator's permissions | `Risk: approved commands can run with your permissions` | confinement is off, unavailable or not yet known |
+| Changed project code can run outside confinement under a current approval (OD-U8-15) | `Risk: approved commands may run changed code outside confinement` | confinement is active or detection is pending |
+| Approved commands run with the operator's permissions | `Risk: approved commands can run with your permissions` | confinement is off or unavailable |
 | A second model may approve a command | `Risk: a second model may approve unfamiliar commands and can be wrong` | `[reviewer].mode = "on"` and the reviewer can act (never when it is idle, `shadow`, unavailable or paused) |
 
 The rows follow the effect in that order. At the 80×24 popup floor, keep each applicable warning and the selection keys fully visible in both renderers, wrapping as needed. Shorten the effect copy or use the existing compact list treatment if the text needs more room. Changing the mode in the current chat keeps the existing single selection. The startup-default confirmation reads the same strings. The switch notification uses the short effect. [command-permissions.md](command-permissions.md#what-auto-can-still-get-wrong) gives the details and limits.

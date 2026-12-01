@@ -1470,3 +1470,38 @@ Boolean result after Unit 6 changed publication to return an optional file ident
 `1d22a4ad` checks the receipt against the published file wherever available and retains the
 byte, policy and cleanup assertions. All twelve lifecycle cases passed on the development Mac.
 The hosted rerun verifies the other platforms.
+
+### U8 second independent review
+
+Three new reviewers assessed `f703e692..8a1e0bf2` across the operating-system provider,
+the prepared command and approval path, and the terminal surfaces. The [integrated smoke
+run](https://github.com/HodeTech/Relavium/actions/runs/46644188639) passed all six jobs at
+`8a1e0bf2` and retained six reports. All three macOS runners and Ubuntu 22.04 x64 observed
+the active test candidate. Ubuntu 24.04 x64 and ARM64 observed `userns-denied`, as expected.
+
+The follow-up pins one policy across a typed Git inspection and checks live admission
+again before an authorized rerun. A proved pre-spawn interruption discards the prepared
+effect claim. An unknown outcome remains unresolved. The process owner now joins the
+self-test under a cumulative deadline and checks the runtime wrapper receipt. Deep doctor
+can recheck a previously failed probe. Scratch identity and owner metadata are kept out
+of the child-writable directory. A workspace-specific refusal affects that session.
+The permissions popup displays the policy and can await the first observation. The Auto
+picker covers the changed-code risk while the host state is pending.
+
+The smoke results establish basic integration. Qualification remains closed. The Linux
+candidate does not establish exclusion of host service endpoints or the write boundary for
+existing protected objects throughout a writable workspace. The macOS candidate blocks the
+selected nested instruction names and configured suffixes in a local fixture. The complete
+filesystem boundary and platform evidence remain due.
+G1 needs complete boundary evidence, G2 needs the verification toolchain matrix, G3 needs
+representative measurements across the supported environments, G4 needs the lifecycle
+matrix, G5 needs negative and induced failure timings, and G6 needs three equivalent
+runs on the pinned implementation. Early timing samples and the smoke results do not
+qualify either backend.
+
+The [general CI run](https://github.com/HodeTech/Relavium/actions/runs/46644188745) passed
+both native macOS and both native Windows producer jobs. The Linux producers advanced to
+the production-host bundle step and failed there because a filesystem helper transitively
+imported database error projection. Commit `47deab82` removes that import from the fixture's
+production closure. The same source bundle now builds locally and the eight force-write
+tests pass. The native Linux execution and downstream checks need hosted confirmation.
