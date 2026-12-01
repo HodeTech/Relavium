@@ -331,14 +331,8 @@ export function createNodeProcessCapability(
             if (answer !== 'approve') throw new ToolPreparationError('confinement_start_failed');
             return runChild({
               ...opts,
-              beforeSpawn: () => {
-                try {
-                  disposition.beforeRelease?.();
-                } catch {
-                  checkReleaseCancellation();
-                  throw new ToolPreparationError('confinement_start_failed');
-                }
-              },
+              beforeSpawn: disposition.beforeRelease,
+              toolchainRelease: true,
             });
           }
           const { result } = capture;
@@ -477,6 +471,8 @@ interface RunChildOptions {
   readonly signal: AbortSignalLike | undefined;
   readonly nativeProcesses: NativeProcessController;
   readonly reportToolchainRefusal?: boolean;
+  /** A verified refusal occurred before the confined command could start. */
+  readonly toolchainRelease?: boolean;
 }
 
 interface CapturedProcessResult {
@@ -555,17 +551,26 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     opts.readDeadline ??
     (opts.confinement === undefined ? undefined : performance.now() + opts.timeoutMs);
   const checkUnstarted = () => {
-    if (opts.signal?.aborted && opts.confinement !== undefined)
+    if (opts.signal?.aborted && (opts.confinement !== undefined || opts.toolchainRelease === true))
       throw new ToolPreparationError('confinement_start_cancelled');
     throwIfAborted(opts.signal);
   };
-  checkUnstarted();
-  const native = await opts.nativeProcesses.reserve('group').catch((cause: unknown) => {
+  const rejectUnstarted = (cause: unknown): never => {
     checkUnstarted();
-    if (cause instanceof WindowsTeardownUnavailableError)
-      throw new ProcessDeniedError(WINDOWS_TEARDOWN_UNAVAILABLE_MESSAGE);
+    if (opts.toolchainRelease === true)
+      throw new ToolPreparationError('confinement_release_preparation_failed', { cause });
     throw cause;
-  });
+  };
+  checkUnstarted();
+  const native = await opts.nativeProcesses
+    .reserve('group')
+    .catch((cause: unknown) =>
+      rejectUnstarted(
+        cause instanceof WindowsTeardownUnavailableError
+          ? new ProcessDeniedError(WINDOWS_TEARDOWN_UNAVAILABLE_MESSAGE)
+          : cause,
+      ),
+    );
   let timeoutMs = opts.timeoutMs;
   let launch: Pick<RunChildOptions, 'executable' | 'args' | 'cwd' | 'env'> = opts;
   let mechanism: ConfinedLaunch['mechanism'] | undefined;
@@ -619,8 +624,7 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
   } catch (cause) {
     native.abandon();
     await preparedLaunch?.cleanup?.();
-    checkUnstarted();
-    throw cause;
+    return rejectUnstarted(cause);
   }
   const start = Date.now();
   const captured = new Promise<CapturedProcessResult>((resolvePromise, reject) => {

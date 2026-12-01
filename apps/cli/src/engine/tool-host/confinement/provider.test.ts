@@ -1,10 +1,21 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { ToolDeniedByUserError } from '@relavium/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createNativeProcessController } from '../../../process/native-process-owner.js';
 import { createNodeProcessCapability } from '../process.js';
 import { createNodeFsCapability } from '../fs.js';
 import {
@@ -39,66 +50,95 @@ afterEach(async () => {
 });
 
 describe('session confinement admission', () => {
-  it.each(['approve', 'reject', 'guard-refusal', 'reject-and-abort'] as const)(
-    'offers an explicit release after a runtime refusal (%s)',
-    async (decision) => {
-      const marker = join(workspace, 'ran');
-      const active = { kind: 'active', mechanism: 'bubblewrap', version: 'fixture' } as const;
-      const wrap = vi.fn(() =>
-        Promise.reject(new LinuxToolchainUnavailableError('Unverified runtime.')),
-      );
-      const host = createNodeProcessCapability({
-        workspaceDir: workspace,
-        confinement: {
-          detect: () => Promise.resolve(active),
-          peek: () => active,
-          wrap,
-          startFailed: vi.fn(),
-          close: () => Promise.resolve(),
+  it.each([
+    'approve',
+    'reject',
+    'guard-refusal',
+    'cwd-replaced',
+    'reject-and-abort',
+    'abort-during-reservation',
+  ] as const)('offers an explicit release after a runtime refusal (%s)', async (decision) => {
+    const marker = join(workspace, 'ran');
+    const active = { kind: 'active', mechanism: 'bubblewrap', version: 'fixture' } as const;
+    const wrap = vi.fn(() =>
+      Promise.reject(new LinuxToolchainUnavailableError('Unverified runtime.')),
+    );
+    const controller = new AbortController();
+    const nativeProcesses = createNativeProcessController();
+    let reservations = 0;
+    const host = createNodeProcessCapability({
+      workspaceDir: workspace,
+      nativeProcesses: {
+        ...nativeProcesses,
+        reserve: async (kind) => {
+          const reservation = await nativeProcesses.reserve(kind);
+          if (++reservations === 2 && decision === 'abort-during-reservation') controller.abort();
+          return reservation;
         },
-      });
-      const prepared = await host.prepareCommand?.(
-        process.execPath,
-        ['-e', 'require("node:fs").writeFileSync(process.argv[1], "once")', marker],
-        {},
-        {},
-      );
-      if (prepared === undefined) throw new Error('Expected prepared command.');
-      const beforeRelease = vi.fn(() => {
-        if (decision === 'guard-refusal') throw new Error('The release is no longer admitted.');
-      });
-      const onConfined = vi.fn();
-      const controller = new AbortController();
-      const offerToolchainRelease = vi.fn<() => Promise<'approve' | 'reject'>>(async () => {
-        await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
-        if (decision === 'reject-and-abort') controller.abort();
-        return decision === 'approve' || decision === 'guard-refusal' ? 'approve' : 'reject';
-      });
-      const outcome = prepared.dispatch(controller.signal, {
-        kind: 'require',
-        beforeRelease,
-        onConfined,
-        offerToolchainRelease,
-      });
-      if (decision === 'approve') {
-        await expect(outcome).resolves.toMatchObject({ exitCode: 0 });
-        await expect(readFile(marker, 'utf8')).resolves.toBe('once');
-        expect(beforeRelease).toHaveBeenCalledOnce();
-      } else {
-        await expect(outcome).rejects.toMatchObject({
-          reason:
-            decision === 'guard-refusal'
-              ? 'confinement_start_failed'
-              : 'confinement_release_declined',
-        });
-        await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
-        expect(beforeRelease).toHaveBeenCalledTimes(decision === 'guard-refusal' ? 1 : 0);
+      },
+      confinement: {
+        detect: () => Promise.resolve(active),
+        peek: () => active,
+        wrap,
+        startFailed: vi.fn(),
+        close: () => Promise.resolve(),
+      },
+    });
+    const prepared = await host.prepareCommand?.(
+      process.execPath,
+      ['-e', 'require("node:fs").writeFileSync(process.argv[1], "once")', marker],
+      {},
+      {},
+    );
+    if (prepared === undefined) throw new Error('Expected prepared command.');
+    const revoked = new ToolDeniedByUserError(
+      'run_command',
+      'user_rejected',
+      'The release is no longer admitted.',
+      {
+        fatal: true,
+      },
+    );
+    const beforeRelease = vi.fn(() => {
+      if (decision === 'guard-refusal') throw revoked;
+    });
+    const onConfined = vi.fn();
+    const offerToolchainRelease = vi.fn<() => Promise<'approve' | 'reject'>>(async () => {
+      await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+      if (decision === 'reject-and-abort') controller.abort();
+      if (decision === 'cwd-replaced') {
+        await rename(workspace, join(root, 'previous-workspace'));
+        await mkdir(workspace);
       }
-      expect(offerToolchainRelease).toHaveBeenCalledOnce();
-      expect(onConfined).not.toHaveBeenCalled();
-      expect(wrap).toHaveBeenCalledOnce();
-    },
-  );
+      return decision === 'reject' || decision === 'reject-and-abort' ? 'reject' : 'approve';
+    });
+    const outcome = prepared.dispatch(controller.signal, {
+      kind: 'require',
+      beforeRelease,
+      onConfined,
+      offerToolchainRelease,
+    });
+    if (decision === 'approve') {
+      await expect(outcome).resolves.toMatchObject({ exitCode: 0 });
+      await expect(readFile(marker, 'utf8')).resolves.toBe('once');
+      expect(beforeRelease).toHaveBeenCalledOnce();
+    } else {
+      await expect(outcome).rejects.toMatchObject({
+        reason:
+          decision === 'guard-refusal' || decision === 'cwd-replaced'
+            ? 'confinement_release_preparation_failed'
+            : decision === 'abort-during-reservation'
+              ? 'confinement_start_cancelled'
+              : 'confinement_release_declined',
+        ...(decision === 'guard-refusal' ? { cause: revoked } : {}),
+      });
+      await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(beforeRelease).toHaveBeenCalledTimes(decision === 'guard-refusal' ? 1 : 0);
+    }
+    expect(offerToolchainRelease).toHaveBeenCalledOnce();
+    expect(onConfined).not.toHaveBeenCalled();
+    expect(wrap).toHaveBeenCalledOnce();
+  });
 
   it.skipIf(process.platform !== 'linux')(
     'reports pending production qualification without reserving a child process',
