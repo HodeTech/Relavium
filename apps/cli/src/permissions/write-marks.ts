@@ -315,14 +315,26 @@ export function beginWritePublication(
     const acquired = withWriteMarkClaim(path, (folder) => {
       const file = parseMarksFile(path);
       if (file.kind === 'unreadable') return undefined;
-      const raw = file.kind === 'parsed' ? file.raw : EMPTY;
+      let raw = file.kind === 'parsed' ? file.raw : EMPTY;
       const identity = resolveIdentity();
-      if (
-        raw.pending.length >= PENDING_LIMIT ||
-        (identity !== undefined && !authenticated(raw.pending, identity.key))
-      )
-        return undefined;
-      const base = { id: randomUUID(), pid: process.pid, at: now().toISOString() };
+      if (identity !== undefined && !authenticated(raw.pending, identity.key)) return undefined;
+      const at = now();
+      if (raw.pending.length >= PENDING_LIMIT) {
+        const finished = raw.pending.find(
+          (row) => authenticated([row], identity?.key) && ownerExited(row),
+        );
+        if (finished === undefined) return undefined;
+        const recovered =
+          finished.kind === 'project' && identity !== undefined
+            ? { key: identity.key, root: finished.root }
+            : undefined;
+        raw = markApplied(
+          { ...raw, pending: raw.pending.filter(({ id }) => id !== finished.id) },
+          recovered,
+          at,
+        );
+      }
+      const base = { id: randomUUID(), pid: process.pid, at: at.toISOString() };
       const project =
         identity === undefined
           ? undefined

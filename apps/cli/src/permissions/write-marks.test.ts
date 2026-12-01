@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -26,6 +26,7 @@ import {
   commandGrantsPath,
   createCommandGrantStore,
   removeCommandGrantsFile,
+  rootDigest,
   type CommandGrantStore,
 } from './command-grants.js';
 import {
@@ -399,6 +400,38 @@ describe('native publication records (ADR-0160)', () => {
     expect(first.beginFilePublication()).toBeUndefined();
     expect(readFileSync(marksFile(), 'utf8')).toBe(original);
     expect(store(other).canRemember(TEST)).toEqual({ ok: false, reason: 'pending' });
+  });
+
+  it('reclaims one dead foreign project record at capacity and records the effect', async () => {
+    const first = store(project);
+    await first.remember(TEST);
+    const secret = keychain.entries.get(COMMAND_GRANTS_KEY_ACCOUNT);
+    if (secret === undefined) throw new Error('Missing fixture key');
+    const key = Buffer.from(secret, 'base64');
+    const child = spawnSync(process.execPath, ['-e', ''], { timeout: 5000 });
+    expect(child.status).toBe(0);
+    const root = rootDigest(key, other);
+    const at = new Date(clock).toISOString();
+    const pending = Array.from({ length: 256 }, () => {
+      const id = randomUUID();
+      const mac = createHmac('sha256', key)
+        .update(
+          ['relavium/command-grants/publication/v2', 'project', id, root, child.pid, at].join('\0'),
+        )
+        .digest('hex');
+      return { id, pid: child.pid, kind: 'project', root, at, mac };
+    });
+    writeFileSync(marksFile(), JSON.stringify({ v: 2, pending, marks: [] }), { mode: 0o600 });
+    clock += 1000;
+    const finish = first.beginFilePublication();
+    expect(finish).toBeTypeOf('function');
+    expect(readWriteMarks(marksFile(), key)).toMatchObject({
+      kind: 'ready',
+      marks: [{ root, ms: clock }],
+    });
+    finish?.(false);
+    const snapshot = readWriteMarks(marksFile(), key);
+    expect(snapshot.kind === 'ready' && snapshot.pending).toHaveLength(255);
   });
 
   it('retains pending permission if the completion cannot publish', async () => {
