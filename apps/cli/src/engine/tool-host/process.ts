@@ -2,7 +2,9 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import type { BigIntStats } from 'node:fs';
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { Readable } from 'node:stream';
 
+import { ToolPreparationError } from '@relavium/core';
 import type {
   PreparedCommand,
   PreparedCommandFacts,
@@ -22,7 +24,7 @@ import {
   type FsPathPolicy,
 } from './fs-policy.js';
 import { containingCheckout } from './git-checkout.js';
-import type { SessionConfinement } from './confinement/provider.js';
+import type { ConfinedLaunch, SessionConfinement } from './confinement/provider.js';
 import {
   createNativeProcessController,
   type NativeProcessController,
@@ -122,7 +124,8 @@ export class ProcessCapabilityError extends HostCapabilityError {}
  */
 export class ProcessDeniedError extends HostDeniedError {}
 
-const CONFINEMENT_START_FAILURE = 'the command was not run: OS confinement could not start';
+const CONFINEMENT_UNKNOWN_OUTCOME =
+  'the command outcome could not be verified under OS confinement';
 const CONFINEMENT_TRAILER =
   '[host: this command ran with OS confinement: no network, writes only inside the workspace and its scratch directory]';
 
@@ -291,18 +294,26 @@ export function createNodeProcessCapability(
           const confinement = config.confinement;
           if (disposition?.kind !== 'require') {
             if (disposition === undefined && confinement?.peek()?.kind === 'active')
-              throw new ProcessDeniedError(CONFINEMENT_START_FAILURE);
+              throw new ToolPreparationError('confinement_start_failed');
             return runChild(opts);
           }
-          if (confinement === undefined) throw new ProcessDeniedError(CONFINEMENT_START_FAILURE);
-          const result = await runChild({
+          if (confinement === undefined) throw new ToolPreparationError('confinement_start_failed');
+          const capture = await captureChild({
             ...opts,
-            executable,
+            executable: invocationPath,
             confinement,
           });
+          const { result } = capture;
           disposition.onConfined?.();
           if (result.exitCode === 0) return result;
-          if (disposition.offerRelease !== undefined && (await disposition.offerRelease(result))) {
+          if (
+            disposition.offerRelease !== undefined &&
+            (await disposition.offerRelease({
+              ...result,
+              stdout: capture.stdoutTail ?? '',
+              stderr: capture.stderrTail ?? '',
+            }))
+          ) {
             throwIfAborted(signal);
             return runChild(opts);
           }
@@ -431,6 +442,8 @@ interface RunChildOptions {
 interface CapturedProcessResult {
   readonly result: ProcessResult;
   readonly stdoutComplete: boolean;
+  readonly stdoutTail?: string;
+  readonly stderrTail?: string;
 }
 
 /** A fixed Git profile uses the same native owner, byte limits and cancellation as a governed process. */
@@ -478,15 +491,17 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
   });
   let timeoutMs = opts.timeoutMs;
   let launch: Pick<RunChildOptions, 'executable' | 'args' | 'cwd' | 'env'> = opts;
+  let mechanism: ConfinedLaunch['mechanism'] | undefined;
   try {
     throwIfAborted(opts.signal);
     if (opts.confinement !== undefined) {
       try {
         const wrapped = await opts.confinement.wrap(opts);
         launch = { ...wrapped, args: [...wrapped.args], env: { ...wrapped.env } };
+        mechanism = wrapped.mechanism;
       } catch {
         opts.confinement.startFailed();
-        throw new ProcessDeniedError(CONFINEMENT_START_FAILURE);
+        throw new ToolPreparationError('confinement_start_failed');
       }
     }
     if (opts.recheck !== undefined) await opts.recheck();
@@ -510,6 +525,7 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
       child = spawn(launch.executable, launch.args, {
         cwd: launch.cwd,
         env: launch.env,
+        ...(mechanism === undefined ? {} : { stdio: ['pipe', 'pipe', 'pipe', 'pipe'] }),
         shell: false, // SECURITY: no shell — no metacharacter/quoting injection (the command was authorized by the engine: the allowlist or the person)
         windowsHide: true,
         // POSIX: make the child a process-group leader so a timeout/abort can SIGKILL the WHOLE group (the
@@ -521,18 +537,28 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
       native.abandon();
       if (opts.confinement !== undefined) {
         opts.confinement.startFailed();
-        reject(new ProcessDeniedError(CONFINEMENT_START_FAILURE));
+        reject(new ToolPreparationError('confinement_start_failed'));
       } else reject(new ProcessCapabilityError('the command could not be started'));
       return;
     }
     native.bindChild(child);
 
     const stdout = new BoundedBuffer(opts.maxBufferBytes);
+    const status = mechanism === undefined ? undefined : new BoundedBuffer(4_096);
+    const statusPipe = child.stdio[3];
+    if (statusPipe instanceof Readable && status !== undefined)
+      statusPipe.on('data', (chunk: Buffer) => status.push(chunk));
+    const stdoutTail = mechanism === undefined ? undefined : new StreamTail();
+    const stderrTail = mechanism === undefined ? undefined : new StreamTail();
     const stderr = new BoundedBuffer(opts.maxBufferBytes);
     let settled = false;
     let timedOut = false;
     let aborted = false;
     let failed = false;
+    let spawned = false;
+    child.once('spawn', () => {
+      spawned = true;
+    });
 
     const timer = setTimeout(() => {
       if (child.exitCode !== null || child.signalCode !== null) return;
@@ -557,8 +583,14 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
       fn();
     };
 
-    child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk));
-    child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk));
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdout.push(chunk);
+      stdoutTail?.push(chunk);
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr.push(chunk);
+      stderrTail?.push(chunk);
+    });
     // 'error' diagnoses failure, not resource closure. Keep timers/listeners until the native
     // 'close' ACK and reap a running child; a repeated kill fault must not recursively kill again.
     child.on('error', () => {
@@ -577,10 +609,20 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
           } else if (failed) {
             if (opts.confinement !== undefined) {
               opts.confinement.startFailed();
-              reject(new ProcessDeniedError(CONFINEMENT_START_FAILURE));
+              reject(
+                spawned
+                  ? new ProcessDeniedError(CONFINEMENT_UNKNOWN_OUTCOME)
+                  : new ToolPreparationError('confinement_start_failed'),
+              );
             } else reject(new ProcessCapabilityError('the command failed to run'));
           } else if (timedOut && (code === null || (process.platform === 'win32' && code !== 0))) {
             reject(new ProcessCapabilityError(`the command timed out after ${opts.timeoutMs}ms`));
+          } else if (
+            mechanism !== undefined &&
+            !confinedCompletion(mechanism, status?.text() ?? '', code ?? 1)
+          ) {
+            opts.confinement?.startFailed();
+            reject(new ProcessDeniedError(CONFINEMENT_UNKNOWN_OUTCOME));
           } else {
             // Native ownership has joined close and its final group/helper attempt before publication.
             resolvePromise({
@@ -592,12 +634,61 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
                 durationMs: Date.now() - start,
               },
               stdoutComplete: !stdout.truncated,
+              ...(stdoutTail === undefined ? {} : { stdoutTail: stdoutTail.text() }),
+              ...(stderrTail === undefined ? {} : { stderrTail: stderrTail.text() }),
             });
           }
         }),
       );
     });
   });
+}
+
+function confinedCompletion(
+  mechanism: ConfinedLaunch['mechanism'],
+  receipt: string,
+  exit: number,
+): boolean {
+  if (mechanism === 'seatbelt') return receipt === 'relavium-ready\n';
+  const records = receipt.trim().split('\n');
+  if (records.length !== 2) return false;
+  try {
+    const start: unknown = JSON.parse(records[0] ?? '');
+    const end: unknown = JSON.parse(records[1] ?? '');
+    return (
+      typeof start === 'object' &&
+      start !== null &&
+      'child-pid' in start &&
+      typeof start['child-pid'] === 'number' &&
+      Number.isSafeInteger(start['child-pid']) &&
+      start['child-pid'] > 0 &&
+      typeof end === 'object' &&
+      end !== null &&
+      'exit-code' in end &&
+      end['exit-code'] === exit
+    );
+  } catch {
+    return false;
+  }
+}
+
+class StreamTail {
+  #tail = Buffer.alloc(0);
+
+  push(chunk: Buffer): void {
+    const size = 4096;
+    this.#tail =
+      chunk.length >= size
+        ? Buffer.from(chunk.subarray(-size))
+        : Buffer.concat([
+            this.#tail.subarray(Math.max(0, this.#tail.length + chunk.length - size)),
+            chunk,
+          ]);
+  }
+
+  text(): string {
+    return this.#tail.toString('utf8');
+  }
 }
 
 /** A byte-bounded UTF-8 accumulator: appends until the cap, then drops the rest and marks the output truncated. */

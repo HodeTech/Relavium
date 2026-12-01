@@ -30,6 +30,7 @@ import { existsSync } from 'node:fs';
 import type { ChatMode } from '@relavium/shared';
 
 import { autoModeRisks, MODE_EFFECT } from '../chat/mode-effects.js';
+import type { ConfinementState } from '../engine/tool-host/confinement/state.js';
 import {
   runStartupDefaultSave,
   startupDefaultResultOf,
@@ -122,6 +123,7 @@ export interface ConfirmFacts {
   readonly exists: boolean;
   /** The mode in force in this chat, said to stay; absent on the Home. */
   readonly inChat?: ChatMode | undefined;
+  readonly confinement?: ConfinementState | undefined;
   readonly parts: ConfirmParts | undefined;
 }
 
@@ -160,7 +162,10 @@ export function confirmCard(
   const body = confirmDetails(facts);
   if (parts === undefined) return { message: writerMessage, details: body };
   if (parts.risk === undefined) return { message: confirmQuestion(mode), details: body };
-  return { message: parts.risk, details: [...autoModeRisks(), '', confirmQuestion(mode), ...body] };
+  return {
+    message: parts.risk,
+    details: [...autoModeRisks(facts.confinement), '', confirmQuestion(mode), ...body],
+  };
 }
 
 /** What the flow is given: the options of the writer's startup branch without its words, and where the confirmation is drawn. */
@@ -171,6 +176,7 @@ export type StartupDefaultFlowDeps = Omit<StartupDefaultSaveOptions, 'flow' | 'n
   readonly origin: 'home' | 'chat';
   /** The mode in force in this chat (a chat only): the confirmation says it stays. */
   readonly inChat?: ChatMode | undefined;
+  readonly confinement?: (() => ConfinementState | undefined) | undefined;
   /** The file the startup default is written to, as a person reads it, already through the full scrub: drawn on the confirmation and on the Done step. */
   readonly target: string;
   /** Where a fault that escapes the flow is reported first (the host's work owner); the outcome is then a refusal, or what the flow had said. */
@@ -208,6 +214,7 @@ function adaptedFlow(
         target: deps.target,
         exists: existsSync(deps.runtime.configPath),
         inChat: deps.inChat,
+        confinement: deps.confinement?.(),
         parts: splitConfirmMessage(message, mode),
       });
       const answer = await framed.at(CONFIRM_STEP).chord({

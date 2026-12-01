@@ -88,12 +88,35 @@ describe('attempt-bound confinement in auto', () => {
     await expect(later.offerRelease?.(refused)).resolves.toBe(false);
     expect(prompt).toHaveBeenCalledTimes(1);
     expect(prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false, remember: false });
+    expect(prompt.mock.calls[0]?.[4]?.confinementEscalation).toEqual({
+      phase: 'after',
+      reason: 'write access',
+      exitCode: 1,
+    });
     expect(prompt.mock.calls[0]?.[5]?.why).toBe('escalation');
     expect(enqueue.mock.calls.map(([entry]) => entry.answer)).toEqual([
       'approve',
       'reject',
       'approve',
     ]);
+  });
+
+  it('recognizes denied network operations when the operating system names the error first', async () => {
+    const { confirm, prompt } = setup();
+    const attempt = required(await confirm(request(COMMAND)));
+    await expect(
+      attempt.offerRelease?.({
+        exitCode: 2,
+        stderr: 'socket: Operation not permitted',
+        stdout: '',
+        durationMs: 1,
+      }),
+    ).resolves.toBe(true);
+    expect(prompt.mock.calls[0]?.[4]?.confinementEscalation).toEqual({
+      phase: 'after',
+      reason: 'network',
+      exitCode: 2,
+    });
   });
 
   it('keeps commands that always ask outside the automatic confinement branch', async () => {

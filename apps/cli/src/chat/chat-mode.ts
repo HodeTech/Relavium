@@ -21,7 +21,7 @@ import {
 
 import type { ConfinementAvailability } from '../engine/tool-host/confinement/state.js';
 import type { GrantStanding } from '../permissions/command-grants.js';
-import { sanitizeInline } from '../render/sanitize.js';
+import { stripTerminalControls } from '../render/sanitize.js';
 
 import type { DisplayPathRoots } from '../render/notation.js';
 import type { InstructionWriteFloor } from '../instructions/write-floor.js';
@@ -806,7 +806,7 @@ async function askAboutCommand(
                 sessionOffered: false,
                 rememberAvailable: false,
               }),
-              confinementEscalation: { phase: 'after', reason },
+              confinementEscalation: { phase: 'after', reason, exitCode: result.exitCode },
             },
           );
           recordDecision(deps, request, escalation, toDecision(answer, request, deps.cache, false));
@@ -904,17 +904,17 @@ async function askAboutCommand(
 function confinementFailure(result: ProcessResult): ConfinementEscalation['reason'] | undefined {
   if (result.exitCode === 0) return undefined;
   const tail = [
-    sanitizeInline(result.stderr.slice(-4096)),
-    sanitizeInline(result.stdout.slice(-4096)),
+    stripTerminalControls(result.stderr.slice(-4096)),
+    stripTerminalControls(result.stdout.slice(-4096)),
   ].join('\n');
   if (
-    /\b(?:network is unreachable|temporary failure in name resolution|could not resolve host|ENETUNREACH|ENOTFOUND)\b/iu.test(
+    /\b(?:network is unreachable|temporary failure in name resolution|could not resolve host|ENETUNREACH|ENOTFOUND|getaddrinfo)\b|\b(?:socket|connect)\b[^\r\n]{0,32}\boperation not permitted\b/iu.test(
       tail,
     )
   )
     return 'network';
   if (
-    /\bread-only file system\b|\b(?:write|create|mkdir|open)[^\r\n]{0,160}operation not permitted\b/iu.test(
+    /\bread-only file system\b|\b(?:write|create|mkdir|open)[^\r\n]{0,160}operation not permitted\b|\boperation not permitted,[^\r\n]{0,16}(?:write|create|mkdir|open)\b/iu.test(
       tail,
     )
   )

@@ -4165,6 +4165,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
                 cwd: built.context.workingDir,
                 interactive,
                 flow: native.flow,
+                confinement: built.confinement?.peek,
                 target: flowText(
                   displayPath(
                     runtime.configPath,

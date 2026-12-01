@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -38,10 +38,21 @@ describe('session confinement admission', () => {
     await expect(provider.detect()).resolves.toEqual({ kind: 'off' });
   });
 
+  it('honors a cancelled wait without poisoning later detection', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    provider = createSessionConfinement({ workspace, home, preference: 'off' });
+    await expect(provider.detect(controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(provider.detect()).resolves.toEqual({ kind: 'off' });
+  });
+
   it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
     'refuses a workspace that would make the operator home writable',
     async () => {
-      provider = createSessionConfinement({ workspace: root, home });
+      provider = createSessionConfinement(
+        { workspace: root, home },
+        new Set(['seatbelt', 'bubblewrap']),
+      );
       await expect(provider.detect()).resolves.toEqual({
         kind: 'unavailable',
         reason: 'workspace-too-broad',
@@ -86,7 +97,20 @@ describe('session confinement admission', () => {
     'verifies the real candidate or the expected unsupported runner state',
     async () => {
       const mechanism = process.platform === 'darwin' ? 'seatbelt' : 'bubblewrap';
-      provider = createSessionConfinement({ workspace, home }, new Set([mechanism]));
+      const nested = join(workspace, 'feature', 'AGENTS.md');
+      const extra = join(workspace, 'guide.md');
+      await mkdir(join(workspace, 'feature'));
+      await Promise.all([writeFile(nested, 'fixture'), writeFile(extra, 'fixture')]);
+      const qualified = new Set<typeof mechanism>([mechanism]);
+      provider = createSessionConfinement(
+        {
+          workspace,
+          home,
+          discoveredInstructionPaths: () => [nested],
+          extraInstructionPaths: ['guide.md'],
+        },
+        qualified,
+      );
       if (process.env['RELAVIUM_CONFINEMENT_EXPECTED'] === 'userns-denied') {
         await expect(provider.detect()).resolves.toEqual({
           kind: 'unavailable',
@@ -98,7 +122,18 @@ describe('session confinement admission', () => {
       const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: provider });
       const prepared = await host.prepareCommand?.(
         process.execPath,
-        ['-e', 'process.stdout.write("fixture")'],
+        [
+          '-e',
+          `const fs = require('node:fs');
+           for (const path of process.argv.slice(1)) {
+             try { fs.writeFileSync(path, 'changed'); process.exit(2); }
+             catch (error) { if (!['EACCES', 'EPERM', 'EROFS'].includes(error.code)) throw error; }
+           }
+           fs.writeFileSync(require('node:path').join(require('node:os').tmpdir(), 'fixture'), 'scratch');
+           process.stdout.write('fixture');`,
+          nested,
+          extra,
+        ],
         {},
         {},
       );
@@ -107,6 +142,17 @@ describe('session confinement admission', () => {
         exitCode: 0,
         stdout: 'fixture',
       });
+      await expect(readFile(nested, 'utf8')).resolves.toBe('fixture');
+      await expect(readFile(extra, 'utf8')).resolves.toBe('fixture');
+
+      provider.startFailed();
+      const next = createSessionConfinement({ workspace, home }, qualified);
+      try {
+        await expect(provider.refresh?.()).resolves.toMatchObject({ reason: 'start-failed' });
+        await expect(next.detect()).resolves.toMatchObject({ reason: 'start-failed' });
+      } finally {
+        await next.close();
+      }
     },
   );
 });

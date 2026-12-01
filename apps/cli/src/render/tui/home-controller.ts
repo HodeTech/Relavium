@@ -728,6 +728,7 @@ export interface HomeControllerDeps {
     | {
         readonly read: StartupDefaultMember['startup'];
         readonly save: StartupDefaultMember['saveStartupDefault'];
+        readonly confinement?: StartupDefaultMember['confinement'];
       }
     | undefined;
   /**
@@ -3724,7 +3725,16 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const members: Pick<SettingsPort, 'models' | 'mode' | 'permissions'> = {
       // `/permissions` on the bare Home (MVP-11 unit 8, OD-24): the project's remembered commands and the repository's allowlist, over the
       // project's port (no session, so no mode: the popup draws the Home's lists).
-      ...(deps.permissions === undefined ? {} : { permissions: { port: deps.permissions } }),
+      ...(deps.permissions === undefined
+        ? {}
+        : {
+            permissions: {
+              port: deps.permissions,
+              ...(startupMode?.confinement === undefined
+                ? {}
+                : { confinement: startupMode.confinement }),
+            },
+          }),
       ...(port === undefined
         ? {}
         : {
@@ -3745,6 +3755,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               scope: 'home',
               startup: startupMode.read,
               saveStartupDefault: saveStartupMode,
+              confinement: startupMode.confinement,
             },
           }),
     };

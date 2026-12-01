@@ -82,7 +82,9 @@ function openEffort(request: SettingsOpenRequest): PopupOpenResult {
 function modeFacts(member: ModeSettingsPort): ModeListFacts | undefined {
   const startup = member.startup();
   if (member.scope === 'home')
-    return startup === undefined ? undefined : { surface: 'home', startup };
+    return startup === undefined
+      ? undefined
+      : { surface: 'home', startup, confinement: member.confinement?.() };
   return {
     surface: 'chat',
     current: member.current(),

@@ -18,7 +18,10 @@ import {
   type InstructionRoute,
 } from '../permissions/instruction-file-state.js';
 import { redactSourceExcerpt } from '../render/sanitize.js';
+import { LOCAL_INSTRUCTION_FILE, PROJECT_INSTRUCTION_FILE } from './path-names.js';
 import { decodeInstructionText } from './text.js';
+
+export { LOCAL_INSTRUCTION_FILE, PROJECT_INSTRUCTION_FILE } from './path-names.js';
 
 export const INSTRUCTION_LAYERS = [
   'project',
@@ -31,8 +34,6 @@ export const INSTRUCTION_LAYERS = [
   'nested',
 ] as const;
 export type InstructionLayer = (typeof INSTRUCTION_LAYERS)[number];
-export const PROJECT_INSTRUCTION_FILE = 'AGENTS.md';
-export const LOCAL_INSTRUCTION_FILE = 'AGENTS.local.md';
 export const GLOBAL_INSTRUCTION_PATH = '~/.relavium/AGENTS.md';
 export const GLOBAL_INSTRUCTION_ROOT = '0'.repeat(64);
 export const MAX_LEDGER_PATH_LENGTH = 512;

@@ -73,6 +73,7 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
       ? {}
       : {
           confinement: async (deep: boolean) => {
+            const started = performance.now();
             const state =
               deep && confinement.refresh !== undefined
                 ? await confinement.refresh()
@@ -83,7 +84,11 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
               state.reason !== 'platform'
                 ? warnCheck
                 : okCheck;
-            return check('confinement', 'Confinement', confinementDetail(state));
+            const elapsed =
+              deep && confinement.refresh !== undefined && state.kind === 'active'
+                ? ` · probe ${Math.round(performance.now() - started)} ms`
+                : '';
+            return check('confinement', 'Confinement', confinementDetail(state) + elapsed);
           },
         }),
     // The invocation's own operator home when it was handed one (a test, an embedding), never `os.homedir()` behind its back.

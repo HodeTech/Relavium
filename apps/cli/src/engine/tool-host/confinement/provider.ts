@@ -1,9 +1,25 @@
 import { execFile } from 'node:child_process';
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  opendir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, parse } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, parse, relative, resolve } from 'node:path';
 
+import type { AbortSignalLike } from '@relavium/shared';
+
+import {
+  LOCAL_INSTRUCTION_FILE,
+  PROJECT_INSTRUCTION_FILE,
+  PROJECT_SKILLS_PATH,
+} from '../../../instructions/path-names.js';
 import { trustedExecutableRoute } from '../executable-route.js';
 import { isWithinFsRoot } from '../fs-policy.js';
 import type { ConfinementAvailability, ConfinementState } from './state.js';
@@ -15,8 +31,12 @@ interface Launch {
   readonly env: Readonly<Record<string, string>>;
 }
 
+export interface ConfinedLaunch extends Launch {
+  readonly mechanism: Mechanism;
+}
+
 export interface SessionConfinement extends ConfinementAvailability {
-  readonly wrap: (command: Launch) => Promise<Launch>;
+  readonly wrap: (command: Launch) => Promise<ConfinedLaunch>;
   readonly startFailed: () => void;
   readonly close: () => Promise<void>;
 }
@@ -41,7 +61,13 @@ const LINUX_WRAPPERS = [
   '/bin/bwrap',
   '/run/current-system/sw/bin/bwrap',
 ];
-const PROTECTED_ROOTS = ['.git', '.relavium', 'AGENTS.md', 'AGENTS.local.md', '.agents'];
+const PROTECTED_ROOTS = [
+  '.git',
+  '.relavium',
+  PROJECT_INSTRUCTION_FILE,
+  LOCAL_INSTRUCTION_FILE,
+  PROJECT_SKILLS_PATH[0],
+];
 const CREDENTIAL_DIRECTORIES = [
   '.ssh',
   '.gnupg',
@@ -76,18 +102,23 @@ const CREDENTIAL_FILES = [
   '.envrc',
 ];
 
-const protect = (name: string) => `(subpath (string-append (param "WORKSPACE") "/${name}"))`;
 const denyRead = (name: string) => `(subpath (string-append (param "OPERATOR_HOME") "/${name}"))`;
-const SEATBELT = `
+
+function seatbeltProfile(protectedNames: readonly string[]): string {
+  return `
 (version 1)
 (deny default)
 (allow file-read* process-exec* process-fork sysctl-read)
 (allow signal (target same-sandbox))
 (deny file-read* ${[...CREDENTIAL_DIRECTORIES, ...CREDENTIAL_FILES].map(denyRead).join(' ')})
 (allow file-write* (subpath (param "WORKSPACE")) (subpath (param "SCRATCH")) (literal "/dev/null"))
-(deny file-write* ${PROTECTED_ROOTS.map(protect).join(' ')})
+(deny file-write* ${protectedNames.map((name) => `(subpath (param "${name}"))`).join(' ')})
 (deny network*)
 `;
+}
+
+/** The fixed Seatbelt helper reports after the profile applies. It closes the side channel before exec. */
+const SEATBELT_STARTED = `printf 'relavium-ready\\n' >&3 || exit 125; exec 3>&-; exec "$@"`;
 
 const PROBE = `
 const fs = require('node:fs');
@@ -113,10 +144,20 @@ function unavailable(reason: Unavailable): ConfinementState {
   return { kind: 'unavailable', reason };
 }
 
-async function platformBackend(
-  workspace: Workspace,
-  qualified: ReadonlySet<Mechanism>,
-): Promise<Backend | Unavailable> {
+function unqualifiedPlatform(qualified: ReadonlySet<Mechanism>): Unavailable | undefined {
+  switch (process.platform) {
+    case 'darwin':
+      return qualified.has('seatbelt') ? undefined : 'qualification-pending';
+    case 'linux':
+      return qualified.has('bubblewrap') ? undefined : 'qualification-pending';
+    case 'win32':
+      return 'windows-platform';
+    default:
+      return 'platform';
+  }
+}
+
+async function platformBackend(workspace: Workspace): Promise<Backend | Unavailable> {
   const host = process.platform;
   if (host === 'win32') return 'windows-platform';
   if (host !== 'darwin' && host !== 'linux') return 'platform';
@@ -125,14 +166,12 @@ async function platformBackend(
     const major = /^(\d+)(?:\.\d+)+\n?$/u.exec(version.stdout.trim())?.[1];
     if (version.code !== 0 || major === undefined) return 'macos-version-unknown';
     if (Number(major) < 15) return 'macos-version';
-    if (!qualified.has('seatbelt')) return 'qualification-pending';
     const executable = '/usr/bin/sandbox-exec';
     if ((await existing(executable)) === undefined) return 'seatbelt-missing';
     const build = await run('/usr/bin/sw_vers', ['-buildVersion']);
     if (build.code !== 0 || !/^[a-z0-9]+$/iu.test(build.stdout.trim())) return 'probe-failed';
     return { executable, mechanism: 'seatbelt', version: build.stdout.trim() };
   }
-  if (!qualified.has('bubblewrap')) return 'qualification-pending';
   const path = (process.env['PATH'] ?? '').split(delimiter).filter(isAbsolute);
   const excludedRoots = [
     workspace.root,
@@ -140,7 +179,8 @@ async function platformBackend(
     await realpath(tmpdir()),
     await realpath('/var/tmp'),
   ];
-  for (const candidate of new Set([...LINUX_WRAPPERS, ...path.map((dir) => join(dir, 'bwrap'))])) {
+  const candidates = [...LINUX_WRAPPERS, ...path.slice(0, 32).map((dir) => join(dir, 'bwrap'))];
+  for (const candidate of new Set(candidates)) {
     const executable = await trustedExecutableRoute(candidate, excludedRoots);
     if (executable === undefined) continue;
     const entry = await existing(executable);
@@ -244,13 +284,18 @@ async function buildLaunch(
   workspace: Workspace,
   scratch: string,
   command: Launch,
-): Promise<Launch> {
+  protectedPaths?: readonly string[],
+): Promise<ConfinedLaunch> {
   if (!isAbsolute(command.executable) || !isWithinFsRoot(workspace.root, command.cwd))
     throw new Error('Confinement requires a checked working directory and executable.');
   const env = isolatedEnvironment(command.env, scratch);
+  const args = [command.executable, ...command.args];
+  const paths = protectedPaths ?? PROTECTED_ROOTS;
   if (backend.mechanism === 'seatbelt') {
+    const protectedNames = paths.map((_, index) => `PROTECTED_${index}`);
     return {
       executable: backend.executable,
+      mechanism: backend.mechanism,
       args: [
         '-D',
         `WORKSPACE=${workspace.root}`,
@@ -258,22 +303,29 @@ async function buildLaunch(
         `SCRATCH=${scratch}`,
         '-D',
         `OPERATOR_HOME=${workspace.home}`,
+        ...paths.flatMap((path, index) => [
+          '-D',
+          `${protectedNames[index]}=${join(workspace.root, path)}`,
+        ]),
         '-p',
-        SEATBELT,
-        command.executable,
-        ...command.args,
+        seatbeltProfile(protectedNames),
+        ...(protectedPaths === undefined
+          ? args
+          : ['/bin/sh', '-c', SEATBELT_STARTED, 'relavium', ...args]),
       ],
       cwd: command.cwd,
       env,
     };
   }
   const [protectedMounts, privateMounts] = await Promise.all([
-    maskedMounts(workspace.root, PROTECTED_ROOTS, true),
+    maskedMounts(workspace.root, paths, true),
     maskedMounts(workspace.home, [...CREDENTIAL_DIRECTORIES, ...CREDENTIAL_FILES], false),
   ]);
   return {
     executable: backend.executable,
+    mechanism: backend.mechanism,
     args: [
+      ...(protectedPaths === undefined ? [] : ['--json-status-fd', '3']),
       '--die-with-parent',
       '--new-session',
       '--unshare-user',
@@ -305,8 +357,7 @@ async function buildLaunch(
       '--chdir',
       command.cwd,
       '--',
-      command.executable,
-      ...command.args,
+      ...args,
     ],
     cwd: command.cwd,
     env,
@@ -314,6 +365,61 @@ async function buildLaunch(
 }
 
 const verifiedBackends = new Map<string, Promise<Unavailable | undefined>>();
+const failedBackends = new Set<Mechanism>();
+const scratchSweeps = new Map<string, Promise<void>>();
+
+async function sweepScratch(parent: string, uid: number): Promise<void> {
+  const prefix = `relavium-confinement-${uid}-`;
+  const directory = await opendir(parent);
+  let scanned = 0;
+  for await (const entry of directory) {
+    if (++scanned > 1024) break;
+    if (!entry.isDirectory() || !entry.name.startsWith(prefix)) continue;
+    const pid = /^([1-9]\d*)-[a-zA-Z0-9]{6}$/u.exec(entry.name.slice(prefix.length))?.[1];
+    if (pid === undefined) continue;
+    const path = join(parent, entry.name);
+    const info = await existing(path);
+    if (!isPrivateScratch(info, uid) || Date.now() - info.mtimeMs < 86_400_000) continue;
+    try {
+      process.kill(Number(pid), 0);
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ESRCH')
+        await rm(path, { recursive: true, force: true });
+    }
+  }
+}
+
+function isPrivateScratch(
+  info: Awaited<ReturnType<typeof existing>>,
+  uid: number,
+): info is NonNullable<typeof info> {
+  return info?.isDirectory() === true && info.uid === uid && (info.mode & 0o777) === 0o700;
+}
+
+async function createScratch(workspace: Workspace): Promise<string> {
+  const parent = await realpath(process.platform === 'linux' ? '/var/tmp' : tmpdir());
+  const uid = process.getuid?.();
+  const parentInfo = await existing(parent);
+  if (
+    uid === undefined ||
+    parentInfo?.isDirectory() !== true ||
+    isWithinFsRoot(workspace.root, parent)
+  )
+    throw new Error('Confinement could not verify the scratch directory parent.');
+  if ((parentInfo.mode & 0o022) !== 0 && (parentInfo.mode & 0o1000) === 0)
+    throw new Error('Confinement requires a protected scratch directory parent.');
+  if (parentInfo.uid !== 0 && parentInfo.uid !== uid)
+    throw new Error('Confinement could not verify the scratch directory owner.');
+  let sweep = scratchSweeps.get(parent);
+  if (sweep === undefined) {
+    sweep = sweepScratch(parent, uid).catch(() => undefined);
+    scratchSweeps.set(parent, sweep);
+  }
+  await sweep;
+  const path = await mkdtemp(join(parent, `relavium-confinement-${uid}-${process.pid}-`));
+  if (isPrivateScratch(await existing(path), uid)) return path;
+  throw new Error('Confinement could not verify the new scratch directory.');
+}
 
 function probeBackend(backend: Backend): Promise<Unavailable | undefined> {
   const key = `${backend.executable}\0${backend.version}`;
@@ -392,21 +498,22 @@ export function createSessionConfinement(
     readonly workspace: string;
     readonly home?: string | undefined;
     readonly preference?: 'auto' | 'off' | undefined;
+    readonly onStartFailed?: () => void;
+    readonly extraInstructionPaths?: readonly string[];
+    readonly discoveredInstructionPaths?: () => readonly string[];
   },
   qualified: ReadonlySet<Mechanism> = qualifiedPlatforms,
 ): SessionConfinement {
   let state: ConfinementState | undefined =
     options.preference === 'off' ? { kind: 'off' } : undefined;
   let detection: Promise<ConfinementState> | undefined;
+  let inspection: Promise<ConfinementState> | undefined;
   let workspace: Workspace | undefined;
   let backend: Backend | undefined;
   let scratch: Promise<string> | undefined;
   let closed = false;
 
   async function inspect(): Promise<ConfinementState> {
-    if (process.platform === 'win32') return unavailable('windows-platform');
-    if (process.platform !== 'darwin' && process.platform !== 'linux')
-      return unavailable('platform');
     const [root, home] = await Promise.all([
       realpath(options.workspace),
       realpath(options.home ?? homedir()),
@@ -414,21 +521,33 @@ export function createSessionConfinement(
     if (root === parse(root).root || isWithinFsRoot(root, home))
       return unavailable('workspace-too-broad');
     workspace = { root, home };
-    const found = await platformBackend(workspace, qualified);
+    const found = await platformBackend(workspace);
     if (typeof found === 'string') return unavailable(found);
+    if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
     const issue = await probeBackend(found);
     if (issue !== undefined) return unavailable(issue);
+    if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
     backend = found;
     return { kind: 'active', mechanism: found.mechanism, version: found.version };
   }
 
-  function detect(): Promise<ConfinementState> {
-    if (state !== undefined) return Promise.resolve(state);
+  function peek(): ConfinementState | undefined {
+    return state?.kind === 'active' && failedBackends.has(state.mechanism)
+      ? unavailable('start-failed')
+      : state;
+  }
+
+  function detectShared(): Promise<ConfinementState> {
+    const previous = peek();
+    if (previous !== undefined) return Promise.resolve(previous);
     if (closed) return Promise.resolve(unavailable('start-failed'));
     if (detection !== undefined) return detection;
+    const platform = unqualifiedPlatform(qualified);
+    if (platform !== undefined) return Promise.resolve((state = unavailable(platform)));
     let timer: ReturnType<typeof setTimeout> | undefined;
+    inspection = inspect().catch(() => unavailable('probe-failed'));
     detection = Promise.race([
-      inspect().catch(() => unavailable('probe-failed')),
+      inspection,
       new Promise<ConfinementState>((resolve) => {
         timer = setTimeout(() => resolve(unavailable('probe-failed')), 3_000);
         timer.unref();
@@ -439,11 +558,34 @@ export function createSessionConfinement(
     return detection;
   }
 
+  async function detect(signal?: AbortSignalLike): Promise<ConfinementState> {
+    if (signal?.aborted === true)
+      throw new DOMException('Confinement check cancelled.', 'AbortError');
+    if (signal === undefined) return detectShared();
+    let cancel: (() => void) | undefined;
+    const cancelled = new Promise<never>((_resolve, reject) => {
+      cancel = () => reject(new DOMException('Confinement check cancelled.', 'AbortError'));
+      signal.addEventListener('abort', cancel);
+    });
+    try {
+      return await Promise.race([detectShared(), cancelled]);
+    } finally {
+      if (cancel !== undefined) signal.removeEventListener('abort', cancel);
+    }
+  }
+
   return {
     detect,
     refresh: async () => {
-      if (closed || state?.kind === 'off') return detect();
-      await detection;
+      if (
+        closed ||
+        state?.kind === 'off' ||
+        (state?.kind === 'unavailable' && state.reason === 'start-failed') ||
+        (backend !== undefined && failedBackends.has(backend.mechanism))
+      )
+        return detect();
+      await Promise.all([inspection, detection]);
+      if (closed) return detect();
       if (backend !== undefined)
         verifiedBackends.delete(`${backend.executable}\0${backend.version}`);
       state = undefined;
@@ -451,22 +593,47 @@ export function createSessionConfinement(
       return detect();
     },
     /* Cached reads never start a subprocess. */
-    peek: () => state,
+    peek,
     wrap: async (command) => {
-      if (closed || state?.kind !== 'active' || workspace === undefined || backend === undefined)
+      if (closed || peek()?.kind !== 'active' || workspace === undefined || backend === undefined)
         throw new Error('Confinement is unavailable.');
-      scratch ??= mkdtemp(
-        join(process.platform === 'linux' ? '/var/tmp' : tmpdir(), 'relavium-confinement-'),
-      ).then((path) => realpath(path));
-      return buildLaunch(backend, workspace, await scratch, command);
+      const root = workspace.root;
+      const extras = (options.extraInstructionPaths ?? []).map((extra) => resolve(root, extra));
+      const discovered = options.discoveredInstructionPaths?.() ?? [];
+      const paths = [
+        ...new Set([
+          ...PROTECTED_ROOTS,
+          ...[...extras, ...discovered]
+            .filter((path) => path !== root && isWithinFsRoot(root, path))
+            .map((path) => relative(root, path)),
+        ]),
+      ];
+      if (paths.length > 128)
+        throw new Error('Confinement could not verify the protected path set.');
+      scratch ??= createScratch(workspace);
+      return buildLaunch(backend, workspace, await scratch, command, paths);
     },
     startFailed: () => {
+      if (state?.kind === 'unavailable' && state.reason === 'start-failed') return;
+      if (backend !== undefined) failedBackends.add(backend.mechanism);
       state = unavailable('start-failed');
+      try {
+        options.onStartFailed?.();
+      } catch {
+        // The denial survives loss of the notification sink.
+      }
     },
     close: async () => {
       closed = true;
+      await inspection;
       const path = await scratch?.catch(() => undefined);
-      if (path !== undefined) await rm(path, { recursive: true, force: true });
+      if (path === undefined) return;
+      const entry = await existing(path);
+      if (entry === undefined) return;
+      const uid = process.getuid?.();
+      if (uid === undefined || !isPrivateScratch(entry, uid))
+        throw new Error('Confinement could not verify the scratch directory before removal.');
+      await rm(path, { recursive: true, force: true });
     },
   };
 }

@@ -443,10 +443,14 @@ function allowlistRows(
 export function homePermissionsContent(
   snapshot: PermissionsSnapshot,
   result?: WithdrawAnswer,
+  confinement?: ConfinementState,
 ): PopupContent {
   const entries = permissionEntries(snapshot);
   const rows: PopupListRow[] = [
     ...sentence('note', grantNote(undefined)),
+    ...(confinement === undefined
+      ? []
+      : sentence('confinement', `Confinement · ${confinementDetail(confinement)}`)),
     ...resultRows(result),
     section('blank-project', ''),
     ...projectRows(snapshot, undefined, entries, homePermissionText),

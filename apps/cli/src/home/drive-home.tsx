@@ -383,6 +383,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     ...(deps.homeDir === undefined ? {} : { home: deps.homeDir }),
   });
   const { config, projectConfigDir, homeDir, globalConfig, globalConfigPath } = initialConfig;
+  const homeConfinement = createSessionConfinement({
+    workspace: deps.global.cwd,
+    home: homeDir,
+    preference: config.chat.confinement,
+  });
+  let confinementCheck: ReturnType<typeof setImmediate> | undefined;
   let landingNotes: { config: typeof config.notes; notes: ChatNotes } | undefined;
   const startingModes = createStartingModeRuntime(initialConfig, true);
   const configReadObserver = startingModeConfigObserver(startingModes.authority);
@@ -871,11 +877,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       deps.doctorProbes ??
       assembleDoctorProbes({
         noticeSurface: noticeSurfaceOf('home'), // the Home is a TTY surface: `/import`, never a shell command
-        confinement: createSessionConfinement({
-          workspace: deps.global.cwd,
-          home: homeDir,
-          preference: config.chat.confinement,
-        }),
+        confinement: homeConfinement,
         readConfig: () => {
           startingModes.read(deps.global.cwd);
         },
@@ -1150,6 +1152,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                   cwd: built.context.workingDir,
                   interactive: true,
                   flow: promptFlow,
+                  confinement: built.confinement?.peek,
                   target: flowText(
                     displayPath(
                       startingModes.configPath,
@@ -2472,6 +2475,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // popups are. What it resolves with is what the popup says: its Done step, ONE notification (a declined confirmation) or a step back.
         startupMode: {
           read: () => readStartupDefault(startingModes, deps.global.cwd),
+          confinement: homeConfinement.peek,
           save: async (mode) => {
             const { saveHomeStartupDefault } = await import('../popups/mode-home.js');
             return saveHomeStartupDefault(
@@ -2480,6 +2484,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 cwd: deps.global.cwd,
                 interactive: true,
                 flow: promptFlow,
+                confinement: homeConfinement.peek,
                 target: flowText(
                   displayPath(startingModes.configPath, displayRoots(deps.global.cwd, homeDir)),
                 ),
@@ -2751,6 +2756,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               alternateScreen,
             })
           : deps.render(props, { alternateScreen, interactive });
+      confinementCheck ??= setImmediate(() => void homeConfinement.detect());
       instance = ownedMount === undefined ? mount() : ownedMount.acquire(mount);
       void (ownedMount?.exited ?? instance.waitUntilExit()).then(
         () => {
@@ -2783,6 +2789,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     ownership?.surface.work.failure(cause);
     throw cause;
   } finally {
+    if (confinementCheck !== undefined) clearImmediate(confinementCheck);
     stopWaitingForRoom?.();
     promptFlow.cancel();
     notesPopupWork.seal();
@@ -2791,6 +2798,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       ownership.releaseViews();
       // Start every independent cleanup before awaiting any actual native acknowledgement.
       const closing = [
+        homeConfinement.close(),
         ownedMount?.close() ?? Promise.resolve(),
         ownedJob?.close() ?? Promise.resolve(),
         ownership.hosts.close(),
@@ -2837,6 +2845,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       // A hosted leg (only an injected host can have one here: a Home with no invocation registers no owner) is
       // joined BEFORE the shared db closes, as in the owned path.
       await runHost?.close().catch(() => undefined);
+      await homeConfinement.close();
       await notesPopupWork.done;
       if (unmounted && pasteDisabled && mouseDisabled) await flushEffectAttention();
       // Always close the shared db, except under a leg `close` gave up on: it may still be writing to it, so the handle is left to the

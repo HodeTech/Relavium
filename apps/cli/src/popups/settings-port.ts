@@ -25,6 +25,7 @@ import type { ChatMode, ReasoningEffort } from '@relavium/shared';
 
 import type { ModelCatalogEntry, ProviderId } from '@relavium/llm';
 
+import type { ConfinementState } from '../engine/tool-host/confinement/state.js';
 import type { RefreshReport } from '../engine/model-refresh.js';
 import type { PermissionsPort } from '../permissions/chat-permissions.js';
 import type { Surface } from '../render/surface.js';
@@ -72,6 +73,7 @@ export type StartupDefaultOutcome =
  * ADR-0148 §3, §6; MVP-11 unit 8, OD-25). Each is read when the popup opens or answers, never while it is drawn.
  */
 export interface StartupDefaultMember {
+  readonly confinement?: (() => ConfinementState | undefined) | undefined;
   /**
    * The saved startup default: the global `default_mode` the list marks `startup` and the Home opens on, or `undefined` where it could not be read
    * (a chat then marks no row `startup` and offers `[s]` on every row; the Home does not open). Never throws.
@@ -95,9 +97,6 @@ export interface ChatModeMember extends StartupDefaultMember {
   /** The mode the session is in now (the status line's). */
   readonly current: () => ChatMode;
   readonly undoAvailable?: () => boolean;
-  readonly confinement?: () =>
-    | import('../engine/tool-host/confinement/state.js').ConfinementState
-    | undefined;
   /**
    * Apply `mode` to THIS chat through the session's one mode setter (`ChatModeControl.onModeChange`): it records the change, refuses a
    * widening whose record could not be written, and says what it did on the host's channel itself (a change into `accept-edits` or `auto`,

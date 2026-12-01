@@ -94,7 +94,7 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
       // The bare Home has no chat: a `project` port (the remembered commands and the repository's allowlist, no session) draws the Home's
       // lists, which name no mode; a chat's port draws the chat's, as it always did.
       forHome
-        ? homePermissionsContent(snapshot, result)
+        ? homePermissionsContent(snapshot, result, permissions.confinement?.())
         : permissionsContent(
             snapshot,
             permissions.mode?.() ?? 'ask',

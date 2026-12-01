@@ -213,10 +213,15 @@ export interface CommandOffers {
   readonly kind?: 'verify';
 }
 
-export interface ConfinementEscalation {
-  readonly phase: 'before' | 'after';
-  readonly reason: 'network' | 'elevated rights' | 'write access';
-}
+export type ConfinementEscalation =
+  | { readonly phase: 'before'; readonly reason: ConfinementEscalationReason }
+  | {
+      readonly phase: 'after';
+      readonly reason: ConfinementEscalationReason;
+      readonly exitCode: number;
+    };
+
+type ConfinementEscalationReason = 'network' | 'elevated rights' | 'write access';
 
 /** Everything a command card needs besides the command itself. */
 export interface CommandCardFacts {

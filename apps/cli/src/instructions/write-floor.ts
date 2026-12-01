@@ -22,10 +22,11 @@ import {
   PROJECT_INSTRUCTION_FILE,
   type DiscoveredInstructionPath,
 } from './discover.js';
+import { PROJECT_SKILLS_PATH } from './path-names.js';
 
 export const INSTRUCTION_PATH_NAMES = {
   files: [foldPathComponent(PROJECT_INSTRUCTION_FILE), foldPathComponent(LOCAL_INSTRUCTION_FILE)],
-  skills: ['.agents', 'skills'],
+  skills: PROJECT_SKILLS_PATH,
 } as const;
 const MAX_COMMAND_PROBES = 16;
 const MAX_ROUTE_STEPS = 128;

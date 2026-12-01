@@ -631,6 +631,10 @@ function buildSessionRuntime(
           });
   let sentUndoIds: readonly number[] | undefined;
   let capturedStableContext = false;
+  const extraInstructionPaths =
+    opts.instructions.mode === 'off'
+      ? (opts.instructions.extraFiles ?? [])
+      : opts.instructions.config.extraFiles;
   const confinement =
     opts.oneShot === true ||
     opts.requestContext !== 'chat' ||
@@ -641,6 +645,23 @@ function buildSessionRuntime(
           workspace: context.workingDir,
           home: opts.operatorHomeDir,
           preference: opts.chat.confinement,
+          extraInstructionPaths,
+          discoveredInstructionPaths: () => {
+            const discovery = instructions?.loader.writeFloorDiscovery();
+            if (discovery !== undefined && 'pathsLimited' in discovery && discovery.pathsLimited)
+              throw new Error('The instruction path inventory is incomplete.');
+            return [
+              ...(discovery?.skillFolders ?? []),
+              ...(discovery?.paths.flatMap(({ absolutePath, realPath }) =>
+                realPath === undefined ? [absolutePath] : [absolutePath, realPath],
+              ) ?? []),
+            ];
+          },
+          onStartFailed: () => {
+            opts.onRequestContextFault?.(
+              'OS confinement stopped working this session. Current command approvals still apply.',
+            );
+          },
         });
   const factoryEnv = assembleToolEnv({
     profile: 'chat-read-write',
@@ -905,10 +926,7 @@ function buildSessionRuntime(
       ? createInstructionWriteFloor({
           cwd: context.workingDir,
           home: opts.operatorHomeDir ?? homedir(),
-          extras:
-            opts.instructions.mode === 'off'
-              ? (opts.instructions.extraFiles ?? [])
-              : opts.instructions.config.extraFiles,
+          extras: extraInstructionPaths,
           discovery: () => instructions?.loader.writeFloorDiscovery(),
         })
       : undefined;
@@ -1422,7 +1440,13 @@ function buildSessionRuntime(
     },
     whenHostSafeToClose: async () => {
       await hostWork.join();
-      await confinement?.close();
+      await confinement?.close().catch(() => {
+        try {
+          opts.onListenerError?.('Confinement scratch could not be removed.');
+        } catch {
+          // A report failure cannot interrupt the durable session joins.
+        }
+      });
       await effectNotices.join();
       await undo?.join();
       if (releaseUndo === undefined) await undo?.abandonReseat();
