@@ -49,3 +49,14 @@ describe('starting chat mode configuration (ADR-0116)', () => {
     ).toBe(false);
   });
 });
+
+it('accepts the confinement preference only in operator configuration', () => {
+  for (const confinement of ['auto', 'off']) {
+    expect(GlobalConfigSchema.safeParse({ preferences: { confinement } }).success).toBe(true);
+    expect(ProjectConfigSchema.safeParse({ preferences: { confinement } }).success).toBe(false);
+    expect(ProjectConfigSchema.safeParse({ chat: { confinement } }).success).toBe(false);
+  }
+  expect(GlobalConfigSchema.safeParse({ preferences: { confinement: 'required' } }).success).toBe(
+    false,
+  );
+});
