@@ -1208,7 +1208,10 @@ export function createSessionConfinement(
         installedNpm &&
         (command.args.length !== 1 ||
           command.args[0] !== 'test' ||
-          (await linuxSelectedOnPath(command.env['PATH'], 'node', signal)) !== node)
+          (await awaitConfinementCheck(
+            () => linuxSelectedOnPath(command.env['PATH'], 'node', signal),
+            signal,
+          )) !== node)
       )
         throw new Error('The installed npm launcher is outside the verified runtime profile.');
       const primaryFiles = await awaitConfinementCheck(() => {
@@ -1241,6 +1244,7 @@ export function createSessionConfinement(
         }, signal);
         additionalFiles = [...additionalFiles, ...environment];
       }
+      verifyingFiles = true;
       for (const file of additionalFiles) {
         const prior = files.find(({ path }) => path === file.path);
         if (prior === undefined) files.push(file);
@@ -1253,7 +1257,6 @@ export function createSessionConfinement(
         files.push({ ...selected, path: command.executable });
       }
       throwIfAborted(signal, 'Confinement check cancelled.');
-      verifyingFiles = true;
       const pinned = await pinLinuxRuntime(files);
       verifyingFiles = false;
       if (!installedNpm)

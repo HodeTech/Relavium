@@ -25,6 +25,7 @@ import {
   selectInvocationFsPolicy,
 } from '../fs-policy.js';
 import { createNodeGitReadCapability } from '../git-read.js';
+import { LINUX_NPM_LAUNCHER } from './linux-npm-runtime.js';
 import { createSessionConfinement, type SessionConfinement } from './provider.js';
 import { LinuxToolchainUnavailableError } from './state.js';
 
@@ -50,6 +51,92 @@ afterEach(async () => {
 });
 
 describe('session confinement admission', () => {
+  it.skipIf(
+    process.platform !== 'linux' || process.env['RELAVIUM_CONFINEMENT_NPM_EVIDENCE'] !== '1',
+  )(
+    'preserves the installed npm environment and proves startup refusal in the namespace',
+    async () => {
+      const linuxFs = createNodeFsCapability({
+        tier: 'sandboxed',
+        workspaceDir: workspace,
+        operatorHomeDir: home,
+        readOnly: false,
+      });
+      const active = createSessionConfinement(
+        { workspace, home, linuxFs: () => linuxFs },
+        new Set(['bubblewrap']),
+      );
+      provider = active;
+      const marker = join(workspace, 'fixture-output.txt');
+      await writeFile(
+        join(workspace, 'package.json'),
+        JSON.stringify({
+          name: 'fixture',
+          version: '1.0.0',
+          private: true,
+          scripts: { test: 'node fixture.cjs' },
+        }),
+      );
+      await writeFile(
+        join(workspace, 'fixture.cjs'),
+        `require('node:fs').writeFileSync('fixture-output.txt', process.env.node + ' / ' + process.env.proof);`,
+      );
+      vi.stubEnv('PATH', '/usr/local/bin:/usr/bin');
+      try {
+        await expect(active.detect()).resolves.toMatchObject({
+          kind: 'active',
+          mechanism: 'bubblewrap',
+        });
+        await expect(active.commandAvailable?.('npm', workspace)).resolves.toBe(true);
+        const environment = { node: 'fixture node', proof: 'fixture proof' };
+        const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: active });
+        const approved = await host.prepareCommand?.('npm', ['test'], environment, {});
+        if (approved === undefined) throw new Error('Expected prepared npm command.');
+        const onConfined = vi.fn();
+        await expect(
+          approved.dispatch(undefined, { kind: 'require', onConfined }),
+        ).resolves.toMatchObject({ exitCode: 0 });
+        expect(onConfined).toHaveBeenCalledOnce();
+        await expect(readFile(marker, 'utf8')).resolves.toBe('fixture node / fixture proof');
+        await rm(marker);
+
+        const refusedHost = createNodeProcessCapability({
+          workspaceDir: workspace,
+          confinement: {
+            ...active,
+            wrap: async (command, signal) => {
+              const wrapped = await active.wrap(command, signal);
+              const args = [...wrapped.args];
+              const receipt = args.lastIndexOf(LINUX_NPM_LAUNCHER) - 1;
+              if (receipt < 0) throw new Error('Expected prepared npm startup receipt.');
+              args[receipt] = '[]';
+              return { ...wrapped, args };
+            },
+          },
+        });
+        const refused = await refusedHost.prepareCommand?.('npm', ['test'], environment, {});
+        if (refused === undefined) throw new Error('Expected prepared npm command.');
+        const reject = vi.fn(() => Promise.resolve('reject' as const));
+        await expect(
+          refused.dispatch(undefined, {
+            kind: 'require',
+            offerToolchainRelease: reject,
+            onConfined,
+          }),
+        ).rejects.toMatchObject({
+          reason: 'confinement_release_declined',
+        });
+        expect(reject).toHaveBeenCalledOnce();
+        expect(onConfined).toHaveBeenCalledOnce();
+        await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+        expect(active.peek()).toMatchObject({ kind: 'active' });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+    15_000,
+  );
+
   it.each([
     'approve',
     'reject',

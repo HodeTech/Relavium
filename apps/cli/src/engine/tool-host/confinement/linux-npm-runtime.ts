@@ -215,7 +215,7 @@ export function linuxNpmLaunch(
     executable: '/usr/bin/sh',
     args: [
       '-c',
-      'node=$1; proof=$2; shift 2; "$node" -e "$proof" "$1" || exit $?; shift; exec "$@" 4>&-',
+      '"$1" -e "$2" "$3" || exit $?; shift 3; exec "$@" 4>&-',
       'relavium-npm-runtime',
       node,
       CHECK_NPM_MOUNTS,
