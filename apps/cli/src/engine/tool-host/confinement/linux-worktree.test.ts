@@ -9,6 +9,7 @@ import { linuxOverlayArgs } from './linux-overlay.js';
 import { publishLinuxChanges } from './linux-publication.js';
 import {
   inspectLinuxUpperTree as inspectUpperWithIdentity,
+  MAX_LINUX_OUTPUT_FILES,
   matchesLinuxLowerTree,
   prepareLinuxLowerTree,
   type LinuxLowerTree,
@@ -138,6 +139,20 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
         () => true,
       ),
     ).rejects.toThrow('could not be verified');
+  });
+
+  it('bounds empty outputs before inspecting more than the admitted file limit', async () => {
+    const tree = await prepareLinuxLowerTree(source, lower);
+    await Promise.all(
+      Array.from({ length: MAX_LINUX_OUTPUT_FILES + 1 }, (_, index) =>
+        writeFile(join(upper, `fixture-${index}`), ''),
+      ),
+    );
+    const inspect = vi.fn(() => true);
+    await expect(inspectLinuxUpperTree(tree, upper, () => false, inspect)).rejects.toThrow(
+      'could not be verified',
+    );
+    expect(inspect).toHaveBeenCalledTimes(MAX_LINUX_OUTPUT_FILES + 1);
   });
 
   it('keeps credential and operator paths out of the private input and publication plan', async () => {
@@ -270,6 +285,29 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     );
     expect(execute).not.toHaveBeenCalled();
     expect(release).toHaveBeenCalledOnce();
+  });
+
+  it('rechecks the entire baseline after preparation before the first write', async () => {
+    const tree = await prepareLinuxLowerTree(source, lower);
+    const expected = tree.entries.get('source.txt')?.version;
+    if (expected === undefined) throw new Error('Expected the source fixture.');
+    const execute = vi.fn(() => Promise.resolve({ path: 'a.txt', bytesWritten: 7 }));
+    const release = vi.fn();
+    const prepareWrite = vi
+      .fn<NonNullable<FsCapability['prepareWrite']>>()
+      .mockResolvedValueOnce({ path: 'a.txt', before: null, after: 'fixture', execute, release })
+      .mockImplementationOnce(async () => {
+        await writeFile(join(source, 'source.txt'), 'operator');
+        return { path: 'source.txt', before: 'fixture', after: 'output', execute, release };
+      });
+    await expect(
+      publishLinuxChanges({ prepareWrite }, tree, [
+        { path: 'a.txt', action: 'create', bytes: Buffer.from('fixture') },
+        { path: 'source.txt', action: 'replace', bytes: Buffer.from('output'), expected },
+      ]),
+    ).rejects.toThrow('workspace changed');
+    expect(execute).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledTimes(2);
   });
 
   it('refuses a new directory before any part of its output can be published', async () => {

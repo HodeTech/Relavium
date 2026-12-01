@@ -489,32 +489,33 @@ async function runChild(opts: RunChildOptions): Promise<ProcessResult> {
 
 /** Linux staging must finish or stop admitting work within the attempt's host budget. */
 async function runLinuxConfinementWork<T>(
-  opts: RunChildOptions,
+  deadline: number,
+  signal: AbortSignalLike | undefined,
   run: (signal: AbortSignalLike) => Promise<T>,
 ): Promise<T> {
-  const remaining = Math.min(
-    opts.timeoutMs,
-    Math.floor((opts.readDeadline ?? Infinity) - performance.now()),
-  );
+  const remaining = Math.floor(deadline - performance.now());
   if (remaining < 1) throw new ProcessCapabilityError('the confinement work timed out');
   const controller = new AbortController();
   const cancel = () => controller.abort();
-  opts.signal?.addEventListener('abort', cancel);
-  if (opts.signal?.aborted) cancel();
+  signal?.addEventListener('abort', cancel);
+  if (signal?.aborted) cancel();
   const timer = setTimeout(cancel, remaining);
   timer.unref();
   try {
     const result = await run(controller.signal);
-    if (controller.signal.aborted)
+    if (controller.signal.aborted || performance.now() >= deadline)
       throw new ProcessCapabilityError('the confinement work did not complete within its budget');
     return result;
   } finally {
     clearTimeout(timer);
-    opts.signal?.removeEventListener('abort', cancel);
+    signal?.removeEventListener('abort', cancel);
   }
 }
 
 async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResult> {
+  const deadline =
+    opts.readDeadline ??
+    (opts.confinement === undefined ? undefined : performance.now() + opts.timeoutMs);
   const checkUnstarted = () => {
     if (opts.signal?.aborted && opts.confinement !== undefined)
       throw new ToolPreparationError('confinement_start_cancelled');
@@ -538,8 +539,8 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
       try {
         const state = confinement.peek();
         const wrapped =
-          state?.kind === 'active' && state.mechanism === 'bubblewrap'
-            ? await runLinuxConfinementWork(opts, async (signal) => {
+          state?.kind === 'active' && state.mechanism === 'bubblewrap' && deadline !== undefined
+            ? await runLinuxConfinementWork(deadline, opts.signal, async (signal) => {
                 const pendingLaunch = await confinement.wrap(opts, signal);
                 // Own the resource even if cancellation arrives as preparation returns.
                 preparedLaunch = pendingLaunch;
@@ -556,10 +557,6 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     }
     if (opts.recheck !== undefined) await opts.recheck();
     checkUnstarted();
-    if (opts.readDeadline !== undefined) {
-      timeoutMs = Math.floor(opts.readDeadline - performance.now());
-      if (timeoutMs < 1) throw new ProcessCapabilityError('Git inspection timed out');
-    }
     native.assertAdmitting();
     opts.beforeSpawn?.();
     checkUnstarted();
@@ -570,6 +567,14 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     } catch {
       opts.confinement?.outcomeUnverified?.();
       throw new ToolPreparationError('confinement_start_failed');
+    }
+    if (deadline !== undefined) {
+      timeoutMs = Math.floor(deadline - performance.now());
+      if (timeoutMs < 1) {
+        if (opts.readDeadline !== undefined)
+          throw new ProcessCapabilityError('Git inspection timed out');
+        throw new ToolPreparationError('confinement_start_failed');
+      }
     }
   } catch (cause) {
     native.abandon();
@@ -706,9 +711,9 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
   try {
     const result = await captured;
     const publish = preparedLaunch?.publish;
-    if (publish !== undefined) {
+    if (publish !== undefined && deadline !== undefined) {
       try {
-        await runLinuxConfinementWork(opts, (signal) =>
+        await runLinuxConfinementWork(deadline, opts.signal, (signal) =>
           publish(signal, opts.readDeadline === undefined ? 'publish' : 'require-empty'),
         );
       } catch {

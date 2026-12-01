@@ -198,7 +198,7 @@ One check, id `confinement`, label `confinement`. Status by the closed state and
 | active | `ok` |
 | `off` (the operator's setting; reason word `disabled`) | `ok`, informational |
 | `windows-platform` or `platform` | `ok`, informational |
-| All other unavailable reasons in the closed table in §3.3 | `warn` |
+| All other [unavailable reasons](../../../reference/cli/command-permissions.md#confinement-availability) | `warn` |
 
 ```text
   ✓ ok · confinement: active, Seatbelt
@@ -209,7 +209,7 @@ One check, id `confinement`, label `confinement`. Status by the closed state and
   ✓ ok · confinement: off, turned off in your settings
 ```
 
-*Drawing, not a screenshot. The detail is `active, <mechanism>[ <version>]` or `<state>, <reason>` from the closed table of §3.3; `<version>` is whatever `bwrap --version` printed, passed through the same sanitising as every doctor detail (macOS shows no version). Colour off: `ok` and `warn` are their own words.*
+*Drawing, not a screenshot. The detail is `active, <mechanism>[ <version>]` or `<state>, <reason>` from the [closed reason table](../../../reference/cli/command-permissions.md#confinement-availability); `<version>` is whatever `bwrap --version` printed, passed through the same sanitising as every doctor detail (macOS shows no version). Colour off: `ok` and `warn` are their own words.*
 
 `/doctor` reads the cached state. `/doctor --deep` re-probes (bypassing the cache) and adds the probe time to the detail (`probe 41 ms`); it is the only way to refresh the state without restarting (proposed: a re-probe is bounded and cheap).
 
@@ -399,30 +399,7 @@ What the first probes must settle (each is a line in the results): the last-matc
 ```ts
 export type ConfinementPolicy = 'workspace-write-no-net' | 'none';
 export type ConfinementMechanism = 'seatbelt' | 'bubblewrap';
-export type UnavailableReason =
-  | 'bubblewrap-missing'
-  | 'linux-publication-pending'
-  | 'linux-workspace-output'
-  | 'macos-version'
-  | 'macos-version-unknown'
-  | 'nested-sandbox'
-  | 'overlay-unavailable'
-  | 'platform'
-  | 'probe-failed'
-  | 'qualification-pending'
-  | 'seatbelt-missing'
-  | 'start-failed'
-  | 'userns-denied'
-  | 'windows-platform'
-  | 'workspace-extra-roots'
-  | 'workspace-protection'
-  | 'workspace-too-broad';
-export type ConfinementState =
-  | { readonly kind: 'active'; readonly mechanism: ConfinementMechanism; readonly version: string }
-  | { readonly kind: 'unavailable'; readonly reason: UnavailableReason }
-  | { readonly kind: 'off' }; // [preferences].confinement = "off"
-/** The closed unavailability vocabulary and the separate off state. */
-export type ConfinementReason = UnavailableReason | 'disabled';
+// ConfinementState and its closed reason type live in the CLI host.
 
 export interface WrapRequest {
   readonly policy: 'workspace-write-no-net';
@@ -444,7 +421,7 @@ export interface ConfinementProvider {
 }
 ```
 
-`assembleToolEnv` passes the provider to the chat process capability and dedicated Git read launcher. Workflow and headless scope follows the existing host profiles and Unit 7’s rule. The registry passes a host-only disposition to the single prepared command dispatch under [ADR-0156 §1](../../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md#1-shape). The core stays platform-pure. The closed reason set is listed below. `disabled` denotes the separate `off` state.
+`assembleToolEnv` passes the provider to the chat process capability and dedicated Git read launcher. Workflow and headless scope follows the existing host profiles and Unit 7’s rule. The registry passes a host-only disposition to the single prepared command dispatch under [ADR-0156 §1](../../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md#1-shape). The core stays platform-pure. The [confinement availability reference](../../../reference/cli/command-permissions.md#confinement-availability) owns the closed reasons and their wording.
 
 ### 3.3 Detection, the self-test and the cache
 
@@ -455,30 +432,12 @@ export interface ConfinementProvider {
 5. **Per session** (the state a session sees is the process state, overridden by these two). The workspace is checked once: equal to the home folder, an ancestor of it, or the filesystem root → `unavailable('workspace-too-broad')` for that session (a policy that makes the whole home writable would let a command write the shell startup files). The scratch directory is created lazily (`mkdtemp`, mode 0700, owner verified); failure → `start-failed`.
 6. **Cache.** The process caches the behavioural probe for the verified wrapper identity. The provider retains session-specific readiness and output failures. `/doctor --deep` re-probes where the provider can refresh. A verified wrapper start failure makes the backend unavailable for the rest of the process (§3.11).
 
-| Reason | Words on the existing surfaces |
-|---|---|
-| `bubblewrap-missing` | bubblewrap is not installed |
-| `linux-publication-pending` | Linux workspace publication is still being verified |
-| `linux-workspace-output` | Linux could not verify the workspace changes |
-| `macos-version` | macOS 15 or later is required for confinement |
-| `macos-version-unknown` | the macOS version could not be verified |
-| `nested-sandbox` | this process is already inside a sandbox |
-| `overlay-unavailable` | bubblewrap does not support the required copy-on-write workspace |
-| `platform` | this platform has no supported confinement |
-| `probe-failed` | a test run under confinement failed |
-| `qualification-pending` | confinement verification is pending on this platform |
-| `seatbelt-missing` | sandbox-exec is missing |
-| `start-failed` | confinement stopped working this session |
-| `userns-denied` | this system refuses user namespaces |
-| `windows-platform` | Windows has no supported confinement yet |
-| `workspace-extra-roots` | extra filesystem roots are unavailable inside Linux confinement |
-| `workspace-protection` | the protected workspace paths could not be checked |
-| `workspace-too-broad` | the workspace is your home folder or its ancestor |
-| `disabled` (off) | turned off in your settings |
-
-Availability is a separate decision from the probe result. The production
-qualification record is empty. A probe can report a closed capability reason
-while no platform is eligible to become active.
+The production qualification record is empty. Linux binary discovery can report
+an unavailable reason before the behavioural probe. macOS reports
+`qualification-pending` before wrapper and OS-version checks until a combination
+is eligible for the probe. Candidate runs report their own probe result.
+The Home describes readiness for a new chat. A running chat keeps its own result,
+including a refusal when its Linux workspace output cannot be verified.
 
 ### 3.4 The policy `workspace-write-no-net`
 
@@ -775,7 +734,7 @@ The verify loop's cost is dominated by cold scratch caches (Go, Rust) on the fir
 10. **A10** The reactive offer obeys its limits, never appears without a prompter, and a forged signature produces at most one extra card.
 11. **A11** `/permissions`, `/mode`, `/doctor` and the notices of §2.5 carry the exact strings of §2 in every state; the mode notification fits 54 columns.
 12. **A12** The status line has no confinement part (a test); `status-line.test.ts` and `chat-status-line.test.ts` are unchanged.
-13. **A13** A confined run changes no exit code, output cap, timeout or kill behaviour (P07, P08); the only added output is the one fixed trailer line of §2.7, on a confined non-zero exit and never on success.
+13. **A13** A verified confined result preserves the exit code and output cap (P07, P08). The attempt shares its configured timeout across preparation, execution and publication. A verified non-zero result adds the fixed trailer of §2.7. For unconfirmed publication use the [workspace outcome contract](../../../reference/cli/command-permissions.md#confinement-in-auto-and-the-escalation-card).
 14. **A14** No render path spawns; `peek()` does no work.
 15. **A15** The diff adds no npm dependency, no lockfile line, only the native adapter inspection and its tests under ADR-0163, with no new Cargo dependency.
 16. **A16** On Windows no wrapper is searched or spawned and every surface says `unavailable` with its reason; the runbook rows exist.

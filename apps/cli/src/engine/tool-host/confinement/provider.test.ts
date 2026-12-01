@@ -38,6 +38,49 @@ afterEach(async () => {
 });
 
 describe('session confinement admission', () => {
+  it('uses the original confined budget through preparation and the final wrapper check', async () => {
+    let now = 1000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const cleanup = vi.fn(() => Promise.resolve());
+    const active = { kind: 'active', mechanism: 'bubblewrap', version: 'fixture' } as const;
+    const confinement: SessionConfinement = {
+      detect: () => Promise.resolve(active),
+      peek: () => active,
+      wrap: (request) => {
+        now += 75;
+        return Promise.resolve({
+          ...request,
+          mechanism: 'bubblewrap',
+          cleanup,
+          recheck: () => {
+            now += 30;
+          },
+        });
+      },
+      startFailed: vi.fn(),
+      close: () => Promise.resolve(),
+    };
+    try {
+      const marker = join(workspace, 'written');
+      const host = createNodeProcessCapability({ workspaceDir: workspace, confinement });
+      const prepared = await host.prepareCommand?.(
+        process.execPath,
+        ['-e', 'require("node:fs").writeFileSync(process.argv[1], "fixture")', marker],
+        {},
+        { timeoutMs: 100 },
+      );
+      if (prepared === undefined) throw new Error('Expected prepared command.');
+      await expect(prepared.dispatch(undefined, { kind: 'require' })).rejects.toMatchObject({
+        reason: 'confinement_start_failed',
+      });
+      await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(cleanup).toHaveBeenCalledOnce();
+      expect(confinement.startFailed).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it.skipIf(process.platform !== 'linux')(
     'keeps a workspace with external invocation roots on the ordinary approval path',
     async () => {

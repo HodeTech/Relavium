@@ -8,14 +8,12 @@ import { throwIfAborted } from '../errors.js';
 import { isProtectedPath } from '../fs.js';
 import {
   LinuxWorkspaceUnsupportedError,
+  MAX_LINUX_OUTPUT_FILES,
   matchesLinuxLowerTree,
   sameLinuxFileVersion,
   type LinuxLowerTree,
   type LinuxOverlayChange,
 } from './linux-worktree.js';
-
-// Each native preparation holds filesystem evidence until the entire plan is admitted.
-const MAX_PREPARED_FILES = 64;
 
 function conflict(): Error {
   return new Error('The workspace changed while the confined command was running.');
@@ -38,7 +36,7 @@ export async function publishLinuxChanges(
   signal?: AbortSignalLike,
 ): Promise<void> {
   if (changes.length === 0) return;
-  if (changes.length > MAX_PREPARED_FILES)
+  if (changes.length > MAX_LINUX_OUTPUT_FILES)
     throw new LinuxWorkspaceUnsupportedError(
       'The confined output contains too many changed files.',
     );
@@ -104,6 +102,7 @@ export async function publishLinuxChanges(
       ready.push({ change, prepared });
       if (prepared.before !== change.before) throw conflict();
     }
+    if (!(await matchesLinuxLowerTree(lower, signal))) throw conflict();
     for (const { change, prepared } of ready) {
       throwIfAborted(signal, 'Confinement workspace publication cancelled.');
       await assertParents(change.path);

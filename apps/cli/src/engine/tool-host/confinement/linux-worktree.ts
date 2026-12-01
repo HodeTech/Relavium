@@ -12,6 +12,7 @@ const MAX_DEPTH = 64;
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const MAX_TREE_BYTES = 512 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+export const MAX_LINUX_OUTPUT_FILES = 64;
 // Linux O_PATH obtains an identity without opening the underlying device or file for I/O.
 export const LINUX_OPEN_PATH = 0o10000000 | constants.O_NOFOLLOW;
 
@@ -341,6 +342,7 @@ export async function inspectLinuxUpperTree(
       }
     },
     file: async (path, handle, version) => {
+      if (changes.length >= MAX_LINUX_OUTPUT_FILES) throw unverified();
       const before = lower.entries.get(path);
       if (
         version.uid !== expectedRoot.uid ||

@@ -784,13 +784,41 @@ Where [OS confinement](../../decisions/0156-commands-run-confined-by-the-operati
 3. **Unavailable means today's matrix, visibly:** the `auto` column without "+ confinement", with the indicator on `/permissions`, in the `/mode` popup's text and in `/doctor`.
 4. **The escalation card.** For a C3 `network`, `install` or `privilege` command (it needs to leave the confinement), and for a confined run that failed with a closed denial signature (the reactive offer of unit 8: the network, a write outside the workspace, a write to `.git`), the card is the ordinary command card and one warning row, `⚠ This command needs to leave confinement: <network | elevated rights | …>. Allow once only.` (the reactive form reads `⚠ It may need to leave confinement: …`; the words are [unit 8 section 2.3](../../roadmap/phases/mvp-5/unit-8-os-confinement.md)'s). Its `Asked because:` row is the command's own `c3_*` code on the proactive card (`c3_network`, `c3_install`, `c3_privilege`) and `needs more than the confinement allows` (`escalation`) on the reactive card only. It is answered **Once only** and **never remembered**: no session, remember or kind answer is offered. An approved escalation runs with confinement `none`. A C3 whose reason does not leave the confinement (a carrier, a destructive command inside the workspace) gets the ordinary C3 card (`c3_carrier`, `c3_destructive`) and its approval runs as today. F and a command naming a protected path keep their ordinary cards.
 5. **Inside the confinement `.git`, `.relavium` and the instruction files are read-only** for the command, so a confined command cannot plant the files that steer the next session; the git verbs that write `.git` and are C2 (`commit`, `merge`, `tag`, plain `stash` (push, pop, apply, list) and plain `branch` (create, list)) fail confined and reach the person through the reactive offer above; `checkout`, `rebase`, `reset`, `clean`, `restore`, `branch -D`, `stash drop` and `gc` are C3 `destructive` ([the C3 table](#the-c3-table)) and get their ordinary Once-only card.
-6. **Writes by confined commands are real and not undone** (undo covers the agent's file tools only). A Seatbelt command can delete workspace files. The Linux candidate checks its private output before publishing eligible regular files. Deletes and renames refuse the Linux change plan. The bound is the workspace, and version control is the recovery.
+6. **Writes by confined commands are real and not undone** (undo covers the agent's file tools only). A Seatbelt command can delete workspace files. The Linux candidate checks its private output before publishing eligible regular files. An output that deletes or renames an existing workspace entry refuses the Linux change plan. The bound is the workspace, and version control is the recovery.
 
-A confined command that exits non-zero gets **one fixed line appended after its stderr** so the model can tell a confinement refusal from a program fault: `[host: this command ran with OS confinement: no network, writes only in the workspace and a private temporary directory]`; it is information, never an input to any decision.
+A confined command with a verified outcome that exits non-zero gets **one fixed line appended after its stderr** so the model can tell a confinement refusal from a program fault: `[host: this command ran with OS confinement: no network, writes only in the workspace and a private temporary directory]`; it is information, never an input to any decision.
+If Linux publication cannot be confirmed, the attempt reports that the command ran but its workspace changes could not be confirmed. The tool journal retains the uncertain outcome. The host does not offer an automatic retry of that attempt.
 A command the person approved or remembered runs as approved, so a remembered command that needs the network keeps working. A C2 command that nothing approved and that needs more than the confinement allows fails confined; with a denial signature the person is offered once, through the escalation card, to run it again unconfined *(unit 8's reactive offer, proposed — OD-U8-2 of ADR-0156)*; otherwise the recourse is `ask` or `accept-edits` for it (a card, run as approved), the `!` escape, or the setting `off`
 (a per-command "run outside confinement" grant is OD-U8-7 of ADR-0156).
 
-**Where confinement is shown** (the words are [unit 8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) §2's, within the popups' row budget; the closed reasons are its §3.3's): the `/doctor` check `confinement` (`active, Seatbelt`, `active, bubblewrap <version>`, `unavailable, bubblewrap is not installed`, `unavailable, this system refuses user namespaces`, `unavailable, Windows has no supported confinement yet`, `off, turned off in your settings`); one section in the `/permissions` popup between its mode note and the lists (`Confinement · on · macOS Seatbelt` with the body `No network. Writes only in this workspace and the session's scratch folder. A command that needs more asks first, once, and is never remembered.`, `Confinement · unavailable` with `Not confined: <reason>. Auto asks about commands. /doctor has the details.`, or `Confinement · off` with `Turned off in your settings. Commands run as you approve them.`); the mode note of that popup, which for `auto` with confinement active reads `Auto runs commands confined, or as you approved them.` in place of the mode sentence (the Session sentence stays its own row, [above](#permissions-kinds-tools-and-decisions)); and the clause in the `/mode` popup's text for `auto` ([chat-session.md](chat-session.md#4-the-mode-text-when-os-confinement-is-active)).
+**Where confinement is shown** (the words are [unit 8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) §2's, within the popups' row budget; the [availability reference](#confinement-availability) owns the closed reasons): the `/doctor` check `confinement` (`active, Seatbelt`, `active, bubblewrap <version>`, `unavailable, bubblewrap is not installed`, `unavailable, this system refuses user namespaces`, `unavailable, Windows has no supported confinement yet`, `off, turned off in your settings`); one section in the `/permissions` popup between its mode note and the lists (`Confinement · on · macOS Seatbelt` with the body `No network. Writes only in this workspace and the session's scratch folder. A command that needs more asks first, once, and is never remembered.`, `Confinement · unavailable` with `Not confined: <reason>. Auto asks about commands. /doctor has the details.`, or `Confinement · off` with `Turned off in your settings. Commands run as you approve them.`); the mode note of that popup, which for `auto` with confinement active reads `Auto runs commands confined, or as you approved them.` in place of the mode sentence (the Session sentence stays its own row, [above](#permissions-kinds-tools-and-decisions)); and the clause in the `/mode` popup's text for `auto` ([chat-session.md](chat-session.md#4-the-mode-text-when-os-confinement-is-active)).
+
+### Confinement availability
+
+`/doctor`, `/mode` and `/permissions` use this closed vocabulary. Unavailable
+facilities keep the existing approval path. Home describes readiness for a new
+chat. An open chat shows its own confinement result.
+
+| Reason | Words on the existing surfaces |
+|---|---|
+| `bubblewrap-missing` | bubblewrap is not installed |
+| `linux-publication-pending` | Linux workspace publication is still being verified |
+| `linux-workspace-output` | Linux could not verify the workspace changes |
+| `macos-version` | macOS 15 or later is required for confinement |
+| `macos-version-unknown` | the macOS version could not be verified |
+| `nested-sandbox` | this process is already inside a sandbox |
+| `overlay-unavailable` | bubblewrap does not support the required copy-on-write workspace |
+| `platform` | this platform has no supported confinement |
+| `probe-failed` | a test run under confinement failed |
+| `qualification-pending` | confinement verification is pending on this platform |
+| `seatbelt-missing` | sandbox-exec is missing |
+| `start-failed` | confinement stopped working this session |
+| `userns-denied` | this system refuses user namespaces |
+| `windows-platform` | Windows has no supported confinement yet |
+| `workspace-extra-roots` | extra filesystem roots are unavailable inside Linux confinement |
+| `workspace-protection` | the protected workspace paths could not be checked |
+| `workspace-too-broad` | the workspace is your home folder or its ancestor |
+| `disabled` (off) | turned off in your settings |
 
 ### The instruction-path write floor
 

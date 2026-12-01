@@ -842,7 +842,8 @@ async function linuxProbeFailure(stderr: string): Promise<Unavailable> {
 }
 
 interface Qualification {
-  readonly mechanism: Mechanism;
+  // Linux needs effective mount and workspace writer evidence before production admission.
+  readonly mechanism: 'seatbelt';
   readonly arch: string;
   readonly kernel: string;
   readonly version: string;
