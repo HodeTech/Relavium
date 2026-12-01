@@ -1643,3 +1643,42 @@ filesystem shard. The corrections keep the evidence bounds and split the same
 filesystem cohort over three shards. With the updated offline chat fixture, the
 exact downloaded tarball passed 177 bootstrap checks and all ten installed smoke
 cases locally on macOS ARM64 with Node 24.22.3. The hosted recheck remains due.
+
+### U8 second copy-on-write review
+
+The fresh independent review confirmed the normal approval path for unsupported
+executables and the journal treatment when a command's output cannot be
+confirmed. The card now names the unsupported toolchain. An incomplete wrapper
+receipt stops the session's confinement while preserving the unknown command
+outcome. Typed Git refuses an unsupported confined route before launch. The
+wrapper's file identity is checked across detection and before launch. Linux
+checks the installed metadata adapter before it reports the candidate active.
+
+Linux output preflight now checks every proposed file and replacement preimage
+before the first host write. Files whose parent already exists retain the
+original native preparation during new-file publication. A separate review
+found that the existing native mkdir receipt cannot yet prove the identity of
+the newly created directory at the instant its name becomes visible. The
+candidate now refuses directory output before publication. The earlier
+successful directory fixture is evidence of the ordinary outcome only.
+
+Credential exclusions combine the file-tool floor with confinement's
+operator-home policy. Capture checks mount identity. Eight-file batches retain
+descriptor checks while reducing the median fresh 5,000-file capture from
+1,885.39 ms to 383.75 ms in a three-pair Debian ARM64 sample. Warm revalidation
+in that sample stayed within 10.62 ms p95. The measurement does not include
+the CLI command or output publication. Linux preparation and publication now
+receive the attempt budget and signal.
+
+An integration sample under concurrent host test load used 100 alternating
+CLI Node pairs on the same 5,001-file Debian fixture. It measured 41.46 ms
+added warm p95. The first scoped invocation took 1,086.49 ms. Twelve
+invocations after an input edit measured 1,072.01 ms median and 1,299.40 ms
+p95. Release measurements and the G3 qualification decision remain separate.
+
+Linux overlay metadata, complete supported toolchain coverage and production
+qualification remain open. The second corrected local gate passed lint, type checks,
+workspace tests and build. The CLI ran 30,179 passing tests and 34 skips.
+The [first hosted recheck](https://github.com/HodeTech/Relavium/actions/runs/46660770949)
+also caught two guards that still expected two filesystem shards. The local
+gate and the workflow assertion now both require the same three shards.

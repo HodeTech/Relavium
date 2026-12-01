@@ -698,6 +698,7 @@ computed, **never from model text** (S9); when several apply the **first row of 
 | `auto_remembered_stale` | `remembered, but files changed since` | a stale grant, `auto` |
 | `auto_repo_allowlist` | `the repository lists it; in auto only your own approval counts` | the allowlist admits it, no grant |
 | `auto_first_verify` | `first verify command this session` | C1, kind never granted |
+| `auto_unverified_toolchain` | `this toolchain is unavailable inside OS confinement` | an unrecognised C2 command in `auto` whose executable lacks a verified Linux runtime mapping while the session can still confine other commands |
 | `auto_no_confinement` | `OS confinement is unavailable here, so auto asks` | an **unrecognised C2** command in `auto` where confinement is unavailable (a closed unavailable reason, a failure after the session began and a workspace too broad included; not the operator's `off`), when no code above applies; it **replaces** `auto_command_unknown` there |
 | `auto_command_unknown` | `auto asks about commands it was not told to trust` | C2 in `auto`, last (where confinement is unavailable the row above shows instead) |
 | `mode_accept_edits` | `accept-edits applies file edits only` | a non-`fs_write` action in `accept-edits` |
