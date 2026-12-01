@@ -15,9 +15,13 @@ export const LINUX_NPM_LAUNCHER = '/usr/local/bin/npm';
 export const LINUX_NPM_ENV = '/usr/bin/env';
 
 const RUNTIME_ROOT_ENTRIES = new Set(['bin', 'lib', 'node_modules', 'package.json']);
-// The measured npm 10.9.8 package. Include names, kinds, executable bits and content proofs.
-const NPM_VERSION = '10.9.8';
-const NPM_RUNTIME_INVENTORY = '60a0a70dacb2d8db7957b840fb672a4dcc35509c9b571b92df886d6c0c2b6406';
+// Measured installed packages. Each inventory covers names, kinds, executable bits and content.
+const NPM_RUNTIME_INVENTORIES = new Map([
+  ['10.5.1', '5854b0135fd2a983666e373eae89061f38fb163ef83124eb071c7d2b2fbb6a9b'],
+  ['10.9.2', '9d9c503446ed26a7fe2373f433dbb29973028b4ca12f9fe198ae07c9576225a7'],
+  ['10.9.8', '60a0a70dacb2d8db7957b840fb672a4dcc35509c9b571b92df886d6c0c2b6406'],
+  ['11.19.1', 'e1b4f7f5b96545bda4ea8de26d5ccd4b825b9ac436b62888d3ebfc5f43848f23'],
+]);
 const SOURCE_BATCH = 64;
 const PREPARATION_MS = 3_000;
 const OPEN_DIRECTORY = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
@@ -55,7 +59,8 @@ export async function hasLinuxNpmProfile(): Promise<boolean> {
       'name' in manifest &&
       manifest.name === 'npm' &&
       'version' in manifest &&
-      manifest.version === NPM_VERSION
+      typeof manifest.version === 'string' &&
+      NPM_RUNTIME_INVENTORIES.has(manifest.version)
     );
   } finally {
     await handle.close();
@@ -87,7 +92,7 @@ export async function prepareLinuxNpmRuntime(anchor: string) {
       const executable = entry.type === 'file' && (entry.version.mode & 0o111n) !== 0n;
       inventory.update(JSON.stringify([path, entry.type, executable, entry.visible[4]]) + '\n');
     }
-    if (inventory.digest('hex') !== NPM_RUNTIME_INVENTORY)
+    if (![...NPM_RUNTIME_INVENTORIES.values()].includes(inventory.digest('hex')))
       throw new Error('The installed npm package does not match the verified inventory.');
     const launcher = await readFile(join(tree.directory, 'bin/npm-cli.js'), 'utf8');
     if (!launcher.startsWith('#!/usr/bin/env node\n'))
