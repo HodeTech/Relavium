@@ -704,7 +704,8 @@ async function dispatch(
             cause instanceof ToolPreparationError &&
             (prepared?.targets !== undefined ||
               ((cause.reason === 'confinement_start_failed' ||
-                cause.reason === 'confinement_start_cancelled') &&
+                cause.reason === 'confinement_start_cancelled' ||
+                cause.reason === 'confinement_release_declined') &&
                 preparedCommand !== undefined &&
                 commandDisposition?.kind === 'require'))
           ) {
@@ -712,6 +713,10 @@ async function dispatch(
             // mutation, including a native refusal that proves it never ran.
             if (tier !== undefined) await discardQuietly(ctx, def.id);
             effectDispatched = false;
+            if (cause.reason === 'confinement_release_declined') {
+              dispatchStarted = false;
+              throw new ToolDeniedByUserError(def.id, 'user_rejected', cause.message);
+            }
             if (cause.reason === 'confinement_start_cancelled')
               throw new ToolCancelledError(def.id, cause);
             throw new ToolExecutionError(def.id, cause.message, undefined, {

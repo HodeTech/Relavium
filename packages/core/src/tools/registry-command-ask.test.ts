@@ -58,10 +58,15 @@ function context(
 }
 
 describe('an allowlist miss under an approval regime reaches the host (ADR-0118 §1)', () => {
-  it.each(['confinement_start_failed', 'confinement_start_cancelled'] as const)(
+  it.each([
+    'confinement_start_failed',
+    'confinement_start_cancelled',
+    'confinement_release_declined',
+  ] as const)(
     'discards an attempt that provably did not start under confinement (%s)',
     async (reason) => {
       let dispatches = 0;
+      const controller = new AbortController();
       const host: ToolHost = {
         process: {
           spawn: () => Promise.reject(new Error('Expected prepared command dispatch.')),
@@ -70,8 +75,10 @@ describe('an allowlist miss under an approval regime reaches the host (ADR-0118 
               facts: { cwd: '/fixture', executableTrusted: true, operands: 'admitted' },
               dispatch: (_signal, disposition) => {
                 dispatches += 1;
-                if (disposition?.kind === 'require')
+                if (disposition?.kind === 'require') {
+                  if (reason === 'confinement_release_declined') controller.abort();
                   return Promise.reject(new ToolPreparationError(reason));
+                }
                 return Promise.resolve({
                   exitCode: 0,
                   stdout: 'released',
@@ -90,14 +97,18 @@ describe('an allowlist miss under an approval regime reaches the host (ADR-0118 
           commandDisposition: { kind: 'require' },
         }),
       );
-      await expect(registry.dispatch(command, initial)).rejects.toMatchObject(
+      await expect(
+        registry.dispatch(command, { ...initial, signal: controller.signal }),
+      ).rejects.toMatchObject(
         reason === 'confinement_start_cancelled'
           ? { code: 'cancelled' }
-          : {
-              recoverable: true,
-              retryable: false,
-              message: 'The command was not run: OS confinement could not start.',
-            },
+          : reason === 'confinement_release_declined'
+            ? { code: 'tool_denied', reason: 'user_rejected', recoverable: true }
+            : {
+                recoverable: true,
+                retryable: false,
+                message: 'The command was not run: OS confinement could not start.',
+              },
       );
       await registry.dispatch(command, {
         ...initial,
@@ -122,6 +133,10 @@ describe('an allowlist miss under an approval regime reaches the host (ADR-0118 
         admitted = false;
         return Promise.resolve(true);
       };
+      const approveToolchain = async () => {
+        await approve();
+        return 'approve' as const;
+      };
       const initial = context([], () =>
         Promise.resolve({
           outcome: 'approve',
@@ -129,7 +144,7 @@ describe('an allowlist miss under an approval regime reaches the host (ADR-0118 
             kind: 'require',
             ...(kind === 'escalation'
               ? { offerRelease: approve }
-              : { offerToolchainRelease: approve }),
+              : { offerToolchainRelease: approveToolchain }),
           },
         }),
       );
@@ -141,14 +156,21 @@ describe('an allowlist miss under an approval regime reaches the host (ADR-0118 
             Promise.resolve({
               facts: { cwd: '/fixture', executableTrusted: true, operands: 'admitted' },
               dispatch: async (_signal, disposition) => {
+                if (disposition?.kind === 'release') return { ...confinedResult, exitCode: 0 };
                 if (disposition?.kind !== 'require')
                   throw new Error('Expected required confinement.');
                 const approved =
                   kind === 'escalation'
                     ? await disposition.offerRelease?.(confinedResult)
-                    : await disposition.offerToolchainRelease?.();
+                    : (await disposition.offerToolchainRelease?.()) === 'approve';
                 if (approved) {
-                  disposition.beforeRelease?.();
+                  try {
+                    disposition.beforeRelease?.();
+                  } catch (cause) {
+                    if (kind === 'toolchain')
+                      throw new ToolPreparationError('confinement_start_failed');
+                    throw cause;
+                  }
                   reran = true;
                 }
                 return confinedResult;
@@ -164,9 +186,20 @@ describe('an allowlist miss under an approval regime reaches the host (ADR-0118 
             if (!admitted) throw new Error('Live admission expired.');
           },
         }),
-      ).rejects.toMatchObject({ recoverable: false, retryable: false });
+      ).rejects.toMatchObject({ recoverable: kind === 'toolchain', retryable: false });
       expect(admitted).toBe(false);
       expect(reran).toBe(false);
+      if (kind === 'toolchain') {
+        await expect(
+          registry.dispatch(call('cat', ['fixture']), {
+            ...initial,
+            approval: {
+              confirm: () =>
+                Promise.resolve({ outcome: 'approve', commandDisposition: { kind: 'release' } }),
+            },
+          }),
+        ).resolves.toBeDefined();
+      }
     },
   );
 
