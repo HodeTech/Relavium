@@ -88,6 +88,7 @@ export class ToolDeniedByUserError extends ToolDispatchError {
   readonly denialClass: ToolDenialClass;
   /** The explanation the host supplied (the user's typed words, or the mode's fixed label). Untrusted display text. */
   readonly explanation: string | undefined;
+  readonly steer: 'file_ops_use_typed_tools' | undefined;
   /** `true` when the engine refused a repeat of an invocation the user already declined this turn (ADR-0117 §3). */
   readonly repeated: boolean;
 
@@ -98,6 +99,7 @@ export class ToolDeniedByUserError extends ToolDispatchError {
     detail?: {
       readonly denialClass?: ToolDenialClass;
       readonly explanation?: string;
+      readonly steer?: 'file_ops_use_typed_tools';
       readonly repeated?: boolean;
       /**
        * Keep this refusal fatal even though a decision made it: a consent AUTHORITY that was revoked mid-turn
@@ -113,6 +115,7 @@ export class ToolDeniedByUserError extends ToolDispatchError {
     this.reason = reason;
     this.denialClass = detail?.denialClass ?? 'user';
     this.explanation = detail?.explanation;
+    this.steer = detail?.steer;
     this.repeated = detail?.repeated === true;
   }
 }

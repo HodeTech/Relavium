@@ -230,7 +230,7 @@ describe('ToolRegistry — happy path and outcome shape', () => {
     expect(reg.has('read_file')).toBe(true);
     expect(reg.has('nope')).toBe(false);
     expect(reg.list()).toEqual(BUILTIN_TOOL_IDS);
-    expect(reg.list()).toHaveLength(22);
+    expect(reg.list()).toHaveLength(25);
   });
 
   it('keeps the names, paths and result of both skill tools out of observers', async () => {
@@ -597,6 +597,7 @@ describe('governedAction — the authoritative engine confirm-floor classifier (
       command: 'ls',
       args: [] as string[],
       path: 'p.txt',
+      from: 'p.txt',
       url: 'https://example.com',
     };
     const governed: Record<string, string> = {};
@@ -609,6 +610,9 @@ describe('governedAction — the authoritative engine confirm-floor classifier (
     expect(governed).toEqual({
       write_file: 'fs_write',
       edit_file: 'fs_write',
+      make_directory: 'fs_write',
+      move_file: 'fs_write',
+      delete_file: 'fs_write',
       run_command: 'process',
       http_request: 'egress',
       web_search: 'egress',
@@ -681,6 +685,69 @@ describe('ToolRegistry — per-tool approval (ADR-0057 EA3)', () => {
     );
     expect(out.events.result.success).toBe(true);
     expect(writeFile).toHaveBeenCalledOnce();
+  });
+
+  it('offers every move operand and host-only coverage before structural dispatch', async () => {
+    const prepareStructural = vi.fn(() =>
+      Promise.resolve({
+        preview: { kind: 'operation' as const, fields: [] },
+        coverage: { state: 'uncovered' as const, reason: 'store_full' as const },
+        targets: ['/checked/source', '/checked/destination'],
+        execute: () => Promise.resolve({ from: 'source', to: 'destination', bytes: 1 }),
+        release: () => undefined,
+      }),
+    );
+    const { host } = hostWithWriteSpy();
+    const fs = host.fs;
+    if (fs === undefined) throw new Error('fixture must have a filesystem');
+    const registry = createToolRegistry({
+      tools: BUILTIN_TOOLS,
+      host: { ...host, fs: { ...fs, prepareStructural } },
+    });
+    const confirm = approving();
+    const move = call('move_file', { from: './source', to: './destination' });
+
+    await expect(registry.dispatch(move, ctx())).rejects.toBeInstanceOf(ToolUnavailableError);
+    expect(prepareStructural).not.toHaveBeenCalled();
+    const output = await registry.dispatch(move, ctx({ approval: { confirm } }));
+    expect(output.output).toEqual({ from: 'source', to: 'destination', bytes: 1 });
+    expect(confirm.mock.calls[0]?.[0]).toMatchObject({
+      preview: { path: './source' },
+      coverage: { state: 'uncovered', reason: 'store_full' },
+      targets: ['./source', './destination', '/checked/source', '/checked/destination'],
+    });
+  });
+
+  it('does not commit a mutation callback for an existing-directory no-op', async () => {
+    const { host } = hostWithWriteSpy();
+    const fs = host.fs;
+    if (fs === undefined) throw new Error('fixture must have a filesystem');
+    const registry = createToolRegistry({
+      tools: BUILTIN_TOOLS,
+      host: {
+        ...host,
+        fs: {
+          ...fs,
+          prepareStructural: () =>
+            Promise.resolve({
+              preview: { kind: 'operation', fields: [] },
+              coverage: { state: 'covered' },
+              targets: ['/checked'],
+              execute: () => Promise.resolve({ path: 'checked', created: false }),
+              release: () => undefined,
+            }),
+        },
+      },
+    });
+    const onDispatchSucceeded = vi.fn();
+    const output = await registry.dispatch(
+      call('make_directory', { path: './checked' }),
+      ctx({
+        approval: { confirm: () => Promise.resolve({ outcome: 'approve', onDispatchSucceeded }) },
+      }),
+    );
+    expect(output.output).toEqual({ path: 'checked', created: false });
+    expect(onDispatchSucceeded).not.toHaveBeenCalled();
   });
 
   it('prompts a governed write under the approval regime and dispatches on approve, with an fs_write preview', async () => {

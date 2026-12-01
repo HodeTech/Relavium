@@ -609,6 +609,7 @@ async function dispatch(
           ctx,
           preview === undefined ? undefined : Object.freeze({ callId, preview }),
           preparedCommand?.facts,
+          prepared,
         );
         onDispatchSucceeded = decision?.onDispatchSucceeded;
         if (tier !== undefined) {
@@ -676,7 +677,7 @@ async function dispatch(
           await settleCommitted(ctx, def.id, bounded, outputMapped, outputMapping);
         throwIfAborted(ctx, def.id);
         // Provisional always authority is committed only once a real non-replay call succeeds.
-        onDispatchSucceeded?.();
+        if (prepared?.didMutate?.() !== false) onDispatchSucceeded?.();
       } else {
         const retained: ReplayEnvelope = replayed;
         outputMapped = retained.outputMapping === null ? retained.value : retained.mapped;
@@ -956,6 +957,7 @@ async function confirmDispatch(
   ctx: ToolDispatchContext,
   live?: ToolApprovalLiveContext,
   preparedCommand?: PreparedCommandFacts,
+  prepared?: ToolPreparedCall,
 ): Promise<Extract<ToolApprovalDecision, { outcome: 'approve' }> | undefined> {
   const approval = ctx.approval;
   if (approval === undefined) {
@@ -983,6 +985,12 @@ async function confirmDispatch(
     preview: previewFor(action, target),
     ...commandRequestFields(action, target, ctx),
     ...(action === 'process' && preparedCommand !== undefined ? { preparedCommand } : {}),
+    ...(action === 'fs_write' && prepared?.coverage !== undefined
+      ? { coverage: Object.freeze({ ...prepared.coverage }) }
+      : {}),
+    ...(action === 'fs_write' && prepared?.targets !== undefined
+      ? { targets: Object.freeze([...prepared.targets]) }
+      : {}),
     // The same field selection, UNSCRUBBED, for CLASSIFICATION only (see the field's own doc). In-process:
     // it never reaches the event, so `preview` stays the one thing crossing the observability boundary.
     unredactedPreview: rawPreviewFor(action, target),
@@ -1024,6 +1032,7 @@ async function confirmDispatch(
         : ' by the user';
     throw new ToolDeniedByUserError(def.id, 'user_rejected', `tool \`${def.id}\` denied${why}`, {
       denialClass: decision.denialClass ?? 'user',
+      ...(decision.steer === 'file_ops_use_typed_tools' ? { steer: decision.steer } : {}),
       ...(decision.reason !== undefined && decision.reason.length > 0
         ? { explanation: decision.reason }
         : {}),

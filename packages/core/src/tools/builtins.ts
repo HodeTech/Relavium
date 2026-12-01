@@ -87,6 +87,8 @@ import {
   type PreparedCommand,
   type ToolPreparedCall,
   type FsPrepareWriteRequest,
+  type FsStructuralRequest,
+  type FsStructuralResult,
 } from './types.js';
 
 /* ------------------------------------------------------------------------------------------------ *
@@ -695,6 +697,100 @@ const editFileTool = defineBuiltin({
       'edit_file',
     ),
   dispatch: () => Promise.reject(new ToolUnavailableError('edit_file', 'fs.prepareWrite')),
+});
+
+async function prepareStructuralFile(
+  request: FsStructuralRequest,
+  host: ToolHost,
+  ctx: ToolDispatchContext,
+  toolId: ToolId,
+): Promise<ToolPreparedCall<FsStructuralResult>> {
+  // Unlike the established content tools, these operations require an interactive
+  // approval regime even when a non-chat host happens to implement the method.
+  if (ctx.approval?.confirm === undefined || host.fs?.prepareStructural === undefined) {
+    throw new ToolUnavailableError(toolId, 'fs.prepareStructural');
+  }
+  const prepared = await host.fs.prepareStructural(request, ctx.signal);
+  const operands = request.kind === 'move' ? [request.from, request.to] : [request.path];
+  let mutated = false;
+  return {
+    preview: prepared.preview,
+    coverage: prepared.coverage,
+    targets: [...new Set([...operands, ...prepared.targets])],
+    didMutate: () => mutated,
+    async dispatch(dispatchCtx) {
+      const result = await prepared.execute(dispatchCtx.signal, dispatchCtx.hostCallOptions);
+      mutated = !('created' in result) || result.created;
+      return result;
+    },
+    release: () => prepared.release(),
+  };
+}
+
+const StructuralPath = utf8String(4096, 1);
+const STRUCTURAL_PATH_PARAM = {
+  type: 'string',
+  minLength: 1,
+  maxLength: 4096,
+  description: 'Path within the host-authorized roots, at most 4,096 UTF-8 bytes.',
+};
+const StructuralPathArgs = z.object({ path: StructuralPath }).strict();
+const STRUCTURAL_PATH_SCHEMA = {
+  type: 'object',
+  properties: { path: STRUCTURAL_PATH_PARAM },
+  required: ['path'],
+  additionalProperties: false,
+};
+
+const makeDirectoryTool = defineBuiltin({
+  id: 'make_directory',
+  description:
+    'Create a directory and its missing parents within the authorized roots. An existing directory is unchanged. Prefer this to a shell command.',
+  args: StructuralPathArgs,
+  llmVisibleParams: STRUCTURAL_PATH_SCHEMA,
+  policy: FS_WRITE_POLICY,
+  policyTarget: (args) => ({ path: args.path }),
+  effect: () => 3,
+  requiresFsMethod: 'prepareStructural',
+  prepare: (args, host, ctx) =>
+    prepareStructuralFile({ kind: 'mkdir', path: args.path }, host, ctx, 'make_directory'),
+  dispatch: () =>
+    Promise.reject(new ToolUnavailableError('make_directory', 'fs.prepareStructural')),
+});
+
+const moveFileTool = defineBuiltin({
+  id: 'move_file',
+  description:
+    'Move one regular file on the same filesystem to a vacant destination with an existing parent. Prefer this to a shell command.',
+  args: z.object({ from: StructuralPath, to: StructuralPath }).strict(),
+  llmVisibleParams: {
+    type: 'object',
+    properties: { from: STRUCTURAL_PATH_PARAM, to: STRUCTURAL_PATH_PARAM },
+    required: ['from', 'to'],
+    additionalProperties: false,
+  },
+  policy: FS_WRITE_POLICY,
+  policyTarget: (args) => ({ path: args.from }),
+  effect: () => 3,
+  requiresFsMethod: 'prepareStructural',
+  prepare: (args, host, ctx) =>
+    prepareStructuralFile({ kind: 'move', from: args.from, to: args.to }, host, ctx, 'move_file'),
+  dispatch: () => Promise.reject(new ToolUnavailableError('move_file', 'fs.prepareStructural')),
+});
+
+const deleteFileTool = defineBuiltin({
+  id: 'delete_file',
+  description:
+    'Delete one regular file without following symbolic links or removing directories. Prefer this to a shell command.',
+  args: StructuralPathArgs,
+  llmVisibleParams: STRUCTURAL_PATH_SCHEMA,
+  policy: FS_WRITE_POLICY,
+  policyTarget: (args) => ({ path: args.path }),
+  effect: () => 3,
+  requiresFsMethod: 'prepareStructural',
+  prepare: (args, host, ctx) =>
+    prepareStructuralFile({ kind: 'delete', path: args.path }, host, ctx, 'delete_file'),
+  dispatch: () => Promise.reject(new ToolUnavailableError('delete_file', 'fs.prepareStructural')),
 });
 
 const listDirectoryTool = defineBuiltin({
@@ -1591,6 +1687,9 @@ export const BUILTIN_TOOLS: readonly ToolDef[] = [
   findFilesTool,
   writeFileTool,
   editFileTool,
+  makeDirectoryTool,
+  moveFileTool,
+  deleteFileTool,
   listDirectoryTool,
   runCommandTool,
   gitStatusTool,

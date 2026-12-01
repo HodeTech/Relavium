@@ -479,7 +479,8 @@ function isRecoverableToolError(err: ToolDispatchError, limits: AgentTurnLimits)
 
 /** The fixed model-facing text for a refusal that returns to the model (ADR-0117 §2–§3). */
 function deniedResultText(err: ToolDeniedByUserError): string {
-  return err.repeated ? REPEATED_DENIAL_TEXT : denialResultText(err.denialClass, err.explanation);
+  if (err.repeated) return REPEATED_DENIAL_TEXT;
+  return denialResultText(err.denialClass, err.explanation, err.steer);
 }
 
 /**

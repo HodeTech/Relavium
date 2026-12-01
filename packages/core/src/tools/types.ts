@@ -296,8 +296,44 @@ export interface FsPreparedWrite {
   execute(signal?: AbortSignalLike, options?: ToolHostCallOptions): Promise<FileWritten>;
   release(): void | Promise<void>;
 }
+
+export type FsStructuralRequest =
+  | { readonly kind: 'mkdir'; readonly path: string }
+  | { readonly kind: 'move'; readonly from: string; readonly to: string }
+  | { readonly kind: 'delete'; readonly path: string };
+
+export type UndoCoverage =
+  | { readonly state: 'covered' }
+  | {
+      readonly state: 'uncovered';
+      readonly reason:
+        | 'file_over_8_mib'
+        | 'undo_off'
+        | 'store_full'
+        | 'store_unavailable'
+        | 'metadata_unverified';
+    };
+
+export type FsStructuralResult =
+  | { readonly path: string; readonly created: boolean }
+  | { readonly from: string; readonly to: string; readonly bytes: number }
+  | { readonly path: string; readonly bytes: number };
+
+/** Host-checked operation; native handles remain in the closures. */
+export interface FsPreparedStructural {
+  readonly preview: ToolPreview;
+  readonly coverage: UndoCoverage;
+  readonly targets: readonly string[];
+  execute(signal?: AbortSignalLike, options?: ToolHostCallOptions): Promise<FsStructuralResult>;
+  release(): void | Promise<void>;
+}
+
 export interface ToolPreparedCall<Result = unknown> {
   readonly preview: ToolPreview;
+  readonly coverage?: UndoCoverage;
+  readonly targets?: readonly string[];
+  /** The successful structural call actually changed the filesystem. */
+  readonly didMutate?: () => boolean;
   dispatch(ctx: ToolDispatchContext): Promise<Result>;
   release(): void | Promise<void>;
 }
@@ -324,6 +360,10 @@ export type ToolLiveObserver = (event: ToolLiveEvent) => void;
 
 export interface FsCapability {
   prepareWrite?(request: FsPrepareWriteRequest, signal?: AbortSignalLike): Promise<FsPreparedWrite>;
+  prepareStructural?(
+    request: FsStructuralRequest,
+    signal?: AbortSignalLike,
+  ): Promise<FsPreparedStructural>;
   readFile(path: string, opts: FsReadOpts, signal?: AbortSignalLike): Promise<FileRead>;
   writeFile(
     path: string,
@@ -610,6 +650,10 @@ export interface ToolApprovalRequest {
   readonly commandAdmitted?: boolean;
   /** Independent host data for this attempt. The fields are never taken from the model. */
   readonly preparedCommand?: PreparedCommandFacts;
+  /** Private host-prepared facts. Kept out of the approval event and result. */
+  readonly coverage?: UndoCoverage;
+  /** All lexical and checked paths, for in-process classification only. */
+  readonly targets?: readonly string[];
 }
 
 /** The host's verdict. An optional reject explanation enters the error; embedding hosts own input protection
@@ -632,6 +676,7 @@ export type ToolApprovalDecision =
        * result never depends on the target's state.
        */
       readonly denialClass?: ToolDenialClass;
+      readonly steer?: 'file_ops_use_typed_tools';
     };
 
 /** The closed set of refusals an approval hook can report ([ADR-0117](../../../../docs/decisions/0117-a-denied-tool-call-returns-to-the-model.md)). */
@@ -851,7 +896,7 @@ export interface ToolDef<Args = unknown, Result = unknown> {
    */
   readonly requiresDelegate?: ToolDelegateName;
   /** A filesystem sub-capability, checked by advertisement and at dispatch. */
-  readonly requiresFsMethod?: 'findFiles' | 'searchFiles' | 'prepareWrite';
+  readonly requiresFsMethod?: 'findFiles' | 'searchFiles' | 'prepareWrite' | 'prepareStructural';
   /** The tool dispatches through the typed Git read arm. */
   readonly requiresGit?: boolean;
   /**

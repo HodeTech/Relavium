@@ -45,6 +45,7 @@ export function boundedExplanation(text: string | undefined): string | undefined
 export function denialResultText(
   denialClass: ToolDenialClass,
   explanation: string | undefined,
+  steer?: 'file_ops_use_typed_tools',
 ): string {
   const detail = boundedExplanation(explanation);
   switch (denialClass) {
@@ -52,7 +53,10 @@ export function denialResultText(
       return (
         'The user declined this tool call. Nothing was run or changed, and the call must not be repeated. ' +
         'Suggest a different approach, or ask the user what they prefer.' +
-        (detail === undefined ? '' : ` The user's reason: "${detail}"`)
+        (detail === undefined ? '' : ` The user's reason: "${detail}"`) +
+        (steer === 'file_ops_use_typed_tools'
+          ? ' For file operations use make_directory, move_file or delete_file.'
+          : '')
       );
     case 'mode':
       return (

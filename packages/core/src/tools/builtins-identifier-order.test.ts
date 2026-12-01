@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 const expectedBuiltinIds = [
   'ask_user',
+  'delete_file',
   'edit_file',
   'find_files',
   'git_commit',
@@ -10,7 +11,9 @@ const expectedBuiltinIds = [
   'http_request',
   'invoke_agent',
   'list_directory',
+  'make_directory',
   'mcp_call',
+  'move_file',
   'notify',
   'propose_note',
   'read_clipboard',
@@ -26,12 +29,12 @@ const expectedBuiltinIds = [
 ];
 
 describe('built-in catalog identifier ordering (#259)', () => {
-  it('preserves the fixed twenty-two-ID catalog through actual module evaluation', async () => {
+  it('preserves the fixed twenty-five-ID catalog through actual module evaluation', async () => {
     const catalog = await import('./builtins.js');
     expect(catalog.BUILTIN_TOOL_IDS, 'fixed built-in catalog preservation').toEqual(
       expectedBuiltinIds,
     );
-    expect(catalog.BUILTIN_TOOLS).toHaveLength(22);
+    expect(catalog.BUILTIN_TOOLS).toHaveLength(25);
     expect(catalog.BUILTIN_TOOLS.every((tool) => tool.source === 'builtin')).toBe(true);
     expect(new Set(catalog.BUILTIN_TOOLS.map((tool) => tool.id))).toEqual(
       new Set(expectedBuiltinIds),
