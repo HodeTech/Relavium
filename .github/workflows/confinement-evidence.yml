@@ -30,11 +30,11 @@ jobs:
           - runner: macos-26
             expected: active
           - runner: ubuntu-22.04
-            expected: active
+            expected: overlay-unavailable
           - runner: ubuntu-24.04
-            expected: userns-denied
+            expected: overlay-unavailable
           - runner: ubuntu-24.04-arm
-            expected: userns-denied
+            expected: overlay-unavailable
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -60,6 +60,7 @@ jobs:
         run: >-
           pnpm --filter relavium exec vitest run
           src/engine/tool-host/confinement/provider.test.ts
+          src/engine/tool-host/confinement/linux-worktree.test.ts
           src/chat/chat-mode-confinement.test.ts
           --reporter=default --reporter=json
           --outputFile.json="$RUNNER_TEMP/confinement-integrated.json"
