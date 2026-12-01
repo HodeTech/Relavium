@@ -1,6 +1,6 @@
 # ADR-0162: Linux auto confinement requires copy-on-write
 
-- **Status**: Proposed — maintainer approval required
+- **Status**: Accepted — 2026-12-01
 - **Date**: 2026-12-01
 - **Amends**: [ADR-0161](0161-linux-confinement-requires-a-verified-filesystem-view.md) with a Linux capability requirement
 - **Related**: [ADR-0156](0156-commands-run-confined-by-the-operating-system-where-it-can.md), [Unit 8](../roadmap/phases/mvp-5/unit-8-os-confinement.md), [prototype evidence](../roadmap/phases/mvp-5/implementation-log.md#u8-linux-filesystem-view-prototype)
@@ -46,7 +46,7 @@ remain in force. macOS continues under ADR-0156 and its independent evidence.
 Per-command eager copies were considered. The prototype demonstrates the cost on
 the hosted workspace. Supporting old bubblewrap through a second mount launcher was
 considered. That would introduce another trusted runtime component and another
-qualification matrix. A single qualified system-wrapper path is proposed before
+qualification matrix. Use a single qualified system-wrapper path before
 extending Linux coverage to another mechanism.
 
 ## Consequences

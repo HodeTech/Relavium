@@ -5,6 +5,8 @@
 - **Amends**: [ADR-0156](0156-commands-run-confined-by-the-operating-system-where-it-can.md) §2–3 and Linux decision OD-U8-4
 - **Related**: [ADR-0105](0105-filesystem-roots-are-invocation-grants-not-project-authority.md), [ADR-0125](0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md), [ADR-0151](0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md), [ADR-0154](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md), [ADR-0155](0155-file-changes-are-snapshotted-and-can-be-undone.md), [Unit 8](../roadmap/phases/mvp-5/unit-8-os-confinement.md), [architecture principles](../standards/architectural-principles.md)
 
+> **Amended 2026-12-01.** The maintainer accepted [ADR-0162](0162-linux-auto-confinement-requires-copy-on-write.md). Linux automatic confinement requires verified copy-on-write capability. The ordinary approval policy applies when that capability is unavailable.
+
 ## Context
 
 The integrated candidate starts on the tested macOS runners and on Ubuntu 22.04 x64.
