@@ -1,7 +1,7 @@
 # MVP-5 unit 6 — Undo: file snapshots, /undo, and the file operations the agent can do without asking
 
-> Status: **ADR-0155 accepted 2026-12-01. Implemented on `development`, local acceptance in progress.**
-> The [implementation log](implementation-log.md#u6-implementation-and-review-evidence) owns the native proofs, review corrections and measured results.
+> Status: **ADR-0155 accepted 2026-12-01. Local acceptance passed on `development` on 2026-12-01.**
+> The [acceptance record](implementation-log.md#u6-local-acceptance) owns the native proofs, review corrections and measured results.
 > [ADR-0160](../../../decisions/0160-native-file-publication-suspends-remembered-commands.md) is accepted. Its [review and evidence](implementation-log.md#u6-permission-publication-review-and-evidence) covers interrupted publication and permission recovery.
 >
 > Last updated: 2026-12-01
@@ -206,7 +206,7 @@ When nothing could be reverted the sentence is `✗ Nothing was reverted · 2 ke
 | Index unreadable or store unavailable | `The undo record for this session cannot be read.` `Nothing was changed. New file changes are not recorded either.` | `Esc close` |
 | A turn started or a card opened while the popup was open | the popup closes unanswered; `Ctrl+Y` on a stale Confirm changes nothing and says `A turn is running, so nothing was reverted.` | |
 | Plain, `--json` or one-shot chat | one line, no popup: `Undo is not available in this chat.` | |
-| Below 80×24 | the surface language's below-floor note; inline the same steps as a framed block at most `rows - 1` lines | |
+| Below 80×24 | the surface language's below-floor note applies in both renderers | `Esc close` |
 
 Reasons a file is **kept** (closed words, ADR-0155 §7): `changed since`, `gone now`, `exists now`, `not empty`, `not applied`, `later change kept`, `copy missing`, `copy damaged`, `already gone`, `released`, `outside scope now`, `in use`, `unreadable now`, `failed`. The Done rows use the surface language's closed words and glyphs (`✓ restored`, `✓ deleted`, `✓ moved back`, `⊘ kept`, `✗ failed`); a removed empty folder reads `✓ deleted`. A turn whose pre-images were released by a cap is drawn dim as `no longer undoable (size)` and cannot be selected.
 

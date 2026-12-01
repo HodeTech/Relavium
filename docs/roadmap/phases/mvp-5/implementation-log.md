@@ -1,6 +1,6 @@
 # MVP-5 implementation log
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-01
 
 ## U1 design acceptance
 
@@ -1297,9 +1297,19 @@ The process fixtures stop a real uncovered move and a real reverse move before p
 
 On `7f41aaff`, 358 focused macOS tests passed with two timing cases left to their opt-in harness. The same source on Debian GNU/Linux ARM64 passed 224 focused cases with four platform or timing skips. The two core suites passed 251 cases. A separate exact `3d8a79dc` macOS run passed the 56 permanent publication and Home-card cases. On `7f41aaff`, all four isolated controls failed the named assertions with the guard removed and passed after restoration. The controls cover structural admission, retirement without the write mark, reverse move admission, and staged restore admission. The Windows x86-64 native cross-check built the updated source.
 
-On the macOS APFS host, a keychain fixture, 20 warm-up iterations and 100 measured iterations exercised admission and no-effect retirement. The process used the checked synchronous native barrier. On `3d8a79dc` the combined p95 was 1.775 ms with no other records, 1.854 ms with one other record, and 2.961 ms when admitting record 256. Lookup p95 at 0, 1 and 256 records was 0.327, 0.568 and 1.372 ms. The guard meets the 15 ms target. Earlier fallback measurements with the platform's stronger Node sync exceeded it. The quiet second-round structural moves of 1 KiB, 64 KiB and 1 MiB took 3.901, 3.952 and 4.585 ms p95. Preview and confirmed Undo together took 55.967, 55.644 and 54.921 ms p95 on those file sizes.
+On the macOS APFS host, a keychain fixture, 20 warm-up iterations and 100 measured iterations exercised admission and no-effect retirement. The process used the checked synchronous native barrier. After the verification gates ended, exact `3fb44639` measured a combined p95 of 1.893 ms with no other records, 1.724 ms with one other record, and 2.531 ms when admitting record 256. Lookup p95 at 0, 1 and 256 records was 0.316, 0.580 and 1.313 ms. The guard meets the 15 ms target. Earlier fallback measurements with the platform's stronger Node sync exceeded it. Structural moves of 1 KiB, 64 KiB and 1 MiB took 4.291, 3.628 and 4.088 ms p95. Preview and confirmed Undo together took 55.634, 55.585 and 55.197 ms p95 on those file sizes.
 
-The full still-tree gate runs on `3d8a79dc`. Real NTFS and Windows terminal evidence remains in [rows 66–68](../../../runbooks/windows-interrupt-evidence.md#undo-mvp-5-unit-6).
+The first full gate at `3d8a79dc` passed workspace tests, compiled smoke checks and package coverage. The core registry test was regrouped to preserve the declared 131-case inventory. The macOS usage cohort now carries the verified native asset into its isolated checkout. Two temporary-file controls were rerun individually after baseline failures and then passed in the full matrix. `3fb44639` pins the added cache-share regression from `d00a12d9` after the permanent cohort collected 584 successful cases and 71 joined native children.
+
+The exact macOS build passed 84 native tests with five ignored. The compiled CLI passed eight PTY write, review and Undo cases at 80×24 and 100×30 across standalone and Home chat, in alternate and inline rendering. At 64×20, both standalone renderers showed the popup-size notice without changing the file. Both Home renderers showed the Home-size notice before accepting input. The unit plan now follows the canonical popup floor in both renderers. A compiled CLI copy with the filesystem metadata assets absent still listed a real fixture grant through `permissions list --json`.
+
+### U6 local acceptance
+
+**2026-12-01.** Unit 6 passed the local acceptance set across two still checkouts of the same application source. At `4861dc43`, workspace lint, type checks, tests, build, formatting, bundle closure and compiled smoke checks passed. The CLI suite passed 30,158 tests with 23 skips under the normal environment, and 30,157 with 24 skips under CI settings. All 120 filesystem and 139 secrets controls and the wire controls passed. Enforced package coverage passed with 12,051 tests and 13 skips.
+
+The original acceptance-tool run used the preceding permanent-cohort pin. The superseded usage lane stopped as the final run took over. The pin and its explanation are the sole changes from `4861dc43` to `3fb44639`. The final checkout passed all 1,194 acceptance-tool tests, all 23 usage controls and the 584-case permanent cohort with 71 joined native children. Debian GNU/Linux ARM64 passed 224 focused tests with four skips on `3d8a79dc`. Real NTFS and Windows terminal evidence remains in [rows 66–68](../../../runbooks/windows-interrupt-evidence.md#undo-mvp-5-unit-6). The multi-platform package and source-map checks run in CI.
+
+Unit 8 is next in the approved sequence. Its platform evidence and the decision about reusing approvals after unattended confined writes remain prerequisites for accepting ADR-0156.
 
 ## U8 preliminary confinement evidence
 

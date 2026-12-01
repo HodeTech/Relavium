@@ -1,6 +1,6 @@
 # MVP-5 — Context and parity, redesigned: instruction files, notes, skills, a fast auto flow, undo and OS confinement
 
-> Status: **U1 through U5 passed local acceptance on `development`.** Unit 6 is implemented and undergoing local acceptance. The [implementation log](mvp-5/implementation-log.md#u6-verification-checkpoint) records its evidence and remaining decision. [Current state](../current.md) owns roadmap progress.
+> Status: **U1 through U6 passed local acceptance on `development`.** The [Unit 6 acceptance record](mvp-5/implementation-log.md#u6-local-acceptance) owns the evidence. Unit 8 is next in the approved sequence. [Current state](../current.md) owns roadmap progress.
 >
 > **Progress (2026-11-30).** The maintainer approved starting implementation after the three design reviews. The [implementation log](mvp-5/implementation-log.md) records the dispositions and evidence.
 >
