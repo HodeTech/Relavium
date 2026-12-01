@@ -688,7 +688,13 @@ async function dispatch(
           output = dispatched.value;
           mediaAttachments = dispatched.media;
         } catch (cause) {
-          if (prepared?.targets !== undefined && cause instanceof ToolPreparationError) {
+          if (
+            cause instanceof ToolPreparationError &&
+            (prepared?.targets !== undefined ||
+              (cause.reason === 'confinement_start_failed' &&
+                preparedCommand !== undefined &&
+                commandDisposition?.kind === 'require'))
+          ) {
             // Prepared structural hosts use this type only before a workspace
             // mutation, including a native refusal that proves it never ran.
             if (tier !== undefined) await discardQuietly(ctx, def.id);

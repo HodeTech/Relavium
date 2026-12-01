@@ -271,7 +271,7 @@ export class ToolCancelledError extends ToolDispatchError {
   }
 }
 
-/** Only the registry read-only preparation cut may make this refusal correctable. */
+/** Correctable only at a registry boundary that can prove the effect never started. */
 export type ToolPreparationReason =
   | 'read_required'
   | 'stale_file'
@@ -283,6 +283,7 @@ export type ToolPreparationReason =
   | 'undo_capture_failed'
   | 'structural_in_use'
   | 'permission_state_unavailable'
+  | 'confinement_start_failed'
   | 'structural_unavailable';
 export class ToolPreparationError extends RelaviumError {
   override readonly name = 'ToolPreparationError';
@@ -291,13 +292,15 @@ export class ToolPreparationError extends RelaviumError {
     super(
       reason === 'undo_capture_failed'
         ? 'The operation was not applied: its undo copy could not be kept.'
-        : reason === 'permission_state_unavailable'
-          ? 'The operation was not applied: the permission store could not protect the file change.'
-          : reason === 'structural_in_use'
-            ? 'The filesystem refused the operation because the target is in use or access is restricted.'
-            : reason === 'structural_unavailable'
-              ? 'The filesystem does not support this checked operation.'
-              : `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
+        : reason === 'confinement_start_failed'
+          ? 'The command was not run: OS confinement could not start.'
+          : reason === 'permission_state_unavailable'
+            ? 'The operation was not applied: the permission store could not protect the file change.'
+            : reason === 'structural_in_use'
+              ? 'The filesystem refused the operation because the target is in use or access is restricted.'
+              : reason === 'structural_unavailable'
+                ? 'The filesystem does not support this checked operation.'
+                : `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
     );
   }
 }

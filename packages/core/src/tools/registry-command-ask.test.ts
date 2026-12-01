@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { BUILTIN_TOOLS, BUILTIN_TOOL_IDS } from './builtins.js';
-import { ToolDeniedByUserError, ToolPolicyError } from './errors.js';
+import { ToolDeniedByUserError, ToolPolicyError, ToolPreparationError } from './errors.js';
 import { createToolRegistry } from './registry.js';
 import type {
   ToolApprovalDecision,
@@ -58,6 +58,54 @@ function context(
 }
 
 describe('an allowlist miss under an approval regime reaches the host (ADR-0118 §1)', () => {
+  it('discards an attempt that provably did not start under confinement', async () => {
+    let dispatches = 0;
+    const host: ToolHost = {
+      process: {
+        spawn: () => Promise.reject(new Error('Expected prepared command dispatch.')),
+        prepareCommand: () =>
+          Promise.resolve({
+            facts: { cwd: '/fixture', executableTrusted: true, operands: 'admitted' },
+            dispatch: (_signal, disposition) => {
+              dispatches += 1;
+              if (disposition?.kind === 'require')
+                return Promise.reject(new ToolPreparationError('confinement_start_failed'));
+              return Promise.resolve({
+                exitCode: 0,
+                stdout: 'released',
+                stderr: '',
+                durationMs: 1,
+              });
+            },
+          }),
+      },
+    };
+    const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host });
+    const command = call('cat', ['fixture']);
+    const initial = context([], () =>
+      Promise.resolve({
+        outcome: 'approve',
+        commandDisposition: { kind: 'require' },
+      }),
+    );
+    await expect(registry.dispatch(command, initial)).rejects.toMatchObject({
+      recoverable: true,
+      retryable: false,
+      message: 'The command was not run: OS confinement could not start.',
+    });
+    await registry.dispatch(command, {
+      ...initial,
+      approval: {
+        confirm: () =>
+          Promise.resolve({
+            outcome: 'approve',
+            commandDisposition: { kind: 'release' },
+          }),
+      },
+    });
+    expect(dispatches).toBe(2);
+  });
+
   it('asks with the exact argv and commandAdmitted false, and runs the command when the host approves', async () => {
     const { host, spawned } = recordingHost();
     const seen: ToolApprovalRequest[] = [];
