@@ -1403,3 +1403,18 @@ OrbStack pass demonstrates preliminary Linux mechanism viability on a
 different kernel. It supplies no passing evidence for this Ubuntu runner.
 Final qualification still needs a supported Linux runner where the
 mechanism can start, the platform matrix and the denial-path evidence.
+
+The maintainer requested a Linux-only follow-up. The [second hosted run](https://github.com/HodeTech/Relavium/actions/runs/46636714437)
+finished on `f703e692dfa7bfbb7a35314913d9a0aecce238b9`. The preflight
+script is identical to the first run. Both jobs uploaded their report.
+
+| Runner | Result | Evidence |
+|---|---|---|
+| `ubuntu-22.04` x64 | Passed all six preflight checks | Ubuntu 22.04.5, Azure kernel 6.8.0-1073, Node 24.22.3, bubblewrap 0.6.1. The AppArmor namespace restriction reported 0 and unprivileged namespaces reported 1. [Job](https://github.com/HodeTech/Relavium/actions/runs/46636714437/job/142605018389) |
+| `ubuntu-24.04` x64 | Unavailable, `userns-denied`, matching the ARM64 result | Ubuntu 24.04.5, AWS kernel 7.0.0-1018, Node 24.22.3, bubblewrap 0.9.0. Both namespace settings reported 1 and the wrapper exited 1 before the fixture ran. [Job](https://github.com/HodeTech/Relavium/actions/runs/46636714437/job/142605019029) |
+
+The comparison supports the Linux implementation direction on runners
+where the wrapper starts, under the final qualification gate. Both
+Ubuntu 24.04 observations supply evidence of the unavailable environment.
+Unit 8 still needs to verify the CLI fallback on that environment and run
+the complete acceptance matrix on the integrated source.
