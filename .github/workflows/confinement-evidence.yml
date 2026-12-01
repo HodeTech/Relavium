@@ -52,6 +52,7 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
       - name: Build the CLI and its dependencies
+        id: build-cli
         run: pnpm exec turbo run build --filter=relavium...
       - name: Exercise the provider and approval policy
         env:
@@ -68,7 +69,8 @@ jobs:
         if: matrix.runner == 'ubuntu-22.04'
         run: node tools/confinement-spike/linux-workspace.mjs > "$RUNNER_TEMP/confinement-linux-workspace.json"
       - name: Compare macOS command launcher profiles
-        if: runner.os == 'macOS'
+        id: macos-launchers
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.build-cli.outcome == 'success' }}
         env:
           RELAVIUM_CONFINEMENT_EVIDENCE: '1'
         run: >-
@@ -84,7 +86,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Upload the macOS command launcher report
-        if: always() && runner.os == 'macOS'
+        if: ${{ !cancelled() && (steps.macos-launchers.outcome == 'success' || steps.macos-launchers.outcome == 'failure') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b3886f43607fa02 # v4.6.2
         with:
           name: confinement-launchers-${{ matrix.runner }}-${{ github.run_attempt }}
