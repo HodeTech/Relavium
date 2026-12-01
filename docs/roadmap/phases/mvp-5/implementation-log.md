@@ -1880,3 +1880,26 @@ These measurements cover host dispatch on the local positive profile.
 
 In the [repository CI recheck](https://github.com/HodeTech/Relavium/actions/runs/46688412896),
 all three filesystem shards and the installed CLI consumer gate passed.
+
+### U8 Debian verification commands and hosted macOS launcher comparison
+
+The `b1d2ae7c` application source ran the admitted verification commands in a
+fresh, offline Debian 13 ARM64 guest. Linux `6.12.118+deb13-cloud-arm64`, ext4,
+Bubblewrap `0.12.0`, Node `24.22.3` and the checked native writer passed V01–V03
+through the real process host. Node version, a regular file write and two
+unit tests including a scratch write matched the unconfined results. The
+distribution's root-owned Git `2.47.3` also matched V19 and V20. All five
+matched exit code, stdout after folding timings and stderr. The regular file
+write matched the expected contents. A second fresh guest repeated those
+results and matched status and log through the typed Git host. `/usr/bin/true`
+remained outside the admitted Linux runtime set and succeeded through the
+ordinary release path.
+
+The macOS evidence workflow now collects paired output and recursive created-file
+sets for V18–V20 on all three hosted macOS legs. Each half starts with the same
+fixture and home paths restored from scratch. In the local run on build `26A434`,
+the direct Xcode programs matched for all three rows. The stock launchers added
+Xcode warnings in all three confined cases while exit codes, stdout and created
+files matched. The raw launcher report retains these differences and completed
+rows if a later measurement fails. Typed Git and Clang module-cache checks are
+separate parts of platform acceptance.
