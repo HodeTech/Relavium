@@ -1,6 +1,6 @@
 # MVP-5 unit 5 — Skills, scoped rules and lazy context
 
-> Last updated: 2026-12-01. Status: **Accepted design.** The maintainer approved [ADR-0152](../../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) and the decisions in [§10](#10-design-acceptance). The implementation is in local review. The acceptance record will link the final evidence. The [Skills reference](../../../reference/cli/skills.md) owns the formats, bounds and user-facing copy.
+> Last updated: 2026-12-01. Status: **Accepted design.** The maintainer approved [ADR-0152](../../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) and the decisions in [§10](#10-design-acceptance). The implementation [passed local acceptance](implementation-log.md#u5-local-acceptance) at `4730981c`. The record gives the separate security sitting, gate, measured timings and platform evidence. The [Skills reference](../../../reference/cli/skills.md) owns the formats, bounds and user-facing copy.
 
 **Plan**: [MVP-5](../mvp-5.md) · **Order**: U1, U2, U3, U4, **U5**, U6, U8, U7, U9 · **Depends on**: [unit 3](unit-3-instruction-files.md) (the work root and chain, the reader, the consent ledger and sheet, `/context`, the write floor) and, for the popup tab strip, [unit 4](unit-4-notes.md) · **Tier**: D64 **rigor** plus a **separate security sitting** · **Decisions**: D86, D87, D92, D97 · **Security floor**: S1, S5 to S9, S14.
 

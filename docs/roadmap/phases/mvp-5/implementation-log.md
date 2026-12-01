@@ -998,3 +998,104 @@ covers nearest-name precedence, global exact approval in headless chat, durable 
 completed-turn publication, and separate consent for bounded includes. Unit 5 is one review unit
 with an ordered build plan. The [Skills reference](../../../reference/cli/skills.md) owns the
 formats and limits. Unit 5 implementation follows local acceptance of Notes.
+
+## Unit 5 implementation and review
+
+The checked scan, Skills catalog, rule matcher, separate include consent, approval floors, active
+version store and shared Home/chat flows landed in one review unit. The implementation base is
+`97c3584c` and the first review head is `dddb208f`. The private tool results have no ordinary
+output-store spill. Completion commits the turn and active versions atomically. A model reseat
+keeps the held snapshot. Reload and disk resume check its versions again.
+
+### U5 independent reviews
+
+The first three reviewers covered scope and security, session/runtime, and terminal experience.
+Corrections `a0dd7aca` and `e71de391` enforce current consent on active includes, close ordinary
+Git and instruction-alias paths, retain the required selection at model submission, and expose
+withdrawal and change state in Context. The 61 subprocess crash cases passed after removing
+TypeScript syntax that the Node source loader cannot strip. A broad CLI run during that
+correction wave passed 30,080 tests and skipped 18.
+
+A different three-agent review at `e71de391` found missing child review in later approvals,
+dormant include withdrawal, missing path witnesses, decoded-description drift, required-frame
+fitting and fallback, and missing Skills close-out feedback. Corrections `7de04208`,
+`5fdc4ad6` and `47fe7b42` use one startup sheet with per-source grants, give the manual approval
+its checked include pages, retain checked route witnesses for the ordinary write floor, and show
+which held active items did not fit. Unknown windows retain ADR-0149 handling. Known model
+candidates must fit the composed request and reserved output.
+
+The second runtime reviewer independently drove native find and read from the CLI session over
+migrated SQLite and an offline provider. Find did not activate. Read activated the matched rule
+and nested source on the next request. The database rows held versions without body content.
+The stable provider cache breakpoint stayed byte-identical across activation.
+
+### U5 separate security sitting
+
+The independent D64 sitting at `47fe7b42` reviewed descriptor and consent identity, fitted
+egress, model and host authority, private tool outcomes, bounded activation, acknowledgement
+transactions and screen text. The reviewer ran 189 focused tests. The sitting identified
+withdrawal of one approval shared across context layers and insufficient scrub on local
+notices. Commit `9432dea1` also fixes the loss of the activation notice when Skills closes.
+The sitting verified the corrective diff and reported no remaining blocker, high or medium
+finding. The corrective CLI run passed 84 focused tests.
+
+### U5 measured Skills and terminal evidence
+
+Apple M5 Max, macOS 27.0.1, Node 22.23.1. At the first corrective head, 20 independently
+prepared first scans measured p95 9.418 ms for 50 typical manifests, 60.261 ms for 200 manifests
+near the aggregate bound and 7.340 ms for 50 rules. Fixture creation did not evict the OS page
+cache. Fifty repeated trials measured p95 6.109 ms for a 32-item restore, 0.119 ms for a cached
+16-rule touch and 0.038 ms for memoized request-context capture. A separate second-round run
+confirmed the budgets and the unchanged stable prefix across activation.
+
+At `e71de391`, the built CLI's 80×24 Home drew its first Skills frame with p95 10.468 ms in
+the alternate renderer and 7.333 ms inline. A list of 50 manifests finished with p95 41.858 ms
+and 37.335 ms respectively over 25 opens each. At `9432dea1`, offline real-terminal runs
+confirmed read-only Home, chat activation and close with notice, tabs, the exact include
+approval preview and a deliberately guarded confirmation in both 80×24 renderers. Windows
+native filesystem and console evidence remains due in
+[rows 64–65](../../../runbooks/windows-interrupt-evidence.md#skills-and-scoped-rules-mvp-5-unit-5).
+
+At `9432dea1`, Linux ARM64 in a Debian Bookworm container, glibc 2.36 and Node
+22.23.2, ran the checked scan, session activation, loader, write floor and Skills popup
+suites as the unprivileged `node` user. All 64 tests passed against the tracked tree archived
+from the commit. OrbStack was returned to its prior stopped state.
+
+The isolated regression controls removed shared-key withdrawal, the separate include
+disclosure, the required frame's compact projection and private-result spill protection
+one at a time. Each normal test passed and each control failed its named assertion. The
+include test now identifies the child's complete separate disclosure and its grant.
+
+The compiled bootstrap witness exposed a bundle regression at `9432dea1`: evaluating
+the shared schema barrel could reach Zod before filesystem grant admission. The pure
+path comparison already used by the host now has a narrow package entry
+(`75a82ff1`, `b8c3d82f`). The witness again observes the filesystem check first.
+`a1c6810a` and `e0c35132` update the source-only replay and native fixtures. The
+11 native delivery tests, including the real bundled host source graph, passed after the
+source-bound native artifact was rebuilt. The supplemental security read confirmed that
+the shared implementation is byte-identical and the change preserves grant authority.
+
+The subsequent full workspace run identified a real approval reliability issue when a
+large batch's baseline inventory reached the opportunistic collection deadline under
+load. `4730981c` keeps 5 ms for optional maintenance and the 256-entry and 128-baseline
+caps for capacity. An explicit approval completes the bounded inventory. The clock
+control drives the same large batch past the maintenance budget and verifies that its
+approvals remain durable. The ledger and loader suites passed 28 focused tests.
+
+### U5 local acceptance
+
+On 2026-12-01 the local gate took 32 min on the still `development` product and
+test tree at `4730981c`. Both workspace test environments, compiled startup and package
+checks, the acceptance tools, wire, usage, and filesystem controls and coverage passed.
+Two secrets shards passed. The first stopped because its unchanged control still declared
+127 registry tests after Unit 5 added two. Commit `b4e7ab05` changes only that workload
+declaration and its tool documentation. The complete first shard passed on the new head
+through `pnpm gate --only check-secrets-mutations-1of3`. These runs cover the local gate on
+identical product and test code.
+
+The ordinary CLI workspace run passed 30,088 tests and skipped 18. The installed
+multi-platform package and map controls owned by CI remain in the CI matrix.
+Windows native terminal and filesystem verification remains in the runbook.
+
+The unit is locally accepted. Undo is next and its design remains subject to
+the maintainer's ADR-0155 approval.

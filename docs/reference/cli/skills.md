@@ -1,6 +1,6 @@
 # Skills and scoped rules
 
-> Status: Accepted design. Implementation is tracked in [Unit 5 of MVP-5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md). [ADR-0152](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) owns the decisions and [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) owns the context region.
+> Status: Implemented and locally accepted in [Unit 5 of MVP-5](../../roadmap/phases/mvp-5/implementation-log.md#u5-local-acceptance). [ADR-0152](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) owns the decisions and [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) owns the context region.
 > Last updated: 2026-12-01
 
 - **Surface**: the interactive CLI: `/skills`, two model tools, scoped rule files, nested instruction files, the context region and `/context`.
@@ -9,7 +9,7 @@
 
 This page is the canonical home of **skills** (folders the model or the person opens on demand), **scoped rules** (Markdown files that apply when work touches matching paths) and the **lazy activation** of both and of nested instruction files. It states grammar, limits, algorithms, reasons and exact strings; why is in ADR-0152. The `[skills]` schema, the registry rows, the event and the table live in their own canonical files (their *Proposed … MVP-5* sections) and are linked, not copied.
 
-**Evidence boundary.** Nothing here has been run; limits are chosen bounds and performance figures are targets for the unit 1 harness. Published, not reproduced by Relavium (read from the abstract and figure captions); Relavium measures its own: 2602.11988 (an evaluation of repository-level context files found they do not generally improve task success and raise inference cost by over 20% on average) and 2608.11095 (across 247,694 instruction lifetimes in 1,867 repositories agent instruction files grew nearly monotonically, more than tripling over their lifetime, +226%) are why the catalog is budgeted, why bodies load on demand, and why active text has a hard pool.
+**Evidence boundary.** Local timing and runtime results live in the [Unit 5 implementation log](../../roadmap/phases/mvp-5/implementation-log.md#u5-measured-skills-and-terminal-evidence). Published, not reproduced by Relavium (read from the abstract and figure captions); Relavium measures its own: 2602.11988 (an evaluation of repository-level context files found they do not generally improve task success and raise inference cost by over 20% on average) and 2608.11095 (across 247,694 instruction lifetimes in 1,867 repositories agent instruction files grew nearly monotonically, more than tripling over their lifetime, +226%) are why the catalog is budgeted, why bodies load on demand, and why active text has a hard pool.
 
 ## 1. What each thing is
 
