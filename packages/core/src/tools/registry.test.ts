@@ -687,36 +687,63 @@ describe('ToolRegistry — per-tool approval (ADR-0057 EA3)', () => {
     expect(writeFile).toHaveBeenCalledOnce();
   });
 
-  it('offers every move operand and host-only coverage before structural dispatch', async () => {
-    const prepareStructural = vi.fn(() =>
-      Promise.resolve({
-        preview: { kind: 'operation' as const, fields: [] },
-        coverage: { state: 'uncovered' as const, reason: 'store_full' as const },
-        targets: ['/checked/source', '/checked/destination'],
-        execute: () => Promise.resolve({ from: 'source', to: 'destination', bytes: 1 }),
-        release: () => undefined,
-      }),
-    );
-    const { host } = hostWithWriteSpy();
-    const fs = host.fs;
-    if (fs === undefined) throw new Error('fixture must have a filesystem');
-    const registry = createToolRegistry({
-      tools: BUILTIN_TOOLS,
-      host: { ...host, fs: { ...fs, prepareStructural } },
-    });
-    const confirm = approving();
-    const move = call('move_file', { from: './source', to: './destination' });
+  it.each([{ state: 'covered' }, { state: 'uncovered', reason: 'store_full' }] as const)(
+    'carries approved $state move authority to the checked host with all operands',
+    async (coverage) => {
+      const order: string[] = [];
+      const finish = vi.fn<(changed: boolean) => void>();
+      const beginMutation = vi.fn(() => {
+        order.push('claim');
+        return finish;
+      });
+      const prepareStructural = vi.fn<NonNullable<FsCapability['prepareStructural']>>(() =>
+        Promise.resolve({
+          preview: { kind: 'operation' as const, fields: [] },
+          coverage,
+          targets: ['/checked/source', '/checked/destination'],
+          execute: (_signal, checked) => {
+            const complete = checked?.beginCheckedMutation?.();
+            if (complete === undefined) throw new Error('Missing publication authority.');
+            order.push('effect');
+            checked?.onCheckedMutation?.();
+            complete(true);
+            return Promise.resolve({ from: 'source', to: 'destination', bytes: 1 });
+          },
+          release: () => undefined,
+        }),
+      );
+      const { host } = hostWithWriteSpy();
+      const fs = host.fs;
+      if (fs === undefined) throw new Error('fixture must have a filesystem');
+      const registry = createToolRegistry({
+        tools: BUILTIN_TOOLS,
+        host: { ...host, fs: { ...fs, prepareStructural } },
+      });
+      const confirm = vi.fn<ConfirmFn>(() => {
+        order.push('approve');
+        return Promise.resolve({
+          outcome: 'approve',
+          beginMutation,
+          onMutation: () => {
+            order.push('observe');
+          },
+        });
+      });
+      const move = call('move_file', { from: './source', to: './destination' });
 
-    await expect(registry.dispatch(move, ctx())).rejects.toBeInstanceOf(ToolUnavailableError);
-    expect(prepareStructural).not.toHaveBeenCalled();
-    const output = await registry.dispatch(move, ctx({ approval: { confirm } }));
-    expect(output.output).toEqual({ from: 'source', to: 'destination', bytes: 1 });
-    expect(confirm.mock.calls[0]?.[0]).toMatchObject({
-      preview: { path: './source' },
-      coverage: { state: 'uncovered', reason: 'store_full' },
-      targets: ['./source', './destination', '/checked/source', '/checked/destination'],
-    });
-  });
+      await expect(registry.dispatch(move, ctx())).rejects.toBeInstanceOf(ToolUnavailableError);
+      expect(prepareStructural).not.toHaveBeenCalled();
+      const output = await registry.dispatch(move, ctx({ approval: { confirm } }));
+      expect(output.output).toEqual({ from: 'source', to: 'destination', bytes: 1 });
+      expect(confirm.mock.calls[0]?.[0]).toMatchObject({
+        preview: { path: './source' },
+        coverage,
+        targets: ['./source', './destination', '/checked/source', '/checked/destination'],
+      });
+      expect(order).toEqual(['approve', 'claim', 'effect', 'observe']);
+      expect(finish.mock.calls).toEqual([[true]]);
+    },
+  );
 
   it('does not commit a mutation callback for an existing-directory no-op', async () => {
     const { host } = hostWithWriteSpy();
