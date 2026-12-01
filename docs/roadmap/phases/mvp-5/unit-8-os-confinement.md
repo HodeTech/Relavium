@@ -786,6 +786,8 @@ The verify loop's cost is dominated by cold scratch caches (Go, Rust) on the fir
 
 **2026-12-01.** [ADR-0163](../../../decisions/0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md) authorizes read-only overlay metadata refusal checks in the existing adapter. Nested output awaits independent merged-view and platform evidence.
 
+**2026-12-02.** The maintainer accepted [ADR-0165](../../../decisions/0165-linux-verification-uses-checked-toolchain-runtimes.md). Verify the installed runtime for each admitted Linux toolchain. Measure direct launcher compatibility and preparation costs before enabling each platform. Use the existing approval flow if the affected runtime cannot be verified.
+
 **OD-U8-15.** A still-valid Session, Remember or verify-kind approval keeps its effect even after an unattended confined command changes workspace files. Existing expiry, withdrawal and independently recorded file-tool writes in [ADR-0138](../../../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md) and [ADR-0160](../../../decisions/0160-native-file-publication-suspends-remembered-commands.md) apply. An unattended confined command, including Linux checked publication, creates no write mark, verify epoch advance or Undo entry. Its effects may change what a previously approved command does. The pre-selection disclosure makes that retained authority explicit. A fresh answer still runs as approved under D100. The [risk disclosure](../../../reference/cli/chat-session.md#4-the-mode-text-when-os-confinement-is-active) is visible before choosing `auto`. Verify this ordering with a disposable workspace and a harmless change to what a previously permitted command prints.
 
 ## 10. Documentation to update on landing

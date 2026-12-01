@@ -1949,3 +1949,67 @@ including command dispatch and output checks. These are individual timings.
 The package-manager entry point was still Node. The cached pnpm bundle also
 exceeds the workspace's existing 8 MiB per-file limit. Direct package-manager
 admission and the performance of verified toolchain assets remain open.
+
+### U8 ADR-0165 shell admission and the installed npm pilot
+
+The maintainer accepted [ADR-0165](../../../decisions/0165-linux-verification-uses-checked-toolchain-runtimes.md)
+on 2026-12-02. The candidate verifies the two system shell aliases and admits
+their runtime files for Node when the admitted `PATH` selects that shell.
+The read-only publication observer uses its minimal Node runtime. A refused
+toolchain attempt leaves the session available. An aborted wait does not
+cancel a verification shared by another call. On Debian ARM64 the review
+correction passed npm via Node, the unverified `PATH` case, a refused command
+followed by a usable session, and a cancelled call next to a successful call.
+The second review retained the command and observer's verified runtimes
+before launch, bounded the shell lookup and preserved the filesystem's
+path walk. A pre-spawn toolchain refusal now offers the existing one-time
+approval for the same command. The host rechecks admission before an approved
+release. Focused tests cover approve and deny, a moved working directory,
+cancellation during process reservation, the original fatal guard refusal,
+and native startup failures with no spawned child.
+Escape retains the explicit denial when it aborts the same turn. The registry
+discards the journal claim when the host proves the command never started.
+An offline Debian rerun exercised the guarded release
+alongside shell compatibility, the refused PATH and concurrent cancellation.
+It verified that both shell aliases were read-only bindings to the checked
+system object. The local workspace gate passed with 30,186 CLI tests and
+45 skips.
+
+An independent Debian pilot ran the installed `npm test` launcher with a
+2,464-entry private runtime tree. Binding a plain file at the original alias
+changed Node's relative module lookup. Reconstructing the verified alias in
+the private view preserved that lookup. A fixed startup check confirmed the
+read-only mount identity before the installed launcher ran. All three paired
+test runs matched the ordinary path. Preparing the tree took 1.06 s. Full
+source revalidation took 216–288 ms in these samples. Verified preparation
+and startup cost remain acceptance work for direct package-manager admission.
+
+A follow-up on the same root-owned package used its recorded member identities
+and a held source directory. Twelve alternating pairs again matched. The
+prototype revalidated the 2,464 known entries in 5.07–7.87 ms. Preparing the
+tree took 547 ms in this run. The dispatch comparison included validation
+and added 34.22–67.18 ms across the twelve pairs. This is a pilot for the
+larger-runtime preparation and its custody rules.
+
+The next pilot checked the read-only mount and alias in the command's own
+namespace, then used the installed Node's in-place process replacement. All
+twelve direct `npm test` pairs matched. A deliberately wrong mount receipt
+stopped execution before any npm output. These samples added 52–135 ms to
+dispatch, with cold preparation taking 1.63 s while local workspace checks
+were running. Node 22.13.0 lacks that process replacement API. The pilot
+does not establish compatibility for that Node floor or qualify a runtime
+for automatic use.
+
+An alternative pilot used the verified system shell to replace itself with
+the launcher after a fixed Node check of the read-only binding. On Debian
+with Node 22.13.0, it matched all twelve direct `npm test` pairs and refused
+the same incorrect mount receipt. Cold preparation took 1.08 s. Revalidating
+the known entries took 9.72–15.56 ms and paired dispatch added 44.97–92.59 ms.
+This compatibility result covers only the measured npm layout.
+
+The [corrected macOS comparison](https://github.com/HodeTech/Relavium/actions/runs/46745796648)
+confirmed that the stock launcher differences can also occur without explicit
+`SDKROOT` on hosted macOS 15 ARM64 and macOS 26. The direct Xcode pairs matched
+on both runners. The macOS 15 Intel job reached the default Make case's former
+10-second command deadline before producing a complete pair. The evidence
+test now retains per-sample errors and uses a bounded 25-second command wait.
