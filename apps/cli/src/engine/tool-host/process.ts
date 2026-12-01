@@ -524,6 +524,8 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     native.assertAdmitting();
     opts.beforeSpawn?.();
     checkUnstarted();
+    if (opts.confinement !== undefined && opts.confinement.peek()?.kind !== 'active')
+      throw new ToolPreparationError('confinement_start_failed');
   } catch (cause) {
     native.abandon();
     checkUnstarted();

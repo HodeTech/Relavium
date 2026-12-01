@@ -119,6 +119,36 @@ describe('session confinement admission', () => {
     expect(startFailed).not.toHaveBeenCalled();
   });
 
+  it('refuses a prepared launch when confinement stops before native entry', async () => {
+    const marker = join(workspace, 'written');
+    let preparedLaunch = false;
+    const startFailed = vi.fn();
+    const active = { kind: 'active', mechanism: 'seatbelt', version: 'fixture' } as const;
+    const confinement: SessionConfinement = {
+      detect: () => Promise.resolve(active),
+      peek: () => (preparedLaunch ? { kind: 'unavailable', reason: 'start-failed' } : active),
+      wrap: (command) => {
+        preparedLaunch = true;
+        return Promise.resolve({ ...command, mechanism: 'seatbelt' });
+      },
+      startFailed,
+      close: () => Promise.resolve(),
+    };
+    const host = createNodeProcessCapability({ workspaceDir: workspace, confinement });
+    const prepared = await host.prepareCommand?.(
+      process.execPath,
+      ['-e', 'require("node:fs").writeFileSync(process.argv[1], "fixture")', marker],
+      {},
+      {},
+    );
+    if (prepared === undefined) throw new Error('Expected prepared command.');
+    await expect(prepared.dispatch(undefined, { kind: 'require' })).rejects.toMatchObject({
+      reason: 'confinement_start_failed',
+    });
+    await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(startFailed).not.toHaveBeenCalled();
+  });
+
   it.skipIf(process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
     'verifies the real candidate or the expected unsupported runner state',
     async () => {
@@ -181,16 +211,21 @@ describe('session confinement admission', () => {
       const wrap = vi
         .fn<SessionConfinement['wrap']>(() => Promise.reject(new Error('Backend stopped.')))
         .mockImplementationOnce(active.wrap);
+      let checkedBeforeLaunch = false;
       const git = createNodeGitReadCapability({
         workspaceDir: workspace,
         fsPolicy: createFsPathPolicy({ workspaceDir: workspace }),
         confinement: {
           ...active,
           wrap,
-          peek: () =>
-            wrap.mock.calls.length === 0
-              ? active.peek()
-              : { kind: 'unavailable', reason: 'start-failed' },
+          peek: () => {
+            if (wrap.mock.calls.length === 0) return active.peek();
+            if (!checkedBeforeLaunch) {
+              checkedBeforeLaunch = true;
+              return active.peek();
+            }
+            return { kind: 'unavailable', reason: 'start-failed' };
+          },
         },
       });
       await expect(git.inspect({ op: 'status' })).rejects.toMatchObject({
