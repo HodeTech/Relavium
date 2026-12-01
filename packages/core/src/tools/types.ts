@@ -406,10 +406,20 @@ export interface PreparedCommandFacts {
   readonly operands: 'admitted' | 'unknown' | 'protected';
 }
 
+/** A host approval for the current prepared invocation. Never serialized or supplied by a tool argument. */
+export type CommandDisposition =
+  | { readonly kind: 'release' }
+  | {
+      readonly kind: 'require';
+      readonly onConfined?: () => void;
+      /** Ask for a fresh one-time release after this invocation has finished confined. */
+      readonly offerRelease?: (result: ProcessResult) => Promise<boolean>;
+    };
+
 export interface PreparedCommand {
   readonly facts: PreparedCommandFacts;
   /** Execute the same command and resolved executable that were inspected. */
-  dispatch(signal?: AbortSignalLike): Promise<ProcessResult>;
+  dispatch(signal?: AbortSignalLike, disposition?: CommandDisposition): Promise<ProcessResult>;
 }
 
 export interface ProcessCapability {
@@ -670,6 +680,7 @@ export interface ToolApprovalRequest {
 export type ToolApprovalDecision =
   | {
       readonly outcome: 'approve';
+      readonly commandDisposition?: CommandDisposition;
       /** Commit a provisional mutation grant only after a real, successful non-replay call.
        * Saved-result delivery never invokes this callback; previews/observers carry no authority. */
       readonly onDispatchSucceeded?: () => void;

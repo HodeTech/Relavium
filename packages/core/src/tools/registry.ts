@@ -531,6 +531,10 @@ async function dispatch(
   let replayed: ReplayEnvelope | typeof NOT_REPLAYED = NOT_REPLAYED;
   let prepared: ToolPreparedCall | undefined;
   let preparedCommand: PreparedCommand | undefined;
+  let commandDisposition: Extract<
+    ToolApprovalDecision,
+    { outcome: 'approve' }
+  >['commandDisposition'];
   let preview: ToolPreview | undefined;
   let onDispatchSucceeded: (() => void) | undefined;
   let onMutation: (() => void) | undefined;
@@ -615,6 +619,7 @@ async function dispatch(
           preparedCommand?.facts,
           prepared,
         );
+        commandDisposition = decision?.commandDisposition;
         onDispatchSucceeded = decision?.onDispatchSucceeded;
         onMutation = decision?.onMutation;
         beginMutation = decision?.beginMutation;
@@ -654,9 +659,21 @@ async function dispatch(
         try {
           if (prepared !== undefined) effectDispatched = true;
           dispatchStarted = true;
+          if (commandDisposition !== undefined && preparedCommand === undefined)
+            throw new ToolExecutionError(
+              def.id,
+              'The approved command could not be prepared.',
+              undefined,
+              {
+                recoverable: true,
+                retryable: false,
+              },
+            );
           const dispatched = takeMediaAttachment(
             await (preparedCommand !== undefined
-              ? preparedCommand.dispatch(ctx.signal)
+              ? commandDisposition === undefined
+                ? preparedCommand.dispatch(ctx.signal)
+                : preparedCommand.dispatch(ctx.signal, commandDisposition)
               : prepared === undefined
                 ? def.dispatch(args, host, ctx)
                 : prepared.dispatch(dispatchContext)),
