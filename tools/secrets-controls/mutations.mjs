@@ -1809,7 +1809,7 @@ export const mutations = [
     "export const RepositoryChatModeSchema = ChatModeSchema.exclude(['auto', 'accept-edits']);",
     'export const RepositoryChatModeSchema = ChatModeSchema;',
     ['packages/shared/src/config-chat-mode.test.ts'],
-    16,
+    17,
     'refuses repository mode auto',
     'W2_STARTUP_REPOSITORY_AUTO_REFUSAL',
   ),

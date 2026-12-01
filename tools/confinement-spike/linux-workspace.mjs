@@ -1,5 +1,6 @@
 /** ADR-0161 prototype for synthetic fixtures. This script never opens an operator workspace. */
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -7,6 +8,7 @@ import { cp, link, mkdir, mkdtemp, readFile, rm, statfs, writeFile } from 'node:
 import { createRequire } from 'node:module';
 import { arch, release } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 
 const BWRAP = '/usr/bin/bwrap';
 const TRUE = '/usr/bin/true';
