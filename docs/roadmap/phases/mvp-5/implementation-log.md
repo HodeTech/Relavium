@@ -2062,6 +2062,13 @@ runtime build, with 260 ms initial preparation and 44–58 ms paired dispatch
 increments after preparation. This was a small `node:test` project. The
 product retains its 8 MiB workspace limit and the pnpm runtime is unadmitted.
 
+The same launcher profile was measured with the npm packages bundled by the
+official Linux ARM64 Node archives. npm 10.5.1 from Node 22.0.0, npm 10.9.2
+from Node 22.13.0, and npm 11.19.1 from Node 24.22.3 each matched twelve
+direct pairs including the workspace output file. The candidate records a
+separate verified inventory for each package. The npm 10.9.8 proof remains
+available for the independently installed package.
+
 The [hosted rerun](https://github.com/HodeTech/Relavium/actions/runs/46753707891)
 completed all macOS 15 comparisons on ARM64 and Intel. On both runners the
 stock launchers added stderr and the direct Xcode cases matched. macOS 26
@@ -2069,3 +2076,18 @@ was cancelled before the job ran. The three stock Ubuntu profiles reported
 the expected unavailable state. The associated [workspace CI](https://github.com/HodeTech/Relavium/actions/runs/46753707626)
 failed its aggregate gates after the macOS ARM64 native asset job was
 abandoned before its steps ran.
+
+### U8 default pnpm dependency layout
+
+A disposable offline pnpm installation on Debian ARM64 used the default
+dependency layout with one harmless local dependency. The installed
+`node_modules` entry was a relative symbolic link into its private `.pnpm`
+directory. The dependency's installed source file had two hard links. The
+ordinary Node command resolved and read the dependency. With the same
+prepared command, the candidate refused the workspace before running it and
+reported `workspace-protection`. The link-free pnpm launcher pilot does not
+cover this project layout.
+
+[ADR-0166](../../../decisions/0166-linux-confinement-verifies-workspace-dependency-inputs.md)
+proposes checked workspace dependency inputs as the next step. It awaits the
+maintainer's decision.

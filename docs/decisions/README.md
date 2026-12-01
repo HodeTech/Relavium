@@ -209,6 +209,7 @@ flowchart TD
 | 0163 | [Linux confinement inspects overlay metadata through the native adapter](0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md) | Accepted, amended by 0164 | 2026-12-01 |
 | 0164 | [Linux publication requires a verified merged view](0164-linux-publication-requires-a-verified-merged-view.md) | Accepted | 2026-12-01 |
 | 0165 | [Linux verification uses checked toolchain runtimes](0165-linux-verification-uses-checked-toolchain-runtimes.md) | Accepted | 2026-12-02 |
+| 0166 | [Linux confinement verifies workspace dependency inputs](0166-linux-confinement-verifies-workspace-dependency-inputs.md) | Proposed | 2026-12-02 |
 
 ## Creating a new ADR
 
