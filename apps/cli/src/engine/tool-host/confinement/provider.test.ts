@@ -344,6 +344,36 @@ describe('session confinement admission', () => {
           if (command === undefined) throw new Error('Expected prepared command.');
           return command.dispatch(undefined, { kind: 'require' });
         }
+        const shellAliases = await Promise.all(
+          ['/bin/sh', '/usr/bin/sh'].map((path) => realpath(path).catch(() => undefined)),
+        );
+        if (shellAliases.every((path) => path === '/usr/bin/dash')) {
+          const invoke = `const { spawnSync } = require('node:child_process');
+            for (const shell of ['/bin/sh', 'sh']) {
+              const result = spawnSync(shell, ['-c', 'printf fixture'], { encoding: 'utf8' });
+              process.stdout.write(result.error?.code ?? result.stdout);
+            }`;
+          vi.stubEnv('PATH', '/usr/bin:/bin');
+          try {
+            await expect(execute(invoke)).resolves.toMatchObject({
+              exitCode: 0,
+              stdout: 'fixturefixture',
+              stderr: '',
+            });
+            await expect(provider.commandAvailable?.('/bin/sh', workspace)).resolves.toBe(false);
+            const otherPath = join(root, 'other-path');
+            await mkdir(otherPath);
+            await writeFile(join(otherPath, 'sh'), '#!/bin/sh\nprintf other\n', { mode: 0o700 });
+            vi.stubEnv('PATH', `${otherPath}:/usr/bin:/bin`);
+            await expect(execute(invoke)).resolves.toMatchObject({
+              exitCode: 0,
+              stdout: 'ENOENTENOENT',
+              stderr: '',
+            });
+          } finally {
+            vi.unstubAllEnvs();
+          }
+        }
         const input = join(workspace, 'input.txt');
         await writeFile(input, 'initial');
         await expect(

@@ -110,6 +110,8 @@ const LINUX_WRAPPERS = [
   '/bin/bwrap',
   '/run/current-system/sw/bin/bwrap',
 ];
+const LINUX_DASH = '/usr/bin/dash';
+const LINUX_DASH_ALIASES = ['/bin/sh', '/usr/bin/sh'];
 const PROTECTED_ROOTS = [
   '.git',
   '.relavium',
@@ -653,40 +655,41 @@ function probeBackend(backend: Backend, work: ProbeWork): Promise<Unavailable | 
   return result;
 }
 
-/** The harmless probe uses the already running Node executable. No model-selected program is inspected here. */
 interface LinuxRuntimeFile {
   readonly path: string;
   readonly version: BigIntStats;
 }
 
+/** Inspect the running Node executable or one of the fixed system runtime binaries. */
 async function linuxProbeRuntime(
   work: ProbeWork,
-  node: string,
+  path: string,
 ): Promise<readonly LinuxRuntimeFile[]> {
-  const executable = await lstat(node, { bigint: true });
+  const executable = await lstat(path, { bigint: true });
   const runningNode = await stat('/proc/self/exe', { bigint: true });
   if (
     !sameLinuxFileVersion(executable, runningNode) &&
-    (node !== '/usr/bin/git' ||
+    ((path !== '/usr/bin/git' && path !== LINUX_DASH) ||
+      !executable.isFile() ||
       executable.uid !== 0n ||
       (executable.mode & 0o022n) !== 0n ||
-      !(await systemOwnedParents(node)))
+      !(await systemOwnedParents(path)))
   )
     throw new Error('The Linux runtime executable could not be verified.');
-  const dependencies = await run(work, '/usr/bin/ldd', [node]);
+  const dependencies = await run(work, '/usr/bin/ldd', [path]);
   if (
     dependencies.code !== 0 ||
     /not found/u.test(dependencies.stdout) ||
-    !sameLinuxFileVersion(executable, await lstat(node, { bigint: true }))
+    !sameLinuxFileVersion(executable, await lstat(path, { bigint: true }))
   )
-    throw new Error('The installed Node runtime dependencies could not be verified.');
-  const files = new Set([node]);
+    throw new Error('The installed Linux runtime dependencies could not be verified.');
+  const files = new Set([path]);
   for (const line of dependencies.stdout.split('\n')) {
-    const path = /(?:^\s*|=>\s*)(\/\S+)\s+\(0x[\da-f]+\)/iu.exec(line)?.[1];
-    if (path !== undefined) files.add(path);
+    const dependency = /(?:^\s*|=>\s*)(\/\S+)\s+\(0x[\da-f]+\)/iu.exec(line)?.[1];
+    if (dependency !== undefined) files.add(dependency);
   }
   if (
-    node === '/usr/bin/node' &&
+    path === '/usr/bin/node' &&
     'node_shared' in process.config.variables &&
     process.config.variables.node_shared === true
   ) {
@@ -701,11 +704,36 @@ async function linuxProbeRuntime(
       if ((await existing(file)) !== undefined) files.add(file);
   }
   return Promise.all(
-    [...files].sort().map(async (path) => ({
-      path,
-      version: path === node ? executable : await stat(path, { bigint: true }),
+    [...files].sort().map(async (file) => ({
+      path: file,
+      version: file === path ? executable : await stat(file, { bigint: true }),
     })),
   );
+}
+
+async function linuxDashRuntime(work: ProbeWork): Promise<readonly LinuxRuntimeFile[]> {
+  for (const alias of LINUX_DASH_ALIASES) {
+    if ((await existing(alias)) === undefined || (await realpath(alias)) !== LINUX_DASH) return [];
+  }
+  const files = await linuxProbeRuntime(work, LINUX_DASH);
+  const shell = files.find(({ path }) => path === LINUX_DASH);
+  if (shell === undefined) throw new Error('The Linux system shell identity is unavailable.');
+  for (const { path, version } of files) {
+    if (
+      !version.isFile() ||
+      version.uid !== 0n ||
+      (version.mode & 0o022n) !== 0n ||
+      !(await systemOwnedParents(await realpath(path)))
+    )
+      throw new Error('The Linux system shell dependency could not be verified.');
+  }
+  return [...files, ...LINUX_DASH_ALIASES.map((path) => ({ ...shell, path }))];
+}
+
+async function linuxPathSelectsDash(path: string | undefined): Promise<boolean> {
+  if (path === undefined || !path.split(delimiter).every(isAbsolute)) return false;
+  const selected = await findOnPath('sh', { path, platform: 'linux', pathExt: '' });
+  return selected !== undefined && LINUX_DASH_ALIASES.includes(selected);
 }
 
 async function pinLinuxRuntime(files: readonly LinuxRuntimeFile[]) {
@@ -1007,7 +1035,19 @@ export function createSessionConfinement(
   let linuxWorkspace: ReturnType<typeof createLinuxWorkspace> | undefined;
   let inspectLinuxOutput: LinuxOverlayInspection | undefined;
   const linuxRuntimes = new Map<string, Promise<readonly LinuxRuntimeFile[]>>();
+  let linuxShell: Promise<readonly LinuxRuntimeFile[]> | undefined;
   let closed = false;
+
+  function linuxRuntime(work: ProbeWork, executable: string): Promise<readonly LinuxRuntimeFile[]> {
+    const cached = linuxRuntimes.get(executable);
+    if (cached !== undefined) return cached;
+    const pending = linuxProbeRuntime(work, executable);
+    linuxRuntimes.set(executable, pending);
+    void pending.catch(() => {
+      if (linuxRuntimes.get(executable) === pending) linuxRuntimes.delete(executable);
+    });
+    return pending;
+  }
 
   async function inspect(deadline: number): Promise<ConfinementState> {
     const work = { deadline, native };
@@ -1195,16 +1235,27 @@ export function createSessionConfinement(
           const executable = await linuxCommandExecutable(command.executable);
           if (fs === undefined || executable === undefined)
             throw new Error('The Linux runtime does not include the requested executable.');
-          let runtime = linuxRuntimes.get(executable);
-          if (runtime === undefined) {
-            runtime = linuxProbeRuntime(
-              { native, deadline: performance.now() + 3_000 },
-              executable,
-            );
-            linuxRuntimes.set(executable, runtime);
+          const runtimeWork = { native, deadline: performance.now() + 3_000 };
+          const node = await realpath(process.execPath);
+          const discoveredRuntime = await linuxRuntime(runtimeWork, executable);
+          let shellRuntime: readonly LinuxRuntimeFile[] = [];
+          if (executable === node && (await linuxPathSelectsDash(command.env['PATH']))) {
+            if (linuxShell === undefined) {
+              const pending = linuxDashRuntime(runtimeWork);
+              linuxShell = pending;
+              void pending.catch(() => {
+                if (linuxShell === pending) linuxShell = undefined;
+              });
+            }
+            shellRuntime = await linuxShell;
           }
-          const discoveredRuntime = await runtime;
           const runtimeFiles = [...discoveredRuntime];
+          for (const file of shellRuntime) {
+            const prior = runtimeFiles.find(({ path }) => path === file.path);
+            if (prior === undefined) runtimeFiles.push(file);
+            else if (!sameLinuxFileVersion(prior.version, file.version))
+              throw new Error('A shared Linux runtime dependency changed during verification.');
+          }
           if (!runtimeFiles.some(({ path }) => path === command.executable)) {
             const selected = runtimeFiles.find(({ path }) => path === executable);
             if (selected === undefined)
@@ -1240,8 +1291,7 @@ export function createSessionConfinement(
               signal: AbortSignalLike | undefined,
             ): Promise<boolean> => {
               const work = { native, deadline: performance.now() + 2_500, signal };
-              const node = await realpath(process.execPath);
-              if (node === executable)
+              if (node === executable && shellRuntime.length === 0)
                 return observeLinuxWorkspace(
                   work,
                   selectedBackend,
@@ -1252,16 +1302,7 @@ export function createSessionConfinement(
                   expected,
                   effects,
                 );
-              let runtime = linuxRuntimes.get(node);
-              if (runtime === undefined) {
-                runtime = linuxProbeRuntime(work, node);
-                linuxRuntimes.set(node, runtime);
-                const selected = runtime;
-                void selected.catch(() => {
-                  if (linuxRuntimes.get(node) === selected) linuxRuntimes.delete(node);
-                });
-              }
-              const observerRuntime = await pinLinuxRuntime(await runtime);
+              const observerRuntime = await pinLinuxRuntime(await linuxRuntime(work, node));
               try {
                 return await observeLinuxWorkspace(
                   work,
