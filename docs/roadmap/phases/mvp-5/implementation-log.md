@@ -2013,3 +2013,59 @@ confirmed that the stock launcher differences can also occur without explicit
 on both runners. The macOS 15 Intel job reached the default Make case's former
 10-second command deadline before producing a complete pair. The evidence
 test now retains per-sample errors and uses a bounded 25-second command wait.
+
+### U8 installed npm candidate and runtime checks
+
+The candidate admits the measured `npm test` launcher on Debian ARM64 with
+bubblewrap 0.12.0. It prepares the root-owned npm 10.9.8 runtime outside the
+writable workspace and checks names, entry kinds, executable bits and content
+against the measured inventory. It reconstructs the checked launcher alias in
+the private view. The fixed program verifies read-only mount identities and
+Node selection in that view before running the original arguments. The
+publication observer retains a separate Node runtime.
+
+The first independent review required a dedicated pre-execution receipt,
+in-namespace interpreter checks, a bounded installed inventory and safe
+replacement of stale cached runtimes. The startup program reports through an
+attempt-owned pipe that closes before npm runs. A verified startup refusal
+offers one explicit approval. A genuine npm exit of 125 retains its ordinary
+outcome. A stale npm tree retires after its last command releases it, and
+revalidation joins a batch before releasing its source descriptor.
+
+The offline Debian runs paired twelve direct `npm test` commands on each of
+Node 24.22.3 and the [installed CLI floor](../../../reference/cli/packaging.md)
+Node 22.0.0. Exit status, normalized output and the created file matched in
+each pair. The measured dispatch increments were 43–58 ms for warm trials
+and approximately 607–609 ms for the cold trials. Debian on the development
+floor, Node 22.13.0, also passed. A deliberately incorrect mount receipt was
+refused before npm started. An explicit rejection produced no output file
+and an explicit approval executed once after the guard. An actual exit 125
+remained an ordinary outcome. After an installed file's metadata was changed
+in the fixture, a fresh receipt was prepared on the next call. These results
+cover one npm profile. The full verification and performance gates remain open.
+
+The second review preserved caller-supplied environment values across the
+shell handoff, made the npm PATH lookup cancellable, and invalidated stale
+participating receipts on a shared-library version conflict. In the exact
+Node 22.0.0 Debian rerun, the two declared environment values reached the test
+unchanged. After a shared library's metadata changed, Node refreshed its
+receipt, a mixed npm receipt was refused, and the next npm call verified the
+fresh runtime. The backend stayed available. The repository's real-provider
+regression uses `RELAVIUM_CONFINEMENT_NPM_EVIDENCE=1` on the measured
+installation. The full workspace suite passed on the first review correction
+with 30,198 CLI tests and 46 skips.
+
+The separate pnpm 9.12.3 pilot prepared a 1,136-entry installed tree and
+matched twelve `pnpm test` pairs on Debian ARM64. The largest runtime file
+was 9,559,895 bytes. The prototype allowed a 16 MiB file in its temporary
+runtime build, with 260 ms initial preparation and 44–58 ms paired dispatch
+increments after preparation. This was a small `node:test` project. The
+product retains its 8 MiB workspace limit and the pnpm runtime is unadmitted.
+
+The [hosted rerun](https://github.com/HodeTech/Relavium/actions/runs/46753707891)
+completed all macOS 15 comparisons on ARM64 and Intel. On both runners the
+stock launchers added stderr and the direct Xcode cases matched. macOS 26
+was cancelled before the job ran. The three stock Ubuntu profiles reported
+the expected unavailable state. The associated [workspace CI](https://github.com/HodeTech/Relavium/actions/runs/46753707626)
+failed its aggregate gates after the macOS ARM64 native asset job was
+abandoned before its steps ran.
