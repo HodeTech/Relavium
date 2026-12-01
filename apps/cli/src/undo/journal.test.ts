@@ -1,14 +1,16 @@
 import { undoDigest } from './files.js';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
-import { appendFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { decodeUndoIndex } from './index-codec.js';
+import { decodeUndoIndex, encodeUndoRecord, type UndoRecord } from './index-codec.js';
 import { UndoJournal, type UndoJournalOptions } from './journal.js';
+import { ChatUndo } from './session.js';
+import { sweepEndedUndo } from './sweep.js';
 
 const roots: string[] = [];
 const publicationIdentity = { dev: '1', ino: '42', birthNs: '100' };
@@ -115,6 +117,94 @@ describe('the workspace-owned undo journal', () => {
     expect(await readFile(join(folder, '1.pre'))).toEqual(before);
     await resumed.close();
   });
+
+  it('appends the first intent after an interrupted index creation', async () => {
+    const { folder, journal, before, input, options } = await fixture();
+    const initial = await journal.begin(input, before);
+    if ('state' in initial) throw new Error(initial.reason);
+    initial.leaveUnsettled();
+    await journal.close();
+    await writeFile(join(folder, 'index.ndjson'), '');
+    const reopened = new UndoJournal(options);
+    const capture = await reopened.begin(input, before);
+    if ('state' in capture) throw new Error(capture.reason);
+    expect(capture.entry.n).toBe(1);
+    await capture.voidBeforeEffect();
+    await reopened.close();
+  });
+
+  it('retains every image when an expired folder contains an unexpected entry', async () => {
+    const { folder, journal, options, input, before } = await fixture();
+    const capture = await journal.begin(input, before);
+    if ('state' in capture) throw new Error(capture.reason);
+    await capture.settle({ identity: publicationIdentity, dirs: [] });
+    await journal.close();
+    const old = Date.now() / 1000 - 30 * 86_400;
+    await utimes(join(folder, 'index.ndjson'), old, old);
+    const unexpected = join(folder, 'operator-file');
+    await writeFile(unexpected, 'keep', { mode: 0o600 });
+    expect(sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('incomplete');
+    expect(await readFile(join(folder, '1.pre'))).toEqual(before);
+    expect(await readFile(unexpected, 'utf8')).toBe('keep');
+    await rm(unexpected);
+    expect(sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('complete');
+    await expect(stat(folder)).rejects.toHaveProperty('code', 'ENOENT');
+  });
+
+  it.skipIf(process.env['RELAVIUM_UNDO_TIMINGS'] !== '1')(
+    'loads and retains the check view of 500 entries within budget',
+    async () => {
+      const { before, folder, input, journal, options } = await fixture();
+      const capture = await journal.begin(input, before);
+      if ('state' in capture) throw new Error(capture.reason);
+      await capture.voidBeforeEffect();
+      await journal.close();
+      const records: UndoRecord[] = [];
+      for (let n = 1; n <= 500; n++) {
+        records.push(
+          {
+            t: 'entry',
+            v: 1,
+            n,
+            u: n,
+            at: Date.now(),
+            op: 'create',
+            path: join(options.workspace, `item-${n}`),
+            post: input.post,
+          },
+          { t: 'settlement', v: 1, n, identity: publicationIdentity, dirs: [] },
+        );
+      }
+      await writeFile(join(folder, 'index.ndjson'), Buffer.concat(records.map(encodeUndoRecord)));
+      const cold: number[] = [];
+      const warm: number[] = [];
+      for (let index = 0; index < 22; index++) {
+        const session = new ChatUndo(options);
+        const start = performance.now();
+        const first = await session.list();
+        const loaded = performance.now();
+        const second = await session.list();
+        const reread = performance.now();
+        expect(first).toHaveLength(500);
+        expect(second).toHaveLength(500);
+        if (index >= 2) {
+          cold.push(loaded - start);
+          warm.push(reread - loaded);
+        }
+        await session.journal.close();
+      }
+      for (const [kind, times] of [
+        ['cold', cold],
+        ['warm', warm],
+      ] as const) {
+        const p95 = times.sort((a, b) => a - b)[18];
+        if (p95 === undefined) throw new Error('Missing timing evidence.');
+        process.stdout.write(`Undo Check 500 entries ${kind} p95 ${p95.toFixed(3)} ms\n`);
+        expect(p95).toBeLessThanOrEqual(50);
+      }
+    },
+    60_000,
+  );
 
   it('checks complete fit before releasing any older turn', async () => {
     const { journal, input, folder } = await fixture();

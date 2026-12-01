@@ -16,6 +16,7 @@ import { publishUndoCharges, readUndoCharges } from './capacity.js';
 import {
   openUndoRoot,
   readUndoOwner,
+  retireUndoOwner,
   undoOwnerEnded,
   UNDO_SESSION_LIST,
   UNDO_SESSION_LIST_LIMIT,
@@ -56,15 +57,21 @@ function checkEnded(root: InstructionStateDirectory, id: string) {
   const path = join(folder.path, 'index.ndjson');
   const last = lstatSync(path, { bigint: true, throwIfNoEntry: false });
   if (last !== undefined) assertStateFilePath(folder, path, last);
-  return { folder, at: last === undefined ? owner.startedAt : Number(last.mtimeMs) };
+  return {
+    folder,
+    at: owner.retiringSince ?? (last === undefined ? owner.startedAt : Number(last.mtimeMs)),
+    retiring: owner.retiringSince !== undefined,
+  };
 }
 
 function removeSessionFolder(
   folder: InstructionStateDirectory,
   deadline: number,
   budget: { names: number },
+  lastWrite: number,
 ): boolean {
   const names = opendirSync(folder.path);
+  const files: { path: string; stat: ReturnType<typeof assertStateFilePath> }[] = [];
   try {
     for (;;) {
       if (performance.now() >= deadline || budget.names <= 0) return false;
@@ -72,24 +79,26 @@ function removeSessionFolder(
       if (item === null) break;
       budget.names--;
       if (!SAFE_NAME.test(item.name)) return false;
-      // Keep both age and owner evidence while deleting large folders in batches.
-      if (item.name === 'index.ndjson' || item.name === '.owner.json') continue;
       const path = join(folder.path, item.name);
       const stat = lstatSync(path, { bigint: true });
-      assertStateFilePath(folder, path, stat);
-      unlinkSync(path);
+      files.push({ path, stat: assertStateFilePath(folder, path, stat) });
     }
   } finally {
     names.closeSync();
   }
   if (performance.now() >= deadline) return false;
-  for (const name of ['index.ndjson', '.owner.json']) {
-    const path = join(folder.path, name);
-    const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-    if (stat !== undefined) {
-      assertStateFilePath(folder, path, stat);
-      unlinkSync(path);
-    }
+  // Remove the owner and age evidence last. The full enumeration above
+  // retains a directory with unexpected contents without deleting any image.
+  const marker = join(folder.path, '.owner.json');
+  const index = join(folder.path, 'index.ndjson');
+  retireUndoOwner(folder, lastWrite);
+  const priority = (path: string) => (path === marker ? 2 : path === index ? 1 : 0);
+  files.sort((left, right) => priority(left.path) - priority(right.path));
+  for (const file of files) {
+    if (performance.now() >= deadline) return false;
+    const expected = file.path === marker ? lstatSync(marker, { bigint: true }) : file.stat;
+    assertStateFilePath(folder, file.path, expected);
+    unlinkSync(file.path);
   }
   rmdirSync(folder.path);
   return true;
@@ -112,7 +121,12 @@ export function sweepEndedUndo(
       let changed = false;
       let unfinished = false;
       const budget = { names: 512 };
-      const collection: { id: string; folder: InstructionStateDirectory; at: number }[] = [];
+      const collection: {
+        id: string;
+        folder: InstructionStateDirectory;
+        at: number;
+        retiring: boolean;
+      }[] = [];
       let next = readCursor(root);
       const scanned = withStateFile(root, UNDO_SESSION_LIST, 'read', (list) => {
         if (
@@ -155,8 +169,13 @@ export function sweepEndedUndo(
       const trim = total >= maxStoreBytes;
       for (const row of collection.sort((left, right) => left.at - right.at)) {
         if (performance.now() >= deadline) break;
-        if (now - row.at < retentionDays * DAY && (!trim || total <= maxStoreBytes * 0.9)) continue;
-        if (!removeSessionFolder(row.folder, deadline - 10, budget)) {
+        if (
+          !row.retiring &&
+          now - row.at < retentionDays * DAY &&
+          (!trim || total <= maxStoreBytes * 0.9)
+        )
+          continue;
+        if (!removeSessionFolder(row.folder, deadline - 10, budget, row.at)) {
           unfinished = true;
           continue;
         }

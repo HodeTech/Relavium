@@ -194,7 +194,7 @@
     "surface=shell": "some-new-model is not in Relavium's model catalog, so its reasoning control is unknown — no tier is sent. Run `relavium models refresh` if the model is newer than the catalog."
   },
   "starting-mode-hint": {
-    "a chat starts in ask mode": "You started in ask mode. How Relavium asks: every write, command and network call waits for you.\n[Ctrl+Y] allows it once, [Ctrl+G] then Enter for this chat, [Ctrl+N] denies it.\nShift+Tab or /mode changes the mode: plan only reads, accept-edits applies edits unasked, auto asks only about commands. Use /mode to configure the startup default."
+    "a chat starts in ask mode": "You started in ask mode. How Relavium asks: every write, command and network call waits for you.\n[Ctrl+Y] allows it once, [Ctrl+G] then Enter for this chat, [Ctrl+N] denies it.\nShift+Tab or /mode changes the mode. Plan only reads. In accept-edits and auto, edits apply without asking. Moves, deletes and new folders need undo or approval. See /mode for command rules and the startup default."
   },
   "home-view-hint": {
     "idle, nothing to continue colour=off [1]": "[/] commands · type a message to chat · Tab fill the example · [Ctrl+C] exit (twice)",
@@ -1630,8 +1630,8 @@
     "step=checks content=error colour=on [2]": " ⟦bold: [r]⟧⟦dim:  again · ⟧⟦bold: [d]⟧⟦dim:  deep check · ⟧⟦bold: Esc⟧⟦dim:  close⟧"
   },
   "agent-popup": {
-    "content=report colour=off [1]": " [c] copy · Esc close",
-    "content=report colour=on [1]": " ⟦bold: [c]⟧⟦dim:  copy · ⟧⟦bold: Esc⟧⟦dim:  close⟧",
+    "content=report colour=off [1]": " ↑/↓ scroll · [c] copy · Esc close",
+    "content=report colour=on [1]": " ⟦bold: ↑/↓⟧⟦dim:  scroll · ⟧⟦bold: [c]⟧⟦dim:  copy · ⟧⟦bold: Esc⟧⟦dim:  close⟧",
     "content=error colour=off [1]": " Esc close",
     "content=error colour=on [1]": " ⟦bold: Esc⟧⟦dim:  close⟧"
   },

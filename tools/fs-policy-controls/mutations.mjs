@@ -1440,7 +1440,18 @@ mutations.push({
 // differ only beyond a Number's precision, as a 64-bit Windows file ID can.
 const nativeIdentityCli = 'apps/cli/src/engine/tool-host/native-identity.test.ts';
 const nativeIdentityMedia = 'packages/db/src/media-store-native-identity.test.ts';
+const undoNativeCli = 'apps/cli/src/engine/tool-host/fs-undo-capture.test.ts';
 mutations.push(
+  mediaControl(
+    'UNDO_CAPTURE',
+    'apps/cli/src/engine/tool-host/fs.ts',
+    'const captured = await undo.begin(',
+    "const captured = await ((..._args: unknown[]) => ({ state: 'uncovered', reason: 'store_unavailable' }) as const)(",
+    'FS_CAUSAL_UNDO_CAPTURE',
+    undoNativeCli,
+    'FS_CAUSAL_UNDO_CAPTURE: the durable capture precedes prepared publication',
+    1,
+  ),
   mediaControl(
     'FS_ROOT_IDENTITY_PRECISION',
     policy,

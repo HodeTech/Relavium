@@ -53,6 +53,8 @@ fn check_parent(witness: &StructuralParent) -> std::result::Result<File, NativeF
     if !meta.is_dir() || !matches_identity(&meta, &witness.dev, &witness.ino, &witness.birth_ns) {
         return Err(NativeFailure::Changed);
     }
+    #[cfg(target_os = "macos")]
+    crate::macos::capture_acl(parent.as_raw_fd()).map_err(|_| NativeFailure::Unsupported)?;
     Ok(parent)
 }
 
@@ -268,6 +270,23 @@ impl StructuralTask {
             check_parent(&dst.parent).map_err(|_| NativeFailure::PossiblyPublished)?;
             check_route(&into_parent, &into, &initial)
                 .map_err(|_| NativeFailure::PossiblyPublished)?;
+            #[cfg(target_os = "macos")]
+            if dst.case_only {
+                use std::os::unix::ffi::OsStrExt;
+                let mut path = [0u8; libc::PATH_MAX as usize];
+                if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, path.as_mut_ptr()) } < 0
+                {
+                    return Err(NativeFailure::PossiblyPublished);
+                }
+                let length = path
+                    .iter()
+                    .position(|byte| *byte == 0)
+                    .ok_or(NativeFailure::PossiblyPublished)?;
+                let actual = Path::new(std::ffi::OsStr::from_bytes(&path[..length]));
+                if actual.file_name().map(OsStrExt::as_bytes) != Some(into.as_bytes()) {
+                    return Err(NativeFailure::PossiblyPublished);
+                }
+            }
         } else {
             let flags = if self.directory {
                 libc::AT_REMOVEDIR

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { z } from 'zod';
 
+import { normalizeNodeFsIdentity } from '../engine/tool-host/fs-stage-inventory.js';
 import { withOwnedStateClaim } from '../instructions/owned-state-claim.js';
 import {
   appendStateFile,
@@ -33,6 +34,7 @@ const OwnerSchema = z
     workspaceIdentity: z.string().regex(/^[a-f0-9]{64}$/u),
     startedAt: z.number().int().safe().nonnegative(),
     ended: z.boolean(),
+    retiringSince: z.number().int().safe().nonnegative().optional(),
   })
   .strict();
 
@@ -65,8 +67,8 @@ export function readUndoOwner(folder: InstructionStateDirectory): Owner | undefi
     const owner = OwnerSchema.parse(
       JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
     );
-    if (owner.dev !== folder.stat.dev.toString() || owner.ino !== folder.stat.ino.toString())
-      throw unavailable();
+    const { dev, ino } = normalizeNodeFsIdentity(folder.stat);
+    if (owner.dev !== dev.toString() || owner.ino !== ino.toString()) throw unavailable();
     return owner;
   });
 }
@@ -79,6 +81,14 @@ function publishOwner(folder: InstructionStateDirectory, owner: Owner): void {
   assertStateDirectory(folder);
   renameSync(join(folder.path, temp), join(folder.path, OWNER));
   syncStateDirectory(folder);
+}
+
+/** Called under the root claim after a complete checked retention inventory. */
+export function retireUndoOwner(folder: InstructionStateDirectory, lastWrite: number): void {
+  const owner = readUndoOwner(folder);
+  if (owner === undefined || !undoOwnerEnded(owner)) throw unavailable();
+  if (owner.retiringSince === undefined)
+    publishOwner(folder, { ...owner, ended: true, retiringSince: Math.trunc(lastWrite) });
 }
 
 function workspaceIdentity(workspace: string): string {
@@ -142,6 +152,7 @@ export function claimUndoSession(
       const previous = readUndoOwner(folder);
       if (
         previous === undefined ||
+        previous.retiringSince !== undefined ||
         previous.workspaceIdentity !== workspaceKey ||
         !undoOwnerEnded(previous)
       )
@@ -149,12 +160,13 @@ export function claimUndoSession(
     } else {
       syncStateDirectory(root);
     }
+    const { dev, ino } = normalizeNodeFsIdentity(folder.stat);
     const owner = OwnerSchema.parse({
       version: 1,
       pid: process.pid,
       instance: randomUUID(),
-      dev: folder.stat.dev.toString(),
-      ino: folder.stat.ino.toString(),
+      dev: dev.toString(),
+      ino: ino.toString(),
       workspaceIdentity: workspaceKey,
       startedAt: Date.now(),
       ended: false,

@@ -166,8 +166,9 @@ export function renderHostNotice(notice: HostNotice): string | undefined {
       notice.keptPaths.length -
       paths.length -
       keptPaths.length;
+    const kept = notice.kept === 0 ? '' : `, ${notice.kept} kept${notice.changedSince ? ' because the state had changed since' : ''}`;
     const message = [
-      `The user reverted file-tool changes from ${notice.turns} ${notice.turns === 1 ? 'turn' : 'turns'}: ${notice.changed} restored or deleted, ${notice.kept} kept${notice.kept > 0 && notice.changedSince ? ' because they had changed since' : ''}.`,
+      `The user reverted file-tool changes from ${notice.turns} ${notice.turns === 1 ? 'turn' : 'turns'}: ${notice.changed} restored or deleted${kept}.`,
       'Files on disk may differ from what you last read or wrote. Read a file again before editing it.',
       ...(paths.length === 0 ? [] : [`Paths: ${paths.join(', ')}.`]),
       ...(keptPaths.length === 0 ? [] : [`Kept: ${keptPaths.join(', ')}.`]),

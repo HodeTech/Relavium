@@ -662,11 +662,7 @@ function approvalRule(
   command = false,
 ): string {
   const label = mode === undefined ? RULE_LABEL : RULE_LABEL + ' · ' + mode + ' mode';
-  return sheetRule(
-    command ? `${label} · file changes have no undo` : label,
-    clock,
-    Math.max(1, columns - 1),
-  ).text;
+  return sheetRule(command ? `${label} · no undo` : label, clock, Math.max(1, columns - 1)).text;
 }
 
 /** The colour of a key stretch by the role its builder gave it: allow green, deny red, a stop yellow, other keys cyan, the words dim; nothing with colour off. */

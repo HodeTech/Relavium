@@ -280,7 +280,9 @@ export type ToolPreparationReason =
   | 'unobserved_match'
   | 'unsupported_text'
   | 'diff_limit'
-  | 'undo_capture_failed';
+  | 'undo_capture_failed'
+  | 'structural_in_use'
+  | 'structural_unavailable';
 export class ToolPreparationError extends RelaviumError {
   override readonly name = 'ToolPreparationError';
   readonly code = 'tool_preparation_refused';
@@ -288,7 +290,11 @@ export class ToolPreparationError extends RelaviumError {
     super(
       reason === 'undo_capture_failed'
         ? 'The operation was not applied: its undo copy could not be kept.'
-        : `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
+        : reason === 'structural_in_use'
+          ? 'The filesystem refused the operation because the target is in use or access is restricted.'
+          : reason === 'structural_unavailable'
+            ? 'The filesystem does not support this checked operation.'
+            : `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
     );
   }
 }

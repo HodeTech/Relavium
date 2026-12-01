@@ -1205,6 +1205,7 @@ export function withContent(
       const next = {
         ...state,
         content,
+        ...(frame.spec.steps[index]?.chordOnDemand === true ? { chordArmed: undefined } : {}),
         ...(controls === undefined ? {} : { controls }),
         ...(enter === undefined ? {} : { enter }),
       };

@@ -1,4 +1,4 @@
-import type { ToolFileDiff } from '@relavium/core';
+import type { ToolFileDiff, UndoCoverage } from '@relavium/core';
 import type { ReviewDocument } from './tool-review-projection.js';
 export interface ToolDisplay {
   readonly callId: string;
@@ -8,4 +8,5 @@ export interface ToolDisplay {
   readonly stats?: ToolFileDiff['stats'];
   readonly document?: ReviewDocument;
   readonly summary?: string;
+  readonly undoUncovered?: Extract<UndoCoverage, { state: 'uncovered' }>['reason'];
 }

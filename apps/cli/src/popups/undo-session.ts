@@ -16,7 +16,11 @@ const DONE = 2;
 const LOADING: PopupContent = { kind: 'loading', what: 'Reading undo history' };
 const TURN_TIME = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 const OPERATIONS = new Map([
-  ['write', 'edited'], ['create', 'new'], ['move', 'moved'], ['delete', 'deleted'], ['mkdir', 'folders'],
+  ['write', 'edited'],
+  ['create', 'new'],
+  ['move', 'moved'],
+  ['delete', 'deleted'],
+  ['mkdir', 'folders'],
 ]);
 
 export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): PopupOpenResult {
@@ -102,9 +106,17 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
                 typeof main === 'string'
                   ? main.replaceAll('_', ' ')
                   : main.kind.replaceAll('_', ' ');
-              return wrapPopupText(
-                `${scrubPopupText(session.displayPath(entry.path))} · ${label}${directories.length === 0 ? '' : ` · ${directories.length} folder(s)`}${why === undefined ? '' : ` · ${why}`}`,
-              );
+              return [
+                ...wrapPopupText(
+                  `${label} · ${scrubPopupText(session.displayPath(entry.path))}${why === undefined ? '' : ` · ${why}`}`,
+                ),
+                ...(typeof main !== 'string' && main.kind === 'move_back'
+                  ? wrapPopupText(`To · ${scrubPopupText(session.displayPath(main.to))}`)
+                  : []),
+                ...directories.flatMap(({ path }) =>
+                  wrapPopupText(`Remove folder · ${scrubPopupText(session.displayPath(path))}`),
+                ),
+              ];
             });
             context.setContent(
               CONFIRM,
@@ -138,12 +150,20 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
               page: true,
               lines: [
                 `${result.restored} restored · ${result.deleted} removed · ${result.skipped} kept`,
-                ...result.rows.flatMap((row) =>
-                  wrapPopupText(
+                ...result.rows.flatMap((row) => [
+                  ...wrapPopupText(
                     `${glyph(row.status === 'kept' ? 'held' : 'completed')} ${row.status.replaceAll('_', ' ')} · ${scrubPopupText(session.displayPath(row.entry.path))}${row.why === undefined ? '' : ` · ${row.why}`}${row.entry.op === 'delete' && row.status === 'restored' ? ' · verified permissions' : ''}`,
                   ),
-                ),
-                ...(result.needsInspection ? ['Check changes marked for inspection before retrying.'] : []),
+                  ...(row.status === 'moved_back' && row.entry.from !== undefined
+                    ? wrapPopupText(`To · ${scrubPopupText(session.displayPath(row.entry.from))}`)
+                    : []),
+                  ...row.removedDirectories.flatMap((path) =>
+                    wrapPopupText(`Removed folder · ${scrubPopupText(session.displayPath(path))}`),
+                  ),
+                ]),
+                ...(result.needsInspection
+                  ? ['Check changes marked for inspection before retrying.']
+                  : []),
               ],
             });
           },
@@ -186,7 +206,11 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
           CHECK,
           {
             kind: 'report',
-            lines: [...wrapPopupText(UNDO_SCOPE), '', "No file changes by the agent's tools in this session yet."],
+            lines: [
+              ...wrapPopupText(UNDO_SCOPE),
+              '',
+              "No file changes by the agent's tools in this session yet.",
+            ],
           },
           [],
           false,
@@ -198,8 +222,10 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
         rows: turns.map((item) => ({
           id: String(item.turn),
           label: `#${item.turn} · ${TURN_TIME.format(item.at)} · ${item.count} ${item.count === 1 ? 'change' : 'changes'}`,
-          detail: [...item.operations].map(([op, count]) => `${count} ${OPERATIONS.get(op) ?? op}`).join(' · ') +
-            (item.label === undefined ? '' : ` · ${scrubPopupText(item.label)}`),
+          detail:
+            [...item.operations]
+              .map(([op, count]) => `${count} ${OPERATIONS.get(op) ?? op}`)
+              .join(' · ') + (item.label === undefined ? '' : ` · ${scrubPopupText(item.label)}`),
           enabled: !item.released,
           ...(item.released ? { reason: 'no longer undoable (size)' } : {}),
           effect: `Choosing turn #${item.turn} includes all later recorded turns. ${UNDO_SCOPE}`,

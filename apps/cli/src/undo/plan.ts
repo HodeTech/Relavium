@@ -158,15 +158,6 @@ function mainAction(
       if (state.kind === 'file' && matches(state, post) && entry.pre !== undefined)
         return accepted({ kind: 'restore', path: entry.path, expected: state, entry });
       if (matches(state, entry.pre)) return accepted('already_restored');
-      if (
-        state.kind === 'file' &&
-        post !== undefined &&
-        entry.pre !== undefined &&
-        identitiesMatch(state.identity, post.identity) &&
-        state.sha256 === entry.pre.sha256 &&
-        state.bytes === entry.pre.bytes
-      )
-        return accepted('already_restored');
       return conflict(entry, state.kind === 'absent' ? 'gone now' : 'changed since');
     case 'create':
       if (state.kind === 'absent') return accepted('already_restored');
@@ -223,15 +214,50 @@ export async function planUndo(
   const pending = pendingEffects(ledger);
   const lineage = knownUndoLineage(ledger).reverse();
   const observations = new Map<string, UndoObservation>();
+  const current = new Map<string, UndoObservation>();
+  const renamedAliases = new Map<string, string>();
   const blocked = new Set<string>();
   const rows: UndoPlanRow[] = [];
+  const entries = [...ledger.entries.values()]
+    .reverse()
+    .filter(
+      ({ intent, settled }) =>
+        intent.u >= from &&
+        intent.u > ledger.releasedThrough &&
+        settled !== 'void' &&
+        !ledger.retired.has(intent.n),
+    );
+  const paths = [
+    ...new Set(
+      entries.flatMap(({ intent, settled, directories }) => [
+        intent.path,
+        ...(intent.from === undefined ? [] : [intent.from]),
+        ...(settled === 'void' ? [] : (settled?.dirs ?? directories)).map(({ path }) => path),
+      ]),
+    ),
+  ];
+  let next = 0;
+  const loaded = await Promise.allSettled(
+    Array.from({ length: Math.min(12, paths.length) }, async () => {
+      while (next < paths.length) {
+        if (signal?.aborted === true) throw new Error('Undo check was cancelled.');
+        const path = paths[next++];
+        if (path !== undefined) current.set(path, await workspace.observe(path, signal));
+      }
+    }),
+  );
+  const failure = loaded.find((result) => result.status === 'rejected');
+  if (failure?.status === 'rejected') throw new Error('Undo could not inspect current files.');
 
-  async function see(path: string): Promise<UndoObservation> {
+  function see(path: string): UndoObservation {
     const cached = observations.get(path);
     if (cached !== undefined) return cached;
     if (signal?.aborted === true) throw new Error('Undo check was cancelled.');
-    let actual = await workspace.observe(path, signal);
+    let actual = current.get(path) ?? ({ kind: 'blocked', why: 'unreadable now' } as const);
     if (actual.kind === 'file') {
+      const renamed = renamedAliases.get(actual.canonical);
+      const projected = renamed === undefined ? undefined : observations.get(renamed);
+      if (projected !== undefined) return projected;
       for (const proof of lineage) {
         if (
           proof.path === path &&
@@ -245,9 +271,8 @@ export async function planUndo(
     return actual;
   }
 
-  for (const { intent: entry, settled } of [...ledger.entries.values()].reverse()) {
-    if (entry.u < from || entry.u <= ledger.releasedThrough || settled === 'void') continue;
-    if (ledger.retired.has(entry.n)) continue;
+  for (const { intent: entry, settled, directories: forwardDirectories } of entries) {
+    if (settled === 'void') continue;
     const paths = entry.from === undefined ? [entry.path] : [entry.path, entry.from];
     const keep = (why: UndoKeptReason) => {
       rows.push(conflict(entry, why));
@@ -257,20 +282,23 @@ export async function planUndo(
       keep('later change kept');
       continue;
     }
-    if (settled === undefined || pending.has(entry.n)) {
+    if ((settled === undefined && forwardDirectories.length === 0) || pending.has(entry.n)) {
       keep('needs inspection');
       continue;
     }
 
-    const state = await see(entry.path);
-    const source = entry.from === undefined ? undefined : await see(entry.from);
-    const main = mainAction(
-      entry,
-      settled,
-      state,
-      source,
-      lineage.find((proof) => proof.n === entry.n),
-    );
+    const state = see(entry.path);
+    const source = entry.from === undefined ? undefined : see(entry.from);
+    const main: UndoPlanRow =
+      settled === undefined
+        ? { entry, main: 'already_restored', directories: [] }
+        : mainAction(
+            entry,
+            settled,
+            state,
+            source,
+            lineage.find((proof) => proof.n === entry.n),
+          );
     if (main.main === 'kept') {
       keep(main.why ?? 'failed');
       continue;
@@ -281,9 +309,9 @@ export async function planUndo(
         continue;
       }
       observations.set(entry.path, { kind: 'file', canonical: entry.path, ...entry.pre });
-    } else if (entry.op === 'create') {
+    } else if (entry.op === 'create' && settled !== undefined) {
       observations.set(entry.path, absent);
-    } else if (entry.op === 'move' && entry.from !== undefined) {
+    } else if (entry.op === 'move' && entry.from !== undefined && settled !== undefined) {
       const post = postState(entry, settled);
       if (post === undefined) {
         keep('needs inspection');
@@ -291,12 +319,18 @@ export async function planUndo(
       }
       observations.set(entry.path, absent);
       observations.set(entry.from, { kind: 'file', canonical: entry.from, ...post });
+      if (source?.kind === 'file' && source.canonical === entry.path) {
+        for (const [canonical, renamed] of renamedAliases) {
+          if (renamed === entry.path) renamedAliases.set(canonical, entry.from);
+        }
+        renamedAliases.set(entry.path, entry.from);
+      }
     }
 
     const directories: Extract<UndoEffect, { kind: 'remove_dir' }>[] = [];
     let directoryWhy: UndoKeptReason | undefined;
-    for (const directory of [...settled.dirs].reverse()) {
-      const observed = await see(directory.path);
+    for (const directory of [...(settled?.dirs ?? forwardDirectories)].reverse()) {
+      const observed = see(directory.path);
       if (observed.kind === 'absent') continue;
       if (
         observed.kind !== 'directory' ||
@@ -322,7 +356,11 @@ export async function planUndo(
     rows.push({
       ...main,
       directories,
-      ...(directoryWhy === undefined ? {} : { why: directoryWhy }),
+      ...(directoryWhy !== undefined
+        ? { why: directoryWhy }
+        : settled === undefined
+          ? { why: 'needs inspection' }
+          : {}),
     });
     if (directoryWhy !== undefined) blocked.add(dirname(entry.path));
   }

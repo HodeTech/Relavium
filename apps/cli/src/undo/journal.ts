@@ -15,6 +15,7 @@ import {
   UNDO_INDEX_LIMIT,
   UNDO_LINE_LIMIT,
   type UndoEntry,
+  type UndoDirectory,
   type UndoRecord,
   type UndoSettlement,
 } from './index-codec.js';
@@ -52,6 +53,7 @@ export function undoRevertAllowance(entry: UndoEntry): number {
 
 export interface UndoCapture {
   readonly entry: UndoEntry;
+  createdDirectory(directory: UndoDirectory): Promise<void>;
   settle(outcome: Pick<UndoSettlement, 'identity' | 'dirs'>): Promise<void>;
   voidBeforeEffect(): Promise<void>;
   leaveUnsettled(): void;
@@ -66,7 +68,7 @@ export class UndoJournal {
   private readonly options: UndoJournalOptions;
   #ownership: UndoOwnership | undefined;
   #opening: Promise<UndoOwnership | undefined> | undefined;
-  #records: UndoRecord[] = [];
+  #index = replayUndoIndex([]);
   #indexBytes = 0;
   #turn = 0;
   #nextEntry = 1;
@@ -115,7 +117,7 @@ export class UndoJournal {
       const bytes = await readUndoFile(ownership.folder, INDEX, UNDO_INDEX_LIMIT);
       const records = bytes === undefined ? [] : decodeUndoIndex(bytes);
       const loaded = replayUndoIndex(records);
-      this.#records = records;
+      this.#index = loaded;
       this.#indexBytes = bytes?.length ?? 0;
       this.#turn = loaded.turn;
       this.#nextEntry = loaded.entries.size + 1;
@@ -204,7 +206,7 @@ export class UndoJournal {
   }
 
   get readOnlyIndex() {
-    return replayUndoIndex(this.#records);
+    return this.#index;
   }
 
   get unavailable(): boolean {
@@ -237,7 +239,8 @@ export class UndoJournal {
     await this.#serialize(async () => {
       if (record.t !== 'told' && this.#active)
         throw new Error('An undo capture is still being settled.');
-      replayUndoIndex([...this.#records, record]);
+      if (record.t === 'told' && this.#index.reverts.get(record.id)?.told === true) return;
+      if (record.t === 'notice' && this.#index.notice) return;
       await this.#appendBatch([record]);
     });
   }
@@ -272,7 +275,7 @@ export class UndoJournal {
     try {
       await appendUndoRecord(ownership.folder, INDEX, bytes, this.#indexBytes);
       this.#indexBytes += bytes.length;
-      this.#records.push(...records);
+      this.#index = replayUndoIndex(records, this.#index);
       for (const record of records) {
         if (record.t === 'entry') this.#reserveReverse(record);
         if (record.t === 'void' || record.t === 'retired') this.#forgetReverse(record.n);
@@ -335,11 +338,17 @@ export class UndoJournal {
     } catch {
       return undefined;
     }
+    const directoryBytes = (entry.plannedDirs ?? []).reduce(
+      (total, path) => total + Buffer.byteLength(JSON.stringify(path)) + 220,
+      0,
+    );
+    if (directoryBytes > UNDO_LINE_LIMIT - 300) return undefined;
     if (
       this.#indexBytes +
         this.#reservedReverse +
         undoRevertAllowance(entry) +
         encodedBytes +
+        directoryBytes +
         UNDO_LINE_LIMIT >
       UNDO_INDEX_LIMIT
     )
@@ -416,6 +425,10 @@ export class UndoJournal {
       };
       return {
         entry,
+        createdDirectory: (directory) => {
+          if (!retain) return Promise.reject(new Error('Undo capture was already settled.'));
+          return this.#append({ t: 'directory', v: 1, n: entry.n, directory });
+        },
         settle: (outcome) => finish({ ...outcome, t: 'settlement', v: 1, n: entry.n }),
         voidBeforeEffect: () => finish({ t: 'void', v: 1, n: entry.n }),
         leaveUnsettled: () => {

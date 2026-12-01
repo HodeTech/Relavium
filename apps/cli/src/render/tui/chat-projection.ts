@@ -1,4 +1,5 @@
 import type { ToolDisplay } from './tool-display.js';
+import { UNDO_REASON } from '../../undo/coverage-display.js';
 import { looksLikeContextOverflow, type Memory } from '@relavium/shared';
 
 import { sanitizeInline, sanitizeUntrustedInline, stripTerminalControls } from '../sanitize.js';
@@ -1061,7 +1062,8 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
     display?.stats === undefined
       ? ''
       : ` · +${display.stats.addedLines} -${display.stats.removedLines}`;
-  return `${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)))} ${marks[outcome]}${target}${stats}`;
+  const undo = display?.undoUncovered === undefined ? '' : ` · not undoable · ${UNDO_REASON[display.undoUncovered]}`;
+  return `${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)))} ${marks[outcome]}${target}${stats}${undo}`;
 }
 
 function legacyToolOutcome(call: ToolCallView): NonNullable<ToolCallView['outcome']> | 'running' {

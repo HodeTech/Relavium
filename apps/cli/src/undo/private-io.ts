@@ -12,6 +12,7 @@ import {
 
 const PRIVATE_FLAGS = (constants.O_NOFOLLOW ?? 0) | constants.O_NONBLOCK;
 const uid = process.geteuid?.();
+let syncAdapter: ReturnType<typeof loadNativeMetadataProtocol> | undefined;
 
 function denied(): Error {
   return new Error('The private undo state could not be used.');
@@ -40,7 +41,11 @@ async function flushOwned(file: FileHandle, path: string): Promise<void> {
     await file.sync();
     return;
   }
-  const adapter = await loadNativeMetadataProtocol();
+  syncAdapter ??= loadNativeMetadataProtocol().catch((error: unknown) => {
+    syncAdapter = undefined;
+    throw error;
+  });
+  const adapter = await syncAdapter;
   if (typeof adapter.syncPrivateUndoDescriptor !== 'function') throw denied();
   await adapter.syncPrivateUndoDescriptor(file.fd, path);
 }
@@ -106,9 +111,14 @@ export async function appendUndoRecord(
 ): Promise<void> {
   const path = checkedName(folder, name);
   const flags = constants.O_WRONLY | constants.O_APPEND | PRIVATE_FLAGS;
+  let newFile = offset === 0;
+  if (newFile) {
+    // An interrupted exclusive open can leave an empty, valid index.
+    newFile = (await readUndoFile(folder, name, 0)) === undefined;
+  }
   const file = await open(
     path,
-    offset === 0 ? flags | constants.O_CREAT | constants.O_EXCL : flags,
+    newFile ? flags | constants.O_CREAT | constants.O_EXCL : flags,
     0o600,
   );
   try {

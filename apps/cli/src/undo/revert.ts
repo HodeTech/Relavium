@@ -17,7 +17,7 @@ export interface UndoResultRow {
   readonly entry: UndoEntry;
   readonly status: UndoReverseOutcome['result'];
   readonly why?: UndoKeptReason;
-  readonly removedDirectories: number;
+  readonly removedDirectories: readonly string[];
 }
 
 export interface UndoResult {
@@ -81,6 +81,29 @@ export async function applyUndo(
   const proposals = new Map(confirmed.rows.map((row) => [row.entry.n, row]));
   const selected = fresh.rows.filter((row) => proposals.has(row.entry.n));
   if (selected.length === 0) throw new UndoApplyRefusal('gone now');
+  if (
+    selected.every(
+      (row) =>
+        row.main === 'kept' ||
+        (row.main === 'already_restored' && row.directories.length === 0 && row.why !== undefined),
+    )
+  ) {
+    return {
+      id: 0,
+      turn: confirmed.from,
+      files: selected.length,
+      restored: 0,
+      deleted: 0,
+      skipped: selected.length,
+      needsInspection: false,
+      rows: selected.map((row) => ({
+        entry: row.entry,
+        status: 'kept',
+        why: row.why ?? 'failed',
+        removedDirectories: [],
+      })),
+    };
+  }
   if (
     !journal.canRecordRevert(
       512 + selected.reduce((sum, row) => sum + undoRevertAllowance(row.entry), 0),
@@ -164,7 +187,7 @@ export async function applyUndo(
     let result: UndoReverseOutcome['result'] = 'already_restored';
     let why: UndoKeptReason | undefined;
     let identity: UndoIdentity | undefined;
-    let changedFolders = 0;
+    const removedDirectories: string[] = [];
     if (blocked.has(entry.path) || (entry.from !== undefined && blocked.has(entry.from))) {
       result = 'kept';
       why = 'later change kept';
@@ -189,13 +212,10 @@ export async function applyUndo(
       }
     } else if (entry.op === 'write' && entry.pre !== undefined) {
       const already = await workspace.observe(entry.path);
-      const settled = ledger.entries.get(entry.n)?.settled;
-      const published = settled === 'void' ? undefined : settled?.identity;
       if (
         already.kind === 'file' &&
         already.sha256 === entry.pre.sha256 &&
-        (identitiesMatch(already.identity, entry.pre.identity) ||
-          (published !== undefined && identitiesMatch(already.identity, published)))
+        identitiesMatch(already.identity, entry.pre.identity)
       )
         identity = already.identity;
     }
@@ -216,7 +236,7 @@ export async function applyUndo(
           why = finished.why ?? 'failed';
           break;
         }
-        changedFolders++;
+        removedDirectories.push(directory.path);
         deleted++;
       }
       why ??= row.why;
@@ -234,12 +254,12 @@ export async function applyUndo(
       blocked.add(entry.path);
       if (entry.from !== undefined) blocked.add(entry.from);
     }
-    if (result === 'already_restored' && changedFolders > 0) result = 'removed_dir';
+    if (result === 'already_restored' && removedDirectories.length > 0) result = 'removed_dir';
     rows.push({
       entry,
       status: result,
       ...(why === undefined ? {} : { why }),
-      removedDirectories: changedFolders,
+      removedDirectories,
     });
   }
 

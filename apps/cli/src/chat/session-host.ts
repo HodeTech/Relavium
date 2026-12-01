@@ -614,7 +614,7 @@ function buildSessionRuntime(
           sessionId,
           config: opts.undoConfig,
         });
-  let sentUndoId: number | undefined;
+  let sentUndoIds: readonly number[] | undefined;
   const factoryEnv = assembleToolEnv({
     profile: 'chat-read-write',
     fsScopeTier: context.fsScopeTier,
@@ -705,7 +705,15 @@ function buildSessionRuntime(
           : undefined;
       if (completed !== undefined) {
         try {
-          ctx.onToolLiveEvent?.(summary === undefined ? completed : { ...completed, summary });
+          ctx.onToolLiveEvent?.(
+            coverage?.state !== 'uncovered'
+              ? completed
+              : {
+                  ...completed,
+                  undoUncovered: coverage.reason,
+                  ...(summary === undefined ? {} : { summary }),
+                },
+          );
         } catch {
           // The renderer is advisory, including the undo status it draws.
         }
@@ -1148,7 +1156,7 @@ function buildSessionRuntime(
             const request = requestContextState.source(input);
             const pending = input.operation === 'turn' ? undo?.pendingNote() : undefined;
             if (pending === undefined) return request;
-            sentUndoId = pending.id;
+            sentUndoIds = pending.ids;
             return { ...request, notices: [...(request.notices ?? []), pending.notice] };
           },
     ...(opts.requestContext === 'chat' && !memoryless && opts.chat.promptCache?.mode !== 'off'
@@ -1160,11 +1168,11 @@ function buildSessionRuntime(
       : {
           onRequestContextSent: (cacheEnabled: boolean) => {
             requestContextState?.noteContextSent();
-            if (undo !== undefined && sentUndoId !== undefined) {
-              const id = sentUndoId;
-              sentUndoId = undefined;
+            if (undo !== undefined && sentUndoIds !== undefined) {
+              const ids = sentUndoIds;
+              sentUndoIds = undefined;
               void hostWork
-                .invoke(() => undo.noteDelivered(id))
+                .invoke(() => undo.noteDelivered(ids))
                 .catch(() => {
                   onListenerError?.('The undo notice could not be acknowledged.');
                 });

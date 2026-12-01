@@ -100,6 +100,24 @@ const spec = (steps: PopupStep[] = [LIST, LINE], over: Partial<PopupSpec> = {}):
 });
 
 describe('the popup host’s contract (MVP-11 step 4, review round 2, mutation sweep)', () => {
+  it('requires a fresh arm after leaving an on-demand confirmation', () => {
+    const r = rig();
+    const chord = vi.fn();
+    const opened = r.host.openForUser(spec([LIST, { ...LINE, chordOnDemand: true }]), { chord });
+    if (!opened.opened) throw new Error('Popup did not open.');
+    expect(opened.context.goToStep(1)).toBe(true);
+    expect(opened.context.armReviewedChord()).toBe(true);
+    r.show();
+    r.time.advance(1_000);
+    r.host.input('', { escape: true });
+    expect(opened.context.stepIndex()).toBe(0);
+    opened.context.setContent(1, { kind: 'report', page: true, lines: ['A different review'] });
+    expect(opened.context.goToStep(1)).toBe(true);
+    r.show();
+    r.time.advance(2_500);
+    r.host.input('y', CTRL_Y);
+    expect(chord).not.toHaveBeenCalled();
+  });
   it('P1 (A39): a timer that fires exactly at the window leaves the line answerable (the last moment still answers)', () => {
     const r = rig();
     const chord = vi.fn();

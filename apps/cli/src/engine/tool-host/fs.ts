@@ -1423,11 +1423,12 @@ async function admitWriteTarget(
   };
 }
 
-function undoIdentity(stat: BigIntStats): UndoIdentity {
-  if (stat.birthtimeNs <= 0n || stat.ino === 0n) throw new ToolPreparationError('stale_file');
+function undoIdentity(stat: Pick<BigIntStats, 'dev' | 'ino' | 'birthtimeNs'>): UndoIdentity {
+  const { dev, ino } = normalizeNodeFsIdentity(stat);
+  if (stat.birthtimeNs <= 0n || ino === 0n) throw new ToolPreparationError('stale_file');
   return {
-    dev: stat.dev.toString(),
-    ino: stat.ino.toString(),
+    dev: dev.toString(),
+    ino: ino.toString(),
     birthNs: stat.birthtimeNs.toString(),
   };
 }
@@ -1662,13 +1663,19 @@ async function prepareStructural(
             current,
           );
           mutated = true;
-          if (held !== undefined) created.push({ path: directory, identity: parentIdentity });
+          if (held !== undefined) {
+            const proof = { path: directory, identity: parentIdentity };
+            created.push(proof);
+            await held.createdDirectory(proof);
+          }
         }
       } catch (error) {
         const facts = nativeWriteFailureFacts(error);
         mutated ||= facts?.primary === 'possibly_published';
         if (mutated) {
-          held?.leaveUnsettled();
+          if (facts?.primary === 'possibly_published' || created.length === 0)
+            held?.leaveUnsettled();
+          else if (held !== undefined) await held.settle({ dirs: created }).catch(() => undefined);
           throw nativeWriteAttentionFailure(error);
         }
         await held?.voidBeforeEffect();
@@ -1676,7 +1683,9 @@ async function prepareStructural(
       }
       await held?.settle({ dirs: created });
       if (mutated) await report(coverage);
-      return { path: relWorkspace(config, path), created: mutated };
+      const result = { path: relWorkspace(config, path), created: mutated };
+      if (mutated) recordUndoOutcome(result, coverage);
+      return result;
     };
   } else {
     if (!supportsStructuralChanges(native))
@@ -1816,6 +1825,10 @@ async function prepareStructural(
         ) {
           await held?.voidBeforeEffect();
           throwIfAborted(current);
+          if (facts.primary === 'unsupported')
+            throw new ToolPreparationError('structural_unavailable');
+          if (facts.primary === 'access_denied')
+            throw new ToolPreparationError('structural_in_use');
           throw new ToolPreparationError('stale_file');
         }
         mutated = true;
@@ -1826,9 +1839,14 @@ async function prepareStructural(
       }
       await held?.settle({ ...(to === undefined ? {} : { identity }), dirs: [] });
       await report(coverage);
-      if (to === undefined) return { path: relWorkspace(config, path), bytes };
+      if (to === undefined) {
+        const result = { path: relWorkspace(config, path), bytes };
+        recordUndoOutcome(result, coverage);
+        return result;
+      }
       const result = { from: relWorkspace(config, path), to: relWorkspace(config, to), bytes };
       recordNativeFileTouch(result, to);
+      recordUndoOutcome(result, coverage);
       return result;
     };
   }
@@ -1917,12 +1935,20 @@ function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspa
   }
 
   async function apply(effect: UndoEffect, image?: Buffer): Promise<UndoIdentity | undefined> {
-    const { config, home, stage, target } = await admitted(effect.path);
-    const native = await loadNativeMetadataWriteAdapter();
+    const { config, home, stage, target } = await admitted(effect.path).catch(() => {
+      throw new UndoApplyRefusal('outside scope now');
+    });
+    const native = await loadNativeMetadataWriteAdapter().catch(() => {
+      throw new UndoApplyRefusal('unreadable now');
+    });
     const current =
       effect.kind === 'recreate' || effect.kind === 'remove_dir'
         ? undefined
-        : await openFileSnapshot(effect.path, UNDO_FILE_LIMIT, undefined, stage, false);
+        : await openFileSnapshot(effect.path, UNDO_FILE_LIMIT, undefined, stage, false).catch(
+            () => {
+              throw new UndoApplyRefusal('unreadable now');
+            },
+          );
     if (
       'expected' in effect &&
       (current?.bytes === undefined ||
@@ -1941,10 +1967,16 @@ function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspa
       const profile = effect.entry.creationProfile;
       if (!restore && (profile === undefined || native.verifyUndoRestoreProfile === undefined))
         throw new UndoApplyRefusal('unreadable now');
-      const mask = await observeWriteCreationMask(config, native);
-      const prepared = restore
-        ? await native.prepareExistingMetadata(effect.path, false, mask)
-        : await native.prepareNewMetadata(effect.path, mask);
+      const mask = await observeWriteCreationMask(config, native).catch(() => {
+        throw new UndoApplyRefusal('unreadable now');
+      });
+      const prepared = await (
+        restore
+          ? native.prepareExistingMetadata(effect.path, false, mask)
+          : native.prepareNewMetadata(effect.path, mask)
+      ).catch(() => {
+        throw new UndoApplyRefusal('unreadable now');
+      });
       try {
         if (restore) {
           const identity: unknown = await native.existingMetadataIdentity(prepared);
@@ -1996,7 +2028,9 @@ function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspa
       throw new UndoApplyRefusal('changed since');
     let destination: NativeStructuralTarget | undefined;
     if (effect.kind === 'move_back') {
-      const allowed = await admitted(effect.to);
+      const allowed = await admitted(effect.to).catch(() => {
+        throw new UndoApplyRefusal('outside scope now');
+      });
       const alias =
         allowed.target.canonicalTarget === effect.path &&
         (process.platform === 'darwin' || process.platform === 'win32');
@@ -2035,6 +2069,11 @@ function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspa
         facts.cleanup === 'not_needed'
       )
         throw new UndoApplyRefusal('in use');
+      if (
+        facts?.cleanup === 'not_needed' &&
+        (facts.primary === 'access_denied' || facts.primary === 'unsupported')
+      )
+        throw new UndoApplyRefusal('unreadable now');
       throw failure;
     }
     return effect.kind === 'move_back' ? identity : undefined;
@@ -2319,11 +2358,7 @@ async function prepareWrite(
                   pre: {
                     bytes: Number(before.size),
                     sha256: before.digest,
-                    identity: {
-                      dev: before.dev.toString(),
-                      ino: before.ino.toString(),
-                      birthNs: before.birthtimeNs.toString(),
-                    },
+                    identity: undoIdentity(before),
                   },
                 }),
             post: { bytes: output.length, sha256: afterDigest },
@@ -2392,6 +2427,7 @@ async function prepareWrite(
             )
               throw nativeWriteAttentionFailure();
             createdDirs.push({ path: actual, identity: witnessed });
+            await capture.createdDirectory({ path: actual, identity: witnessed });
           }
         }
         try {

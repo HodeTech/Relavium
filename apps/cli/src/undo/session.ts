@@ -21,7 +21,10 @@ export interface UndoTurn {
   readonly label?: string;
 }
 
-type QueuedNote = { readonly id: number; readonly notice: Extract<HostNotice, { kind: 'undo' }> };
+type QueuedNote = {
+  readonly ids: readonly number[];
+  readonly notice: Extract<HostNotice, { kind: 'undo' }>;
+};
 
 /** The session owns one store and one local, user-started command port. */
 export class ChatUndo {
@@ -111,7 +114,7 @@ export class ChatUndo {
   displayPath(path: string): string {
     const rel = relative(this.options.workspace, path);
     if (isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`)) return path;
-    return rel;
+    return rel.split(sep).join('/');
   }
 
   async preview(turn: number, signal?: AbortSignalLike): Promise<UndoPlan> {
@@ -142,48 +145,56 @@ export class ChatUndo {
 
   pendingNote(): QueuedNote | undefined {
     const ledger = this.journal.readOnlyIndex;
+    const ids: number[] = [];
+    const turns = new Set<number>();
+    const paths = new Set<string>();
+    const keptPaths = new Set<string>();
+    let changed = 0;
+    let kept = 0;
+    let changedSince = true;
     for (const [id, revert] of ledger.reverts) {
       const done = revert.finished;
       if (done === undefined || revert.told || done.restored + done.deleted === 0) continue;
-      const kept = [...revert.results.values()].filter((row) => row.result === 'kept');
-      const changed = [...revert.results.values()].filter(
-        (row) => row.result !== 'kept' && row.result !== 'already_restored',
-      );
-      const turns = new Set<number>();
-      const pathsFor = (rows: readonly { n: number; step: number }[]) => {
-        const paths = new Set<string>();
-        for (const row of rows) {
-          const entry = ledger.entries.get(row.n)?.intent;
-          if (entry === undefined) continue;
+      ids.push(id);
+      changed += done.restored + done.deleted;
+      kept += done.skipped;
+      for (const row of revert.results.values()) {
+        if (row.result === 'already_restored') continue;
+        const entry = ledger.entries.get(row.n)?.intent;
+        if (entry === undefined) continue;
+        const path =
+          row.result === 'moved_back' && entry.from !== undefined
+            ? entry.from
+            : (revert.steps.get(`${row.n}:${row.step}`)?.path ?? entry.path);
+        if (row.result === 'kept') {
+          keptPaths.add(this.displayPath(path));
+          changedSince &&= row.why === 'changed since';
+        } else {
           turns.add(entry.u);
-          const path = revert.steps.get(`${row.n}:${row.step}`)?.path ?? entry.path;
           paths.add(this.displayPath(path));
         }
-        return [...paths];
-      };
-      const paths = pathsFor(changed);
-      const keptPaths = pathsFor(kept);
-      const safe = (path: string) => !isAbsolute(path) && /^[A-Za-z0-9._/+@~-]{1,80}$/u.test(path);
-      const shown = paths.filter(safe).slice(0, 8);
-      const shownKept = keptPaths.filter(safe).slice(0, 8 - shown.length);
-      return {
-        id,
-        notice: {
-          kind: 'undo',
-          turns: turns.size,
-          changed: done.restored + done.deleted,
-          kept: done.skipped,
-          paths: shown,
-          keptPaths: shownKept,
-          withheld: paths.length + keptPaths.length - shown.length - shownKept.length,
-          changedSince: kept.length > 0 && kept.every((row) => row.why === 'changed since'),
-        },
-      };
+      }
     }
-    return undefined;
+    if (ids.length === 0) return undefined;
+    const safe = (path: string) => !isAbsolute(path) && /^[A-Za-z0-9._/+@~-]{1,80}$/u.test(path);
+    const shown = [...paths].filter(safe).slice(0, 8);
+    const shownKept = [...keptPaths].filter(safe).slice(0, 8 - shown.length);
+    return {
+      ids,
+      notice: {
+        kind: 'undo',
+        turns: turns.size,
+        changed,
+        kept,
+        paths: shown,
+        keptPaths: shownKept,
+        withheld: paths.size + keptPaths.size - shown.length - shownKept.length,
+        changedSince: kept > 0 && changedSince,
+      },
+    };
   }
 
-  noteDelivered(id: number): Promise<void> {
-    return this.journal.recordRevert({ t: 'told', v: 1, id });
+  async noteDelivered(ids: readonly number[]): Promise<void> {
+    for (const id of ids) await this.journal.recordRevert({ t: 'told', v: 1, id });
   }
 }

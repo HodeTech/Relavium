@@ -359,6 +359,7 @@ export type ToolLiveEvent =
       readonly toolId: string;
       readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
       readonly summary?: string;
+      readonly undoUncovered?: Extract<UndoCoverage, { state: 'uncovered' }>['reason'];
     };
 export type ToolLiveObserver = (event: ToolLiveEvent) => void;
 

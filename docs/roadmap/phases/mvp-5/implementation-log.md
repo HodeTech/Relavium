@@ -1171,3 +1171,37 @@ tries `F_FULLFSYNC` first, which explains why the Node control measures a differ
 Proceed with the ADR's plain process-crash barrier and join all capture flushes before
 workspace publication. Keep the 5 ms p95 target for integrated capture and report settlement
 separately. The probe does not measure journal validation, owner claims or end-to-end CLI cost.
+
+## U6 implementation and review evidence
+
+**2026-12-01.** The initial implementation landed at `1a8d5bf8`. The first independent
+round covered native filesystem operations, journal recovery and CLI surfaces. Commit
+`9511016c` corrected equal-content writes, checked directory creation, capacity admission,
+interrupted image recovery, mutation write marks, and the three-step confirmation flow.
+Three new reviewers then checked committed source and ran isolated fixtures on macOS. They
+confirmed the stale confirmation arm, reverse move alias chains, interrupted mkdir ownership,
+and the false pre-state that could remove a manually edited file. The second correction wave
+binds confirmation to its current report, persists each checked directory creation, and
+requires exact pre-state identities or recorded inverse witnesses. The private index is
+cached after the checked open and advanced once per durable append.
+
+The macOS/APFS terminal fixture used a local scripted provider and recorded an actual write,
+review, guarded confirmation and restored file at 80×24 in standalone chat and Home chat,
+in both alternate and inline rendering. Linux arm64 ran a freshly built GNU addon on the
+native kernel under an unprivileged container account. The host fixture verified binary
+delete and recreation with equivalent permissions uids and gids, and refused an unsupported
+permission profile. The x86_64 Windows target compiled. The actual NTFS and Windows-terminal
+checks are tracked as [rows 66–68](../../../runbooks/windows-interrupt-evidence.md#undo-mvp-5-unit-6).
+
+| macOS APFS, integrated operation | p95 |
+|---|---:|
+| Capture, 1 KiB / 64 KiB / 1 MiB, 1,000 samples each | 1.824 / 1.827 / 2.146 ms |
+| Check, 500 entries, cold / warm, 20 samples each | 12.985 / 0.090 ms |
+| Confirm, 200 files and 20 MiB, 20 samples | 51.008 ms |
+
+The earlier second-round reference head exceeded the capture budget at 1 KiB in two runs
+(5.711 ms and 5.138 ms). The corrected implementation keeps a verified native sync function
+for already-open undo descriptors and avoids repeatedly opening the loader. The measurements
+above use the production journal and host observation paths. The isolated capture control
+failed when the call to save the image and intent was removed, and passed after restoration.
+The final still-tree gate and separate security sitting remain open at this checkpoint.

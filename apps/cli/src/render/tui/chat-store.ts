@@ -1626,6 +1626,7 @@ function updateToolDisplay(
       ...next,
       outcome: event.outcome,
       ...(event.summary === undefined ? {} : { summary: boundedDisplayText(event.summary, 2048) }),
+      ...(event.undoUncovered === undefined ? {} : { undoUncovered: event.undoUncovered }),
     };
   return next;
 }

@@ -77,6 +77,7 @@ const UndoEntrySchema = z
 
 const UndoRecordSchema = z.discriminatedUnion('t', [
   UndoEntrySchema,
+  z.object({ ...entryPosition, t: z.literal('directory'), directory }).strict(),
   z.object({ ...entryPosition, t: z.literal('void') }).strict(),
   z
     .object({
@@ -142,6 +143,7 @@ export type UndoReverseOutcome = Extract<UndoRecord, { t: 'undone' }>;
 
 type StoredEntry = {
   readonly intent: UndoEntry;
+  readonly directories: UndoDirectory[];
   settled?: UndoSettlement | 'void';
 };
 type StoredRevert = {
@@ -176,33 +178,65 @@ function validateEntry(entry: UndoEntry): void {
     throw invalid();
 }
 
-/** Replay guards the order and correlations independently of the wire-value codec. */
-export function replayUndoIndex(records: readonly UndoRecord[]) {
-  const entries = new Map<number, StoredEntry>();
-  const reverts = new Map<number, StoredRevert>();
-  const retired = new Set<number>();
-  let turn = 0;
-  let releasedThrough = 0;
-  let notice = false;
+export interface UndoIndex {
+  readonly entries: Map<number, StoredEntry>;
+  readonly reverts: Map<number, StoredRevert>;
+  readonly retired: Set<number>;
+  readonly turn: number;
+  readonly releasedThrough: number;
+  readonly notice: boolean;
+}
+
+/** Replay guards correlations. A live owner advances its cached index after each durable append. */
+export function replayUndoIndex(records: readonly UndoRecord[], previous?: UndoIndex): UndoIndex {
+  const entries = previous?.entries ?? new Map<number, StoredEntry>();
+  const reverts = previous?.reverts ?? new Map<number, StoredRevert>();
+  const retired = previous?.retired ?? new Set<number>();
+  let turn = previous?.turn ?? 0;
+  let releasedThrough = previous?.releasedThrough ?? 0;
+  let notice = previous?.notice ?? false;
   for (const record of records) {
     switch (record.t) {
       case 'entry':
         validateEntry(record);
         if (record.n !== entries.size + 1 || record.u < turn || record.u > turn + 1)
           throw invalid();
-        entries.set(record.n, { intent: record });
+        entries.set(record.n, { intent: record, directories: [] });
         turn = record.u;
         break;
+      case 'directory': {
+        const entry = entries.get(record.n);
+        if (
+          entry === undefined ||
+          entry.settled !== undefined ||
+          entry.intent.plannedDirs?.includes(record.directory.path) !== true ||
+          entry.directories.some((value) => value.path === record.directory.path)
+        )
+          throw invalid();
+        entry.directories.push(record.directory);
+        break;
+      }
       case 'void':
       case 'settlement': {
         const entry = entries.get(record.n);
         if (entry === undefined || entry.settled !== undefined) throw invalid();
+        if (record.t === 'void' && entry.directories.length > 0) throw invalid();
         if (record.t === 'settlement') {
           const planned = new Set(entry.intent.plannedDirs);
           const actual = record.dirs.map((dir) => dir.path);
           if (
             actual.length !== new Set(actual).size ||
             actual.some((name) => !planned.has(name)) ||
+            entry.directories.some(
+              (recorded) =>
+                !record.dirs.some(
+                  ({ path, identity }) =>
+                    path === recorded.path &&
+                    identity.dev === recorded.identity.dev &&
+                    identity.ino === recorded.identity.ino &&
+                    identity.birthNs === recorded.identity.birthNs,
+                ),
+            ) ||
             (record.identity !== undefined) !== (entry.intent.post !== undefined)
           )
             throw invalid();

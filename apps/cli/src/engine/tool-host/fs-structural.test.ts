@@ -1,11 +1,24 @@
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { UndoJournal } from '../../undo/journal.js';
+import { undoDigest } from '../../undo/files.js';
+import { replayUndoIndex, type UndoRecord } from '../../undo/index-codec.js';
 import { planUndo } from '../../undo/plan.js';
 import { applyUndo } from '../../undo/revert.js';
 import { createNodeFsEnvironment } from './fs.js';
@@ -51,6 +64,130 @@ afterEach(async () => {
 });
 
 describe('checked structural file tools', () => {
+  it.skipIf(process.env['RELAVIUM_UNDO_TIMINGS'] !== '1')(
+    'checks 200 files and 20 MiB inside the preview budget',
+    async () => {
+      const { workspace, undo, undoWorkspace } = await fixture();
+      const bytes = Buffer.alloc(102400, 'a');
+      const digest = undoDigest(bytes);
+      const records: UndoRecord[] = [];
+      for (let n = 1; n <= 200; n++) {
+        const path = join(workspace, `file-${n}`);
+        await writeFile(path, bytes);
+        const stat = await lstat(path, { bigint: true });
+        records.push(
+          {
+            t: 'entry',
+            v: 1,
+            n,
+            u: 1,
+            at: Date.now(),
+            op: 'create',
+            path,
+            post: { bytes: bytes.length, sha256: digest },
+          },
+          {
+            t: 'settlement',
+            v: 1,
+            n,
+            identity: {
+              dev: stat.dev.toString(),
+              ino: stat.ino.toString(),
+              birthNs: stat.birthtimeNs.toString(),
+            },
+            dirs: [],
+          },
+        );
+      }
+      const ledger = replayUndoIndex(records);
+      const times: number[] = [];
+      for (let i = 0; i < 22; i++) {
+        const start = performance.now();
+        const plan = await planUndo(ledger, 1, undoWorkspace);
+        const elapsed = performance.now() - start;
+        expect(
+          plan.rows.every((row) => typeof row.main !== 'string' && row.main.kind === 'remove_file'),
+        ).toBe(true);
+        if (i >= 2) times.push(elapsed);
+      }
+      const p95 = times.sort((a, b) => a - b)[18];
+      if (p95 === undefined) throw new Error('Missing timing evidence.');
+      process.stdout.write(`Undo preview 200 files, 20 MiB p95 ${p95.toFixed(3)} ms\n`);
+      expect(p95).toBeLessThanOrEqual(150);
+      await undo.close();
+    },
+    60_000,
+  );
+  it('finishes a checked partial folder creation for later undo', async () => {
+    const { undo, prepare, undoWorkspace, workspace } = await fixture();
+    const operation = await prepare({ kind: 'mkdir', path: 'outer/inner' });
+    await expect(
+      operation.execute({
+        get aborted() {
+          return existsSync(join(workspace, 'outer'));
+        },
+        addEventListener() {},
+        removeEventListener() {},
+      }),
+    ).rejects.toThrow();
+    await operation.release();
+    expect(await readdir(join(workspace, 'outer'))).toEqual([]);
+    const plan = await planUndo(undo.readOnlyIndex, 1, undoWorkspace);
+    expect(plan.rows[0]?.directories.map((dir) => dir.path)).toEqual([join(workspace, 'outer')]);
+    expect(await applyUndo(undo, plan, undoWorkspace)).toMatchObject({
+      restored: 0,
+      deleted: 1,
+      skipped: 0,
+    });
+    expect(await readdir(workspace)).toEqual([]);
+    await undo.close();
+  });
+
+  it.skipIf(process.platform !== 'darwin')(
+    'reverses consecutive checked case-only moves to the original spelling',
+    async () => {
+      const { undo, prepare, undoWorkspace, workspace } = await fixture();
+      await writeFile(join(workspace, 'sample'), 'fixture');
+      for (const [from, to] of [
+        ['sample', 'Sample'],
+        ['Sample', 'SAMPLE'],
+      ] as const) {
+        undo.nextTurn();
+        const operation = await prepare({ kind: 'move', from, to });
+        await operation.execute();
+        await operation.release();
+      }
+      expect(await readdir(workspace)).toEqual(['SAMPLE']);
+      const plan = await planUndo(undo.readOnlyIndex, 1, undoWorkspace);
+      expect(await applyUndo(undo, plan, undoWorkspace)).toMatchObject({
+        restored: 2,
+        deleted: 0,
+        skipped: 0,
+      });
+      expect(await readdir(workspace)).toEqual(['sample']);
+      await undo.close();
+    },
+  );
+  it('keeps a user-edited file that matches older bytes at a different identity', async () => {
+    const { undo, prepareWrite, undoWorkspace, workspace } = await fixture();
+    const path = join(workspace, 'report');
+    for (const content of ['draft', 'final']) {
+      undo.nextTurn();
+      const operation = await prepareWrite({ kind: 'write', path: 'report', content });
+      await operation.execute();
+      await operation.release();
+    }
+    await writeFile(path, 'draft');
+    const plan = await planUndo(undo.readOnlyIndex, 1, undoWorkspace);
+    expect(plan.rows.map((row) => row.why)).toEqual(['changed since', 'later change kept']);
+    expect(await applyUndo(undo, plan, undoWorkspace)).toMatchObject({
+      restored: 0,
+      deleted: 0,
+      skipped: 2,
+    });
+    expect(await readFile(path, 'utf8')).toBe('draft');
+    await undo.close();
+  });
   it.skipIf(process.platform === 'win32')(
     'reverts two writes in reverse order and preserves the original bytes',
     async () => {

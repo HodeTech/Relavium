@@ -929,6 +929,10 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
    */
   const moveTo = (record: FrameRecord, next: PopupFrame): number => {
     const from = record.frame.stepIndex;
+    if (next.stepIndex !== from && currentStep(record.frame).spec.chordOnDemand === true) {
+      const disarmed = withArmedChord({ ...next, stepIndex: from }, false);
+      next = { ...disarmed, stepIndex: next.stepIndex };
+    }
     record.frame = visitStep(next);
     if (next.stepIndex !== from) {
       record.loadingSince = currentStep(next).state.content.kind === 'loading' ? now() : undefined;
