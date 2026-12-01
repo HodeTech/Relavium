@@ -25,6 +25,7 @@ import {
 } from './fs-policy.js';
 import { containingCheckout } from './git-checkout.js';
 import type { ConfinedLaunch, SessionConfinement } from './confinement/provider.js';
+import { LinuxToolchainUnavailableError } from './confinement/state.js';
 import { confinedCompletion } from './confinement/status.js';
 import {
   createNativeProcessController,
@@ -299,11 +300,36 @@ export function createNodeProcessCapability(
             return runChild(opts);
           }
           if (confinement === undefined) throw new ToolPreparationError('confinement_start_failed');
-          const capture = await captureChild({
-            ...opts,
-            executable: invocationPath,
-            confinement,
-          });
+          let capture: CapturedProcessResult;
+          try {
+            capture = await captureChild({
+              ...opts,
+              executable: invocationPath,
+              confinement,
+              reportToolchainRefusal: disposition.offerToolchainRelease !== undefined,
+            });
+          } catch (cause) {
+            if (
+              !(cause instanceof LinuxToolchainUnavailableError) ||
+              disposition.offerToolchainRelease === undefined
+            )
+              throw cause;
+            const checkReleaseCancellation = () => {
+              if (signal?.aborted === true)
+                throw new ToolPreparationError('confinement_start_cancelled');
+            };
+            checkReleaseCancellation();
+            let approved: boolean;
+            try {
+              approved = await disposition.offerToolchainRelease();
+            } catch {
+              checkReleaseCancellation();
+              throw new ToolPreparationError('confinement_start_failed');
+            }
+            checkReleaseCancellation();
+            if (!approved) throw new ToolPreparationError('confinement_start_failed');
+            return runChild({ ...opts, beforeSpawn: disposition.beforeRelease });
+          }
           const { result } = capture;
           disposition.onConfined?.();
           if (result.exitCode === 0) return result;
@@ -439,6 +465,7 @@ interface RunChildOptions {
   readonly maxBufferBytes: number;
   readonly signal: AbortSignalLike | undefined;
   readonly nativeProcesses: NativeProcessController;
+  readonly reportToolchainRefusal?: boolean;
 }
 
 interface CapturedProcessResult {
@@ -550,8 +577,10 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
         preparedLaunch = wrapped;
         launch = { ...wrapped, args: [...wrapped.args], env: { ...wrapped.env } };
         mechanism = wrapped.mechanism;
-      } catch {
+      } catch (cause) {
         checkUnstarted();
+        if (opts.reportToolchainRefusal === true && cause instanceof LinuxToolchainUnavailableError)
+          throw cause;
         throw new ToolPreparationError('confinement_start_failed');
       }
     }

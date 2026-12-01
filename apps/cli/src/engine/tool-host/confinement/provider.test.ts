@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -15,6 +15,7 @@ import {
 } from '../fs-policy.js';
 import { createNodeGitReadCapability } from '../git-read.js';
 import { createSessionConfinement, type SessionConfinement } from './provider.js';
+import { LinuxToolchainUnavailableError } from './state.js';
 
 let root: string;
 let workspace: string;
@@ -38,6 +39,58 @@ afterEach(async () => {
 });
 
 describe('session confinement admission', () => {
+  it.each([true, false])(
+    'offers an explicit release after a runtime refusal (%s)',
+    async (approve) => {
+      const marker = join(workspace, 'ran');
+      const active = { kind: 'active', mechanism: 'bubblewrap', version: 'fixture' } as const;
+      const wrap = vi.fn(() =>
+        Promise.reject(new LinuxToolchainUnavailableError('Unverified runtime.')),
+      );
+      const host = createNodeProcessCapability({
+        workspaceDir: workspace,
+        confinement: {
+          detect: () => Promise.resolve(active),
+          peek: () => active,
+          wrap,
+          startFailed: vi.fn(),
+          close: () => Promise.resolve(),
+        },
+      });
+      const prepared = await host.prepareCommand?.(
+        process.execPath,
+        ['-e', 'require("node:fs").writeFileSync(process.argv[1], "once")', marker],
+        {},
+        {},
+      );
+      if (prepared === undefined) throw new Error('Expected prepared command.');
+      const beforeRelease = vi.fn();
+      const onConfined = vi.fn();
+      const offerToolchainRelease = vi.fn(async () => {
+        await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+        return approve;
+      });
+      const outcome = prepared.dispatch(undefined, {
+        kind: 'require',
+        beforeRelease,
+        onConfined,
+        offerToolchainRelease,
+      });
+      if (approve) {
+        await expect(outcome).resolves.toMatchObject({ exitCode: 0 });
+        await expect(readFile(marker, 'utf8')).resolves.toBe('once');
+        expect(beforeRelease).toHaveBeenCalledOnce();
+      } else {
+        await expect(outcome).rejects.toMatchObject({ reason: 'confinement_start_failed' });
+        await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+        expect(beforeRelease).not.toHaveBeenCalled();
+      }
+      expect(offerToolchainRelease).toHaveBeenCalledOnce();
+      expect(onConfined).not.toHaveBeenCalled();
+      expect(wrap).toHaveBeenCalledOnce();
+    },
+  );
+
   it.skipIf(process.platform !== 'linux')(
     'reports pending production qualification without reserving a child process',
     async () => {
@@ -366,13 +419,20 @@ describe('session confinement admission', () => {
             ).rejects.toThrow('does not include the requested executable');
             expect(provider.peek()).toMatchObject({ kind: 'active' });
             const otherPath = join(root, 'other-path');
-            await mkdir(otherPath);
+            await mkdir(join(otherPath, 'nested'), { recursive: true });
             await writeFile(join(otherPath, 'sh'), '#!/bin/sh\nprintf other\n', { mode: 0o700 });
             vi.stubEnv('PATH', `${otherPath}:/usr/bin:/bin`);
             await expect(execute(invoke)).resolves.toMatchObject({
               exitCode: 0,
               stdout: 'ENOENTENOENT',
               stderr: '',
+            });
+            const redirect = join(root, 'redirect');
+            await symlink(join(otherPath, 'nested'), redirect);
+            vi.stubEnv('PATH', `${redirect}/..:/usr/bin:/bin`);
+            await expect(execute(invoke)).resolves.toMatchObject({
+              exitCode: 0,
+              stdout: 'ENOENTENOENT',
             });
           } finally {
             vi.unstubAllEnvs();

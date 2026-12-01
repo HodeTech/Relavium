@@ -103,6 +103,27 @@ describe('attempt-bound confinement in auto', () => {
     expect(prompt).toHaveBeenCalledTimes(1);
   });
 
+  it('offers a one-time approval for a toolchain refused before launch', async () => {
+    const { confirm, prompt, enqueue } = setup({
+      kind: 'active',
+      mechanism: 'bubblewrap',
+      version: 'fixture',
+    });
+    prompt.mockResolvedValue({ outcome: 'reject' });
+    const first = required(await confirm(request(VERIFY)));
+    await expect(first.offerToolchainRelease?.()).resolves.toBe(false);
+    const later = required(await confirm(request(VERIFY)));
+    await expect(later.offerToolchainRelease?.()).resolves.toBe(false);
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false, remember: false });
+    expect(prompt.mock.calls[0]?.[5]?.why).toBe('auto_unverified_toolchain');
+    expect(enqueue.mock.calls.map(([entry]) => entry.answer)).toEqual([
+      'approve',
+      'reject',
+      'approve',
+    ]);
+  });
+
   it('offers one fresh escalation and records a denial without remembering it', async () => {
     const { confirm, prompt, enqueue } = setup();
     prompt.mockResolvedValue({ outcome: 'reject' });

@@ -57,7 +57,11 @@ import {
   prepareLinuxLowerTree,
   sameLinuxFileVersion,
 } from './linux-worktree.js';
-import type { ConfinementAvailability, ConfinementState } from './state.js';
+import {
+  LinuxToolchainUnavailableError,
+  type ConfinementAvailability,
+  type ConfinementState,
+} from './state.js';
 import { confinedCompletion } from './status.js';
 
 interface Launch {
@@ -660,8 +664,6 @@ interface LinuxRuntimeFile {
   readonly version: BigIntStats;
 }
 
-class LinuxToolchainUnavailableError extends Error {}
-
 /** Cancel this wait without cancelling an identity probe another command may use. */
 async function awaitConfinementCheck<T>(
   start: () => Promise<T>,
@@ -758,14 +760,41 @@ async function linuxDashRuntime(work: ProbeWork): Promise<readonly LinuxRuntimeF
   return [...files, ...LINUX_DASH_ALIASES.map((path) => ({ ...shell, path }))];
 }
 
-async function linuxPathSelectsDash(path: string | undefined): Promise<boolean> {
-  if (path === undefined || !path.split(delimiter).every(isAbsolute)) return false;
-  const selected = await findOnPath('sh', { path, platform: 'linux', pathExt: '' });
-  return selected !== undefined && LINUX_DASH_ALIASES.includes(selected);
+async function linuxPathSelectsDash(
+  path: string | undefined,
+  signal?: AbortSignalLike,
+): Promise<boolean> {
+  if (path === undefined || path.length > 16_384) return false;
+  const directories = path.split(delimiter);
+  if (directories.length > 64 || !directories.every(isAbsolute)) return false;
+  for (const directory of directories) {
+    throwIfAborted(signal, 'Confinement check cancelled.');
+    // Keep the child's filesystem walk through symlinks followed by dot components.
+    const candidate = `${directory}/sh`;
+    try {
+      if (!(await stat(candidate)).isFile()) continue;
+      throwIfAborted(signal, 'Confinement check cancelled.');
+      await access(candidate, constants.X_OK);
+    } catch (cause) {
+      throwIfAborted(signal, 'Confinement check cancelled.');
+      if (
+        cause instanceof Error &&
+        'code' in cause &&
+        (cause.code === 'ENOENT' || cause.code === 'ENOTDIR' || cause.code === 'EACCES')
+      )
+        continue;
+      throw cause;
+    }
+    throwIfAborted(signal, 'Confinement check cancelled.');
+    return LINUX_DASH_ALIASES.includes(candidate);
+  }
+  return false;
 }
 
 async function pinLinuxRuntime(files: readonly LinuxRuntimeFile[]) {
   if (files.length > 64) throw new Error('Too many Linux confinement runtime files.');
+  if (files.reduce((bytes, { version }) => bytes + version.size, 0n) > 512n * 1024n * 1024n)
+    throw new Error('The Linux confinement runtime exceeds its byte limit.');
   const handles: FileHandle[] = [];
   const close = async (): Promise<void> => {
     const outcomes = await Promise.allSettled(handles.map((handle) => handle.close()));
@@ -1115,7 +1144,10 @@ export function createSessionConfinement(
       let additionalFiles: readonly LinuxRuntimeFile[] = [];
       if (
         executable === node &&
-        (await awaitConfinementCheck(() => linuxPathSelectsDash(command.env['PATH']), signal))
+        (await awaitConfinementCheck(
+          () => linuxPathSelectsDash(command.env['PATH'], signal),
+          signal,
+        ))
       ) {
         additionalFiles = await awaitConfinementCheck(() => {
           if (closed) throw new Error('Confinement is unavailable.');
@@ -1147,6 +1179,26 @@ export function createSessionConfinement(
       throw new LinuxToolchainUnavailableError('The Linux toolchain could not be verified.', {
         cause,
       });
+    }
+  }
+
+  async function pinObserverRuntime(node: string, signal?: AbortSignalLike) {
+    let receipt: Promise<readonly LinuxRuntimeFile[]> | undefined;
+    try {
+      const files = await awaitConfinementCheck(() => {
+        if (closed) throw new Error('Confinement is unavailable.');
+        receipt = linuxRuntime({ native, deadline: performance.now() + 3_000 }, node);
+        return receipt;
+      }, signal);
+      throwIfAborted(signal, 'Confinement check cancelled.');
+      return await pinLinuxRuntime(files);
+    } catch (cause) {
+      if (signal?.aborted === true) throw cause;
+      if (linuxRuntimes.get(node) === receipt) linuxRuntimes.delete(node);
+      throw new LinuxToolchainUnavailableError(
+        'The Linux observation runtime could not be verified.',
+        { cause },
+      );
     }
   }
 
@@ -1341,47 +1393,34 @@ export function createSessionConfinement(
             operatorCredentialPath(home, path),
           );
           const { node, observerCanReuse, pinned } = await pinCommandRuntime(command, signal);
+          let extraObserver: Awaited<ReturnType<typeof pinLinuxRuntime>> | undefined;
+          const closeRuntimes = async (): Promise<void> => {
+            try {
+              await extraObserver?.close();
+            } finally {
+              await pinned.close();
+            }
+          };
           try {
-            const observe = async (
+            if (!observerCanReuse) extraObserver = await pinObserverRuntime(node, signal);
+            const observerRuntime = extraObserver ?? pinned;
+            const observe = (
               layout: LinuxOverlayLayout,
               layers: Awaited<ReturnType<typeof pinLinuxLayers>>,
               expected: string | undefined,
               effects: readonly LinuxOutputReceipt[],
               signal: AbortSignalLike | undefined,
-            ): Promise<boolean> => {
-              const work = { native, deadline: performance.now() + 2_500, signal };
-              if (observerCanReuse)
-                return observeLinuxWorkspace(
-                  work,
-                  selectedBackend,
-                  layout,
-                  layers,
-                  node,
-                  pinned,
-                  expected,
-                  effects,
-                );
-              const observerRuntime = await pinLinuxRuntime(
-                await awaitConfinementCheck(
-                  () => linuxRuntime({ native, deadline: work.deadline }, node),
-                  signal,
-                ),
+            ): Promise<boolean> =>
+              observeLinuxWorkspace(
+                { native, deadline: performance.now() + 2_500, signal },
+                selectedBackend,
+                layout,
+                layers,
+                node,
+                observerRuntime,
+                expected,
+                effects,
               );
-              try {
-                return await observeLinuxWorkspace(
-                  work,
-                  selectedBackend,
-                  layout,
-                  layers,
-                  node,
-                  observerRuntime,
-                  expected,
-                  effects,
-                );
-              } finally {
-                await observerRuntime.close();
-              }
-            };
             const prepared = await linuxWorkspace.prepare({
               command,
               fs,
@@ -1409,7 +1448,7 @@ export function createSessionConfinement(
                   try {
                     await prepared.cleanup();
                   } finally {
-                    await pinned.close();
+                    await closeRuntimes();
                   }
                 } catch {
                   // Session teardown still owns the scratch. Retain the command's primary outcome.
@@ -1418,7 +1457,7 @@ export function createSessionConfinement(
               },
             };
           } catch (cause) {
-            await pinned.close();
+            await closeRuntimes();
             throw cause;
           }
         }

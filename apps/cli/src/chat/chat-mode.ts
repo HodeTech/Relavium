@@ -766,6 +766,17 @@ async function askAboutCommand(
   throwIfAborted(signal);
   if (confinement?.kind === 'active' && !unsupportedRuntime) {
     trace.scope = 'auto_pass';
+    const oneTimeReleaseFacts = () =>
+      commandCardFacts({
+        classification,
+        argv,
+        cwd,
+        paths: deps.commandPaths,
+        commandAdmitted: request.commandAdmitted === true,
+        remembered: false,
+        sessionOffered: false,
+        rememberAvailable: false,
+      });
     return {
       outcome: 'approve',
       commandDisposition: {
@@ -775,6 +786,36 @@ async function askAboutCommand(
             deps.notify?.(
               'Command ran confined: no network, writes inside the workspace and scratch.',
             );
+        },
+        offerToolchainRelease: async () => {
+          const turn = deps.decisionLog?.turnIndex();
+          if (
+            turn === undefined ||
+            signal?.aborted === true ||
+            !deps.cache.takeConfinementOffer(turn, argv)
+          )
+            return false;
+          const fallback: DecisionTrace = {
+            ...trace,
+            scope: 'once',
+            shownAt: undefined,
+            answeredAt: undefined,
+          };
+          const answer = await promptDecision(
+            deps,
+            fallback,
+            'auto_unverified_toolchain',
+            request,
+            false,
+            signal,
+            live,
+            oneTimeReleaseFacts(),
+          );
+          recordDecision(deps, request, fallback, toDecision(answer, request, deps.cache, false));
+          if (answer.outcome === 'approve') return true;
+          deps.cache.declineConfinementOffer(argv);
+          throwIfAborted(signal);
+          return false;
         },
         offerRelease: async (result) => {
           const reason = confinementFailure(result);
@@ -801,16 +842,7 @@ async function askAboutCommand(
             signal,
             live,
             {
-              ...commandCardFacts({
-                classification,
-                argv,
-                cwd,
-                paths: deps.commandPaths,
-                commandAdmitted: request.commandAdmitted === true,
-                remembered: false,
-                sessionOffered: false,
-                rememberAvailable: false,
-              }),
+              ...oneTimeReleaseFacts(),
               confinementEscalation: { phase: 'after', reason, exitCode: result.exitCode },
             },
           );
