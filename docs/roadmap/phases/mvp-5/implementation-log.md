@@ -1790,3 +1790,33 @@ to the host. Same-byte file copy-up and an empty result with unexpected root
 timestamp changes are refused. The checked writer owns actual filesystem
 metadata and preimage validation. Bounded cleanup and end-to-end installed
 publication still need a supported platform receipt.
+
+### U8 ADR-0164 scoped acceptance and platform status
+
+The separate D64 security sitting covered code head `a5b37c9c` and found no
+blocking finding for the production-disabled candidate. The review checked
+verified command exit, read-only observer authority, native attribute bounds,
+checked publication and D100. It retained the effective overlay-source,
+runtime version, writer credential and cleanup proofs for platform admission.
+
+On the same code head, the complete local workspace gate and build/format
+checks passed. The CLI reported 30,183 passing tests and 44 skips. The isolated
+Linux ARM64 run passed 131 targeted tests with one opt-in skip. Rebuilding the
+local source-bound native component cleared the delivery receipt and all 47
+selected native tooling checks passed. The broader acceptance-tool run passed
+all 1,194 tests.
+
+The final Linux no-output fixture, with its readiness-only writer and 5,000
+files, measured 41.17 ms added warm p95 over 40 pairs in a quiet run and
+60.45 ms during the concurrent workspace gate. The quiet first invocation
+took 593.98 ms. A local Seatbelt interleaving on macOS ARM64 build 26A434
+measured 9.41 ms added warm p95 for `true` and 9.31 ms for Node, each across
+200 pairs. These are local measurements. Formal G3 still needs all applicable
+legs and its complete measurement record.
+
+The [integrated smoke](https://github.com/HodeTech/Relavium/actions/runs/46677897325)
+passed on all six hosted legs at the same code head. The macOS runs exercised
+the Seatbelt candidate. The Ubuntu runs confirmed the expected unavailable
+result for their packaged wrapper. The [repository CI run](https://github.com/HodeTech/Relavium/actions/runs/46677897486)
+was pending at this checkpoint. Unit 8 and both production qualification
+records remain open.
