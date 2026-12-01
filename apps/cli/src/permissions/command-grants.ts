@@ -29,8 +29,7 @@ import {
   type WriteMarks,
   latestWriteMark,
   readWriteMarks,
-  recordUnkeyedWriteMark,
-  recordWriteMark,
+  recordWriteMarkUsing,
   removeWriteMarks,
 } from './write-marks.js';
 
@@ -145,7 +144,7 @@ export type CommandGrantUnavailable =
 
 export type RememberResult =
   | { readonly ok: true; readonly id: string; readonly alreadyRemembered: boolean }
-  | { readonly ok: false; readonly reason: CommandGrantUnavailable | 'full' };
+  | { readonly ok: false; readonly reason: CommandGrantUnavailable | 'full' | 'recent-write' };
 
 export type ListResult =
   | {
@@ -458,7 +457,7 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
     if (marks.kind === 'absent') return 'fresh';
     if (marks.kind === 'unreadable') {
       report(
-        `The write-mark file ${marksPath} was ignored (${marks.why}); remembered commands will ask again in auto mode until it is repaired. ${REVOKE_ALL_HINT}`,
+        `The write-mark file ${marksPath} was ignored (${marks.why}); remembered commands will ask again in auto mode until it is repaired. ${REVOKE_ALL_HINT} Let pending file changes finish before resetting.`,
       );
       return 'unreadable';
     }
@@ -473,26 +472,54 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
     if (argv.length === 0) return 'none';
     const state = readKey();
     if (state.kind !== 'ready') return 'none';
-    const folded = readFold(state.key);
-    if (!folded.ok) return 'none';
-    const root = rootDigest(state.key, canonical);
-    const candidate = grantDigest(state.key, root, argv);
-    const grant = rootGrants(folded.fold, root).find((record) =>
-      sameDigest(record.grant, candidate),
-    );
-    if (grant === undefined) return 'none';
-    const stateOfMark = markState(readMarks(state.key, root), root, grant.renewedAt);
-    return stateOfMark === 'unreadable' ? 'stale' : stateOfMark;
+    try {
+      return withWriteMarkClaim(marksPath, (folder) => {
+        const folded = readFold(state.key);
+        if (!folded.ok) return 'none';
+        const root = rootDigest(state.key, canonical);
+        const candidate = grantDigest(state.key, root, argv);
+        const grant = rootGrants(folded.fold, root).find((record) =>
+          sameDigest(record.grant, candidate),
+        );
+        if (grant === undefined) return 'none';
+        let marks = readWriteMarks(marksPath, state.key);
+        if (
+          marks.kind === 'ready' &&
+          marks.pending?.some((row) => publicationNeedsRecovery(row, root)) === true
+        ) {
+          try {
+            recoverWritePublications(folder, marksPath, state.key, root, now());
+            marks = readWriteMarks(marksPath, state.key);
+          } catch {
+            // The last checked snapshot still fences this grant.
+          }
+        }
+        const value = markState(marks, root, grant.renewedAt);
+        return value === 'unreadable' ? 'stale' : value;
+      });
+    } catch {
+      return 'none';
+    }
+  };
+
+  const currentMarkIdentity = () => {
+    keyState = undefined;
+    const state = readKey();
+    if (state.kind === 'absent') return 'absent';
+    return state.kind === 'ready'
+      ? { key: state.key, root: rootDigest(state.key, canonical) }
+      : undefined;
   };
 
   const beginFilePublication = () => {
-    keyState = undefined;
-    const state = readKey();
-    const identity =
-      state.kind === 'ready'
-        ? { key: state.key, root: rootDigest(state.key, canonical) }
-        : undefined;
-    const finish = beginWritePublication(marksPath, identity, now);
+    const finish = beginWritePublication(
+      marksPath,
+      () => {
+        const identity = currentMarkIdentity();
+        return identity === 'absent' ? undefined : identity;
+      },
+      now,
+    );
     if (finish === undefined) return undefined;
     return (changed: boolean) => {
       if (!finish(changed))
@@ -503,30 +530,23 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
   };
 
   const noteFileWrite = (): boolean => {
-    // Afresh, like a Remember: a chat that cached a key the keychain has since replaced would otherwise sign a mark nothing verifies.
-    keyState = undefined;
-    const state = readKey();
-    // No key yet means no grant was ever made on this machine, and a grant made later is newer than this write.
-    if (state.kind === 'absent') return true;
-    if (state.kind === 'unavailable') {
-      // The grants made earlier verify again when the keychain answers, so this write must still outdate them: no key means no root
-      // digest and no MAC, so it is recorded as one unauthenticated time that outdates every older grant (ADR-0138 §5).
-      const unkeyed = recordUnkeyedWriteMark(marksPath, now());
-      if (unkeyed.ok) {
+    let unkeyed = false;
+    const result = recordWriteMarkUsing(
+      marksPath,
+      () => {
+        const identity = currentMarkIdentity();
+        unkeyed = identity === undefined;
+        return identity;
+      },
+      now,
+    );
+    if (result.ok) {
+      if (unkeyed)
         report(
           'A file write was recorded without the keychain, which is not available: remembered commands made before it ask again in auto mode.',
         );
-        return true;
-      }
-      report(
-        unkeyed.reason === 'unreadable'
-          ? `A file write could not be recorded for remembered commands: ${marksPath} cannot be read. They ask again in auto mode in this chat only. ${REVOKE_ALL_HINT}`
-          : `A file write could not be recorded for remembered commands: ${marksPath} cannot be written. They ask again in auto mode in this chat only.`,
-      );
-      return false;
+      return true;
     }
-    const result = recordWriteMark(marksPath, state.key, rootDigest(state.key, canonical), now());
-    if (result.ok) return true;
     report(
       result.reason === 'unreadable'
         ? `A file write could not be recorded for remembered commands: ${marksPath} cannot be read. They ask again in auto mode in this chat only. ${REVOKE_ALL_HINT}`
@@ -644,6 +664,8 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
         if (mark === 'unreadable') return { ok: false, reason: 'unreadable' };
         const space = room(folded.fold, root, existing !== undefined);
         if (!space.ok) return space;
+        const at = now().toISOString();
+        if (markState(marks, root, at) === 'stale') return { ok: false, reason: 'recent-write' };
         const fields: Omit<GrantRecord, 'mac'> = {
           v: 1,
           id: newId(),
@@ -651,7 +673,7 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
           grant,
           ...(program === undefined ? {} : { program }),
           args: Math.max(0, argv.length - 1),
-          at: now().toISOString(),
+          at,
         };
         const record: GrantRecord = { ...fields, mac: grantRecordMac(key, fields) };
         try {

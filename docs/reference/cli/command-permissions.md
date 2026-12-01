@@ -47,7 +47,8 @@ that offers *Remember* is [the command card](#the-command-card) below.
 
 `~/.relavium/command-grants.ndjson`, mode `0600` in the `0700` directory, one JSON object per line,
 **append-only with tombstones** — never rewritten, because an interrupted rewrite loses grants and losing a
-*revocation* is the failure that matters. There is **no lock**. The path is read and written as a **regular
+*revocation* is the failure that matters. Remember, fresh grant checks and whole-store reset share the
+[permission claim](../../decisions/0160-native-file-publication-suspends-remembered-commands.md). The path is read and written as a **regular
 file only**: a symlink there is refused on every platform (an `lstat`), the open does not follow one and does
 not block (`O_NOFOLLOW` and `O_NONBLOCK`, on the platforms that have them), and the descriptor is checked, so a
 FIFO, a device or a directory reads as unreadable and a path swapped for a link or a FIFO between the read and
@@ -122,7 +123,8 @@ line or size bound is recovered by `relavium permissions revoke --all`.
 | file unparseable, a symlink or other non-regular file, or over a bound | nothing matches | not offered | exit 2 (`config_error`), names the file | same | **works** for a file, FIFO or symlink; a directory at the path is exit 1 (remove it by hand) |
 | the file or its directory cannot be inspected (a permission) | nothing matches | not offered | exit 2 (`config_error`) | exit 2 | exit 1 (`storage_unavailable`): it tries to remove the file and reports a failure, never "nothing to remove" |
 | the file cannot be written (a best-effort check in advance; the write re-checks) | unchanged | not offered | unchanged | exit 1 (`storage_unavailable`) | **works** if its directory can be written (removing a file needs the directory, not the file) |
-| the directory cannot be written but the file can | unchanged | offered (appending needs the file, not the directory) | unchanged | works | exit 1 (`storage_unavailable`): removing a file needs the directory |
+| the directory cannot be written but the file can | list remains available | depends on whether the checked writer claim can open | unchanged | a single revoke can append to the file | exit 1 (`storage_unavailable`) if permission state remains |
+| a native publication record is active for this project, or is unkeyed | affected remembered grants ask | withheld | unchanged | unchanged | exit 1 (`storage_unavailable`) while a readable record has an active owner |
 | a revoke would pass the line or size bound | unchanged | not offered | unchanged | exit 2 (`config_error`), names `revoke --all` | **works** |
 
 ## The write marks
@@ -132,12 +134,13 @@ change meaning when a file it reads changes (`npm test` after `package.json`'s `
 current as the project's files. The store keeps, per project root, **when a chat of this machine last applied a file write there**, and a grant older than
 that asks again in `auto`.
 
-- **What is recorded.** Each time the approval hook approves a file write (in any mode that approves one, `ask`'s card included) it records
-  the time against the root. A command the person approved on a card (*Once* or *Session*) is not a write, even when it is `sed -i`; a write
-  made by an editor or a shell outside the product is not seen. The chat also keeps the same fact in memory, which is what holds when the
-  file cannot be written.
-- **Fresh and stale.** A grant (its records and any twins are one grant) is **fresh** when its latest record is strictly newer than the root's mark or the
-  root has no mark; **stale** otherwise. `auto` runs a fresh grant unasked and asks about a stale one; `ask` and `accept-edits` ask about
+- **What is recorded.** Approval of `write_file` and `edit_file` records the time against the root before dispatch.
+  Structural tools and confirmed Undo use the pending record described below. The chat applies the existing in-memory
+  write rule. A command the person approved on a card and writes by an editor or shell outside the product are outside
+  the mark's scope.
+- **Fresh, stale and pending.** A grant (its records and any twins are one grant) is **fresh** when the root has no
+  applicable pending record and its latest record is strictly newer than the applicable write mark. A pending change
+  takes precedence over that time check. `auto` asks for stale and pending permissions. `ask` and `accept-edits` ask about
   every command either way. `matches` (is it remembered?) is the same for both; `standing` is `none`, `fresh` or `stale`.
 - **Renewal.** *Remember* on a stale grant appends a new record for the same argv, which folds into the one grant (a twin, dated now) and makes
   it fresh. A *Session* answer ends the asking for that chat only. A *Remember* also approves the command for the chat it is made in
@@ -153,7 +156,7 @@ that asks again in `auto`.
 - **A write while the keychain is unavailable.** No key means no root digest and no MAC, yet the grants made earlier verify again when the
   keychain answers, so such a write is recorded as `unkeyed`: one unauthenticated time that outdates **every** grant older than it, whatever
   its root. It needs no MAC because it can only make a grant stricter. It is reported once. With no key *and none ever made* nothing is
-  written: no grant exists, and a grant made later is newer than the write.
+  written for the approval-time mark. Native publication uses a global pending record when the key is absent or unavailable.
 - **It fails toward asking.** A file that cannot be read (a refusal above, text that does not parse, a shape that is not exactly this one, a time that is
   not a time, over the size bound) makes **every** remembered command stale, is reported once with its recovery, and is **never overwritten**:
   replacing an unreadable file would give every other project a clean slate. `relavium permissions revoke --all` removes it with the grants and the key.
@@ -211,8 +214,8 @@ relavium permissions revoke --all [--json]
   can name a different grant once another process has revoked an earlier one. **The numbers close up
   afterwards**, so list again before a second revoke. A number that names no grant exits `2` and changes
   nothing.
-- `--all` removes the **whole file**, which holds every project's grants, and says so, removes the [write-mark
-  file](#the-write-marks) beside it (best effort: it is keyed by the same key and useless without the grants), and deletes the digest key
+- `--all` checks for a readable active native change under the writer claim. It removes the **whole grants file**,
+  then removes the [write-mark file](#the-write-marks) beside it, and deletes the digest key
   from the keychain (best effort: a locked keychain is ignored). It needs no project root and no readable
   file, so it is the recovery from a locked keychain, an unreadable file, an unusable key entry or a full
   store (a symlink at the path is removed, not what it points at). The next grant generates a new key. The refusals that name `revoke --all`

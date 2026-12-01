@@ -1501,12 +1501,14 @@ async function makeNativeDirectory(
   path: string,
   parent: UndoIdentity,
   signal: AbortSignalLike | undefined,
+  beforeInvoke?: () => void,
 ): Promise<UndoIdentity> {
   if (!supportsStructuralChanges(native) || native.makeCheckedDirectory === undefined)
     throw new ToolUnavailableError('make_directory', 'checked native directory operation');
   const mask = await observeWriteCreationMask(config, native, signal);
   const cancellation = native.createWriteCancellation();
   const cancel = () => native.cancelWrite(cancellation);
+  beforeInvoke?.();
   signal?.addEventListener('abort', cancel);
   try {
     if (signal?.aborted === true) cancel();
@@ -1525,6 +1527,17 @@ async function makeNativeDirectory(
   } finally {
     signal?.removeEventListener('abort', cancel);
   }
+}
+
+function nativeProvedNoEffect(error: unknown): boolean {
+  const facts = nativeWriteFailureFacts(error);
+  return (
+    (facts?.cleanup === 'not_needed' || facts?.cleanup === 'proven') &&
+    (facts.primary === 'changed' ||
+      facts.primary === 'unsupported' ||
+      facts.primary === 'access_denied' ||
+      facts.primary === 'cancelled')
+  );
 }
 
 async function prepareStructural(
@@ -1655,8 +1668,10 @@ async function prepareStructural(
       const held = await captureEntry(entry);
       const created: UndoDirectory[] = [];
       let parentIdentity = undoIdentity(admitted.ancestor);
+      let nativeInvoked = false;
       try {
         for (const directory of planned) {
+          nativeInvoked = false;
           throwIfAborted(current);
           const parent = dirname(directory);
           if ((await realpath(parent)) !== parent) throw new ToolPreparationError('stale_file');
@@ -1666,13 +1681,16 @@ async function prepareStructural(
           assertNotProtectedPath(directory, config.pathPolicy);
           assertNotSensitiveReadPath(directory, config.pathPolicy);
           assertFsPolicyPath(config.pathPolicy, admitted.lexical, directory);
-          beginPublication();
           parentIdentity = await makeNativeDirectory(
             config,
             native,
             directory,
             parentIdentity,
             current,
+            () => {
+              beginPublication();
+              nativeInvoked = true;
+            },
           );
           markMutation();
           if (held !== undefined) {
@@ -1682,10 +1700,10 @@ async function prepareStructural(
           }
         }
       } catch (error) {
-        const facts = nativeWriteFailureFacts(error);
-        if (facts?.primary === 'possibly_published') markMutation();
+        const uncertain = nativeInvoked && !nativeProvedNoEffect(error);
+        if (uncertain) markMutation();
         if (mutated) {
-          if (facts?.primary === 'possibly_published' || created.length === 0)
+          if (uncertain || created.length === 0)
             held?.leaveUnsettled();
           else if (held !== undefined) await held.settle({ dirs: created }).catch(() => undefined);
           throw nativeWriteAttentionFailure(error);
@@ -1835,13 +1853,7 @@ async function prepareStructural(
       } catch (error) {
         const failure = nativeWriteAttentionFailure(error);
         const facts = nativeWriteFailureFacts(failure);
-        if (
-          facts?.cleanup === 'not_needed' &&
-          (facts.primary === 'changed' ||
-            facts.primary === 'unsupported' ||
-            facts.primary === 'access_denied' ||
-            facts.primary === 'cancelled')
-        ) {
+        if (facts !== undefined && nativeProvedNoEffect(failure)) {
           await held?.voidBeforeEffect();
           throwIfAborted(current);
           if (facts.primary === 'unsupported')
@@ -2029,8 +2041,8 @@ function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspa
         return result;
       } catch (error) {
         const facts = nativeWriteFailureFacts(error);
-        if (facts?.primary === 'changed' && facts.cleanup !== 'uncertain')
-          throw new UndoApplyRefusal('changed since');
+        if (nativeProvedNoEffect(error))
+          throw new UndoApplyRefusal(facts?.primary === 'changed' ? 'changed since' : 'unreadable now');
         throw error;
       } finally {
         if (restore) await native.releaseExistingMetadata(prepared);

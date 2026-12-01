@@ -67,6 +67,14 @@ export async function captureNativeRuntimeWriteFloor(): Promise<NativeRuntimeWri
 interface NativeMetadataProtocol {
   protocolVersion(): unknown;
   syncPrivateUndoDescriptor?(fd: number, path: string, flush?: boolean): Promise<unknown>;
+  syncPrivateUndoDescriptorNow?(fd: number, path: string, flush?: boolean): void;
+}
+
+let syncPrivateDescriptorNow: NativeMetadataProtocol['syncPrivateUndoDescriptorNow'];
+
+/** Available only after the fixed runtime was verified and loaded. */
+export function checkedPrivateDescriptorSync(): typeof syncPrivateDescriptorNow {
+  return syncPrivateDescriptorNow;
 }
 
 function isNativeMetadataProtocol(value: unknown): value is NativeMetadataProtocol {
@@ -140,6 +148,8 @@ export async function loadNativeMetadataProtocol(): Promise<NativeMetadataProtoc
     if (!isNativeMetadataProtocol(addon) || addon.protocolVersion() !== 1) {
       throw new HostDeniedError('filesystem metadata protection is unavailable');
     }
+    if (typeof addon.syncPrivateUndoDescriptorNow === 'function')
+      syncPrivateDescriptorNow = addon.syncPrivateUndoDescriptorNow.bind(addon);
     return addon;
   } catch {
     // Native errors may contain library paths or metadata and never cross the host boundary.

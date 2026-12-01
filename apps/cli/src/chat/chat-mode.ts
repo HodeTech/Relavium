@@ -621,6 +621,7 @@ const REMEMBER_FAILURES: Readonly<Record<string, string>> = {
   unwritable: 'the remembered-commands file could not be written',
   full: 'the remembered-commands file is full',
   pending: 'a file change may still be pending',
+  'recent-write': 'the latest file change still makes that approval stale',
 };
 
 export function filePublicationFor(

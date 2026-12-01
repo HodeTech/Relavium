@@ -17,12 +17,13 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { UndoJournal } from '../../undo/journal.js';
+import { ChatUndo } from '../../undo/session.js';
 import { undoDigest } from '../../undo/files.js';
 import { replayUndoIndex, type UndoRecord } from '../../undo/index-codec.js';
 import { planUndo } from '../../undo/plan.js';
 import { applyUndo } from '../../undo/revert.js';
 import { createNodeFsEnvironment } from './fs.js';
+import * as nativeMetadata from './fs-native-metadata.js';
 
 const homes: string[] = [];
 
@@ -31,12 +32,13 @@ async function fixture() {
   homes.push(home);
   const workspace = join(home, 'workspace');
   await mkdir(workspace, { mode: 0o700 });
-  const undo = new UndoJournal({
+  const session = new ChatUndo({
     home,
     workspace,
     sessionId: randomUUID(),
     config: { enabled: true, retentionDays: 14, maxSessionMb: 16, maxStoreMb: 64 },
   });
+  const undo = session.journal;
   const { capability: fs, undoWorkspace } = createNodeFsEnvironment({
     tier: 'project',
     workspaceDir: workspace,
@@ -54,6 +56,7 @@ async function fixture() {
   return {
     workspace,
     undo,
+    session,
     prepare: fs.prepareStructural.bind(fs),
     prepareWrite: fs.prepareWrite.bind(fs),
     undoWorkspace,
@@ -65,6 +68,72 @@ afterEach(async () => {
 });
 
 describe('checked structural file tools', () => {
+  it('treats a directory created with an unverified native result as an uncertain write', async () => {
+    const { undo, workspace, prepare } = await fixture();
+    const native = await nativeMetadata.loadNativeMetadataWriteAdapter();
+    if (!nativeMetadata.supportsStructuralChanges(native))
+      throw new Error('The fixture needs a structural native adapter.');
+    const mkdir = native.makeCheckedDirectory?.bind(native);
+    if (mkdir === undefined) throw new Error('The fixture needs a native directory operation.');
+    const unverified: nativeMetadata.NativeStructuralAdapter = {
+      ...native,
+      async makeCheckedDirectory(...args) {
+        await mkdir(...args);
+        return {};
+      },
+    };
+    const mock = vi
+      .spyOn(nativeMetadata, 'loadNativeMetadataWriteAdapter')
+      .mockResolvedValue(unverified);
+    const settle = vi.fn<(changed: boolean) => void>();
+    try {
+      const requested = await prepare({ kind: 'mkdir', path: 'exists-without-witness' });
+      try {
+        await expect(
+          requested.execute(undefined, { beginCheckedMutation: () => settle }),
+        ).rejects.toMatchObject({ runErrorCode: 'effect_needs_attention' });
+        expect(existsSync(join(workspace, 'exists-without-witness'))).toBe(true);
+        expect(settle.mock.calls).toEqual([[true]]);
+        expect(undo.readOnlyIndex.entries.get(1)?.settled).toBeUndefined();
+      } finally {
+        await requested.release();
+      }
+    } finally {
+      mock.mockRestore();
+      await undo.close();
+    }
+  });
+
+  it('protects a directory-only undo and writes no empty revert on a permission refusal', async () => {
+    const { session, undo, workspace, prepare, undoWorkspace } = await fixture();
+    const release = session.bind(undoWorkspace);
+    try {
+      const create = await prepare({ kind: 'mkdir', path: 'empty' });
+      await create.execute();
+      await create.release();
+      const plan = await session.preview(1);
+      const target = join(workspace, 'empty');
+      await expect(
+        session.revert(plan, undefined, () => {
+          throw new ToolPreparationError('permission_state_unavailable');
+        }),
+      ).rejects.toMatchObject({ reason: 'permission_state_unavailable' });
+      expect(existsSync(target)).toBe(true);
+      expect(undo.readOnlyIndex.reverts.size).toBe(0);
+      const complete = vi.fn<(changed: boolean) => void>();
+      const begin = vi.fn(() => {
+        expect(existsSync(target)).toBe(true);
+        return complete;
+      });
+      expect(await session.revert(plan, undefined, begin)).toMatchObject({ deleted: 1 });
+      expect(existsSync(target)).toBe(false);
+      expect(begin).toHaveBeenCalledOnce();
+      expect(complete.mock.calls).toEqual([[true]]);
+    } finally {
+      await release();
+    }
+  });
+
   it('refuses before native publication if the permission record cannot be made durable', async () => {
     const { undo, workspace, prepare } = await fixture();
     await writeFile(join(workspace, 'original'), 'file contents');

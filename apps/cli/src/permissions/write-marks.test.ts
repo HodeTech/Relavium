@@ -330,6 +330,7 @@ describe('native publication records (ADR-0160)', () => {
     expect(second.standing(TEST)).toBe('pending');
     finish(true);
     expect(second.standing(TEST)).toBe('stale');
+    expect(await second.remember(TEST)).toEqual({ ok: false, reason: 'recent-write' });
     clock += 1_000;
     expect(await second.remember(TEST)).toMatchObject({ ok: true, alreadyRemembered: false });
     expect(first.standing(TEST)).toBe('fresh');
@@ -439,7 +440,8 @@ describe('a remembered grant against the writes recorded for its project (ADR-01
     expect(grants.matches(TEST)).toBe(true);
     // A grant made after the write stands again; one made at the very instant of the write does not (a strictly later time is needed).
     const sameInstant = store(project);
-    await sameInstant.remember(['npm', 'ci']);
+    clock += 1;
+    expect(await sameInstant.remember(['npm', 'ci'])).toMatchObject({ ok: true });
     expect(sameInstant.noteFileWrite()).toBe(true);
     expect(sameInstant.standing(['npm', 'ci'])).toBe('stale');
     clock += 1000;

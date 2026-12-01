@@ -65,6 +65,16 @@ pub fn sync_private_undo_descriptor(
     path: String,
     flush: Option<bool>,
 ) -> Result<AsyncTask<SyncUndoStateTask>> {
+    Ok(AsyncTask::new(checked_descriptor(fd, path, flush)?))
+}
+
+/// The permission writer holds a short kernel claim on the calling thread.
+#[napi]
+pub fn sync_private_undo_descriptor_now(fd: i32, path: String, flush: Option<bool>) -> Result<()> {
+    checked_descriptor(fd, path, flush)?.compute()
+}
+
+fn checked_descriptor(fd: i32, path: String, flush: Option<bool>) -> Result<SyncUndoStateTask> {
     let path = PathBuf::from(path);
     if fd < 0 || !path.is_absolute() {
         return Err(refused());
@@ -73,9 +83,9 @@ pub fn sync_private_undo_descriptor(
     if duplicate < 0 {
         return Err(refused());
     }
-    Ok(AsyncTask::new(SyncUndoStateTask {
+    Ok(SyncUndoStateTask {
         file: unsafe { File::from_raw_fd(duplicate) },
         path,
         flush: flush.unwrap_or(true),
-    }))
+    })
 }

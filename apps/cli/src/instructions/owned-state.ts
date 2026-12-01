@@ -295,7 +295,7 @@ export function appendStateFile(
   file: StateFile,
   before: BigIntStats,
   frames: readonly Uint8Array[],
-  flush = true,
+  flush: boolean | StateSync = true,
 ): BigIntStats {
   if (!sameStateFileSnapshot(before, assertStateFilePath(file.folder, file.path, before)))
     throw refused();
@@ -309,7 +309,8 @@ export function appendStateFile(
     }
     size += BigInt(bytes.length);
   }
-  if (flush) fsyncSync(file.fd);
+  if (typeof flush === 'function') flush(file.fd, file.path);
+  else if (flush) fsyncSync(file.fd);
   const after = fstatSync(file.fd, { bigint: true });
   if (
     after.size !== size ||
@@ -320,12 +321,14 @@ export function appendStateFile(
   return after;
 }
 
-export function syncStateDirectory(folder: InstructionStateDirectory): void {
+type StateSync = (fd: number, path: string) => void;
+
+export function syncStateDirectory(folder: InstructionStateDirectory, flush?: StateSync): void {
   assertStateDirectory(folder);
-  syncDirectory(folder);
+  syncDirectory(folder, flush);
 }
 
-function syncDirectory(folder: InstructionStateDirectory): void {
+function syncDirectory(folder: InstructionStateDirectory, flush?: StateSync): void {
   // Node does not expose a directory handle suitable for this flush on Windows.
   if (process.platform === 'win32') return;
   const fd = openSync(folder.path, constants.O_RDONLY | SAFE_OPEN | (constants.O_DIRECTORY ?? 0));
@@ -333,7 +336,8 @@ function syncDirectory(folder: InstructionStateDirectory): void {
     const stat = fstatSync(fd, { bigint: true });
     if (!stat.isDirectory() || !canRepairMode(stat) || !sameObject(folder.stat, stat))
       throw refused();
-    fsyncSync(fd);
+    if (flush === undefined) fsyncSync(fd);
+    else flush(fd, folder.path);
   } finally {
     closeSync(fd);
   }

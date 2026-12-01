@@ -112,6 +112,7 @@ describe('a grant, a file write and a new chat, through the real store and the r
         grantOutdated: false,
         offers: { remember: false },
       });
+      expect(prompt.mock.calls[0]?.[5]?.why).toBe('auto_remembered_pending');
     } finally {
       finish(false);
     }

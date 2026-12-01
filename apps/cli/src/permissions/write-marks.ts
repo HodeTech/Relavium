@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path';
 
 import { z } from 'zod';
 
+import { checkedPrivateDescriptorSync } from '../engine/tool-host/fs-native-metadata.js';
 import { withOwnedStateClaim } from '../instructions/owned-state-claim.js';
 import {
   appendStateFile,
@@ -248,17 +249,19 @@ export function recordWriteMark(
   root: string,
   when: Date,
 ): RecordWriteMarkResult {
-  return recordApplied(path, { key, root }, when);
+  return recordWriteMarkUsing(
+    path,
+    () => ({ key, root }),
+    () => when,
+  );
 }
 
-export function recordUnkeyedWriteMark(path: string, when: Date): RecordWriteMarkResult {
-  return recordApplied(path, undefined, when);
-}
+type MarkIdentity = { key: Buffer; root: string };
 
-function recordApplied(
+export function recordWriteMarkUsing(
   path: string,
-  identity: { key: Buffer; root: string } | undefined,
-  when: Date,
+  resolveIdentity: () => MarkIdentity | 'absent' | undefined,
+  now: () => Date,
 ): RecordWriteMarkResult {
   // Preserve the legacy diagnostic without trying to allocate a claim for a refused file.
   if (parseMarksFile(path).kind === 'unreadable') return { ok: false, reason: 'unreadable' };
@@ -267,7 +270,9 @@ function recordApplied(
       const file = parseMarksFile(path);
       if (file.kind === 'unreadable') return { ok: false, reason: 'unreadable' };
       const raw = file.kind === 'parsed' ? file.raw : EMPTY;
-      publishMarks(folder, path, markApplied(raw, identity, when), raw.pending.length > 0);
+      const identity = resolveIdentity();
+      if (identity === 'absent') return { ok: true };
+      publishMarks(folder, path, markApplied(raw, identity, now()), raw.pending.length > 0);
       return { ok: true };
     });
   } catch {
@@ -279,14 +284,15 @@ export type FinishWritePublication = (changed: boolean) => boolean;
 
 export function beginWritePublication(
   path: string,
-  identity: { key: Buffer; root: string } | undefined,
+  resolveIdentity: () => MarkIdentity | undefined,
   now: () => Date,
 ): FinishWritePublication | undefined {
   try {
-    const record = withWriteMarkClaim(path, (folder) => {
+    const acquired = withWriteMarkClaim(path, (folder) => {
       const file = parseMarksFile(path);
       if (file.kind === 'unreadable') return undefined;
       const raw = file.kind === 'parsed' ? file.raw : EMPTY;
+      const identity = resolveIdentity();
       if (
         raw.pending.length >= PENDING_LIMIT ||
         (identity !== undefined && !authenticated(raw.pending, identity.key))
@@ -302,9 +308,10 @@ export function beginWritePublication(
           ? { ...base, kind: 'global' }
           : { ...project, mac: publicationMac(identity.key, project) };
       publishMarks(folder, path, { ...raw, pending: [...raw.pending, record] }, true);
-      return record;
+      return { record, identity };
     });
-    if (record === undefined) return undefined;
+    if (acquired === undefined) return undefined;
+    const { record, identity } = acquired;
     return (changed) => {
       try {
         return withWriteMarkClaim(path, (folder) => {
@@ -401,13 +408,16 @@ function publishMarks(
   const name = basename(path);
   const sibling = `.${name}.${randomUUID()}.tmp`;
   const tempPath = join(folder.path, sibling);
+  const flush = durable ? checkedPrivateDescriptorSync() : undefined;
   try {
     withStateFile(folder, sibling, 'new', (file) => {
-      appendStateFile(file, file.stat, [bytes], durable);
+      flush?.(file.fd, file.path, false);
+      appendStateFile(file, file.stat, [bytes], flush ?? durable);
     });
     assertStateDirectory(folder);
     renameSync(tempPath, join(folder.path, name));
-    if (durable) syncStateDirectory(folder);
+    if (durable)
+      syncStateDirectory(folder, (folder.stat.mode & 0o777n) === 0o700n ? flush : undefined);
   } catch (error) {
     removeQuietly(tempPath);
     throw error;

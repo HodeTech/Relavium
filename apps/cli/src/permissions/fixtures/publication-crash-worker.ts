@@ -1,7 +1,10 @@
 import { ToolPreparationError } from '@relavium/core';
+import { once } from 'node:events';
+import { dirname, join } from 'node:path';
 
 import { createNodeFsEnvironment } from '../../engine/tool-host/fs.js';
-import { createCommandGrantStore } from '../command-grants.js';
+import { commandGrantsPath, createCommandGrantStore } from '../command-grants.js';
+import { COMMAND_WRITE_MARKS_FILE, withWriteMarkClaim } from '../write-marks.js';
 
 const [homeDir, projectRoot, testKey, cut] = process.argv.slice(2);
 if (
@@ -23,6 +26,24 @@ const grants = createCommandGrantStore({
     delete: () => false,
   },
 });
+if (cut === 'check-claim') {
+  const marksPath = join(dirname(commandGrantsPath(homeDir)), COMMAND_WRITE_MARKS_FILE);
+  try {
+    withWriteMarkClaim(marksPath, () => process.stdout.write('OPEN\n'));
+  } catch {
+    process.stdout.write('BUSY\n');
+  }
+  process.exit(0);
+}
+if (cut === 'hold-record') {
+  const finish = grants.beginFilePublication();
+  if (finish === undefined) throw new Error('Missing pending record.');
+  process.stdout.write('HELD\n');
+  process.stdin.resume();
+  await once(process.stdin, 'end');
+  finish(false);
+  process.exit(0);
+}
 const fs = createNodeFsEnvironment({
   workspaceDir: projectRoot,
   operatorHomeDir: homeDir,

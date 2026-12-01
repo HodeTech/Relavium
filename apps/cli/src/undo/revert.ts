@@ -126,16 +126,22 @@ export async function applyUndo(
     marked = true;
     onMutation?.();
   };
-  await journal.recordRevert({ t: 'revert', v: 1, id, from: confirmed.from, at: Date.now() });
+  let started = false;
+  const startRevert = async () => {
+    if (started) return;
+    await journal.recordRevert({ t: 'revert', v: 1, id, from: confirmed.from, at: Date.now() });
+    started = true;
+  };
 
-  const record = (
+  const record = async (
     entry: UndoEntry,
     step: number,
     result: UndoReverseOutcome['result'],
     identity?: UndoIdentity,
     why?: UndoKeptReason,
-  ) =>
-    journal.recordRevert({
+  ) => {
+    await startRevert();
+    return journal.recordRevert({
       t: 'undone',
       v: 1,
       id,
@@ -145,6 +151,7 @@ export async function applyUndo(
       ...(identity === undefined ? {} : { identity }),
       ...(why === undefined ? {} : { why }),
     });
+  };
 
   async function perform(
     entry: UndoEntry,
@@ -168,6 +175,7 @@ export async function applyUndo(
     }
     const effect = translate(requested, lineage);
     beforeEffect?.();
+    await startRevert();
     await journal.recordRevert({
       t: 'reverse_intent',
       v: 1,
@@ -231,12 +239,17 @@ export async function applyUndo(
       )
         identity = already.identity;
     }
+    const approvedDirectories = new Set(original.directories.map(routes));
+    if (
+      result !== 'kept' &&
+      row.directories.some((directory) => approvedDirectories.has(routes(directory)))
+    )
+      beforeEffect?.();
     await record(entry, 0, result, identity, why);
 
     if (result !== 'kept') {
       const proof = undoLineage(entry, result, identity);
       if (proof !== undefined) lineage.push(proof);
-      const approvedDirectories = new Set(original.directories.map(routes));
       for (const [index, directory] of row.directories.entries()) {
         if (!approvedDirectories.has(routes(directory))) {
           why = 'changed since';
