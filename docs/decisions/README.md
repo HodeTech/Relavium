@@ -206,8 +206,8 @@ flowchart TD
 | 0160 | [Pending native file publication makes remembered commands ask](0160-native-file-publication-suspends-remembered-commands.md) | Accepted | 2026-12-01 |
 | 0161 | [Linux confinement requires a verified filesystem view](0161-linux-confinement-requires-a-verified-filesystem-view.md) | Accepted | 2026-12-01 |
 | 0162 | [Linux auto confinement requires copy-on-write](0162-linux-auto-confinement-requires-copy-on-write.md) | Accepted | 2026-12-01 |
-| 0163 | [Linux confinement inspects overlay metadata through the native adapter](0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md) | Accepted | 2026-12-01 |
-| 0164 | [Linux publication requires a verified merged view](0164-linux-publication-requires-a-verified-merged-view.md) | Proposed | 2026-12-01 |
+| 0163 | [Linux confinement inspects overlay metadata through the native adapter](0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md) | Accepted, amended by 0164 | 2026-12-01 |
+| 0164 | [Linux publication requires a verified merged view](0164-linux-publication-requires-a-verified-merged-view.md) | Accepted | 2026-12-01 |
 
 ## Creating a new ADR
 

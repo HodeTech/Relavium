@@ -81,3 +81,5 @@ a Linux combination. Record the native exception in ADR-0125, ADR-0156 and the
 decisions index.
 
 > **Implementation clarification, 2026-12-01.** The descriptor query sees only attributes visible to the caller. Eligibility still requires independent verification of the effective unprivileged mount profile and its attribute namespace. Upper-root identity, mode and ownership are pinned. Changed root timestamps refuse an otherwise empty output. Eligible file creation can itself change directory timestamps. Proving equivalent directory metadata and nested output remains part of Linux qualification. The current publisher holds at most 64 checked file preparations and completes all of them before executing any write. A later conflict or uncertain execution still resolves through the existing journal.
+
+> **Amended 2026-12-01 by [ADR-0164](0164-linux-publication-requires-a-verified-merged-view.md).** A qualified kernel-generated root filesystem identifier can coexist with an independently verified merged view. It supplies no evidence for a write. The strict lower, upper and checked-writer boundaries remain required, and production Linux remains gated.

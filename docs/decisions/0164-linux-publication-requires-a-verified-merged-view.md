@@ -1,9 +1,9 @@
 # ADR-0164: Linux publication requires a verified merged view
 
-- **Status**: Proposed — 2026-12-01
+- **Status**: Accepted — 2026-12-01
 - **Date**: 2026-12-01
 - **Tier**: D64 rigor, a separate security sitting and independent native review if the native contract changes
-- **Amends on acceptance**: [ADR-0163](0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md)'s output admission rule
+- **Amends**: [ADR-0163](0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md)'s output admission rule
 - **Related**: [ADR-0156](0156-commands-run-confined-by-the-operating-system-where-it-can.md), [ADR-0161](0161-linux-confinement-requires-a-verified-filesystem-view.md), [ADR-0162](0162-linux-auto-confinement-requires-copy-on-write.md), [Unit 8 evidence](../roadmap/phases/mvp-5/implementation-log.md#u8-adr-0163-acceptance-and-first-implementation-review)
 
 ## Context

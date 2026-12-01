@@ -1707,3 +1707,26 @@ ARM64 completed its ordinary command, then the adapter refused the root because
 the kernel had attached overlay metadata during the mount. Production remains
 unqualified. The observed result supplies neither nested publication nor a
 verified merged workspace.
+
+### U8 ADR-0163 second review and security sitting
+
+Fresh independent reviews covered authority and permissions, the CLI surfaces,
+and the publication lifecycle. The publisher now revalidates the complete
+baseline after the bounded prepare phase, and a single attempt budget covers
+wrapper preparation, execution and publication. The reference owns the closed
+reasons and describes unconfirmed publication separately. Unqualified Linux
+startup does not reserve a wrapper child. The focused macOS run passed 110 tests
+with 16 platform-specific skips before the startup change.
+
+A separate D64 static sitting on `a5f845ff` found no blocker for the fail-closed
+increment. It reviewed held descriptor custody, the all-prepared publication
+barrier, cleanup, the deadline, D100 and the unchanged dependency and core
+boundaries. It did not qualify Linux. Previous Linux performance samples predate
+strict overlay inspection and are historical.
+
+The independent observation prototype mounted the same private overlay
+read-only after verified command completion. It read the root output, the
+nested new file and the untouched sibling in one 16.43 ms observation. The
+production guard kept the exact unavailable reason. The maintainer accepted
+[ADR-0164](../../../decisions/0164-linux-publication-requires-a-verified-merged-view.md)
+to implement and measure this independent view.
