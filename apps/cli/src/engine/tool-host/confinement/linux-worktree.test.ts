@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { linuxOverlayArgs } from './linux-overlay.js';
 import { publishLinuxChanges } from './linux-publication.js';
+import { createLinuxWorkspace } from './linux-run.js';
 import {
+  expectedLinuxView,
   inspectLinuxUpperTree as inspectUpperWithIdentity,
   MAX_LINUX_OUTPUT_FILES,
   matchesLinuxLowerTree,
@@ -22,7 +24,10 @@ async function inspectLinuxUpperTree(
   inspect: (fd: number) => boolean,
 ) {
   const identity = await lstat(upper, { bigint: true });
-  return inspectUpperWithIdentity(tree, upper, identity, protects, inspect);
+  return inspectUpperWithIdentity(tree, upper, identity, protects, {
+    entry: inspect,
+    bookkeeping: inspect,
+  });
 }
 
 describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace', () => {
@@ -106,13 +111,10 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     ).rejects.toThrow('could not be verified');
     const differentRoot = await lstat(source, { bigint: true });
     await expect(
-      inspectUpperWithIdentity(
-        tree,
-        upper,
-        differentRoot,
-        () => false,
-        () => true,
-      ),
+      inspectUpperWithIdentity(tree, upper, differentRoot, () => false, {
+        entry: () => true,
+        bookkeeping: () => true,
+      }),
     ).rejects.toThrow('could not be verified');
     await expect(
       inspectLinuxUpperTree(
@@ -131,13 +133,10 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     const before = await lstat(upper, { bigint: true });
     await utimes(upper, 1, 1);
     await expect(
-      inspectUpperWithIdentity(
-        tree,
-        upper,
-        before,
-        () => false,
-        () => true,
-      ),
+      inspectUpperWithIdentity(tree, upper, before, () => false, {
+        entry: () => true,
+        bookkeeping: () => true,
+      }),
     ).rejects.toThrow('could not be verified');
   });
 
@@ -327,6 +326,61 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     });
   });
 
+  it('plans ordinary nested writes under an existing directory', async () => {
+    await mkdir(join(source, 'feature'), { mode: 0o700 });
+    await writeFile(join(source, 'feature', 'unchanged.txt'), 'fixture');
+    const tree = await prepareLinuxLowerTree(source, lower);
+    await mkdir(join(upper, 'feature'), { mode: 0o700 });
+    await writeFile(join(upper, 'feature', 'created.txt'), 'result');
+    const plan = await inspectLinuxUpperTree(
+      tree,
+      upper,
+      () => false,
+      () => true,
+    );
+    expect(plan).toEqual([
+      { path: 'feature/created.txt', action: 'create', bytes: Buffer.from('result') },
+    ]);
+    expect(expectedLinuxView(tree, plan)).not.toBe(expectedLinuxView(tree, []));
+    await expect(readFile(join(source, 'feature', 'unchanged.txt'), 'utf8')).resolves.toBe(
+      'fixture',
+    );
+  });
+
+  it('does not prepare a write when the independent view disagrees with the plan', async () => {
+    const scratch = join(fixture, 'scratch');
+    await mkdir(scratch);
+    const workspace = createLinuxWorkspace(source, fixture, () => false);
+    const prepareWrite = vi.fn<NonNullable<FsCapability['prepareWrite']>>();
+    const prepared = await workspace.prepare({
+      command: { executable: process.execPath, args: [], cwd: source },
+      scratch,
+      runtimeFiles: [],
+      protects: () => false,
+      inspect: { entry: () => true, bookkeeping: () => true },
+      fs: { prepareWrite },
+      signal: undefined,
+      onUnsupportedOutput: vi.fn(),
+      observe: async ({ upper }, expected) => {
+        expect(expected).toMatch(/^[0-9a-f]{64}$/u);
+        expect(await readFile(join(upper, 'output.txt'), 'utf8')).toBe('fixture output');
+        return false;
+      },
+    });
+    try {
+      const output = prepared.args[prepared.args.indexOf('--overlay') + 1];
+      if (output === undefined) throw new Error('Unknown fixture output directory.');
+      await writeFile(join(output, 'output.txt'), 'fixture output');
+      await expect(prepared.publish(undefined, 'publish')).rejects.toThrow(
+        'The merged workspace could not be verified.',
+      );
+      expect(prepareWrite).not.toHaveBeenCalled();
+      await expect(readFile(join(source, 'output.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await prepared.cleanup();
+    }
+  });
+
   it('rejects unsupported bytes throughout the plan before preparing a write', async () => {
     const tree = await prepareLinuxLowerTree(source, lower);
     await Promise.all([
@@ -382,6 +436,19 @@ describe('Linux overlay mount layout', () => {
     protectedPaths: ['AGENTS.md'],
   };
   const command = { executable: '/usr/bin/node', args: ['fixture.mjs'], cwd: '/work/project' };
+
+  it('provides a single read-only workspace mount for the fixed observer', () => {
+    const args = linuxOverlayArgs(storage, command, true);
+    const remount = args.indexOf('--remount-ro');
+    expect(args.slice(remount, remount + 4)).toEqual([
+      '--remount-ro',
+      storage.workspace,
+      '--remount-ro',
+      '/',
+    ]);
+    expect(args).not.toContain('--bind');
+    expect(args).not.toContain(join(storage.workspace, 'AGENTS.md'));
+  });
 
   it('mounts the private workspace over an empty root with explicit runtime files', () => {
     const args = linuxOverlayArgs(storage, command);

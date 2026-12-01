@@ -303,6 +303,7 @@ describe('session confinement admission', () => {
         expected === 'userns-denied' ||
         expected === 'overlay-unavailable' ||
         expected === 'linux-workspace-output' ||
+        expected === 'workspace-protection' ||
         expected === 'linux-publication-pending'
       ) {
         await expect(provider.detect()).resolves.toEqual({
@@ -355,11 +356,21 @@ describe('session confinement admission', () => {
 
         await expect(
           execute(`const fs = require('node:fs');
+            fs.writeFileSync('feature/ordinary.txt', 'nested');`),
+        ).resolves.toMatchObject({ exitCode: 0 });
+        await expect(readFile(join(workspace, 'feature', 'ordinary.txt'), 'utf8')).resolves.toBe(
+          'nested',
+        );
+        await expect(
+          execute(`const fs = require('node:fs');
             fs.writeFileSync('input.txt', 'unpublished');
-            fs.writeFileSync('feature/ordinary.txt', 'unpublished');`),
+            fs.mkdirSync('new-directory');
+            fs.writeFileSync('new-directory/ordinary.txt', 'unpublished');`),
         ).rejects.toThrow('workspace changes could not be confirmed');
         await expect(readFile(input, 'utf8')).resolves.toBe('replacement');
-        await expect(readFile(join(workspace, 'feature', 'ordinary.txt'))).rejects.toMatchObject({
+        await expect(
+          readFile(join(workspace, 'new-directory', 'ordinary.txt')),
+        ).rejects.toMatchObject({
           code: 'ENOENT',
         });
         expect(provider.peek()).toEqual({ kind: 'unavailable', reason: 'linux-workspace-output' });

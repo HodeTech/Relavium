@@ -1525,7 +1525,10 @@ They justify the mechanism candidates and closed bounds, not profile acceptance.
 adds a Linux-only, host-private eligibility check on a readable file or
 directory descriptor. The caller owns the live descriptor and checks its
 identity and mount route. The adapter uses descriptor metadata and an
-extended-attribute presence check. An attribute, ambiguous object or inspection
-error refuses eligibility. The result cannot authorize publication or prove
-merged-view equivalence. The source-bound native inventory and independent
-review remain required.
+extended-attribute presence check. Attributed entries, ambiguous objects and
+inspection errors refuse eligibility. Under [ADR-0164](../../decisions/0164-linux-publication-requires-a-verified-merged-view.md),
+the upper-root, copied directory and replacement checks also accept a closed
+set of observed kernel bookkeeping names for each role. The query bounds the
+name list to 128 bytes and reads no attribute values. The result cannot authorize
+publication or prove merged-view equivalence. The source-bound native inventory
+and independent review remain required.

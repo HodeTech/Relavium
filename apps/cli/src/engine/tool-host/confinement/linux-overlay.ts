@@ -21,6 +21,7 @@ export interface LinuxOverlayLayout {
 export function linuxOverlayArgs(
   layout: LinuxOverlayLayout,
   command: { readonly executable: string; readonly args: readonly string[]; readonly cwd: string },
+  readOnly = false,
 ): string[] {
   const { workspace, lower, upper, work, scratch } = layout;
   const storage = [lower, upper, work, scratch];
@@ -82,10 +83,7 @@ export function linuxOverlayArgs(
     upper,
     work,
     workspace,
-    '--bind',
-    scratch,
-    scratch,
-    ...protectedPaths,
+    ...(readOnly ? ['--remount-ro', workspace] : ['--bind', scratch, scratch, ...protectedPaths]),
     '--remount-ro',
     '/',
     '--chdir',

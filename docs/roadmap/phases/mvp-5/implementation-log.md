@@ -1730,3 +1730,26 @@ nested new file and the untouched sibling in one 16.43 ms observation. The
 production guard kept the exact unavailable reason. The maintainer accepted
 [ADR-0164](../../../decisions/0164-linux-publication-requires-a-verified-merged-view.md)
 to implement and measure this independent view.
+
+### U8 ADR-0164 independent Linux observation
+
+The candidate runs a fixed observer after verified command completion. The
+observer checks the read-only overlay mount and returns a bounded digest of the
+visible workspace. The host compares it with the checked lower tree and the
+complete prospective file plan before admitting any effect. New directories and
+other unsupported shapes fail the plan. Checked file preparations and final
+host preimage checks remain in force.
+
+The native extension passed its named ordinary-file and generic-attribute
+fixture on Linux ARM64. A rebuilt source-bound addon passed the Node probe.
+On Debian 13 ARM64 with bubblewrap 0.12.0, the actual probe independently
+verified a new root file, a new file under an existing directory and its
+unchanged sibling. The workspace writer then refused Btrfs, and the candidate
+returned the specific `workspace-protection` reason. This verifies the actual
+observer and filesystem fallback. It does not qualify workspace publication on
+this system.
+
+The preceding ADR-0163 head also passed 162 selected tests in an isolated Linux
+container, including both Home suites that previously failed on the hosted
+workspace job. The final macOS workspace run for the ADR-0163 corrections passed
+30,182 CLI tests with 40 skips. Hosted verification remains tracked separately.

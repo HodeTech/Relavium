@@ -72,3 +72,5 @@ ADR-0156 evidence requirements.
 - Observation adds I/O and another wrapper launch on paths that need it.
   Performance remains an acceptance condition.
 - Unknown profiles and unsupported output keep the existing approval path.
+
+> **Implementation clarification, 2026-12-01.** An ordinary nested create on the measured profile produces kernel bookkeeping on the upper root and on the copied directory. The [kernel copy-up source](https://github.com/torvalds/linux/blob/master/fs/overlayfs/copy_up.c) explains the metadata created in that path. Descriptor checks accept only the observed names for their exact role and consume no attribute values. The fixed observer independently compares paths, object types, modes, ownership and individual file hashes in a read-only mount after the original process closes. Host identity and timestamp rechecks continue to protect the baseline and each effect. Before a candidate reports readiness, the checked writer must admit a disposable preparation in the actual workspace without executing it.

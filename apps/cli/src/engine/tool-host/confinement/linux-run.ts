@@ -4,9 +4,16 @@ import { join } from 'node:path';
 import type { FsCapability } from '@relavium/core';
 import type { AbortSignalLike } from '@relavium/shared';
 
-import { linuxOverlayArgs, type LinuxRuntimeMount } from './linux-overlay.js';
+import { throwIfAborted } from '../errors.js';
+import type { LinuxOverlayInspection } from '../fs-native-metadata.js';
+import {
+  linuxOverlayArgs,
+  type LinuxOverlayLayout,
+  type LinuxRuntimeMount,
+} from './linux-overlay.js';
 import { publishLinuxChanges } from './linux-publication.js';
 import {
+  expectedLinuxView,
   inspectLinuxUpperTree,
   LinuxWorkspaceUnsupportedError,
   matchesLinuxLowerTree,
@@ -71,7 +78,12 @@ export function createLinuxWorkspace(
       readonly scratch: string;
       readonly runtimeFiles: readonly LinuxRuntimeMount[];
       readonly protects: (path: string) => boolean;
-      readonly inspect: (fd: number) => boolean;
+      readonly inspect: LinuxOverlayInspection;
+      readonly observe: (
+        layout: LinuxOverlayLayout,
+        expected: string,
+        signal: AbortSignalLike | undefined,
+      ) => Promise<boolean>;
       readonly fs: Pick<FsCapability, 'prepareWrite'>;
       readonly signal: AbortSignalLike | undefined;
       readonly onUnsupportedOutput: () => void;
@@ -96,18 +108,16 @@ export function createLinuxWorkspace(
           if (protectedPaths.length > 128)
             throw new Error('The Linux confinement protected path set is too large.');
         }
-        const args = linuxOverlayArgs(
-          {
-            workspace: source,
-            lower: generation.tree.directory,
-            upper,
-            work,
-            scratch: input.scratch,
-            runtimeFiles: input.runtimeFiles,
-            protectedPaths,
-          },
-          input.command,
-        );
+        const layout = {
+          workspace: source,
+          lower: generation.tree.directory,
+          upper,
+          work,
+          scratch: input.scratch,
+          runtimeFiles: input.runtimeFiles,
+          protectedPaths,
+        };
+        const args = linuxOverlayArgs(layout, input.command);
 
         let cleaned = false;
         return {
@@ -126,6 +136,13 @@ export function createLinuxWorkspace(
                   input.inspect,
                   signal,
                 );
+                const expected = expectedLinuxView(generation.tree, changes);
+                const observed = await input.observe(layout, expected, signal).catch(() => false);
+                throwIfAborted(signal, 'Confinement workspace verification cancelled.');
+                if (!observed)
+                  throw new LinuxWorkspaceUnsupportedError(
+                    'The merged workspace could not be verified.',
+                  );
                 if (output === 'require-empty') {
                   if (changes.length !== 0)
                     throw new LinuxWorkspaceUnsupportedError(

@@ -1,16 +1,34 @@
 import { constants, lstatSync, type BigIntStats } from 'node:fs';
-import { mkdir, open, opendir, readFile, rm, type FileHandle, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  open,
+  opendir,
+  readFile,
+  rm,
+  type FileHandle,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { AbortSignalLike } from '@relavium/shared';
 
 import { throwIfAborted } from '../errors.js';
+import type { LinuxOverlayInspection } from '../fs-native-metadata.js';
 import { isSensitiveReadPath } from '../fs.js';
+import {
+  LINUX_VIEW_LIMITS,
+  linuxViewDigest,
+  visibleLinuxEntry,
+  type LinuxVisibleEntry,
+} from './linux-observation.js';
 
-const MAX_ENTRIES = 20_000;
-const MAX_DEPTH = 64;
-const MAX_FILE_BYTES = 8 * 1024 * 1024;
-const MAX_TREE_BYTES = 512 * 1024 * 1024;
+const {
+  entries: MAX_ENTRIES,
+  depth: MAX_DEPTH,
+  fileBytes: MAX_FILE_BYTES,
+  treeBytes: MAX_TREE_BYTES,
+} = LINUX_VIEW_LIMITS;
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 export const MAX_LINUX_OUTPUT_FILES = 64;
 // Linux O_PATH obtains an identity without opening the underlying device or file for I/O.
@@ -31,6 +49,7 @@ interface FileVersion {
 interface WorktreeEntry {
   readonly type: 'file' | 'directory';
   readonly version: FileVersion;
+  readonly visible: LinuxVisibleEntry;
 }
 
 export interface LinuxLowerTree {
@@ -216,16 +235,20 @@ export async function prepareLinuxLowerTree(
       excludes: (path) => excluded(join(source, path)),
       fileBatch: 8,
       directory: async (path, version) => {
-        entries.set(path, { type: 'directory', version });
-        if (path !== '') await mkdir(join(directory, path), { mode: 0o700 });
+        const target = join(directory, path);
+        if (path !== '') await mkdir(target, { mode: 0o700 });
+        const visible = visibleLinuxEntry('d', await lstat(target, { bigint: true }));
+        entries.set(path, { type: 'directory', version, visible });
       },
       file: async (path, handle, version) => {
         const contents = await readExact(handle, version);
-        await writeFile(join(directory, path), contents, {
+        const target = join(directory, path);
+        await writeFile(target, contents, {
           flag: 'wx',
           mode: (version.mode & 0o111n) === 0n ? 0o600 : 0o700,
         });
-        entries.set(path, { type: 'file', version });
+        const visible = visibleLinuxEntry('f', await lstat(target, { bigint: true }), contents);
+        entries.set(path, { type: 'file', version, visible });
       },
     });
     return { source, directory, entries, excluded };
@@ -297,16 +320,36 @@ export async function matchesLinuxLowerTree(
   return matches && remaining === 0;
 }
 
+export function expectedLinuxView(
+  lower: LinuxLowerTree,
+  changes: readonly LinuxOverlayChange[],
+): string {
+  const entries = new Map([...lower.entries].map(([path, { visible }]) => [path, visible]));
+  const root = entries.get('');
+  if (root === undefined) throw unverified();
+  for (const change of changes) {
+    const previous = entries.get(change.path);
+    const metadata = {
+      mode: BigInt(previous?.[1] ?? 0o666 & ~process.umask()),
+      uid: BigInt(previous?.[2] ?? root[2]),
+      gid: BigInt(previous?.[3] ?? root[3]),
+    };
+    entries.set(change.path, visibleLinuxEntry('f', metadata, change.bytes));
+  }
+  return linuxViewDigest(entries);
+}
+
 /** Read a complete overlay change plan before a workspace publisher admits any effect. */
 export async function inspectLinuxUpperTree(
   lower: LinuxLowerTree,
   upper: string,
   expectedRoot: Pick<BigIntStats, 'dev' | 'ino' | 'mode' | 'uid' | 'gid' | 'mtimeNs' | 'ctimeNs'>,
   protects: (path: string) => boolean,
-  inspect: (fd: number) => boolean,
+  inspect: LinuxOverlayInspection,
   signal?: AbortSignalLike,
 ): Promise<readonly LinuxOverlayChange[]> {
   const changes: LinuxOverlayChange[] = [];
+  const upperDirectories = new Set<string>();
   let outputBytes = 0;
   let rootTimesChanged = false;
   const protectedOutput = (path: string): boolean =>
@@ -314,28 +357,38 @@ export async function inspectLinuxUpperTree(
   await walk(upper, {
     signal,
     directory: async (path, before, handle) => {
-      // Copy-up directories require overlay metadata. New directories also require
-      // a creation receipt that identifies the original inode before the name is exposed.
-      if (path !== '') throw unverified();
       if (
-        expectedRoot.dev !== before.dev ||
-        expectedRoot.ino !== before.ino ||
-        expectedRoot.mode !== before.mode ||
-        expectedRoot.uid !== before.uid ||
-        expectedRoot.gid !== before.gid
+        path === '' &&
+        (expectedRoot.dev !== before.dev ||
+          expectedRoot.ino !== before.ino ||
+          expectedRoot.mode !== before.mode ||
+          expectedRoot.uid !== before.uid ||
+          expectedRoot.gid !== before.gid)
       )
         throw unverified();
-      rootTimesChanged =
-        expectedRoot.mtimeNs !== before.mtimeNs || expectedRoot.ctimeNs !== before.ctimeNs;
+      if (path !== '') {
+        const original = lower.entries.get(path);
+        const seen = visibleLinuxEntry('d', before);
+        if (
+          protectedOutput(path) ||
+          original?.type !== 'directory' ||
+          original.visible.some((value, index) => value !== seen[index])
+        )
+          throw unverified();
+        upperDirectories.add(path);
+      }
       const readable = await open(
         descriptorPath(handle),
         constants.O_RDONLY | constants.O_DIRECTORY,
       );
       try {
-        if (
-          !inspect(readable.fd) ||
-          !sameLinuxFileVersion(before, await readable.stat({ bigint: true }))
-        )
+        if (path === '') {
+          if (!inspect.bookkeeping(readable.fd, 'root')) throw unverified();
+          rootTimesChanged =
+            expectedRoot.mtimeNs !== before.mtimeNs ||
+            (expectedRoot.ctimeNs !== before.ctimeNs && inspect.entry(readable.fd));
+        } else if (!inspect.bookkeeping(readable.fd, 'directory')) throw unverified();
+        if (!sameLinuxFileVersion(before, await readable.stat({ bigint: true })))
           throw unverified();
       } finally {
         await readable.close();
@@ -360,7 +413,9 @@ export async function inspectLinuxUpperTree(
       if ((version.mode & 0o7777n) !== expectedMode) throw unverified();
       outputBytes += Number(version.size);
       if (outputBytes > MAX_OUTPUT_BYTES) throw unverified();
-      const bytes = await readExact(handle, version, inspect);
+      const bytes = await readExact(handle, version, (fd) =>
+        before === undefined ? inspect.entry(fd) : inspect.bookkeeping(fd, 'replacement'),
+      );
       changes.push(
         before === undefined
           ? { path, action: 'create', bytes }
@@ -372,5 +427,8 @@ export async function inspectLinuxUpperTree(
     throw unverified();
   });
   if (changes.length === 0 && rootTimesChanged) throw unverified();
+  for (const path of upperDirectories) {
+    if (!changes.some((change) => change.path.startsWith(path + '/'))) throw unverified();
+  }
   return changes;
 }

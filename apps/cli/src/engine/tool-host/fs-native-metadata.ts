@@ -67,6 +67,7 @@ export async function captureNativeRuntimeWriteFloor(): Promise<NativeRuntimeWri
 interface NativeMetadataProtocol {
   protocolVersion(): unknown;
   linuxOverlayEntryHasNoAttributes?: (fd: number) => unknown;
+  linuxOverlayBookkeepingAttributesSupported?: (fd: number, role: number) => unknown;
   syncPrivateUndoDescriptor?(fd: number, path: string, flush?: boolean): Promise<unknown>;
   syncPermissionStateNow?(fd: number, path: string, flush: boolean): void;
 }
@@ -174,12 +175,24 @@ export async function loadNativeMetadataProtocol(): Promise<NativeMetadataProtoc
   }
 }
 
+const linuxBookkeepingRole = { root: 0, directory: 1, replacement: 2 } as const;
+
+export interface LinuxOverlayInspection {
+  readonly entry: (fd: number) => boolean;
+  readonly bookkeeping: (fd: number, role: keyof typeof linuxBookkeepingRole) => boolean;
+}
+
 /** Linux confinement owns the checked descriptor. Older assets leave inspection unavailable. */
-export async function loadLinuxOverlayInspection(): Promise<((fd: number) => boolean) | undefined> {
+export async function loadLinuxOverlayInspection(): Promise<LinuxOverlayInspection | undefined> {
   if (process.platform !== 'linux') return undefined;
   const addon = await loadNativeMetadataProtocol();
-  const inspect = addon.linuxOverlayEntryHasNoAttributes;
-  return typeof inspect === 'function' ? (fd) => inspect.call(addon, fd) === true : undefined;
+  const entry = addon.linuxOverlayEntryHasNoAttributes;
+  const bookkeeping = addon.linuxOverlayBookkeepingAttributesSupported;
+  if (typeof entry !== 'function' || typeof bookkeeping !== 'function') return undefined;
+  return {
+    entry: (fd) => entry.call(addon, fd) === true,
+    bookkeeping: (fd, role) => bookkeeping.call(addon, fd, linuxBookkeepingRole[role]) === true,
+  };
 }
 
 /** Host-private opaque handles; callers own every returned native promise until it settles. */
