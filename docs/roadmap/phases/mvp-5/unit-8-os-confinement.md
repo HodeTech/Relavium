@@ -1,11 +1,11 @@
 # MVP-5 unit 8 — OS confinement: a spike gate, then commands that run confined on macOS and Linux
 
-> Status: **Phase 0 in progress — 2026-12-01.** The maintainer set macOS 15 as the confinement floor and settled the approval-lifetime and disclosure rule in [OD-U8-15](#maintainer-rulings). The [implementation log](implementation-log.md#u8-preliminary-confinement-evidence) records what has been measured. The profiles and expected results below are design inputs until confirmed by the spike. Phase 1 starts when the maintainer accepts ADR-0156 on the required evidence.
+> Status: **Phase 0 in progress — 2026-12-01.** The maintainer set macOS 15 as the confinement floor and settled the approval-lifetime and disclosure rule in [OD-U8-15](#maintainer-rulings). The [implementation log](implementation-log.md#u8-preliminary-confinement-evidence) records what has been measured. The profiles and expected results below are design inputs until confirmed by the spike. A short hosted preflight informs the implementation decision. Final platform qualification follows integration.
 > Last updated: 2026-12-01
 
 - **Phase**: [MVP-5 (context and parity)](../mvp-5.md), unit 8 of 9. Build order U1, U2, U3, U4, U5, U6, **U8**, U7, U9. Size XL. Tier: rigor (D64: one NEW complete cumulative round with no blocker, high or medium finding) plus a separate security sitting; [§7.3](#73-review-and-where-each-sitting-attaches) says where each attaches.
 - **Decisions**: D89 (undo and OS confinement are both in MVP-5; confinement has an in-unit spike gate), D91 (verify commands in `auto`; confinement in `auto`), D90 (silent egress, MCP and OS actions in `auto` stay, with their revisit trigger), **D100** (the maintainer's ruling of 2026-11-29: a command the person approved runs exactly as today; confinement only replaces a question, and §3.8 is its canonical statement), D96 (the opt-in reviewer of unit 9 meets this unit in §3.8), D101 (the reviewer's domain stays as drafted and its risk is disclosed, in ADR-0158).
-- **ADRs**: [ADR-0156](../../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) (commands run confined by the operating system where it can) is this unit's record and is accepted only on the spike's evidence; [ADR-0154](../../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) (the policy of asking in auto) owns the command classes this unit consumes; [ADR-0155](../../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) (undo) owns what this unit does not cover; ADR-0158 (the reviewer) is written beside it and meets this unit in §3.8. Existing: [ADR-0105](../../../decisions/0105-filesystem-roots-are-invocation-grants-not-project-authority.md), [ADR-0118](../../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md), [ADR-0125](../../../decisions/0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md), [ADR-0130](../../../decisions/0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md), [ADR-0138](../../../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md), [ADR-0145](../../../decisions/0145-the-cli-has-one-surface-language.md), [ADR-0147](../../../decisions/0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md), [ADR-0148](../../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md), [ADR-0029](../../../decisions/0029-tool-policy-hardening.md).
+- **ADRs**: [ADR-0156](../../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) (commands run confined by the operating system where it can) is this unit's record for the hosted preflight, implementation decision and final platform evidence; [ADR-0154](../../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) (the policy of asking in auto) owns the command classes this unit consumes; [ADR-0155](../../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) (undo) owns what this unit does not cover; ADR-0158 (the reviewer) is written beside it and meets this unit in §3.8. Existing: [ADR-0105](../../../decisions/0105-filesystem-roots-are-invocation-grants-not-project-authority.md), [ADR-0118](../../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md), [ADR-0125](../../../decisions/0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md), [ADR-0130](../../../decisions/0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md), [ADR-0138](../../../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md), [ADR-0145](../../../decisions/0145-the-cli-has-one-surface-language.md), [ADR-0147](../../../decisions/0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md), [ADR-0148](../../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md), [ADR-0029](../../../decisions/0029-tool-policy-hardening.md).
 - **Sibling units**: [unit 2](unit-2-auto-flow.md) (the classifier, the card's why-asked row and mode label, the decision record), [unit 6](unit-6-undo.md) (the honest scope line), [unit 1](unit-1-request-foundation.md) (the environment block), [unit 3](unit-3-instruction-files.md) (the instruction paths this unit protects), [unit 7](unit-7-input-and-entry.md) (the headless rule), [unit 9](unit-9-reviewer.md) (the opt-in reviewer: §3.8 says how it meets confinement).
 - **Reference pages this unit changes on landing**: [command-permissions.md](../../../reference/cli/command-permissions.md), [chat-session.md](../../../reference/cli/chat-session.md), [surface-language.md](../../../reference/cli/surface-language.md), [config-spec.md](../../../reference/contracts/config-spec.md), [tool-registry.md](../../../reference/shared-core/tool-registry.md), [security-review.md](../../../standards/security-review.md); the list is [§10](#10-documentation-to-update-on-landing).
 
@@ -19,7 +19,7 @@
 
 **What the unit delivers**
 
-1. **Phase 0, the spike (a gate, §3.1).** A protocol, two corpora (hostile and verify), lifecycle and overhead tests, and go/no-go criteria, run on macOS and Linux before ADR-0156 is accepted. A platform that fails ships as *unavailable*, visibly, and the unit continues.
+1. **Phase 0, the hosted preflight (§3.1).** One short run on macOS 15 ARM64 and Ubuntu 24.04 ARM64 checks mechanism viability. The integrated code runs the full acceptance matrix before Unit 8 closes.
 2. **A host `ConfinementProvider` in `apps/cli`** ({`detect`, `wrap`}): macOS `sandbox-exec` with a static profile and `-D` parameters; Linux `bwrap`. System binaries invoked through argv: **no native code, no new npm dependency** ([ADR-0125](../../../decisions/0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md)'s native-code limit is untouched).
 3. **A per-attempt disposition** from the host approval decision to the prepared command, applied by the Node process host.
 4. **The `auto` policy (§3.8)** over unit 2's classes, with *release* and *require* carried from the approval hook to the attempt it decided.
@@ -262,11 +262,11 @@ flowchart TD
 
 ### 3.1 Phase 0 — the spike
 
-**Purpose and rule.** Phase 0 verifies containment, verify-loop compatibility, startup overhead and process cleanup across the required environments. Its results determine acceptance of ADR-0156. **No phase 1 work starts before ADR-0156 is Accepted.** The spike never reads or writes a contributor's real home: every probe runs with `HOME` set to a fixture directory that holds canary credential files, and the harness refuses to run when `HOME` points at the real home (a test of the harness).
+**Purpose and rule.** The maintainer approved this order on 2026-12-01. First, the advisory Actions workflow runs one disposable preflight on M15 and L24A without changing host policy. It checks unprivileged wrapper startup, exit and output, allowed workspace and scratch writes, denied outside and protected-file writes, and denial of access to a listener in the runner. Each denied operation has a working direct control. Upload a JSON result per runner, including any unavailable reason. Phase 1 begins after the maintainer accepts ADR-0156 on the short run’s evidence. Run the complete G1–G6 matrix on the integrated commit before enabling qualified platforms or closing the unit. Existing local observations inform debugging. A local VM is optional.
 
 **How it maps to the ADR.** ADR-0156 §9 lists the evidence it needs as E1 to E13; this section answers them: E1 by the first probes and P08, E2 and E3 by the environments below (N-CON, N-NEST), E4 by H11, H12 and H28, E5 by H01 to H08 and H24, E6 by H04, H09 and H10, E7 by H13 to H16, E8 by P01 to P05, E9 by the overhead table and G3, E10 by V01 to V20 and G2, E11 by H10 and H19, E12 by P09 and G5, E13 by §3.15.
 
-**Where it lives (proposed paths).** `tools/confinement-spike/` (contributor tooling, like `tools/native-fs/`): `run.mjs` (the runner), `corpus/hostile.mjs`, `corpus/verify.mjs`, `corpus/lifecycle.mjs`, `overhead.mjs`, `fixtures/<ecosystem>/` (small checked-in projects with dependencies installed by a setup step, never at run time), and `results/` (git-ignored; the committed record is in ADR-0156's evidence section and the implementation log). The runner takes the policy from the *same* constants phase 1 will use (§3.4), so the spike tests the real thing; until those exist it reads a candidate file the spike owns.
+**Where it lives.** `tools/confinement-spike/preflight.mjs` is the short check. The remaining planned tooling lives in `tools/confinement-spike/` (contributor tooling, like `tools/native-fs/`): `run.mjs` (the runner), `corpus/hostile.mjs`, `corpus/verify.mjs`, `corpus/lifecycle.mjs`, `overhead.mjs`, `fixtures/<ecosystem>/` (small checked-in projects with dependencies installed by a setup step, never at run time), and `results/` (git-ignored; the committed record is in ADR-0156's evidence section and the implementation log). The runner takes the policy from the *same* constants phase 1 will use (§3.4), so the spike tests the real thing; until those exist it reads a candidate file the spike owns.
 
 **Environments (each records OS build, kernel, `sandbox-exec` or `bwrap --version`, `kernel.unprivileged_userns_clone`, `kernel.apparmor_restrict_unprivileged_userns`, CPU model)**
 
@@ -275,7 +275,7 @@ flowchart TD
 | M15 | macOS 15, arm64 | CI `macos-15` | yes |
 | M15I | macOS 15, x64 | CI `macos-15-intel` | yes |
 | M26 | macOS 26, arm64 | CI `macos-26` | yes |
-| MNEW | macOS, the newest release available to the maintainer, arm64 | the maintainer's machine (results attached by hand; no hosted runner is assumed to have it) | yes |
+| MNEW | macOS, the newest release available to the maintainer, arm64 | matching hosted image where available, otherwise the maintainer’s existing Mac | yes |
 | L22 | Ubuntu 22.04, x64 | CI `ubuntu-22.04` | yes |
 | L24 | Ubuntu 24.04, x64 (AppArmor user-namespace policy as shipped) | CI `ubuntu-24.04` | yes |
 | L24A | Ubuntu 24.04, arm64 | CI `ubuntu-24.04-arm` | yes |
@@ -286,7 +286,7 @@ flowchart TD
 | N-CON | A container with user namespaces refused (a default container profile) | CI container step | negative: must detect `unavailable` |
 | N-NEST | macOS, run from inside another sandbox | local | negative: must detect `unavailable` |
 
-The macOS floor applies to confinement. The hosted minimum covers both published CPU architectures. M26 adds a second hosted macOS release, and MNEW captures the newest local release independently. The workflow labels are from [GitHub’s runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+The macOS floor applies to confinement. The hosted minimum covers both published CPU architectures. M26 adds a second hosted macOS release, and MNEW covers the latest release available for testing without provisioning a local VM. The workflow labels are from [GitHub’s runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 
 **First probes (anyone can run these by hand, before the harness exists).** They answer the questions the candidate profile depends on. All paths are throwaway.
 
@@ -412,9 +412,9 @@ What the first probes must settle (each is a line in the results): the last-matc
 | G3 overhead | Warm added start-up ≤ 30 ms at p95 on `true` on every gate leg: go. 30 to 60 ms: conditional; the maintainer decides and the number is recorded in the ADR. Above 60 ms: no-go for default-on |
 | G4 lifecycle | P01–P03, P06–P10 pass on every gate leg; P04, P05 recorded (Linux: pass) |
 | G5 detection | Every negative environment and every induced failure yields its exact reason string (§3.3) within 100 ms, with no hang and no stray process |
-| G6 reproducibility | Three consecutive CI runs of the same tree give the same results on every hosted gate leg; MNEW, which no hosted runner offers, is run by hand three times on the maintainer's machine and attached |
+| G6 reproducibility | Three consecutive runs of the same integrated tree give the same results on every hosted gate leg. If MNEW has no matching hosted image, repeat it on the maintainer’s existing Mac |
 
-**The STOP rule.** If a family fails G1, G2, G3 or G4, that family **ships as unavailable** with the failing evidence recorded in the ADR, and the unit continues with the other family. If both fail, the unit ends after phase 0: ADR-0156's status becomes **Deprecated by a dated note** carrying the evidence (the ADR status set has no "Rejected"), MVP-5 proceeds with unit 7, and none of phase 1's code is written (no dead plumbing). If a family passes G1 but is conditional on G3, the maintainer decides. The ADR is accepted for exactly the families that passed.
+**Platform outcomes.** A family with a failed preflight is diagnosed before integrating that family. Where the full evidence fails, the planned unavailable handling and current approval policy remain in effect. Compare G1–G6 against the final pinned commit. Record each failed family and its reason in ADR-0156. A conditional G3 result goes to the maintainer.
 
 ### 3.2 The interface (`apps/cli`, proposed paths under `apps/cli/src/engine/tool-host/confinement/`)
 
@@ -641,7 +641,7 @@ Linux needs **bubblewrap** (`bwrap`) installed for confinement. It is a system p
 
 ### 3.15 CI evidence and the Windows runbook
 
-**A new job** in `.github/workflows/ci.yml` (name to be fixed; the pattern is `macos-native-metadata`): a matrix over the hosted gate legs of §3.1 (M15, M15I, M26, L22, L24 and L24A; MNEW runs by hand), each installing bubblewrap on Linux in a setup step, running the corpora through `tools/confinement-spike/run.mjs`, uploading the results JSON, and failing on any M row, lifecycle gate or compatibility gate. The spike repeats the same pinned tree three times for G6. The ongoing job is **advisory**. The maintainer can promote it to a required context after it passes on three consecutive commits on `development`. A leg with no provider (a container step) runs the detection tests for the negative environment. **Explicit skips, with reasons:** the Windows job runs only the platform-unavailable tests (nothing to confine); the `coverage` job is unchanged (it runs `packages/` tests only, and the core hint is covered there). The unit tests with a fake provider run in `ci-work` on every PR.
+[The advisory Actions workflow](../../../../.github/workflows/confinement-evidence.yml) starts with the two hosted preflight jobs. Phase 1 adds the full hosted gate matrix, reuses the preflight there and uploads acceptance evidence for each leg. G6 uses three runs of the final pinned tree. A runner that refuses the mechanism reports its closed reason; it cannot supply a passing result. The maintainer can promote the ongoing check after three clean consecutive commits on `development`. Existing required checks keep their own jobs.
 
 **Windows runbook rows** (appended to [windows-interrupt-evidence.md](../../../runbooks/windows-interrupt-evidence.md) at the next free numbers): (1) `/doctor` shows `confinement: unavailable, Windows has no supported confinement yet` as `ok`; (2) `/permissions` shows `Confinement · unavailable` and its body, and `/mode` with `auto` highlighted shows the unavailable sentence; (3) in `auto`, a command that nobody approved opens the card, and no row, key or notice mentions confinement beyond (1) and (2) except the one entering-`auto` notice; no `sandbox-exec` or `bwrap` process is ever started.
 
@@ -730,33 +730,28 @@ The verify loop's cost is dominated by cold scratch caches (Go, Rust) on the fir
 
 ## 7. Work steps
 
-### 7.1 Phase 0 — the spike (own done-criteria; nothing in 7.2 starts before ADR-0156 is Accepted)
-
-Phase 0 needs no product code (it exercises system binaries and checked-in fixtures), so it may run before unit 8's turn in the build order: [the MVP-5 plan](../mvp-5.md)'s OD-H proposes running its evidence collection alongside unit 3 so that the re-cut checkpoint has real data. Whenever it runs, the rule stands: no phase 1 work before ADR-0156 is Accepted.
+### 7.1 Phase 0 — hosted preflight
 
 | Step | Work | Done when |
 |---|---|---|
-| S0.1 | The runner, the three corpora, the overhead script, the fixtures, the real-home refusal; the first hand probes of §3.1 run on an available macOS gate leg and one Linux leg | the harness runs on a laptop with a fake provider that wraps nothing and every control row passes (the "unconfined" side is valid) |
-| S0.2 | macOS: derive the minimal profile and verify the system Git launcher; run G1–G5 on M15, M15I, M26 and MNEW; fill the tables | results JSON for every required macOS leg committed to the record; the minimal profile and its denials documented |
-| S0.3 | Linux: run on L22, L24, L24A, LDEB, LALP, N-CON (and LWSL, LFED informational); record the user-namespace state of each | results JSON for every gate leg; the userns finding of L24 stated in words |
-| S0.4 | Evidence write-up in ADR-0156: per family go, conditional or no-go against G1–G6; the K list; the cache design as confirmed | the maintainer reads it |
-| S0.5 | The ADR decision | ADR-0156 Accepted for the passing families, or the STOP rule applied |
+| S0.1 | Add the short fixture check and advisory workflow. Run once on M15 and L24A | The two jobs produce results and record the launcher or closed unavailable reason |
+| S0.2 | Review the exact hosted evidence and settle ADR-0156 for integration | The maintainer accepts the direction for the viable families |
 
-### 7.2 Phase 1 — implementation (one increment, one review cycle; steps may be built in parallel by file ownership)
+### 7.2 Phase 1 — implementation (one increment)
 
 | Step | Work | Done when |
 |---|---|---|
-| P1.1 | Core hint; `ConfinementProvider` types, detection, the closed reason table, scratch; config key and schema | detection and config tests green; Windows spawns nothing |
+| P1.1 | Attempt-bound command disposition; `ConfinementProvider` types, detection, the closed reason table, scratch; config key and schema | detection and config tests green; Windows spawns nothing |
 | P1.2 | Seatbelt and bubblewrap `wrap`, paths, env, signatures; `process.ts` integration; kill, timeout, abort | golden argv, lifecycle and platform-gated hostile tests green on a leg of each family |
 | P1.3 | The `auto` branch, attempt-bound release and require, unit 2’s classifier consumed, typed Git reads confined | the §3.8 table test and the mutation test green |
 | P1.4 | The escalation card (proactive) and the reactive offer with its limits | card strings, guards, never-remembered and reactive tests green |
 | P1.5 | Surfaces: `/permissions`, `/mode`, doctor, notices, the model sentence | exact-string tests green; status line unchanged |
-| P1.6 | The CI job, the runbook rows, the documents of §10, the evidence | the job runs on `development`; the documents are consistent with the code |
+| P1.6 | Full platform fixtures, matrix, runbook and the documents of §10 | Three runs on one integrated commit record G1–G6 and the qualified families; the documents and enabled platforms reflect that evidence |
 
 ### 7.3 Review, and where each sitting attaches
 
-- **After S0.4:** an independent read of the spike evidence (a reviewer who did not run it), before the maintainer accepts ADR-0156. This is a design review, not the security sitting.
-- **After P1.6:** the **rigor round**, one NEW complete cumulative round (new reviewers, including a security reader and an observation pass that drives the built CLI with a fake provider and a keychain stub) with no blocker, high or medium finding; the **separate security sitting** with the scope in §4.3.
+- **After S0.1:** an independent read of the hosted preflight evidence, before the maintainer accepts ADR-0156 for integration. This is a design review, not the security sitting.
+- **After P1.6:** two independent review rounds with fixes committed after each. A fresh cumulative round closes the D64 rigor criterion when it finds no blocker, high or medium finding. The reviews include an observation pass on the built CLI using disposable fixtures. Run the separate security sitting in §4.3 on the reviewed implementation.
 - **Windows:** the runbook rows are owed on a real terminal, as for every unit; no claim is made without them.
 - **Cut line:** none inside this unit. If time presses, the reactive offer (OD-U8-2) is the one part that can be dropped to the trailer-only fallback; the spike, the proactive card and the surfaces cannot.
 
@@ -825,7 +820,7 @@ Phase 0 needs no product code (it exercises system binaries and checked-in fixtu
 
 | Document | Change |
 |---|---|
-| [ADR-0156](../../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) | Evidence section from phase 0; status Accepted per family; the prerequisite; "does not promise" |
+| [ADR-0156](../../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) | Preflight record and final qualification per family; the prerequisite; "does not promise" |
 | [ADR-0105](../../../decisions/0105-filesystem-roots-are-invocation-grants-not-project-authority.md) | A dated `> Amended` note beside the sentence "or filesystem grants as an OS sandbox for `run_command` arguments": still true for roots; a command may now run under OS confinement (ADR-0156) |
 | [ADR-0118](../../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md), [ADR-0130](../../../decisions/0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md), [ADR-0138](../../../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md) | Dated notes (with ADR-0154) for the `auto` branch: a command unasked only inside confinement; a command the person approved runs as approved; remembered rules unchanged |
 | [ADR-0154](../../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) | Its matrix cells and binding rules follow §3.8: an approved command (card answer, session answer, remembered grant, kind grant) runs as approved, unconfined, not "runs, confined"; the host’s require disposition applies to the prepared attempt; `escalation` is listed first among the codes that can co-occur; a C3 whose approval runs as today (no "may stay confined") |

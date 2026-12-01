@@ -1,0 +1,47 @@
+name: Confinement evidence (advisory)
+
+on:
+  push:
+    branches: [development]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: Preflight · ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: macos-15-arm64
+          - runner: ubuntu-24.04-arm
+            target: ubuntu-24.04-arm64
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - name: Install Ubuntu's bubblewrap
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends bubblewrap
+      - name: Run disposable preflight
+        env:
+          EXPECTED_TARGET: ${{ matrix.target }}
+        run: node tools/confinement-spike/preflight.mjs "$EXPECTED_TARGET" > "$RUNNER_TEMP/confinement-preflight.json"
+      - name: Upload preflight result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: confinement-preflight-${{ matrix.runner }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/confinement-preflight.json
+          if-no-files-found: warn
+          retention-days: 7

@@ -1370,3 +1370,19 @@ rendering. The draft active, unavailable with an acting reviewer, and
 Home unknown-state views used 16, 20 and 15 rows respectively in both
 placements. This sizes the proposed copy. The mounted `/mode` views and
 startup-default confirmation remain Phase 1 acceptance cases.
+
+### U8 hosted preflight
+
+**2026-12-01.** The maintainer moved full platform qualification and its
+repeated runs after integration. The short advisory run precedes the
+implementation decision. Its two hosted legs are macOS 15 ARM64 and Ubuntu
+24.04 ARM64. See [ADR-0156 §9](../../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md#9-hosted-preflight-and-final-platform-evidence).
+
+The same preliminary script passed locally on macOS 27.0.1 ARM64 (Node
+22.23.1) and on Ubuntu 24.04 ARM64 userspace with OrbStack's 7.2.12 kernel
+(Node 18.19.1). Exit and stream fidelity, both allowed writes, both denied
+writes and the loopback denial passed with their controls. A macOS 15
+expectation on the macOS 27 host returned the expected nonzero
+`unexpected-runner` result. The OrbStack kernel did not expose Ubuntu's
+AppArmor user-namespace setting. The hosted run provides evidence for
+the target operating systems and their runner policy.
