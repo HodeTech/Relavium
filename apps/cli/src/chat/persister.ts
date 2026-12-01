@@ -609,6 +609,7 @@ export function createSessionPersister(
       case 'session:context_loaded':
       case 'session:turn_started':
       case 'session:exported':
+      case 'session:undo_applied':
       case 'session:compacting':
       case 'session:compaction_failed':
       case 'session:compaction_budget_refused':

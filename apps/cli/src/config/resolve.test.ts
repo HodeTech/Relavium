@@ -1,4 +1,9 @@
-import { ProjectConfigSchema, type GlobalConfig, type ProjectConfig } from '@relavium/shared';
+import {
+  GlobalConfigSchema,
+  ProjectConfigSchema,
+  type GlobalConfig,
+  type ProjectConfig,
+} from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
 import { CliError } from '../process/errors.js';
@@ -40,9 +45,34 @@ describe('resolveConfig', () => {
       },
       notes: { capture: 'mode', indexTokens: 2_000, staleDays: 90, maxNotesPerScope: 200 },
       skills: { enabled: true, catalogTokens: 0 },
+      undo: { enabled: true, retentionDays: 14, maxSessionMb: 256, maxStoreMb: 1024 },
       variables: {},
       mcpServers: [],
     });
+  });
+
+  it('lets only the operator configure undo and validates both resolved capacity limits', () => {
+    const undo = { enabled: false, retention_days: 90, max_session_mb: 64, max_store_mb: 64 };
+    const global = GlobalConfigSchema.parse({ undo });
+    expect(resolveConfig({ global }).undo).toEqual({
+      enabled: false,
+      retentionDays: 90,
+      maxSessionMb: 64,
+      maxStoreMb: 64,
+    });
+    expect(ProjectConfigSchema.safeParse({ undo }).success).toBe(false);
+    for (const invalid of [
+      { retention_days: 0 },
+      { retention_days: 91 },
+      { max_session_mb: 15 },
+      { max_session_mb: 2049 },
+      { max_store_mb: 16385 },
+      { max_store_mb: 64 },
+      { max_session_mb: 128, max_store_mb: 64 },
+      { future_key: true },
+    ]) {
+      expect(GlobalConfigSchema.safeParse({ undo: invalid }).success).toBe(false);
+    }
   });
 
   it('keeps Notes controls in the operator settings and accepts explicit off values', () => {

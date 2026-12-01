@@ -3,6 +3,7 @@ import {
   INSTRUCTION_DEFAULTS,
   NOTE_DEFAULTS,
   SKILL_DEFAULTS,
+  UNDO_DEFAULTS,
   type ChatLimitKey,
   type ChatMode,
   type GlobalConfig,
@@ -114,6 +115,7 @@ export interface ResolvedConfig {
   readonly instructions: ResolvedInstructionsConfig;
   readonly notes: ResolvedNotesConfig;
   readonly skills: ResolvedSkillsConfig;
+  readonly undo: ResolvedUndoConfig;
   /** `[preferences].alt_screen` (2.6.F, ADR-0068 §e) — the full-screen alt-screen renderer opt-in/out. A GLOBAL-only
    *  preference (no project/workspace layer — it is a per-user UX choice, not a per-repo default), so it reads
    *  straight from the global config. `undefined` ⇒ the phase default in `resolveRenderMode`. */
@@ -165,6 +167,13 @@ export interface ResolvedSkillsConfig {
   readonly catalogTokens: number;
 }
 
+export interface ResolvedUndoConfig {
+  readonly enabled: boolean;
+  readonly retentionDays: number;
+  readonly maxSessionMb: number;
+  readonly maxStoreMb: number;
+}
+
 export function resolveConfig(layers: ConfigLayers): ResolvedConfig {
   const { global, workspace, project } = layers;
   return {
@@ -189,6 +198,12 @@ export function resolveConfig(layers: ConfigLayers): ResolvedConfig {
     skills: {
       enabled: global?.skills?.enabled ?? SKILL_DEFAULTS.enabled,
       catalogTokens: global?.skills?.catalog_tokens ?? SKILL_DEFAULTS.catalogTokens,
+    },
+    undo: {
+      enabled: global?.undo?.enabled ?? UNDO_DEFAULTS.enabled,
+      retentionDays: global?.undo?.retention_days ?? UNDO_DEFAULTS.retentionDays,
+      maxSessionMb: global?.undo?.max_session_mb ?? UNDO_DEFAULTS.maxSessionMb,
+      maxStoreMb: global?.undo?.max_store_mb ?? UNDO_DEFAULTS.maxStoreMb,
     },
     altScreen: global?.preferences?.alt_screen,
     mouse: global?.preferences?.mouse,
