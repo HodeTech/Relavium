@@ -87,7 +87,7 @@ jobs:
           retention-days: 7
       - name: Upload the macOS command launcher report
         if: ${{ !cancelled() && (steps.macos-launchers.outcome == 'success' || steps.macos-launchers.outcome == 'failure') }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b3886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: confinement-launchers-${{ matrix.runner }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/confinement-macos-launchers.json
