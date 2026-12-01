@@ -286,11 +286,15 @@ export type ToolPreparationReason =
   | 'confinement_start_failed'
   | 'confinement_start_cancelled'
   | 'confinement_release_declined'
+  | 'confinement_release_preparation_failed'
   | 'structural_unavailable';
 export class ToolPreparationError extends RelaviumError {
   override readonly name = 'ToolPreparationError';
   readonly code = 'tool_preparation_refused';
-  constructor(readonly reason: ToolPreparationReason) {
+  constructor(
+    readonly reason: ToolPreparationReason,
+    options?: ErrorOptions,
+  ) {
     super(
       reason === 'undo_capture_failed'
         ? 'The operation was not applied: its undo copy could not be kept.'
@@ -300,13 +304,16 @@ export class ToolPreparationError extends RelaviumError {
             ? 'The command was cancelled before it ran.'
             : reason === 'confinement_release_declined'
               ? 'The command was denied by the user before it ran.'
-              : reason === 'permission_state_unavailable'
-                ? 'The operation was not applied: the permission store could not protect the file change.'
-                : reason === 'structural_in_use'
-                  ? 'The filesystem refused the operation because the target is in use or access is restricted.'
-                  : reason === 'structural_unavailable'
-                    ? 'The filesystem does not support this checked operation.'
-                    : `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
+              : reason === 'confinement_release_preparation_failed'
+                ? 'The approved command could not be prepared to run outside OS confinement.'
+                : reason === 'permission_state_unavailable'
+                  ? 'The operation was not applied: the permission store could not protect the file change.'
+                  : reason === 'structural_in_use'
+                    ? 'The filesystem refused the operation because the target is in use or access is restricted.'
+                    : reason === 'structural_unavailable'
+                      ? 'The filesystem does not support this checked operation.'
+                      : `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
+      options,
     );
   }
 }

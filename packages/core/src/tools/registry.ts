@@ -705,6 +705,7 @@ async function dispatch(
             (prepared?.targets !== undefined ||
               ((cause.reason === 'confinement_start_failed' ||
                 cause.reason === 'confinement_start_cancelled' ||
+                cause.reason === 'confinement_release_preparation_failed' ||
                 cause.reason === 'confinement_release_declined') &&
                 preparedCommand !== undefined &&
                 commandDisposition?.kind === 'require'))
@@ -719,6 +720,11 @@ async function dispatch(
             }
             if (cause.reason === 'confinement_start_cancelled')
               throw new ToolCancelledError(def.id, cause);
+            if (cause.reason === 'confinement_release_preparation_failed') {
+              dispatchStarted = false;
+              if (cause.cause instanceof ToolDispatchError) throw cause.cause;
+              throw new ToolExecutionError(def.id, cause.message, cause, { retryable: false });
+            }
             throw new ToolExecutionError(def.id, cause.message, undefined, {
               retryable: false,
               recoverable: true,

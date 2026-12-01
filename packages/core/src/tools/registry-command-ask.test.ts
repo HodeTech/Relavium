@@ -129,6 +129,14 @@ describe('an allowlist miss under an approval regime reaches the host (ADR-0118 
     async (kind) => {
       let admitted = true;
       let reran = false;
+      const revoked = new ToolDeniedByUserError(
+        'run_command',
+        'user_rejected',
+        'Live admission expired.',
+        {
+          fatal: true,
+        },
+      );
       const approve = () => {
         admitted = false;
         return Promise.resolve(true);
@@ -168,7 +176,9 @@ describe('an allowlist miss under an approval regime reaches the host (ADR-0118 
                     disposition.beforeRelease?.();
                   } catch (cause) {
                     if (kind === 'toolchain')
-                      throw new ToolPreparationError('confinement_start_failed');
+                      throw new ToolPreparationError('confinement_release_preparation_failed', {
+                        cause,
+                      });
                     throw cause;
                   }
                   reran = true;
@@ -183,10 +193,10 @@ describe('an allowlist miss under an approval regime reaches the host (ADR-0118 
         registry.dispatch(call('cat', ['fixture']), {
           ...initial,
           beforeDispatch: () => {
-            if (!admitted) throw new Error('Live admission expired.');
+            if (!admitted) throw revoked;
           },
         }),
-      ).rejects.toMatchObject({ recoverable: kind === 'toolchain', retryable: false });
+      ).rejects.toBe(revoked);
       expect(admitted).toBe(false);
       expect(reran).toBe(false);
       if (kind === 'toolchain') {
