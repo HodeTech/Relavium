@@ -17,7 +17,7 @@ import {
 import { dirname, join } from 'node:path';
 
 import { canonicalProjectPath } from '../config/paths.js';
-import { CliError } from './errors.js';
+import { CliError } from './cli-error.js';
 
 /**
  * The write of a file the person asked to REPLACE (`--force`), shared by every command that writes an authored or exported YAML file:
