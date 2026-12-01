@@ -1568,5 +1568,78 @@ wrapper. The remaining verification rows and hosted runs remain due.
 
 The workspace lint, type check and test gate passed at `60f9f553`, and the build passed.
 The CLI reported 30,175 passing tests and 24 skips. The [advisory run](https://github.com/HodeTech/Relavium/actions/runs/46649270455)
-has five successful legs. The macOS 15 ARM64 leg and [general CI](https://github.com/HodeTech/Relavium/actions/runs/46649270842)
-were still queued at this checkpoint. The previous advisory run covered all six legs at `ba80216b`.
+passed all six legs. The [general CI run](https://github.com/HodeTech/Relavium/actions/runs/46649270842)
+continued independently. A local V16 Cargo fixture also returned success with matching
+stdout and project files. Confined stderr included Xcode SDK warnings, so V16 does not
+count toward G2.
+
+### U8 Linux copy-on-write candidate
+
+[ADR-0162](../../../decisions/0162-linux-auto-confinement-requires-copy-on-write.md)
+was accepted at `54d133fd`. The new Linux candidate takes a checked snapshot of regular
+workspace inputs, passes pinned runtime file descriptors to bubblewrap, and uses a
+separate copy-on-write output layer for each command. The process owner and the wrapper
+completion record must agree before the host reads output. Eligible changes go through
+the existing checked filesystem adapter. Ubuntu runner images with the previously tested
+stock packages are expected to report `overlay-unavailable` in the candidate probe.
+
+On local Debian 13 ARM64, with bubblewrap 0.12.0 and Node 24.22.3, the CLI exercised the
+real wrapper and native adapter in a private OverlayFS fixture. It published both a
+new UTF-8 file and a replacement. In a second command, an operator edit introduced
+during checked write preparation survived and the CLI reported an unresolved
+publication. The adapter was the verified GNU ARM64 artifact from
+[native CI](https://github.com/HodeTech/Relavium/actions/runs/46647110569/artifacts/15487084343).
+A separate 20-sample run on the local 5,000-file Btrfs fixture measured 7.91 ms median
+and 9.80 ms p95 for warm input revalidation and 1,370.99 ms for one fresh capture.
+These samples exclude full command execution and publication.
+
+The candidate covers Node and system Git runtime files, ordinary UTF-8 file writes
+and eligible new directories. Existing upper directories, deletions, symbolic links,
+special files and binary output are rejected. Additional toolchains, full input and
+output semantics, the platform acceptance matrix and the independent reviews remain
+open. The production qualification record is empty.
+
+The first integrated local gate at `3b2a02a8` passed lint, type checks, all workspace
+tests and build. The CLI ran 30,177 passing tests and 29 skips. A preliminary 50-pair
+Debian ARM64 comparison of complete confined and explicitly released no-op Node
+commands on a 5,001-file tree showed 33.30 ms added p95 after warming and 2,503.88 ms
+for the first confined invocation. The fixture includes host preparation and
+completion. The G3 measurement protocol and final platform qualification remain open.
+
+### U8 first copy-on-write review
+
+Three independent reviews checked lifecycle, filesystem publication, command approval
+and user-visible fallback. The corrections exclude credential and private state
+paths from the private input, verify mount identity during capture, bind dependent
+outputs to the native directory receipt, refuse unsupported output permissions,
+and prohibit typed Git reads from publishing. Bubblewrap's command is namespace PID
+1 before host publication can begin. Unsupported toolchains use the existing
+approval card without stopping future supported commands. Confined command output
+uses the checked writer without adding Undo coverage.
+
+The Debian fixture again passed native create, replacement and preservation of a
+concurrent operator edit. It also published an eligible private directory and its
+new file using the checked directory receipt. Ordinary writes under existing
+directories still need verified OverlayFS metadata. The proposed
+[ADR-0163](../../../decisions/0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md)
+records a narrow read-only extension to the existing adapter.
+
+The Seatbelt sample added V04–V13. Corepack reads the installed manager
+cache and stays offline. Yarn uses private scratch for its mutable paths. The
+fixtures returned matching normalized output and file sets. Together with the
+eight earlier cases, this is local evidence for 18 of 20 verification rows.
+V16 and V17 also matched when the fixture selected the installed Rust toolchain,
+put the real Xcode toolchain binaries on PATH and supplied its SDK root. The
+default Cargo warning and outstanding hosted legs keep G2 open.
+
+The corrected local workspace gate passed lint, type checks and tests. The CLI
+ran 30,178 passing tests and 32 skips. A focused macOS run with real Seatbelt
+also passed 35 cases, with eight Linux-only cases skipped.
+
+The predecessor [CI run](https://github.com/HodeTech/Relavium/actions/runs/46649270842)
+found a repository tooling lint error, a stale installed chat request fixture, a
+stale repository-mode test count and a raw phase-manifest budget failure on each
+filesystem shard. The corrections keep the evidence bounds and split the same
+filesystem cohort over three shards. With the updated offline chat fixture, the
+exact downloaded tarball passed 177 bootstrap checks and all ten installed smoke
+cases locally on macOS ARM64 with Node 24.22.3. The hosted recheck remains due.

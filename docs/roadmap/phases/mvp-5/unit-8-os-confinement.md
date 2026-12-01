@@ -1,6 +1,6 @@
 # MVP-5 unit 8 — OS confinement: a spike gate, then commands that run confined on macOS and Linux
 
-> Status: **Implementation accepted — 2026-12-01.** The maintainer set macOS 15 as the confinement floor and settled the approval-lifetime and disclosure rule in [OD-U8-15](#maintainer-rulings). The [implementation log](implementation-log.md#u8-preliminary-confinement-evidence) records what has been measured. The profiles and expected results below are design inputs until confirmed by the spike. The maintainer accepted ADR-0156 after the hosted preflight. Final platform qualification follows integration.
+> Status: **Design accepted — 2026-12-01. Implementation and platform qualification in progress.** The maintainer set macOS 15 as the confinement floor and settled the approval-lifetime and disclosure rule in [OD-U8-15](#maintainer-rulings). The [implementation log](implementation-log.md#u8-preliminary-confinement-evidence) records what has been measured. The profiles and expected results below are design inputs until confirmed by the spike. The maintainer accepted ADR-0156 after the hosted preflight, then accepted ADR-0161 and ADR-0162 for the Linux filesystem view.
 > Last updated: 2026-12-01
 
 - **Phase**: [MVP-5 (context and parity)](../mvp-5.md), unit 8 of 9. Build order U1, U2, U3, U4, U5, U6, **U8**, U7, U9. Size XL. Tier: rigor (D64: one NEW complete cumulative round with no blocker, high or medium finding) plus a separate security sitting; [§7.3](#73-review-and-where-each-sitting-attaches) says where each attaches.
@@ -817,6 +817,8 @@ The verify loop's cost is dominated by cold scratch caches (Go, Rust) on the fir
 **2026-12-01.** The maintainer accepted [ADR-0161](../../../decisions/0161-linux-confinement-requires-a-verified-filesystem-view.md). It replaces the Linux host-root mount policy and takes precedence over OD-U8-4. Start with a prototype that measures an isolated workspace and checked publication, including concurrent changes. Evaluate macOS under its existing acceptance criteria.
 
 **2026-12-01.** After the prototype, the maintainer accepted [ADR-0162](../../../decisions/0162-linux-auto-confinement-requires-copy-on-write.md). Continue with an unprivileged copy-on-write view on Linux and retain current approvals where its capability cannot be verified.
+
+**Open.** [ADR-0163](../../../decisions/0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md) proposes read-only overlay metadata inspection in the existing native adapter for ordinary nested output. The proposed exception awaits maintainer approval.
 
 **OD-U8-15.** A still-valid Session, Remember or verify-kind approval keeps its effect even after an unattended confined command changes workspace files. The existing expiry, withdrawal and file-publication checks in [ADR-0138](../../../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md) and [ADR-0160](../../../decisions/0160-native-file-publication-suspends-remembered-commands.md) apply. A fresh answer still runs as approved under D100. The [risk disclosure](../../../reference/cli/chat-session.md#4-the-mode-text-when-os-confinement-is-active) is visible before choosing `auto`. Verify this ordering with a disposable workspace and a harmless change to what a previously permitted command prints.
 
