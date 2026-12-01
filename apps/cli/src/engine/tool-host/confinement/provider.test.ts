@@ -38,6 +38,24 @@ afterEach(async () => {
 });
 
 describe('session confinement admission', () => {
+  it.skipIf(process.platform !== 'linux')(
+    'reports pending production qualification without reserving a child process',
+    async () => {
+      const unavailable = () => Promise.reject(new Error('Unexpected native process reservation.'));
+      const reserve = vi.fn(unavailable);
+      provider = createSessionConfinement({
+        workspace,
+        home,
+        nativeProcesses: { reserve, observeMcp: unavailable },
+      });
+      await expect(provider.detect()).resolves.toEqual({
+        kind: 'unavailable',
+        reason: 'qualification-pending',
+      });
+      expect(reserve).not.toHaveBeenCalled();
+    },
+  );
+
   it('uses the original confined budget through preparation and the final wrapper check', async () => {
     let now = 1000;
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);

@@ -89,7 +89,7 @@ export async function publishLinuxChanges(
       throw conflict();
   }
   const ready: { change: LinuxOverlayChange; prepared: FsPreparedWrite }[] = [];
-  let completed = false;
+  let releaseFailed: boolean;
   try {
     for (const change of decoded) {
       throwIfAborted(signal, 'Confinement workspace publication cancelled.');
@@ -109,12 +109,12 @@ export async function publishLinuxChanges(
       await assertOriginal(change);
       await prepared.execute(signal);
     }
-    completed = true;
   } finally {
     const releases = await Promise.allSettled(
       ready.map(async ({ prepared }) => prepared.release()),
     );
-    if (completed && releases.some(({ status }) => status === 'rejected'))
-      throw new LinuxWorkspaceUnsupportedError('Checked publication handles could not be closed.');
+    releaseFailed = releases.some(({ status }) => status === 'rejected');
   }
+  if (releaseFailed)
+    throw new LinuxWorkspaceUnsupportedError('Checked publication handles could not be closed.');
 }

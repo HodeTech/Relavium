@@ -432,10 +432,11 @@ export interface ConfinementProvider {
 5. **Per session** (the state a session sees is the process state, overridden by these two). The workspace is checked once: equal to the home folder, an ancestor of it, or the filesystem root → `unavailable('workspace-too-broad')` for that session (a policy that makes the whole home writable would let a command write the shell startup files). The scratch directory is created lazily (`mkdtemp`, mode 0700, owner verified); failure → `start-failed`.
 6. **Cache.** The process caches the behavioural probe for the verified wrapper identity. The provider retains session-specific readiness and output failures. `/doctor --deep` re-probes where the provider can refresh. A verified wrapper start failure makes the backend unavailable for the rest of the process (§3.11).
 
-The production qualification record is empty. Linux binary discovery can report
-an unavailable reason before the behavioural probe. macOS reports
-`qualification-pending` before wrapper and OS-version checks until a combination
-is eligible for the probe. Candidate runs report their own probe result.
+The production qualification record is empty. Both platform families report
+`qualification-pending` before wrapper or OS-version checks while their
+combination is ineligible. Candidate runs report their own discovery and probe
+results. Production Home and chat startup do not start a wrapper to verify a
+combination that cannot be activated.
 The Home describes readiness for a new chat. A running chat keeps its own result,
 including a refusal when its Linux workspace output cannot be verified.
 

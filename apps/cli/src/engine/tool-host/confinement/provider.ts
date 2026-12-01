@@ -222,7 +222,9 @@ function unavailablePlatform(
         ? undefined
         : 'qualification-pending';
     case 'linux':
-      return qualified?.has('bubblewrap') === false ? 'qualification-pending' : undefined;
+      // No Linux production profile is admissible yet. Avoid starting wrapper discovery
+      // from the Home or a chat when only a candidate evidence run can use its result.
+      return qualified?.has('bubblewrap') === true ? undefined : 'qualification-pending';
     case 'win32':
       return 'windows-platform';
     default:
