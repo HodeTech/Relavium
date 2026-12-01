@@ -1,6 +1,6 @@
 # ADR-0165: Linux verification uses checked toolchain runtimes
 
-- **Status**: Proposed
+- **Status**: Accepted — 2026-12-02
 - **Date**: 2026-12-02
 - **Build tier**: D64 rigor with a separate security sitting
 - **Amends**: [ADR-0161](0161-linux-confinement-requires-a-verified-filesystem-view.md)'s runtime file admission

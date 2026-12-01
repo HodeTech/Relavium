@@ -7,6 +7,8 @@
 
 > **Amended 2026-12-01.** The maintainer accepted [ADR-0162](0162-linux-auto-confinement-requires-copy-on-write.md). Linux automatic confinement requires verified copy-on-write capability. The ordinary approval policy applies when that capability is unavailable.
 
+> **Amended 2026-12-02.** [ADR-0165](0165-linux-verification-uses-checked-toolchain-runtimes.md) defines the proof for admitting the installed files and helper executables of individual Linux toolchains.
+
 ## Context
 
 The integrated candidate starts on the tested macOS runners and on Ubuntu 22.04 x64.
