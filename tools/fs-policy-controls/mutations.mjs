@@ -1442,6 +1442,11 @@ const nativeIdentityCli = 'apps/cli/src/engine/tool-host/native-identity.test.ts
 const nativeIdentityMedia = 'packages/db/src/media-store-native-identity.test.ts';
 const undoNativeCli = 'apps/cli/src/engine/tool-host/fs-undo-capture.test.ts';
 const publicationPermissions = 'apps/cli/src/permissions/write-marks.test.ts';
+const undoPublicationPermissions = 'apps/cli/src/permissions/write-publication-process.test.ts';
+const publicationChild = (parent) => ({
+  parent,
+  program: 'apps/cli/src/permissions/fixtures/publication-crash-worker.ts',
+});
 mutations.push(
   mediaControl(
     'UNDO_CAPTURE',
@@ -1462,6 +1467,7 @@ mutations.push(
     publicationPermissions,
     'checks a remembered grant after a real move process stops at after-native',
     45,
+    publicationChild(publicationPermissions),
   ),
   mediaControl(
     'PUBLICATION_RETIREMENT',
@@ -1472,6 +1478,7 @@ mutations.push(
     publicationPermissions,
     'checks a remembered grant after a real move process stops at after-mark',
     45,
+    publicationChild(publicationPermissions),
   ),
   mediaControl(
     'UNDO_PUBLICATION_PERMISSION',
@@ -1479,9 +1486,21 @@ mutations.push(
     '          beforeEffect?.();\n          await beforeIntent?.();',
     '          void beforeEffect;\n          await beforeIntent?.();',
     'FS_CAUSAL_UNDO_PUBLICATION_PERMISSION',
-    'apps/cli/src/permissions/write-publication-process.test.ts',
+    undoPublicationPermissions,
     'checks remembered standing after real Undo stops at after-native',
-    7,
+    8,
+    publicationChild(undoPublicationPermissions),
+  ),
+  mediaControl(
+    'UNDO_STAGED_PUBLICATION_PERMISSION',
+    'apps/cli/src/engine/tool-host/fs.ts',
+    '          beforePublish,\n          ...(profile === undefined ? {} : { undoProfile: profile }),',
+    '          ...(profile === undefined ? {} : { undoProfile: profile }),',
+    'FS_CAUSAL_UNDO_STAGED_PUBLICATION',
+    undoPublicationPermissions,
+    'invalidates a remembered grant when a real restore is published before an Undo process stops',
+    8,
+    publicationChild(undoPublicationPermissions),
   ),
   mediaControl(
     'FS_ROOT_IDENTITY_PRECISION',

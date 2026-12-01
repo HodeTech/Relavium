@@ -33,6 +33,7 @@ import {
   rootDigest,
   type CommandGrantStore,
 } from './command-grants.js';
+import { COMMAND_WRITE_MARKS_FILE } from './write-marks.js';
 
 beforeAll(preparePermissionState);
 
@@ -748,6 +749,45 @@ describe('the keychain (ADR-0118 §2, failure modes)', () => {
 });
 
 describe('the file protocol', () => {
+  it.skipIf(process.platform !== 'darwin')(
+    'refuses macOS ACLs granting extra access, and publishes with inherited deny-only entries',
+    async () => {
+      const grants = store();
+      const argv = ['npm', 'test'];
+      const directory = dirname(file());
+      const marks = join(directory, COMMAND_WRITE_MARKS_FILE);
+      const acl = (path: string, entry: string): Buffer =>
+        execFileSync('/bin/chmod', ['+a', entry, path]);
+      const clearAcl = (path: string): Buffer => execFileSync('/bin/chmod', ['-N', path]);
+      acl(home, 'everyone deny delete');
+      try {
+        expect(await grants.remember(argv)).toMatchObject({ ok: true });
+        chmodSync(directory, 0o755);
+        expect(grants.standing(argv)).toBe('fresh');
+        acl(file(), 'everyone allow write');
+        expect(grants.standing(argv)).toBe('none');
+        clearAcl(file());
+        for (const mode of [0o700, 0o755]) {
+          chmodSync(directory, mode);
+          acl(directory, 'everyone allow add_file,delete_child');
+          expect(grants.standing(argv)).toBe('none');
+          expect(grants.canRemember(argv)).toEqual({ ok: false, reason: 'unwritable' });
+          expect(grants.beginFilePublication()).toBeUndefined();
+          expect(existsSync(marks)).toBe(false);
+          clearAcl(directory);
+        }
+        acl(directory, 'everyone deny execute,file_inherit,only_inherit');
+        const finish = grants.beginFilePublication();
+        if (finish === undefined) throw new Error('The inherited deny-only ACL refused the guard.');
+        expect(grants.standing(argv)).toBe('pending');
+        finish(false);
+        expect(grants.standing(argv)).toBe('fresh');
+      } finally {
+        clearAcl(home);
+      }
+    },
+  );
+
   it('refuses a symlink at the grants path for reads AND writes: nothing is followed, nothing is written through it', async () => {
     const target = join(home, 'elsewhere.txt');
     writeFileSync(target, ''); // an empty file would read as “no grants”, so only the refusal can explain a failure

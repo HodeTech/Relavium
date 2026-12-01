@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 
 import { findOnPath } from '../engine/find-on-path.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { AppendTargetRefusedError, appendToOwnerOnlyFile } from '../engine/owner-only-append.js';
 import { stringifyJsonLine } from '../render/sanitize.js';
 import type { KeychainStore } from '../secrets/keychain.js';
@@ -183,6 +184,8 @@ export type RevokeAllResult =
 
 /** The grant store for ONE project root. */
 export interface CommandGrantStore {
+  /** Prepare platform custody verification immediately before permission admission. */
+  prepare: () => Promise<void> | undefined;
   /** Whether a remembered grant covers exactly this argv under this root. A store that cannot answer says `false`. */
   matches: (argv: readonly string[]) => boolean;
   /**
@@ -368,11 +371,14 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
   };
 
   /** The grants file as text, through the one discipline both permission files share ({@link readRegularFile}); a refusal is told once. */
-  const readText = ():
-    | { readonly text: string; readonly bytes: number }
-    | 'absent'
-    | 'unreadable' => {
-    const read = readRegularFile(path, COMMAND_GRANT_LIMITS.bytes, checkPermissionState);
+  const readText = (
+    checked: boolean,
+  ): { readonly text: string; readonly bytes: number } | 'absent' | 'unreadable' => {
+    const read = readRegularFile(
+      path,
+      COMMAND_GRANT_LIMITS.bytes,
+      checked ? checkPermissionState : undefined,
+    );
     if (read.kind === 'absent') return 'absent';
     if (read.kind === 'refused') {
       report(unreadableMessage(path, read.why, read.byHand ? REMOVE_BY_HAND : REVOKE_ALL_HINT));
@@ -386,8 +392,8 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
    * counts, but the file is still parsed so an unreadable one is still reported. A line that is not exactly a grant or a
    * revocation fails the whole store; a well-formed grant with a bad MAC is merely ignored (it may be from an overwritten key).
    */
-  const readFold = (key: Buffer | undefined): ReadFold => {
-    const read = readText();
+  const readFold = (key: Buffer | undefined, checked = false): ReadFold => {
+    const read = readText(checked);
     if (read === 'absent')
       return { ok: true, fold: { grants: [], foreign: 0, lines: 0, bytes: 0 } };
     if (read === 'unreadable') return { ok: false };
@@ -470,7 +476,7 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
       return withWriteMarkClaim(marksPath, (folder) => {
         const state = readKey();
         if (state.kind !== 'ready') return 'none';
-        const folded = readFold(state.key);
+        const folded = readFold(state.key, true);
         if (!folded.ok) return 'none';
         const root = rootDigest(state.key, canonical);
         const candidate = grantDigest(state.key, root, argv);
@@ -597,7 +603,7 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
     const state = readKey();
     // An absent key can be generated at the first write; an unusable keychain cannot. The write path re-checks.
     if (state.kind === 'unavailable') return { ok: false, reason: 'no-key' };
-    const folded = readFold(state.kind === 'ready' ? state.key : undefined);
+    const folded = readFold(state.kind === 'ready' ? state.key : undefined, true);
     if (!folded.ok) return { ok: false, reason: 'unreadable' };
     if (!writable()) return { ok: false, reason: 'unwritable' };
     const key = state.kind === 'ready' ? state.key : undefined;
@@ -623,6 +629,8 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
   const remember = async (argv: readonly string[]): Promise<RememberResult> => {
     if (argv.length === 0) throw new RangeError('a command grant needs a program');
     const program = await namedProgram(argv[0], findProgram);
+    const prepared = preparePermissionState();
+    if (prepared !== undefined) await prepared;
     try {
       return withWriteMarkClaim(marksPath, (folder) => {
         // Look before generating anything: an unusable keychain or an unreadable file must not leave a new key behind.
@@ -631,7 +639,7 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
         const seen = statState(path);
         if (seen !== undefined && seen !== 'error' && seen.isFile() && seen.nlink !== 1)
           return { ok: false, reason: 'unwritable' };
-        const folded = readFold(state.kind === 'ready' ? state.key : undefined);
+        const folded = readFold(state.kind === 'ready' ? state.key : undefined, true);
         if (!folded.ok) return { ok: false, reason: 'unreadable' };
         const observedKey = state.kind === 'ready' ? state.key : undefined;
         const candidateRoot = observedKey === undefined ? '' : rootDigest(observedKey, canonical);
@@ -754,6 +762,7 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
   const revokeAll = (): RevokeAllResult => removeCommandGrantsFile(deps.homeDir, deps.keychain);
 
   return {
+    prepare: preparePermissionState,
     matches,
     standing,
     noteFileWrite,

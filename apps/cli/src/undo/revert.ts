@@ -252,10 +252,11 @@ export async function applyUndo(
         identity = already.identity;
     }
     const approvedDirectories = new Set(original.directories.map(routes));
+    const mainReason = why;
     let mainRecorded = false;
     const recordMain = async () => {
       if (mainRecorded) return;
-      await record(entry, 0, result, identity, why);
+      await record(entry, 0, result, identity, mainReason);
       mainRecorded = true;
     };
 

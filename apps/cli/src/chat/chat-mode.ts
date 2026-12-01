@@ -367,6 +367,7 @@ export function governedToolIds(defs: readonly ToolDef[]): ReadonlySet<string> {
 
 /** What the command rows need of the remembered-grants store: matching always, and writing when the card may offer Remember. */
 export interface CommandGrantsPort {
+  readonly prepare?: () => Promise<void> | undefined;
   readonly matches: (argv: readonly string[]) => boolean;
   /**
    * Where a remembered grant stands against the file writes recorded for this project (ADR-0138). A port without it treats a
@@ -694,6 +695,11 @@ async function askAboutCommand(
   const instructionPath = deps.instructionFloor?.namesCommand(argv, cwd, signal) === true;
   const grants = deps.commandGrants;
   const onceOnly = instructionPath || forcesOnce(classification);
+  const preparation = onceOnly ? undefined : grants?.prepare?.();
+  if (preparation !== undefined) {
+    await preparation;
+    throwIfAborted(signal);
+  }
   let observedStanding: GrantStanding | undefined;
   const standingForCommand = () =>
     (observedStanding ??= onceOnly ? 'none' : grantStanding(grants, argv));

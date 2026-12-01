@@ -32,12 +32,13 @@ async function fixture() {
   homes.push(home);
   const workspace = join(home, 'workspace');
   await mkdir(workspace, { mode: 0o700 });
-  const session = new ChatUndo({
+  const options = {
     home,
     workspace,
     sessionId: randomUUID(),
     config: { enabled: true, retentionDays: 14, maxSessionMb: 16, maxStoreMb: 64 },
-  });
+  };
+  const session = new ChatUndo(options);
   const undo = session.journal;
   const { capability: fs, undoWorkspace } = createNodeFsEnvironment({
     tier: 'project',
@@ -55,6 +56,7 @@ async function fixture() {
     throw new Error('Fixture has no undo-enabled filesystem.');
   return {
     workspace,
+    options,
     undo,
     session,
     prepare: fs.prepareStructural.bind(fs),
@@ -342,16 +344,23 @@ describe('checked structural file tools', () => {
   it('finishes a checked partial folder creation for later undo', async () => {
     const { undo, prepare, undoWorkspace, workspace } = await fixture();
     const operation = await prepare({ kind: 'mkdir', path: 'outer/inner' });
+    const complete = vi.fn<(changed: boolean) => void>();
+    const begin = vi.fn(() => complete);
     await expect(
-      operation.execute({
-        get aborted() {
-          return existsSync(join(workspace, 'outer'));
+      operation.execute(
+        {
+          get aborted() {
+            return existsSync(join(workspace, 'outer'));
+          },
+          addEventListener() {},
+          removeEventListener() {},
         },
-        addEventListener() {},
-        removeEventListener() {},
-      }),
+        { beginCheckedMutation: begin },
+      ),
     ).rejects.toThrow();
     await operation.release();
+    expect(begin).toHaveBeenCalledOnce();
+    expect(complete.mock.calls).toEqual([[true]]);
     expect(await readdir(join(workspace, 'outer'))).toEqual([]);
     const plan = await planUndo(undo.readOnlyIndex, 1, undoWorkspace);
     expect(plan.rows[0]?.directories.map((dir) => dir.path)).toEqual([join(workspace, 'outer')]);
@@ -362,6 +371,46 @@ describe('checked structural file tools', () => {
     });
     expect(await readdir(workspace)).toEqual([]);
     await undo.close();
+  });
+
+  it('reopens Undo history after removing a created file and keeping a directory with user content', async () => {
+    const { session, undo, options, prepareWrite, undoWorkspace, workspace } = await fixture();
+    const close = session.bind(undoWorkspace);
+    const folder = join(workspace, 'folder');
+    const ownFile = join(folder, 'user.txt');
+    try {
+      const create = await prepareWrite({
+        kind: 'write',
+        path: 'folder/agent.txt',
+        content: 'created',
+        createDirs: true,
+      });
+      try {
+        await create.execute();
+      } finally {
+        await create.release();
+      }
+      await writeFile(ownFile, 'user-owned content');
+      const plan = await session.preview(1);
+      expect(await session.revert(plan)).toMatchObject({
+        deleted: 1,
+        needsInspection: false,
+        rows: [{ status: 'deleted', why: 'not empty' }],
+      });
+      expect(existsSync(join(folder, 'agent.txt'))).toBe(false);
+      expect(await readFile(ownFile, 'utf8')).toBe('user-owned content');
+      expect(undo.unavailable).toBe(false);
+    } finally {
+      await close();
+    }
+    const resumed = new ChatUndo(options);
+    try {
+      await resumed.journal.openExisting();
+      expect(resumed.journal.unavailable).toBe(false);
+      expect(resumed.journal.readOnlyIndex.reverts.get(1)?.finished).toMatchObject({ deleted: 1 });
+    } finally {
+      await resumed.journal.close();
+    }
   });
 
   it('reports a structural mutation before publishing its durable result and only once', async () => {

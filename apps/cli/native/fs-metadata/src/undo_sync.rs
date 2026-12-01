@@ -79,12 +79,6 @@ pub fn sync_private_undo_descriptor(
     Ok(AsyncTask::new(checked_descriptor(fd, path, flush)?))
 }
 
-/// The permission writer holds a short kernel claim on the calling thread.
-#[napi]
-pub fn sync_private_undo_descriptor_now(fd: i32, path: String, flush: Option<bool>) -> Result<()> {
-    checked_descriptor(fd, path, flush)?.compute()
-}
-
 /// Also admits legacy owner-controlled readable directories for command permissions.
 #[napi]
 pub fn sync_permission_state_now(fd: i32, path: String, flush: bool) -> Result<()> {

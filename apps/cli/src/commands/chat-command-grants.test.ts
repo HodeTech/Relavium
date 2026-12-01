@@ -1,14 +1,11 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { commandGrantsPath, createCommandGrantStore } from '../permissions/command-grants.js';
 import { KeychainUnavailableError, type KeychainStore } from '../secrets/keychain.js';
 import { openCommandGrants } from './chat.js';
-
-beforeAll(preparePermissionState);
 
 /**
  * How a chat session finds the remembered command grants (ADR-0118 §2): the project root it keys them by, which surfaces open the

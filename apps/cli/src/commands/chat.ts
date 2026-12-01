@@ -22,7 +22,6 @@ import { readStartupDefault } from '../chat/startup-default.js';
 import type { StartupDefaultOutcome } from '../popups/settings-port.js';
 import { publishModePreference } from '../chat/mode-preference-publication.js';
 import { createNativeFlushPort, NativeHostUnavailableError } from '../chat/native-flush-port.js';
-import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { activateStartingModeHint } from '../chat/starting-mode-hint.js';
 import {
   createNativePromptChannel,
@@ -4162,10 +4161,6 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
           readStartupDefault: () => readStartupDefault(runtime, built.context.workingDir),
         }),
   };
-  if (chatIsInteractive(deps.io, deps.global) && built.operatorHomeDir !== undefined) {
-    const permissionsReady = preparePermissionState();
-    if (permissionsReady !== undefined) await permissionsReady;
-  }
   const {
     processLine,
     cancelOnce,

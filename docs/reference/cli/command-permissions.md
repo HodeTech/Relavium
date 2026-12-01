@@ -148,9 +148,10 @@ that asks again in `auto`.
   (it behaves as *This session* too, see the answers below), so that chat does not ask about it again even after a write; a later chat
   asks if a write was recorded since the grant. `list` shows the grant once, dated by its latest record.
 - **The file.** `~/.relavium/command-write-marks.json`, mode `0600` in the owner-controlled state directory. New directories use
-  mode `0700`. Existing owner-controlled readable directories remain usable. On macOS the checked native adapter verifies the home,
-  the state directory and the file descriptors. It accepts deny-only ACLs and refuses ACLs granting extra access. The file is read as a regular file only (the same refusals as the
-  grants file: a symbolic link, a FIFO, a device, a directory), **replaced whole** (a sibling created exclusively, then renamed over it), never
+  mode `0700`. Existing owner-controlled readable directories remain usable. On macOS permission admission uses the checked native
+  adapter and local APFS state. It verifies the home, state directory and file descriptors, accepts deny-only ACLs, and refuses ACLs
+  granting extra access. The file is read as a regular file only (the same refusals as the grants file: a symbolic link, a FIFO, a device,
+  a directory), **replaced whole** (a sibling created exclusively, then renamed over it), never
   appended to. `{"v":1,"marks":[{"root":"<hex64>","at":"<ISO-8601>","mac":"<hex64>"}],"unkeyed":"<ISO-8601>"}` (`unkeyed` is optional, see below).
   `root` is the grants' root digest; `mac` is HMAC-SHA256 under the installation key over a version tag, the root and the time, NUL-separated.
   An entry whose MAC does not verify is ignored when reading (it was minted without the key, or under a key the keychain has since replaced),

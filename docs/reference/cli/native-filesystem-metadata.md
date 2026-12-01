@@ -784,6 +784,8 @@ adapter refuses the requested prepared write. SQLite, keyring and this adapter
 are three native components: exact-artifact consumers must exercise coexistence,
 without claiming that keyring availability proves SQLite or adapter availability.
 
+[ADR-0160](../../decisions/0160-native-file-publication-suspends-remembered-commands.md) also uses the fixed macOS adapter for custody checks at command-permission admission and owned-state recovery. Home startup and permission listing do not load it. An unavailable adapter leaves permission admission without the checked evidence needed to use a remembered grant.
+
 Build precompiled assets and bind each asset to reviewed source, lockfile,
 toolchain, target and fixed loader inventory. Preserve the public **Node
 22.0.0** runtime floor; this adapter must add no installed-user compiler or

@@ -39,8 +39,7 @@ import {
 } from '@relavium/shared';
 import type { AskUserDelegate, AskUserRequest, ToolRoundLimitHook } from '@relavium/core';
 import type { LlmProvider, LlmRequest, StreamChunk } from '@relavium/llm';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { render as renderInk, type Instance, type Key } from 'ink';
 import { createElement, isValidElement } from 'react';
@@ -103,8 +102,6 @@ import {
 } from './models-popup.test-support.js';
 import { shouldOpenHome } from './should-open-home.js';
 import { RunHost, type RunHostSnapshot } from './run-host.js';
-
-beforeAll(preparePermissionState);
 
 // A `/models` answer waits out the form's lockout (`models-popup.test-support.ts`: a held key's first repeat never applies a form), which is
 // real time here: the tests that answer one need more than the default five seconds.

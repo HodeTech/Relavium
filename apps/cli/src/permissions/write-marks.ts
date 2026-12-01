@@ -4,10 +4,7 @@ import { basename, dirname, join } from 'node:path';
 
 import { z } from 'zod';
 
-import {
-  checkedPermissionStateSync,
-  checkedPrivateDescriptorSync,
-} from '../engine/tool-host/fs-native-metadata.js';
+import { checkedPermissionStateSync } from '../engine/tool-host/fs-native-metadata.js';
 import { withOwnedStateClaim } from '../instructions/owned-state-claim.js';
 import {
   appendStateFile,
@@ -335,10 +332,10 @@ export function beginWritePublication(
           ? { ...base, kind: 'global' }
           : { ...project, mac: publicationMac(identity.key, project) };
       publishMarks(folder, path, { ...raw, pending: [...raw.pending, record] }, true);
-      return { record, identity };
+      return record;
     });
     if (acquired === undefined) return undefined;
-    const { record, identity } = acquired;
+    const record = acquired;
     return (changed) => {
       try {
         return withWriteMarkClaim(path, (folder) => {
@@ -360,6 +357,13 @@ export function beginWritePublication(
             ...file.raw,
             pending: file.raw.pending.filter(({ id }) => id !== record.id),
           };
+          const current = changed && record.kind === 'project' ? resolveIdentity() : undefined;
+          const identity =
+            record.kind === 'project' &&
+            current !== undefined &&
+            sameDigest(current.root, record.root)
+              ? current
+              : undefined;
           publishMarks(folder, path, changed ? markApplied(raw, identity, now()) : raw, true);
           return true;
         });
@@ -435,21 +439,17 @@ function publishMarks(
   const name = basename(path);
   const sibling = `.${name}.${randomUUID()}.tmp`;
   const tempPath = join(folder.path, sibling);
-  const syncDirectory = checkedPermissionStateSync();
-  const flush = durable ? checkedPrivateDescriptorSync() : undefined;
+  const sync = checkedPermissionStateSync();
+  const flush = sync === undefined ? undefined : (fd: number, path: string) => sync(fd, path, true);
   try {
-    if (syncDirectory !== undefined) syncStateDirectory(folder, checkPermissionState);
+    if (sync !== undefined) syncStateDirectory(folder, checkPermissionState);
     withStateFile(folder, sibling, 'new', (file) => {
-      flush?.(file.fd, file.path, false);
-      appendStateFile(file, file.stat, [bytes], flush ?? durable);
+      sync?.(file.fd, file.path, false);
+      appendStateFile(file, file.stat, [bytes], durable ? (flush ?? true) : false);
     });
     assertStateDirectory(folder);
     renameSync(tempPath, join(folder.path, name));
-    if (durable)
-      syncStateDirectory(
-        folder,
-        syncDirectory === undefined ? undefined : (fd, path) => syncDirectory(fd, path, true),
-      );
+    if (durable) syncStateDirectory(folder, flush);
   } catch (error) {
     removeQuietly(tempPath);
     throw error;

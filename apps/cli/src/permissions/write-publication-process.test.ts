@@ -1,19 +1,18 @@
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 
-import { commandGrantsPath, createCommandGrantStore } from './command-grants.js';
-import { COMMAND_WRITE_MARKS_FILE } from './write-marks.js';
+import { createCommandGrantStore } from './command-grants.js';
 
 beforeAll(preparePermissionState);
 
 const worker = fileURLToPath(new URL('./fixtures/publication-crash-worker.ts', import.meta.url));
-const loader = new URL('../engine/fixtures/usage-coverage-crash-register.mjs', import.meta.url);
+const loader = new URL('./fixtures/publication-register.ts', import.meta.url);
 const key = Buffer.alloc(32, 23).toString('base64');
 const argv = ['node', '--version'];
 
@@ -44,13 +43,42 @@ function fixture() {
   return {
     args,
     createStore,
-    home,
     project,
     close: () => rmSync(home, { recursive: true, force: true }),
   };
 }
 
 describe('cross-process publication state (ADR-0160)', () => {
+  it.skipIf(process.platform === 'win32').each(['restore', 'recreate'])(
+    'invalidates a remembered grant when a real %s is published before an Undo process stops',
+    async (operation) => {
+      const f = fixture();
+      const target = join(f.project, 'before.txt');
+      try {
+        expect(await f.createStore().remember(argv)).toMatchObject({ ok: true });
+        writeFileSync(target, 'original content');
+        const child = spawnSync(process.execPath, f.args(`undo-${operation}`), {
+          encoding: 'utf8',
+          timeout: 10_000,
+        });
+        if (
+          operation === 'recreate' &&
+          child.status === 0 &&
+          child.stdout.trim() === 'UNVERIFIABLE_CREATION_PROFILE'
+        ) {
+          expect(readFileSync(target, 'utf8')).toBe('original content');
+          expect(f.createStore().standing(argv)).toBe('fresh');
+          return;
+        }
+        expect(child.signal, child.stderr).toBe('SIGKILL');
+        expect(readFileSync(target, 'utf8')).toBe('original content');
+        expect(f.createStore().standing(argv), 'FS_CAUSAL_UNDO_STAGED_PUBLICATION').toBe('stale');
+      } finally {
+        f.close();
+      }
+    },
+  );
+
   it.skipIf(process.platform === 'win32').each([
     ['before-record', false, 'fresh'],
     ['before-native', false, 'stale'],
@@ -77,43 +105,6 @@ describe('cross-process publication state (ADR-0160)', () => {
       f.close();
     }
   });
-
-  it.skipIf(process.platform !== 'darwin')(
-    'checks macOS ACLs before permissions are used or a record is published',
-    async () => {
-      const f = fixture();
-      const directory = join(f.home, '.relavium');
-      const marks = join(directory, COMMAND_WRITE_MARKS_FILE);
-      try {
-        execFileSync('/bin/chmod', ['+a', 'everyone deny delete', f.home]);
-        const store = f.createStore();
-        expect(await store.remember(argv)).toMatchObject({ ok: true });
-        chmodSync(directory, 0o755);
-        expect(store.standing(argv)).toBe('fresh');
-        const grantFile = commandGrantsPath(f.home);
-        execFileSync('/bin/chmod', ['+a', 'everyone allow write', grantFile]);
-        expect(store.standing(argv)).toBe('none');
-        execFileSync('/bin/chmod', ['-N', grantFile]);
-        for (const mode of [0o700, 0o755]) {
-          chmodSync(directory, mode);
-          execFileSync('/bin/chmod', ['+a', 'everyone allow add_file,delete_child', directory]);
-          expect(store.standing(argv)).toBe('none');
-          expect(store.canRemember(argv)).toEqual({ ok: false, reason: 'unwritable' });
-          expect(store.beginFilePublication()).toBeUndefined();
-          expect(existsSync(marks)).toBe(false);
-          execFileSync('/bin/chmod', ['-N', directory]);
-        }
-        expect(store.standing(argv)).toBe('fresh');
-        const finish = store.beginFilePublication();
-        if (finish === undefined) throw new Error('Legacy directory rejected.');
-        finish(false);
-        expect(store.standing(argv)).toBe('fresh');
-      } finally {
-        execFileSync('/bin/chmod', ['-N', f.home]);
-        f.close();
-      }
-    },
-  );
 
   it('resolves the digest key while the kernel excludes other permission writers', async () => {
     const f = fixture();

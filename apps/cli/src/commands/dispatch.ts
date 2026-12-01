@@ -828,18 +828,12 @@ const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, 
     'media.prune-temporaries',
     (input, ctx) => pruneTemporariesCommand(buildMediaPruneArgs(input), ctx),
   ],
-  [
-    'permissions.list',
-    async (_input, ctx) => {
-      await preparePermissionState();
-      return permissionsListCommand(ctx);
-    },
-  ],
+  ['permissions.list', (_input, ctx) => Promise.resolve(permissionsListCommand(ctx))],
   [
     'permissions.revoke',
     async (input, ctx) => {
       const args = buildPermissionsRevokeArgs(input);
-      await preparePermissionState();
+      if (args.all) await preparePermissionState();
       return permissionsRevokeCommand(args, ctx);
     },
   ],

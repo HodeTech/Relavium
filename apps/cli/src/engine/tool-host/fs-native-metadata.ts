@@ -67,20 +67,13 @@ export async function captureNativeRuntimeWriteFloor(): Promise<NativeRuntimeWri
 interface NativeMetadataProtocol {
   protocolVersion(): unknown;
   syncPrivateUndoDescriptor?(fd: number, path: string, flush?: boolean): Promise<unknown>;
-  syncPrivateUndoDescriptorNow?(fd: number, path: string, flush?: boolean): void;
   syncPermissionStateNow?(fd: number, path: string, flush: boolean): void;
 }
 
-let syncPrivateDescriptorNow: NativeMetadataProtocol['syncPrivateUndoDescriptorNow'];
 let syncPermissionStateNow: NativeMetadataProtocol['syncPermissionStateNow'];
 let permissionStatePreparation: Promise<void> | undefined;
 
-/** Available only after the fixed runtime was verified and loaded. */
-export function checkedPrivateDescriptorSync(): typeof syncPrivateDescriptorNow {
-  return syncPrivateDescriptorNow;
-}
-
-/** Prime the fixed checked adapter before interactive or standalone permission state can be read. */
+/** Prepare the fixed adapter for permission admission or owned-state recovery. */
 export function preparePermissionState(): Promise<void> | undefined {
   if (process.platform !== 'darwin' || syncPermissionStateNow !== undefined) return undefined;
   permissionStatePreparation ??= loadNativeMetadataProtocol()
@@ -95,10 +88,7 @@ export function preparePermissionState(): Promise<void> | undefined {
 }
 
 export function checkedPermissionStateSync(): typeof syncPermissionStateNow {
-  if (
-    process.platform === 'darwin' &&
-    (syncPermissionStateNow === undefined || syncPrivateDescriptorNow === undefined)
-  )
+  if (process.platform === 'darwin' && syncPermissionStateNow === undefined)
     throw new HostDeniedError('filesystem metadata protection is unavailable');
   return syncPermissionStateNow;
 }
@@ -174,8 +164,6 @@ export async function loadNativeMetadataProtocol(): Promise<NativeMetadataProtoc
     if (!isNativeMetadataProtocol(addon) || addon.protocolVersion() !== 1) {
       throw new HostDeniedError('filesystem metadata protection is unavailable');
     }
-    if (typeof addon.syncPrivateUndoDescriptorNow === 'function')
-      syncPrivateDescriptorNow = addon.syncPrivateUndoDescriptorNow.bind(addon);
     if (typeof addon.syncPermissionStateNow === 'function')
       syncPermissionStateNow = addon.syncPermissionStateNow.bind(addon);
     return addon;

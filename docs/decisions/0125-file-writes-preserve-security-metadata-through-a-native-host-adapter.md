@@ -235,3 +235,5 @@ adapter or of an untested native target.
 > does not authorize implementation: the maintainer explicitly reserved that
 > next approval. Existing atomicity, journal, privacy and preserve-or-refuse
 > decisions remain intact; no native/platform acceptance is claimed here.
+
+> **Amended 2026-12-01 by accepted [ADR-0160](0160-native-file-publication-suspends-remembered-commands.md).** macOS reuses the fixed adapter to verify custody of the operator permission state at remembered-command admission and owned-state recovery. This checks operator-owned descriptors and syncs permission records. The native metadata writer retains its existing policy entry points. Home startup and read-only permission listing keep their lazy, adapter-independent behavior.

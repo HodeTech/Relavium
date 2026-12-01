@@ -68,8 +68,25 @@ const { capability: fs, undoWorkspace } = createNodeFsEnvironment({
   structuralOperations: true,
   ...(undo === undefined ? {} : { undo: undo.journal }),
 });
-const plan = await fs.prepareStructural?.({ kind: 'move', from: 'before.txt', to: 'after.txt' });
-if (plan === undefined) throw new Error('The fixture has no prepared move.');
+const staged = cut === 'undo-restore' || cut === 'undo-recreate';
+const plan =
+  cut === 'undo-restore'
+    ? await fs.prepareWrite?.({ kind: 'write', path: 'before.txt', content: 'edited by agent' })
+    : cut === 'undo-recreate'
+      ? await fs.prepareStructural?.({ kind: 'delete', path: 'before.txt' })
+      : await fs.prepareStructural?.({ kind: 'move', from: 'before.txt', to: 'after.txt' });
+if (plan === undefined) throw new Error('The fixture has no prepared file change.');
+
+if (
+  cut === 'undo-recreate' &&
+  'coverage' in plan &&
+  plan.coverage.state === 'uncovered' &&
+  plan.coverage.reason === 'metadata_unverified'
+) {
+  await plan.release();
+  process.stdout.write('UNVERIFIABLE_CREATION_PROFILE\n');
+  process.exit(0);
+}
 
 function stopHere(): void {
   process.kill(process.pid, 'SIGKILL');
@@ -83,7 +100,6 @@ function acquire() {
 }
 
 if (undo !== undefined && undoWorkspace !== undefined) {
-  if (plan.coverage.state !== 'covered') throw new Error('The initial move must be undoable.');
   const release = undo.bind(undoWorkspace);
   try {
     try {
@@ -92,11 +108,12 @@ if (undo !== undefined && undoWorkspace !== undefined) {
       await plan.release();
     }
     const confirmed = await undo.preview(1);
+    if (confirmed.rows.length !== 1) throw new Error('The initial change must be undoable.');
     if (cut === 'undo-before-record') stopHere();
     await undo.revert(
       confirmed,
       () => {
-        if (cut === 'undo-after-native') stopHere();
+        if (cut === 'undo-after-native' || staged) stopHere();
       },
       () => {
         const finish = acquire();

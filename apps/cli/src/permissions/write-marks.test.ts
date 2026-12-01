@@ -265,10 +265,7 @@ describe('native publication records (ADR-0160)', () => {
       const worker = fileURLToPath(
         new URL('./fixtures/publication-crash-worker.ts', import.meta.url),
       );
-      const loader = new URL(
-        '../engine/fixtures/usage-coverage-crash-register.mjs',
-        import.meta.url,
-      );
+      const loader = new URL('./fixtures/publication-register.ts', import.meta.url);
       const result = spawnSync(
         process.execPath,
         [
@@ -368,13 +365,24 @@ describe('native publication records (ADR-0160)', () => {
     expect(second.standing(TEST)).toBe('stale');
   });
 
-  it('refuses an authenticated record evaluated with a different installation key', async () => {
+  it('keeps remembered standing conservative when the installation key changes during publication', async () => {
     const first = store(project);
     await first.remember(TEST);
+    const original = keychain.entries.get(COMMAND_GRANTS_KEY_ACCOUNT);
+    if (original === undefined) throw new Error('Fixture grant has no key.');
+    const temporary = Buffer.alloc(32, 3).toString('base64');
+    keychain.entries.set(COMMAND_GRANTS_KEY_ACCOUNT, temporary);
     const finish = first.beginFilePublication();
     if (finish === undefined) throw new Error('Missing guard');
-    expect(readWriteMarks(marksFile(), Buffer.alloc(32, 3))).toMatchObject({ kind: 'unreadable' });
-    finish(false);
+    keychain.entries.set(COMMAND_GRANTS_KEY_ACCOUNT, original);
+    expect(first.standing(TEST)).toBe('unavailable');
+    clock += 1_000;
+    finish(true);
+    expect(first.standing(TEST)).toBe('stale');
+    expect(readWriteMarks(marksFile(), Buffer.from(original, 'base64'))).toMatchObject({
+      kind: 'ready',
+      unkeyedMs: clock,
+    });
   });
 
   it('refuses a full pending array and preserves every record', async () => {
