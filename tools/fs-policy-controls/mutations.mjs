@@ -1442,6 +1442,7 @@ const nativeIdentityCli = 'apps/cli/src/engine/tool-host/native-identity.test.ts
 const nativeIdentityMedia = 'packages/db/src/media-store-native-identity.test.ts';
 const undoNativeCli = 'apps/cli/src/engine/tool-host/fs-undo-capture.test.ts';
 const publicationPermissions = 'apps/cli/src/permissions/write-marks.test.ts';
+const publicationPermissionTests = 46;
 const undoPublicationPermissions = 'apps/cli/src/permissions/write-publication-process.test.ts';
 const publicationChild = (parent) => ({
   parent,
@@ -1466,7 +1467,7 @@ mutations.push(
     'FS_CAUSAL_PUBLICATION_PERMISSION',
     publicationPermissions,
     'checks a remembered grant after a real move process stops at after-native',
-    45,
+    publicationPermissionTests,
     publicationChild(publicationPermissions),
   ),
   mediaControl(
@@ -1477,7 +1478,7 @@ mutations.push(
     'FS_CAUSAL_PUBLICATION_PERMISSION',
     publicationPermissions,
     'checks a remembered grant after a real move process stops at after-mark',
-    45,
+    publicationPermissionTests,
     publicationChild(publicationPermissions),
   ),
   mediaControl(
