@@ -309,3 +309,5 @@ The spike exercises an ordinary file, a binary file, equal-content replacement, 
 ### Landing
 
 Built in MVP-5 unit 6 ([unit-6-undo.md](../roadmap/phases/mvp-5/unit-6-undo.md)), after the auto flow of unit 2 and before OS confinement (unit 8), the input unit (unit 7) and the reviewer (unit 9); one review unit, two independent review rounds and a separate security sitting. The reference pages that gain `Proposed — MVP-5` sections when this ADR is accepted are the built-in tools, tool registry, agent session, SSE event, config, chat session, commands, command permissions and surface language references and the security review standard; none is edited by this ADR.
+
+> **Amended 2026-12-01 by [ADR-0160](0160-native-file-publication-suspends-remembered-commands.md).** A structural call or confirmed Undo holds a durable permission publication record before its first possible native effect. Current-session invalidation follows the first observed effect. The pending record protects remembered permissions until it is atomically retired with the write mark or the whole operation proves it had no effect.
