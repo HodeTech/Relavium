@@ -92,6 +92,7 @@ import {
   type InstructionWriteFloor,
 } from '../instructions/write-floor.js';
 import {
+  fsPolicyHasExternalRoots,
   fsPolicyScopeRoots,
   fsPolicyWorkspace,
   type FsPathPolicy,
@@ -648,6 +649,7 @@ function buildSessionRuntime(
           home: opts.operatorHomeDir,
           preference: opts.chat.confinement,
           nativeProcesses: opts.nativeProcesses,
+          hasExtraFilesystemRoots: () => fsPolicyHasExternalRoots(opts.fsPolicy),
           linuxFs: () =>
             (confinedOutput ??= createNodeFsCapability({
               workspaceDir: context.workingDir,

@@ -6,7 +6,12 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createNodeProcessCapability } from '../process.js';
-import { createFsPathPolicy } from '../fs-policy.js';
+import {
+  admitInvocationFsGrants,
+  createFsPathPolicy,
+  fsPolicyHasExternalRoots,
+  selectInvocationFsPolicy,
+} from '../fs-policy.js';
 import { createNodeGitReadCapability } from '../git-read.js';
 import { createSessionConfinement, type SessionConfinement } from './provider.js';
 
@@ -32,6 +37,21 @@ afterEach(async () => {
 });
 
 describe('session confinement admission', () => {
+  it.skipIf(process.platform !== 'linux')(
+    'keeps a workspace with external invocation roots on the ordinary approval path',
+    async () => {
+      const fsPolicy = selectInvocationFsPolicy(admitInvocationFsGrants([home]), workspace, []);
+      provider = createSessionConfinement(
+        { workspace, home, hasExtraFilesystemRoots: () => fsPolicyHasExternalRoots(fsPolicy) },
+        new Set(['bubblewrap']),
+      );
+      await expect(provider.detect()).resolves.toEqual({
+        kind: 'unavailable',
+        reason: 'workspace-extra-roots',
+      });
+    },
+  );
+
   it('keeps off independent of workspace or mechanism detection', async () => {
     provider = createSessionConfinement({
       workspace: join(workspace, 'absent'),

@@ -31,7 +31,10 @@ import {
   type NativeProcessController,
 } from '../../../process/native-process-owner.js';
 import { trustedExecutableRoute } from '../executable-route.js';
-import { loadNativeMetadataWriteAdapter } from '../fs-native-metadata.js';
+import {
+  loadLinuxOverlayInspection,
+  loadNativeMetadataWriteAdapter,
+} from '../fs-native-metadata.js';
 import { findOnPath } from '../../find-on-path.js';
 import { isWithinFsRoot } from '../fs-policy.js';
 import { linuxOverlayArgs } from './linux-overlay.js';
@@ -265,6 +268,10 @@ async function platformBackend(
     const entry = await existing(executable);
     if (entry?.isFile() !== true || entry.uid !== 0 || (entry.mode & 0o022) !== 0) continue;
     if (!(await systemOwnedParents(executable))) continue;
+    if ((entry.mode & 0o6000) !== 0) {
+      missingOverlay = true;
+      continue;
+    }
     const identity = await lstat(executable, { bigint: true });
     const version = await run(work, executable, ['--version']);
     if (version.code === 0 && /^bubblewrap [\d.]+$/u.test(version.stdout.trim())) {
@@ -743,6 +750,7 @@ async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | u
       const upper = join(root, 'upper');
       const workDirectory = join(root, 'work');
       await Promise.all([mkdir(upper, { mode: 0o700 }), mkdir(workDirectory, { mode: 0o700 })]);
+      const upperRoot = await lstat(upper, { bigint: true });
       const pinned = await pinLinuxRuntime(runtimeFiles);
       try {
         const wrapped: ConfinedLaunch = {
@@ -772,10 +780,14 @@ async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | u
           result.stdout === 'confined' &&
           result.stderr === ''
         ) {
+          const inspect = await loadLinuxOverlayInspection().catch(() => undefined);
+          if (inspect === undefined) return 'linux-publication-pending';
           const changes = await inspectLinuxUpperTree(
             lower,
             upper,
+            upperRoot,
             (name) => name === PROJECT_INSTRUCTION_FILE,
+            inspect,
           );
           if (
             changes.length === 1 &&
@@ -783,7 +795,7 @@ async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | u
             changes[0].path === 'out' &&
             changes[0].bytes.toString('utf8') === 'test'
           )
-            return 'linux-publication-pending';
+            return undefined;
         }
         return linuxProbeFailure(result.stderr);
       } finally {
@@ -846,6 +858,7 @@ export function createSessionConfinement(
     readonly extraInstructionPaths?: readonly string[];
     readonly discoveredInstructionPaths?: () => readonly string[];
     readonly linuxFs?: () => Pick<FsCapability, 'prepareWrite'> | undefined;
+    readonly hasExtraFilesystemRoots?: () => boolean;
   },
   candidateMechanisms?: ReadonlySet<Mechanism>,
 ): SessionConfinement {
@@ -859,6 +872,7 @@ export function createSessionConfinement(
   let backend: Backend | undefined;
   let scratch: Promise<Scratch> | undefined;
   let linuxWorkspace: ReturnType<typeof createLinuxWorkspace> | undefined;
+  let inspectLinuxOutput: ((fd: number) => boolean) | undefined;
   const linuxRuntimes = new Map<string, Promise<readonly string[]>>();
   let closed = false;
 
@@ -872,6 +886,8 @@ export function createSessionConfinement(
       return unavailable('workspace-too-broad');
     if (process.platform === 'linux' && operatorCredentialPath(home, root))
       return unavailable('workspace-protection');
+    if (process.platform === 'linux' && options.hasExtraFilesystemRoots?.())
+      return unavailable('workspace-extra-roots');
     workspace = { root, home };
     const found = await platformBackend(workspace, work);
     if (typeof found === 'string') return unavailable(found);
@@ -889,13 +905,16 @@ export function createSessionConfinement(
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
     candidate = found;
     const issue = await probeBackend(found, work);
-    if (issue !== undefined) {
-      if (issue !== 'linux-publication-pending' || options.linuxFs?.()?.prepareWrite === undefined)
-        return unavailable(issue);
+    if (issue !== undefined) return unavailable(issue);
+    if (found.mechanism === 'bubblewrap') {
+      if (options.linuxFs?.()?.prepareWrite === undefined)
+        return unavailable('linux-publication-pending');
       try {
         await loadNativeMetadataWriteAdapter();
+        inspectLinuxOutput = await loadLinuxOverlayInspection();
+        if (inspectLinuxOutput === undefined) return unavailable('linux-publication-pending');
       } catch {
-        return unavailable(issue);
+        return unavailable('linux-publication-pending');
       }
     }
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
@@ -1022,6 +1041,8 @@ export function createSessionConfinement(
           launch = buildLaunch(backend, workspace, scratchPath, command, paths, suffixes);
         } else {
           const selectedBackend = backend;
+          const inspect = inspectLinuxOutput;
+          if (inspect === undefined) throw new Error('Linux output inspection is unavailable.');
           const fs = options.linuxFs?.();
           const executable = await linuxCommandExecutable(command.executable);
           if (fs === undefined || executable === undefined)
@@ -1062,6 +1083,7 @@ export function createSessionConfinement(
               signal,
               runtimeFiles: pinned.mounts,
               protects,
+              inspect,
               scratch: scratchPath,
               onUnsupportedOutput: () => stopped('linux-workspace-output'),
             });

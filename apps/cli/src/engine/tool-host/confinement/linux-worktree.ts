@@ -20,6 +20,8 @@ interface FileVersion {
   readonly ino: bigint;
   readonly size: bigint;
   readonly mode: bigint;
+  readonly uid: bigint;
+  readonly gid: bigint;
   readonly birthtimeNs: bigint;
   readonly mtimeNs: bigint;
   readonly ctimeNs: bigint;
@@ -52,6 +54,8 @@ export function sameLinuxFileVersion(a: FileVersion, b: FileVersion): boolean {
     a.ino === b.ino &&
     a.size === b.size &&
     a.mode === b.mode &&
+    a.uid === b.uid &&
+    a.gid === b.gid &&
     a.birthtimeNs === b.birthtimeNs &&
     a.mtimeNs === b.mtimeNs &&
     a.ctimeNs === b.ctimeNs
@@ -79,13 +83,18 @@ async function mountId(handle: FileHandle): Promise<string> {
   return id;
 }
 
-async function readExact(path: FileHandle, before: BigIntStats): Promise<Buffer> {
+async function readExact(
+  path: FileHandle,
+  before: BigIntStats,
+  inspect?: (fd: number) => boolean,
+): Promise<Buffer> {
   if (before.size > MAX_FILE_BYTES || before.nlink !== 1n) throw unverified();
   const size = Number(before.size);
   const contents = Buffer.alloc(size + 1);
   // The held O_PATH descriptor has already established this is a regular file.
   const handle = await open(descriptorPath(path), constants.O_RDONLY | constants.O_NONBLOCK);
   try {
+    if (inspect !== undefined && !inspect(handle.fd)) throw unverified();
     let offset = 0;
     while (offset < contents.length) {
       const { bytesRead } = await handle.read(contents, offset, contents.length - offset, offset);
@@ -105,7 +114,7 @@ interface WalkOptions {
   readonly signal?: AbortSignalLike | undefined;
   readonly excludes?: (path: string) => boolean;
   readonly fileBatch?: number;
-  readonly directory: (path: string, info: BigIntStats) => void | Promise<void>;
+  readonly directory: (path: string, info: BigIntStats, handle: FileHandle) => void | Promise<void>;
   readonly file: (path: string, handle: FileHandle, info: BigIntStats) => void | Promise<void>;
 }
 
@@ -125,7 +134,7 @@ async function walk(root: string, options: WalkOptions): Promise<void> {
       const before = await handle.stat({ bigint: true });
       if (!before.isDirectory() || before.dev !== device) throw unverified();
       const anchored = descriptorPath(handle);
-      await options.directory(path, before);
+      await options.directory(path, before, handle);
       const loadChild = async (
         name: string,
         childPath: string,
@@ -291,7 +300,9 @@ export async function matchesLinuxLowerTree(
 export async function inspectLinuxUpperTree(
   lower: LinuxLowerTree,
   upper: string,
+  expectedRoot: Pick<BigIntStats, 'dev' | 'ino' | 'mode' | 'uid' | 'gid'>,
   protects: (path: string) => boolean,
+  inspect: (fd: number) => boolean,
   signal?: AbortSignalLike,
 ): Promise<readonly LinuxOverlayChange[]> {
   const changes: LinuxOverlayChange[] = [];
@@ -300,14 +311,36 @@ export async function inspectLinuxUpperTree(
     protects(path) || lower.excluded(join(lower.source, path));
   await walk(upper, {
     signal,
-    directory: (path) => {
+    directory: async (path, before, handle) => {
       // Copy-up directories require overlay metadata. New directories also require
       // a creation receipt that identifies the original inode before the name is exposed.
       if (path !== '') throw unverified();
+      if (
+        expectedRoot.dev !== before.dev ||
+        expectedRoot.ino !== before.ino ||
+        expectedRoot.mode !== before.mode ||
+        expectedRoot.uid !== before.uid ||
+        expectedRoot.gid !== before.gid
+      )
+        throw unverified();
+      const readable = await open(
+        descriptorPath(handle),
+        constants.O_RDONLY | constants.O_DIRECTORY,
+      );
+      try {
+        if (
+          !inspect(readable.fd) ||
+          !sameLinuxFileVersion(before, await readable.stat({ bigint: true }))
+        )
+          throw unverified();
+      } finally {
+        await readable.close();
+      }
     },
     file: async (path, handle, version) => {
       const before = lower.entries.get(path);
-      if (protectedOutput(path) || before?.type === 'directory') throw unverified();
+      if (version.uid !== expectedRoot.uid || protectedOutput(path) || before?.type === 'directory')
+        throw unverified();
       const expectedMode =
         before === undefined
           ? BigInt(0o666 & ~process.umask())
@@ -317,7 +350,7 @@ export async function inspectLinuxUpperTree(
       if ((version.mode & 0o7777n) !== expectedMode) throw unverified();
       outputBytes += Number(version.size);
       if (outputBytes > MAX_OUTPUT_BYTES) throw unverified();
-      const bytes = await readExact(handle, version);
+      const bytes = await readExact(handle, version, inspect);
       changes.push(
         before === undefined
           ? { path, action: 'create', bytes }

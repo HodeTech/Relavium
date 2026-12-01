@@ -17,6 +17,7 @@ const UNAVAILABLE = {
   'start-failed': 'confinement stopped working this session',
   'workspace-too-broad': 'the workspace is your home folder or its ancestor',
   'workspace-protection': 'the protected workspace paths could not be checked',
+  'workspace-extra-roots': 'extra filesystem roots are unavailable inside Linux confinement',
 } as const;
 
 export type ConfinementState =

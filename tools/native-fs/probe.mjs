@@ -16,8 +16,11 @@ if (loaderMode) {
 assert.equal(typeof addon.protocolVersion, 'function');
 assert.equal(addon.protocolVersion(), 1);
 let libc = 'none';
-if (process.platform === 'linux')
+if (process.platform === 'linux') {
+  assert.equal(typeof addon.linuxOverlayEntryHasNoAttributes, 'function');
+  assert.equal(addon.linuxOverlayEntryHasNoAttributes(-1), false);
   libc = process.report.getReport().header.glibcVersionRuntime ? 'gnu' : 'musl';
+}
 let libcVersion = 'none';
 if (libc === 'gnu') libcVersion = process.report.getReport().header.glibcVersionRuntime;
 if (libc === 'musl') {

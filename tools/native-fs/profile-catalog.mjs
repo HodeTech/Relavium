@@ -189,7 +189,10 @@ export function rustPopulation(platform) {
     passed: [
       ...passed,
       ...(platform === 'linux'
-        ? ['common::linux_lower_admission_tests::linux_image_lower_full_admission_and_failure_cuts']
+        ? [
+            'common::linux_lower_admission_tests::linux_image_lower_full_admission_and_failure_cuts',
+            'linux_overlay_inspection::tests::ordinary_metadata_passes_and_an_attribute_refuses',
+          ]
         : []),
       'stage_index::custody_tests::claim_survives_duplicates_but_not_child_exec',
       'stage_index::custody_tests::native_producer_claim_noninheritance_and_independent_reader',

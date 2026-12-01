@@ -308,6 +308,15 @@ export function fsPolicyScopeRoots(
   ];
 }
 
+/** Linux confinement cannot carry invocation-granted roots outside its verified view. */
+export function fsPolicyHasExternalRoots(policy: FsPathPolicy | undefined): boolean {
+  if (policy === undefined) return false;
+  const data = policyData(policy);
+  return [...data.grants, ...data.extra].some(
+    ({ canonical }) => !isWithinFsRoot(data.workspace.canonical, canonical),
+  );
+}
+
 /** A scratch access must be inside the exact issued root in BOTH lexical and canonical views. */
 export function assertFsPolicyPath(
   policy: FsPathPolicy | undefined,

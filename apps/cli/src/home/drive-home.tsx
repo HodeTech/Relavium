@@ -22,7 +22,7 @@ import type { FramedFlow } from './framed-flow.js';
 import { isDefaultModelCancelled, withDefaultModelCard } from '../chat/default-model-save.js';
 import { prepareRestoredHistory, retryRestoredHistory } from '../chat/restore-history.js';
 import { resumeHint } from '../chat/resume-hint.js';
-import { fsPolicyWorkspace } from '../engine/tool-host/fs-policy.js';
+import { fsPolicyHasExternalRoots, fsPolicyWorkspace } from '../engine/tool-host/fs-policy.js';
 import { ownSessionSubscriber } from '../chat/session-presentation.js';
 import { SessionControlWrites } from '../chat/session-control-writes.js';
 import { SessionHomeLifetime } from './session-home-lifetime.js';
@@ -383,17 +383,18 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     ...(deps.homeDir === undefined ? {} : { home: deps.homeDir }),
   });
   const { config, projectConfigDir, homeDir, globalConfig, globalConfigPath } = initialConfig;
+  const fsPolicy = admitChatFsPolicy(grants, deps.global.cwd, config.chat.extraRoots);
   const homeConfinement = createSessionConfinement({
     workspace: deps.global.cwd,
     home: homeDir,
     preference: config.chat.confinement,
     nativeProcesses,
+    hasExtraFilesystemRoots: () => fsPolicyHasExternalRoots(fsPolicy),
   });
   let confinementCheck: ReturnType<typeof setImmediate> | undefined;
   let landingNotes: { config: typeof config.notes; notes: ChatNotes } | undefined;
   const startingModes = createStartingModeRuntime(initialConfig, true);
   const configReadObserver = startingModeConfigObserver(startingModes.authority);
-  const fsPolicy = admitChatFsPolicy(grants, deps.global.cwd, config.chat.extraRoots);
   // "This directory", ONCE (MVP-11 unit 7, round 2): the canonical spelling of the directory the Home was opened in, the very root a run
   // records (`projectRootOf`) and the `working_dir` a chat records. Every reader that asks whether a run is this directory's (the lists,
   // the parked rows and their cards, the History and Active tabs, the popups' catalogue, `r`, the run host's resume) compares a run's root with this

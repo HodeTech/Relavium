@@ -66,6 +66,7 @@ export async function captureNativeRuntimeWriteFloor(): Promise<NativeRuntimeWri
 /** The fixed first-party protocol identifies the loaded native component. */
 interface NativeMetadataProtocol {
   protocolVersion(): unknown;
+  linuxOverlayEntryHasNoAttributes?: (fd: number) => unknown;
   syncPrivateUndoDescriptor?(fd: number, path: string, flush?: boolean): Promise<unknown>;
   syncPermissionStateNow?(fd: number, path: string, flush: boolean): void;
 }
@@ -171,6 +172,14 @@ export async function loadNativeMetadataProtocol(): Promise<NativeMetadataProtoc
     // Native errors may contain library paths or metadata and never cross the host boundary.
     throw new HostDeniedError('filesystem metadata protection is unavailable');
   }
+}
+
+/** Linux confinement owns the checked descriptor. Older assets leave inspection unavailable. */
+export async function loadLinuxOverlayInspection(): Promise<((fd: number) => boolean) | undefined> {
+  if (process.platform !== 'linux') return undefined;
+  const addon = await loadNativeMetadataProtocol();
+  const inspect = addon.linuxOverlayEntryHasNoAttributes;
+  return typeof inspect === 'function' ? (fd) => inspect.call(addon, fd) === true : undefined;
 }
 
 /** Host-private opaque handles; callers own every returned native promise until it settles. */

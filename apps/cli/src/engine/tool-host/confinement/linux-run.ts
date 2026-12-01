@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { FsCapability } from '@relavium/core';
@@ -71,6 +71,7 @@ export function createLinuxWorkspace(
       readonly scratch: string;
       readonly runtimeFiles: readonly LinuxRuntimeMount[];
       readonly protects: (path: string) => boolean;
+      readonly inspect: (fd: number) => boolean;
       readonly fs: Pick<FsCapability, 'prepareWrite'>;
       readonly signal: AbortSignalLike | undefined;
       readonly onUnsupportedOutput: () => void;
@@ -83,6 +84,7 @@ export function createLinuxWorkspace(
         const upper = join(attempt, 'upper');
         const work = join(attempt, 'work');
         await Promise.all([mkdir(upper, { mode: 0o700 }), mkdir(work, { mode: 0o700 })]);
+        const upperRoot = await lstat(upper, { bigint: true });
         const protectedPaths: string[] = [];
         for (const path of generation.tree.entries.keys()) {
           if (
@@ -119,7 +121,9 @@ export function createLinuxWorkspace(
                 const changes = await inspectLinuxUpperTree(
                   generation.tree,
                   upper,
+                  upperRoot,
                   input.protects,
+                  input.inspect,
                   signal,
                 );
                 if (output === 'require-empty') {

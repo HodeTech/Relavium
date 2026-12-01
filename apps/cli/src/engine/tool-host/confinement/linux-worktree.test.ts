@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -8,10 +8,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { linuxOverlayArgs } from './linux-overlay.js';
 import { publishLinuxChanges } from './linux-publication.js';
 import {
-  inspectLinuxUpperTree,
+  inspectLinuxUpperTree as inspectUpperWithIdentity,
   matchesLinuxLowerTree,
   prepareLinuxLowerTree,
+  type LinuxLowerTree,
 } from './linux-worktree.js';
+
+async function inspectLinuxUpperTree(
+  tree: LinuxLowerTree,
+  upper: string,
+  protects: (path: string) => boolean,
+  inspect: (fd: number) => boolean,
+) {
+  const identity = await lstat(upper, { bigint: true });
+  return inspectUpperWithIdentity(tree, upper, identity, protects, inspect);
+}
 
 describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace', () => {
   let fixture: string;
@@ -38,7 +49,12 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
       writeFile(join(upper, 'source.txt'), 'modified', { mode: 0o600 }),
       writeFile(join(upper, 'result.txt'), 'result'),
     ]);
-    const plan = await inspectLinuxUpperTree(tree, upper, () => false);
+    const plan = await inspectLinuxUpperTree(
+      tree,
+      upper,
+      () => false,
+      () => true,
+    );
     expect(plan).toEqual(
       expect.arrayContaining([
         { path: 'result.txt', action: 'create', bytes: Buffer.from('result') },
@@ -59,7 +75,43 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     const tree = await prepareLinuxLowerTree(source, lower);
     await writeFile(join(upper, 'AGENTS.md'), 'fixture instruction');
     await expect(
-      inspectLinuxUpperTree(tree, upper, (path) => path === 'AGENTS.md'),
+      inspectLinuxUpperTree(
+        tree,
+        upper,
+        (path) => path === 'AGENTS.md',
+        () => true,
+      ),
+    ).rejects.toThrow('could not be verified');
+    const differentRoot = await lstat(source, { bigint: true });
+    await expect(
+      inspectUpperWithIdentity(
+        tree,
+        upper,
+        differentRoot,
+        () => false,
+        () => true,
+      ),
+    ).rejects.toThrow('could not be verified');
+  });
+
+  it('requires metadata agreement for both the upper root and its regular output', async () => {
+    const tree = await prepareLinuxLowerTree(source, lower);
+    await writeFile(join(upper, 'result.txt'), 'fixture');
+    const inspect = vi
+      .fn<(fd: number) => boolean>()
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(false);
+    await expect(inspectLinuxUpperTree(tree, upper, () => false, inspect)).rejects.toThrow(
+      'could not be verified',
+    );
+    expect(inspect).toHaveBeenCalledTimes(2);
+    await expect(
+      inspectLinuxUpperTree(
+        tree,
+        upper,
+        () => false,
+        () => false,
+      ),
     ).rejects.toThrow('could not be verified');
   });
 
@@ -76,9 +128,14 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     });
     await expect(matchesLinuxLowerTree(tree)).resolves.toBe(true);
     await writeFile(join(upper, '.npmrc'), 'synthetic fixture');
-    await expect(inspectLinuxUpperTree(tree, upper, () => false)).rejects.toThrow(
-      'could not be verified',
-    );
+    await expect(
+      inspectLinuxUpperTree(
+        tree,
+        upper,
+        () => false,
+        () => true,
+      ),
+    ).rejects.toThrow('could not be verified');
   });
 
   it('applies a provider-owned exclusion throughout workspace capture and output checks', async () => {
@@ -91,17 +148,27 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     });
     await expect(matchesLinuxLowerTree(tree)).resolves.toBe(true);
     await writeFile(join(upper, 'private-store'), 'fixture output');
-    await expect(inspectLinuxUpperTree(tree, upper, () => false)).rejects.toThrow(
-      'could not be verified',
-    );
+    await expect(
+      inspectLinuxUpperTree(
+        tree,
+        upper,
+        () => false,
+        () => true,
+      ),
+    ).rejects.toThrow('could not be verified');
   });
 
   it('refuses an output whose permissions the checked writer would discard', async () => {
     const tree = await prepareLinuxLowerTree(source, lower);
     await writeFile(join(upper, 'program'), 'fixture', { mode: 0o700 });
-    await expect(inspectLinuxUpperTree(tree, upper, () => false)).rejects.toThrow(
-      'could not be verified',
-    );
+    await expect(
+      inspectLinuxUpperTree(
+        tree,
+        upper,
+        () => false,
+        () => true,
+      ),
+    ).rejects.toThrow('could not be verified');
   });
 
   it('publishes create and replacement through checked writes without a structural adapter', async () => {
@@ -110,7 +177,12 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
       writeFile(join(upper, 'source.txt'), 'replacement', { mode: 0o600 }),
       writeFile(join(upper, 'result.txt'), 'created'),
     ]);
-    const plan = await inspectLinuxUpperTree(tree, upper, () => false);
+    const plan = await inspectLinuxUpperTree(
+      tree,
+      upper,
+      () => false,
+      () => true,
+    );
     const release = vi.fn();
     const prepareWrite = vi.fn<NonNullable<FsCapability['prepareWrite']>>(async (request) => {
       if (request.kind !== 'write') throw new Error('Expected a write request.');
@@ -136,7 +208,12 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
   it('keeps a concurrent edit even when it occurs during checked write preparation', async () => {
     const tree = await prepareLinuxLowerTree(source, lower);
     await writeFile(join(upper, 'source.txt'), 'replacement', { mode: 0o600 });
-    const plan = await inspectLinuxUpperTree(tree, upper, () => false);
+    const plan = await inspectLinuxUpperTree(
+      tree,
+      upper,
+      () => false,
+      () => true,
+    );
     const execute = vi.fn(() => Promise.resolve({ path: 'source.txt', bytesWritten: 11 }));
     const release = vi.fn();
     const prepareWrite = vi.fn<NonNullable<FsCapability['prepareWrite']>>(async () => {
@@ -155,9 +232,14 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     const tree = await prepareLinuxLowerTree(source, lower);
     await mkdir(join(upper, 'result'), { mode: 0o700 });
     await writeFile(join(upper, 'result', 'child'), 'fixture');
-    await expect(inspectLinuxUpperTree(tree, upper, () => false)).rejects.toThrow(
-      'could not be verified',
-    );
+    await expect(
+      inspectLinuxUpperTree(
+        tree,
+        upper,
+        () => false,
+        () => true,
+      ),
+    ).rejects.toThrow('could not be verified');
     await expect(readFile(join(source, 'result', 'child'))).rejects.toMatchObject({
       code: 'ENOENT',
     });
@@ -169,7 +251,12 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
       writeFile(join(upper, 'result.txt'), 'created'),
       writeFile(join(upper, 'unsupported.bin'), Buffer.from([0, 255])),
     ]);
-    const plan = await inspectLinuxUpperTree(tree, upper, () => false);
+    const plan = await inspectLinuxUpperTree(
+      tree,
+      upper,
+      () => false,
+      () => true,
+    );
     const prepareWrite = vi.fn<NonNullable<FsCapability['prepareWrite']>>();
     await expect(publishLinuxChanges({ prepareWrite }, tree, plan)).rejects.toThrow(
       'unsupported by checked publication',
@@ -184,7 +271,12 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
       writeFile(join(upper, 'result.txt'), 'created'),
       writeFile(join(upper, 'binary.dat'), 'replacement', { mode: 0o600 }),
     ]);
-    const plan = await inspectLinuxUpperTree(tree, upper, () => false);
+    const plan = await inspectLinuxUpperTree(
+      tree,
+      upper,
+      () => false,
+      () => true,
+    );
     const prepareWrite = vi.fn<NonNullable<FsCapability['prepareWrite']>>();
     await expect(
       publishLinuxChanges(

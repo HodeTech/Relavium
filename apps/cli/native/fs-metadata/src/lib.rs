@@ -19,6 +19,8 @@ macro_rules! trace_failure {
 mod common;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod linux_overlay_inspection;
 #[cfg(target_os = "macos")]
 mod macos;
 #[allow(dead_code)]
