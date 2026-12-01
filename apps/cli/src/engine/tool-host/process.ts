@@ -503,11 +503,13 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
   let timeoutMs = opts.timeoutMs;
   let launch: Pick<RunChildOptions, 'executable' | 'args' | 'cwd' | 'env'> = opts;
   let mechanism: ConfinedLaunch['mechanism'] | undefined;
+  let preparedLaunch: ConfinedLaunch | undefined;
   try {
     checkUnstarted();
     if (opts.confinement !== undefined) {
       try {
-        const wrapped = await opts.confinement.wrap(opts);
+        const wrapped = await opts.confinement.wrap(opts, opts.signal);
+        preparedLaunch = wrapped;
         launch = { ...wrapped, args: [...wrapped.args], env: { ...wrapped.env } };
         mechanism = wrapped.mechanism;
       } catch {
@@ -528,17 +530,20 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
       throw new ToolPreparationError('confinement_start_failed');
   } catch (cause) {
     native.abandon();
+    await preparedLaunch?.cleanup?.();
     checkUnstarted();
     throw cause;
   }
   const start = Date.now();
-  return new Promise<CapturedProcessResult>((resolvePromise, reject) => {
+  const captured = new Promise<CapturedProcessResult>((resolvePromise, reject) => {
     let child: ChildProcess;
     try {
       child = spawn(launch.executable, launch.args, {
         cwd: launch.cwd,
         env: launch.env,
-        ...(mechanism === undefined ? {} : { stdio: ['pipe', 'pipe', 'pipe', 'pipe'] }),
+        ...(mechanism === undefined
+          ? {}
+          : { stdio: ['pipe', 'pipe', 'pipe', 'pipe', ...(preparedLaunch?.runtimeFds ?? [])] }),
         shell: false, // SECURITY: no shell — no metacharacter/quoting injection (the command was authorized by the engine: the allowlist or the person)
         windowsHide: true,
         // POSIX: make the child a process-group leader so a timeout/abort can SIGKILL the WHOLE group (the
@@ -655,6 +660,22 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
       );
     });
   });
+  try {
+    const result = await captured;
+    if (preparedLaunch?.publish !== undefined) {
+      try {
+        await preparedLaunch.publish(opts.signal);
+      } catch {
+        throwIfAborted(opts.signal);
+        throw new ProcessDeniedError(
+          'the confined command ran, but its workspace changes could not be confirmed',
+        );
+      }
+    }
+    return result;
+  } finally {
+    await preparedLaunch?.cleanup?.();
+  }
 }
 
 class StreamTail {

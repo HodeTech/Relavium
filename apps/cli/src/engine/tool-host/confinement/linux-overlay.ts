@@ -1,0 +1,95 @@
+import { isAbsolute, join } from 'node:path';
+
+import { isWithinFsRoot } from '../fs-policy.js';
+
+export interface LinuxRuntimeMount {
+  readonly path: string;
+  readonly fd: number;
+}
+
+export interface LinuxOverlayLayout {
+  readonly workspace: string;
+  readonly lower: string;
+  readonly upper: string;
+  readonly work: string;
+  readonly scratch: string;
+  readonly runtimeFiles: readonly LinuxRuntimeMount[];
+  readonly protectedPaths: readonly string[];
+}
+
+/** Takes checked private paths from the host. Model arguments are appended after the wrapper boundary. */
+export function linuxOverlayArgs(
+  layout: LinuxOverlayLayout,
+  command: { readonly executable: string; readonly args: readonly string[]; readonly cwd: string },
+): string[] {
+  const { workspace, lower, upper, work, scratch } = layout;
+  const storage = [lower, upper, work, scratch];
+  if (
+    !isWithinFsRoot(workspace, command.cwd) ||
+    !isAbsolute(command.executable) ||
+    ![workspace, ...storage].every(isAbsolute) ||
+    storage.some((path) => isWithinFsRoot(workspace, path) || isWithinFsRoot(path, workspace)) ||
+    storage.some((path, index) =>
+      storage
+        .slice(index + 1)
+        .some((other) => isWithinFsRoot(path, other) || isWithinFsRoot(other, path)),
+    )
+  )
+    throw new Error('The Linux confinement mount layout could not be verified.');
+
+  const readonlyFiles = layout.runtimeFiles.flatMap(({ path, fd }) => {
+    if (
+      !isAbsolute(path) ||
+      path === '/' ||
+      isWithinFsRoot(workspace, path) ||
+      !Number.isSafeInteger(fd) ||
+      fd < 4
+    )
+      throw new Error('The Linux confinement runtime path could not be verified.');
+    return ['--ro-bind-fd', String(fd), path];
+  });
+  const protectedPaths = layout.protectedPaths.flatMap((path) => {
+    if (
+      isAbsolute(path) ||
+      path.split('/').some((name) => name === '' || name === '.' || name === '..')
+    )
+      throw new Error('The Linux confinement protected path could not be verified.');
+    return ['--ro-bind', join(lower, path), join(workspace, path)];
+  });
+
+  return [
+    '--json-status-fd',
+    '3',
+    '--die-with-parent',
+    '--new-session',
+    '--unshare-all',
+    '--cap-drop',
+    'ALL',
+    '--dev',
+    '/dev',
+    '--proc',
+    '/proc',
+    '--tmpfs',
+    '/tmp',
+    '--tmpfs',
+    '/run',
+    ...readonlyFiles,
+    '--overlay-src',
+    lower,
+    '--overlay',
+    upper,
+    work,
+    workspace,
+    '--bind',
+    scratch,
+    scratch,
+    ...protectedPaths,
+    '--remount-ro',
+    '/',
+    '--chdir',
+    command.cwd,
+    '--',
+    command.executable,
+    ...command.args,
+  ];
+}

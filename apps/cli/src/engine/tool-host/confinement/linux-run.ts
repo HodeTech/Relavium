@@ -1,0 +1,140 @@
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import type { FsCapability } from '@relavium/core';
+import type { AbortSignalLike } from '@relavium/shared';
+
+import { linuxOverlayArgs, type LinuxRuntimeMount } from './linux-overlay.js';
+import { publishLinuxChanges } from './linux-publication.js';
+import {
+  inspectLinuxUpperTree,
+  matchesLinuxLowerTree,
+  prepareLinuxLowerTree,
+  type LinuxLowerTree,
+} from './linux-worktree.js';
+
+interface Generation {
+  readonly location: string;
+  readonly tree: LinuxLowerTree;
+  leases: number;
+}
+
+export function createLinuxWorkspace(source: string, parent: string) {
+  let current: Generation | undefined;
+  let preparing: Promise<unknown> = Promise.resolve();
+  let publishing: Promise<unknown> = Promise.resolve();
+
+  async function acquire(signal: AbortSignalLike | undefined): Promise<Generation> {
+    const operation = preparing.then(async () => {
+      const previous = current;
+      if (previous !== undefined && (await matchesLinuxLowerTree(previous.tree, signal))) {
+        previous.leases++;
+        return previous;
+      }
+      const location = await mkdtemp(join(parent, 'linux-lower-'));
+      try {
+        const tree = await prepareLinuxLowerTree(source, join(location, 'root'), signal);
+        if (!(await matchesLinuxLowerTree(tree, signal)))
+          throw new Error('The workspace changed while its private view was prepared.');
+        if (previous !== undefined && previous.leases === 0)
+          await rm(previous.location, { recursive: true, force: true });
+        const next = { location, tree, leases: 1 };
+        current = next;
+        return next;
+      } catch (cause) {
+        await rm(location, { recursive: true, force: true });
+        throw cause;
+      }
+    });
+    preparing = operation.catch(() => undefined);
+    return operation;
+  }
+
+  const release = async (generation: Generation): Promise<void> => {
+    generation.leases--;
+    if (generation !== current && generation.leases === 0)
+      await rm(generation.location, { recursive: true, force: true });
+  };
+
+  return {
+    async prepare(input: {
+      readonly command: {
+        readonly executable: string;
+        readonly args: readonly string[];
+        readonly cwd: string;
+      };
+      readonly scratch: string;
+      readonly runtimeFiles: readonly LinuxRuntimeMount[];
+      readonly protects: (path: string) => boolean;
+      readonly fs: Pick<FsCapability, 'prepareWrite' | 'prepareStructural'>;
+      readonly signal: AbortSignalLike | undefined;
+    }) {
+      const generation = await acquire(input.signal);
+      let directory: string | undefined;
+      try {
+        const attempt = await mkdtemp(join(parent, 'linux-attempt-'));
+        directory = attempt;
+        const upper = join(attempt, 'upper');
+        const work = join(attempt, 'work');
+        await Promise.all([mkdir(upper, { mode: 0o700 }), mkdir(work, { mode: 0o700 })]);
+        const protectedPaths: string[] = [];
+        for (const path of generation.tree.entries.keys()) {
+          if (
+            path !== '' &&
+            input.protects(path) &&
+            !protectedPaths.some((prior) => path.startsWith(`${prior}/`))
+          )
+            protectedPaths.push(path);
+          if (protectedPaths.length > 128)
+            throw new Error('The Linux confinement protected path set is too large.');
+        }
+        const args = linuxOverlayArgs(
+          {
+            workspace: source,
+            lower: generation.tree.directory,
+            upper,
+            work,
+            scratch: input.scratch,
+            runtimeFiles: input.runtimeFiles,
+            protectedPaths,
+          },
+          input.command,
+        );
+
+        let cleaned = false;
+        return {
+          args,
+          publish: async (signal?: AbortSignalLike): Promise<void> => {
+            const operation = publishing.then(async () => {
+              const changes = await inspectLinuxUpperTree(
+                generation.tree,
+                upper,
+                input.protects,
+                signal,
+              );
+              await publishLinuxChanges(input.fs, generation.tree, changes, signal);
+            });
+            publishing = operation.catch(() => undefined);
+            await operation;
+          },
+          cleanup: async (): Promise<void> => {
+            if (cleaned) return;
+            cleaned = true;
+            try {
+              await rm(attempt, { recursive: true, force: true });
+            } finally {
+              await release(generation);
+            }
+          },
+        };
+      } catch (cause) {
+        try {
+          if (directory !== undefined) await rm(directory, { recursive: true, force: true });
+        } finally {
+          await release(generation);
+        }
+        throw cause;
+      }
+    },
+  };
+}

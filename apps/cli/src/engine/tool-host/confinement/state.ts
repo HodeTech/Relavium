@@ -8,6 +8,8 @@ const UNAVAILABLE = {
   'qualification-pending': 'confinement verification is pending on this platform',
   'seatbelt-missing': 'sandbox-exec is missing',
   'bubblewrap-missing': 'bubblewrap is not installed',
+  'overlay-unavailable': 'bubblewrap does not support the required copy-on-write workspace',
+  'linux-publication-pending': 'Linux workspace publication is still being verified',
   'userns-denied': 'this system refuses user namespaces',
   'nested-sandbox': 'this process is already inside a sandbox',
   'probe-failed': 'a test run under confinement failed',

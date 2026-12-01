@@ -646,6 +646,7 @@ function buildSessionRuntime(
           home: opts.operatorHomeDir,
           preference: opts.chat.confinement,
           nativeProcesses: opts.nativeProcesses,
+          linuxFs: () => factoryEnv.host.fs,
           extraInstructionPaths,
           discoveredInstructionPaths: () => {
             const discovery = instructions?.loader.writeFloorDiscovery();

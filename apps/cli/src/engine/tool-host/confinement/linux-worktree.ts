@@ -1,0 +1,268 @@
+import { constants, lstatSync, type BigIntStats } from 'node:fs';
+import { mkdir, open, opendir, rm, type FileHandle, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import type { AbortSignalLike } from '@relavium/shared';
+
+import { throwIfAborted } from '../errors.js';
+
+const MAX_ENTRIES = 20_000;
+const MAX_DEPTH = 64;
+const MAX_FILE_BYTES = 8 * 1024 * 1024;
+const MAX_TREE_BYTES = 512 * 1024 * 1024;
+const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+// Linux O_PATH obtains an identity without opening the underlying device or file for I/O.
+export const LINUX_OPEN_PATH = 0o10000000 | constants.O_NOFOLLOW;
+
+interface FileVersion {
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly size: bigint;
+  readonly mode: bigint;
+  readonly mtimeNs: bigint;
+  readonly ctimeNs: bigint;
+}
+
+interface WorktreeEntry {
+  readonly type: 'file' | 'directory';
+  readonly version: FileVersion;
+}
+
+export interface LinuxLowerTree {
+  readonly source: string;
+  readonly directory: string;
+  readonly entries: ReadonlyMap<string, WorktreeEntry>;
+}
+
+export type LinuxOverlayChange =
+  | { readonly path: string; readonly action: 'make-directory' }
+  | { readonly path: string; readonly action: 'create'; readonly bytes: Buffer }
+  | {
+      readonly path: string;
+      readonly action: 'replace';
+      readonly bytes: Buffer;
+      readonly expected: FileVersion;
+    };
+
+export function sameLinuxFileVersion(a: FileVersion, b: FileVersion): boolean {
+  return (
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.mode === b.mode &&
+    a.mtimeNs === b.mtimeNs &&
+    a.ctimeNs === b.ctimeNs
+  );
+}
+
+function descriptorPath(handle: FileHandle): string {
+  return `/proc/self/fd/${handle.fd}`;
+}
+
+function unverified(): Error {
+  return new Error('The Linux confinement workspace could not be verified.');
+}
+
+async function readExact(path: FileHandle, before: BigIntStats): Promise<Buffer> {
+  if (before.size > MAX_FILE_BYTES || before.nlink !== 1n) throw unverified();
+  const size = Number(before.size);
+  const contents = Buffer.alloc(size + 1);
+  // The held O_PATH descriptor has already established this is a regular file.
+  const handle = await open(descriptorPath(path), constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    let offset = 0;
+    while (offset < contents.length) {
+      const { bytesRead } = await handle.read(contents, offset, contents.length - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    const after = await handle.stat({ bigint: true });
+    if (offset !== size || !sameLinuxFileVersion(before, after) || after.nlink !== 1n)
+      throw unverified();
+    return contents.subarray(0, size);
+  } finally {
+    await handle.close();
+  }
+}
+
+interface WalkOptions {
+  readonly signal?: AbortSignalLike | undefined;
+  readonly directory: (path: string, info: BigIntStats) => void | Promise<void>;
+  readonly file: (path: string, handle: FileHandle, info: BigIntStats) => void | Promise<void>;
+}
+
+/** Walk from held directory descriptors. Special files and symbolic links have no authority here. */
+async function walk(root: string, options: WalkOptions): Promise<void> {
+  if (process.platform !== 'linux' || (process.arch !== 'x64' && process.arch !== 'arm64'))
+    throw unverified();
+  let entries = 0;
+  let bytes = 0;
+  const start = await open(root, LINUX_OPEN_PATH);
+  try {
+    const device = (await start.stat({ bigint: true })).dev;
+    const visit = async (handle: FileHandle, path: string, depth: number): Promise<void> => {
+      throwIfAborted(options.signal, 'Confinement workspace verification cancelled.');
+      if (depth > MAX_DEPTH) throw unverified();
+      const before = await handle.stat({ bigint: true });
+      if (!before.isDirectory() || before.dev !== device) throw unverified();
+      const anchored = descriptorPath(handle);
+      await options.directory(path, before);
+      for await (const entry of await opendir(anchored, { bufferSize: 128 })) {
+        throwIfAborted(options.signal, 'Confinement workspace verification cancelled.');
+        if (++entries > MAX_ENTRIES || entry.name.includes('\uFFFD')) throw unverified();
+        if (!entry.isDirectory() && !entry.isFile()) throw unverified();
+        const childPath = path === '' ? entry.name : `${path}/${entry.name}`;
+        const child = await open(join(anchored, entry.name), LINUX_OPEN_PATH);
+        try {
+          if (entry.isDirectory()) await visit(child, childPath, depth + 1);
+          else {
+            const info = await child.stat({ bigint: true });
+            if (
+              !info.isFile() ||
+              info.dev !== device ||
+              info.nlink !== 1n ||
+              info.size > MAX_FILE_BYTES
+            )
+              throw unverified();
+            bytes += Number(info.size);
+            if (bytes > MAX_TREE_BYTES) throw unverified();
+            await options.file(childPath, child, info);
+          }
+        } finally {
+          await child.close();
+        }
+      }
+      if (!sameLinuxFileVersion(before, await handle.stat({ bigint: true }))) throw unverified();
+    };
+    await visit(start, '', 0);
+  } finally {
+    await start.close();
+  }
+}
+
+/** Capture private standard files, so a child never writes back through an alias to the source. */
+export async function prepareLinuxLowerTree(
+  source: string,
+  directory: string,
+  signal?: AbortSignalLike,
+): Promise<LinuxLowerTree> {
+  const entries = new Map<string, WorktreeEntry>();
+  await mkdir(directory, { mode: 0o700 });
+  try {
+    await walk(source, {
+      signal,
+      directory: async (path, version) => {
+        entries.set(path, { type: 'directory', version });
+        if (path !== '') await mkdir(join(directory, path), { mode: 0o700 });
+      },
+      file: async (path, handle, version) => {
+        const contents = await readExact(handle, version);
+        await writeFile(join(directory, path), contents, {
+          flag: 'wx',
+          mode: (version.mode & 0o111n) === 0n ? 0o600 : 0o700,
+        });
+        entries.set(path, { type: 'file', version });
+      },
+    });
+    return { source, directory, entries };
+  } catch (cause) {
+    await rm(directory, { recursive: true, force: true });
+    throw cause;
+  }
+}
+
+/** Revalidate the source before using a previously prepared private input tree. */
+export async function matchesLinuxLowerTree(
+  tree: LinuxLowerTree,
+  signal?: AbortSignalLike,
+): Promise<boolean> {
+  let remaining = tree.entries.size;
+  let matches = true;
+  const compare = (path: string, type: WorktreeEntry['type'], info: BigIntStats): void => {
+    const prior = tree.entries.get(path);
+    remaining -= 1;
+    if (prior === undefined || prior.type !== type || !sameLinuxFileVersion(prior.version, info))
+      matches = false;
+  };
+  let checked = 0;
+  const visit = async (handle: FileHandle, path: string): Promise<void> => {
+    throwIfAborted(signal, 'Confinement workspace verification cancelled.');
+    const before = await handle.stat({ bigint: true });
+    if (!before.isDirectory()) throw unverified();
+    compare(path, 'directory', before);
+    if (!matches) return;
+    const anchored = descriptorPath(handle);
+    for await (const { name } of await opendir(anchored, { bufferSize: 128 })) {
+      if (!matches) break;
+      if (++checked % 128 === 0) {
+        await new Promise<void>((resume) => setImmediate(resume));
+        throwIfAborted(signal, 'Confinement workspace verification cancelled.');
+      }
+      const childPath = path === '' ? name : `${path}/${name}`;
+      const prior = tree.entries.get(childPath);
+      if (prior === undefined) {
+        matches = false;
+        break;
+      }
+      const child = join(anchored, name);
+      if (prior.type === 'file') {
+        const info = lstatSync(child, { bigint: true });
+        if (!info.isFile() || info.nlink !== 1n) {
+          matches = false;
+          break;
+        }
+        compare(childPath, 'file', info);
+      } else {
+        const descriptor = await open(child, LINUX_OPEN_PATH);
+        try {
+          await visit(descriptor, childPath);
+        } finally {
+          await descriptor.close();
+        }
+      }
+    }
+    if (!sameLinuxFileVersion(before, await handle.stat({ bigint: true }))) matches = false;
+  };
+  const root = await open(tree.source, LINUX_OPEN_PATH);
+  try {
+    await visit(root, '');
+  } finally {
+    await root.close();
+  }
+  return matches && remaining === 0;
+}
+
+/** Read a complete overlay change plan before a workspace publisher admits any effect. */
+export async function inspectLinuxUpperTree(
+  lower: LinuxLowerTree,
+  upper: string,
+  protects: (path: string) => boolean,
+  signal?: AbortSignalLike,
+): Promise<readonly LinuxOverlayChange[]> {
+  const changes: LinuxOverlayChange[] = [];
+  let outputBytes = 0;
+  await walk(upper, {
+    signal,
+    directory: (path) => {
+      if (path === '') return;
+      const before = lower.entries.get(path);
+      // An existing upper directory may carry an overlay opacity marker. A file-only
+      // inventory cannot distinguish a copied directory from a replaced subtree.
+      if (protects(path) || before !== undefined) throw unverified();
+      changes.push({ path, action: 'make-directory' });
+    },
+    file: async (path, handle, version) => {
+      const before = lower.entries.get(path);
+      if (protects(path) || before?.type === 'directory') throw unverified();
+      outputBytes += Number(version.size);
+      if (outputBytes > MAX_OUTPUT_BYTES) throw unverified();
+      const bytes = await readExact(handle, version);
+      changes.push(
+        before === undefined
+          ? { path, action: 'create', bytes }
+          : { path, action: 'replace', bytes, expected: before.version },
+      );
+    },
+  });
+  return changes;
+}

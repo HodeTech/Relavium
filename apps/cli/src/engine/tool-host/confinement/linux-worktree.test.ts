@@ -1,0 +1,165 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import type { FsCapability } from '@relavium/core';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { linuxOverlayArgs } from './linux-overlay.js';
+import { publishLinuxChanges } from './linux-publication.js';
+import {
+  inspectLinuxUpperTree,
+  matchesLinuxLowerTree,
+  prepareLinuxLowerTree,
+} from './linux-worktree.js';
+
+describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace', () => {
+  let fixture: string;
+  let source: string;
+  let lower: string;
+  let upper: string;
+
+  beforeEach(async () => {
+    fixture = await mkdtemp(join(tmpdir(), 'relavium-cow-test-'));
+    source = join(fixture, 'source');
+    lower = join(fixture, 'lower');
+    upper = join(fixture, 'upper');
+    await Promise.all([mkdir(source), mkdir(upper)]);
+    await writeFile(join(source, 'source.txt'), 'fixture');
+  });
+
+  afterEach(() => rm(fixture, { recursive: true, force: true }));
+
+  it('checks a private lower tree and plans regular output against its source identity', async () => {
+    const tree = await prepareLinuxLowerTree(source, lower);
+    await expect(readFile(join(lower, 'source.txt'), 'utf8')).resolves.toBe('fixture');
+    await expect(matchesLinuxLowerTree(tree)).resolves.toBe(true);
+    await Promise.all([
+      writeFile(join(upper, 'source.txt'), 'modified'),
+      writeFile(join(upper, 'result.txt'), 'result'),
+    ]);
+    const plan = await inspectLinuxUpperTree(tree, upper, () => false);
+    expect(plan).toEqual(
+      expect.arrayContaining([
+        { path: 'result.txt', action: 'create', bytes: Buffer.from('result') },
+        {
+          path: 'source.txt',
+          action: 'replace',
+          bytes: Buffer.from('modified'),
+          expected: tree.entries.get('source.txt')?.version,
+        },
+      ]),
+    );
+    await expect(readFile(join(source, 'source.txt'), 'utf8')).resolves.toBe('fixture');
+    await writeFile(join(source, 'source.txt'), 'operator');
+    await expect(matchesLinuxLowerTree(tree)).resolves.toBe(false);
+  });
+
+  it('refuses output to a protected file before constructing a publishable plan', async () => {
+    const tree = await prepareLinuxLowerTree(source, lower);
+    await writeFile(join(upper, 'AGENTS.md'), 'fixture instruction');
+    await expect(
+      inspectLinuxUpperTree(tree, upper, (path) => path === 'AGENTS.md'),
+    ).rejects.toThrow('could not be verified');
+  });
+
+  it('publishes create and replacement through checked writes without a structural adapter', async () => {
+    const tree = await prepareLinuxLowerTree(source, lower);
+    await Promise.all([
+      writeFile(join(upper, 'source.txt'), 'replacement'),
+      writeFile(join(upper, 'result.txt'), 'created'),
+    ]);
+    const plan = await inspectLinuxUpperTree(tree, upper, () => false);
+    const release = vi.fn();
+    const prepareWrite = vi.fn<NonNullable<FsCapability['prepareWrite']>>(async (request) => {
+      if (request.kind !== 'write') throw new Error('Expected a write request.');
+      const { path, content } = request;
+      const before = path === 'source.txt' ? await readFile(join(source, path), 'utf8') : null;
+      return {
+        path,
+        before,
+        after: content,
+        async execute() {
+          await writeFile(join(source, path), content, { flag: before === null ? 'wx' : 'w' });
+          return { path, bytesWritten: Buffer.byteLength(content) };
+        },
+        release,
+      };
+    });
+    await publishLinuxChanges({ prepareWrite }, tree, plan);
+    await expect(readFile(join(source, 'source.txt'), 'utf8')).resolves.toBe('replacement');
+    await expect(readFile(join(source, 'result.txt'), 'utf8')).resolves.toBe('created');
+    expect(release).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a concurrent edit even when it occurs during checked write preparation', async () => {
+    const tree = await prepareLinuxLowerTree(source, lower);
+    await writeFile(join(upper, 'source.txt'), 'replacement');
+    const plan = await inspectLinuxUpperTree(tree, upper, () => false);
+    const execute = vi.fn(() => Promise.resolve({ path: 'source.txt', bytesWritten: 11 }));
+    const release = vi.fn();
+    const prepareWrite = vi.fn<NonNullable<FsCapability['prepareWrite']>>(async () => {
+      await writeFile(join(source, 'source.txt'), 'operator edit');
+      return { path: 'source.txt', before: 'fixture', after: 'replacement', execute, release };
+    });
+    await expect(publishLinuxChanges({ prepareWrite }, tree, plan)).rejects.toThrow(
+      'workspace changed',
+    );
+    expect(execute).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
+    await expect(readFile(join(source, 'source.txt'), 'utf8')).resolves.toBe('operator edit');
+  });
+
+  it('rejects unsupported bytes throughout the plan before preparing a write', async () => {
+    const tree = await prepareLinuxLowerTree(source, lower);
+    await Promise.all([
+      writeFile(join(upper, 'result.txt'), 'created'),
+      writeFile(join(upper, 'unsupported.bin'), Buffer.from([0, 255])),
+    ]);
+    const plan = await inspectLinuxUpperTree(tree, upper, () => false);
+    const prepareWrite = vi.fn<NonNullable<FsCapability['prepareWrite']>>();
+    await expect(publishLinuxChanges({ prepareWrite }, tree, plan)).rejects.toThrow(
+      'unsupported by checked publication',
+    );
+    expect(prepareWrite).not.toHaveBeenCalled();
+  });
+});
+
+describe('Linux overlay mount layout', () => {
+  const storage = {
+    workspace: '/work/project',
+    lower: '/private/lower',
+    upper: '/private/upper',
+    work: '/private/work',
+    scratch: '/private/scratch',
+    runtimeFiles: [{ path: '/usr/bin/node', fd: 4 }],
+    protectedPaths: ['AGENTS.md'],
+  };
+  const command = { executable: '/usr/bin/node', args: ['fixture.mjs'], cwd: '/work/project' };
+
+  it('mounts the private workspace over an empty root with explicit runtime files', () => {
+    const args = linuxOverlayArgs(storage, command);
+    expect(args.slice(0, args.indexOf('--remount-ro'))).not.toContain('/');
+    expect(args.slice(-3)).toEqual(['--', '/usr/bin/node', 'fixture.mjs']);
+    const position = args.indexOf('--overlay-src');
+    expect(args.slice(position, position + 7)).toEqual([
+      '--overlay-src',
+      '/private/lower',
+      '--overlay',
+      '/private/upper',
+      '/private/work',
+      '/work/project',
+      '--bind',
+    ]);
+    expect(args).toContain('/private/lower/AGENTS.md');
+  });
+
+  it('refuses overlapping storage and a host-root mount', () => {
+    expect(() => linuxOverlayArgs({ ...storage, upper: '/private/lower/subdir' }, command)).toThrow(
+      'could not be verified',
+    );
+    expect(() =>
+      linuxOverlayArgs({ ...storage, runtimeFiles: [{ path: '/', fd: 4 }] }, command),
+    ).toThrow('could not be verified');
+  });
+});

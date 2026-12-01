@@ -173,10 +173,15 @@ describe('session confinement admission', () => {
         },
         qualified,
       );
-      if (process.env['RELAVIUM_CONFINEMENT_EXPECTED'] === 'userns-denied') {
+      const expected = process.env['RELAVIUM_CONFINEMENT_EXPECTED'];
+      if (
+        expected === 'userns-denied' ||
+        expected === 'overlay-unavailable' ||
+        expected === 'linux-publication-pending'
+      ) {
         await expect(provider.detect()).resolves.toEqual({
           kind: 'unavailable',
-          reason: 'userns-denied',
+          reason: expected,
         });
         return;
       }

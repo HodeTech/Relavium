@@ -9,6 +9,7 @@ import {
   readFile,
   realpath,
   rm,
+  type FileHandle,
   writeFile,
 } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -16,7 +17,8 @@ import { homedir, release, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, parse, relative, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 
-import type { AbortSignalLike } from '@relavium/shared';
+import type { FsCapability } from '@relavium/core';
+import { foldPathComponent, type AbortSignalLike } from '@relavium/shared';
 
 import {
   LOCAL_INSTRUCTION_FILE,
@@ -29,6 +31,9 @@ import {
 } from '../../../process/native-process-owner.js';
 import { trustedExecutableRoute } from '../executable-route.js';
 import { isWithinFsRoot } from '../fs-policy.js';
+import { linuxOverlayArgs } from './linux-overlay.js';
+import { createLinuxWorkspace } from './linux-run.js';
+import { inspectLinuxUpperTree, LINUX_OPEN_PATH, prepareLinuxLowerTree } from './linux-worktree.js';
 import type { ConfinementAvailability, ConfinementState } from './state.js';
 import { confinedCompletion } from './status.js';
 
@@ -41,10 +46,13 @@ interface Launch {
 
 export interface ConfinedLaunch extends Launch {
   readonly mechanism: Mechanism;
+  readonly runtimeFds?: readonly number[];
+  readonly publish?: (signal?: AbortSignalLike) => Promise<void>;
+  readonly cleanup?: () => Promise<void>;
 }
 
 export interface SessionConfinement extends ConfinementAvailability {
-  readonly wrap: (command: Launch) => Promise<ConfinedLaunch>;
+  readonly wrap: (command: Launch, signal?: AbortSignalLike) => Promise<ConfinedLaunch>;
   readonly startFailed: () => void;
   readonly close: () => Promise<void>;
 }
@@ -152,13 +160,13 @@ const SEATBELT_STARTED = `printf 'relavium-ready\\n' >&3 || exit 125; exec 3>&-;
 const PROBE = `
 const fs = require('node:fs');
 const [workspace, scratch, protectedPath, outside, port] = process.argv.slice(1);
-const denies = path => {
+const denies = (path, allowMissing = false) => {
   try { fs.writeFileSync(path, 'test'); return false; }
-  catch (error) { return ['EACCES', 'EPERM', 'EROFS'].includes(error.code); }
+  catch (error) { return ['EACCES', 'EPERM', 'EROFS'].includes(error.code) || (allowMissing && error.code === 'ENOENT'); }
 };
 fs.writeFileSync(workspace, 'test');
 fs.writeFileSync(scratch, 'test');
-if (!denies(protectedPath) || !denies(outside)) process.exit(1);
+if (!denies(protectedPath) || !denies(outside, true)) process.exit(1);
 const socket = require('node:net').createConnection(Number(port), '127.0.0.1');
 socket.once('connect', () => { socket.destroy(); process.exit(1); });
 socket.once('error', error => {
@@ -233,12 +241,21 @@ async function platformBackend(
     if (entry?.isFile() !== true || entry.uid !== 0 || (entry.mode & 0o022) !== 0) continue;
     if (!(await systemOwnedParents(executable))) continue;
     const version = await run(work, executable, ['--version']);
-    if (version.code === 0 && /^bubblewrap [\d.]+$/u.test(version.stdout.trim()))
+    if (version.code === 0 && /^bubblewrap [\d.]+$/u.test(version.stdout.trim())) {
+      const help = await run(work, executable, ['--help']);
+      if (
+        help.code !== 0 ||
+        !/^\s+--overlay-src\s/mu.test(help.stdout) ||
+        !/^\s+--overlay\s/mu.test(help.stdout) ||
+        !/^\s+--ro-bind-fd\s/mu.test(help.stdout)
+      )
+        return 'overlay-unavailable';
       return {
         executable,
         mechanism: 'bubblewrap',
         version: version.stdout.trim().slice('bubblewrap '.length),
       };
+    }
   }
   return 'bubblewrap-missing';
 }
@@ -281,7 +298,10 @@ async function run(
         ? { env: { PATH: '/usr/bin:/bin', LANG: 'C' } }
         : { cwd: launch.cwd, env: launch.env }),
       detached: true,
-      stdio: launch === undefined ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe', 'pipe'],
+      stdio:
+        launch === undefined
+          ? ['ignore', 'pipe', 'pipe']
+          : ['ignore', 'pipe', 'pipe', 'pipe', ...(launch.runtimeFds ?? [])],
     });
     owner.bindChild(child);
     return new Promise<{ code: number | null; stdout: string; stderr: string; verified: boolean }>(
@@ -347,111 +367,46 @@ function isolatedEnvironment(env: Launch['env'], scratch: string): Launch['env']
   };
 }
 
-async function maskedMounts(base: string, paths: readonly string[], protectWrites: boolean) {
-  const mounts = await Promise.all(
-    paths.map(async (relativePath) => {
-      const path = join(base, relativePath);
-      const entry = await existing(path);
-      if (entry === undefined) return [];
-      const physical = await realpath(path);
-      if (physical !== path || !isWithinFsRoot(base, physical))
-        throw new Error('Confinement could not verify a protected path.');
-      if (protectWrites) return ['--ro-bind', path, path];
-      if (entry.isDirectory()) return ['--tmpfs', path];
-      if (entry.isFile()) return ['--ro-bind', '/dev/null', path];
-      throw new Error('Confinement could not mask a protected path.');
-    }),
-  );
-  return mounts.flat();
-}
-
-async function buildLaunch(
+function buildLaunch(
   backend: Backend,
   workspace: Workspace,
   scratch: string,
   command: Launch,
   protectedPaths: readonly string[] = PROTECTED_ROOTS,
   instructionSuffixes: readonly string[] = INSTRUCTION_SUFFIXES,
-): Promise<ConfinedLaunch> {
+): ConfinedLaunch {
   if (!isAbsolute(command.executable) || !isWithinFsRoot(workspace.root, command.cwd))
     throw new Error('Confinement requires a checked working directory and executable.');
   const env = isolatedEnvironment(command.env, scratch);
   const args = [command.executable, ...command.args];
   const paths = protectedPaths;
-  if (backend.mechanism === 'seatbelt') {
-    const protectedNames = paths.map((_, index) => `PROTECTED_${index}`);
-    const instructionNames = instructionSuffixes.map((_, index) => `INSTRUCTION_${index}`);
-    return {
-      executable: backend.executable,
-      mechanism: backend.mechanism,
-      args: [
-        '-D',
-        `WORKSPACE=${workspace.root}`,
-        '-D',
-        `SCRATCH=${scratch}`,
-        '-D',
-        `OPERATOR_HOME=${workspace.home}`,
-        ...paths.flatMap((path, index) => [
-          '-D',
-          `${protectedNames[index]}=${join(workspace.root, path)}`,
-        ]),
-        ...instructionSuffixes.flatMap((suffix, index) => [
-          '-D',
-          `${instructionNames[index]}=${instructionSuffixPattern(suffix)}`,
-        ]),
-        '-p',
-        seatbeltProfile(protectedNames, instructionNames),
-        '/bin/sh',
-        '-c',
-        SEATBELT_STARTED,
-        'relavium',
-        ...args,
-      ],
-      cwd: command.cwd,
-      env,
-    };
-  }
-  const [protectedMounts, privateMounts] = await Promise.all([
-    maskedMounts(workspace.root, paths, true),
-    maskedMounts(workspace.home, [...CREDENTIAL_DIRECTORIES, ...CREDENTIAL_FILES], false),
-  ]);
+  if (backend.mechanism !== 'seatbelt') throw new Error('Linux publication is unavailable.');
+  const protectedNames = paths.map((_, index) => `PROTECTED_${index}`);
+  const instructionNames = instructionSuffixes.map((_, index) => `INSTRUCTION_${index}`);
   return {
     executable: backend.executable,
     mechanism: backend.mechanism,
     args: [
-      '--json-status-fd',
-      '3',
-      '--die-with-parent',
-      '--new-session',
-      '--unshare-user',
-      '--unshare-pid',
-      '--unshare-net',
-      '--unshare-ipc',
-      '--unshare-uts',
-      '--cap-drop',
-      'ALL',
-      '--ro-bind',
-      '/',
-      '/',
-      '--dev',
-      '/dev',
-      '--proc',
-      '/proc',
-      '--tmpfs',
-      '/tmp',
-      '--tmpfs',
-      '/run',
-      '--bind',
-      workspace.root,
-      workspace.root,
-      '--bind',
-      scratch,
-      scratch,
-      ...protectedMounts,
-      ...privateMounts,
-      '--chdir',
-      command.cwd,
-      '--',
+      '-D',
+      `WORKSPACE=${workspace.root}`,
+      '-D',
+      `SCRATCH=${scratch}`,
+      '-D',
+      `OPERATOR_HOME=${workspace.home}`,
+      ...paths.flatMap((path, index) => [
+        '-D',
+        `${protectedNames[index]}=${join(workspace.root, path)}`,
+      ]),
+      ...instructionSuffixes.flatMap((suffix, index) => [
+        '-D',
+        `${instructionNames[index]}=${instructionSuffixPattern(suffix)}`,
+      ]),
+      '-p',
+      seatbeltProfile(protectedNames, instructionNames),
+      '/bin/sh',
+      '-c',
+      SEATBELT_STARTED,
+      'relavium',
       ...args,
     ],
     cwd: command.cwd,
@@ -609,6 +564,64 @@ function probeBackend(backend: Backend, work: ProbeWork): Promise<Unavailable | 
   return result;
 }
 
+/** The harmless probe uses the already running Node executable. No model-selected program is inspected here. */
+async function linuxProbeRuntime(work: ProbeWork, node: string): Promise<readonly string[]> {
+  const dependencies = await run(work, '/usr/bin/ldd', [node]);
+  if (dependencies.code !== 0 || /not found/u.test(dependencies.stdout))
+    throw new Error('The installed Node runtime dependencies could not be verified.');
+  const files = new Set([node]);
+  for (const line of dependencies.stdout.split('\n')) {
+    const path = /(?:^\s*|=>\s*)(\/\S+)\s+\(0x[\da-f]+\)/iu.exec(line)?.[1];
+    if (path !== undefined) files.add(path);
+  }
+  if (
+    node === '/usr/bin/node' &&
+    'node_shared' in process.config.variables &&
+    process.config.variables.node_shared === true
+  ) {
+    for (const file of [
+      '/usr/share/nodejs/cjs-module-lexer/dist/lexer.js',
+      '/usr/share/nodejs/cjs-module-lexer/lexer.js',
+      '/usr/share/nodejs/minimatch/dist/cjs/index.bundle.js',
+      '/usr/share/nodejs/undici/undici-fetch.js',
+      '/usr/share/nodejs/acorn/dist/acorn.js',
+      '/usr/share/nodejs/acorn-walk/dist/walk.js',
+    ])
+      if ((await existing(file)) !== undefined) files.add(file);
+  }
+  return [...files].sort();
+}
+
+async function pinLinuxRuntime(files: readonly string[]) {
+  const handles: FileHandle[] = [];
+  const close = async (): Promise<void> => {
+    const outcomes = await Promise.allSettled(handles.map((handle) => handle.close()));
+    if (outcomes.some((outcome) => outcome.status === 'rejected'))
+      throw new Error('A Linux confinement runtime handle could not be closed.');
+  };
+  try {
+    for (const file of files) {
+      const handle = await open(await realpath(file), LINUX_OPEN_PATH);
+      handles.push(handle);
+      const info = await handle.stat({ bigint: true });
+      if (
+        !info.isFile() ||
+        (info.mode & 0o022n) !== 0n ||
+        (info.uid !== 0n && info.uid !== BigInt(process.getuid?.() ?? -1))
+      )
+        throw new Error('The Linux confinement runtime path could not be verified.');
+    }
+    return {
+      mounts: files.map((path, index) => ({ path, fd: index + 4 })),
+      fds: handles.map((handle) => handle.fd),
+      close,
+    };
+  } catch (cause) {
+    await close();
+    throw cause;
+  }
+}
+
 async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | undefined> {
   const root = await realpath(
     await mkdtemp(join(process.platform === 'linux' ? '/var/tmp' : tmpdir(), 'relavium-probe-')),
@@ -628,7 +641,7 @@ async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | u
     });
     const address = listener.address();
     if (address === null || typeof address === 'string') return 'probe-failed';
-    const wrapped = await buildLaunch(backend, { root: workspace, home }, scratch, {
+    const command = {
       executable: await realpath(process.execPath),
       args: [
         '-e',
@@ -641,7 +654,62 @@ async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | u
       ],
       cwd: workspace,
       env: { HOME: home, PATH: '/usr/bin:/bin', LANG: 'C' },
-    });
+    };
+    if (backend.mechanism === 'bubblewrap') {
+      const [lower, runtimeFiles] = await Promise.all([
+        prepareLinuxLowerTree(workspace, join(root, 'lower')),
+        linuxProbeRuntime(work, command.executable),
+      ]);
+      const upper = join(root, 'upper');
+      const workDirectory = join(root, 'work');
+      await Promise.all([mkdir(upper, { mode: 0o700 }), mkdir(workDirectory, { mode: 0o700 })]);
+      const pinned = await pinLinuxRuntime(runtimeFiles);
+      try {
+        const wrapped: ConfinedLaunch = {
+          executable: backend.executable,
+          mechanism: backend.mechanism,
+          runtimeFds: pinned.fds,
+          args: linuxOverlayArgs(
+            {
+              workspace,
+              lower: lower.directory,
+              upper,
+              work: workDirectory,
+              scratch,
+              runtimeFiles: pinned.mounts,
+              protectedPaths: [PROJECT_INSTRUCTION_FILE],
+            },
+            command,
+          ),
+          cwd: workspace,
+          env: isolatedEnvironment(command.env, scratch),
+        };
+        const result = await run(work, wrapped.executable, wrapped.args, wrapped);
+        if (
+          result.code === 0 &&
+          result.verified &&
+          result.stdout === 'confined' &&
+          result.stderr === ''
+        ) {
+          const changes = await inspectLinuxUpperTree(
+            lower,
+            upper,
+            (name) => name === PROJECT_INSTRUCTION_FILE,
+          );
+          if (
+            changes.length === 1 &&
+            changes[0]?.action === 'create' &&
+            changes[0].path === 'out' &&
+            changes[0].bytes.toString('utf8') === 'test'
+          )
+            return 'linux-publication-pending';
+        }
+        return linuxProbeFailure(result.stderr);
+      } finally {
+        await pinned.close();
+      }
+    }
+    const wrapped = buildLaunch(backend, { root: workspace, home }, scratch, command);
     const result = await run(work, wrapped.executable, wrapped.args, wrapped);
     if (
       result.code === 0 &&
@@ -650,18 +718,6 @@ async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | u
       result.stderr === ''
     )
       return undefined;
-    if (backend.mechanism === 'bubblewrap') {
-      const namespaceRefused =
-        /(?:permission|permitted|denied)[^\r\n]*(?:namespace|uid map)|(?:namespace|uid map)[^\r\n]*(?:permission|permitted|denied)/iu;
-      if (namespaceRefused.test(result.stderr)) return 'userns-denied';
-      if (/^bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted$/mu.test(result.stderr)) {
-        const restrict = await readFile(
-          '/proc/sys/kernel/apparmor_restrict_unprivileged_userns',
-          'utf8',
-        ).catch(() => '');
-        if (restrict.trim() === '1') return 'userns-denied';
-      }
-    }
     if (
       backend.mechanism === 'seatbelt' &&
       /^sandbox-exec: sandbox_apply: Operation not permitted$/mu.test(result.stderr)
@@ -672,6 +728,20 @@ async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | u
     if (listener.listening) await new Promise<void>((resolve) => listener.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
   }
+}
+
+async function linuxProbeFailure(stderr: string): Promise<Unavailable> {
+  const namespaceRefused =
+    /(?:permission|permitted|denied)[^\r\n]*(?:namespace|uid map)|(?:namespace|uid map)[^\r\n]*(?:permission|permitted|denied)/iu;
+  if (namespaceRefused.test(stderr)) return 'userns-denied';
+  if (/^bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted$/mu.test(stderr)) {
+    const restrict = await readFile(
+      '/proc/sys/kernel/apparmor_restrict_unprivileged_userns',
+      'utf8',
+    ).catch(() => '');
+    if (restrict.trim() === '1') return 'userns-denied';
+  }
+  return 'probe-failed';
 }
 
 interface Qualification {
@@ -694,6 +764,7 @@ export function createSessionConfinement(
     readonly nativeProcesses?: NativeProcessController | undefined;
     readonly extraInstructionPaths?: readonly string[];
     readonly discoveredInstructionPaths?: () => readonly string[];
+    readonly linuxFs?: () => Pick<FsCapability, 'prepareWrite' | 'prepareStructural'> | undefined;
   },
   candidateMechanisms?: ReadonlySet<Mechanism>,
 ): SessionConfinement {
@@ -706,6 +777,8 @@ export function createSessionConfinement(
   let candidate: Backend | undefined;
   let backend: Backend | undefined;
   let scratch: Promise<Scratch> | undefined;
+  let linuxWorkspace: ReturnType<typeof createLinuxWorkspace> | undefined;
+  const linuxRuntimes = new Map<string, Promise<readonly string[]>>();
   let closed = false;
 
   async function inspect(deadline: number): Promise<ConfinementState> {
@@ -733,7 +806,11 @@ export function createSessionConfinement(
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
     candidate = found;
     const issue = await probeBackend(found, work);
-    if (issue !== undefined) return unavailable(issue);
+    if (
+      issue !== undefined &&
+      !(issue === 'linux-publication-pending' && options.linuxFs?.()?.prepareWrite !== undefined)
+    )
+      return unavailable(issue);
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
     backend = found;
     return { kind: 'active', mechanism: found.mechanism, version: found.version };
@@ -813,7 +890,7 @@ export function createSessionConfinement(
     },
     /* Cached reads never start a subprocess. */
     peek,
-    wrap: async (command) => {
+    wrap: async (command, signal) => {
       if (closed || peek()?.kind !== 'active' || workspace === undefined || backend === undefined)
         throw new Error('Confinement is unavailable.');
       let launch: ConfinedLaunch;
@@ -839,19 +916,79 @@ export function createSessionConfinement(
             ...extraNames.flatMap((name) => [name.normalize('NFC'), name.normalize('NFD')]),
           ]),
         ];
-        launch = await buildLaunch(
-          backend,
-          workspace,
-          await verifyScratch(await scratch),
-          command,
-          paths,
-          suffixes,
-        );
+        const ownedScratch = await scratch;
+        const scratchPath = await verifyScratch(ownedScratch);
+        if (backend.mechanism === 'seatbelt') {
+          launch = buildLaunch(backend, workspace, scratchPath, command, paths, suffixes);
+        } else {
+          const fs = options.linuxFs?.();
+          const executable = await realpath(command.executable);
+          const node = await realpath(process.execPath);
+          if (fs === undefined || (executable !== node && executable !== '/usr/bin/git'))
+            throw new Error('The Linux runtime does not include the requested executable.');
+          let runtime = linuxRuntimes.get(command.executable);
+          if (runtime === undefined) {
+            runtime = linuxProbeRuntime(
+              { native, deadline: performance.now() + 3_000 },
+              executable,
+            );
+            linuxRuntimes.set(command.executable, runtime);
+          }
+          const runtimeFiles = [...new Set([...(await runtime), command.executable])];
+          const foldPath = (path: string): string =>
+            path.replaceAll('\\', '/').split('/').map(foldPathComponent).join('/');
+          const fixed = paths.map(foldPath);
+          const suffixRules = suffixes.map(foldPath);
+          const protects = (path: string): boolean => {
+            const folded = foldPath(path);
+            return (
+              folded.split('/').some((name) => name === '.git' || name === '.relavium') ||
+              fixed.some((name) => folded === name || folded.startsWith(`${name}/`)) ||
+              suffixRules.some(
+                (name) =>
+                  folded === name || folded.endsWith(`/${name}`) || folded.includes(`/${name}/`),
+              )
+            );
+          };
+          linuxWorkspace ??= createLinuxWorkspace(root, ownedScratch.anchor);
+          const pinned = await pinLinuxRuntime(runtimeFiles);
+          try {
+            const prepared = await linuxWorkspace.prepare({
+              command,
+              fs,
+              signal,
+              runtimeFiles: pinned.mounts,
+              protects,
+              scratch: scratchPath,
+            });
+            launch = {
+              ...prepared,
+              executable: backend.executable,
+              mechanism: backend.mechanism,
+              runtimeFds: pinned.fds,
+              cwd: command.cwd,
+              env: isolatedEnvironment(command.env, scratchPath),
+              cleanup: async () => {
+                try {
+                  await prepared.cleanup();
+                } finally {
+                  await pinned.close();
+                }
+              },
+            };
+          } catch (cause) {
+            await pinned.close();
+            throw cause;
+          }
+        }
       } catch (cause) {
-        stopped('workspace-protection');
+        if (signal?.aborted !== true) stopped('workspace-protection');
         throw cause;
       }
-      if (closed || peek()?.kind !== 'active') throw new Error('Confinement is unavailable.');
+      if (closed || peek()?.kind !== 'active') {
+        await launch.cleanup?.();
+        throw new Error('Confinement is unavailable.');
+      }
       return launch;
     },
     startFailed: () => {
