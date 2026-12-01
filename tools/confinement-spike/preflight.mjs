@@ -43,6 +43,7 @@ const pathRefused = new Set(['EACCES', 'EPERM', 'EROFS']);
 const networkRefused = new Set(['EACCES', 'EPERM', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH']);
 const namespaceRefused =
   /(?:permission|permitted|denied)[^\r\n]*(?:namespace|uid map)|(?:namespace|uid map)[^\r\n]*(?:permission|permitted|denied)/iu;
+const apparmorLoopbackRefused = /^bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted$/mu;
 
 function run(executable, args, options) {
   return new Promise((resolve) => {
@@ -180,10 +181,15 @@ async function main(report) {
         report.wrapperVersion = version.stdout.trim();
     }
     if (!matchesExitFixture(launch)) {
+      const userNamespaceDenied =
+        process.platform === 'linux' &&
+        (namespaceRefused.test(launch.stderr) ||
+          (report.apparmorRestrictsUserNamespaces === '1' &&
+            apparmorLoopbackRefused.test(launch.stderr)));
       const reason =
         launch.exit === 'ENOENT'
           ? 'binary-missing'
-          : process.platform === 'linux' && namespaceRefused.test(launch.stderr)
+          : userNamespaceDenied
             ? 'userns-denied'
             : 'launch-or-exit-fidelity';
       report.wrapperExit = launch.exit ?? null;
