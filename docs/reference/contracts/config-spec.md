@@ -659,7 +659,7 @@ keychain. For an intentional link, edit the operator-chosen referent manually.
 
 ## Proposed instruction, notes, skills, undo and prompt-cache settings — MVP-5
 
-**MVP-5 settings.** ADR-0149 and ADR-0150 were accepted on 2026-11-30. The remaining ADRs in this section are Proposed.
+**MVP-5 settings.** ADR-0149 through ADR-0155 are Accepted. Confinement and reviewer settings remain Proposed.
 The settings are owned by
 [0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) (context region),
 [0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) (prompt caching),

@@ -1013,7 +1013,7 @@ Provider keys are read from the **OS keychain** exactly as for `relavium run` â€
 
 ## Proposed instruction consent, notices, Notes, undo and type-ahead â€” MVP-5
 
-**Proposed design, unshipped â€” 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Decided by the Proposed ADRs
+**MVP-5 session behavior.** The request region, instruction files, Notes, auto policy and undo are implemented on `development`. The decisions are
 [0149 (the labelled context region)](../../decisions/0149-the-model-request-has-a-labelled-context-region.md),
 [0151 (instruction files)](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md),
 [0153 (Notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md),
@@ -1021,13 +1021,13 @@ Provider keys are read from the **OS keychain** exactly as for `relavium run` â€
 [0155 (undo)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
 [0156 (OS confinement)](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md),
 [0157 (the type-ahead queue)](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) and
-[0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md); Proposed, not yet accepted by the maintainer.
+[0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md).
+Confinement, type-ahead and the reviewer are Proposed.
 Planned in the [MVP-5 plan](../../roadmap/phases/mvp-5.md) and its unit plans
 [3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md), [4](../../roadmap/phases/mvp-5/unit-4-notes.md),
 [5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md), [6](../../roadmap/phases/mvp-5/unit-6-undo.md),
 [7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md), [8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) and
-[9](../../roadmap/phases/mvp-5/unit-9-reviewer.md). **Nothing here is built and nothing was run**; the sections above describe
-current behaviour. This section is the **session's side** of the milestone: when the context is built and what the person sees and keys
+[9](../../roadmap/phases/mvp-5/unit-9-reviewer.md). This section describes when the context is built and what the person sees and keys
 at each point. What the files, Notes and skills *are* is [instruction-files.md](instruction-files.md), [notes.md](notes.md) and
 [skills.md](skills.md); what a card asks is [command-permissions.md](command-permissions.md); the status segments and the new keys' glyphs
 are [surface-language.md](surface-language.md). Names marked *(proposed â€” OD-CSn)* are the smallest reasonable choice where the decisions are silent;

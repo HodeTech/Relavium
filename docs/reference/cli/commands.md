@@ -1520,7 +1520,7 @@ recovery, and the finite process-exit restoration net grants no cleanup ACK.
 
 ## Proposed instruction, notes, skills, undo and one-shot entry points — MVP-5
 
-**Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Decided by the Proposed ADRs
+**MVP-5 CLI commands.** Instruction, Notes, skills and undo commands are implemented on `development`. The decisions are
 [0149 (the labelled context region)](../../decisions/0149-the-model-request-has-a-labelled-context-region.md),
 [0151 (instruction files)](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md),
 [0152 (skills)](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md),
@@ -1529,17 +1529,16 @@ recovery, and the finite process-exit restoration net grants no cleanup ACK.
 [0155 (undo)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
 [0156 (OS confinement)](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md),
 [0157 (the type-ahead queue)](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) and
-[0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md); Proposed, not yet
-accepted by the maintainer. Planned in the [MVP-5 plan](../../roadmap/phases/mvp-5.md) and its unit plans:
+[0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md).
+The Unit 7 entry points, Unit 8 confinement behavior and Unit 9 reviewer are Proposed. See the
+[MVP-5 plan](../../roadmap/phases/mvp-5.md) and its unit plans:
 [3 (instruction files)](../../roadmap/phases/mvp-5/unit-3-instruction-files.md),
 [4 (Notes)](../../roadmap/phases/mvp-5/unit-4-notes.md),
 [5 (skills and rules)](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md),
 [6 (undo)](../../roadmap/phases/mvp-5/unit-6-undo.md),
 [7 (input and entry)](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md),
 [8 (OS confinement)](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) and
-[9 (the reviewer)](../../roadmap/phases/mvp-5/unit-9-reviewer.md). **Nothing below is built and nothing was
-run**: every earlier section of this page describes current behaviour until a unit lands, and every number here is a
-target to be confirmed by the milestone's offline harness. This section owns the **grammar, the registry rows, the
+[9 (the reviewer)](../../roadmap/phases/mvp-5/unit-9-reviewer.md). This section owns the **grammar, the registry rows, the
 flags and the exit codes**; the behaviour behind each command is owned by [instruction-files.md](instruction-files.md),
 [notes.md](notes.md), [skills.md](skills.md), [command-permissions.md](command-permissions.md) and
 [chat-session.md](chat-session.md), and is linked, not copied. Names marked *(proposed — OD-CMn)* are this section's

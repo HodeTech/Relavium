@@ -993,8 +993,8 @@ a future feature, not an implemented or exercised mapping producer in this wave.
 
 ## Proposed registry and host additions — MVP-5
 
-The typed Git read capability, prepared process facts, decision labels and Notes delegates described here are
-implemented on `development`. The remaining additions follow their owning units. The tool arguments and approval behavior are in
+The typed Git read capability, prepared process facts, decision labels, Notes and skills delegates, and prepared
+structural operations are implemented on `development`. The confinement hint remains Proposed. The tool arguments and approval behavior are in
 [built-in-tools.md](built-in-tools.md#notes-skills-git-inspection-and-planned-file-structure-tools--mvp-5). The
 decisions are [ADR-0155 (file changes are snapshotted and can be undone)](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
 [ADR-0154 (the policy of asking in auto)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md),
