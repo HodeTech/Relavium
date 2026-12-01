@@ -1820,3 +1820,35 @@ the Seatbelt candidate. The Ubuntu runs confirmed the expected unavailable
 result for their packaged wrapper. The [repository CI run](https://github.com/HodeTech/Relavium/actions/runs/46677897486)
 was pending at this checkpoint. Unit 8 and both production qualification
 records remain open.
+
+### U8 Debian ext4 publication and local process checks
+
+Two fresh Debian 13 ARM64 guests ran the `a5b37c9c` candidate without external
+network access. The guests used Linux `6.12.118+deb13-cloud-arm64`, Bubblewrap
+`0.12.0`, Node `24.22.3` and the source-bound `aarch64-unknown-linux-gnu`
+native writer. The unprivileged candidate ran against ext4 in `/var/tmp`.
+Both runs verified an empty plan, updated an existing file, created a file
+inside an existing subdirectory, and preserved the unchanged sibling. A mixed
+plan with an unsupported directory creation left the host files untouched.
+A separate guest run on tmpfs returned `workspace-write-unverified`.
+
+With the checked writer and 5,000 files, each guest ran 40 paired no-output
+Node samples. Added warm p95 was 39.11 ms and 38.60 ms. The first invocations
+took 646.12 ms and 651.84 ms. The formal G3 measurement uses `true` and the
+repetitions and environments in the [acceptance plan](unit-8-os-confinement.md#31-phase-0--the-spike).
+
+On the second guest and on macOS ARM64 build `26A434`, the candidate preserved
+six sampled exit codes, capped stdout at 1 MiB, joined the sampled timed-out
+and aborted children, and completed 16 concurrent no-output calls. These
+process checks cover a subset of G4. Linux compatibility beyond the current
+Node and system Git executables, the remaining platform evidence and the
+installed CLI checks still gate qualification.
+
+During the repository CI run above, the hosted macOS consumer was cancelled
+before reporting steps. A local ARM64 macOS install verified the exact Actions
+tarball, all 160 installed files and the installed command's `--help` and
+`--version` with Node `24.22.3`. The hosted consumer still needs a receipt.
+Two filesystem controls stopped at a declared inventory of 45 tests after
+`f4a7b3dc` added the 46th write-marks case. The local correction aligns both
+declarations (`60c52aad`). All 46 tests and the 1,194 acceptance-tool tests
+passed locally. Hosted CI has yet to exercise the correction.
