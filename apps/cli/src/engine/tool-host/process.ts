@@ -643,11 +643,13 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
         // unref'd: we await actual close. Windows instead admits the verified taskkill facility first.
         detached: process.platform !== 'win32',
       });
-    } catch {
+    } catch (cause) {
       native.abandon();
       if (opts.confinement !== undefined) {
         opts.confinement.startFailed();
         reject(new ToolPreparationError('confinement_start_failed'));
+      } else if (opts.toolchainRelease === true) {
+        reject(new ToolPreparationError('confinement_release_preparation_failed', { cause }));
       } else reject(new ProcessCapabilityError('the command could not be started'));
       return;
     }
@@ -714,7 +716,13 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
         finish(() => {
           // POSIX cancellation reports a null code; Windows taskkill reports a nonzero native exit code.
           // An already observed exit never starts timeout cancellation, and natural success keeps code 0.
-          if (aborted) {
+          if (opts.toolchainRelease === true && failed && !spawned) {
+            reject(
+              new ToolPreparationError(
+                aborted ? 'confinement_start_cancelled' : 'confinement_release_preparation_failed',
+              ),
+            );
+          } else if (aborted) {
             reject(new ProcessCapabilityError('the command was aborted'));
           } else if (failed) {
             if (opts.confinement !== undefined) {

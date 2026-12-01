@@ -15,6 +15,7 @@ import {
   ProcessCapabilityError,
   ProcessDeniedError,
 } from './process.js';
+import { LinuxToolchainUnavailableError } from './confinement/state.js';
 
 vi.mock('node:child_process', { spy: true });
 const native = await vi.importActual<typeof import('node:child_process')>('node:child_process');
@@ -150,6 +151,42 @@ describe('native child resource lifetime after an error (ADR-0103)', () => {
     expect(error).toMatchObject({ message: 'the command failed to run' });
     expect(closed).toBe(true);
   });
+
+  it.each(['throws', 'closes'] as const)(
+    'reports an approved toolchain release that never spawned when native startup %s',
+    async (failure) => {
+      const state = { kind: 'active', mechanism: 'bubblewrap', version: 'fixture' } as const;
+      const capability = createNodeProcessCapability({
+        workspaceDir: workspace,
+        confinement: {
+          detect: () => Promise.resolve(state),
+          peek: () => state,
+          wrap: () => Promise.reject(new LinuxToolchainUnavailableError('Fixture runtime.')),
+          startFailed: vi.fn(),
+          close: () => Promise.resolve(),
+        },
+      });
+      const command = await capability.prepareCommand?.(process.execPath, ['-e', ''], {}, {});
+      if (command === undefined) throw new Error('Expected prepared command.');
+      let closed = false;
+      vi.mocked(spawn).mockImplementationOnce((_command, args, options) => {
+        if (failure === 'throws') throw new Error('Native spawn refused.');
+        const child = native.spawn(join(workspace, 'absent-executable'), args, options);
+        child.once('close', () => {
+          closed = true;
+        });
+        return child;
+      });
+      await expect(
+        command.dispatch(undefined, {
+          kind: 'require',
+          offerToolchainRelease: () => Promise.resolve('approve'),
+        }),
+      ).rejects.toMatchObject({ reason: 'confinement_release_preparation_failed' });
+      expect(closed).toBe(failure === 'closes');
+      expect(spawn).toHaveBeenCalledOnce();
+    },
+  );
 
   // The child's own `close` event cannot pin the owner join: the capability's handler only runs after it, so
   // a publication that skipped `reservation.whenClosed` would still see a closed child (and, on POSIX with
