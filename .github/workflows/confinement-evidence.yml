@@ -67,6 +67,14 @@ jobs:
       - name: Measure the isolated Linux workspace prototype
         if: matrix.runner == 'ubuntu-22.04'
         run: node tools/confinement-spike/linux-workspace.mjs > "$RUNNER_TEMP/confinement-linux-workspace.json"
+      - name: Compare macOS command launcher profiles
+        if: runner.os == 'macOS'
+        env:
+          RELAVIUM_CONFINEMENT_EVIDENCE: '1'
+        run: >-
+          RELAVIUM_CONFINEMENT_LAUNCHERS_REPORT="$RUNNER_TEMP/confinement-macos-launchers.json"
+          pnpm --filter relavium exec vitest run
+          src/engine/tool-host/confinement/macos-launchers.evidence.test.ts
       - name: Upload the integrated smoke report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -74,6 +82,14 @@ jobs:
           name: confinement-integrated-${{ matrix.runner }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/confinement-integrated.json
           if-no-files-found: warn
+          retention-days: 7
+      - name: Upload the macOS command launcher report
+        if: always() && runner.os == 'macOS'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b3886f43607fa02 # v4.6.2
+        with:
+          name: confinement-launchers-${{ matrix.runner }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/confinement-macos-launchers.json
+          if-no-files-found: error
           retention-days: 7
       - name: Upload the Linux workspace prototype report
         if: matrix.runner == 'ubuntu-22.04'
