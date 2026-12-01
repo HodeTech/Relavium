@@ -147,6 +147,7 @@ async function readExact(
 interface WalkOptions {
   readonly signal?: AbortSignalLike | undefined;
   readonly excludes?: (path: string) => boolean;
+  readonly authorize?: (info: BigIntStats) => boolean;
   readonly fileBatch?: number;
   readonly directory: (path: string, info: BigIntStats, handle: FileHandle) => void | Promise<void>;
   readonly file: (path: string, handle: FileHandle, info: BigIntStats) => void | Promise<void>;
@@ -166,7 +167,8 @@ async function walk(root: string, options: WalkOptions): Promise<void> {
       throwIfAborted(options.signal, 'Confinement workspace verification cancelled.');
       if (depth > MAX_DEPTH) throw unverified();
       const before = await handle.stat({ bigint: true });
-      if (!before.isDirectory() || before.dev !== device) throw unverified();
+      if (!before.isDirectory() || before.dev !== device || options.authorize?.(before) === false)
+        throw unverified();
       const anchored = descriptorPath(handle);
       await options.directory(path, before, handle);
       const loadChild = async (
@@ -187,7 +189,8 @@ async function walk(root: string, options: WalkOptions): Promise<void> {
             !info.isFile() ||
             info.dev !== device ||
             info.nlink !== 1n ||
-            info.size > MAX_FILE_BYTES
+            info.size > MAX_FILE_BYTES ||
+            options.authorize?.(info) === false
           )
             throw unverified();
           bytes += Number(info.size);
@@ -237,6 +240,7 @@ export async function prepareLinuxLowerTree(
   directory: string,
   signal?: AbortSignalLike,
   excludes?: (absolutePath: string) => boolean,
+  authorize?: (info: BigIntStats) => boolean,
 ): Promise<LinuxLowerTree> {
   const excluded = (absolutePath: string): boolean =>
     isSensitiveReadPath(absolutePath) || excludes?.(absolutePath) === true;
@@ -247,6 +251,7 @@ export async function prepareLinuxLowerTree(
     await walk(source, {
       signal,
       excludes: (path) => excluded(join(source, path)),
+      ...(authorize === undefined ? {} : { authorize }),
       fileBatch: 8,
       directory: async (path, version) => {
         const target = join(directory, path);

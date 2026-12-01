@@ -7,6 +7,11 @@ export interface LinuxRuntimeMount {
   readonly fd: number;
 }
 
+export interface LinuxRuntimeAlias {
+  readonly path: string;
+  readonly target: string;
+}
+
 export interface LinuxOverlayLayout {
   readonly workspace: string;
   readonly lower: string;
@@ -28,6 +33,7 @@ export function linuxOverlayArgs(
   layout: LinuxOverlayLayout,
   command: { readonly executable: string; readonly args: readonly string[]; readonly cwd: string },
   readOnlyLayers?: readonly [number, number, number],
+  runtimeAlias?: LinuxRuntimeAlias,
 ): string[] {
   const { workspace, lower, upper, work, scratch } = layout;
   const storage = [lower, upper, work, scratch];
@@ -49,12 +55,22 @@ export function linuxOverlayArgs(
       !isAbsolute(path) ||
       path === '/' ||
       isWithinFsRoot(workspace, path) ||
+      isWithinFsRoot(path, workspace) ||
       !Number.isSafeInteger(fd) ||
       fd < 4
     )
       throw new Error('The Linux confinement runtime path could not be verified.');
     return ['--ro-bind-fd', String(fd), path];
   });
+  if (
+    runtimeAlias !== undefined &&
+    (!isAbsolute(runtimeAlias.path) ||
+      isWithinFsRoot(workspace, runtimeAlias.path) ||
+      isWithinFsRoot(runtimeAlias.path, workspace) ||
+      !isAbsolute(runtimeAlias.target) ||
+      !layout.runtimeFiles.some(({ path }) => isWithinFsRoot(path, runtimeAlias.target)))
+  )
+    throw new Error('The Linux confinement runtime alias could not be verified.');
   const protectedPaths = layout.protectedPaths.flatMap((path) => {
     if (
       isAbsolute(path) ||
@@ -83,6 +99,7 @@ export function linuxOverlayArgs(
     '--tmpfs',
     '/run',
     ...readonlyFiles,
+    ...(runtimeAlias === undefined ? [] : ['--symlink', runtimeAlias.target, runtimeAlias.path]),
     '--overlay-src',
     lower,
     '--overlay',

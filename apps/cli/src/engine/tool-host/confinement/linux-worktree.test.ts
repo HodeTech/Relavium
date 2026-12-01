@@ -94,6 +94,16 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     ).rejects.toThrow('could not be verified');
   });
 
+  it('discards a runtime input tree when a member fails its source authority check', async () => {
+    const authorize = vi.fn((info: { readonly isDirectory: () => boolean }) => info.isDirectory());
+    await expect(
+      prepareLinuxLowerTree(source, lower, undefined, undefined, authorize),
+    ).rejects.toThrow('could not be verified');
+    expect(authorize).toHaveBeenCalledTimes(2);
+    await expect(lstat(lower)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(join(source, 'source.txt'), 'utf8')).resolves.toBe('fixture');
+  });
+
   it('requires metadata agreement for both the upper root and its regular output', async () => {
     const tree = await prepareLinuxLowerTree(source, lower);
     await writeFile(join(upper, 'result.txt'), 'fixture');
@@ -504,5 +514,32 @@ describe('Linux overlay mount layout', () => {
     expect(() =>
       linuxOverlayArgs({ ...storage, runtimeFiles: [{ path: '/', fd: 4 }] }, command),
     ).toThrow('could not be verified');
+  });
+
+  it('binds a runtime tree before creating its launcher alias and refuses overlapping paths', () => {
+    const runtimeFiles = [{ path: '/usr/local/lib/node_modules/npm', fd: 4 }];
+    const alias = {
+      path: '/usr/local/bin/npm',
+      target: '/usr/local/lib/node_modules/npm/bin/npm-cli.js',
+    };
+    const args = linuxOverlayArgs({ ...storage, runtimeFiles }, command, undefined, alias);
+    const mount = args.indexOf('--ro-bind-fd');
+    expect(args.slice(mount, mount + 6)).toEqual([
+      '--ro-bind-fd',
+      '4',
+      runtimeFiles[0]?.path,
+      '--symlink',
+      alias.target,
+      alias.path,
+    ]);
+    expect(() =>
+      linuxOverlayArgs({ ...storage, runtimeFiles }, command, undefined, {
+        ...alias,
+        path: '/work/project/npm',
+      }),
+    ).toThrow('runtime alias could not be verified');
+    expect(() =>
+      linuxOverlayArgs({ ...storage, runtimeFiles: [{ path: '/work', fd: 4 }] }, command),
+    ).toThrow('runtime path could not be verified');
   });
 });

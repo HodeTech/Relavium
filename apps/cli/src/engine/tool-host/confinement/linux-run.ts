@@ -12,6 +12,7 @@ import {
   LINUX_OBSERVER_MOUNTS,
   linuxOverlayArgs,
   type LinuxOverlayLayout,
+  type LinuxRuntimeAlias,
   type LinuxRuntimeMount,
 } from './linux-overlay.js';
 import { publishLinuxChanges } from './linux-publication.js';
@@ -135,6 +136,7 @@ export function createLinuxWorkspace(
       };
       readonly scratch: string;
       readonly runtimeFiles: readonly LinuxRuntimeMount[];
+      readonly runtimeAlias?: LinuxRuntimeAlias;
       readonly protects: (path: string) => boolean;
       readonly inspect: LinuxOverlayInspection;
       readonly observe: (
@@ -178,7 +180,7 @@ export function createLinuxWorkspace(
           runtimeFiles: input.runtimeFiles,
           protectedPaths,
         };
-        const args = linuxOverlayArgs(layout, input.command);
+        const args = linuxOverlayArgs(layout, input.command, undefined, input.runtimeAlias);
         const layers = await pinLinuxLayers(layout);
         custody = layers;
 
