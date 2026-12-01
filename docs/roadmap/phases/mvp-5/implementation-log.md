@@ -1852,3 +1852,31 @@ Two filesystem controls stopped at a declared inventory of 45 tests after
 `f4a7b3dc` added the 46th write-marks case. The local correction aligns both
 declarations (`60c52aad`). All 46 tests and the 1,194 acceptance-tool tests
 passed locally. Hosted CI has yet to exercise the correction.
+
+### U8 macOS compatibility through the process host
+
+The `089667b4` tree ran V01–V20 through `prepareCommand` and `dispatch`
+on macOS ARM64 build `26A434` with Node `24.22.3`. All 20 pairs matched
+on exit code, normalized stdout and stderr, and the recursive set of newly
+created workspace files. Each pair rebuilt its fixture at the same path so
+path-derived cache keys could be compared. Normalization folded paths, ANSI
+and timing fields, including Jest's optional per-test durations. The offline
+setup used the existing package-manager caches, direct Xcode tool binaries,
+the installed Rust toolchain with Clippy, and explicit SDK selection.
+
+A separate replay used the stock `/usr/bin/make` and `/usr/bin/git` launchers.
+For V18–V20 the exit codes, stdout and files matched, and confined stderr
+included Xcode launcher warnings. Record those rows as differences for that
+launcher profile. The typed Git host with `/usr/bin/git` still returned the
+same status and log output for the test repository. These observations cover
+one development host. The hosted profiles and the full G2 result remain open.
+
+On that host, 200 alternating pairs per target measured an added warm p95 of
+8.14 ms for `/usr/bin/true` and 8.85 ms for Node. The first confined `true`
+dispatch after detection had a 12.34 ms median across ten fresh processes
+and 61.02 ms including the initial detection and command setup. Detection
+on its own had a 47.66 ms median and 71.69 ms p95 across 20 fresh processes.
+These measurements cover host dispatch on the local positive profile.
+
+In the [repository CI recheck](https://github.com/HodeTech/Relavium/actions/runs/46688412896),
+all three filesystem shards and the installed CLI consumer gate passed.
