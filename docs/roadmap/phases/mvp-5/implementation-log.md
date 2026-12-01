@@ -1134,3 +1134,40 @@ fresh review rounds and the separate D64 security sitting.
 The spike checks checked native publication, exact binary restore, equivalent security metadata,
 object identity, platform limitations, and the original 5 ms p95 reference target. Its results
 belong below this design record.
+
+### U6 native discovery
+
+The existing compiled addon on macOS arm64/APFS and Linux arm64 (unprivileged Debian Bookworm
+container) published the same non-UTF-8 byte fixture twice through the new-file path. Mode, uid
+and gid were equal for the same creation profile. A changed original mode failed that comparison
+after recreation. A prepared overwrite also refused a distinct replacement with identical bytes
+on both hosts. This confirms byte support and the need to verify a deleted file's profile
+independently of its bytes.
+
+The direct two-directory syscall fixture used pinned directories, an occupied destination,
+then a vacant destination and a reverse move. macOS `renameatx_np(RENAME_EXCL)` and Linux
+`renameat2(RENAME_NOREPLACE)` preserved the original inode, mode and link count on move and
+reverse. Rejection preserved both entries when the destination existed. The case-only APFS
+fixture checked the actual directory spelling after the exclusive operation and the same inode
+after the reverse. The Linux fixture was case-sensitive. These were primitive probes, separate
+from the host admission and recovery tests still needed. No native Windows runtime or
+power-loss behavior was exercised.
+
+The durability fixture created and wrote an exclusive temporary image, published its name,
+synced the file, containing directory and intent journal before the measured capture boundary,
+then appended and synced a settlement. After 20 warm-ups each cell had 1,000 samples.
+
+| Platform and capture path | Image sizes | Capture p95 (ms) | Capture + settlement p95 (ms) |
+|---|---|---|---|
+| macOS APFS, Node FileHandle.sync control | 1 KiB / 64 KiB / 1 MiB | 12.395 / 12.510 / 12.718 | 16.518 / 16.681 / 16.642 |
+| macOS APFS, plain native fsync | 1 KiB / 64 KiB / 1 MiB | 0.168 / 0.298 / 0.278 | 0.195 / 0.320 / 0.306 |
+| Linux arm64 overlayfs, plain native fsync sequential control | 1 KiB / 64 KiB / 1 MiB | 6.868 / 8.794 / 8.405 | 9.185 / 11.779 / 10.745 |
+| Linux arm64 overlayfs, concurrent plain native fsync | 1 KiB / 64 KiB / 1 MiB | 2.663 / 4.045 / 4.287 | 4.051 / 5.255 / 5.875 |
+
+A separate macOS 200-sample control on an already-open file measured p95 0.025 / 0.130 ms
+for `write + fsync` at 1 KiB / 1 MiB, and 3.900 / 4.060 ms for `write + F_FULLFSYNC`.
+[libuv 1.52.1's Apple fsync path](https://github.com/libuv/libuv/blob/v1.52.1/src/unix/fs.c)
+tries `F_FULLFSYNC` first, which explains why the Node control measures a different barrier.
+Proceed with the ADR's plain process-crash barrier and join all capture flushes before
+workspace publication. Keep the 5 ms p95 target for integrated capture and report settlement
+separately. The probe does not measure journal validation, owner claims or end-to-end CLI cost.
