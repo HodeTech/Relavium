@@ -58,52 +58,106 @@ function context(
 }
 
 describe('an allowlist miss under an approval regime reaches the host (ADR-0118 §1)', () => {
-  it('discards an attempt that provably did not start under confinement', async () => {
-    let dispatches = 0;
+  it.each(['confinement_start_failed', 'confinement_start_cancelled'] as const)(
+    'discards an attempt that provably did not start under confinement (%s)',
+    async (reason) => {
+      let dispatches = 0;
+      const host: ToolHost = {
+        process: {
+          spawn: () => Promise.reject(new Error('Expected prepared command dispatch.')),
+          prepareCommand: () =>
+            Promise.resolve({
+              facts: { cwd: '/fixture', executableTrusted: true, operands: 'admitted' },
+              dispatch: (_signal, disposition) => {
+                dispatches += 1;
+                if (disposition?.kind === 'require')
+                  return Promise.reject(new ToolPreparationError(reason));
+                return Promise.resolve({
+                  exitCode: 0,
+                  stdout: 'released',
+                  stderr: '',
+                  durationMs: 1,
+                });
+              },
+            }),
+        },
+      };
+      const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host });
+      const command = call('cat', ['fixture']);
+      const initial = context([], () =>
+        Promise.resolve({
+          outcome: 'approve',
+          commandDisposition: { kind: 'require' },
+        }),
+      );
+      await expect(registry.dispatch(command, initial)).rejects.toMatchObject(
+        reason === 'confinement_start_cancelled'
+          ? { code: 'cancelled' }
+          : {
+              recoverable: true,
+              retryable: false,
+              message: 'The command was not run: OS confinement could not start.',
+            },
+      );
+      await registry.dispatch(command, {
+        ...initial,
+        approval: {
+          confirm: () =>
+            Promise.resolve({
+              outcome: 'approve',
+              commandDisposition: { kind: 'release' },
+            }),
+        },
+      });
+      expect(dispatches).toBe(2);
+    },
+  );
+
+  it('rechecks trusted host admission after an escalation approval', async () => {
+    let admitted = true;
+    let reran = false;
+    const initial = context([], () =>
+      Promise.resolve({
+        outcome: 'approve',
+        commandDisposition: {
+          kind: 'require',
+          offerRelease: () => {
+            admitted = false;
+            return Promise.resolve(true);
+          },
+        },
+      }),
+    );
+    const confinedResult = { exitCode: 1, stdout: '', stderr: 'fixture', durationMs: 1 };
     const host: ToolHost = {
       process: {
         spawn: () => Promise.reject(new Error('Expected prepared command dispatch.')),
         prepareCommand: () =>
           Promise.resolve({
             facts: { cwd: '/fixture', executableTrusted: true, operands: 'admitted' },
-            dispatch: (_signal, disposition) => {
-              dispatches += 1;
-              if (disposition?.kind === 'require')
-                return Promise.reject(new ToolPreparationError('confinement_start_failed'));
-              return Promise.resolve({
-                exitCode: 0,
-                stdout: 'released',
-                stderr: '',
-                durationMs: 1,
-              });
+            dispatch: async (_signal, disposition) => {
+              if (disposition?.kind !== 'require')
+                throw new Error('Expected required confinement.');
+              if (await disposition.offerRelease?.(confinedResult)) {
+                disposition.beforeRelease?.();
+                reran = true;
+              }
+              return confinedResult;
             },
           }),
       },
     };
     const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host });
-    const command = call('cat', ['fixture']);
-    const initial = context([], () =>
-      Promise.resolve({
-        outcome: 'approve',
-        commandDisposition: { kind: 'require' },
+    await expect(
+      registry.dispatch(call('cat', ['fixture']), {
+        ...initial,
+        beforeDispatch: () => {
+          if (!admitted) throw new Error('Live admission expired.');
+        },
       }),
-    );
-    await expect(registry.dispatch(command, initial)).rejects.toMatchObject({
-      recoverable: true,
-      retryable: false,
-      message: 'The command was not run: OS confinement could not start.',
-    });
-    await registry.dispatch(command, {
-      ...initial,
-      approval: {
-        confirm: () =>
-          Promise.resolve({
-            outcome: 'approve',
-            commandDisposition: { kind: 'release' },
-          }),
-      },
-    });
-    expect(dispatches).toBe(2);
+    ).rejects.toMatchObject({ recoverable: false, retryable: false });
+    expect(admitted).toBe(false);
+    expect(reran).toBe(false);
   });
 
   it('asks with the exact argv and commandAdmitted false, and runs the command when the host approves', async () => {

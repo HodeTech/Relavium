@@ -414,6 +414,8 @@ export type CommandDisposition =
       readonly onConfined?: () => void;
       /** Ask for a fresh one-time release after this invocation has finished confined. */
       readonly offerRelease?: (result: ProcessResult) => Promise<boolean>;
+      /** Recheck host dispatch admission immediately before an approved rerun. */
+      readonly beforeRelease?: (() => void) | undefined;
     };
 
 export interface PreparedCommand {

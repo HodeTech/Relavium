@@ -284,6 +284,7 @@ export type ToolPreparationReason =
   | 'structural_in_use'
   | 'permission_state_unavailable'
   | 'confinement_start_failed'
+  | 'confinement_start_cancelled'
   | 'structural_unavailable';
 export class ToolPreparationError extends RelaviumError {
   override readonly name = 'ToolPreparationError';
@@ -294,13 +295,15 @@ export class ToolPreparationError extends RelaviumError {
         ? 'The operation was not applied: its undo copy could not be kept.'
         : reason === 'confinement_start_failed'
           ? 'The command was not run: OS confinement could not start.'
-          : reason === 'permission_state_unavailable'
-            ? 'The operation was not applied: the permission store could not protect the file change.'
-            : reason === 'structural_in_use'
-              ? 'The filesystem refused the operation because the target is in use or access is restricted.'
-              : reason === 'structural_unavailable'
-                ? 'The filesystem does not support this checked operation.'
-                : `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
+          : reason === 'confinement_start_cancelled'
+            ? 'The command was cancelled before it ran.'
+            : reason === 'permission_state_unavailable'
+              ? 'The operation was not applied: the permission store could not protect the file change.'
+              : reason === 'structural_in_use'
+                ? 'The filesystem refused the operation because the target is in use or access is restricted.'
+                : reason === 'structural_unavailable'
+                  ? 'The filesystem does not support this checked operation.'
+                  : `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
     );
   }
 }

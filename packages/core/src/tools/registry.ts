@@ -620,6 +620,24 @@ async function dispatch(
           prepared,
         );
         commandDisposition = decision?.commandDisposition;
+        if (commandDisposition !== undefined && preparedCommand === undefined)
+          throw new ToolExecutionError(
+            def.id,
+            'The approved command could not be prepared.',
+            undefined,
+            {
+              recoverable: true,
+              retryable: false,
+            },
+          );
+        if (commandDisposition?.kind === 'require' && commandDisposition.offerRelease !== undefined)
+          commandDisposition = {
+            ...commandDisposition,
+            beforeRelease: () => {
+              throwIfAborted(ctx, def.id);
+              ctx.beforeDispatch?.(def.id);
+            },
+          };
         onDispatchSucceeded = decision?.onDispatchSucceeded;
         onMutation = decision?.onMutation;
         beginMutation = decision?.beginMutation;
@@ -659,16 +677,6 @@ async function dispatch(
         try {
           if (prepared !== undefined) effectDispatched = true;
           dispatchStarted = true;
-          if (commandDisposition !== undefined && preparedCommand === undefined)
-            throw new ToolExecutionError(
-              def.id,
-              'The approved command could not be prepared.',
-              undefined,
-              {
-                recoverable: true,
-                retryable: false,
-              },
-            );
           const dispatched = takeMediaAttachment(
             await (preparedCommand !== undefined
               ? commandDisposition === undefined
@@ -691,7 +699,8 @@ async function dispatch(
           if (
             cause instanceof ToolPreparationError &&
             (prepared?.targets !== undefined ||
-              (cause.reason === 'confinement_start_failed' &&
+              ((cause.reason === 'confinement_start_failed' ||
+                cause.reason === 'confinement_start_cancelled') &&
                 preparedCommand !== undefined &&
                 commandDisposition?.kind === 'require'))
           ) {
@@ -699,6 +708,8 @@ async function dispatch(
             // mutation, including a native refusal that proves it never ran.
             if (tier !== undefined) await discardQuietly(ctx, def.id);
             effectDispatched = false;
+            if (cause.reason === 'confinement_start_cancelled')
+              throw new ToolCancelledError(def.id, cause);
             throw new ToolExecutionError(def.id, cause.message, undefined, {
               retryable: false,
               recoverable: true,
