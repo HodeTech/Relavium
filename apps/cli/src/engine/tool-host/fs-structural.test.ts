@@ -65,6 +65,45 @@ afterEach(async () => {
 
 describe('checked structural file tools', () => {
   it.skipIf(process.env['RELAVIUM_UNDO_TIMINGS'] !== '1')(
+    'measures checked apply while restoring 50 real files',
+    async () => {
+      const { workspace, undo, undoWorkspace, prepareWrite } = await fixture();
+      const names = Array.from({ length: 50 }, (_, index) => `apply-${index}.txt`);
+      try {
+        for (const name of names) {
+          await writeFile(join(workspace, name), 'the exact original\n');
+          const prepared = await prepareWrite({ kind: 'write', path: name, content: 'edited\n' });
+          try {
+            await prepared.execute();
+          } finally {
+            await prepared.release();
+          }
+        }
+        const plan = await planUndo(undo.readOnlyIndex, 1, undoWorkspace);
+        const times: number[] = [];
+        const result = await applyUndo(undo, plan, {
+          observe: undoWorkspace.observe,
+          apply: async (effect, image) => {
+            const start = performance.now();
+            const outcome = await undoWorkspace.apply(effect, image);
+            times.push(performance.now() - start);
+            return outcome;
+          },
+        });
+        expect(result).toMatchObject({ restored: 50, deleted: 0, skipped: 0 });
+        for (const name of names)
+          expect(await readFile(join(workspace, name), 'utf8')).toBe('the exact original\n');
+        expect(times).toHaveLength(50);
+        const p95 = times.sort((a, b) => a - b)[47];
+        if (p95 === undefined) throw new Error('Missing apply timing evidence.');
+        process.stdout.write(`Undo checked apply, 50 files, per-file p95 ${p95.toFixed(3)} ms\n`);
+      } finally {
+        await undo.close();
+      }
+    },
+  );
+
+  it.skipIf(process.env['RELAVIUM_UNDO_TIMINGS'] !== '1')(
     'checks 200 files and 20 MiB inside the preview budget',
     async () => {
       const { workspace, undo, undoWorkspace } = await fixture();

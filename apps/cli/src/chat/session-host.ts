@@ -143,12 +143,6 @@ const SESSION_DURABILITY_FAILURE =
  * unwired here, so `read_media` stays fail-closed.
  */
 
-const undoByContext = new WeakMap<ChatRequestContext, ChatUndo>();
-
-export function undoForReseat(context: ChatRequestContext | undefined): ChatUndo | undefined {
-  return context === undefined ? undefined : undoByContext.get(context);
-}
-
 export interface BuildChatSessionOptions {
   readonly notesConfig?: ResolvedNotesConfig;
   readonly undoConfig?: ResolvedUndoConfig | undefined;
@@ -501,6 +495,7 @@ type SessionRuntimeOptions = Pick<
 function buildSessionRuntime(
   opts: SessionRuntimeOptions & {
     readonly requestContextState?: ChatRequestContext;
+    readonly retainedUndo?: ChatUndo;
     readonly openingFromDisk?: boolean;
   },
   sessionId: string,
@@ -608,14 +603,19 @@ function buildSessionRuntime(
   // capability absence — the REPL activates the fail-closed `confirmAction` regime via `applyChatMode` (default
   // `ask` shows a card for every governed action; `plan` refuses them). Building it pins native filesystem identities, so we always assemble it for the policy
   // even when a test injects its own `toolHost` (e.g. a fail-closed `{}` for a capability-gap assertion).
-  const retainedUndo = undoForReseat(opts.requestContextState);
+  const retainedUndo = opts.retainedUndo;
   const undo =
     opts.oneShot === true ||
     opts.operatorHomeDir === undefined ||
     opts.toolHost !== undefined ||
     opts.undoConfig === undefined
       ? undefined
-      : retainedUndo?.matchesSession(sessionId, context.workingDir, opts.operatorHomeDir) === true
+      : retainedUndo?.matchesSession(
+            sessionId,
+            context.workingDir,
+            opts.operatorHomeDir,
+            opts.undoConfig,
+          ) === true
         ? retainedUndo
         : new ChatUndo({
             home: opts.operatorHomeDir,
@@ -808,7 +808,6 @@ function buildSessionRuntime(
       requestContextState =
         opts.requestContextState?.fork() ??
         createChatRequestContext(context.workingDir, opts.now, opts.operatorHomeDir);
-      if (undo !== undefined) undoByContext.set(requestContextState, undo);
     } catch {
       contextBuildFault = true;
     }
@@ -1942,6 +1941,7 @@ export interface BuildResumedChatSessionOptions extends Pick<
   | 'deadlineTimer'
 > {
   readonly requestContextState?: ChatRequestContext;
+  readonly retainedUndo?: ChatUndo;
   /** The resolved `[chat]` block (turn cap, cost cap) — applied to the resumed session's deps. */
   readonly chat: ResolvedChatConfig;
   readonly maxTokensEstimate?: number;

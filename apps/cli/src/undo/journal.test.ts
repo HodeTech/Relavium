@@ -5,6 +5,7 @@ import { mkdtempSync } from 'node:fs';
 import { appendFile, mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate as yieldToLoop } from 'node:timers/promises';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -166,11 +167,11 @@ describe('the workspace-owned undo journal', () => {
     await utimes(join(folder, 'index.ndjson'), old, old);
     const unexpected = join(folder, 'operator-file');
     await writeFile(unexpected, 'keep', { mode: 0o600 });
-    expect(sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('incomplete');
+    expect(await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('incomplete');
     expect(await readFile(join(folder, '1.pre'))).toEqual(before);
     expect(await readFile(unexpected, 'utf8')).toBe('keep');
     await rm(unexpected);
-    expect(sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('complete');
+    expect(await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('complete');
     await expect(stat(folder)).rejects.toHaveProperty('code', 'ENOENT');
   });
 
@@ -184,14 +185,69 @@ describe('the workspace-owned undo journal', () => {
       await writeFile(join(folder, `${n}.pre`), before, { mode: 0o600 });
     const old = Date.now() / 1000 - 30 * 86_400;
     await utimes(join(folder, 'index.ndjson'), old, old);
-    let state = sweepEndedUndo(options.home, 14, 64 * 1024 * 1024);
+    let state = await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024);
     expect(state).toBe('incomplete');
     for (let pass = 0; pass < 16 && state === 'incomplete'; pass++) {
-      state = sweepEndedUndo(options.home, 14, 64 * 1024 * 1024);
+      state = await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024);
     }
     expect(state).toBe('complete');
     await expect(stat(folder)).rejects.toHaveProperty('code', 'ENOENT');
   });
+
+  it('keeps an expired session resumed between scanning and cleanup', async () => {
+    const { folder, journal, options, input, before } = await fixture();
+    const capture = await journal.begin(input, before);
+    if ('state' in capture) throw new Error(capture.reason);
+    await capture.settle({ identity: publicationIdentity, dirs: [] });
+    await journal.close();
+    const old = Date.now() / 1000 - 30 * 86_400;
+    await utimes(join(folder, 'index.ndjson'), old, old);
+    const resumed = new UndoJournal(options);
+    const resume = yieldToLoop().then(() => resumed.openExisting());
+    try {
+      expect(await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('complete');
+      await resume;
+      expect(resumed.coverageFor(before.length)).toEqual({ state: 'covered' });
+      expect(await readFile(join(folder, '1.pre'))).toEqual(before);
+    } finally {
+      await resume;
+      await resumed.close();
+    }
+  });
+
+  it.skipIf(process.env['RELAVIUM_UNDO_TIMINGS'] !== '1')(
+    'bounds a sweep of 2,000 session directories and yields to other terminal work',
+    async () => {
+      const { options, journal, input, before } = await fixture();
+      const capture = await journal.begin(input, before);
+      if ('state' in capture) throw new Error(capture.reason);
+      await capture.voidBeforeEffect();
+      // Leave one live owner, and keep the other directories deliberately unmarked.
+      const root = join(options.home, '.relavium', 'undo-v1');
+      const ids = Array.from({ length: 1_999 }, () => randomUUID());
+      for (const id of ids) await mkdir(join(root, id), { mode: 0o700 });
+      await appendFile(join(root, '.sessions.ndjson'), `${ids.join('\n')}\n`);
+      const start = performance.now();
+      let yielded = false;
+      const paint = yieldToLoop().then(() => {
+        yielded = true;
+      });
+      try {
+        expect(await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('incomplete');
+        const elapsed = performance.now() - start;
+        expect(yielded).toBe(true);
+        expect(elapsed).toBeLessThanOrEqual(100);
+        const cursor = Number(await readFile(join(root, '.sweep-cursor'), 'utf8'));
+        expect(cursor).toBeGreaterThan(0);
+        expect(cursor).toBeLessThanOrEqual(512);
+        expect((await stat(join(root, options.sessionId))).isDirectory()).toBe(true);
+        console.log(`Undo sweep 2,000 directories ${elapsed.toFixed(3)} ms, ${cursor} slots`);
+      } finally {
+        await paint;
+        await journal.close();
+      }
+    },
+  );
 
   it.skipIf(process.env['RELAVIUM_UNDO_TIMINGS'] !== '1')(
     'loads and retains the check view of 500 entries within budget',

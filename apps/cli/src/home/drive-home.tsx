@@ -71,12 +71,12 @@ import {
   buildChatSession,
   buildResumedChatSession,
   swapAgentModel,
-  undoForReseat,
   type BuildChatSessionOptions,
   type BuiltChatSession,
   type ChatBudgetWarning,
 } from '../chat/session-host.js';
 import { type ChatRequestContext } from '../chat/request-context-port.js';
+import type { ChatUndo } from '../undo/session.js';
 import { assembleDoctorProbes } from '../chat/doctor-host.js';
 import { onceEffortNotice } from '../chat/effort-notice.js';
 import { reconcileResumedSessionEffects, type NoticeFlush } from '../engine/effect-retention.js';
@@ -1269,6 +1269,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           ...(built.requestContextState === undefined
             ? {}
             : { requestContextState: built.requestContextState }),
+          ...(built.undo === undefined ? {} : { undo: built.undo }),
           provider: built.agent.provider,
           teardown,
           onActivated: (isActive: () => boolean) => {
@@ -1585,6 +1586,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       preloaded?: ReturnType<OpenedSessionStore['store']['loadFull']>,
       restoreSignal?: AbortSignal,
       contextState?: ChatRequestContext,
+      retainedUndo?: ChatUndo,
     ): Promise<HomeChatSession> =>
       constructRestoredChat(restoreSignal, async (host) => {
         let start = startingModes.resolve(deps.global.cwd);
@@ -1637,6 +1639,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               start.loaded.config.skills,
             ),
             ...(contextState === undefined ? {} : { requestContextState: contextState }),
+            ...(retainedUndo === undefined ? {} : { retainedUndo }),
             onRequestContextFault: noteToStore,
             onRequestContextSent: noteToStore,
             startingMode: start.startingMode,
@@ -1756,8 +1759,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       target: ReseatTarget,
       transcript: readonly TranscriptEntry[],
       contextState?: ChatRequestContext,
+      undo?: ChatUndo,
     ) => {
-      const undo = undoForReseat(contextState);
       undo?.holdForReseat();
       try {
         const replacement = await restoreChat(
@@ -1768,8 +1771,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           undefined,
           undefined,
           contextState,
+          undo,
         );
-        if (replacement === undefined) await undo?.abandonReseat();
+        if (replacement.undo !== undo) await undo?.abandonReseat();
         return replacement;
       } catch (error) {
         await undo?.abandonReseat();

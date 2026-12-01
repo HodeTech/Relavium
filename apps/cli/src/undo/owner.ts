@@ -156,8 +156,12 @@ export function openUndoRoot(home: string, create: boolean): InstructionStateDir
   return created;
 }
 
-export function withUndoRootClaim<T>(root: InstructionStateDirectory, action: () => T): T {
-  return withOwnedStateClaim(root, CLAIM, action);
+export function withUndoRootClaim<T>(
+  root: InstructionStateDirectory,
+  action: () => T,
+  timeout?: number,
+): T {
+  return withOwnedStateClaim(root, CLAIM, action, timeout);
 }
 
 /** Allocate and transfer each session under the same root claim used by removal. */

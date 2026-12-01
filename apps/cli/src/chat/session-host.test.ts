@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
 import { noInstructions } from '../instructions/options.js';
 import type { StdioNativeLifetime } from '@relavium/mcp';
 import type { NativeProcessController } from '../process/native-process-owner.js';
@@ -1369,6 +1370,57 @@ describe('buildResumedChatSession (2.N)', () => {
     createdAt: ISO,
     updatedAt: ISO,
     ...overrides,
+  });
+
+  it('keeps the active undo owner through a same-session reseat without request context', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'relavium-undo-reseat-'));
+    const cwd = join(home, 'workspace');
+    mkdirSync(cwd);
+    const options = {
+      requestContext: 'chat',
+      instructions: noInstructions,
+      chat: EMPTY_CHAT,
+      record: record({
+        id: randomUUID(),
+        agentSnapshot: { ...RESUME_AGENT, memory: { type: 'none' } },
+        context: { workingDir: cwd, fsScopeTier: 'project' },
+      }),
+      messages: [],
+      now: () => Date.parse(ISO),
+      providers: scriptedResolver([textTurn('continued')]),
+      operatorHomeDir: home,
+      undoConfig: { enabled: true, retentionDays: 14, maxSessionMb: 16, maxStoreMb: 64 },
+    } satisfies Parameters<typeof buildResumedChatSession>[0];
+    try {
+      const first = await buildResumedChatSession(options);
+      const undo = first.undo;
+      if (undo === undefined) throw new Error('Undo was not built.');
+      try {
+        expect(first.requestContextState).toBeUndefined();
+        await first.announceContextLoaded?.();
+        const capture = await undo.journal.begin({
+          op: 'mkdir',
+          path: join(cwd, 'new'),
+        });
+        if ('state' in capture) throw new Error(capture.reason);
+        await capture.settle({ dirs: [] });
+        undo.holdForReseat();
+        await first.whenHostSafeToClose();
+        const replacement = await buildResumedChatSession({ ...options, retainedUndo: undo });
+        try {
+          await replacement.announceContextLoaded?.();
+          expect(replacement.undo).toBe(undo);
+          expect(await replacement.undo?.list()).toMatchObject([{ count: 1 }]);
+        } finally {
+          await replacement.whenHostSafeToClose();
+        }
+      } finally {
+        await undo.abandonReseat();
+        await first.whenHostSafeToClose();
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   function resume(messages: readonly SessionMessage[], rec: AgentSessionRecord = record()) {

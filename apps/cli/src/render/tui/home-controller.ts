@@ -50,6 +50,7 @@ import type { PinPort } from './tab-host-pin.js';
 import type { DefinedPort } from '../../history/defined-model.js';
 import type { ReseatTarget } from '../../commands/chat.js';
 import type { ChatRequestContext } from '../../chat/request-context-port.js';
+import type { ChatUndo } from '../../undo/session.js';
 import { nextMode, type ChatMode } from '../../chat/chat-mode.js';
 import { clearedNotice, modelSwitchNotice } from '../../chat/repl-info.js';
 import type { DoctorPort } from '../../popups/doctor-port.js';
@@ -258,6 +259,7 @@ import { sanitizeInline } from '../sanitize.js';
 /** The chat session the Home builds + drives on a submit — the imperative pieces `driveHome` wires + tears down. */
 export interface HomeChatSession {
   readonly requestContextState?: ChatRequestContext;
+  readonly undo?: ChatUndo;
   /** Fresh instance over this exact bound agent/context; never infer a built-in from its id. */
   readonly clear?: () => Promise<HomeChatSession>;
   readonly resumeAfterFailedClear?: () => void;
@@ -676,6 +678,7 @@ export interface HomeControllerDeps {
     target: ReseatTarget,
     carriedTranscript: readonly TranscriptEntry[],
     contextState?: ChatRequestContext,
+    undo?: ChatUndo,
   ) => Promise<HomeChatSession>;
   readonly homeStore: HomeStore;
   /** The monotonic clock the interrupt keymap's arming window runs on (ADR-0115 §1). Default `performance.now`; a test injects its own. */
@@ -2445,10 +2448,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // persister/MCP — it never clears the view store — but capturing at the call makes the ordering explicit rather
     // than incidental). This is the conversation the reseated store will open with (2.6.C / F1).
     const carriedTranscript = old.store.getSnapshot().state.transcript;
+    const context = old.requestContextState;
     const build =
-      old.requestContextState === undefined
-        ? reseat(oldId, target, carriedTranscript)
-        : reseat(oldId, target, carriedTranscript, old.requestContextState);
+      old.undo !== undefined
+        ? reseat(oldId, target, carriedTranscript, context, old.undo)
+        : context === undefined
+          ? reseat(oldId, target, carriedTranscript)
+          : reseat(oldId, target, carriedTranscript, context);
     buildInFlight = build;
     void build.then(
       (next) => {

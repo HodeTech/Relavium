@@ -162,6 +162,7 @@ import {
   REQUEST_CONTEXT_FAULT_NOTICE,
   type ChatRequestContext,
 } from '../chat/request-context-port.js';
+import type { ChatUndo } from '../undo/session.js';
 import { faultForTranscript } from '../config/config-error-text.js';
 import { loadResolvedConfig, resolveHomeDir, type LoadedConfig } from '../config/load.js';
 import { findProjectConfigDir } from '../config/paths.js';
@@ -3774,6 +3775,7 @@ async function buildReseatWiring(
    *  viewport does not go blank. The gate drops it on the inline renderer (its lines are already printed). */
   carriedTranscript: readonly TranscriptEntry[],
   contextState: ChatRequestContext | undefined,
+  retainedUndo: ChatUndo | undefined,
   host?: SessionHostOwner,
 ): Promise<ReplWiring> {
   let start = deps.startingModes.resolve(deps.global.cwd);
@@ -3817,6 +3819,7 @@ async function buildReseatWiring(
         start.loaded.config.skills,
       ),
       ...(contextState === undefined ? {} : { requestContextState: contextState }),
+      ...(retainedUndo === undefined ? {} : { retainedUndo }),
       onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
       ...(deps.global.json
         ? {}
@@ -3986,6 +3989,7 @@ function createReseatRebuild(params: {
   target: ReseatTarget,
   carriedTranscript: readonly TranscriptEntry[],
   contextState?: ChatRequestContext,
+  retainedUndo?: ChatUndo,
 ) => Promise<ReplWiring> {
   const wiringDeps: ReseatWiringDeps = {
     instructionFlags: params.instructionFlags,
@@ -4016,9 +4020,16 @@ function createReseatRebuild(params: {
     onEffectAttention: params.onEffectAttention,
     onUnpriced: (note) => emitLiveNotice(params.io, note),
   };
-  return (oldSessionId, target, carriedTranscript, contextState) =>
+  return (oldSessionId, target, carriedTranscript, contextState, retainedUndo) =>
     params.ownership === undefined
-      ? buildReseatWiring(wiringDeps, oldSessionId, target, carriedTranscript, contextState)
+      ? buildReseatWiring(
+          wiringDeps,
+          oldSessionId,
+          target,
+          carriedTranscript,
+          contextState,
+          retainedUndo,
+        )
       : params.ownership.hosts.construct((host) =>
           buildReseatWiring(
             wiringDeps,
@@ -4026,6 +4037,7 @@ function createReseatRebuild(params: {
             target,
             carriedTranscript,
             contextState,
+            retainedUndo,
             host,
           ),
         );
@@ -4424,6 +4436,7 @@ function resolveSwapRebuild(
         target: ReseatTarget,
         carriedTranscript: readonly TranscriptEntry[],
         contextState?: ChatRequestContext,
+        retainedUndo?: ChatUndo,
       ) => Promise<ReplWiring>)
     | undefined,
   /** The OUTGOING store's rendered transcript (2.6.C / F1). Only a RESEAT carries it: it continues the same
@@ -4431,11 +4444,12 @@ function resolveSwapRebuild(
    *  its entire contract is a fresh start, and its `rebuild` path never sees this argument. */
   carriedTranscript: readonly TranscriptEntry[],
   contextState: ChatRequestContext | undefined,
+  retainedUndo: ChatUndo | undefined,
 ): (() => Promise<ReplWiring>) | undefined {
   if (outcome.kind === 'clear' && rebuild !== undefined) return rebuild;
   if (outcome.kind === 'reseat' && reseatRebuild !== undefined && outcome.target !== undefined) {
     const target = outcome.target;
-    return () => reseatRebuild(oldSessionId, target, carriedTranscript, contextState);
+    return () => reseatRebuild(oldSessionId, target, carriedTranscript, contextState, retainedUndo);
   }
   return undefined;
 }
@@ -4606,6 +4620,7 @@ export async function runReplLoop(
     target: ReseatTarget,
     carriedTranscript: readonly TranscriptEntry[],
     contextState?: ChatRequestContext,
+    retainedUndo?: ChatUndo,
   ) => Promise<ReplWiring>,
 ): Promise<ExitCode> {
   // The SHARED db handle — the same across every swap (a fresh / reseated session reuses it), closed ONCE below.
@@ -4853,6 +4868,7 @@ export async function runReplLoop(
               reseatRebuild,
               current.store.getSnapshot().state.transcript,
               current.built.requestContextState,
+              current.built.undo,
             );
             if (next === undefined) {
               await current.built.undo?.abandonReseat();

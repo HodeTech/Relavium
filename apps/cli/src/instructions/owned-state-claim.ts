@@ -17,6 +17,7 @@ export function withOwnedStateClaim<T>(
   folder: InstructionStateDirectory,
   name: string,
   run: () => T,
+  timeout = CLAIM_WAIT_MS,
 ): T {
   const prepare = () =>
     withStateFile(folder, name, 'append', (file) => {
@@ -43,7 +44,7 @@ export function withOwnedStateClaim<T>(
   if (prepared === undefined) throw new Error('The state claim is unavailable.');
   const path = join(folder.path, name);
   // Do not open another process-local descriptor while SQLite owns the coordinator.
-  const lock = new Database(path, { fileMustExist: true, timeout: CLAIM_WAIT_MS });
+  const lock = new Database(path, { fileMustExist: true, timeout });
   try {
     lock.exec('BEGIN EXCLUSIVE');
     if (!sameStateFileSnapshot(prepared, assertStateFilePath(folder, path, prepared)))

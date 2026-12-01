@@ -42,11 +42,20 @@ export class ChatUndo {
     this.journal = new UndoJournal(options);
   }
 
-  matchesSession(sessionId: string, workspace: string, home: string): boolean {
+  matchesSession(
+    sessionId: string,
+    workspace: string,
+    home: string,
+    config: UndoJournalOptions['config'],
+  ): boolean {
     return (
       this.options.sessionId === sessionId &&
       this.options.workspace === workspace &&
-      this.options.home === home
+      this.options.home === home &&
+      this.options.config.enabled === config.enabled &&
+      this.options.config.retentionDays === config.retentionDays &&
+      this.options.config.maxSessionMb === config.maxSessionMb &&
+      this.options.config.maxStoreMb === config.maxStoreMb
     );
   }
 
