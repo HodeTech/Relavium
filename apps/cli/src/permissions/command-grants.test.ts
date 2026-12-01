@@ -16,7 +16,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 
 import { KeychainUnavailableError, type KeychainStore } from '../secrets/keychain.js';
 import {
@@ -32,6 +33,8 @@ import {
   rootDigest,
   type CommandGrantStore,
 } from './command-grants.js';
+
+beforeAll(preparePermissionState);
 
 /** ADR-0118 §2, point by point. The keychain is an in-memory fake; the file system is a real temp directory. */
 class FakeKeychain implements KeychainStore {

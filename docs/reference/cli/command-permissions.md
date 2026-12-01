@@ -138,15 +138,18 @@ that asks again in `auto`.
   Structural tools and confirmed Undo use the pending record described below. The chat applies the existing in-memory
   write rule. A command the person approved on a card and writes by an editor or shell outside the product are outside
   the mark's scope.
-- **Fresh, stale and pending.** A grant (its records and any twins are one grant) is **fresh** when the root has no
+- **File-change status.** A grant (its records and any twins are one grant) is **fresh** when the root has no
   applicable pending record and its latest record is strictly newer than the applicable write mark. A pending change
-  takes precedence over that time check. `auto` asks for stale and pending permissions. `ask` and `accept-edits` ask about
-  every command either way. `matches` (is it remembered?) is the same for both; `standing` is `none`, `fresh` or `stale`.
+  takes precedence over that time check. `auto` asks if a remembered grant is stale, a change may still be pending, or file-change
+  status is unavailable. `ask` and `accept-edits` ask about every command either way. `matches` checks grant identity.
+  `standing` reports `none`, `fresh`, `stale`, `pending` or `unavailable`. The installation key is read at each admission check.
 - **Renewal.** *Remember* on a stale grant appends a new record for the same argv, which folds into the one grant (a twin, dated now) and makes
   it fresh. A *Session* answer ends the asking for that chat only. A *Remember* also approves the command for the chat it is made in
   (it behaves as *This session* too, see the answers below), so that chat does not ask about it again even after a write; a later chat
   asks if a write was recorded since the grant. `list` shows the grant once, dated by its latest record.
-- **The file.** `~/.relavium/command-write-marks.json`, mode `0600` in the `0700` directory, read as a regular file only (the same refusals as the
+- **The file.** `~/.relavium/command-write-marks.json`, mode `0600` in the owner-controlled state directory. New directories use
+  mode `0700`. Existing owner-controlled readable directories remain usable. On macOS the checked native adapter verifies the home,
+  the state directory and the file descriptors. It accepts deny-only ACLs and refuses ACLs granting extra access. The file is read as a regular file only (the same refusals as the
   grants file: a symbolic link, a FIFO, a device, a directory), **replaced whole** (a sibling created exclusively, then renamed over it), never
   appended to. `{"v":1,"marks":[{"root":"<hex64>","at":"<ISO-8601>","mac":"<hex64>"}],"unkeyed":"<ISO-8601>"}` (`unkeyed` is optional, see below).
   `root` is the grants' root digest; `mac` is HMAC-SHA256 under the installation key over a version tag, the root and the time, NUL-separated.
@@ -688,8 +691,9 @@ computed, **never from model text** (S9); when several apply the **first row of 
 | `file_op` | `a file operation by command: not undoable` | F |
 | `escalation` | `needs more than the confinement allows` | the **reactive** card of [unit 8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md): `auto` + confinement active, a confined run failed with a closed denial signature and offers to run again unconfined (the proactive C3 card shows its `c3_*` code instead) |
 | `reviewer_abstained` | `the reviewer was not sure` | `auto`, C2, the reviewer was **consulted** and did not approve: it abstained, its reply was unusable, it timed out, the provider failed or the budget refused the call ([the reviewer](#the-reviewer-optional-mvp-5-unit-9); one code for all of them) |
-| `kind_paused_by_edit` | `a file edit paused your verify grant` | C1, kind granted, epoch moved and a card is being shown |
 | `auto_remembered_pending` | `remembered, but a file change may be pending` | an affected remembered grant with unresolved publication, `auto` |
+| `auto_remembered_unavailable` | `remembered, but file-change status is unavailable` | the grant is known and its file-change state cannot be verified, `auto` |
+| `kind_paused_by_edit` | `a file edit paused your verify grant` | C1, kind granted, epoch moved and a card is being shown |
 | `auto_remembered_stale` | `remembered, but files changed since` | a stale grant, `auto` |
 | `auto_repo_allowlist` | `the repository lists it; in auto only your own approval counts` | the allowlist admits it, no grant |
 | `auto_first_verify` | `first verify command this session` | C1, kind never granted |

@@ -15,6 +15,7 @@ export const APPROVAL_WHY = {
   kind_paused_by_edit: 'a file edit paused your verify grant',
   auto_remembered_stale: 'remembered, but files changed since',
   auto_remembered_pending: 'remembered, but a file change may be pending',
+  auto_remembered_unavailable: 'remembered, but file-change status is unavailable',
   auto_repo_allowlist: 'the repository lists it; in auto only your own approval counts',
   auto_first_verify: 'first verify command this session',
   auto_no_confinement: 'OS confinement is unavailable here, so auto asks',

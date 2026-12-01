@@ -68,6 +68,38 @@ afterEach(async () => {
 });
 
 describe('checked structural file tools', () => {
+  it('retires a proved native mkdir refusal without claiming that an effect needs inspection', async () => {
+    const { undo, workspace, prepare } = await fixture();
+    const native = await nativeMetadata.loadNativeMetadataWriteAdapter();
+    if (!nativeMetadata.supportsStructuralChanges(native))
+      throw new Error('The fixture needs a structural native adapter.');
+    const rejected: nativeMetadata.NativeStructuralAdapter = {
+      ...native,
+      makeCheckedDirectory: () =>
+        Promise.reject(new Error('RELAVIUM_NATIVE_WRITE:changed:not_needed')),
+    };
+    const load = vi
+      .spyOn(nativeMetadata, 'loadNativeMetadataWriteAdapter')
+      .mockResolvedValue(rejected);
+    try {
+      const requested = await prepare({ kind: 'mkdir', path: 'refused' });
+      const finish = vi.fn<(changed: boolean) => void>();
+      try {
+        await expect(
+          requested.execute(undefined, { beginCheckedMutation: () => finish }),
+        ).rejects.toMatchObject({ reason: 'stale_file' });
+        expect(existsSync(join(workspace, 'refused'))).toBe(false);
+        expect(finish.mock.calls).toEqual([[false]]);
+        expect(undo.readOnlyIndex.entries.get(1)?.settled).toBe('void');
+      } finally {
+        await requested.release();
+      }
+    } finally {
+      load.mockRestore();
+      await undo.close();
+    }
+  });
+
   it('treats a directory created with an unverified native result as an uncertain write', async () => {
     const { undo, workspace, prepare } = await fixture();
     const native = await nativeMetadata.loadNativeMetadataWriteAdapter();
@@ -129,6 +161,41 @@ describe('checked structural file tools', () => {
       expect(existsSync(target)).toBe(false);
       expect(begin).toHaveBeenCalledOnce();
       expect(complete.mock.calls).toEqual([[true]]);
+    } finally {
+      await release();
+    }
+  });
+
+  it('keeps a file when the final Undo host preflight refuses without acquiring a permission record', async () => {
+    const { session, workspace, prepare, undoWorkspace } = await fixture();
+    const release = session.bind(undoWorkspace);
+    try {
+      await writeFile(join(workspace, 'before'), 'original');
+      const move = await prepare({ kind: 'move', from: 'before', to: 'after' });
+      try {
+        await move.execute();
+      } finally {
+        await move.release();
+      }
+      const plan = await session.preview(1);
+      const load = vi
+        .spyOn(nativeMetadata, 'loadNativeMetadataWriteAdapter')
+        .mockRejectedValueOnce(new Error('Native host preflight unavailable.'));
+      const mutate = vi.fn();
+      const begin = vi.fn(() => vi.fn());
+      try {
+        expect(await session.revert(plan, mutate, begin)).toMatchObject({
+          restored: 0,
+          skipped: 1,
+          needsInspection: false,
+          rows: [{ status: 'kept', why: 'unreadable now' }],
+        });
+        expect(mutate).not.toHaveBeenCalled();
+        expect(begin).not.toHaveBeenCalled();
+        expect(await readFile(join(workspace, 'after'), 'utf8')).toBe('original');
+      } finally {
+        load.mockRestore();
+      }
     } finally {
       await release();
     }
@@ -198,9 +265,9 @@ describe('checked structural file tools', () => {
         const times: number[] = [];
         const result = await applyUndo(undo, plan, {
           observe: (path, signal) => undoWorkspace.observe(path, signal),
-          apply: async (effect, image) => {
+          apply: async (effect, image, beforePublish) => {
             const start = performance.now();
-            const outcome = await undoWorkspace.apply(effect, image);
+            const outcome = await undoWorkspace.apply(effect, image, beforePublish);
             times.push(performance.now() - start);
             return outcome;
           },

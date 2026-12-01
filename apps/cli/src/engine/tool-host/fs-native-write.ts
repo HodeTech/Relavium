@@ -17,6 +17,7 @@ interface NativeStageInput {
   readonly creationMask: () => Promise<number | undefined>;
   readonly signal?: AbortSignalLike;
   readonly undoProfile?: NativeUndoMetadataProfile;
+  readonly beforePublish?: () => Promise<void>;
 }
 
 export interface NativePublishedIdentity {
@@ -123,6 +124,8 @@ export async function runNativeStage(
   let failed = false;
   let facts: NativeWriteFailureFacts | undefined;
   let witness: NativePublishedIdentity | undefined;
+  let preflightRefusal = false;
+  let preflightError: unknown;
   const cancel = (): void => {
     try {
       adapter.cancelWrite(cancellation);
@@ -167,6 +170,16 @@ export async function runNativeStage(
     }
     const publishMask = await input.creationMask();
     checkCancellation();
+    if (input.beforePublish !== undefined) {
+      try {
+        await input.beforePublish();
+      } catch (error) {
+        preflightRefusal = true;
+        preflightError = error;
+        throw error;
+      }
+      checkCancellation();
+    }
     witness = readPublishedIdentity(
       await adapter.publishMetadata(stage, publishMask, cancellation),
     );
@@ -181,12 +194,14 @@ export async function runNativeStage(
       try {
         await adapter.releaseMetadataStage(stage);
       } catch (error) {
+        preflightRefusal = false;
         const cleanupFacts = readNativeFacts(error);
         facts = { primary: facts?.primary ?? cleanupFacts.primary, cleanup: 'uncertain' };
         failed = true;
       }
     }
   }
+  if (preflightRefusal) throw preflightError;
   if (failed) throw new NativeWriteNeedsAttentionError(facts);
   return witness;
 }

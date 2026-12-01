@@ -1703,12 +1703,20 @@ async function prepareStructural(
         const uncertain = nativeInvoked && !nativeProvedNoEffect(error);
         if (uncertain) markMutation();
         if (mutated) {
-          if (uncertain || created.length === 0)
-            held?.leaveUnsettled();
+          if (uncertain || created.length === 0) held?.leaveUnsettled();
           else if (held !== undefined) await held.settle({ dirs: created }).catch(() => undefined);
           throw nativeWriteAttentionFailure(error);
         }
         await held?.voidBeforeEffect();
+        if (nativeInvoked && nativeProvedNoEffect(error)) {
+          throwIfAborted(current);
+          const facts = nativeWriteFailureFacts(error);
+          if (facts?.primary === 'unsupported')
+            throw new ToolPreparationError('structural_unavailable');
+          if (facts?.primary === 'access_denied')
+            throw new ToolPreparationError('structural_in_use');
+          throw new ToolPreparationError('stale_file');
+        }
         throw error;
       }
       await held?.settle({ dirs: created });
@@ -1967,7 +1975,11 @@ function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspa
     }
   }
 
-  async function apply(effect: UndoEffect, image?: Buffer): Promise<UndoIdentity | undefined> {
+  async function apply(
+    effect: UndoEffect,
+    image: Buffer | undefined,
+    beforePublish: () => Promise<void>,
+  ): Promise<UndoIdentity | undefined> {
     const { config, home, stage, target } = await admitted(effect.path).catch(() => {
       throw new UndoApplyRefusal('outside scope now');
     });
@@ -1995,7 +2007,7 @@ function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspa
       if (image === undefined || effect.entry.pre?.sha256 !== undoDigest(image))
         throw new UndoApplyRefusal('copy damaged');
       const restore = effect.kind === 'restore';
-      if (!restore && (await statIfPresent(effect.path)) !== undefined)
+      if (!restore && (await observeUndoStat(effect.path)) !== undefined)
         throw new UndoApplyRefusal('exists now');
       const profile = effect.entry.creationProfile;
       if (!restore && (profile === undefined || native.verifyUndoRestoreProfile === undefined))
@@ -2012,8 +2024,10 @@ function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspa
       });
       try {
         if (restore) {
-          const identity: unknown = await native.existingMetadataIdentity(prepared);
-          const afterPrepare = await statIfPresent(effect.path);
+          const identity: unknown = await native.existingMetadataIdentity(prepared).catch(() => {
+            throw new UndoApplyRefusal('unreadable now');
+          });
+          const afterPrepare = await observeUndoStat(effect.path);
           if (
             typeof identity !== 'object' ||
             identity === null ||
@@ -2035,6 +2049,7 @@ function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspa
           nonce: randomUUID().replaceAll('-', ''),
           stageMask: mask,
           creationMask: () => observeWriteCreationMask(config, native),
+          beforePublish,
           ...(profile === undefined ? {} : { undoProfile: profile }),
         });
         if (result === undefined) throw new UndoApplyRefusal('needs inspection');
@@ -2042,7 +2057,9 @@ function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspa
       } catch (error) {
         const facts = nativeWriteFailureFacts(error);
         if (nativeProvedNoEffect(error))
-          throw new UndoApplyRefusal(facts?.primary === 'changed' ? 'changed since' : 'unreadable now');
+          throw new UndoApplyRefusal(
+            facts?.primary === 'changed' ? 'changed since' : 'unreadable now',
+          );
         throw error;
       } finally {
         if (restore) await native.releaseExistingMetadata(prepared);
@@ -2051,7 +2068,7 @@ function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspa
     }
 
     if (!supportsStructuralChanges(native)) throw new UndoApplyRefusal('unreadable now');
-    const file = effect.kind === 'remove_dir' ? await statIfPresent(effect.path) : current?.info;
+    const file = effect.kind === 'remove_dir' ? await observeUndoStat(effect.path) : current?.info;
     if (file === undefined) throw new UndoApplyRefusal('gone now');
     const identity = undoIdentity(file);
     if (
@@ -2067,7 +2084,7 @@ function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspa
       const alias =
         allowed.target.canonicalTarget === effect.path &&
         (process.platform === 'darwin' || process.platform === 'win32');
-      if (!alias && (await statIfPresent(effect.to)) !== undefined)
+      if (!alias && (await observeUndoStat(effect.to)) !== undefined)
         throw new UndoApplyRefusal('exists now');
       if (allowed.target.parentReal === undefined) throw new UndoApplyRefusal('gone now');
       destination = {
@@ -2076,6 +2093,8 @@ function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspa
         caseOnly: alias,
       };
     }
+    const cancellation = native.createWriteCancellation();
+    await beforePublish();
     try {
       await native.applyStructuralChange(
         { path: dirname(effect.path), ...undoIdentity(target.ancestor) },
@@ -2089,7 +2108,7 @@ function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspa
         current?.bytes,
         destination,
         effect.kind === 'remove_dir',
-        native.createWriteCancellation(),
+        cancellation,
       );
     } catch (error) {
       const failure = nativeWriteAttentionFailure(error);
@@ -2113,6 +2132,12 @@ function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspa
   }
 
   return { observe, apply };
+}
+
+async function observeUndoStat(path: string): Promise<BigIntStats | undefined> {
+  return statIfPresent(path).catch(() => {
+    throw new UndoApplyRefusal('unreadable now');
+  });
 }
 
 async function prepareWrite(

@@ -26,17 +26,32 @@ impl Task for SyncUndoStateTask {
     type JsValue = ();
 
     fn compute(&mut self) -> Result<()> {
-        let held = self.file.metadata().map_err(|_| refused())?;
-        let named = self.path.symlink_metadata().map_err(|_| refused())?;
-        if held.dev() != named.dev() || held.ino() != named.ino() {
-            return Err(refused());
-        }
+        let held = self.verify_named_object()?;
         if held.is_dir() {
             MacosProfile::verify_private_directory(&self.path, &self.file)
         } else {
             MacosProfile::verify_private_file(&self.file)
         }
         .map_err(|_| refused())?;
+        self.flush()
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+impl SyncUndoStateTask {
+    fn verify_named_object(&self) -> Result<std::fs::Metadata> {
+        let held = self.file.metadata().map_err(|_| refused())?;
+        let named = self.path.symlink_metadata().map_err(|_| refused())?;
+        if named.is_symlink() || held.dev() != named.dev() || held.ino() != named.ino() {
+            return Err(refused());
+        }
+        Ok(held)
+    }
+
+    fn flush(&self) -> Result<()> {
         if !self.flush {
             return Ok(());
         }
@@ -50,10 +65,6 @@ impl Task for SyncUndoStateTask {
                 return Err(refused());
             }
         }
-    }
-
-    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
-        Ok(output)
     }
 }
 
@@ -72,6 +83,15 @@ pub fn sync_private_undo_descriptor(
 #[napi]
 pub fn sync_private_undo_descriptor_now(fd: i32, path: String, flush: Option<bool>) -> Result<()> {
     checked_descriptor(fd, path, flush)?.compute()
+}
+
+/// Also admits legacy owner-controlled readable directories for command permissions.
+#[napi]
+pub fn sync_permission_state_now(fd: i32, path: String, flush: bool) -> Result<()> {
+    let state = checked_descriptor(fd, path, Some(flush))?;
+    state.verify_named_object()?;
+    crate::macos::verify_permission_state(&state.file).map_err(|_| refused())?;
+    state.flush()
 }
 
 fn checked_descriptor(fd: i32, path: String, flush: Option<bool>) -> Result<SyncUndoStateTask> {

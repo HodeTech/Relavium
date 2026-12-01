@@ -54,13 +54,15 @@ routes.set('media.prune-temporaries', async (_id, input, ctx) => {
 });
 
 routes.set('permissions.list', async (_id, _input, ctx) => {
-  const { permissionsListCommand } = await import('./permissions.js');
+  const { permissionsListCommand, preparePermissionState } = await import('./permissions.js');
+  await preparePermissionState();
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return permissionsListCommand(ctx);
 });
 routes.set('permissions.revoke', async (_id, input, ctx) => {
   const args = buildPermissionsRevokeArgs(input);
-  const { permissionsRevokeCommand } = await import('./permissions.js');
+  const { permissionsRevokeCommand, preparePermissionState } = await import('./permissions.js');
+  await preparePermissionState();
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return permissionsRevokeCommand(args, ctx);
 });

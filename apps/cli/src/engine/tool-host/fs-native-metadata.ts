@@ -68,13 +68,39 @@ interface NativeMetadataProtocol {
   protocolVersion(): unknown;
   syncPrivateUndoDescriptor?(fd: number, path: string, flush?: boolean): Promise<unknown>;
   syncPrivateUndoDescriptorNow?(fd: number, path: string, flush?: boolean): void;
+  syncPermissionStateNow?(fd: number, path: string, flush: boolean): void;
 }
 
 let syncPrivateDescriptorNow: NativeMetadataProtocol['syncPrivateUndoDescriptorNow'];
+let syncPermissionStateNow: NativeMetadataProtocol['syncPermissionStateNow'];
+let permissionStatePreparation: Promise<void> | undefined;
 
 /** Available only after the fixed runtime was verified and loaded. */
 export function checkedPrivateDescriptorSync(): typeof syncPrivateDescriptorNow {
   return syncPrivateDescriptorNow;
+}
+
+/** Prime the fixed checked adapter before interactive or standalone permission state can be read. */
+export function preparePermissionState(): Promise<void> | undefined {
+  if (process.platform !== 'darwin' || syncPermissionStateNow !== undefined) return undefined;
+  permissionStatePreparation ??= loadNativeMetadataProtocol()
+    .then(
+      () => undefined,
+      () => undefined,
+    )
+    .finally(() => {
+      permissionStatePreparation = undefined;
+    });
+  return permissionStatePreparation;
+}
+
+export function checkedPermissionStateSync(): typeof syncPermissionStateNow {
+  if (
+    process.platform === 'darwin' &&
+    (syncPermissionStateNow === undefined || syncPrivateDescriptorNow === undefined)
+  )
+    throw new HostDeniedError('filesystem metadata protection is unavailable');
+  return syncPermissionStateNow;
 }
 
 function isNativeMetadataProtocol(value: unknown): value is NativeMetadataProtocol {
@@ -139,7 +165,7 @@ async function verifyLoader(): Promise<void> {
   }
 }
 
-/** Only an admitted prepared-write operation may call this lazy, fixed-asset loader. */
+/** Load the fixed native asset for permission state or an admitted prepared-write operation. */
 export async function loadNativeMetadataProtocol(): Promise<NativeMetadataProtocol> {
   try {
     await verifyLoader();
@@ -150,6 +176,8 @@ export async function loadNativeMetadataProtocol(): Promise<NativeMetadataProtoc
     }
     if (typeof addon.syncPrivateUndoDescriptorNow === 'function')
       syncPrivateDescriptorNow = addon.syncPrivateUndoDescriptorNow.bind(addon);
+    if (typeof addon.syncPermissionStateNow === 'function')
+      syncPermissionStateNow = addon.syncPermissionStateNow.bind(addon);
     return addon;
   } catch {
     // Native errors may contain library paths or metadata and never cross the host boundary.

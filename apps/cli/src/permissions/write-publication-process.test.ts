@@ -1,12 +1,16 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 
-import { createCommandGrantStore } from './command-grants.js';
+import { commandGrantsPath, createCommandGrantStore } from './command-grants.js';
+import { COMMAND_WRITE_MARKS_FILE } from './write-marks.js';
+
+beforeAll(preparePermissionState);
 
 const worker = fileURLToPath(new URL('./fixtures/publication-crash-worker.ts', import.meta.url));
 const loader = new URL('../engine/fixtures/usage-coverage-crash-register.mjs', import.meta.url);
@@ -37,10 +41,80 @@ function fixture() {
       keychain: { get, set: () => undefined, delete: () => false },
     });
   }
-  return { args, createStore, close: () => rmSync(home, { recursive: true, force: true }) };
+  return {
+    args,
+    createStore,
+    home,
+    project,
+    close: () => rmSync(home, { recursive: true, force: true }),
+  };
 }
 
 describe('cross-process publication state (ADR-0160)', () => {
+  it.skipIf(process.platform === 'win32').each([
+    ['before-record', false, 'fresh'],
+    ['before-native', false, 'stale'],
+    ['after-native', true, 'stale'],
+    ['after-mark', true, 'stale'],
+  ])('checks remembered standing after real Undo stops at %s', async (cut, restored, standing) => {
+    const f = fixture();
+    const before = join(f.project, 'before.txt');
+    const after = join(f.project, 'after.txt');
+    try {
+      expect(await f.createStore().remember(argv)).toMatchObject({ ok: true });
+      writeFileSync(before, 'fixture');
+      const child = spawnSync(process.execPath, f.args(`undo-${cut}`), {
+        encoding: 'utf8',
+        timeout: 10_000,
+      });
+      expect(child.signal, child.stderr).toBe('SIGKILL');
+      expect(existsSync(before)).toBe(restored);
+      expect(existsSync(after)).toBe(!restored);
+      expect(f.createStore().standing(argv), 'FS_CAUSAL_UNDO_PUBLICATION_PERMISSION').toBe(
+        standing,
+      );
+    } finally {
+      f.close();
+    }
+  });
+
+  it.skipIf(process.platform !== 'darwin')(
+    'checks macOS ACLs before permissions are used or a record is published',
+    async () => {
+      const f = fixture();
+      const directory = join(f.home, '.relavium');
+      const marks = join(directory, COMMAND_WRITE_MARKS_FILE);
+      try {
+        execFileSync('/bin/chmod', ['+a', 'everyone deny delete', f.home]);
+        const store = f.createStore();
+        expect(await store.remember(argv)).toMatchObject({ ok: true });
+        chmodSync(directory, 0o755);
+        expect(store.standing(argv)).toBe('fresh');
+        const grantFile = commandGrantsPath(f.home);
+        execFileSync('/bin/chmod', ['+a', 'everyone allow write', grantFile]);
+        expect(store.standing(argv)).toBe('none');
+        execFileSync('/bin/chmod', ['-N', grantFile]);
+        for (const mode of [0o700, 0o755]) {
+          chmodSync(directory, mode);
+          execFileSync('/bin/chmod', ['+a', 'everyone allow add_file,delete_child', directory]);
+          expect(store.standing(argv)).toBe('none');
+          expect(store.canRemember(argv)).toEqual({ ok: false, reason: 'unwritable' });
+          expect(store.beginFilePublication()).toBeUndefined();
+          expect(existsSync(marks)).toBe(false);
+          execFileSync('/bin/chmod', ['-N', directory]);
+        }
+        expect(store.standing(argv)).toBe('fresh');
+        const finish = store.beginFilePublication();
+        if (finish === undefined) throw new Error('Legacy directory rejected.');
+        finish(false);
+        expect(store.standing(argv)).toBe('fresh');
+      } finally {
+        execFileSync('/bin/chmod', ['-N', f.home]);
+        f.close();
+      }
+    },
+  );
+
   it('resolves the digest key while the kernel excludes other permission writers', async () => {
     const f = fixture();
     const observer = f.createStore();

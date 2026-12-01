@@ -13,7 +13,7 @@ import {
   writeSync,
   type BigIntStats,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 import { globalConfigDir } from '../config/paths.js';
 import { DIR_MODE, FILE_MODE } from '../permissions/file-state.js';
@@ -111,11 +111,15 @@ export function instructionStateDirectory(
   create: boolean,
   previouslySynced?: InstructionStateDirectory,
   allowReadable?: true,
+  checkDirectory?: StateSync,
+  createMissingHome = false,
 ): InstructionStateDirectory | undefined {
-  const canonicalHome = realpathSync.native(home);
+  const canonicalHome = resolveStateHome(home, create && createMissingHome, checkDirectory);
   const stat = lstatSync(canonicalHome, { bigint: true });
   if (!stat.isDirectory() || !canRepairMode(stat)) throw refused();
+  if (checkDirectory !== undefined) syncDirectory({ path: canonicalHome, stat }, checkDirectory);
   const folder = inspectDirectory(globalConfigDir(canonicalHome), create, allowReadable);
+  if (folder !== undefined && checkDirectory !== undefined) syncDirectory(folder, checkDirectory);
   // Also flush on a retry that observed a directory left by an interrupted writer.
   if (
     create &&
@@ -126,6 +130,32 @@ export function instructionStateDirectory(
   )
     syncDirectory({ path: canonicalHome, stat });
   return folder;
+}
+
+function resolveStateHome(path: string, create: boolean, checkDirectory?: StateSync): string {
+  try {
+    return realpathSync.native(path);
+  } catch (error) {
+    if (
+      !create ||
+      !error ||
+      typeof error !== 'object' ||
+      !('code' in error) ||
+      error.code !== 'ENOENT'
+    )
+      throw error;
+    const parentPath = dirname(path);
+    if (parentPath === path) throw error;
+    const parent = resolveStateHome(parentPath, create, checkDirectory);
+    const stat = lstatSync(parent, { bigint: true });
+    if (!stat.isDirectory() || !canRepairMode(stat)) throw refused();
+    if (checkDirectory !== undefined) syncDirectory({ path: parent, stat }, checkDirectory);
+    const folder = inspectDirectory(join(parent, basename(path)), true);
+    if (folder === undefined) throw refused();
+    if (checkDirectory !== undefined) syncDirectory(folder, checkDirectory);
+    syncDirectory({ path: parent, stat });
+    return folder.path;
+  }
 }
 
 export function instructionStateChild(

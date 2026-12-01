@@ -16,7 +16,8 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 
 import { KeychainUnavailableError, type KeychainStore } from '../secrets/keychain.js';
 import {
@@ -36,6 +37,8 @@ import {
   recordWriteMark,
   removeWriteMarks,
 } from './write-marks.js';
+
+beforeAll(preparePermissionState);
 
 /** ADR-0138: the write marks. The module over a real temp directory, then the store that uses it over an in-memory keychain. */
 class FakeKeychain implements KeychainStore {
@@ -545,14 +548,17 @@ describe('a remembered grant against the writes recorded for its project (ADR-01
     ).toBeUndefined();
   });
 
-  it('a chat that cached a key the keychain has since replaced signs its mark with the current key', async () => {
+  it('a long-lived chat respects a key reset in another home and signs its mark with the replacement', async () => {
     const chatA = store(project);
-    await chatA.remember(['npm', 'ci']);
-    expect(chatA.matches(['npm', 'ci'])).toBe(true); // chat A now holds key K1
-    removeCommandGrantsFile(home, keychain); // another terminal: `revoke --all`
+    await chatA.remember(TEST);
+    expect(chatA.standing(TEST)).toBe('fresh');
+    expect(removeCommandGrantsFile(other, keychain)).toEqual({ ok: true, removed: false });
+    expect(existsSync(commandGrantsPath(home))).toBe(true);
+    expect(chatA.standing(TEST)).toBe('none');
+    expect(chatA.matches(TEST)).toBe(false);
     const chatB = store(project);
     await chatB.remember(TEST); // creates K2
-    expect(store(project).standing(TEST)).toBe('fresh');
+    expect(chatA.standing(TEST)).toBe('fresh');
     clock += 1000;
     // Chat A is the only one that writes a file: it must sign under K2, the key in the keychain now, or nothing verifies its mark.
     expect(chatA.noteFileWrite()).toBe(true);
@@ -625,12 +631,12 @@ describe('a remembered grant against the writes recorded for its project (ADR-01
     expect(lines).toHaveLength(1);
   });
 
-  it('a mark file that cannot be read makes every grant stale, tells so once, and is never overwritten', async () => {
+  it('a mark file that cannot be read makes standing unavailable, tells so once, and is never overwritten', async () => {
     const grants = store(project);
     await grants.remember(TEST);
     writeFileSync(marksFile(), 'garbage');
-    expect(grants.standing(TEST)).toBe('stale');
-    expect(grants.standing(TEST)).toBe('stale');
+    expect(grants.standing(TEST)).toBe('unavailable');
+    expect(grants.standing(TEST)).toBe('unavailable');
     expect(messages.filter((message) => message.includes('write-mark file'))).toHaveLength(1);
     expect(grants.noteFileWrite()).toBe(false);
     expect(readFileSync(marksFile(), 'utf8')).toBe('garbage');
@@ -659,7 +665,7 @@ describe('a remembered grant against the writes recorded for its project (ADR-01
   it('a Remember reads the keychain afresh: a key another process cleared is regenerated, and the grant matches in a new process', async () => {
     const grants = store(project);
     await grants.remember(TEST);
-    expect(grants.matches(TEST)).toBe(true); // the key is now cached in this store
+    expect(grants.matches(TEST)).toBe(true);
     // Another process ran `revoke --all`: the file and the key are gone.
     removeCommandGrantsFile(home, keychain);
     expect(keychain.entries.has(COMMAND_GRANTS_KEY_ACCOUNT)).toBe(false);

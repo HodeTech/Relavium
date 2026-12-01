@@ -157,6 +157,7 @@ export async function applyUndo(
     entry: UndoEntry,
     step: number,
     requested: UndoEffect,
+    beforeIntent?: () => Promise<void>,
   ): Promise<{
     result: UndoReverseOutcome['result'];
     why?: UndoKeptReason;
@@ -174,24 +175,35 @@ export async function applyUndo(
         return { result: 'kept', why: 'copy damaged' };
     }
     const effect = translate(requested, lineage);
-    beforeEffect?.();
-    await startRevert();
-    await journal.recordRevert({
-      t: 'reverse_intent',
-      v: 1,
-      id,
-      n: entry.n,
-      step,
-      path: effect.path,
-    });
+    let applying = false;
+    let admissionFailed = false;
     try {
-      const identity = await workspace.apply(effect, image);
+      const identity = await workspace.apply(effect, image, async () => {
+        try {
+          beforeEffect?.();
+          await beforeIntent?.();
+          await startRevert();
+          await journal.recordRevert({
+            t: 'reverse_intent',
+            v: 1,
+            id,
+            n: entry.n,
+            step,
+            path: effect.path,
+          });
+          applying = true;
+        } catch (error) {
+          admissionFailed = true;
+          throw error;
+        }
+      });
       markMutation();
       return { result: status(effect), ...(identity === undefined ? {} : { identity }) };
     } catch (error) {
+      if (admissionFailed) throw error;
       if (!(error instanceof UndoApplyRefusal) || error.reason === 'needs inspection') {
         needsInspection = true;
-        markMutation();
+        if (applying) markMutation();
       }
       return {
         result: 'kept',
@@ -240,12 +252,12 @@ export async function applyUndo(
         identity = already.identity;
     }
     const approvedDirectories = new Set(original.directories.map(routes));
-    if (
-      result !== 'kept' &&
-      row.directories.some((directory) => approvedDirectories.has(routes(directory)))
-    )
-      beforeEffect?.();
-    await record(entry, 0, result, identity, why);
+    let mainRecorded = false;
+    const recordMain = async () => {
+      if (mainRecorded) return;
+      await record(entry, 0, result, identity, why);
+      mainRecorded = true;
+    };
 
     if (result !== 'kept') {
       const proof = undoLineage(entry, result, identity);
@@ -255,7 +267,8 @@ export async function applyUndo(
           why = 'changed since';
           break;
         }
-        const finished = await perform(entry, index + 1, directory);
+        const finished = await perform(entry, index + 1, directory, recordMain);
+        await recordMain();
         await record(entry, index + 1, finished.result, finished.identity, finished.why);
         if (finished.result === 'kept') {
           why = finished.why ?? 'failed';
@@ -267,6 +280,7 @@ export async function applyUndo(
       why ??= row.why;
     }
 
+    await recordMain();
     if (why === undefined && result !== 'kept') {
       await journal.recordRevert({ t: 'retired', v: 1, id, n: entry.n });
       try {

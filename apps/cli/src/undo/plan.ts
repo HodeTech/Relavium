@@ -40,7 +40,11 @@ export type UndoEffect =
 
 export interface UndoWorkspace {
   observe(path: string, signal?: AbortSignalLike): Promise<UndoObservation>;
-  apply(effect: UndoEffect, image?: Buffer): Promise<UndoIdentity | undefined>;
+  apply(
+    effect: UndoEffect,
+    image: Buffer | undefined,
+    beforePublish: () => Promise<void>,
+  ): Promise<UndoIdentity | undefined>;
 }
 
 export class UndoApplyRefusal extends Error {

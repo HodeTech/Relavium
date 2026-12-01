@@ -39,7 +39,8 @@ import {
   type DbClient,
 } from '@relavium/db';
 import { startMcpClient as realStartMcpClient, type McpConnection } from '@relavium/mcp';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { render } from 'ink';
 import { createElement } from 'react';
 
@@ -91,6 +92,8 @@ import {
   type ChatDriver,
   type ChatResumeCommandDeps,
 } from './chat.js';
+
+beforeAll(preparePermissionState);
 
 const EMPTY_CHAT: ResolvedChatConfig = {
   defaultMode: 'ask',

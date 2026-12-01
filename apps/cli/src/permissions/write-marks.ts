@@ -4,7 +4,10 @@ import { basename, dirname, join } from 'node:path';
 
 import { z } from 'zod';
 
-import { checkedPrivateDescriptorSync } from '../engine/tool-host/fs-native-metadata.js';
+import {
+  checkedPermissionStateSync,
+  checkedPrivateDescriptorSync,
+} from '../engine/tool-host/fs-native-metadata.js';
 import { withOwnedStateClaim } from '../instructions/owned-state-claim.js';
 import {
   appendStateFile,
@@ -95,6 +98,10 @@ export type WriteMarks =
 const EMPTY: RawMarks = { marks: [], pending: [] };
 let syncedOperatorState: InstructionStateDirectory | undefined;
 
+export function checkPermissionState(fd: number, path: string): void {
+  checkedPermissionStateSync()?.(fd, path, false);
+}
+
 function unreadable(why: string): Extract<WriteMarks, { kind: 'unreadable' }> {
   return { kind: 'unreadable', why };
 }
@@ -103,7 +110,7 @@ function unreadable(why: string): Extract<WriteMarks, { kind: 'unreadable' }> {
 function parseMarksFile(
   path: string,
 ): Exclude<WriteMarks, { kind: 'ready' }> | { kind: 'parsed'; raw: RawMarks } {
-  const read = readRegularFile(path, PENDING_BYTES);
+  const read = readRegularFile(path, PENDING_BYTES, checkPermissionState);
   if (read.kind === 'absent') return read;
   if (read.kind === 'refused') return unreadable(read.why);
   let json: unknown;
@@ -172,7 +179,7 @@ export function markMac(key: Buffer, root: string, at: string): string {
  * Read the marks. An entry whose MAC does not verify is dropped (it was minted without this key, or under an overwritten one): a
  * dropped mark can only make a grant look fresher than a forged mark would, and a forger can already edit the grants file. A file
  * that cannot be read or does not have exactly the shape is `unreadable`, never "no marks": the reader then treats every
- * remembered command as stale.
+ * remembered command's file-change status as unavailable.
  */
 export function readWriteMarks(path: string, key: Buffer | undefined): WriteMarks {
   const file = parseMarksFile(path);
@@ -214,10 +221,30 @@ export function withWriteMarkClaim<T>(
   path: string,
   run: (folder: InstructionStateDirectory) => T,
 ): T {
-  const folder = instructionStateDirectory(dirname(dirname(path)), true, syncedOperatorState, true);
+  const folder = permissionStateDirectory(path, true);
   if (folder === undefined) throw new Error('The permission state directory is unavailable.');
   syncedOperatorState = folder;
-  return withOwnedStateClaim(folder, '.command-write-claim', () => run(folder));
+  return withOwnedStateClaim(
+    folder,
+    '.command-write-claim',
+    () => run(folder),
+    undefined,
+    checkPermissionState,
+  );
+}
+
+export function permissionStateDirectory(
+  path: string,
+  create: boolean,
+): InstructionStateDirectory | undefined {
+  return instructionStateDirectory(
+    dirname(dirname(path)),
+    create,
+    syncedOperatorState,
+    true,
+    process.platform === 'darwin' ? checkPermissionState : undefined,
+    true,
+  );
 }
 
 function markApplied(
@@ -408,8 +435,10 @@ function publishMarks(
   const name = basename(path);
   const sibling = `.${name}.${randomUUID()}.tmp`;
   const tempPath = join(folder.path, sibling);
+  const syncDirectory = checkedPermissionStateSync();
   const flush = durable ? checkedPrivateDescriptorSync() : undefined;
   try {
+    if (syncDirectory !== undefined) syncStateDirectory(folder, checkPermissionState);
     withStateFile(folder, sibling, 'new', (file) => {
       flush?.(file.fd, file.path, false);
       appendStateFile(file, file.stat, [bytes], flush ?? durable);
@@ -417,7 +446,10 @@ function publishMarks(
     assertStateDirectory(folder);
     renameSync(tempPath, join(folder.path, name));
     if (durable)
-      syncStateDirectory(folder, (folder.stat.mode & 0o777n) === 0o700n ? flush : undefined);
+      syncStateDirectory(
+        folder,
+        syncDirectory === undefined ? undefined : (fd, path) => syncDirectory(fd, path, true),
+      );
   } catch (error) {
     removeQuietly(tempPath);
     throw error;

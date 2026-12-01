@@ -17,6 +17,8 @@ import { sanitizeInline, stripTerminalControls } from '../render/sanitize.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 
+export { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+
 /**
  * `relavium permissions list|revoke` (MVP-4, [ADR-0118](../../../../docs/decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md)
  * §2) — look at, and take back, the commands this project's operator chose to remember. Canonical home:

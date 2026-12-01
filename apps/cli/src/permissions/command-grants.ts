@@ -22,6 +22,8 @@ import {
   COMMAND_WRITE_MARKS_FILE,
   beginWritePublication,
   canResetWriteMarks,
+  checkPermissionState,
+  permissionStateDirectory,
   publicationAffects,
   publicationNeedsRecovery,
   recoverWritePublications,
@@ -130,7 +132,7 @@ export interface GrantSummary {
 }
 
 /** Where a remembered grant stands against the file writes recorded for its root (ADR-0138). */
-export type GrantStanding = 'none' | 'fresh' | 'stale' | 'pending';
+export type GrantStanding = 'none' | 'fresh' | 'stale' | 'pending' | 'unavailable';
 
 /** Why the store cannot answer or accept a grant right now. */
 export type CommandGrantUnavailable =
@@ -184,9 +186,8 @@ export interface CommandGrantStore {
   /** Whether a remembered grant covers exactly this argv under this root. A store that cannot answer says `false`. */
   matches: (argv: readonly string[]) => boolean;
   /**
-   * Where a remembered grant for this argv stands (ADR-0138): `none` (no live grant, or the store cannot answer), `fresh` (the grant
-   * is newer than every file write recorded for this root: `auto` runs it unasked) or `stale` (a file write was recorded after the
-   * grant was made, or the record of writes cannot be read: `auto` asks, and Remember renews it).
+   * `none` if no grant can be established; otherwise `fresh`, `stale`, `pending` or `unavailable`.
+   * Only `fresh` permits automatic use of the remembered grant.
    */
   standing: (argv: readonly string[]) => GrantStanding;
   /**
@@ -312,7 +313,7 @@ interface Fold {
 
 type ReadFold = { readonly ok: true; readonly fold: Fold } | { readonly ok: false };
 
-/** The key, or `undefined` when the keychain is unusable. Read once per store; never generated on a read. */
+/** A point-in-time read of the installation key. Only Remember may generate it. */
 type KeyState =
   | { readonly kind: 'ready'; readonly key: Buffer }
   | { readonly kind: 'absent' }
@@ -324,7 +325,6 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
   const now = deps.now ?? ((): Date => new Date());
   const newId = deps.newId ?? ((): string => randomUUID());
   const findProgram = deps.findProgram ?? findOnPath;
-  let keyState: KeyState | undefined;
   const reported = new Set<string>();
 
   /** Told once per distinct message: a transient first failure must not use up the notice for a later, persistent one. */
@@ -335,15 +335,13 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
   };
 
   const readKey = (): KeyState => {
-    if (keyState?.kind === 'ready') return keyState;
     try {
       const stored = deps.keychain.get(COMMAND_GRANTS_KEY_ACCOUNT);
       if (stored === null) return { kind: 'absent' };
       const key = Buffer.from(stored, 'base64');
       // A short or empty entry is not a key; treating it as one would make the digests guessable.
       if (key.length < 32) return { kind: 'unavailable' };
-      keyState = { kind: 'ready', key };
-      return keyState;
+      return { kind: 'ready', key };
     } catch {
       // Absent, locked or denied: the store is present but unusable. Nothing about the failure is kept (it may carry secrets).
       return { kind: 'unavailable' };
@@ -351,8 +349,7 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
   };
 
   /** Generate the key on first WRITE: store it and read it back, so a keychain that drops writes is caught before a grant is made. */
-  const ensureKey = (): Buffer | undefined => {
-    const existing = readKey();
+  const ensureKey = (existing: KeyState): Buffer | undefined => {
     if (existing.kind === 'ready') return existing.key;
     if (existing.kind === 'unavailable') return undefined;
     try {
@@ -364,7 +361,6 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
       // Two processes that race here can each store a key and the later store wins: a grant written under the overwritten key
       // never matches again (the card asks again), which is the fail-closed outcome. Use what the keychain now holds.
       if (stored.length < 32) return undefined;
-      keyState = { kind: 'ready', key: stored };
       return stored;
     } catch {
       return undefined;
@@ -376,7 +372,7 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
     | { readonly text: string; readonly bytes: number }
     | 'absent'
     | 'unreadable' => {
-    const read = readRegularFile(path, COMMAND_GRANT_LIMITS.bytes);
+    const read = readRegularFile(path, COMMAND_GRANT_LIMITS.bytes, checkPermissionState);
     if (read.kind === 'absent') return 'absent';
     if (read.kind === 'refused') {
       report(unreadableMessage(path, read.why, read.byHand ? REMOVE_BY_HAND : REVOKE_ALL_HINT));
@@ -469,11 +465,11 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
   };
 
   const standing = (argv: readonly string[]): GrantStanding => {
-    if (argv.length === 0) return 'none';
-    const state = readKey();
-    if (state.kind !== 'ready') return 'none';
+    if (argv.length === 0 || statState(path) === undefined) return 'none';
     try {
       return withWriteMarkClaim(marksPath, (folder) => {
+        const state = readKey();
+        if (state.kind !== 'ready') return 'none';
         const folded = readFold(state.key);
         if (!folded.ok) return 'none';
         const root = rootDigest(state.key, canonical);
@@ -495,7 +491,7 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
           }
         }
         const value = markState(marks, root, grant.renewedAt);
-        return value === 'unreadable' ? 'stale' : value;
+        return value === 'unreadable' ? 'unavailable' : value;
       });
     } catch {
       return 'none';
@@ -503,7 +499,6 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
   };
 
   const currentMarkIdentity = () => {
-    keyState = undefined;
     const state = readKey();
     if (state.kind === 'absent') return 'absent';
     return state.kind === 'ready'
@@ -584,6 +579,7 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
     const info = statState(path);
     if (info === 'error') return false;
     try {
+      permissionStateDirectory(path, false);
       if (info !== undefined) {
         if (info.isSymbolicLink() || !info.isFile()) return false;
         accessSync(path, constants.W_OK);
@@ -629,12 +625,12 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
     const program = await namedProgram(argv[0], findProgram);
     try {
       return withWriteMarkClaim(marksPath, (folder) => {
-        // A write reads the keychain afresh: another process may have cleared the key (`revoke --all`) since this store cached it, and a
-        // grant signed with the cached key would be reported as remembered and never match again.
-        keyState = undefined;
         // Look before generating anything: an unusable keychain or an unreadable file must not leave a new key behind.
         const state = readKey();
         if (state.kind === 'unavailable') return { ok: false, reason: 'no-key' };
+        const seen = statState(path);
+        if (seen !== undefined && seen !== 'error' && seen.isFile() && seen.nlink !== 1)
+          return { ok: false, reason: 'unwritable' };
         const folded = readFold(state.kind === 'ready' ? state.key : undefined);
         if (!folded.ok) return { ok: false, reason: 'unreadable' };
         const observedKey = state.kind === 'ready' ? state.key : undefined;
@@ -647,7 +643,7 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
           marks.pending?.some((row) => publicationAffects(row, candidateRoot)) === true
         )
           return { ok: false, reason: 'pending' };
-        const key = ensureKey();
+        const key = ensureKey(state);
         if (key === undefined) return { ok: false, reason: 'no-key' };
         const root = rootDigest(key, canonical);
         const grant = grantDigest(key, root, argv);

@@ -18,10 +18,12 @@ export function withOwnedStateClaim<T>(
   name: string,
   run: () => T,
   timeout = CLAIM_WAIT_MS,
+  checkFile?: (fd: number, path: string) => void,
 ): T {
   const prepare = () =>
     withStateFile(folder, name, 'append', (file) => {
       if (file.stat.size !== 0n) throw new Error('The state claim is invalid.');
+      checkFile?.(file.fd, file.path);
       if (file.created) appendStateFile(file, file.stat, []);
       return file.stat;
     });

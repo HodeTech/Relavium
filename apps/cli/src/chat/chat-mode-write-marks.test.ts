@@ -1,17 +1,21 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ToolApprovalRequest } from '@relavium/core';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 
 import { KeychainUnavailableError, type KeychainStore } from '../secrets/keychain.js';
 import { createCommandGrantStore, type CommandGrantStore } from '../permissions/command-grants.js';
+import { commandStandingRow } from '../render/tui/tool-review-card.js';
 import {
   ApprovalCache,
   buildTurnPolicy,
   type ApprovalAnswer,
   type ApprovalPrompt,
 } from './chat-mode.js';
+
+beforeAll(preparePermissionState);
 
 /**
  * ADR-0138 through the REAL store and the REAL hook together (the unit tests of each use a fake of the other): a grant is made, a file
@@ -77,7 +81,12 @@ const WRITE: ToolApprovalRequest = {
 };
 
 /** One chat: a fresh approval cache over the shared store, in the given mode, whose prompt answers `answer`. */
-function chat(grants: CommandGrantStore, mode: 'auto' | 'accept-edits', answer: ApprovalAnswer) {
+function chat(
+  grants: CommandGrantStore,
+  mode: 'auto' | 'accept-edits',
+  answer: ApprovalAnswer,
+  cache = new ApprovalCache(),
+) {
   const prompt = vi.fn<ApprovalPrompt>(() => Promise.resolve(answer));
   const policy = buildTurnPolicy(mode, {
     commandPaths: undefined,
@@ -85,7 +94,7 @@ function chat(grants: CommandGrantStore, mode: 'auto' | 'accept-edits', answer: 
     decisionLog: undefined,
     governed: new Set(['run_command', 'fs_write']),
     prompt,
-    cache: new ApprovalCache(),
+    cache,
     commandSessionGrants: true,
     commandCwd: project,
     commandGrants: grants,
@@ -102,21 +111,63 @@ describe('a grant, a file write and a new chat, through the real store and the r
     const finish = grants.beginFilePublication();
     if (finish === undefined) throw new Error('Fixture publication unavailable.');
     try {
-      const { confirm, prompt } = chat(store(), 'auto', { outcome: 'approve', scope: 'once' });
-      expect(await confirm(command(TEST), undefined, undefined)).toMatchObject({
+      const observer = store();
+      const standing = vi.spyOn(observer, 'standing');
+      const cache = new ApprovalCache();
+      expect(cache.allowVerify(cache.writeEpoch)).toBe(true);
+      cache.noteWrite();
+      const { confirm, prompt } = chat(
+        observer,
+        'auto',
+        { outcome: 'approve', scope: 'once' },
+        cache,
+      );
+      expect(
+        await confirm(
+          {
+            ...command(TEST),
+            commandAdmitted: true,
+            preparedCommand: { cwd: project, executableTrusted: true, operands: 'admitted' },
+          },
+          undefined,
+          undefined,
+        ),
+      ).toMatchObject({
         outcome: 'approve',
       });
       expect(prompt.mock.calls[0]?.[4]).toMatchObject({
         standing: 'remembered',
+        commandClass: 'C1',
         grantPending: true,
         grantOutdated: false,
         offers: { remember: false },
       });
       expect(prompt.mock.calls[0]?.[5]?.why).toBe('auto_remembered_pending');
+      expect(standing).toHaveBeenCalledOnce();
     } finally {
       finish(false);
     }
     expect(store().standing(TEST)).toBe('fresh');
+  });
+
+  it('renders unavailable file-change status without claiming that a write occurred', async () => {
+    await store().remember(TEST);
+    writeFileSync(join(home, '.relavium', 'command-write-marks.json'), 'malformed');
+    const observer = store();
+    const standing = vi.spyOn(observer, 'standing');
+    const { confirm, prompt } = chat(observer, 'auto', { outcome: 'approve', scope: 'once' });
+    await confirm(command(TEST), undefined, undefined);
+    const facts = prompt.mock.calls[0]?.[4];
+    expect(facts).toMatchObject({
+      standing: 'remembered',
+      grantUnavailable: true,
+      grantOutdated: false,
+      offers: { remember: false },
+    });
+    if (facts === undefined) throw new Error('Missing command card.');
+    expect(commandStandingRow(facts)).toBe('Standing: remembered for this project');
+    expect(prompt.mock.calls[0]?.[5]?.why).toBe('auto_remembered_unavailable');
+    expect(standing).toHaveBeenCalledOnce();
   });
 
   it('runs unasked while fresh; asks in a NEW chat after a write was approved; Remember renews it for the chat after that', async () => {

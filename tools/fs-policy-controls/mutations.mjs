@@ -1474,6 +1474,16 @@ mutations.push(
     45,
   ),
   mediaControl(
+    'UNDO_PUBLICATION_PERMISSION',
+    'apps/cli/src/undo/revert.ts',
+    '          beforeEffect?.();\n          await beforeIntent?.();',
+    '          void beforeEffect;\n          await beforeIntent?.();',
+    'FS_CAUSAL_UNDO_PUBLICATION_PERMISSION',
+    'apps/cli/src/permissions/write-publication-process.test.ts',
+    'checks remembered standing after real Undo stops at after-native',
+    7,
+  ),
+  mediaControl(
     'FS_ROOT_IDENTITY_PRECISION',
     policy,
     '    current.dev !== pin.dev ||\n    current.ino !== pin.ino ||\n    current.lexicalDev !== pin.lexicalDev ||\n    current.lexicalIno !== pin.lexicalIno ||',

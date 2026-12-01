@@ -144,6 +144,7 @@ import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import { findProjectConfigDir } from '../config/paths.js';
 import { createPermissionsPort } from '../permissions/chat-permissions.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import {
   commandGrantRoot,
   createCommandGrantStore,
@@ -2024,6 +2025,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // and exit nets (#50): an await before mount must not open a listener-free window. Best-effort and never rejects. The opener supplies it, so the database and the outbox belong to
     // one home; an injected test store has none and mounts without the extra turn.
     if (opened.reconcileInterruptedRuns !== undefined) await opened.reconcileInterruptedRuns();
+    await preparePermissionState();
 
     ownership?.surface.work.assertAdmitting();
     // Bracketed paste (DECSET 2004) is enabled by ink 7's `usePaste` on mount (home-app.tsx). The defensive
@@ -2413,9 +2415,6 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               const chat = readEffectiveChat();
               return { commands: chat.allowedCommands, globs: chat.allowedCommandGlobs };
             },
-            // A store holds the digest key it first read for as long as it lives, and this Home lives as long as the person uses it:
-            // another terminal's `revoke --all`, then a new grant, would leave a long-lived store listing nothing while a chat that
-            // starts afterwards runs the new grant unasked. So every read and every withdrawal opens its own store.
             grants: {
               list: () => openHomeGrants().list(),
               revokeById: (id) => openHomeGrants().revokeById(id),

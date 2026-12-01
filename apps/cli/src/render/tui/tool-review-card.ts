@@ -208,7 +208,8 @@ export function commandStandingRow(facts: CommandCardFacts): string {
       // The allowlist is the project's file, not the person's: `auto` asks about such a command all the same.
       return 'Standing: on this project’s allowlist';
     case 'remembered':
-      if (facts.grantPending === true) return 'Standing: remembered for this project';
+      if (facts.grantPending === true || facts.grantUnavailable === true)
+        return 'Standing: remembered for this project';
       if (facts.filesChanged === true) {
         return 'Standing: remembered for this project; asks because files changed this session';
       }

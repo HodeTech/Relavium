@@ -597,12 +597,12 @@ export function personCommandApproval(
   argv: readonly string[],
   deps: TurnPolicyDeps,
   inAuto: boolean,
+  standingForCommand = (): GrantStanding => grantStanding(deps.commandGrants, argv),
 ): 'session' | 'kind' | 'remember' | undefined {
   if (forcesOnce(classification) || deps.canAsk === false) return undefined;
   if (deps.cache.isAlwaysCommand(argv)) return 'session';
   if (classification.class === 'C1' && deps.cache.verifyKind() === 'live') return 'kind';
-  if (inAuto && !deps.cache.wrote && grantStanding(deps.commandGrants, argv) === 'fresh')
-    return 'remember';
+  if (inAuto && !deps.cache.wrote && standingForCommand() === 'fresh') return 'remember';
   return undefined;
 }
 
@@ -692,17 +692,20 @@ async function askAboutCommand(
   const filesChanged = inAuto && deps.cache.wrote;
   const cwd = request.preparedCommand?.cwd ?? deps.commandCwd ?? '';
   const instructionPath = deps.instructionFloor?.namesCommand(argv, cwd, signal) === true;
+  const grants = deps.commandGrants;
+  const onceOnly = instructionPath || forcesOnce(classification);
+  let observedStanding: GrantStanding | undefined;
+  const standingForCommand = () =>
+    (observedStanding ??= onceOnly ? 'none' : grantStanding(grants, argv));
   const prior =
     savedResult || instructionPath
       ? undefined
-      : personCommandApproval(classification, argv, deps, inAuto);
+      : personCommandApproval(classification, argv, deps, inAuto, standingForCommand);
   if (prior !== undefined) {
     trace.scope = prior;
     return { outcome: 'approve' };
   }
-  const grants = deps.commandGrants;
-  const onceOnly = instructionPath || forcesOnce(classification);
-  const standingNow = onceOnly ? 'none' : grantStanding(grants, argv);
+  const standingNow = standingForCommand();
   // The same rule `askPerson` has (#W15-12): no remembered answer over a preview reduced to redaction markers or a delivered saved result.
   const shown = live?.preview.kind !== 'saved-result' && !isBlankPreview(request.preview);
   const facts = commandCardFacts({
@@ -712,6 +715,7 @@ async function askAboutCommand(
     remembered: standingNow !== 'none',
     grantOutdated: standingNow === 'stale',
     grantPending: standingNow === 'pending',
+    grantUnavailable: standingNow === 'unavailable',
     // Only `auto` consults a grant, so only there does an outdated one say why it asks; `ask` and `accept-edits` ask about everything.
     autoAsks: inAuto,
     filesChanged,
@@ -720,6 +724,8 @@ async function askAboutCommand(
     sessionOffered: !instructionPath && deps.commandSessionGrants === true && shown,
     rememberAvailable:
       !onceOnly &&
+      standingNow !== 'pending' &&
+      standingNow !== 'unavailable' &&
       deps.commandSessionGrants === true &&
       shown &&
       grants?.remember !== undefined &&
@@ -787,10 +793,11 @@ function commandWhy(
   if (classification.class === 'C3') return `c3_${classification.c3Reason}`;
   if (savedResult) return 'saved_result';
   if (classification.class === 'F') return 'file_op';
+  if (facts.grantPending === true) return 'auto_remembered_pending';
+  if (facts.grantUnavailable === true) return 'auto_remembered_unavailable';
   if (classification.class === 'C1' && cache.verifyKind() === 'paused')
     return 'kind_paused_by_edit';
   if (trace.mode === 'auto') {
-    if (facts.grantPending === true) return 'auto_remembered_pending';
     if (facts.filesChanged === true || facts.grantOutdated === true) return 'auto_remembered_stale';
     if (facts.standing === 'allowlisted') return 'auto_repo_allowlist';
     if (classification.class === 'C1') return 'auto_first_verify';

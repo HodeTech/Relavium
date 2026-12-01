@@ -52,7 +52,11 @@ export type RegularFileRead =
  * path reads as "refused" instead of being followed or hanging the approval hook. Exactly the bytes `fstat` reported are read,
  * so the size bound is the size that was checked.
  */
-export function readRegularFile(path: string, bound: number): RegularFileRead {
+export function readRegularFile(
+  path: string,
+  bound: number,
+  checkFile?: (fd: number, path: string) => void,
+): RegularFileRead {
   const seen = statState(path);
   if (seen === undefined) return { kind: 'absent' };
   if (seen === 'error') return { kind: 'refused', why: 'it cannot be inspected', byHand: false };
@@ -73,6 +77,7 @@ export function readRegularFile(path: string, bound: number): RegularFileRead {
     if (info.size > bound) {
       return { kind: 'refused', why: 'it is larger than the size bound', byHand: false };
     }
+    checkFile?.(fd, path);
     const buffer = Buffer.alloc(info.size);
     let filled = 0;
     while (filled < buffer.length) {

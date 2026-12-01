@@ -11,7 +11,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 
 import {
   COMMAND_GRANTS_KEY_ACCOUNT,
@@ -31,6 +32,8 @@ import {
   type PermissionsDeps,
 } from './permissions.js';
 import { buildPermissionsRevokeArgs } from './permissions-input.js';
+
+beforeAll(preparePermissionState);
 
 /** `relavium permissions list|revoke` (ADR-0118 §2): the keychain is an in-memory fake, the file system a real temp tree. */
 class FakeKeychain implements KeychainStore {

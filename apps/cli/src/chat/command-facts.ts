@@ -228,6 +228,7 @@ export interface CommandCardFacts {
    */
   readonly grantOutdated?: boolean | undefined;
   readonly grantPending?: true;
+  readonly grantUnavailable?: true;
   /** The command is a code carrier: its card says it runs code, and Remember is not offered. */
   readonly runsCode: boolean;
   /** An argument names a protected path: its card says so and the only answer that approves is Once. */
@@ -252,6 +253,7 @@ export interface CommandFactsInput {
   /** The remembered grant is older than the last file write recorded for this project (ADR-0138). */
   readonly grantOutdated?: boolean;
   readonly grantPending?: boolean;
+  readonly grantUnavailable?: boolean;
   /** The mode is `auto`, the only one that consults a grant: an outdated grant is only a reason the card asks there. */
   readonly autoAsks?: boolean;
   readonly cwd: string;
@@ -283,6 +285,9 @@ export function commandCardFacts(input: CommandFactsInput): CommandCardFacts {
     grantOutdated: input.grantOutdated === true && input.remembered && input.autoAsks === true,
     ...(input.grantPending === true && input.remembered && input.autoAsks === true
       ? { grantPending: true }
+      : {}),
+    ...(input.grantUnavailable === true && input.remembered && input.autoAsks === true
+      ? { grantUnavailable: true }
       : {}),
     runsCode,
     protectedPath,
