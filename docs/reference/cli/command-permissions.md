@@ -1,6 +1,6 @@
 # Remembered command permissions
 
-> Last updated: 2026-11-29
+> Last updated: 2026-12-01
 
 - **Status**: Reference — the grant store, `relavium permissions`, the command card with its *This session* and *Remember* answers, and the chat's `/permissions` are implemented on `development` (MVP-4 steps 3 to 7; the chat's `/permissions` was a docked sheet from step 5 and is a **popup** since MVP-11; the bare Home and a bare `relavium permissions` opened the sheet from step 7, the Permissions tab of the Home's tab host from MVP-8 step 4, and open the same popup since MVP-11 unit 8, see the *On the bare Home* item of the popup's section below and [home.md](home.md#permissions-on-the-bare-home-mvp-4-step-7-2026-11-21-a-popup-since-mvp-11-unit-8-2026-11-27)).
 - **Surface**: CLI (`relavium permissions`, the chat's command card, `!`)
@@ -156,7 +156,12 @@ that asks again in `auto`.
   `root` is the grants' root digest; `mac` is HMAC-SHA256 under the installation key over a version tag, the root and the time, NUL-separated.
   An entry whose MAC does not verify is ignored when reading (it was minted without the key, or under a key the keychain has since replaced),
   and **kept as it is when the file is rewritten**, so a chat that holds an old key cannot erase what a newer key wrote. At most 256 roots (the
-  oldest mark is dropped) and 64 KiB. The key is read from the keychain afresh for every write, as for a *Remember*.
+  oldest mark is dropped). V1 is limited to 64 KiB. Strict v2 has the same fields,
+  `v: 2`, and a nonempty `pending` array. V2 has its own 128 KiB combined bound and
+  a separate limit of 256 pending records. Each record has a unique UUID `id`, owner
+  `pid`, UTC `at` and `kind`. Global records have `kind: "global"`. Project records
+  have `kind: "project"`, the root digest `root`, and the HMAC-SHA256 `mac` over
+  the version tag, kind, ID, root, PID and time. The writer emits v1 when no records are pending. The key is read from the keychain afresh for every write, as for a *Remember*.
 - **A write while the keychain is unavailable.** No key means no root digest and no MAC, yet the grants made earlier verify again when the
   keychain answers, so such a write is recorded as `unkeyed`: one unauthenticated time that outdates **every** grant older than it, whatever
   its root. It needs no MAC because it can only make a grant stricter. It is reported once. With no key *and none ever made* nothing is
@@ -865,7 +870,7 @@ agent, whichever comes first. The row and its sentence are in [security-review.m
 | **Files written by commands are not covered by undo** | any command that writes, confined or not: undo covers the agent's own file tools only, so a command can delete or overwrite workspace files | the workspace boundary when confined; version control is the recovery | commit before a long `auto` run; use `/undo` only for the agent's own file edits |
 | **A model-written note is saved at once** | in `auto`, a note the model proposes from words you typed, when it passes the content checks, is saved to the project and shapes later sessions | the quote must be your own words; global notes always wait for you; rate and count limits; `/notes` lists what was saved and lets you delete it | review `/notes` now and then; delete what you did not mean |
 | **A small change to an instruction file loads without a new approval** | an instruction file you approved that later changes by up to `[instructions].silent_drift_lines` lines (default 40) and carries no new link, command line or invisible character loads again with a notice | the notice on every such load; larger or riskier changes ask; a repository file can never raise the limit | set `silent_drift_lines = 0` in your global config to be asked about every change; read the notice |
-| **Where OS confinement is unavailable, nothing contains what an approved command does** | Windows today; macOS below 15; Linux without a working bubblewrap or with user namespaces refused; a nested sandbox; a workspace that is your home folder; or `confinement = "off"` | `auto` asks about unfamiliar commands (unless the reviewer is `on`); C3 commands ask every time, once only | read `/permissions` and `/doctor` for the confinement state; prefer `ask` on such a system |
+| **Where OS confinement is unavailable, nothing contains what an approved command does** | Windows today; macOS below 15; Linux without qualified unprivileged bubblewrap, a verified workspace view or a verified runtime mapping; a nested sandbox; a workspace that is your home folder; or `confinement = "off"` | `auto` asks about unfamiliar commands (unless the reviewer is `on`); C3 commands ask every time, once only | read `/permissions` and `/doctor` for the confinement state; prefer `ask` on such a system |
 
 The security standard lists the same rows with the revisit triggers ([security-review.md](../../standards/security-review.md#model-context-provenance-notes-skills-and-os-confinement-mvp-5-proposed)); [ADR-0154](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) §5 and §9 and [ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) hold the reasoning.
 

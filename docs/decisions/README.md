@@ -168,7 +168,7 @@ flowchart TD
 | 0122 | [The Home is the interactive product; subcommands are the scripting surface](0122-the-home-is-the-interactive-product.md) | Accepted | 2026-11-08 |
 | 0123 | [Restored transcripts use host-recorded display text](0123-restored-transcripts-use-host-recorded-display-text.md) | Accepted | 2026-11-09 |
 | 0124 | [Inspect retained run effects before file preparation](0124-inspect-retained-run-effects-before-file-preparation.md) | Accepted | 2026-11-11 |
-| 0125 | [File writes preserve security metadata through a native host adapter](0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md) | Accepted | 2026-11-12 |
+| 0125 | [File writes preserve security metadata through a native host adapter](0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md) | Accepted, amended by 0163 | 2026-11-12 |
 | 0126 | [Native write admission and recovery keep explicit lifetime proof](0126-native-write-admission-and-recovery-keep-explicit-lifetime-proof.md) | Accepted | 2026-11-13 |
 | 0127 | [macOS write metadata has distinct parent and file profiles](0127-macos-write-metadata-has-distinct-parent-and-file-profiles.md) | Accepted (locally implemented/reviewed; final-head CI/merge gates remain) | 2026-11-14 |
 | 0128 | [Content-free tool receipts ground later chat turns](0128-content-free-tool-receipts-ground-later-chat-turns.md) | Accepted | 2026-11-15 |
@@ -199,14 +199,14 @@ flowchart TD
 | 0153 | [Relavium keeps project notes and global notes, as files the operator owns, with the model's text tied to a quote of the user's own words](0153-relavium-keeps-project-and-global-notes.md) | Accepted | 2026-11-29 |
 | 0154 | [The policy of asking in `auto` — command classes, a session grant for a kind, typed git inspection and a decision record](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) | Accepted | 2026-11-29 |
 | 0155 | [File changes made by the agent's file tools are snapshotted and can be undone](0155-file-changes-are-snapshotted-and-can-be-undone.md) | Accepted | 2026-12-01 |
-| 0156 | [Commands run confined by the operating system where it can, and the product says when it cannot](0156-commands-run-confined-by-the-operating-system-where-it-can.md) | Accepted for implementation | 2026-12-01 |
+| 0156 | [Commands run confined by the operating system where it can, and the product says when it cannot](0156-commands-run-confined-by-the-operating-system-where-it-can.md) | Accepted for implementation, amended by 0163 | 2026-12-01 |
 | 0157 | [Input typed ahead is queued, and it never answers a card](0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) | Proposed | 2026-11-29 |
 | 0158 | [A second model may approve what `auto` would ask, and can never refuse or grant](0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) | Proposed | 2026-11-29 |
 | 0159 | [Notes export publishes a private file through a pinned directory](0159-notes-export-publishes-a-private-file-through-a-pinned-directory.md) | Accepted | 2026-11-30 |
 | 0160 | [Pending native file publication makes remembered commands ask](0160-native-file-publication-suspends-remembered-commands.md) | Accepted | 2026-12-01 |
 | 0161 | [Linux confinement requires a verified filesystem view](0161-linux-confinement-requires-a-verified-filesystem-view.md) | Accepted | 2026-12-01 |
 | 0162 | [Linux auto confinement requires copy-on-write](0162-linux-auto-confinement-requires-copy-on-write.md) | Accepted | 2026-12-01 |
-| 0163 | [Linux confinement inspects overlay metadata through the native adapter](0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md) | Proposed | 2026-12-01 |
+| 0163 | [Linux confinement inspects overlay metadata through the native adapter](0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md) | Accepted | 2026-12-01 |
 
 ## Creating a new ADR
 

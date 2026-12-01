@@ -72,3 +72,5 @@ existing acceptance criteria needs a separate maintainer decision.
 - Toolchains with runtime files in operator-managed directories need a checked read-only route. Unverified environments keep the existing approval flow.
 - A private workspace and checked publication add latency and can encounter concurrent edits. Measure clean and busy trees at the existing thresholds and surface conflicts through the established session workflow.
 - The Linux backend requires another implementation and qualification increment before activation. Record its results separately from the integrated smoke test.
+
+> **Clarified 2026-12-01.** Linux admits verified runtime files individually and excludes credential stores within otherwise readable roots. Extra invocation filesystem roots retain ordinary approval until a verified mapping exists. A toolchain-specific refusal uses `auto_unverified_toolchain` when the session still supports confinement. Checked command publication completes the command’s effect without a write mark, verify epoch advance or Undo entry under D100 and [OD-U8-15](../roadmap/phases/mvp-5/unit-8-os-confinement.md#maintainer-rulings).

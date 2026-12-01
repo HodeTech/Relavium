@@ -1517,3 +1517,15 @@ Primary mechanism sources: [file security and creation/inheritance](https://lear
 [BackupSeek](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-backupseek),
 and [libuv's Windows stat assignment](https://github.com/libuv/libuv/blob/v1.52.1/src/win/fs.c).
 They justify the mechanism candidates and closed bounds, not profile acceptance.
+
+
+## Linux overlay output inspection
+
+[ADR-0163](../../decisions/0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md)
+adds a Linux-only, host-private eligibility check on a readable file or
+directory descriptor. The caller owns the live descriptor and checks its
+identity and mount route. The adapter uses descriptor metadata and an
+extended-attribute presence check. An attribute, ambiguous object or inspection
+error refuses eligibility. The result cannot authorize publication or prove
+merged-view equivalence. The source-bound native inventory and independent
+review remain required.

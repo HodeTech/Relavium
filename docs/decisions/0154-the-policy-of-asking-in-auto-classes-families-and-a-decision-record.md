@@ -437,3 +437,5 @@ OD-A: a verify-after-edit setting (§3). OD-U2-1: git below 2.32 (a doctor row, 
 > **Amended 2026-12-01 by [ADR-0160](0160-native-file-publication-suspends-remembered-commands.md).** In `auto`, `auto_remembered_pending` reports a pending native file change for an affected remembered permission. It ranks just before `auto_remembered_stale`, with the higher-priority floor and verify-kind reasons preserved.
 
 > **ADR-0160 review clarification, 2026-12-01.** Pending state and unverified file-change status use distinct reasons before `kind_paused_by_edit` when the affected command is remembered. Higher-priority safety and saved-result reasons keep their rank.
+
+> **Clarified 2026-12-01.** The [current reason table](../reference/cli/command-permissions.md#the-mode-label-and-the-reason-row) orders affected `auto_remembered_pending` and `auto_remembered_unavailable` before `kind_paused_by_edit`. `auto_unverified_toolchain` and `auto_no_confinement` replace the generic C2 reason after the more specific Auto reasons. The former applies to an unverified command runtime in an otherwise active session. The latter applies to session-wide unavailability.

@@ -1294,3 +1294,10 @@ sanitiser and context carrier** ([review scope](#u1-model-bound-context)), **med
 Range / upload) and the media `url` carrier**, the DB encryption path, or a new dependency. For
 **managed mode**, also: the gateway authn/z path, key-pool selection, the metering/billing
 path, and the master-key vault. When in doubt, run the checklist.
+
+
+> **MVP-5 decision update, 2026-12-01.** ADR-0156, ADR-0160, ADR-0161 and
+> ADR-0162 are accepted for implementation. [ADR-0163](../decisions/0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md)
+> limits the Linux native exception to host-only read-only inspection in the
+> existing adapter. The current Linux mount profile and qualification gates
+> are in [Unit 8](../roadmap/phases/mvp-5/unit-8-os-confinement.md#36-linux-the-bubblewrap-argument-template).

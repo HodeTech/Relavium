@@ -237,3 +237,5 @@ adapter or of an untested native target.
 > decisions remain intact; no native/platform acceptance is claimed here.
 
 > **Amended 2026-12-01 by accepted [ADR-0160](0160-native-file-publication-suspends-remembered-commands.md).** macOS reuses the fixed adapter to verify custody of the operator permission state at remembered-command admission and owned-state recovery. This checks operator-owned descriptors and syncs permission records. The native metadata writer retains its existing policy entry points. Home startup and read-only permission listing keep their lazy, adapter-independent behavior.
+
+> **Amended 2026-12-01 by [ADR-0163](0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md).** The lazy adapter boundary also admits host-internal Linux inspection of a confined command’s private output and readiness checking during its eligible probe. This inspection supplies no model-visible read observation. Existing source binding, native review and package verification apply.

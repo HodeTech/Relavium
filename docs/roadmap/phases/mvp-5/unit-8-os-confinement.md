@@ -197,13 +197,8 @@ One check, id `confinement`, label `confinement`. Status by the closed state and
 |---|---|
 | active | `ok` |
 | `off` (the operator's setting; reason word `disabled`) | `ok`, informational |
-| `platform` (Windows or an unsupported OS: nothing the person can fix, so no yellow forever) | `ok`, informational |
-| `binary-missing` (bubblewrap missing, or `sandbox-exec` missing) | `warn` |
-| `userns-denied` | `warn` |
-| `nested-sandbox` | `warn` |
-| `probe-failed` (`sandbox-exec` failing or any self-test failure) | `warn` |
-| `start-failed` | `warn` |
-| `workspace-too-broad` | `warn` |
+| `windows-platform` or `platform` | `ok`, informational |
+| All other unavailable reasons in the closed table in §3.3 | `warn` |
 
 ```text
   ✓ ok · confinement: active, Seatbelt
@@ -288,29 +283,12 @@ flowchart TD
 
 The macOS floor applies to confinement. The hosted minimum covers both published CPU architectures. M26 adds a second hosted macOS release, and MNEW covers the latest release available for testing without provisioning a local VM. The workflow labels are from [GitHub’s runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 
-**First probes (anyone can run these by hand, before the harness exists).** They answer the questions the candidate profile depends on. All paths are throwaway.
-
-```sh
-# macOS — rule order, -D parameters, argument parsing, the exit code of a denied write
-mkdir -p /private/tmp/relavium-spike/ws /private/tmp/relavium-spike/out
-P='(version 1)(deny default)(allow process-exec* process-fork)(allow sysctl-read)(allow file-read*)
-(deny file-read* (subpath (string-append (param "HOME") "/.ssh")))
-(allow file-write* (subpath (param "WS")))(deny network*)'
-sandbox-exec -D WS=/private/tmp/relavium-spike/ws -D HOME="$HOME" -p "$P" /bin/sh -c \
-  'echo a > /private/tmp/relavium-spike/ws/a; echo b > /private/tmp/relavium-spike/out/b; echo "exit=$?"'
-ls /private/tmp/relavium-spike/ws /private/tmp/relavium-spike/out   # expect a present, b absent
-# if /bin/sh aborts, read what the profile denied:  log stream --predicate 'sender == "Sandbox"'
-```
-
-```sh
-# Linux — user namespaces, read-only root, no network, private /tmp and /run
-mkdir -p /tmp/relavium-spike/ws "$HOME/relavium-spike-out"
-bwrap --die-with-parent --new-session --unshare-user --unshare-pid --unshare-net --unshare-ipc \
-  --unshare-uts --cap-drop ALL --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run \
-  --bind /tmp/relavium-spike/ws /tmp/relavium-spike/ws --chdir /tmp/relavium-spike/ws \
-  -- /bin/sh -c 'echo a > a; echo b > "$HOME/relavium-spike-out/b"; echo "exit=$?"; cat /proc/net/dev | wc -l'
-ls /tmp/relavium-spike/ws "$HOME/relavium-spike-out"   # expect a present, b absent (read-only file system)
-```
+The initial host-root probe is historical evidence. The current candidate starts
+with the private view in [§3.6](#36-linux-the-bubblewrap-argument-template).
+Stock Ubuntu wrappers in the measured hosted matrix lack the required overlay
+support. Record installation mode, wrapper build, kernel and filesystem policy,
+and the separate mount, publication and workload measurements for a qualifying
+Linux environment.
 
 What the first probes must settle (each is a line in the results): the last-matching-rule-wins order of a profile; whether `-D` parameters resolve inside `string-append`; whether `sandbox-exec` stops option parsing at the program (arguments such as `-p` and `-f` after the program pass through); its exit code and message when it cannot apply a profile; the minimal operations `/bin/sh` and `node` need under `(deny default)`; whether `--unshare-user` is needed when `bwrap` is not setuid; the minimal `bwrap` version that accepts every flag in §3.6; and what `bwrap` prints and returns when setup fails.
 
@@ -422,18 +400,28 @@ What the first probes must settle (each is a line in the results): the last-matc
 export type ConfinementPolicy = 'workspace-write-no-net' | 'none';
 export type ConfinementMechanism = 'seatbelt' | 'bubblewrap';
 export type UnavailableReason =
-  | 'platform'            // Windows or any OS without a provider
-  | 'binary-missing'      // sandbox-exec or bwrap not found
-  | 'userns-denied'       // bwrap present, user namespaces refused
-  | 'nested-sandbox'      // macOS: a profile cannot be applied from inside one
-  | 'probe-failed'        // the self-test (§3.3) did not prove the policy
-  | 'start-failed'        // worked at detection, failed mid-session
-  | 'workspace-too-broad'; // the workspace is the home folder, an ancestor of it, or /
+  | 'bubblewrap-missing'
+  | 'linux-publication-pending'
+  | 'linux-workspace-output'
+  | 'macos-version'
+  | 'macos-version-unknown'
+  | 'nested-sandbox'
+  | 'overlay-unavailable'
+  | 'platform'
+  | 'probe-failed'
+  | 'qualification-pending'
+  | 'seatbelt-missing'
+  | 'start-failed'
+  | 'userns-denied'
+  | 'windows-platform'
+  | 'workspace-extra-roots'
+  | 'workspace-protection'
+  | 'workspace-too-broad';
 export type ConfinementState =
   | { readonly kind: 'active'; readonly mechanism: ConfinementMechanism; readonly version: string }
   | { readonly kind: 'unavailable'; readonly reason: UnavailableReason }
   | { readonly kind: 'off' }; // [preferences].confinement = "off"
-/** The whole closed reason vocabulary the decision record, logs and ADR-0156 use: the seven above, plus the `off` state's own word. */
+/** The closed unavailability vocabulary and the separate off state. */
 export type ConfinementReason = UnavailableReason | 'disabled';
 
 export interface WrapRequest {
@@ -456,29 +444,50 @@ export interface ConfinementProvider {
 }
 ```
 
-`assembleToolEnv` passes the provider to the chat process capability and dedicated Git read launcher. Workflow and headless scope follows the existing host profiles and Unit 7’s rule. The registry passes a host-only disposition to the single prepared command dispatch under [ADR-0156 §1](../../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md#1-shape). The core stays platform-pure. The closed reason set is the seven of `UnavailableReason` plus `disabled`, the word for the `off` state.
+`assembleToolEnv` passes the provider to the chat process capability and dedicated Git read launcher. Workflow and headless scope follows the existing host profiles and Unit 7’s rule. The registry passes a host-only disposition to the single prepared command dispatch under [ADR-0156 §1](../../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md#1-shape). The core stays platform-pure. The closed reason set is listed below. `disabled` denotes the separate `off` state.
 
 ### 3.3 Detection, the self-test and the cache
 
 1. **Config.** `[preferences].confinement = "off"` → state `off`, no probe, no spawn of any wrapper.
-2. **Platform.** Platforms other than `darwin` and `linux`, macOS releases below 15 and an unreadable macOS version → `unavailable('platform')` before wrapper lookup or spawn. Pin the cases with the platform and version inputs injected.
-3. **Find the binary.** macOS: the fixed absolute path `/usr/bin/sandbox-exec`, never a `PATH` lookup. Linux: `/usr/bin/bwrap`, `/usr/local/bin/bwrap`, `/bin/bwrap`, `/run/current-system/sw/bin/bwrap`, then each absolute `PATH` entry that is **not inside the workspace or the temp dir** (so a repository-local `./bin/bwrap` can never be the wrapper; OD-U8-6 decides whether the `PATH` step exists). Missing → `binary-missing`.
-4. **Probe, once per process, in the background.** The session build calls `void provider.detect()` after first paint; the approval hook awaits it with a 3 s ceiling and treats a timeout as `unavailable('probe-failed')`. The probe is a **behavioural self-test**, not an existence check: one spawn of `process.execPath` through `wrap`, in a throwaway workspace and scratch (never the project), running a one-line program that (a) writes inside the workspace and the scratch (must succeed), (b) writes to a path outside both (must fail), (c) connects to a loopback listener the host opened (must fail; under the OD-U8-3 fallback profile the listener is bound to a non-loopback address of the host, or the check is skipped and the doctor line says loopback is allowed), and prints a JSON verdict. `active` only when all three hold; the version string comes from `--version` (macOS: the OS build). Anything else maps to a reason: stderr naming a refused user namespace or an "uid map" failure → `userns-denied`; macOS "already sandboxed" (`sandbox_apply: Operation not permitted`) → `nested-sandbox`; otherwise `probe-failed`. Reasons are a closed set; raw stderr is never shown.
+2. **Platform.** Windows returns `windows-platform`, and other unsupported platforms return `platform`. macOS releases below 15 return `macos-version`. An unreadable macOS release returns `macos-version-unknown`. All four checks precede wrapper lookup and launch.
+3. **Find and qualify the binary.** macOS: the fixed absolute path `/usr/bin/sandbox-exec`, never a `PATH` lookup. Linux: `/usr/bin/bwrap`, `/usr/local/bin/bwrap`, `/bin/bwrap`, `/run/current-system/sw/bin/bwrap`, then each absolute `PATH` entry that is **not inside the workspace or the temp dir** (so a repository-local `./bin/bwrap` can never be the wrapper; OD-U8-6 decides whether the `PATH` step exists). Missing maps to the mechanism-specific reason in the table.
+4. **Probe, once per process, in the background.** The session build calls `void provider.detect()` after first paint; the approval hook awaits it with a 3 s ceiling and treats a timeout as `unavailable('probe-failed')`. The probe is a **behavioural self-test**, not an existence check: one spawn of `process.execPath` through `wrap`, in a throwaway workspace and scratch (never the project), running a one-line program that (a) writes inside the workspace and the scratch (must succeed), (b) writes to a path outside both (must fail), (c) connects to a loopback listener the host opened (must fail; under the OD-U8-3 fallback profile the listener is bound to a non-loopback address of the host, or the check is skipped and the doctor line says loopback is allowed), and prints a JSON verdict. `active` only after qualification and all probe controls hold; the version string comes from `--version` (macOS: the OS build). Anything else maps to a reason: stderr naming a refused user namespace or an "uid map" failure → `userns-denied`; macOS "already sandboxed" (`sandbox_apply: Operation not permitted`) → `nested-sandbox`; otherwise `probe-failed`. Reasons are a closed set; raw stderr is never shown.
 5. **Per session** (the state a session sees is the process state, overridden by these two). The workspace is checked once: equal to the home folder, an ancestor of it, or the filesystem root → `unavailable('workspace-too-broad')` for that session (a policy that makes the whole home writable would let a command write the shell startup files). The scratch directory is created lazily (`mkdtemp`, mode 0700, owner verified); failure → `start-failed`.
-6. **Cache.** The process-level result is shared by every session in the process (the Home can host several chats). `/doctor --deep` re-probes. A mid-session `start-failed` (§3.11) flips the cached state for the rest of the process and is shown by the same surfaces.
+6. **Cache.** The process caches the behavioural probe for the verified wrapper identity. The provider retains session-specific readiness and output failures. `/doctor --deep` re-probes where the provider can refresh. A verified wrapper start failure makes the backend unavailable for the rest of the process (§3.11).
 
-| Reason | Words, lower-case phrases (closed table; used by §2.1, §2.2, §2.4, §2.5; raw tool output is never shown) |
+| Reason | Words on the existing surfaces |
 |---|---|
-| platform | Windows: `Windows has no supported confinement yet`. Older macOS: `macOS 15 or later is required for confinement`. Unreadable macOS version: `the macOS version could not be verified`. Other systems: `this platform has no supported confinement`. |
-| binary-missing | macOS `sandbox-exec is missing`; Linux `bubblewrap is not installed` |
-| userns-denied | `this system refuses user namespaces` |
-| nested-sandbox | `this process is already inside a sandbox` (the OS's own word for someone else's limit) |
-| probe-failed | `a test run under confinement failed` |
-| start-failed | `confinement stopped working this session` |
-| workspace-too-broad | `the workspace is your home folder` |
-| disabled (the `off` state) | `turned off in your settings` (§2.1, §2.4; there is no notice for it) |
+| `bubblewrap-missing` | bubblewrap is not installed |
+| `linux-publication-pending` | Linux workspace publication is still being verified |
+| `linux-workspace-output` | Linux could not verify the workspace changes |
+| `macos-version` | macOS 15 or later is required for confinement |
+| `macos-version-unknown` | the macOS version could not be verified |
+| `nested-sandbox` | this process is already inside a sandbox |
+| `overlay-unavailable` | bubblewrap does not support the required copy-on-write workspace |
+| `platform` | this platform has no supported confinement |
+| `probe-failed` | a test run under confinement failed |
+| `qualification-pending` | confinement verification is pending on this platform |
+| `seatbelt-missing` | sandbox-exec is missing |
+| `start-failed` | confinement stopped working this session |
+| `userns-denied` | this system refuses user namespaces |
+| `windows-platform` | Windows has no supported confinement yet |
+| `workspace-extra-roots` | extra filesystem roots are unavailable inside Linux confinement |
+| `workspace-protection` | the protected workspace paths could not be checked |
+| `workspace-too-broad` | the workspace is your home folder or its ancestor |
+| `disabled` (off) | turned off in your settings |
+
+Availability is a separate decision from the probe result. The production
+qualification record is empty. A probe can report a closed capability reason
+while no platform is eligible to become active.
 
 ### 3.4 The policy `workspace-write-no-net`
+
+**Linux, 2026-12-01.** ADR-0161 and ADR-0162 replace the host reading policy
+for Linux. The private view contains checked workspace inputs and selected
+read-only runtime files. Credential stores, host process views and service
+endpoints are excluded. Extra invocation filesystem roots require the ordinary
+approval path until a verified mapping exists. Only verified output is eligible
+for the checked host writer. The table describes the macOS scope.
 
 | Set | Contents | Why |
 |---|---|---|
@@ -490,7 +499,7 @@ export interface ConfinementProvider {
 | Network | none, including loopback on macOS; Linux gets an empty network namespace (its own loopback works inside, isolated from the host's) | R7 |
 | Everything else | denied | |
 
-The deny list is **derived from the file tools' read floor** (`SENSITIVE_READ_*` in `apps/cli/src/engine/tool-host/fs.ts`) where an OS rule can express it, so the file tools and the OS agree on what a credential is; the OS list is a floor, not an inventory of every secret on a disk (§4.2). Extra roots the operator granted with `--allow-fs-root` are readable by a command but **not writable** (writing there is an escalation).
+The deny list is **derived from the file tools' read floor** (`SENSITIVE_READ_*` in `apps/cli/src/engine/tool-host/fs.ts`) where an OS rule can express it, so the file tools and the OS agree on what a credential is; the OS list is a floor, not an inventory of every secret on a disk (§4.2). On macOS, extra roots the operator granted through `--allow-fs-root` can be read and writes remain subject to the workspace boundary.
 
 ### 3.5 macOS: the Seatbelt profile
 
@@ -524,25 +533,15 @@ Rules for the profile: never a blanket `(allow mach-lookup)`, `(allow default)` 
 
 ### 3.6 Linux: the bubblewrap argument template
 
-Candidate, unverified; a golden-argv test pins it for fixed inputs. Existence-dependent mounts (a protected path or a credential directory that does not exist) are omitted, decided by an `lstat` at wrap time.
-
-```sh
-bwrap
-  --die-with-parent --new-session
-  --unshare-user --unshare-pid --unshare-net --unshare-ipc --unshare-uts
-  --cap-drop ALL
-  --ro-bind / /  --dev /dev  --proc /proc
-  --tmpfs /tmp   --tmpfs /run                      # hides sockets in /run and /tmp
-  --bind <SCRATCH> <SCRATCH>
-  --bind <WORKSPACE> <WORKSPACE>
-  --ro-bind <WORKSPACE>/.git <WORKSPACE>/.git      # and .relavium, AGENTS.md, AGENTS.local.md, .agents
-  --tmpfs <HOME>/.ssh   --tmpfs <HOME>/.aws  …     # each existing credential directory
-  --ro-bind /dev/null <HOME>/.netrc  …             # each existing credential file
-  --chdir <CWD>
-  -- <EXECUTABLE> <ARGS…>
-```
-
-`--unshare-pid` with `--die-with-parent` makes the program the namespace's init child: killing `bwrap` (the group the host already kills) takes the whole tree. `--new-session` stops terminal injection. Path sockets (the container-runtime socket, the session bus, an agent socket) are **not** namespaced by the network namespace; `--tmpfs /run` and the private `/tmp` are what hide them (H12). The spike also tries the version-gated hardening `--disable-userns` and a read-only `/sys`, and records whether they help; seccomp is out (a hand-built filter is a security primitive we do not write).
+The [argument builder](../../../../apps/cli/src/engine/tool-host/confinement/linux-overlay.ts)
+owns the exact argv. Start with an empty root, private process and network
+namespaces, a read-only runtime file set pinned by descriptor, private scratch
+and the copy-on-write workspace. The wrapper waits for the namespace init
+process before the host examines the output. Mount protected input objects
+read-only from the private lower tree. Keep command arguments after the wrapper
+boundary. The host verifies all eligible output before checked publication.
+[ADR-0163](../../../decisions/0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md)
+owns the metadata refusal and independent evidence requirements.
 
 ### 3.7 Applying confinement in the process and Git hosts
 
@@ -593,6 +592,10 @@ Rejected alternatives: no reactive path (the model has no way to ask for more; t
 
 ### 3.10 Environment, `PATH` and tool caches
 
+The macOS fixtures use the locally installed toolchains. Linux requires a
+verified read-only runtime mapping, including for tools installed in the
+operator home. An unverified toolchain keeps the existing approval path.
+
 The host sets these **after** `declaredEnv`, for a confined spawn only; `PATH`, `HOME` and the rest of the audited base env are unchanged, so a toolchain installed under the home folder still resolves. The write redirections point at the **per-session scratch**, never at a shared cache under the home folder: a shared writable cache (a Go build cache, a package cache) is a persistence and poisoning path into every later project.
 
 | Ecosystem | Expected outside writes (documented behaviour; **unverified**) | Design | The spike must confirm |
@@ -637,7 +640,10 @@ No marker variable such as "this run is confined" is added: the env stays the au
 
 ### 3.14 The new runtime prerequisite
 
-Linux needs **bubblewrap** (`bwrap`) installed for confinement. It is a system package (the distribution's own), not an npm dependency, not bundled and not downloaded by Relavium; there is no install script and no `postinstall`. macOS needs nothing (`/usr/bin/sandbox-exec` ships with the OS). **When it is absent the CLI works exactly as before**: the state is `unavailable('binary-missing')`, `auto` asks as it does today, and the person is told in `/doctor`, `/permissions`, `/mode` and the notice of §2.5. Relavium never installs it and never asks the person to run a command to get it inside the TUI; the Linux packaging page and the runbook name the package. ADR-0156 records the prerequisite, the decision that it is optional, and that no native code and no new npm dependency are used ([ADR-0125](../../../decisions/0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md) permits Rust only for the filesystem metadata adapter; this is neither).
+Linux requires the operator-installed non-setuid bubblewrap capability in
+[CLI packaging](../../../reference/cli/packaging.md#linux-os-confinement).
+macOS uses the fixed system executable. Unsupported configurations retain the
+ordinary approval path and show the reason from [§3.3](#33-detection-the-self-test-and-the-cache).
 
 ### 3.15 CI evidence and the Windows runbook
 
@@ -771,7 +777,7 @@ The verify loop's cost is dominated by cold scratch caches (Go, Rust) on the fir
 12. **A12** The status line has no confinement part (a test); `status-line.test.ts` and `chat-status-line.test.ts` are unchanged.
 13. **A13** A confined run changes no exit code, output cap, timeout or kill behaviour (P07, P08); the only added output is the one fixed trailer line of §2.7, on a confined non-zero exit and never on success.
 14. **A14** No render path spawns; `peek()` does no work.
-15. **A15** The diff adds no npm dependency, no lockfile line, no native or Cargo file.
+15. **A15** The diff adds no npm dependency, no lockfile line, only the native adapter inspection and its tests under ADR-0163, with no new Cargo dependency.
 16. **A16** On Windows no wrapper is searched or spawned and every surface says `unavailable` with its reason; the runbook rows exist.
 17. **A17** The CI job exists, runs the corpora on the gate legs, uploads the results and is advisory; the fake-provider tests run in `ci-work`.
 18. **A18** The documents of §10 are updated and agree with the code; the rigor round has no blocker, high or medium finding; the security sitting is recorded.
@@ -818,9 +824,9 @@ The verify loop's cost is dominated by cold scratch caches (Go, Rust) on the fir
 
 **2026-12-01.** After the prototype, the maintainer accepted [ADR-0162](../../../decisions/0162-linux-auto-confinement-requires-copy-on-write.md). Continue with an unprivileged copy-on-write view on Linux and retain current approvals where its capability cannot be verified.
 
-**Open.** [ADR-0163](../../../decisions/0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md) proposes read-only overlay metadata inspection in the existing native adapter for ordinary nested output. The proposed exception awaits maintainer approval.
+**2026-12-01.** [ADR-0163](../../../decisions/0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md) authorizes read-only overlay metadata refusal checks in the existing adapter. Nested output awaits independent merged-view and platform evidence.
 
-**OD-U8-15.** A still-valid Session, Remember or verify-kind approval keeps its effect even after an unattended confined command changes workspace files. The existing expiry, withdrawal and file-publication checks in [ADR-0138](../../../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md) and [ADR-0160](../../../decisions/0160-native-file-publication-suspends-remembered-commands.md) apply. A fresh answer still runs as approved under D100. The [risk disclosure](../../../reference/cli/chat-session.md#4-the-mode-text-when-os-confinement-is-active) is visible before choosing `auto`. Verify this ordering with a disposable workspace and a harmless change to what a previously permitted command prints.
+**OD-U8-15.** A still-valid Session, Remember or verify-kind approval keeps its effect even after an unattended confined command changes workspace files. Existing expiry, withdrawal and independently recorded file-tool writes in [ADR-0138](../../../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md) and [ADR-0160](../../../decisions/0160-native-file-publication-suspends-remembered-commands.md) apply. An unattended confined command, including Linux checked publication, creates no write mark, verify epoch advance or Undo entry. Its effects may change what a previously approved command does. The pre-selection disclosure makes that retained authority explicit. A fresh answer still runs as approved under D100. The [risk disclosure](../../../reference/cli/chat-session.md#4-the-mode-text-when-os-confinement-is-active) is visible before choosing `auto`. Verify this ordering with a disposable workspace and a harmless change to what a previously permitted command prints.
 
 ## 10. Documentation to update on landing
 
