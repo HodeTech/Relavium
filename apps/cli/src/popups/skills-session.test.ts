@@ -140,15 +140,18 @@ describe('Skills popup on the real host', () => {
       rig.clock.advance(900);
       rig.press('', { return: true });
     }
-    expect(words.join('\n')).toContain('guide.md');
+    expect(words.join('\n')).toContain('File .agents/skills/release/guide.md');
     expect(results).toEqual([]);
     rig.show();
     rig.clock.advance(2100);
     rig.press('y', { ctrl: true });
     await settleWork();
     await vi.waitFor(() => expect(results).toEqual(['saved']));
-    expect(hold.current()?.discoveredIncludes?.[0]).toMatchObject({
+    const include = hold.current()?.discoveredIncludes?.[0];
+    expect(include).toMatchObject({
       path: '.agents/skills/release/guide.md',
     });
+    if (include === undefined) throw new Error('Missing the approved include');
+    expect(hold.isAdmittedInclude(include)).toBe(true);
   });
 });
