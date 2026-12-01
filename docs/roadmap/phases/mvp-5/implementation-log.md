@@ -1925,3 +1925,27 @@ The stock launchers add warnings in V18–V20, and the direct Xcode programs
 match stderr in all three rows. A local replay with an explicit, matching
 `DEVELOPER_DIR` still produced the stock-launcher differences. The workflow
 passed after the retry and the launcher differences remain open under G2.
+
+### U8 stock macOS profile and Linux shell pilot
+
+The hosted launcher comparison had supplied `SDKROOT` and `CC` to the stock
+launchers. The process host's normal environment supplies neither. On local
+macOS ARM64 build `26A434`, V18–V20 all matched with the stock executables
+and their normal environment. With only `SDKROOT` explicitly declared, all
+three pairs reproduced the stderr differences. The direct Xcode pairs also
+matched. V18 now builds and executes a C program that includes a standard
+header. Two independent reviews found no blocking issue in the new probe.
+An independent rerun set the ambient SDK and compiler selectors to invalid
+paths and observed the same nine results. The corrected fixture is ready for
+the three hosted legs.
+
+In a disposable offline Debian ARM64 guest, npm `10.9.8` invoked through the
+checked Node runtime reproduced `spawn sh ENOENT`. A temporary build pinned
+the system `dash` and its shared libraries to the two verified shell aliases
+used on that guest. The same test and regular Node shell fixture then matched
+the direct results. The fixed observer retained its Node-only runtime. One
+sample of the npm call took 79.21 ms directly and 238.36 ms with the prototype,
+including command dispatch and output checks. These are individual timings.
+The package-manager entry point was still Node. The cached pnpm bundle also
+exceeds the workspace's existing 8 MiB per-file limit. Direct package-manager
+admission and the performance of verified toolchain assets remain open.
