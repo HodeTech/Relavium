@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import Database from 'better-sqlite3';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveWorkRoot } from '../config/work-root.js';
 import {
@@ -201,7 +201,13 @@ describe('InstructionLedger', () => {
       writeFileSync(join(directory, 'AGENTS.md'), 'Read test fixture ' + String(index));
       return source(directory);
     });
-    expect(store.approve(sources, 'sheet')).toBe('saved');
+    let elapsed = 0;
+    const time = vi.spyOn(performance, 'now').mockImplementation(() => (elapsed += 10));
+    try {
+      expect(store.approve(sources, 'sheet')).toBe('saved');
+    } finally {
+      time.mockRestore();
+    }
     const read = store.read();
     expect(
       sources.every((item) => savedInstructionConsent(read, item)?.baseline !== undefined),

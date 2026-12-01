@@ -76,14 +76,14 @@ export function readInstructionBaseline(
 
 function listBaselines(
   directory: InstructionStateDirectory,
-  deadline: number,
+  deadline?: number,
 ): BaselineEntry[] | undefined {
   assertStateDirectory(directory);
   const results: BaselineEntry[] = [];
   const listing = opendirSync(directory.path);
   try {
     for (let inspected = 0; inspected < MAX_ENTRIES; inspected += 1) {
-      if (performance.now() >= deadline) return undefined;
+      if (deadline !== undefined && performance.now() >= deadline) return undefined;
       const entry = listing.readSync();
       if (entry === null) return results;
       const pending = /^\.pending-[0-9a-f-]{36}$/u.test(entry.name);
@@ -137,7 +137,8 @@ function makeRoom(
   keep: ReadonlySet<string>,
   referenced: ReadonlySet<string>,
 ): boolean {
-  const entries = listBaselines(directory, performance.now() + COLLECTION_MS);
+  // An approval requires a complete bounded inventory before it can safely make room.
+  const entries = listBaselines(directory);
   if (entries === undefined) return false;
   let count = entries.filter(({ pending }) => !pending).length;
   if (count < MAX_INSTRUCTION_BASELINES) return true;
