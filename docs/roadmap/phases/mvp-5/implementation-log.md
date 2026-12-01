@@ -2077,6 +2077,15 @@ the expected unavailable state. The associated [workspace CI](https://github.com
 failed its aggregate gates after the macOS ARM64 native asset job was
 abandoned before its steps ran.
 
+The [next advisory run](https://github.com/HodeTech/Relavium/actions/runs/46757851245)
+completed all six jobs at `8cc75f02`. Each macOS runner returned all nine
+comparisons. The three direct Xcode pairs matched on macOS 15 ARM64, macOS 15
+Intel and macOS 26 ARM64. Their six stock launcher pairs differed only in
+stderr. The three Ubuntu jobs verified the expected unavailable states.
+The local workspace gate and build for the reviewed runtime passed with
+30,198 CLI tests and 47 skips. The later bundled inventory change passed
+its focused tests and the paired Debian checks for all three Node archives.
+
 ### U8 default pnpm dependency layout
 
 A disposable offline pnpm installation on Debian ARM64 used the default
