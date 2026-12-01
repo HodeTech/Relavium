@@ -300,13 +300,14 @@ export async function matchesLinuxLowerTree(
 export async function inspectLinuxUpperTree(
   lower: LinuxLowerTree,
   upper: string,
-  expectedRoot: Pick<BigIntStats, 'dev' | 'ino' | 'mode' | 'uid' | 'gid'>,
+  expectedRoot: Pick<BigIntStats, 'dev' | 'ino' | 'mode' | 'uid' | 'gid' | 'mtimeNs' | 'ctimeNs'>,
   protects: (path: string) => boolean,
   inspect: (fd: number) => boolean,
   signal?: AbortSignalLike,
 ): Promise<readonly LinuxOverlayChange[]> {
   const changes: LinuxOverlayChange[] = [];
   let outputBytes = 0;
+  let rootTimesChanged = false;
   const protectedOutput = (path: string): boolean =>
     protects(path) || lower.excluded(join(lower.source, path));
   await walk(upper, {
@@ -323,6 +324,8 @@ export async function inspectLinuxUpperTree(
         expectedRoot.gid !== before.gid
       )
         throw unverified();
+      rootTimesChanged =
+        expectedRoot.mtimeNs !== before.mtimeNs || expectedRoot.ctimeNs !== before.ctimeNs;
       const readable = await open(
         descriptorPath(handle),
         constants.O_RDONLY | constants.O_DIRECTORY,
@@ -339,7 +342,12 @@ export async function inspectLinuxUpperTree(
     },
     file: async (path, handle, version) => {
       const before = lower.entries.get(path);
-      if (version.uid !== expectedRoot.uid || protectedOutput(path) || before?.type === 'directory')
+      if (
+        version.uid !== expectedRoot.uid ||
+        version.gid !== expectedRoot.gid ||
+        protectedOutput(path) ||
+        before?.type === 'directory'
+      )
         throw unverified();
       const expectedMode =
         before === undefined
@@ -357,6 +365,10 @@ export async function inspectLinuxUpperTree(
           : { path, action: 'replace', bytes, expected: before.version },
       );
     },
+  }).catch(() => {
+    throwIfAborted(signal, 'Confinement workspace verification cancelled.');
+    throw unverified();
   });
+  if (changes.length === 0 && rootTimesChanged) throw unverified();
   return changes;
 }

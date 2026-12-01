@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createNodeProcessCapability } from '../process.js';
+import { createNodeFsCapability } from '../fs.js';
 import {
   admitInvocationFsGrants,
   createFsPathPolicy,
@@ -217,12 +218,22 @@ describe('session confinement admission', () => {
       await mkdir(join(workspace, 'feature'));
       await Promise.all(protectedFiles.map((path) => writeFile(path, 'fixture')));
       const qualified = new Set<typeof mechanism>([mechanism]);
+      const linuxFs =
+        mechanism === 'bubblewrap'
+          ? createNodeFsCapability({
+              workspaceDir: workspace,
+              operatorHomeDir: home,
+              tier: 'sandboxed',
+              readOnly: false,
+            })
+          : undefined;
       provider = createSessionConfinement(
         {
           workspace,
           home,
           discoveredInstructionPaths: () => [nested],
           extraInstructionPaths: ['guide.md'],
+          linuxFs: () => linuxFs,
         },
         qualified,
       );
@@ -230,6 +241,7 @@ describe('session confinement admission', () => {
       if (
         expected === 'userns-denied' ||
         expected === 'overlay-unavailable' ||
+        expected === 'linux-workspace-output' ||
         expected === 'linux-publication-pending'
       ) {
         await expect(provider.detect()).resolves.toEqual({
@@ -263,6 +275,35 @@ describe('session confinement admission', () => {
       });
       for (const path of protectedFiles)
         await expect(readFile(path, 'utf8')).resolves.toBe('fixture');
+
+      if (mechanism === 'bubblewrap') {
+        async function execute(script: string) {
+          const command = await host.prepareCommand?.(process.execPath, ['-e', script], {}, {});
+          if (command === undefined) throw new Error('Expected prepared command.');
+          return command.dispatch(undefined, { kind: 'require' });
+        }
+        const input = join(workspace, 'input.txt');
+        await writeFile(input, 'initial');
+        await expect(
+          execute(`const fs = require('node:fs');
+            fs.writeFileSync('input.txt', 'replacement');
+            fs.writeFileSync('output.txt', 'created');`),
+        ).resolves.toMatchObject({ exitCode: 0 });
+        await expect(readFile(input, 'utf8')).resolves.toBe('replacement');
+        await expect(readFile(join(workspace, 'output.txt'), 'utf8')).resolves.toBe('created');
+
+        await expect(
+          execute(`const fs = require('node:fs');
+            fs.writeFileSync('input.txt', 'unpublished');
+            fs.writeFileSync('feature/ordinary.txt', 'unpublished');`),
+        ).rejects.toThrow('workspace changes could not be confirmed');
+        await expect(readFile(input, 'utf8')).resolves.toBe('replacement');
+        await expect(readFile(join(workspace, 'feature', 'ordinary.txt'))).rejects.toMatchObject({
+          code: 'ENOENT',
+        });
+        expect(provider.peek()).toEqual({ kind: 'unavailable', reason: 'linux-workspace-output' });
+        return;
+      }
 
       execFileSync('git', ['init', '-q', '--template='], { cwd: workspace });
       const active = provider;

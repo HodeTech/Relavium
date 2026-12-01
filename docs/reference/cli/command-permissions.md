@@ -140,8 +140,9 @@ that asks again in `auto`.
   the mark's scope.
 - **File-change status.** A grant (its records and any twins are one grant) is **fresh** when the root has no
   applicable pending record and its latest record is strictly newer than the applicable write mark. A pending change
-  takes precedence over that time check. `auto` asks if a remembered grant is stale, a change may still be pending, or file-change
-  status is unavailable. `ask` and `accept-edits` ask about every command either way. `matches` checks grant identity.
+  takes precedence over that time check. In the ordinary `auto` approval path, a stale grant, pending change or unavailable
+  file-change status cannot authorize the command. A separate valid Session or verify-kind approval still applies.
+  An eligible call can instead run inside verified confinement. `ask` and `accept-edits` ask about every command either way. `matches` checks grant identity.
   `standing` reports `none`, `fresh`, `stale`, `pending` or `unavailable`. The installation key is read at each admission check.
 - **Renewal.** *Remember* on a stale grant appends a new record for the same argv, which folds into the one grant (a twin, dated now) and makes
   it fresh. A *Session* answer ends the asking for that chat only. A *Remember* also approves the command for the chat it is made in
@@ -179,9 +180,11 @@ that asks again in `auto`.
   version 2 snapshot to the same file while any record is pending. Current writers coordinate publication and retirement
   with the same local claim. Either a verified change or an uncertain completion publishes an ordinary mark when the
   record retires. A verified no-effect completion preserves permission freshness.
-- **While the outcome is pending.** An affected remembered command asks and Remember is withheld. A fresh Once or
-  Session answer remains available under the command's usual policy. A dead process's unresolved record becomes a mark
-  when an affected permission is checked. An unavailable key fences all projects until the record is resolved.
+- **While the outcome is pending.** The affected remembered grant cannot authorize a run, and the card withholds Remember.
+  A fresh Once or Session answer remains available under the command's usual policy. An affected permission check can
+  convert a confirmed dead owner's record to a mark. At the pending-record bound, admission can retire one authenticated
+  dead project record or one dead global record from any project. It saves the mark and the new record in the same
+  checked replacement. An unavailable key fences all projects until its unresolved global record is retired.
   If the record cannot be made durable, the file operation is refused before its effect. If completion cannot be recorded,
   pending protection stays available. `revoke --all` refuses while a readable record has an active owner.
 - **Compatibility boundary.** A version 1 reader asks while reading a version 2 snapshot. Upgrade concurrent writers
@@ -781,7 +784,7 @@ Where [OS confinement](../../decisions/0156-commands-run-confined-by-the-operati
 3. **Unavailable means today's matrix, visibly:** the `auto` column without "+ confinement", with the indicator on `/permissions`, in the `/mode` popup's text and in `/doctor`.
 4. **The escalation card.** For a C3 `network`, `install` or `privilege` command (it needs to leave the confinement), and for a confined run that failed with a closed denial signature (the reactive offer of unit 8: the network, a write outside the workspace, a write to `.git`), the card is the ordinary command card and one warning row, `⚠ This command needs to leave confinement: <network | elevated rights | …>. Allow once only.` (the reactive form reads `⚠ It may need to leave confinement: …`; the words are [unit 8 section 2.3](../../roadmap/phases/mvp-5/unit-8-os-confinement.md)'s). Its `Asked because:` row is the command's own `c3_*` code on the proactive card (`c3_network`, `c3_install`, `c3_privilege`) and `needs more than the confinement allows` (`escalation`) on the reactive card only. It is answered **Once only** and **never remembered**: no session, remember or kind answer is offered. An approved escalation runs with confinement `none`. A C3 whose reason does not leave the confinement (a carrier, a destructive command inside the workspace) gets the ordinary C3 card (`c3_carrier`, `c3_destructive`) and its approval runs as today. F and a command naming a protected path keep their ordinary cards.
 5. **Inside the confinement `.git`, `.relavium` and the instruction files are read-only** for the command, so a confined command cannot plant the files that steer the next session; the git verbs that write `.git` and are C2 (`commit`, `merge`, `tag`, plain `stash` (push, pop, apply, list) and plain `branch` (create, list)) fail confined and reach the person through the reactive offer above; `checkout`, `rebase`, `reset`, `clean`, `restore`, `branch -D`, `stash drop` and `gc` are C3 `destructive` ([the C3 table](#the-c3-table)) and get their ordinary Once-only card.
-6. **Writes by confined commands are real and not undone** (undo covers the agent's file tools only): a confined C2 command can delete workspace files. The bound is the workspace, and version control is the recovery.
+6. **Writes by confined commands are real and not undone** (undo covers the agent's file tools only). A Seatbelt command can delete workspace files. The Linux candidate checks its private output before publishing eligible regular files. Deletes and renames refuse the Linux change plan. The bound is the workspace, and version control is the recovery.
 
 A confined command that exits non-zero gets **one fixed line appended after its stderr** so the model can tell a confinement refusal from a program fault: `[host: this command ran with OS confinement: no network, writes only in the workspace and a private temporary directory]`; it is information, never an input to any decision.
 A command the person approved or remembered runs as approved, so a remembered command that needs the network keeps working. A C2 command that nothing approved and that needs more than the confinement allows fails confined; with a denial signature the person is offered once, through the escalation card, to run it again unconfined *(unit 8's reactive offer, proposed — OD-U8-2 of ADR-0156)*; otherwise the recourse is `ask` or `accept-edits` for it (a card, run as approved), the `!` escape, or the setting `off`

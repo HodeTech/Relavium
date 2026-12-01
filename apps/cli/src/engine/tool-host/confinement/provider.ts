@@ -42,6 +42,7 @@ import { createLinuxWorkspace } from './linux-run.js';
 import {
   inspectLinuxUpperTree,
   LINUX_OPEN_PATH,
+  LinuxWorkspaceUnsupportedError,
   prepareLinuxLowerTree,
   sameLinuxFileVersion,
 } from './linux-worktree.js';
@@ -620,7 +621,10 @@ function probeBackend(backend: Backend, work: ProbeWork): Promise<Unavailable | 
   const key = backendKey(backend);
   const saved = verifiedBackends.get(key);
   if (saved !== undefined) return saved;
-  const result = probe(backend, work).catch((): Unavailable => 'probe-failed');
+  const result = probe(backend, work).catch(
+    (cause: unknown): Unavailable =>
+      cause instanceof LinuxWorkspaceUnsupportedError ? 'linux-workspace-output' : 'probe-failed',
+  );
   verifiedBackends.set(key, result);
   return result;
 }

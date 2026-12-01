@@ -20,7 +20,7 @@
 **What the unit delivers**
 
 1. **Phase 0, the hosted preflight (§3.1).** One short run on macOS 15 ARM64 and Ubuntu 24.04 ARM64 checks mechanism viability. The integrated code runs the full acceptance matrix before Unit 8 closes.
-2. **A host `ConfinementProvider` in `apps/cli`** ({`detect`, `wrap`}): macOS `sandbox-exec` with a static profile and `-D` parameters; Linux `bwrap`. System binaries invoked through argv: **no native code, no new npm dependency** ([ADR-0125](../../../decisions/0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md)'s native-code limit is untouched).
+2. **A host `ConfinementProvider` in `apps/cli`** ({`detect`, `wrap`}): macOS `sandbox-exec` with a static profile and `-D` parameters; Linux `bwrap`. The host invokes system binaries through argv. [ADR-0163](../../../decisions/0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md) adds read-only Linux output inspection to the existing adapter. There is no new runtime dependency.
 3. **A per-attempt disposition** from the host approval decision to the prepared command, applied by the Node process host.
 4. **The `auto` policy (§3.8)** over unit 2's classes, with *release* and *require* carried from the approval hook to the attempt it decided.
 5. **The escalation card (§2.4) and one reactive offer (§3.9)**: what needs to leave confinement asks, once, never remembered.

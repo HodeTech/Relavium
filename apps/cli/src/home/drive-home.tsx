@@ -22,6 +22,7 @@ import type { FramedFlow } from './framed-flow.js';
 import { isDefaultModelCancelled, withDefaultModelCard } from '../chat/default-model-save.js';
 import { prepareRestoredHistory, retryRestoredHistory } from '../chat/restore-history.js';
 import { resumeHint } from '../chat/resume-hint.js';
+import { createNodeFsCapability } from '../engine/tool-host/fs.js';
 import { fsPolicyHasExternalRoots, fsPolicyWorkspace } from '../engine/tool-host/fs-policy.js';
 import { ownSessionSubscriber } from '../chat/session-presentation.js';
 import { SessionControlWrites } from '../chat/session-control-writes.js';
@@ -384,12 +385,22 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   });
   const { config, projectConfigDir, homeDir, globalConfig, globalConfigPath } = initialConfig;
   const fsPolicy = admitChatFsPolicy(grants, deps.global.cwd, config.chat.extraRoots);
+  const here = fsPolicyWorkspace(fsPolicy);
+  let confinedOutput: ReturnType<typeof createNodeFsCapability> | undefined;
   const homeConfinement = createSessionConfinement({
-    workspace: deps.global.cwd,
+    workspace: here,
     home: homeDir,
     preference: config.chat.confinement,
     nativeProcesses,
     hasExtraFilesystemRoots: () => fsPolicyHasExternalRoots(fsPolicy),
+    linuxFs: () =>
+      (confinedOutput ??= createNodeFsCapability({
+        workspaceDir: here,
+        operatorHomeDir: homeDir,
+        ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
+        tier: 'sandboxed',
+        readOnly: false,
+      })),
   });
   let confinementCheck: ReturnType<typeof setImmediate> | undefined;
   let landingNotes: { config: typeof config.notes; notes: ChatNotes } | undefined;
@@ -399,7 +410,6 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   // records (`projectRootOf`) and the `working_dir` a chat records. Every reader that asks whether a run is this directory's (the lists,
   // the parked rows and their cards, the History and Active tabs, the popups' catalogue, `r`, the run host's resume) compares a run's root with this
   // text, never with `deps.global.cwd` as it was typed (`.`, `work/`, a symlink, a case variant).
-  const here = fsPolicyWorkspace(fsPolicy);
   // One chord history for every card the Home shows (ADR-0139 §4): the MCP consent card (this channel), the gate and budget cards and the
   // exit guard (the controller). What one answered, the next is locked against, so a key held through an answer cannot answer the next card.
   const chordHistory = createChordHistory();

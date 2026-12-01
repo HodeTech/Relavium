@@ -1,4 +1,4 @@
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -82,16 +82,6 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
         () => true,
       ),
     ).rejects.toThrow('could not be verified');
-    const differentRoot = await lstat(source, { bigint: true });
-    await expect(
-      inspectUpperWithIdentity(
-        tree,
-        upper,
-        differentRoot,
-        () => false,
-        () => true,
-      ),
-    ).rejects.toThrow('could not be verified');
   });
 
   it('requires metadata agreement for both the upper root and its regular output', async () => {
@@ -111,6 +101,41 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
         upper,
         () => false,
         () => false,
+      ),
+    ).rejects.toThrow('could not be verified');
+    const differentRoot = await lstat(source, { bigint: true });
+    await expect(
+      inspectUpperWithIdentity(
+        tree,
+        upper,
+        differentRoot,
+        () => false,
+        () => true,
+      ),
+    ).rejects.toThrow('could not be verified');
+    await expect(
+      inspectLinuxUpperTree(
+        tree,
+        upper,
+        () => false,
+        () => {
+          throw new Error('The descriptor is unavailable.');
+        },
+      ),
+    ).rejects.toThrow('could not be verified');
+  });
+
+  it('refuses changed upper-root timestamps with no regular output to publish', async () => {
+    const tree = await prepareLinuxLowerTree(source, lower);
+    const before = await lstat(upper, { bigint: true });
+    await utimes(upper, 1, 1);
+    await expect(
+      inspectUpperWithIdentity(
+        tree,
+        upper,
+        before,
+        () => false,
+        () => true,
       ),
     ).rejects.toThrow('could not be verified');
   });
@@ -226,6 +251,25 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     expect(execute).not.toHaveBeenCalled();
     expect(release).toHaveBeenCalledOnce();
     await expect(readFile(join(source, 'source.txt'), 'utf8')).resolves.toBe('operator edit');
+  });
+
+  it('releases the admitted plan and makes no writes when a later preparation refuses', async () => {
+    const tree = await prepareLinuxLowerTree(source, lower);
+    const execute = vi.fn(() => Promise.resolve({ path: 'a.txt', bytesWritten: 7 }));
+    const release = vi.fn();
+    const prepareWrite = vi
+      .fn<NonNullable<FsCapability['prepareWrite']>>()
+      .mockResolvedValueOnce({ path: 'a.txt', before: null, after: 'fixture', execute, release })
+      .mockRejectedValueOnce(new Error('The second file cannot be prepared.'));
+    const plan = [
+      { path: 'a.txt', action: 'create', bytes: Buffer.from('fixture') },
+      { path: 'b.txt', action: 'create', bytes: Buffer.from('fixture') },
+    ] as const;
+    await expect(publishLinuxChanges({ prepareWrite }, tree, plan)).rejects.toThrow(
+      'The second file cannot be prepared.',
+    );
+    expect(execute).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
   });
 
   it('refuses a new directory before any part of its output can be published', async () => {

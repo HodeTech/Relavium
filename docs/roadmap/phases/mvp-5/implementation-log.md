@@ -1682,3 +1682,28 @@ workspace tests and build. The CLI ran 30,179 passing tests and 34 skips.
 The [first hosted recheck](https://github.com/HodeTech/Relavium/actions/runs/46660770949)
 also caught two guards that still expected two filesystem shards. The local
 gate and the workflow assertion now both require the same three shards.
+
+### U8 ADR-0163 acceptance and first implementation review
+
+The maintainer supplied three document reviews and approved implementation after
+the corrections. [ADR-0163](../../../decisions/0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md)
+records the read-only exception to ADR-0125 and ADR-0156. The permission reference
+now describes both snapshot formats, the closed approval reasons and the current
+D100 boundary. At the pending-record limit the checked store can convert one
+confirmed dead owner's record into a mark and admit the new record in one flush.
+
+Three independent reviews covered permissions, the CLI surfaces, and the native
+and artifact boundary. The first corrections make Home and chat use the same
+Linux publication prerequisites, classify unreadable output as unavailable, and
+obtain checked preparations for the full bounded file plan before any write.
+The ordinary writer still verifies each effect against its current preimage.
+
+The local workspace gate for the initial implementation passed, including 30,180
+CLI tests and 36 skips. The independent Linux ARM64 GNU build used locked Rust
+1.98.0 and Node 22.0.0. The native fixture accepted ordinary read descriptors and
+refused a generic attributed file. The source-bound Debian contributor build
+also passed the Node protocol probe. A real bubblewrap 0.12.0 run on Debian 13
+ARM64 completed its ordinary command, then the adapter refused the root because
+the kernel had attached overlay metadata during the mount. Production remains
+unqualified. The observed result supplies neither nested publication nor a
+verified merged workspace.

@@ -1,7 +1,7 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import type { FsCapability } from '@relavium/core';
+import type { FsCapability, FsPreparedWrite } from '@relavium/core';
 import type { AbortSignalLike } from '@relavium/shared';
 
 import { throwIfAborted } from '../errors.js';
@@ -13,6 +13,9 @@ import {
   type LinuxLowerTree,
   type LinuxOverlayChange,
 } from './linux-worktree.js';
+
+// Each native preparation holds filesystem evidence until the entire plan is admitted.
+const MAX_PREPARED_FILES = 64;
 
 function conflict(): Error {
   return new Error('The workspace changed while the confined command was running.');
@@ -35,6 +38,10 @@ export async function publishLinuxChanges(
   signal?: AbortSignalLike,
 ): Promise<void> {
   if (changes.length === 0) return;
+  if (changes.length > MAX_PREPARED_FILES)
+    throw new LinuxWorkspaceUnsupportedError(
+      'The confined output contains too many changed files.',
+    );
   const prepareWrite = fs.prepareWrite;
   if (prepareWrite === undefined)
     throw new LinuxWorkspaceUnsupportedError(
@@ -73,31 +80,42 @@ export async function publishLinuxChanges(
       if (parent === '.') return;
     }
   }
-  for (const change of decoded) {
-    throwIfAborted(signal, 'Confinement workspace publication cancelled.');
-    await assertParents(change.path);
-    const assertOriginal = async (): Promise<void> => {
-      if (change.action !== 'replace') return;
-      const visible = await lstat(join(lower.source, change.path), { bigint: true });
-      if (
-        !visible.isFile() ||
-        visible.nlink !== 1n ||
-        !sameLinuxFileVersion(change.expected, visible)
-      )
-        throw conflict();
-    };
-    await assertOriginal();
-    const prepared = await prepareWrite(
-      { kind: 'write', path: change.path, content: change.content },
-      signal,
-    );
-    try {
-      if (prepared.before !== change.before) throw conflict();
+  async function assertOriginal(change: LinuxOverlayChange): Promise<void> {
+    if (change.action !== 'replace') return;
+    const visible = await lstat(join(lower.source, change.path), { bigint: true });
+    if (
+      !visible.isFile() ||
+      visible.nlink !== 1n ||
+      !sameLinuxFileVersion(change.expected, visible)
+    )
+      throw conflict();
+  }
+  const ready: { change: LinuxOverlayChange; prepared: FsPreparedWrite }[] = [];
+  let completed = false;
+  try {
+    for (const change of decoded) {
+      throwIfAborted(signal, 'Confinement workspace publication cancelled.');
       await assertParents(change.path);
-      await assertOriginal();
-      await prepared.execute(signal);
-    } finally {
-      await prepared.release();
+      await assertOriginal(change);
+      const prepared = await prepareWrite(
+        { kind: 'write', path: change.path, content: change.content },
+        signal,
+      );
+      ready.push({ change, prepared });
+      if (prepared.before !== change.before) throw conflict();
     }
+    for (const { change, prepared } of ready) {
+      throwIfAborted(signal, 'Confinement workspace publication cancelled.');
+      await assertParents(change.path);
+      await assertOriginal(change);
+      await prepared.execute(signal);
+    }
+    completed = true;
+  } finally {
+    const releases = await Promise.allSettled(
+      ready.map(async ({ prepared }) => prepared.release()),
+    );
+    if (completed && releases.some(({ status }) => status === 'rejected'))
+      throw new LinuxWorkspaceUnsupportedError('Checked publication handles could not be closed.');
   }
 }

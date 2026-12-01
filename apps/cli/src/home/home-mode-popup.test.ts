@@ -20,6 +20,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { MODE_EFFECT, modeChangedNotice } from '../chat/mode-effects.js';
 import { buildChatSession } from '../chat/session-host.js';
 import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import * as confinementProvider from '../engine/tool-host/confinement/provider.js';
 import type { PopupKey } from '../popups/popup-reducer.js';
 import { acknowledgeWrite } from '../process/io.js';
 import { RootApp, type RootAppProps } from '../render/tui/home-app.js';
@@ -247,6 +248,25 @@ async function fixture() {
 }
 
 describe('/mode in the chat the Home hosts', () => {
+  it('gives the Home and its chat the same Linux publication prerequisites', async () => {
+    const createConfinement = vi.spyOn(confinementProvider, 'createSessionConfinement');
+    try {
+      const f = await fixture();
+      try {
+        f.command('first message');
+        await f.ready();
+        const [home, chat] = createConfinement.mock.calls.map(([options]) => options);
+        expect(home?.workspace).toBe(chat?.workspace);
+        expect(home?.linuxFs?.()?.prepareWrite).toBeTypeOf('function');
+        expect(chat?.linuxFs?.()?.prepareWrite).toBeTypeOf('function');
+      } finally {
+        await f.close();
+      }
+    } finally {
+      createConfinement.mockRestore();
+    }
+  });
+
   it('this chat: the popup opens from the Home’s routing, one Enter applies through the session’s setter (recorded, announced on the Home’s channel), and any confinement notice is separate from the mode change', async () => {
     const f = await fixture();
     try {
