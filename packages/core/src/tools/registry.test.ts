@@ -687,9 +687,11 @@ describe('ToolRegistry — per-tool approval (ADR-0057 EA3)', () => {
     expect(writeFile).toHaveBeenCalledOnce();
   });
 
-  it.each([{ state: 'covered' }, { state: 'uncovered', reason: 'store_full' }] as const)(
-    'carries approved $state move authority to the checked host with all operands',
-    async (coverage) => {
+  it('carries approved covered and uncovered move authority to the checked host with all operands', async () => {
+    for (const coverage of [
+      { state: 'covered' },
+      { state: 'uncovered', reason: 'store_full' },
+    ] as const) {
       const order: string[] = [];
       const finish = vi.fn<(changed: boolean) => void>();
       const beginMutation = vi.fn(() => {
@@ -742,8 +744,8 @@ describe('ToolRegistry — per-tool approval (ADR-0057 EA3)', () => {
       });
       expect(order).toEqual(['approve', 'claim', 'effect', 'observe']);
       expect(finish.mock.calls).toEqual([[true]]);
-    },
-  );
+    }
+  });
 
   it('does not commit a mutation callback for an existing-directory no-op', async () => {
     const { host } = hostWithWriteSpy();
