@@ -36,6 +36,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
     const workspace = join(root, 'workspace');
     const home = join(root, 'home');
     const seed = join(root, 'seed');
+    // Leave the test runner time to retain completed rows after a bounded command fails.
+    const deadline = AbortSignal.timeout(60_000);
     const normalize = (output: string) =>
       stripVTControlCharacters(output).replaceAll(root, '<fixture>');
     const rows: Array<{
@@ -52,8 +54,13 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
     try {
       await Promise.all([mkdir(seed), mkdir(home)]);
       vi.stubEnv('HOME', home);
+      // Use the system Xcode selection, as the process host does for the stock launchers.
       const xcode = (...args: string[]) =>
-        execFileSync('/usr/bin/xcrun', args, { encoding: 'utf8', timeout: 10_000 }).trim();
+        execFileSync('/usr/bin/xcrun', args, {
+          env: { HOME: home, PATH: '/usr/bin:/bin' },
+          encoding: 'utf8',
+          timeout: 10_000,
+        }).trim();
       const sdk = xcode('--sdk', 'macosx', '--show-sdk-path');
       const osBuild = execFileSync('/usr/bin/sw_vers', ['-buildVersion'], {
         encoding: 'utf8',
@@ -96,6 +103,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
         for (const { id, program, args } of workloads) {
           const sample = async (kind: 'release' | 'require'): Promise<Sample> => {
             current = `${profile.name}/${id}/${kind}`;
+            deadline.throwIfAborted();
             await Promise.all(
               [workspace, home].map((path) => rm(path, { recursive: true, force: true })),
             );
@@ -118,11 +126,12 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
                 profile[program],
                 args,
                 { CC: profile.cc, SDKROOT: sdk },
-                {},
+                { timeoutMs: 10_000 },
+                deadline,
               );
               if (command === undefined)
                 throw new Error('Expected a prepared verification command.');
-              const result = await command.dispatch(undefined, { kind });
+              const result = await command.dispatch(deadline, { kind });
               return {
                 exitCode: result.exitCode,
                 stdout: normalize(result.stdout),
