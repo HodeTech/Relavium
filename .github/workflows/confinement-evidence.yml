@@ -3,6 +3,9 @@ name: Confinement evidence (advisory)
 on:
   push:
     branches: [development]
+    paths:
+      - '.github/workflows/confinement-evidence.yml'
+      - 'tools/confinement-spike/**'
   workflow_dispatch:
 
 permissions:
@@ -17,10 +20,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
-            target: macos-15-arm64
-          - runner: ubuntu-24.04-arm
-            target: ubuntu-24.04-arm64
+          - runner: ubuntu-22.04
+            target: ubuntu-22.04-x64
+          - runner: ubuntu-24.04
+            target: ubuntu-24.04-x64
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
