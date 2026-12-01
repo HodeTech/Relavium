@@ -347,6 +347,23 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     );
   });
 
+  it('refuses a same-byte copy-up before an otherwise valid write can be admitted', async () => {
+    const tree = await prepareLinuxLowerTree(source, lower);
+    await Promise.all([
+      writeFile(join(upper, 'source.txt'), 'fixture', { mode: 0o600 }),
+      writeFile(join(upper, 'output.txt'), 'new output'),
+    ]);
+    await expect(
+      inspectLinuxUpperTree(
+        tree,
+        upper,
+        () => false,
+        () => true,
+      ),
+    ).rejects.toThrow('could not be verified');
+    await expect(readFile(join(source, 'output.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('does not prepare a write when the independent view disagrees with the plan', async () => {
     const scratch = join(fixture, 'scratch');
     await mkdir(scratch);
@@ -361,7 +378,8 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
       fs: { prepareWrite },
       signal: undefined,
       onUnsupportedOutput: vi.fn(),
-      observe: async ({ upper }, expected) => {
+      observe: async ({ upper }, layers, expected) => {
+        expect(layers.receipts).toHaveLength(3);
         expect(expected).toMatch(/^[0-9a-f]{64}$/u);
         expect(await readFile(join(upper, 'output.txt'), 'utf8')).toBe('fixture output');
         return false;
@@ -440,12 +458,15 @@ describe('Linux overlay mount layout', () => {
   it('provides a single read-only workspace mount for the fixed observer', () => {
     const args = linuxOverlayArgs(storage, command, true);
     const remount = args.indexOf('--remount-ro');
-    expect(args.slice(remount, remount + 4)).toEqual([
-      '--remount-ro',
-      storage.workspace,
-      '--remount-ro',
-      '/',
-    ]);
+    expect(args.slice(remount, remount + 2)).toEqual(['--remount-ro', storage.workspace]);
+    for (const layer of ['lower', 'upper', 'work'] as const) {
+      const source = args.lastIndexOf(storage[layer]);
+      expect(args.slice(source - 1, source + 2)).toEqual([
+        '--ro-bind',
+        storage[layer],
+        `/run/relavium-view/${layer}`,
+      ]);
+    }
     expect(args).not.toContain('--bind');
     expect(args).not.toContain(join(storage.workspace, 'AGENTS.md'));
   });

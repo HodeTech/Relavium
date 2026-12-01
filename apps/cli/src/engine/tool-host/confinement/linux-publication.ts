@@ -1,4 +1,5 @@
-import { lstat, readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, lstat, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import type { FsCapability, FsPreparedWrite } from '@relavium/core';
@@ -36,6 +37,10 @@ export async function publishLinuxChanges(
   signal?: AbortSignalLike,
 ): Promise<void> {
   if (changes.length === 0) return;
+  if (process.getuid?.() !== process.geteuid?.() || process.getgid?.() !== process.getegid?.())
+    throw new LinuxWorkspaceUnsupportedError(
+      'The workspace writer credentials could not be verified.',
+    );
   if (changes.length > MAX_LINUX_OUTPUT_FILES)
     throw new LinuxWorkspaceUnsupportedError(
       'The confined output contains too many changed files.',
@@ -95,6 +100,11 @@ export async function publishLinuxChanges(
       throwIfAborted(signal, 'Confinement workspace publication cancelled.');
       await assertParents(change.path);
       await assertOriginal(change);
+      await access(dirname(join(lower.source, change.path)), constants.W_OK | constants.X_OK).catch(
+        () => {
+          throw new LinuxWorkspaceUnsupportedError('A workspace output directory is not writable.');
+        },
+      );
       const prepared = await prepareWrite(
         { kind: 'write', path: change.path, content: change.content },
         signal,

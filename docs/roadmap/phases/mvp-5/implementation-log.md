@@ -1753,3 +1753,22 @@ The preceding ADR-0163 head also passed 162 selected tests in an isolated Linux
 container, including both Home suites that previously failed on the hosted
 workspace job. The final macOS workspace run for the ADR-0163 corrections passed
 30,182 CLI tests with 40 skips. Hosted verification remains tracked separately.
+
+The first independent reviews tightened layer and runtime custody, bound the
+mount table read, added a destination-parent write-access check, rejected
+same-byte copy-up and gave writer readiness its own diagnostic. The observer
+uses an empty-plan proof only after checking the same read-only mount profile,
+the bound upper's emptiness and the lower and merged root inventories. Changed
+output still receives a full manifest comparison.
+
+Forty alternating no-output Node pairs on the 5,000-file Debian ARM64 fixture
+measured 89.07 ms added warm p95 with full observation and 39.45 ms with the
+empty-plan proof. The corresponding first-use samples were 744.89 ms and
+583.79 ms. These use a readiness-only writer fixture that has no publication
+authority. They measure the integrated process and observation path, while
+formal G3 uses the documented executable, repetitions and supported profile.
+The actual Btrfs fallback now reports `workspace-write-unverified`.
+A separate Linux overlay-filesystem fixture used the source-bound addon and
+real checked writer to admit and publish a two-file create/replace plan. This
+proves the publisher's owned preparations on that fixture, separately from the
+Debian mount observer. It does not establish a complete supported combination.

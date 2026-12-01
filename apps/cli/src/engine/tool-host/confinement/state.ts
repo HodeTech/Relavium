@@ -10,13 +10,14 @@ const UNAVAILABLE = {
   'bubblewrap-missing': 'bubblewrap is not installed',
   'overlay-unavailable': 'bubblewrap does not support the required copy-on-write workspace',
   'linux-publication-pending': 'Linux workspace publication is still being verified',
-  'linux-workspace-output': 'Linux could not verify the workspace changes',
+  'linux-workspace-output': 'Linux could not verify the workspace view or changes',
   'userns-denied': 'this system refuses user namespaces',
   'nested-sandbox': 'this process is already inside a sandbox',
   'probe-failed': 'a test run under confinement failed',
   'start-failed': 'confinement stopped working this session',
   'workspace-too-broad': 'the workspace is your home folder or its ancestor',
   'workspace-protection': 'the protected workspace paths could not be checked',
+  'workspace-write-unverified': 'checked workspace writes could not be verified',
   'workspace-extra-roots': 'extra filesystem roots are unavailable inside Linux confinement',
 } as const;
 

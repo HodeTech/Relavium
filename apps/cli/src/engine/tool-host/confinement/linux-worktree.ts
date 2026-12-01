@@ -416,6 +416,8 @@ export async function inspectLinuxUpperTree(
       const bytes = await readExact(handle, version, (fd) =>
         before === undefined ? inspect.entry(fd) : inspect.bookkeeping(fd, 'replacement'),
       );
+      if (before !== undefined && visibleLinuxEntry('f', version, bytes)[4] === before.visible[4])
+        throw unverified();
       changes.push(
         before === undefined
           ? { path, action: 'create', bytes }

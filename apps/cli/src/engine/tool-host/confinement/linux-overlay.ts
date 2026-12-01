@@ -17,6 +17,12 @@ export interface LinuxOverlayLayout {
   readonly protectedPaths: readonly string[];
 }
 
+export const LINUX_OBSERVER_MOUNTS = {
+  lower: '/run/relavium-view/lower',
+  upper: '/run/relavium-view/upper',
+  work: '/run/relavium-view/work',
+} as const;
+
 /** Takes checked private paths from the host. Model arguments are appended after the wrapper boundary. */
 export function linuxOverlayArgs(
   layout: LinuxOverlayLayout,
@@ -83,7 +89,21 @@ export function linuxOverlayArgs(
     upper,
     work,
     workspace,
-    ...(readOnly ? ['--remount-ro', workspace] : ['--bind', scratch, scratch, ...protectedPaths]),
+    ...(readOnly
+      ? [
+          '--remount-ro',
+          workspace,
+          '--ro-bind',
+          lower,
+          LINUX_OBSERVER_MOUNTS.lower,
+          '--ro-bind',
+          upper,
+          LINUX_OBSERVER_MOUNTS.upper,
+          '--ro-bind',
+          work,
+          LINUX_OBSERVER_MOUNTS.work,
+        ]
+      : ['--bind', scratch, scratch, ...protectedPaths]),
     '--remount-ro',
     '/',
     '--chdir',

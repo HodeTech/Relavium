@@ -1,4 +1,5 @@
-import { lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { constants, lstatSync, realpathSync } from 'node:fs';
+import { lstat, mkdir, mkdtemp, open, rm, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { FsCapability } from '@relavium/core';
@@ -7,6 +8,7 @@ import type { AbortSignalLike } from '@relavium/shared';
 import { throwIfAborted } from '../errors.js';
 import type { LinuxOverlayInspection } from '../fs-native-metadata.js';
 import {
+  LINUX_OBSERVER_MOUNTS,
   linuxOverlayArgs,
   type LinuxOverlayLayout,
   type LinuxRuntimeMount,
@@ -25,6 +27,59 @@ interface Generation {
   readonly location: string;
   readonly tree: LinuxLowerTree;
   leases: number;
+}
+
+export async function pinLinuxLayers(layout: LinuxOverlayLayout) {
+  const bindings: { host: string; path: string; dev: string; ino: string; handle: FileHandle }[] =
+    [];
+  const close = async (): Promise<void> => {
+    const results = await Promise.allSettled(bindings.map(({ handle }) => handle.close()));
+    if (results.some(({ status }) => status === 'rejected'))
+      throw new LinuxWorkspaceUnsupportedError('The overlay layer handles could not be closed.');
+  };
+  const verify = (): void => {
+    for (const { host, dev, ino } of bindings) {
+      const stat = lstatSync(host, { bigint: true });
+      if (
+        !stat.isDirectory() ||
+        realpathSync(host) !== host ||
+        stat.dev.toString() !== dev ||
+        stat.ino.toString() !== ino
+      )
+        throw new LinuxWorkspaceUnsupportedError('The private overlay layer changed.');
+    }
+  };
+  try {
+    for (const name of ['lower', 'upper', 'work'] as const) {
+      const host = layout[name];
+      const handle = await open(
+        host,
+        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+      );
+      try {
+        const { dev, ino } = await handle.stat({ bigint: true });
+        bindings.push({
+          host,
+          path: LINUX_OBSERVER_MOUNTS[name],
+          dev: dev.toString(),
+          ino: ino.toString(),
+          handle,
+        });
+      } catch (cause) {
+        await handle.close();
+        throw cause;
+      }
+    }
+    verify();
+    return {
+      verify,
+      close,
+      receipts: bindings.map(({ path, dev, ino }) => ({ path, dev, ino })),
+    };
+  } catch (cause) {
+    await close();
+    throw cause;
+  }
 }
 
 export function createLinuxWorkspace(
@@ -81,7 +136,8 @@ export function createLinuxWorkspace(
       readonly inspect: LinuxOverlayInspection;
       readonly observe: (
         layout: LinuxOverlayLayout,
-        expected: string,
+        layers: Awaited<ReturnType<typeof pinLinuxLayers>>,
+        expected: string | undefined,
         signal: AbortSignalLike | undefined,
       ) => Promise<boolean>;
       readonly fs: Pick<FsCapability, 'prepareWrite'>;
@@ -90,6 +146,7 @@ export function createLinuxWorkspace(
     }) {
       const generation = await acquire(input.signal);
       let directory: string | undefined;
+      let custody: Awaited<ReturnType<typeof pinLinuxLayers>> | undefined;
       try {
         const attempt = await mkdtemp(join(parent, 'linux-attempt-'));
         directory = attempt;
@@ -118,16 +175,20 @@ export function createLinuxWorkspace(
           protectedPaths,
         };
         const args = linuxOverlayArgs(layout, input.command);
+        const layers = await pinLinuxLayers(layout);
+        custody = layers;
 
         let cleaned = false;
         return {
           args,
+          recheck: layers.verify,
           publish: async (
             signal: AbortSignalLike | undefined,
             output: 'publish' | 'require-empty',
           ): Promise<void> => {
             const operation = publishing.then(async () => {
               try {
+                layers.verify();
                 const changes = await inspectLinuxUpperTree(
                   generation.tree,
                   upper,
@@ -136,8 +197,11 @@ export function createLinuxWorkspace(
                   input.inspect,
                   signal,
                 );
-                const expected = expectedLinuxView(generation.tree, changes);
-                const observed = await input.observe(layout, expected, signal).catch(() => false);
+                const expected =
+                  changes.length === 0 ? undefined : expectedLinuxView(generation.tree, changes);
+                const observed = await input
+                  .observe(layout, layers, expected, signal)
+                  .catch(() => false);
                 throwIfAborted(signal, 'Confinement workspace verification cancelled.');
                 if (!observed)
                   throw new LinuxWorkspaceUnsupportedError(
@@ -163,7 +227,11 @@ export function createLinuxWorkspace(
             if (cleaned) return;
             cleaned = true;
             try {
-              await rm(attempt, { recursive: true, force: true });
+              try {
+                await layers.close();
+              } finally {
+                await rm(attempt, { recursive: true, force: true });
+              }
             } finally {
               await release(generation);
             }
@@ -171,7 +239,11 @@ export function createLinuxWorkspace(
         };
       } catch (cause) {
         try {
-          if (directory !== undefined) await rm(directory, { recursive: true, force: true });
+          try {
+            await custody?.close();
+          } finally {
+            if (directory !== undefined) await rm(directory, { recursive: true, force: true });
+          }
         } finally {
           await release(generation);
         }

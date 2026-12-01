@@ -303,7 +303,7 @@ describe('session confinement admission', () => {
         expected === 'userns-denied' ||
         expected === 'overlay-unavailable' ||
         expected === 'linux-workspace-output' ||
-        expected === 'workspace-protection' ||
+        expected === 'workspace-write-unverified' ||
         expected === 'linux-publication-pending'
       ) {
         await expect(provider.detect()).resolves.toEqual({

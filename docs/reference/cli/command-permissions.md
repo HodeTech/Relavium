@@ -803,7 +803,7 @@ chat. An open chat shows its own confinement result.
 |---|---|
 | `bubblewrap-missing` | bubblewrap is not installed |
 | `linux-publication-pending` | Linux workspace publication is still being verified |
-| `linux-workspace-output` | Linux could not verify the workspace changes |
+| `linux-workspace-output` | Linux could not verify the workspace view or changes |
 | `macos-version` | macOS 15 or later is required for confinement |
 | `macos-version-unknown` | the macOS version could not be verified |
 | `nested-sandbox` | this process is already inside a sandbox |
@@ -817,6 +817,7 @@ chat. An open chat shows its own confinement result.
 | `windows-platform` | Windows has no supported confinement yet |
 | `workspace-extra-roots` | extra filesystem roots are unavailable inside Linux confinement |
 | `workspace-protection` | the protected workspace paths could not be checked |
+| `workspace-write-unverified` | checked workspace writes could not be verified |
 | `workspace-too-broad` | the workspace is your home folder or its ancestor |
 | `disabled` (off) | turned off in your settings |
 

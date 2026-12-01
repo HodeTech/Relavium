@@ -15,6 +15,12 @@ export type LinuxVisibleEntry = readonly [
   contents: string,
 ];
 
+export interface LinuxMountReceipt {
+  readonly path: string;
+  readonly dev: string;
+  readonly ino: string;
+}
+
 export function visibleLinuxEntry(
   kind: LinuxVisibleEntry[0],
   stat: { readonly mode: bigint; readonly uid: bigint; readonly gid: bigint },
@@ -45,13 +51,45 @@ export const LINUX_OBSERVER =
   String.raw`;
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
-const root = process.argv[1];
 const rows = new Map();
 const fromMountInfo = (field) => field.replace(/\\([0-7]{3})/g, (_, octal) =>
   String.fromCharCode(Number.parseInt(octal, 8)));
 const refuse = () => { throw new Error('Workspace observation refused.'); };
 const same = (a, b) => ['dev','ino','size','mode','uid','gid','nlink','mtimeNs','ctimeNs']
   .every((key) => a[key] === b[key]);
+const matchesReceipt = (stat, expected) =>
+  stat.dev.toString() === expected.dev && stat.ino.toString() === expected.ino;
+function boundedRead(path, limit) {
+  const fd = fs.openSync(path, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    const bytes = Buffer.alloc(limit + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const read = fs.readSync(fd, bytes, offset, bytes.length - offset, null);
+      if (read === 0) break;
+      offset += read;
+    }
+    if (offset > limit) refuse();
+    return bytes.subarray(0, offset).toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+function checkMount(path, table, directory, expected) {
+  const entry = table.get(path);
+  if (entry === undefined || !entry[5].split(',').includes('ro')) refuse();
+  const fd = fs.openSync(path, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW |
+    fs.constants.O_NONBLOCK | (directory ? fs.constants.O_DIRECTORY : 0));
+  try {
+    const mountId = /^mnt_id:\s*([0-9]+)$/m.exec(boundedRead('/proc/self/fdinfo/' + fd, 4096))?.[1];
+    const info = fs.fstatSync(fd, { bigint: true });
+    if (mountId !== entry[0] || directory && !info.isDirectory() ||
+        !directory && !info.isFile() || expected !== undefined && !matchesReceipt(info, expected)) refuse();
+    return info;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 let bytes = 0;
 function observe(path, relative, device, depth) {
   if (rows.size >= limits.entries || depth > limits.depth) refuse();
@@ -94,31 +132,66 @@ function observe(path, relative, device, depth) {
     if (!same(stat, fs.lstatSync(path, { bigint: true }))) refuse();
   }
 }
+function names(path) {
+  const found = [];
+  const dir = fs.opendirSync(path, { bufferSize: 128 });
+  try {
+    for (let child = dir.readSync(); child !== null; child = dir.readSync()) {
+      if (found.length >= limits.entries || child.name.includes('\uFFFD') ||
+          !child.isFile() && !child.isDirectory()) refuse();
+      found.push(JSON.stringify([child.name, child.isDirectory()]));
+    }
+  } finally {
+    dir.closeSync();
+  }
+  return JSON.stringify(found.sort());
+}
 try {
-  // The verifier mounts a single plain workspace without the command's protected submounts.
-  const mounts = fs.readFileSync('/proc/self/mountinfo', 'utf8');
-  if (mounts.length > 1024 * 1024) refuse();
-  let workspace;
+  const proof = JSON.parse(process.argv[1]);
+  const root = proof.workspace;
+  const mounts = boundedRead('/proc/self/mountinfo', 1024 * 1024);
+  const table = new Map();
   for (const line of mounts.trim().split('\n')) {
     const fields = line.split(' ');
     const target = fromMountInfo(fields[4] ?? '');
-    if (target.startsWith(root + '/')) refuse();
-    if (target !== root) continue;
-    if (workspace !== undefined) refuse();
-    workspace = fields;
+    if (target.startsWith(root + '/') || table.has(target)) refuse();
+    table.set(target, fields);
   }
-  if (workspace === undefined || workspace[3] !== '/' || !workspace[5].split(',').includes('ro')) refuse();
+  const workspace = table.get(root);
+  if (workspace === undefined || workspace[3] !== '/') refuse();
   const separator = workspace.indexOf('-');
-  const options = workspace[separator + 3]?.split(',') ?? [];
-  if (separator < 6 || workspace[separator + 1] !== 'overlay' || !options.includes('userxattr') ||
-      options.some((flag) => /^(?:index|metacopy|nfs_export)=on$/.test(flag) ||
-        /^redirect_dir=(?:on|follow)$/.test(flag))) refuse();
-  const info = fs.lstatSync(root, { bigint: true });
-  if (!info.isDirectory()) refuse();
-  observe(root, '', info.dev, 0);
-  const hash = createHash('sha256');
-  for (const path of [...rows.keys()].sort()) hash.update(JSON.stringify([path, ...rows.get(path)]) + '\n');
-  process.stdout.write(hash.digest('hex'));
+  const options = new Map();
+  const known = ['rw','ro','lowerdir','upperdir','workdir','userxattr','redirect_dir','index','metacopy','nfs_export'];
+  for (const flag of workspace[separator + 3]?.split(',') ?? []) {
+    const [key, value, ...rest] = flag.split('=');
+    if (!known.includes(key) || options.has(key) || rest.length !== 0) refuse();
+    options.set(key, value ?? '');
+  }
+  if (separator < 6 || workspace[separator + 1] !== 'overlay' || !options.has('userxattr') ||
+      options.get('redirect_dir') !== 'nofollow') refuse();
+  for (const name of ['lowerdir','upperdir','workdir'])
+    if (!/^\/proc\/self\/fd\/[1-9][0-9]*$/.test(options.get(name) ?? '')) refuse();
+  for (const name of ['index','metacopy','nfs_export'])
+    if (options.has(name) && options.get(name) !== 'off') refuse();
+  const info = checkMount(root, table, true);
+  for (const expected of proof.runtime) checkMount(expected.path, table, false, expected);
+  const program = proof.runtime.find(({ path }) => path === proof.node);
+  if (program === undefined || !matchesReceipt(fs.statSync('/proc/self/exe', { bigint: true }), program)) refuse();
+  const [lower, upper] = proof.layers;
+  const parents = proof.layers.map((expected) => checkMount(expected.path, table, true, expected));
+  if (proof.empty) {
+    const lowerInfo = parents[0];
+    if (names(upper.path) !== '[]' || info.mode !== lowerInfo.mode ||
+        info.uid !== lowerInfo.uid || info.gid !== lowerInfo.gid ||
+        names(root) !== names(lower.path)) refuse();
+    process.stdout.write('empty');
+  } else {
+    observe(root, '', info.dev, 0);
+    const hash = createHash('sha256');
+    for (const path of [...rows.keys()].sort())
+      hash.update(JSON.stringify([path, ...rows.get(path)]) + '\n');
+    process.stdout.write(hash.digest('hex'));
+  }
 } catch {
   process.exitCode = 1;
 }

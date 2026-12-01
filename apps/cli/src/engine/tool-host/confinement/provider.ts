@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { constants, lstatSync, type BigIntStats } from 'node:fs';
 import {
+  access,
   lstat,
   mkdir,
   mkdtemp,
@@ -40,9 +41,9 @@ import {
 } from '../fs-native-metadata.js';
 import { findOnPath } from '../../find-on-path.js';
 import { isWithinFsRoot } from '../fs-policy.js';
-import { LINUX_OBSERVER } from './linux-observation.js';
+import { LINUX_OBSERVER, type LinuxMountReceipt } from './linux-observation.js';
 import { linuxOverlayArgs, type LinuxOverlayLayout } from './linux-overlay.js';
-import { createLinuxWorkspace } from './linux-run.js';
+import { createLinuxWorkspace, pinLinuxLayers } from './linux-run.js';
 import {
   expectedLinuxView,
   inspectLinuxUpperTree,
@@ -343,6 +344,7 @@ async function run(
     const timeout = Math.min(2_500, Math.ceil(work.deadline - performance.now()));
     if (timeout <= 0) throw new Error('Confinement check timed out.');
     owner.assertAdmitting();
+    launch?.recheck?.();
     const child = spawn(executable, args, {
       ...(launch === undefined
         ? { env: { PATH: '/usr/bin:/bin', LANG: 'C' } }
@@ -647,7 +649,15 @@ function probeBackend(backend: Backend, work: ProbeWork): Promise<Unavailable | 
 }
 
 /** The harmless probe uses the already running Node executable. No model-selected program is inspected here. */
-async function linuxProbeRuntime(work: ProbeWork, node: string): Promise<readonly string[]> {
+interface LinuxRuntimeFile {
+  readonly path: string;
+  readonly version: BigIntStats;
+}
+
+async function linuxProbeRuntime(
+  work: ProbeWork,
+  node: string,
+): Promise<readonly LinuxRuntimeFile[]> {
   const executable = await lstat(node, { bigint: true });
   const runningNode = await stat('/proc/self/exe', { bigint: true });
   if (
@@ -685,10 +695,15 @@ async function linuxProbeRuntime(work: ProbeWork, node: string): Promise<readonl
     ])
       if ((await existing(file)) !== undefined) files.add(file);
   }
-  return [...files].sort();
+  return Promise.all(
+    [...files].sort().map(async (path) => ({
+      path,
+      version: path === node ? executable : await stat(path, { bigint: true }),
+    })),
+  );
 }
 
-async function pinLinuxRuntime(files: readonly string[]) {
+async function pinLinuxRuntime(files: readonly LinuxRuntimeFile[]) {
   if (files.length > 64) throw new Error('Too many Linux confinement runtime files.');
   const handles: FileHandle[] = [];
   const close = async (): Promise<void> => {
@@ -698,25 +713,33 @@ async function pinLinuxRuntime(files: readonly string[]) {
   };
   try {
     const opened = await Promise.allSettled(
-      files.map(async (file) => {
-        const handle = await open(await realpath(file), LINUX_OPEN_PATH);
+      files.map(async ({ path, version }) => {
+        const handle = await open(await realpath(path), LINUX_OPEN_PATH);
         handles.push(handle);
         const info = await handle.stat({ bigint: true });
         if (
           !info.isFile() ||
+          !sameLinuxFileVersion(version, info) ||
           (info.mode & 0o022n) !== 0n ||
           (info.uid !== 0n && info.uid !== BigInt(process.getuid?.() ?? -1))
         )
           throw new Error('The Linux confinement runtime path could not be verified.');
-        return handle.fd;
+        const receipt: LinuxMountReceipt = {
+          path,
+          dev: info.dev.toString(),
+          ino: info.ino.toString(),
+        };
+        return { fd: handle.fd, receipt };
       }),
     );
+    const pinned = opened.map((result) => {
+      if (result.status === 'rejected') throw result.reason;
+      return result.value;
+    });
     return {
-      mounts: files.map((path, index) => ({ path, fd: index + 4 })),
-      fds: opened.map((result) => {
-        if (result.status === 'rejected') throw result.reason;
-        return result.value;
-      }),
+      mounts: files.map(({ path }, index) => ({ path, fd: index + 4 })),
+      fds: pinned.map(({ fd }) => fd),
+      receipts: pinned.map(({ receipt }) => receipt),
       close,
     };
   } catch (cause) {
@@ -734,13 +757,27 @@ async function observeLinuxWorkspace(
   work: ProbeWork,
   backend: Backend,
   layout: LinuxOverlayLayout,
+  layers: Awaited<ReturnType<typeof pinLinuxLayers>>,
   node: string,
   pinned: Awaited<ReturnType<typeof pinLinuxRuntime>>,
-  expected: string,
+  expected: string | undefined,
 ): Promise<boolean> {
+  const defaults = await Promise.all(
+    ['index', 'metacopy', 'nfs_export'].map((flag) =>
+      readFile(`/sys/module/overlay/parameters/${flag}`, 'utf8'),
+    ),
+  );
+  if (defaults.some((value) => value.trim() !== 'N')) return false;
+  const proof = JSON.stringify({
+    workspace: layout.workspace,
+    node,
+    layers: layers.receipts,
+    runtime: pinned.receipts,
+    empty: expected === undefined,
+  });
   const args = linuxOverlayArgs(
     { ...layout, runtimeFiles: pinned.mounts, protectedPaths: [] },
-    { executable: node, args: ['-e', LINUX_OBSERVER, layout.workspace], cwd: layout.workspace },
+    { executable: node, args: ['-e', LINUX_OBSERVER, proof], cwd: layout.workspace },
     true,
   );
   const launch = {
@@ -750,15 +787,19 @@ async function observeLinuxWorkspace(
     args,
     cwd: layout.workspace,
     env: { HOME: '/tmp', PATH: '/usr/bin:/bin', LANG: 'C' },
+    recheck: () => {
+      assertWrapperIdentity(backend);
+      layers.verify();
+    },
   };
-  assertWrapperIdentity(backend);
   const result = await run(work, launch.executable, launch.args, launch);
+  layers.verify();
   return (
     work.signal?.aborted !== true &&
     result.verified &&
     result.code === 0 &&
     result.stderr === '' &&
-    result.stdout === expected
+    result.stdout === (expected ?? 'empty')
   );
 }
 
@@ -810,6 +851,7 @@ async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | u
       await Promise.all([mkdir(upper, { mode: 0o700 }), mkdir(workDirectory, { mode: 0o700 })]);
       const upperRoot = await lstat(upper, { bigint: true });
       const pinned = await pinLinuxRuntime(runtimeFiles);
+      let layers: Awaited<ReturnType<typeof pinLinuxLayers>> | undefined;
       try {
         const layout = {
           workspace,
@@ -820,6 +862,8 @@ async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | u
           runtimeFiles: pinned.mounts,
           protectedPaths: [PROJECT_INSTRUCTION_FILE],
         };
+        const custody = await pinLinuxLayers(layout);
+        layers = custody;
         const wrapped: ConfinedLaunch = {
           executable: backend.executable,
           mechanism: backend.mechanism,
@@ -827,8 +871,11 @@ async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | u
           args: linuxOverlayArgs(layout, command),
           cwd: workspace,
           env: isolatedEnvironment(command.env, scratch),
+          recheck: () => {
+            assertWrapperIdentity(backend);
+            custody.verify();
+          },
         };
-        assertWrapperIdentity(backend);
         const result = await run(work, wrapped.executable, wrapped.args, wrapped);
         if (
           result.code === 0 &&
@@ -860,6 +907,7 @@ async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | u
               work,
               backend,
               layout,
+              custody,
               command.executable,
               pinned,
               expectedLinuxView(lower, changes),
@@ -870,7 +918,11 @@ async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | u
         }
         return linuxProbeFailure(result.stderr);
       } finally {
-        await pinned.close();
+        try {
+          await layers?.close();
+        } finally {
+          await pinned.close();
+        }
       }
     }
     const wrapped = buildLaunch(backend, { root: workspace, home }, scratch, command);
@@ -945,7 +997,7 @@ export function createSessionConfinement(
   let scratch: Promise<Scratch> | undefined;
   let linuxWorkspace: ReturnType<typeof createLinuxWorkspace> | undefined;
   let inspectLinuxOutput: LinuxOverlayInspection | undefined;
-  const linuxRuntimes = new Map<string, Promise<readonly string[]>>();
+  const linuxRuntimes = new Map<string, Promise<readonly LinuxRuntimeFile[]>>();
   let closed = false;
 
   async function inspect(deadline: number): Promise<ConfinementState> {
@@ -989,18 +1041,19 @@ export function createSessionConfinement(
         return unavailable('linux-publication-pending');
       }
       try {
+        await access(root, constants.W_OK | constants.X_OK);
         const check = await prepareWrite({
           kind: 'write',
           path: `relavium-confinement-fixture-${randomUUID()}.txt`,
           content: '',
         });
         try {
-          if (check.before !== null) return unavailable('workspace-protection');
+          if (check.before !== null) return unavailable('workspace-write-unverified');
         } finally {
           await check.release();
         }
       } catch {
-        return unavailable('workspace-protection');
+        return unavailable('workspace-write-unverified');
       }
     }
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
@@ -1133,15 +1186,22 @@ export function createSessionConfinement(
           const executable = await linuxCommandExecutable(command.executable);
           if (fs === undefined || executable === undefined)
             throw new Error('The Linux runtime does not include the requested executable.');
-          let runtime = linuxRuntimes.get(command.executable);
+          let runtime = linuxRuntimes.get(executable);
           if (runtime === undefined) {
             runtime = linuxProbeRuntime(
               { native, deadline: performance.now() + 3_000 },
               executable,
             );
-            linuxRuntimes.set(command.executable, runtime);
+            linuxRuntimes.set(executable, runtime);
           }
-          const runtimeFiles = [...new Set([...(await runtime), command.executable])];
+          const discoveredRuntime = await runtime;
+          const runtimeFiles = [...discoveredRuntime];
+          if (!runtimeFiles.some(({ path }) => path === command.executable)) {
+            const selected = runtimeFiles.find(({ path }) => path === executable);
+            if (selected === undefined)
+              throw new Error('The Linux runtime identity is unavailable.');
+            runtimeFiles.push({ ...selected, path: command.executable });
+          }
           const foldPath = (path: string): string =>
             path.replaceAll('\\', '/').split('/').map(foldPathComponent).join('/');
           const fixed = paths.map(foldPath);
@@ -1165,19 +1225,38 @@ export function createSessionConfinement(
           try {
             const observe = async (
               layout: LinuxOverlayLayout,
-              expected: string,
+              layers: Awaited<ReturnType<typeof pinLinuxLayers>>,
+              expected: string | undefined,
               signal: AbortSignalLike | undefined,
             ): Promise<boolean> => {
               const work = { native, deadline: performance.now() + 2_500, signal };
               const node = await realpath(process.execPath);
               if (node === executable)
-                return observeLinuxWorkspace(work, selectedBackend, layout, node, pinned, expected);
-              const observerRuntime = await pinLinuxRuntime(await linuxProbeRuntime(work, node));
+                return observeLinuxWorkspace(
+                  work,
+                  selectedBackend,
+                  layout,
+                  layers,
+                  node,
+                  pinned,
+                  expected,
+                );
+              let runtime = linuxRuntimes.get(node);
+              if (runtime === undefined) {
+                runtime = linuxProbeRuntime(work, node);
+                linuxRuntimes.set(node, runtime);
+                const selected = runtime;
+                void selected.catch(() => {
+                  if (linuxRuntimes.get(node) === selected) linuxRuntimes.delete(node);
+                });
+              }
+              const observerRuntime = await pinLinuxRuntime(await runtime);
               try {
                 return await observeLinuxWorkspace(
                   work,
                   selectedBackend,
                   layout,
+                  layers,
                   node,
                   observerRuntime,
                   expected,
@@ -1202,7 +1281,10 @@ export function createSessionConfinement(
               executable: backend.executable,
               mechanism: backend.mechanism,
               runtimeFds: pinned.fds,
-              recheck: () => assertWrapperIdentity(selectedBackend),
+              recheck: () => {
+                assertWrapperIdentity(selectedBackend);
+                prepared.recheck();
+              },
               cwd: command.cwd,
               env: isolatedEnvironment(command.env, scratchPath),
               cleanup: async () => {
