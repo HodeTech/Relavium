@@ -1386,3 +1386,20 @@ expectation on the macOS 27 host returned the expected nonzero
 `unexpected-runner` result. The OrbStack kernel did not expose Ubuntu's
 AppArmor user-namespace setting. The hosted run provides evidence for
 the target operating systems and their runner policy.
+
+The [hosted preflight](https://github.com/HodeTech/Relavium/actions/runs/46636143265)
+completed on `3246c307dcb2aef07e71d25cfb6275ecb4083bc9`, attempt 1.
+Both jobs uploaded the report. The workflow conclusion is failure
+because the Ubuntu leg reported unavailable.
+
+| Runner | Result | Evidence |
+|---|---|---|
+| `macos-15` ARM64 | Passed all six preflight checks | macOS 15.8.2 (24H232), Darwin 24.6.0, Node 24.22.3. [Job](https://github.com/HodeTech/Relavium/actions/runs/46636143265/job/142603028002) |
+| `ubuntu-24.04-arm` | Unavailable, `userns-denied`. The wrapper exited 1 before the fixture ran | Ubuntu 24.04.5, Azure kernel 7.0.0-1020, Node 24.22.3, bubblewrap 0.9.0. Both `apparmor_restrict_unprivileged_userns` and `unprivileged_userns_clone` reported 1. [Job](https://github.com/HodeTech/Relavium/actions/runs/46636143265/job/142603027460) |
+
+The runner settings were those supplied by GitHub. The restricted Ubuntu
+leg shows the environment for the required unavailable fallback. The local
+OrbStack pass demonstrates preliminary Linux mechanism viability on a
+different kernel. It supplies no passing evidence for this Ubuntu runner.
+Final qualification still needs a supported Linux runner where the
+mechanism can start, the platform matrix and the denial-path evidence.
