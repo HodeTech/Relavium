@@ -3234,6 +3234,7 @@ export function createChatLineHandler(
             : {
                 undo: {
                   session: built.undo,
+                  ...(built.requestContextState === undefined ? {} : { canSendNotice: true }),
                   markMutation: modeControl.noteUndoWrite,
                   applied: ({ turn, files, restored, deleted, skipped }) => {
                     if (restored + deleted === 0) return;

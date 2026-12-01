@@ -164,6 +164,9 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
                 ...(result.needsInspection
                   ? ['Check changes marked for inspection before retrying.']
                   : []),
+                ...(port.canSendNotice === true && result.restored + result.deleted > 0
+                  ? ['', 'The agent is told in your next message.']
+                  : []),
               ],
             });
           },
