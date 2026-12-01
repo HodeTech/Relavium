@@ -50,22 +50,13 @@ export function linuxViewDigest(entries: ReadonlyMap<string, LinuxVisibleEntry>)
   return hash.digest('hex');
 }
 
-/** Fixed observer. It receives one host-owned path, after the original wrapper is fully joined. */
-export const LINUX_OBSERVER =
-  'const limits = ' +
-  JSON.stringify(LINUX_VIEW_LIMITS) +
-  String.raw`;
-const fs = require('node:fs');
-const { createHash } = require('node:crypto');
-const rows = new Map();
+/** Shared by the fixed observer and the package launch verifier within the namespace. */
+export const LINUX_MOUNT_CHECKS = String.raw`
 const fromMountInfo = (field) => field
   .replaceAll('\\040', ' ')
   .replaceAll('\\011', '\t')
   .replaceAll('\\012', '\n')
   .replaceAll('\\134', '\\');
-const refuse = () => { throw new Error('Workspace observation refused.'); };
-const same = (a, b) => ['dev','ino','size','mode','uid','gid','nlink','mtimeNs','ctimeNs']
-  .every((key) => a[key] === b[key]);
 const matchesReceipt = (stat, expected) =>
   stat.dev.toString() === expected.dev && stat.ino.toString() === expected.ino;
 function boundedRead(path, limit) {
@@ -100,6 +91,22 @@ function checkMount(path, table, directory, expected) {
     fs.closeSync(fd);
   }
 }
+`;
+
+/** Fixed observer. It receives one host-owned path, after the original wrapper is fully joined. */
+export const LINUX_OBSERVER =
+  'const limits = ' +
+  JSON.stringify(LINUX_VIEW_LIMITS) +
+  String.raw`;
+const fs = require('node:fs');
+const { createHash } = require('node:crypto');
+const rows = new Map();
+const refuse = () => { throw new Error('Workspace observation refused.'); };
+const same = (a, b) => ['dev','ino','size','mode','uid','gid','nlink','mtimeNs','ctimeNs']
+  .every((key) => a[key] === b[key]);
+` +
+  LINUX_MOUNT_CHECKS +
+  String.raw`
 let bytes = 0;
 function observe(path, relative, device, depth) {
   if (rows.size > limits.entries || depth > limits.depth + 1) refuse();

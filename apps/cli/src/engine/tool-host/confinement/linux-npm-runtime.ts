@@ -1,11 +1,12 @@
+import { createHash } from 'node:crypto';
 import { constants, type BigIntStats } from 'node:fs';
-import { lstat, mkdtemp, open, rm } from 'node:fs/promises';
+import { lstat, mkdtemp, open, readFile, rm } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
-import type { AbortSignalLike } from '@relavium/shared';
+import { byCodeUnit, type AbortSignalLike } from '@relavium/shared';
 
 import { throwIfAborted } from '../errors.js';
-import type { LinuxMountReceipt } from './linux-observation.js';
+import { LINUX_MOUNT_CHECKS, type LinuxMountReceipt } from './linux-observation.js';
 import { prepareLinuxLowerTree, sameLinuxFileVersion } from './linux-worktree.js';
 
 export const LINUX_NPM_DIRECTORY = '/usr/local/lib/node_modules/npm';
@@ -14,12 +15,51 @@ export const LINUX_NPM_LAUNCHER = '/usr/local/bin/npm';
 export const LINUX_NPM_ENV = '/usr/bin/env';
 
 const RUNTIME_ROOT_ENTRIES = new Set(['bin', 'lib', 'node_modules', 'package.json']);
+// The measured npm 10.9.8 package. Include names, kinds, executable bits and content proofs.
+const NPM_VERSION = '10.9.8';
+const NPM_RUNTIME_INVENTORY = '60a0a70dacb2d8db7957b840fb672a4dcc35509c9b571b92df886d6c0c2b6406';
 const SOURCE_BATCH = 64;
 const PREPARATION_MS = 3_000;
 const OPEN_DIRECTORY = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 
+export class LinuxNpmRuntimeChangedError extends Error {
+  constructor() {
+    super('The installed npm runtime has changed.');
+  }
+}
+
 export function rootOwnedRuntime(info: BigIntStats): boolean {
   return info.uid === 0n && (info.mode & 0o022n) === 0n;
+}
+
+export async function hasLinuxNpmProfile(): Promise<boolean> {
+  const maxBytes = 32 * 1024;
+  const handle = await open(
+    join(LINUX_NPM_DIRECTORY, 'package.json'),
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const version = await handle.stat({ bigint: true });
+    if (!version.isFile() || !rootOwnedRuntime(version) || version.size > maxBytes) return false;
+    const bytes = Buffer.alloc(Number(version.size) + 1);
+    const { bytesRead } = await handle.read(bytes);
+    if (
+      bytesRead !== Number(version.size) ||
+      !sameLinuxFileVersion(version, await handle.stat({ bigint: true }))
+    )
+      return false;
+    const manifest: unknown = JSON.parse(bytes.subarray(0, bytesRead).toString('utf8'));
+    return (
+      typeof manifest === 'object' &&
+      manifest !== null &&
+      'name' in manifest &&
+      manifest.name === 'npm' &&
+      'version' in manifest &&
+      manifest.version === NPM_VERSION
+    );
+  } finally {
+    await handle.close();
+  }
 }
 
 function excludes(path: string): boolean {
@@ -42,22 +82,32 @@ export async function prepareLinuxNpmRuntime(anchor: string) {
       excludes,
       rootOwnedRuntime,
     );
-    if (tree.entries.get('bin/npm-cli.js')?.type !== 'file')
-      throw new Error('The installed npm entry point is unavailable.');
+    const inventory = createHash('sha256');
+    for (const [path, entry] of [...tree.entries].sort(([a], [b]) => byCodeUnit(a, b))) {
+      const executable = entry.type === 'file' && (entry.version.mode & 0o111n) !== 0n;
+      inventory.update(JSON.stringify([path, entry.type, executable, entry.visible[4]]) + '\n');
+    }
+    if (inventory.digest('hex') !== NPM_RUNTIME_INVENTORY)
+      throw new Error('The installed npm package does not match the verified inventory.');
+    const launcher = await readFile(join(tree.directory, 'bin/npm-cli.js'), 'utf8');
+    if (!launcher.startsWith('#!/usr/bin/env node\n'))
+      throw new Error('The installed npm entry point could not be verified.');
     const version = await lstat(tree.directory, { bigint: true });
 
     async function pin(signal?: AbortSignalLike) {
-      const source = await open(tree.source, OPEN_DIRECTORY);
+      const source = await open(tree.source, OPEN_DIRECTORY).catch(() => {
+        throw new LinuxNpmRuntimeChangedError();
+      });
       try {
         const sourceRoot = await source.stat({ bigint: true });
         const rootReceipt = tree.entries.get('');
         if (rootReceipt === undefined || !sameLinuxFileVersion(rootReceipt.version, sourceRoot))
-          throw new Error('The installed npm runtime has changed.');
+          throw new LinuxNpmRuntimeChangedError();
         const entries = [...tree.entries];
         const base = `/proc/self/fd/${source.fd}`;
         for (let start = 0; start < entries.length; start += SOURCE_BATCH) {
           throwIfAborted(signal, 'Confinement check cancelled.');
-          const valid = await Promise.all(
+          const valid = await Promise.allSettled(
             entries.slice(start, start + SOURCE_BATCH).map(async ([name, entry]) => {
               const info =
                 name === '' ? sourceRoot : await lstat(join(base, name), { bigint: true });
@@ -70,19 +120,26 @@ export async function prepareLinuxNpmRuntime(anchor: string) {
               );
             }),
           );
-          if (!valid.every(Boolean)) throw new Error('The installed npm runtime has changed.');
+          if (valid.some((entry) => entry.status === 'rejected' || !entry.value))
+            throw new LinuxNpmRuntimeChangedError();
         }
         if (!sameLinuxFileVersion(sourceRoot, await lstat(tree.source, { bigint: true })))
-          throw new Error('The installed npm runtime has changed.');
+          throw new LinuxNpmRuntimeChangedError();
+      } catch (cause) {
+        throwIfAborted(signal, 'Confinement check cancelled.');
+        throw cause instanceof LinuxNpmRuntimeChangedError
+          ? cause
+          : new LinuxNpmRuntimeChangedError();
       } finally {
         await source.close();
       }
       throwIfAborted(signal, 'Confinement check cancelled.');
-      const handle = await open(tree.directory, OPEN_DIRECTORY);
+      const handle = await open(tree.directory, OPEN_DIRECTORY).catch(() => {
+        throw new LinuxNpmRuntimeChangedError();
+      });
       try {
         const info = await handle.stat({ bigint: true });
-        if (!sameLinuxFileVersion(version, info))
-          throw new Error('The private npm runtime directory has changed.');
+        if (!sameLinuxFileVersion(version, info)) throw new LinuxNpmRuntimeChangedError();
         return {
           handle,
           receipt: { path: LINUX_NPM_DIRECTORY, dev: String(info.dev), ino: String(info.ino) },
@@ -93,7 +150,7 @@ export async function prepareLinuxNpmRuntime(anchor: string) {
       }
     }
 
-    return { pin };
+    return { pin, close: () => rm(location, { recursive: true, force: true }) };
   } catch (cause) {
     await rm(location, { recursive: true, force: true });
     throw cause;
@@ -102,24 +159,55 @@ export async function prepareLinuxNpmRuntime(anchor: string) {
 
 // Node checks the effective read-only mount within this command's namespace.
 // The shell then replaces itself with the original launcher and its exact argv.
-const CHECK_NPM_MOUNTS = String.raw`
+const CHECK_NPM_MOUNTS =
+  String.raw`
 const fs = require('node:fs');
-const [runtime, executable, target] = JSON.parse(process.argv[1]);
-const mounts = fs.readFileSync('/proc/self/mountinfo', 'utf8').split('\n').map(line => line.split(' '));
-function matches({ path, dev, ino }) {
-  const records = mounts.filter(row => row[4] === path);
-  const info = fs.statSync(path, { bigint: true });
-  return records.length === 1 && records[0][5].split(',').includes('ro') &&
-    String(info.dev) === dev && String(info.ino) === ino;
+const refuse = () => { throw new Error('npm runtime verification refused.'); };
+` +
+  LINUX_MOUNT_CHECKS +
+  String.raw`
+function selectedNode() {
+  const path = process.env.PATH;
+  if (path === undefined || path.length > 16384) refuse();
+  const directories = path.split(':');
+  if (directories.length > 64 || !directories.every(path => path.startsWith('/'))) refuse();
+  for (const directory of directories) {
+    const candidate = directory + '/node';
+    try {
+      if (!fs.statSync(candidate).isFile()) continue;
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch (error) {
+      if (!['ENOENT', 'ENOTDIR', 'EACCES'].includes(error.code)) throw error;
+    }
+  }
+  refuse();
 }
 try {
-  if (runtime.every(matches) && fs.realpathSync(executable) === target) process.exit(0);
+  const [tree, runtime, node, executable, target] = JSON.parse(process.argv[1]);
+  const mounts = boundedRead('/proc/self/mountinfo', 1024 * 1024);
+  const table = new Map();
+  for (const line of mounts.trim().split('\n')) {
+    const fields = line.split(' ');
+    const path = fromMountInfo(fields[4] ?? '');
+    if (path.startsWith(tree.path + '/') || table.has(path)) refuse();
+    table.set(path, fields);
+  }
+  checkMount(tree.path, table, true, tree);
+  for (const receipt of runtime) checkMount(receipt.path, table, false, receipt);
+  const interpreter = runtime.find(({ path }) => path === node);
+  if (interpreter === undefined || !matchesReceipt(fs.statSync('/proc/self/exe', { bigint: true }), interpreter) ||
+      selectedNode() !== node || fs.realpathSync(executable) !== target) refuse();
+  fs.writeSync(4, 'ready');
+  process.exit(0);
 } catch {}
+fs.writeSync(4, 'refused');
 process.exit(125);
 `;
 
 export function linuxNpmLaunch(
   node: string,
+  tree: LinuxMountReceipt,
   runtime: readonly LinuxMountReceipt[],
   args: readonly string[],
 ) {
@@ -127,11 +215,11 @@ export function linuxNpmLaunch(
     executable: '/usr/bin/sh',
     args: [
       '-c',
-      'node=$1; proof=$2; shift 2; "$node" -e "$proof" "$1" || exit $?; shift; exec "$@"',
+      'node=$1; proof=$2; shift 2; "$node" -e "$proof" "$1" || exit $?; shift; exec "$@" 4>&-',
       'relavium-npm-runtime',
       node,
       CHECK_NPM_MOUNTS,
-      JSON.stringify([runtime, LINUX_NPM_LAUNCHER, LINUX_NPM_ENTRY]),
+      JSON.stringify([tree, runtime, node, LINUX_NPM_LAUNCHER, LINUX_NPM_ENTRY]),
       LINUX_NPM_LAUNCHER,
       ...args,
     ],

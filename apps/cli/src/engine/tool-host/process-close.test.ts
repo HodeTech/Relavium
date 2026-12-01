@@ -188,6 +188,65 @@ describe('native child resource lifetime after an error (ADR-0103)', () => {
     },
   );
 
+  it.skipIf(process.platform === 'win32').each([
+    { proof: 'refused', answer: 'approve' },
+    { proof: 'refused', answer: 'reject' },
+    { proof: 'ready', answer: 'approve' },
+    { proof: '', answer: 'approve' },
+  ] as const)('interprets the private startup proof $proof with answer $answer', async (test) => {
+    const state = { kind: 'active', mechanism: 'bubblewrap', version: 'fixture' } as const;
+    const publish = vi.fn(() => Promise.resolve());
+    const outcomeUnverified = vi.fn();
+    const capability = createNodeProcessCapability({
+      workspaceDir: workspace,
+      confinement: {
+        detect: () => Promise.resolve(state),
+        peek: () => state,
+        wrap: (command) =>
+          Promise.resolve({
+            ...command,
+            mechanism: 'bubblewrap',
+            verifiesRuntimeBeforeExec: true,
+            publish,
+            args: [
+              '-e',
+              `const fs = require('node:fs');
+               fs.writeSync(3, JSON.stringify({'child-pid': process.pid}) + '\\n{"exit-code":125}\\n');
+               fs.writeSync(4, process.argv[1]);
+               process.exitCode = 125;`,
+              test.proof,
+            ],
+          }),
+        outcomeUnverified,
+        startFailed: vi.fn(),
+        close: () => Promise.resolve(),
+      },
+    });
+    const command = await capability.prepareCommand?.(process.execPath, ['-e', ''], {}, {});
+    if (command === undefined) throw new Error('Expected prepared command.');
+    const offerToolchainRelease = vi.fn(() => Promise.resolve(test.answer));
+    const beforeRelease = vi.fn();
+    const onConfined = vi.fn();
+    const run = command.dispatch(undefined, {
+      kind: 'require',
+      offerToolchainRelease,
+      beforeRelease,
+      onConfined,
+    });
+    if (test.proof === 'refused' && test.answer === 'reject')
+      await expect(run).rejects.toMatchObject({ reason: 'confinement_release_declined' });
+    else if (test.proof === '') await expect(run).rejects.toBeInstanceOf(ProcessDeniedError);
+    else await expect(run).resolves.toMatchObject({ exitCode: test.proof === 'ready' ? 125 : 0 });
+
+    expect(onConfined).toHaveBeenCalledTimes(test.proof === 'ready' ? 1 : 0);
+    expect(publish).toHaveBeenCalledTimes(test.proof === 'ready' ? 1 : 0);
+    expect(outcomeUnverified).toHaveBeenCalledTimes(test.proof === '' ? 1 : 0);
+    expect(offerToolchainRelease).toHaveBeenCalledTimes(test.proof === 'refused' ? 1 : 0);
+    expect(beforeRelease).toHaveBeenCalledTimes(
+      test.proof === 'refused' && test.answer === 'approve' ? 1 : 0,
+    );
+  });
+
   // The child's own `close` event cannot pin the owner join: the capability's handler only runs after it, so
   // a publication that skipped `reservation.whenClosed` would still see a closed child (and, on POSIX with
   // no helper, an already-retired owner). Each publication branch of `runChild` is therefore tested by

@@ -635,7 +635,16 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
         env: launch.env,
         ...(mechanism === undefined
           ? {}
-          : { stdio: ['pipe', 'pipe', 'pipe', 'pipe', ...(preparedLaunch?.runtimeFds ?? [])] }),
+          : {
+              stdio: [
+                'pipe',
+                'pipe',
+                'pipe',
+                'pipe',
+                ...(preparedLaunch?.verifiesRuntimeBeforeExec === true ? (['pipe'] as const) : []),
+                ...(preparedLaunch?.runtimeFds ?? []),
+              ],
+            }),
         shell: false, // SECURITY: no shell — no metacharacter/quoting injection (the command was authorized by the engine: the allowlist or the person)
         windowsHide: true,
         // POSIX: make the child a process-group leader so a timeout/abort can SIGKILL the WHOLE group (the
@@ -660,6 +669,12 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     const statusPipe = child.stdio[3];
     if (statusPipe instanceof Readable && status !== undefined)
       statusPipe.on('data', (chunk: Buffer) => status.push(chunk));
+    const runtimeProof = preparedLaunch?.verifiesRuntimeBeforeExec
+      ? new BoundedBuffer(16)
+      : undefined;
+    const proofPipe = child.stdio[4];
+    if (proofPipe instanceof Readable && runtimeProof !== undefined)
+      proofPipe.on('data', (chunk: Buffer) => runtimeProof.push(chunk));
     const stdoutTail = mechanism === undefined ? undefined : new StreamTail();
     const stderrTail = mechanism === undefined ? undefined : new StreamTail();
     const stderr = new BoundedBuffer(opts.maxBufferBytes);
@@ -741,6 +756,19 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
           ) {
             opts.confinement?.outcomeUnverified?.();
             reject(new ProcessDeniedError(CONFINEMENT_UNKNOWN_OUTCOME));
+          } else if (runtimeProof !== undefined && runtimeProof.text() !== 'ready') {
+            if (runtimeProof.text() === 'refused' && code === 125) {
+              reject(
+                opts.reportToolchainRefusal === true
+                  ? new LinuxToolchainUnavailableError(
+                      'The Linux runtime bindings could not be verified.',
+                    )
+                  : new ToolPreparationError('confinement_start_failed'),
+              );
+            } else {
+              opts.confinement?.outcomeUnverified?.();
+              reject(new ProcessDeniedError(CONFINEMENT_UNKNOWN_OUTCOME));
+            }
           } else {
             // Native ownership has joined close and its final group/helper attempt before publication.
             resolvePromise({

@@ -52,6 +52,8 @@ import {
   LINUX_NPM_ENTRY,
   LINUX_NPM_ENV,
   LINUX_NPM_LAUNCHER,
+  LinuxNpmRuntimeChangedError,
+  hasLinuxNpmProfile,
   linuxNpmLaunch,
   prepareLinuxNpmRuntime,
   rootOwnedRuntime,
@@ -83,6 +85,7 @@ interface Launch {
 export interface ConfinedLaunch extends Launch {
   readonly mechanism: Mechanism;
   readonly runtimeFds?: readonly number[];
+  readonly verifiesRuntimeBeforeExec?: boolean;
   readonly recheck?: () => void;
   readonly publish?: (
     signal: AbortSignalLike | undefined,
@@ -852,11 +855,16 @@ async function pinLinuxRuntime(files: readonly LinuxRuntimeFile[]) {
 
 async function linuxCommandExecutable(executable: string): Promise<string | undefined> {
   const [selected, node] = await Promise.all([realpath(executable), realpath(process.execPath)]);
-  return selected === node ||
-    selected === '/usr/bin/git' ||
-    (executable === LINUX_NPM_LAUNCHER && selected === LINUX_NPM_ENTRY)
-    ? selected
-    : undefined;
+  if (selected === node || selected === '/usr/bin/git') return selected;
+  if (
+    executable === LINUX_NPM_LAUNCHER &&
+    selected === LINUX_NPM_ENTRY &&
+    (await systemOwnedParents(LINUX_NPM_ENTRY)) &&
+    (await systemOwnedParents(LINUX_NPM_LAUNCHER)) &&
+    (await hasLinuxNpmProfile())
+  )
+    return selected;
+  return undefined;
 }
 
 async function observeLinuxWorkspace(
@@ -1109,7 +1117,9 @@ export function createSessionConfinement(
   let inspectLinuxOutput: LinuxOverlayInspection | undefined;
   const linuxRuntimes = new Map<string, Promise<readonly LinuxRuntimeFile[]>>();
   let linuxShell: Promise<readonly LinuxRuntimeFile[]> | undefined;
-  let linuxNpm: ReturnType<typeof prepareLinuxNpmRuntime> | undefined;
+  let linuxNpm:
+    | { preparation: ReturnType<typeof prepareLinuxNpmRuntime>; leases: number; stale: boolean }
+    | undefined;
   let closed = false;
 
   function linuxRuntime(work: ProbeWork, executable: string): Promise<readonly LinuxRuntimeFile[]> {
@@ -1136,6 +1146,45 @@ export function createSessionConfinement(
     return pending;
   }
 
+  async function pinNpmTree(anchor: string, signal?: AbortSignalLike) {
+    throwIfAborted(signal, 'Confinement check cancelled.');
+    if (closed || linuxNpm?.stale === true) throw new LinuxNpmRuntimeChangedError();
+    if (linuxNpm === undefined) {
+      const generation = { preparation: prepareLinuxNpmRuntime(anchor), leases: 0, stale: false };
+      linuxNpm = generation;
+      void generation.preparation.catch(() => {
+        if (linuxNpm === generation) linuxNpm = undefined;
+      });
+    }
+    const generation = linuxNpm;
+    generation.leases++;
+    const release = async (): Promise<void> => {
+      generation.leases--;
+      if (generation.stale && generation.leases === 0) {
+        await (await generation.preparation).close();
+        if (linuxNpm === generation) linuxNpm = undefined;
+      }
+    };
+    try {
+      const runtime = await awaitConfinementCheck(() => generation.preparation, signal);
+      const tree = await runtime.pin(signal);
+      return {
+        ...tree,
+        close: async () => {
+          try {
+            await tree.handle.close();
+          } finally {
+            await release();
+          }
+        },
+      };
+    } catch (cause) {
+      if (cause instanceof LinuxNpmRuntimeChangedError) generation.stale = true;
+      await release();
+      throw cause;
+    }
+  }
+
   async function pinCommandRuntime(command: Launch, anchor: string, signal?: AbortSignalLike) {
     const executable = await linuxCommandExecutable(command.executable).catch((cause: unknown) => {
       throw new LinuxToolchainUnavailableError('The Linux command could not be verified.', {
@@ -1152,7 +1201,16 @@ export function createSessionConfinement(
     const primaryExecutable = installedNpm ? node : executable;
     let primary: Promise<readonly LinuxRuntimeFile[]> | undefined;
     let shell: Promise<readonly LinuxRuntimeFile[]> | undefined;
+    let envRuntime: Promise<readonly LinuxRuntimeFile[]> | undefined;
+    let verifyingFiles = false;
     try {
+      if (
+        installedNpm &&
+        (command.args.length !== 1 ||
+          command.args[0] !== 'test' ||
+          (await linuxSelectedOnPath(command.env['PATH'], 'node', signal)) !== node)
+      )
+        throw new Error('The installed npm launcher is outside the verified runtime profile.');
       const primaryFiles = await awaitConfinementCheck(() => {
         if (closed) throw new Error('Confinement is unavailable.');
         primary = linuxRuntime(runtimeWork, primaryExecutable);
@@ -1175,18 +1233,11 @@ export function createSessionConfinement(
         }
       }
       if (installedNpm) {
-        if (
-          command.args.length !== 1 ||
-          command.args[0] !== 'test' ||
-          additionalFiles.length === 0 ||
-          (await linuxSelectedOnPath(command.env['PATH'], 'node', signal)) !== node ||
-          !(await systemOwnedParents(LINUX_NPM_ENTRY)) ||
-          !(await systemOwnedParents(LINUX_NPM_LAUNCHER))
-        )
-          throw new Error('The installed npm launcher is outside the verified runtime profile.');
+        if (additionalFiles.length === 0) throw new Error('The npm shell could not be verified.');
         const environment = await awaitConfinementCheck(() => {
           if (closed) throw new Error('Confinement is unavailable.');
-          return linuxRuntime(runtimeWork, LINUX_NPM_ENV);
+          envRuntime = linuxRuntime(runtimeWork, LINUX_NPM_ENV);
+          return envRuntime;
         }, signal);
         additionalFiles = [...additionalFiles, ...environment];
       }
@@ -1202,7 +1253,9 @@ export function createSessionConfinement(
         files.push({ ...selected, path: command.executable });
       }
       throwIfAborted(signal, 'Confinement check cancelled.');
+      verifyingFiles = true;
       const pinned = await pinLinuxRuntime(files);
+      verifyingFiles = false;
       if (!installedNpm)
         return {
           node,
@@ -1211,40 +1264,31 @@ export function createSessionConfinement(
           program: command,
         };
       try {
-        const interpreters = new Set([LINUX_NPM_ENV, node, '/usr/bin/sh']);
+        const interpreters = new Set([LINUX_NPM_ENV, node, ...LINUX_DASH_ALIASES]);
         const receipts = pinned.receipts.filter(({ path }) => interpreters.has(path));
         if (receipts.length !== interpreters.size)
           throw new Error('The npm interpreter could not be verified.');
-        const runtime = await awaitConfinementCheck(() => {
-          if (closed) throw new Error('Confinement is unavailable.');
-          if (linuxNpm !== undefined) return linuxNpm;
-          const pending = prepareLinuxNpmRuntime(anchor);
-          linuxNpm = pending;
-          void pending.catch(() => {
-            if (linuxNpm === pending) linuxNpm = undefined;
-          });
-          return pending;
-        }, signal);
-        const tree = await runtime.pin(signal);
+        const tree = await pinNpmTree(anchor, signal);
         return {
           node,
           observerCanReuse: false,
           pinned: {
             ...pinned,
             fds: [...pinned.fds, tree.handle.fd],
-            mounts: [...pinned.mounts, { path: LINUX_NPM_DIRECTORY, fd: pinned.fds.length + 4 }],
+            // The attempted startup proof owns fd 4 until the launcher starts.
+            mounts: [
+              ...pinned.mounts.map(({ path, fd }) => ({ path, fd: fd + 1 })),
+              { path: LINUX_NPM_DIRECTORY, fd: pinned.fds.length + 5 },
+            ],
             close: async () => {
               try {
-                await tree.handle.close();
+                await tree.close();
               } finally {
                 await pinned.close();
               }
             },
           },
-          program: {
-            ...command,
-            ...linuxNpmLaunch(node, [tree.receipt, ...receipts], command.args),
-          },
+          program: { ...command, ...linuxNpmLaunch(node, tree.receipt, receipts, command.args) },
           runtimeAlias: { path: LINUX_NPM_LAUNCHER, target: LINUX_NPM_ENTRY },
         };
       } catch (cause) {
@@ -1253,8 +1297,12 @@ export function createSessionConfinement(
       }
     } catch (cause) {
       if (signal?.aborted === true) throw cause;
-      if (linuxRuntimes.get(primaryExecutable) === primary) linuxRuntimes.delete(primaryExecutable);
-      if (linuxShell === shell) linuxShell = undefined;
+      if (verifyingFiles) {
+        if (linuxRuntimes.get(primaryExecutable) === primary)
+          linuxRuntimes.delete(primaryExecutable);
+        if (linuxRuntimes.get(LINUX_NPM_ENV) === envRuntime) linuxRuntimes.delete(LINUX_NPM_ENV);
+        if (linuxShell === shell) linuxShell = undefined;
+      }
       throw new LinuxToolchainUnavailableError('The Linux toolchain could not be verified.', {
         cause,
       });
@@ -1521,6 +1569,7 @@ export function createSessionConfinement(
               executable: backend.executable,
               mechanism: backend.mechanism,
               runtimeFds: pinned.fds,
+              ...(runtimeAlias === undefined ? {} : { verifiesRuntimeBeforeExec: true }),
               recheck: () => {
                 assertWrapperIdentity(selectedBackend);
                 prepared.recheck();
@@ -1564,7 +1613,7 @@ export function createSessionConfinement(
     close: async () => {
       closed = true;
       await inspection;
-      await Promise.allSettled([...linuxRuntimes.values(), linuxShell, linuxNpm]);
+      await Promise.allSettled([...linuxRuntimes.values(), linuxShell, linuxNpm?.preparation]);
       const retained = await scratch?.catch(() => undefined);
       if (retained !== undefined) await removeScratch(retained.anchor, retained.anchorIdentity);
     },
