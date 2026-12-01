@@ -1254,6 +1254,8 @@ The OS terminal fixture completed Check, Confirm, guarded approval and a
 byte-identical restore at 80×24 and 100×30, in colour and monochrome, on both
 standalone and Home in alternate and inline rendering. Standalone and Home
 resume both reopened the retained undo history and restored the recorded file.
+The packaged CLI at `356ffe80` also kept the same session id and restored the
+recorded file after an actual `/models` change in each terminal host.
 The standalone fixture closed immediately after the revert and reopened.
 Across four scripted provider invocations the next-request notice appeared
 once. The planted pre-image marker was present in the private image and
