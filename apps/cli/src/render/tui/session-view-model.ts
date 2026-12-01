@@ -37,6 +37,20 @@ export interface ToolCallView {
   readonly outcome?: 'success' | 'failure' | 'denied' | 'unknown';
 }
 
+/**
+ * A turn's recorded input classes, summed from its `cost:updated` events: the net input, the tokens read from the
+ * provider's cache and the tokens written to it. The footer shows the cache share of their sum (`formatCacheShare`), the
+ * rule `/cost` applies to a whole session ("% of recorded input from cache"). The turn summary's own `tokensUsed.input`
+ * is net of cache, so it cannot show this by itself.
+ */
+export interface TurnCacheUsage {
+  readonly input: number;
+  readonly read: number;
+  readonly written: number;
+}
+
+const NO_TURN_CACHE_USAGE: TurnCacheUsage = Object.freeze({ input: 0, read: 0, written: 0 });
+
 /** The per-turn summary shown after a completed assistant turn. */
 export interface TurnSummary {
   readonly memoryPolicy?: Readonly<Memory>;
@@ -46,6 +60,8 @@ export interface TurnSummary {
   // ADR-0057); a `session:turn_completed` can carry `'aborted'`, so this mirrors the event field exactly.
   readonly stopReason: SessionStopReason;
   readonly tokensUsed: { readonly input: number; readonly output: number };
+  /** Set only when the turn's calls recorded cache tokens (a read or a write); absent otherwise, and on a resumed transcript. */
+  readonly cache?: TurnCacheUsage;
   readonly durationMs?: number;
   /** Milliseconds of {@link durationMs} the turn spent waiting for the person (an open approval card). The footer
    *  shows the active time and this wait separately, so a turn that waited on a card is not read as a slow one. */
@@ -147,6 +163,8 @@ export interface SessionViewState {
    *  bound `model` (a within-turn failover). Required-nullable (like `turnStartedAtMs`) so it resets to `undefined`
    *  between turns under exactOptionalPropertyTypes. */
   readonly activeTurnModel: string | undefined;
+  /** The IN-FLIGHT turn's recorded input classes, summed from its `cost:updated` events; zeroed at every turn boundary. */
+  readonly turnCacheUsage: TurnCacheUsage;
   /**
    * The chat-mode turn counter — incremented on **every** `session:turn_completed` (success, failure, OR
    * an EA7 `aborted` turn). This is a monotonic UI display count, distinct from the engine's hard-cap
@@ -375,6 +393,7 @@ export function initialSessionViewState(
     ...(seed?.usageCoverage === undefined ? {} : { usageCoverage: seed.usageCoverage }),
     ...(seed?.unpricedCalls === undefined ? {} : { unpricedCalls: seed.unpricedCalls }),
     activeTurnModel: undefined,
+    turnCacheUsage: NO_TURN_CACHE_USAGE,
     turnCount: seed?.turnCount ?? 0,
     turnStartedAtMs: undefined,
     approvalWaitMs: 0,
@@ -587,6 +606,7 @@ export function reduceSessionEvent(
         liveReasoningTruncated: false,
         liveToolCalls: [],
         activeTurnModel: undefined,
+        turnCacheUsage: NO_TURN_CACHE_USAGE,
         turnStartedAtMs: Date.parse(event.timestamp),
         approvalWaitMs: 0,
         approvalSinceMs: undefined,
@@ -655,6 +675,13 @@ export function reduceSessionEvent(
         ...base,
         cumulativeCostMicrocents: event.cumulativeCostMicrocents,
         activeTurnModel: event.model,
+        // One event per provider call, so the sum is the turn's recorded input. A sum past the safe integers is
+        // shown as nothing (`formatCacheShare`), never as a rounded figure.
+        turnCacheUsage: {
+          input: base.turnCacheUsage.input + event.inputTokens,
+          read: base.turnCacheUsage.read + (event.cacheReadTokens ?? 0),
+          written: base.turnCacheUsage.written + (event.cacheWriteTokens ?? 0),
+        },
       };
 
     case 'session:turn_completed':
@@ -676,6 +703,7 @@ export function reduceSessionEvent(
         liveReasoningTruncated: false,
         liveToolCalls: [],
         activeTurnModel: undefined,
+        turnCacheUsage: NO_TURN_CACHE_USAGE,
         turnStartedAtMs: undefined,
         approvalWaitMs: 0,
         approvalSinceMs: undefined,
@@ -828,6 +856,9 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
     ...(base.approvalWaitMs >= 1000 ? { waitedMs: base.approvalWaitMs } : {}),
     stopReason: event.stopReason,
     tokensUsed: { input: event.tokensUsed.input, output: event.tokensUsed.output },
+    ...(base.turnCacheUsage.read > 0 || base.turnCacheUsage.written > 0
+      ? { cache: base.turnCacheUsage }
+      : {}),
     ...(durationMs === undefined ? {} : { durationMs }),
     ...(attributedModel === undefined ? {} : { model: attributedModel }),
     ...(event.error?.code === 'turn_limit' && base.checkpointStopRounds !== undefined
@@ -874,6 +905,7 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
     liveReasoningTruncated: false,
     liveToolCalls: [],
     activeTurnModel: undefined,
+    turnCacheUsage: NO_TURN_CACHE_USAGE,
     turnStartedAtMs: undefined,
     approvalWaitMs: 0,
     approvalSinceMs: undefined,

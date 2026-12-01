@@ -5,7 +5,7 @@ import { looksLikeContextOverflow, type Memory } from '@relavium/shared';
 import { sanitizeInline, sanitizeUntrustedInline, stripTerminalControls } from '../sanitize.js';
 import { parseMarkdown, layoutMarkdown, type MarkdownBlock } from '../markdown/index.js';
 import type { MarkdownSpan } from '../markdown/types.js';
-import { formatReportedCost, formatTokens } from './format.js';
+import { formatCacheShare, formatReportedCost, formatTokens } from './format.js';
 import { blankMarkerGlyphs, glyph, glyphWithWord, withGlyphForm } from './glyphs.js';
 import { noticeLines, TEXT_FORM_YOUR_TURN } from './transcript-guard.js';
 import { startsWithMarginWord, type ChatGrid, type MarginRole } from './chat-grid.js';
@@ -155,6 +155,8 @@ export function formatTurnSummary(summary: TurnSummary): string {
     // the bound model), so it surfaces exactly when attribution differs from the footer. Sanitized like every id.
     summary.model === undefined ? undefined : `via ${sanitizeInline(summary.model)}`,
     formatTokens(summary.tokensUsed),
+    // `↑` is net of cache, so a turn that reused a cached prefix would read as a tiny request; say what share came from it.
+    summary.cache === undefined ? undefined : formatCacheShare(summary.cache),
     // The time the SYSTEM took: a wait on an approval card is the person's, shown on its own.
     summary.durationMs === undefined
       ? undefined

@@ -252,6 +252,22 @@ describe('chat-projection', () => {
       expect(line).toContain(formatTokens({ input: 7, output: 4 }));
     });
 
+    it('puts the cache share right after the tokens, and only when the turn recorded cache tokens', () => {
+      const withCache = formatTurnSummary({
+        stopReason: 'stop',
+        tokensUsed: { input: 16, output: 8486 },
+        cache: { input: 16, read: 9_000, written: 1_000 },
+        durationMs: 47_000,
+      });
+      expect(withCache.split(' · ')).toEqual(['stop', '↑16 ↓8486', 'cache 90%', '47.0s']);
+      const without = formatTurnSummary({
+        stopReason: 'stop',
+        tokensUsed: { input: 16, output: 8486 },
+        durationMs: 47_000,
+      });
+      expect(without.split(' · ')).toEqual(['stop', '↑16 ↓8486', '47.0s']);
+    });
+
     it('omits the duration segment when the duration is unknown (stop + tokens only)', () => {
       const line = formatTurnSummary({ stopReason: 'stop', tokensUsed: { input: 1, output: 1 } });
       const parts = line.split(' · ');

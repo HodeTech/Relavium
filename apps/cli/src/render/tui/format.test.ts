@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  formatCacheShare,
   formatCostShort,
   formatProducedMedia,
   formatReportedCost,
@@ -54,6 +55,33 @@ describe('formatCostShort — coverage-qualified Home amounts', () => {
 describe('formatTokens', () => {
   it('renders an up/down token pair', () => {
     expect(formatTokens({ input: 12, output: 34 })).toBe('↑12 ↓34');
+  });
+});
+
+describe('formatCacheShare', () => {
+  it('is the share of recorded input read from the cache, by the rule /cost applies to a session', () => {
+    // The recorded totals of a real session: 60,850 net, 191,427 read, 46,997 written → 64%.
+    expect(formatCacheShare({ input: 60_850, read: 191_427, written: 46_997 })).toBe('cache 64%');
+    expect(formatCacheShare({ input: 16, read: 9_000, written: 0 })).toBe('cache 100%');
+    expect(formatCacheShare({ input: 1, read: 1, written: 0 })).toBe('cache 50%');
+  });
+
+  it('says nothing when no cache token was recorded', () => {
+    expect(formatCacheShare({ input: 5_000, read: 0, written: 0 })).toBeUndefined();
+  });
+
+  it('reads 0% for a turn that only wrote the cache (engaged, not reused yet)', () => {
+    expect(formatCacheShare({ input: 10, read: 0, written: 5_000 })).toBe('cache 0%');
+  });
+
+  it('shows a share between 0 and 1 percent as <1, never 0', () => {
+    expect(formatCacheShare({ input: 100_000, read: 10, written: 0 })).toBe('cache <1%');
+  });
+
+  it('says nothing when the sum leaves the safe integers (never a rounded figure)', () => {
+    expect(
+      formatCacheShare({ input: Number.MAX_SAFE_INTEGER, read: 1, written: 0 }),
+    ).toBeUndefined();
   });
 });
 

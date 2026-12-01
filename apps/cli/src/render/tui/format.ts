@@ -86,6 +86,24 @@ export function formatTokens(tokens: { readonly input: number; readonly output: 
 }
 
 /**
+ * The share of a turn's recorded input that came from the provider's cache, as `cache 64%` — the rule `/cost` applies to a
+ * whole session (`read ÷ (net input + read + written)`, a share between 0 and 1 percent shown as `<1`). `↑in` in
+ * {@link formatTokens} is net of cache, so a turn that reused a large cached prefix shows a small `↑`; this says why.
+ * `undefined` when no cache token was recorded (nothing to say) or the sum leaves the safe integers (never a rounded figure).
+ * A turn that only WROTE the cache reads `cache 0%`: the cache is engaged and has not been reused yet.
+ */
+export function formatCacheShare(usage: {
+  readonly input: number;
+  readonly read: number;
+  readonly written: number;
+}): string | undefined {
+  const prompt = usage.input + usage.read + usage.written;
+  if ((usage.read === 0 && usage.written === 0) || !Number.isSafeInteger(prompt)) return undefined;
+  const percent = (100 * usage.read) / prompt;
+  return `cache ${percent > 0 && percent < 1 ? '<1' : String(Math.round(percent))}%`;
+}
+
+/**
  * Format a produced media deliverable as a one-line, secret-free reference: `◆ image/png media://sha256-…` (the glyph table's `media`).
  * Renders the durable HANDLE (never inline bytes) — the CLI's leaf of the cross-surface "each surface renders a
  * produced media handle" acceptance (2.S/D-series, ADR-0042). Takes the structural minimum so both the TUI's `ProducedMediaView` and

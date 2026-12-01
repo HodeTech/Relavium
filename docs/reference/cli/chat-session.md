@@ -355,6 +355,7 @@ Who spoke is told in the margin, and **a row's mark is data the host sets, never
 - A wrapped row **hangs**: it starts at the text, with a blank margin, and never begins with the space the line broke at. A line after a newline keeps its own leading spaces, and so do the rows of a code block.
 - One blank row stands before each turn of the person and each reply, except the first entry. A tool entry and a notice hug the entry above, and an entry that draws no row (a reply with neither words nor a summary) draws no separator. A reply with no words of its own (a turn that stopped before its first token) has no body row: its summary is its first row.
 - A reply's summary line and its recovery hint are drawn at the content column, without the leading space the documents keep.
+- A reply's summary line reads `<stop reason or error> · ↑<in> ↓<out> · <time>`, and `↑` is the **net** input of the turn (the provider's cache reads and writes are not in it). When any call of the turn recorded a cache token, a `cache <N>%` segment follows the tokens: the share of the turn's recorded input (`net + read + written`) that was read from the cache, by the rule `/cost` applies to a session (`<1` for a share under one percent; a turn that only wrote the cache reads `cache 0%`). It is live-view only: a resumed transcript carries no cache fields and shows none, and the plain and `--json` surfaces are unchanged.
 
 ### The chrome on the grid
 
