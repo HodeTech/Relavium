@@ -98,6 +98,16 @@ describe('cross-process publication state (ADR-0160)', () => {
       expect(child.signal, child.stderr).toBe('SIGKILL');
       expect(existsSync(before)).toBe(restored);
       expect(existsSync(after)).toBe(!restored);
+      if (cut === 'before-native') {
+        let returnedOriginal = false;
+        const restoredKey = Buffer.alloc(32, 24).toString('base64');
+        const crossing = f.createStore(() => {
+          if (returnedOriginal) return restoredKey;
+          returnedOriginal = true;
+          return key;
+        });
+        expect(crossing.canRemember(argv)).toEqual({ ok: false, reason: 'unreadable' });
+      }
       expect(f.createStore().standing(argv), 'FS_CAUSAL_UNDO_PUBLICATION_PERMISSION').toBe(
         standing,
       );

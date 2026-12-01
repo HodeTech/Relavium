@@ -169,6 +169,7 @@ it('the card of the command a Home-hosted chat asks about names the directory fr
       .policy()
       ?.confirm?.(REQUEST, undefined, LIVE)
       ?.catch(() => undefined);
+    await vi.waitFor(() => expect(session.store.getSnapshot().approval).toBeDefined());
     const approval = session.store.getSnapshot().approval;
     // The facts keep the absolute directory (the protected-path check reads it) and carry the roots the card shortens it against.
     expect(approval?.facts?.cwd).toBe(host.cwd);

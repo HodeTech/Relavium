@@ -442,10 +442,15 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
     )
       return marks;
     try {
-      withWriteMarkClaim(marksPath, (folder) =>
-        recoverWritePublications(folder, marksPath, key, root, now()),
-      );
-      return readWriteMarks(marksPath, key);
+      return withWriteMarkClaim(marksPath, (folder) => {
+        const current = currentMarkIdentity();
+        const currentRoot = current === 'absent' ? '' : current?.root;
+        if (currentRoot !== root)
+          return { kind: 'unreadable', why: 'the permission key changed during recovery' };
+        const currentKey = current === 'absent' ? undefined : current?.key;
+        recoverWritePublications(folder, marksPath, currentKey, root, now());
+        return readWriteMarks(marksPath, currentKey);
+      });
     } catch {
       return marks;
     }
