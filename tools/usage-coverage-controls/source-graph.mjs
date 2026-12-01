@@ -23,6 +23,7 @@ export const aliases = Object.freeze({
   '@relavium/shared': 'packages/shared/src/index.ts',
   '@relavium/shared/relavium-error': 'packages/shared/src/relavium-error.ts',
   '@relavium/shared/fs-root-limits': 'packages/shared/src/fs-root-limits.ts',
+  '@relavium/shared/fs-path-component': 'packages/shared/src/fs-path-component.ts',
   '@relavium/shared/terminal-safe': 'packages/shared/src/terminal-safe.ts',
   '@relavium/llm': 'packages/llm/src/index.ts',
   '@relavium/llm/adapters': 'packages/llm/src/adapters/index.ts',
