@@ -534,6 +534,7 @@ async function dispatch(
   let preview: ToolPreview | undefined;
   let onDispatchSucceeded: (() => void) | undefined;
   let onMutation: (() => void) | undefined;
+  let beginMutation: (() => (changed: boolean) => void) | undefined;
   let primaryFailure = false;
   let outputMapped: unknown;
   let bounded: Awaited<ReturnType<typeof boundForModel>>;
@@ -553,6 +554,7 @@ async function dispatch(
     replayed = asReplayEnvelope(result, outputMapping, def.id);
     onDispatchSucceeded = undefined;
     onMutation = undefined;
+    beginMutation = undefined;
     if (prepared !== undefined) {
       const unused = prepared;
       prepared = undefined;
@@ -615,6 +617,7 @@ async function dispatch(
         );
         onDispatchSucceeded = decision?.onDispatchSucceeded;
         onMutation = decision?.onMutation;
+        beginMutation = decision?.beginMutation;
         if (tier !== undefined) {
           const verdict = await prepareEffect(def, tier, projection, ctx);
           effectDispatched = true;
@@ -638,11 +641,15 @@ async function dispatch(
           onMutation();
         };
         const dispatchContext =
-          onMutation === undefined
+          onMutation === undefined && beginMutation === undefined
             ? ctx
             : {
                 ...ctx,
-                hostCallOptions: { ...ctx.hostCallOptions, onCheckedMutation: mark },
+                hostCallOptions: {
+                  ...ctx.hostCallOptions,
+                  onCheckedMutation: mark,
+                  ...(beginMutation === undefined ? {} : { beginCheckedMutation: beginMutation }),
+                },
               };
         try {
           if (prepared !== undefined) effectDispatched = true;
