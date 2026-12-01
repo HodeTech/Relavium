@@ -1418,3 +1418,21 @@ where the wrapper starts, under the final qualification gate. Both
 Ubuntu 24.04 observations supply evidence of the unavailable environment.
 Unit 8 still needs to verify the CLI fallback on that environment and run
 the complete acceptance matrix on the integrated source.
+
+### U8 candidate implementation
+
+**2026-12-01.** The maintainer accepted ADR-0156 for implementation.
+The candidate carries the release or require decision through one prepared
+command dispatch. The session host supplies the Node provider and typed
+Git launcher. Existing valid user approvals keep their effect. A failure
+to apply required confinement refuses the call before an unconfined
+spawn. Auto risk rows are visible before selection and when confirming a
+startup default. The platform qualification list remains empty while
+integrated evidence is collected.
+
+The focused macOS run passed 130 policy, provider and popup tests. The
+opt-in test exercised the real Seatbelt candidate in an isolated fixture
+on the development Mac. The same provider's self-test and a trivial
+confined command passed on an isolated OrbStack Linux guest with
+bubblewrap 0.9.0. These runs cover the implementation path and remain
+preliminary platform evidence.

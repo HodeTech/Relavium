@@ -5,55 +5,64 @@ on:
     branches: [development]
     paths:
       - '.github/workflows/confinement-evidence.yml'
-      - 'tools/confinement-spike/**'
+      - 'apps/cli/src/engine/tool-host/**'
+      - 'apps/cli/src/chat/chat-mode*.ts'
+      - 'packages/core/src/tools/**'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  preflight:
-    name: Preflight · ${{ matrix.runner }}
+  integrated-smoke:
+    name: Integrated smoke · ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 8
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
+          - runner: macos-15
+            expected: active
+          - runner: macos-15-intel
+            expected: active
+          - runner: macos-26
+            expected: active
           - runner: ubuntu-22.04
-            target: ubuntu-22.04-x64
+            expected: active
           - runner: ubuntu-24.04
-            target: ubuntu-24.04-x64
+            expected: userns-denied
+          - runner: ubuntu-24.04-arm
+            expected: userns-denied
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
+          cache: pnpm
       - name: Install Ubuntu's bubblewrap
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends bubblewrap
-      - name: Run disposable preflight
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build the CLI and its dependencies
+        run: pnpm exec turbo run build --filter=relavium...
+      - name: Exercise the provider and approval policy
         env:
-          EXPECTED_TARGET: ${{ matrix.target }}
-        run: node tools/confinement-spike/preflight.mjs "$EXPECTED_TARGET" > "$RUNNER_TEMP/confinement-preflight.json"
-      - name: Record setup failure
-        if: failure()
-        env:
-          EXPECTED_TARGET: ${{ matrix.target }}
+          RELAVIUM_CONFINEMENT_EVIDENCE: '1'
+          RELAVIUM_CONFINEMENT_EXPECTED: ${{ matrix.expected }}
         run: |
-          RESULT="$RUNNER_TEMP/confinement-preflight.json"
-          if [[ ! -s "$RESULT" ]]; then
-            printf '{"target":"%s","status":"failed","reason":"setup-failed"}\n' "$EXPECTED_TARGET" > "$RESULT"
-          fi
-      - name: Upload preflight result
+          pnpm --filter relavium exec vitest run             src/engine/tool-host/confinement/provider.test.ts             src/chat/chat-mode-confinement.test.ts             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/confinement-integrated.json"
+      - name: Upload the integrated smoke report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: confinement-preflight-${{ matrix.runner }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/confinement-preflight.json
-          if-no-files-found: error
+          name: confinement-integrated-${{ matrix.runner }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/confinement-integrated.json
+          if-no-files-found: warn
           retention-days: 7

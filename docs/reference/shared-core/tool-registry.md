@@ -1093,39 +1093,28 @@ skills tools `use_skill` and `read_skill_file` use the same capability boundary.
 | Failure | A delegate resolves, or rejects with an `AbortError`; any other throw is a `ToolExecutionError` with its cause kept off the message. |
 | Text safety | Text a delegate returns (a note, a skill body, a skill file) has already passed the model-bound sanitiser on the host side, and is bounded and branded untrusted by the registry like every result. |
 
-### 3. `SpawnOpts.confinement` — a hint, never a policy
+### 3. Per-attempt command confinement
 
-```ts
-interface SpawnOpts {
-  readonly cwd?: string | undefined;
-  readonly timeoutMs?: number | undefined;
-  readonly confinement?: 'workspace' | 'none' | undefined;   // new; a plain value set by tool code
-}
-```
+[ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md)
+defines the CLI policy. An approved command may carry a host-only
+`commandDisposition`. The registry passes it only to the same
+`PreparedCommand.dispatch` that supplied the checked facts. Returning a saved
+result, cancelling the call or failing preparation creates no authority for a
+later attempt. A disposition without a prepared command fails closed.
 
 | Value | Meaning |
 |-------|---------|
-| absent | no confinement requested: what a call does today |
-| `'workspace'` | the tool asks for the policy `workspace-write-no-net` (no network; writes only in the workspace and temporary directories). Set by **tool code** for `run_command`, `git_status` and `git_inspect` (the two typed git tools unconditionally, wherever the host can confine), never from a model argument |
-| `'none'` | explicitly unconfined; behaves as `'workspace'` unless the host holds a **release** for the exact call |
+| `release` | The invocation uses the person's current approval and runs as approved. |
+| `require` | The host admitted this attempt through confinement. A start failure refuses the attempt with `the command was not run: OS confinement could not start`. |
+| absent | No command authority is conveyed by this field. The host uses its existing policy. |
 
-- The engine does not know what a host can do, and **the decision is not carried through the engine** (ADR-0156 §1; a field on the approval decision would widen
-  the engine contract of [ADR-0037](../../decisions/0037-engine-tool-execution-boundary.md) for a host concern, and `spawn` receives no call id to key it by). The host's
-  approval hook leaves two **one-shot notes**, keyed by the call's exact argv and held in memory only: a **release** (a person approved this exact command, so it runs as
-  approved, unconfined) and a **require** (the hook admitted it *because* confinement is active, so it must run confined or not at all). The hint can only narrow. **A
-  command the person approved** (a card answer, a session answer, a remembered grant or the kind) is released and runs as it runs today (D100); a release is never made for
-  an approval that no person's answer or fresh grant produced. A **reviewer** approval (ADR-0158) is not a person's answer, so it records neither note: where it can
-  act no confinement is available, and if the state changed between its verdict and the spawn the default rule applies, which can only make the run more confined.
-  A `require` that meets an unavailable provider at spawn time throws `ProcessDeniedError` (the one class, with the fixed text `the command was not run: OS confinement could not start`; ADR-0156 §6) before any child exists, so a call is never run unconfined because confinement vanished.
-- **Escalation is the host's, and it is never remembered.** A command that needs more than confinement allows is asked about **proactively** before the run (a C3 card that shows
-  its own `c3_*` reason code: the network, an install, elevated rights) or **reactively** (one offer carrying the `escalation` code, after a confined run fails with a closed denial
-  signature such as a closed network or a write to `.git`). Approving either records a `release` for that one spawn; neither writes a grant. An unasked confined run records **no new write mark** (ADR-0138's marks are
-  unchanged; the gap is OD-U8-15 in the unit plan), so it neither suspends a kind grant nor outdates a remembered one.
-- The `run_command` model-visible schema is unchanged (a pin compares the serialised schema before and after), no config-only parameter carries the hint, a repository file
-  cannot set it, and the model can neither ask for it nor see it ([ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) §1).
-- The word is **OS confinement**; it is not one of the other things this repository calls a sandbox. Detection (the host's `ConfinementProvider`), the two policies and
-  platform support belong to ADR-0156, not to the engine.
-- `git_inspect` is typed and hardened and takes the profile of the next section in addition.
+The model-visible `run_command` schema, workflow process interface and
+persistent approval records carry no disposition. The dedicated typed Git read
+launcher applies the host confinement policy independently. Any retry outside
+confinement requires a fresh one-time answer for the same prepared command.
+A confined command does not advance the file-tool write epoch. See
+[command-permissions.md](../cli/command-permissions.md#confinement-in-auto-and-the-escalation-card)
+for the operator-facing contract.
 
 ### 4. The `git-readonly` environment profile
 
