@@ -1,3 +1,4 @@
+import { unavailableDetail, type ConfinementState } from '../engine/tool-host/confinement/state.js';
 import { homedir } from 'node:os';
 import type { NotesExportAttention } from '../notes/notices.js';
 import type { SubmittedNoteSource } from '../notes/quote-sources.js';
@@ -89,6 +90,7 @@ import {
 import { activeSource } from '../skills/active.js';
 import {
   effortAnnouncement,
+  type ChatModeMember,
   type ModelsSettingsPort,
   type SettingsMembers,
   type SettingsPort,
@@ -1170,6 +1172,7 @@ async function chatCommandBody(
           // connected, since this session is live) + the tools the manager dropped. It never re-connects/spawns.
           agentMcpServers: built.agent.mcp_servers ?? [],
           mcpSkipped: built.mcpSkipped,
+          confinement: built.confinement,
         });
 
       // The `/clear` (ADR-0062 §7) re-drive rebuild — a FRESH session bound to the SAME agent (`built.agent`, reused
@@ -1693,6 +1696,7 @@ async function chatResumeCommandBody(
         // connected, since this session is live) + the tools the manager dropped. It never re-connects/spawns.
         agentMcpServers: built.agent.mcp_servers ?? [],
         mcpSkipped: built.mcpSkipped,
+        confinement: built.confinement,
       });
 
     // The `/clear` (ADR-0062 §7) re-drive rebuild: a FRESH session (NOT a re-resume) bound to the resumed agent —
@@ -2003,6 +2007,7 @@ export function createChatModeControl(
     | 'verifyScripts'
     | 'attentionBell'
     | 'instructionFloor'
+    | 'confinement'
   >,
   store: ChatStoreController,
   opts: {
@@ -2051,6 +2056,7 @@ export function createChatModeControl(
     workspaceDir: built.context.workingDir,
     commandPaths: opts.commandPaths,
     instructionFloor: built.instructionFloor,
+    ...(built.confinement === undefined ? {} : { confinement: built.confinement }),
     decisionLog: opts.decisionLog,
     ...(built.verifyScripts === undefined ? {} : { verifyScripts: built.verifyScripts }),
     ...(built.fsPolicy === undefined ? {} : { fsPolicy: built.fsPolicy }),
@@ -2071,6 +2077,20 @@ export function createChatModeControl(
       : {}),
     ...(interactive ? { onToolLiveEvent: store.applyToolLiveEvent } : {}),
   });
+  let confinementStatusShown = false;
+  const showUnavailableConfinement = (mode: ChatMode, state?: ConfinementState) => {
+    if (mode !== 'auto' || state?.kind !== 'unavailable' || confinementStatusShown) return;
+    confinementStatusShown = true;
+    store.notice(
+      `Commands are not confined (${unavailableDetail(state)}). Current approvals still apply.`,
+    );
+  };
+  if (interactive)
+    setImmediate(() => {
+      void built.confinement?.detect().then((state) => {
+        showUnavailableConfinement(store.getSnapshot().mode, state);
+      });
+    });
   const refuseWhileRunning = refuseModeChangeWhileRunning(store, opts.announce);
   const initialMode = interactive ? (built.startingMode?.mode ?? store.getSnapshot().mode) : 'ask';
   store.setMode(initialMode);
@@ -2145,8 +2165,11 @@ export function createChatModeControl(
       if (changes) {
         // A change into a mode with no word of its own (a narrowing: the status line is its confirmation) withdraws the word of the mode it
         // left, which would otherwise stay on the row for its few seconds claiming authority the chat no longer has.
-        if (announcesEffect(effective)) opts.announce?.(modeChangedNotice(effective), 'mode');
+        const confinement = built.confinement?.peek();
+        if (announcesEffect(effective))
+          opts.announce?.(modeChangedNotice(effective, confinement), 'mode');
         else opts.announce?.('', 'mode');
+        showUnavailableConfinement(effective, confinement);
       }
       return true;
     },
@@ -2315,12 +2338,14 @@ function chatModeSettings(
   save: ChatReplDeps['saveStartupDefault'],
   startup: ChatReplDeps['readStartupDefault'],
   undoAvailable: () => boolean,
+  confinement: ChatModeMember['confinement'],
 ): SettingsMembers['mode'] {
   if (save === undefined) return undefined;
   return {
     scope: 'chat',
     current: () => store.getSnapshot().mode,
     undoAvailable,
+    ...(confinement === undefined ? {} : { confinement }),
     apply: control.onModeChange,
     startup: startup ?? (() => undefined),
     // The confirmation says the chat stays in the mode it is in NOW (read at the hand-off, after the list has closed).
@@ -2791,7 +2816,7 @@ export function createChatLineHandler(
       // host's notification. The mode control has announced a change into `accept-edits` or `auto` and said why a refused change did not
       // happen; a narrowing, or a mode already in force, is confirmed here.
       if (applied && (from === mode || !announcesEffect(mode)))
-        announce(modeChangedNotice(mode), 'mode');
+        announce(modeChangedNotice(mode, built.confinement?.peek()), 'mode');
     },
     // `/effort [tier]` (ADR-0066 §5): set the session's reasoning-effort override, or (bare `/effort`) show the
     // current tier + explain each option. Applying pushes the SESSION override on the SAME instance — a per-turn
@@ -3348,6 +3373,7 @@ export function createChatLineHandler(
             deps.saveStartupDefault,
             deps.readStartupDefault,
             () => built.undo?.describe().available === true,
+            built.confinement?.peek,
           ),
           // `/permissions` (ADR-0137 §2, as a popup: ADR-0148 §10): the project's remembered commands and this session's approvals over the
           // store and the cache this chat holds, read when the popup opens and again after a withdrawal; the note above them reads the mode now.
@@ -3358,6 +3384,7 @@ export function createChatLineHandler(
               'chat',
             ),
             mode: () => store.getSnapshot().mode,
+            ...(built.confinement === undefined ? {} : { confinement: built.confinement.peek }),
           },
         }
       : undefined,
@@ -3558,6 +3585,7 @@ async function buildFreshChatWiring(
     resolver: deps.providers,
     agentMcpServers: built.agent.mcp_servers ?? [],
     mcpSkipped: built.mcpSkipped,
+    confinement: built.confinement,
   });
   return {
     startingModes: deps.startingModes,
@@ -3910,6 +3938,7 @@ async function buildReseatWiring(
     resolver: deps.providers,
     agentMcpServers: resumed.agent.mcp_servers ?? [],
     mcpSkipped: resumed.mcpSkipped,
+    confinement: resumed.confinement,
   });
   // The notice that opens the reseated session names the old model; it is built here, where `loaded.session.agentSnapshot` is narrowed.
   const fromModel = loaded.session.agentSnapshot.model;

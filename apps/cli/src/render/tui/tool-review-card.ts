@@ -275,7 +275,12 @@ export function commandFactRows(
   // One row each: the key that is not offered is already missing from the legend, so these say why in few words.
   if (!compact && facts.commandClass === 'C1')
     rows.push('Kind: verify · tests, lint, type checks, builds · runs project code');
-  if (facts.commandClass === 'C3')
+  if (facts.confinementEscalation !== undefined) {
+    const { phase, reason } = facts.confinementEscalation;
+    const verb =
+      phase === 'before' ? 'Needs to leave confinement' : 'May need to leave confinement';
+    rows.push(`${glyph('warning')} ${verb}: ${reason}. Allow once only.`);
+  } else if (facts.commandClass === 'C3')
     rows.push(`${glyph('warning')} Allow once only. This command always asks.`);
   else if (facts.runsCode)
     rows.push(

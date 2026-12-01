@@ -1,3 +1,4 @@
+import { createSessionConfinement } from '../engine/tool-host/confinement/provider.js';
 import type { NotesExportAttention } from '../notes/notices.js';
 import { ChatNotes } from '../notes/port.js';
 import { openNotes } from '../popups/notes-port.js';
@@ -870,6 +871,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       deps.doctorProbes ??
       assembleDoctorProbes({
         noticeSurface: noticeSurfaceOf('home'), // the Home is a TTY surface: `/import`, never a shell command
+        confinement: createSessionConfinement({
+          workspace: deps.global.cwd,
+          home: homeDir,
+          preference: config.chat.confinement,
+        }),
         readConfig: () => {
           startingModes.read(deps.global.cwd);
         },
@@ -1058,6 +1064,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             resolver: providers,
             agentMcpServers: built.agent.mcp_servers ?? [],
             mcpSkipped: built.mcpSkipped,
+            confinement: built.confinement,
           });
         // Acquire-then-guard: once the subscription + frame interval exist, a throw in the remaining wiring must
         // reclaim them — and any spawned MCP child — rather than leak the timer/subscription (chatCommand's guard).

@@ -19,6 +19,8 @@
  */
 import type { ChatMode } from '@relavium/shared';
 
+import { unavailableDetail, type ConfinementState } from '../engine/tool-host/confinement/state.js';
+
 /** One mode's effect, said twice. */
 export interface ModeEffect {
   /** The whole effect as one sentence: what the popup states under the highlighted mode and what a confirmation of the mode names. */
@@ -29,8 +31,12 @@ export interface ModeEffect {
 
 const UNDO_APPROVAL_EFFECT = 'Moves, deletes and new folders ask unless undo covers them.';
 
-export function modeEffectForUndo(mode: ChatMode, available: boolean): string {
-  const effect = MODE_EFFECT[mode].full;
+export function modeEffectForUndo(
+  mode: ChatMode,
+  available: boolean,
+  confinement?: ConfinementState,
+): string {
+  const effect = autoModeEffect(mode, confinement).full;
   if (available) return effect;
   return effect.replace(UNDO_APPROVAL_EFFECT, 'Undo unavailable. Moves, deletes and folders ask.');
 }
@@ -67,6 +73,29 @@ export const MODE_AUTHORITY_RANK: Readonly<Record<ChatMode, number>> = {
   auto: 3,
 };
 
+export function autoModeEffect(mode: ChatMode, confinement?: ConfinementState): ModeEffect {
+  if (mode !== 'auto' || confinement === undefined || confinement.kind === 'off')
+    return MODE_EFFECT[mode];
+  if (confinement.kind === 'unavailable')
+    return {
+      ...MODE_EFFECT.auto,
+      full: `${MODE_EFFECT.auto.full} Commands are not confined here: ${unavailableDetail(confinement)}.`,
+    };
+  return {
+    full: `Edits and granted tools can run unasked. ${UNDO_APPROVAL_EFFECT} Unapproved commands can run confined with no network and workspace-only writes. Current approvals keep their effect. Protected file operations are refused.`,
+    short: 'commands confined; actions run unasked',
+  };
+}
+
+export function autoModeRisks(confinement?: ConfinementState): readonly string[] {
+  return [
+    'Risk: granted network, MCP and OS tools can run without asking',
+    confinement?.kind === 'active'
+      ? 'Risk: approved commands may run changed code outside confinement'
+      : 'Risk: approved commands can run with your permissions',
+  ];
+}
+
 /** The authority rank of `mode` (see {@link MODE_AUTHORITY_RANK}): higher lets more happen without a card. */
 export function modeAuthorityRank(mode: ChatMode): number {
   return MODE_AUTHORITY_RANK[mode];
@@ -93,8 +122,8 @@ export function announcesEffect(mode: ChatMode): boolean {
 }
 
 /** The notification after a change into `mode` (or a typed `/mode <name>` that found it already in force): its name and its short effect. */
-export function modeChangedNotice(mode: ChatMode): string {
-  return `${mode} mode · ${MODE_EFFECT[mode].short}`;
+export function modeChangedNotice(mode: ChatMode, confinement?: ConfinementState): string {
+  return `${mode} mode · ${autoModeEffect(mode, confinement).short}`;
 }
 
 /**

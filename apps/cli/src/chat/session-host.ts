@@ -76,6 +76,10 @@ import {
 } from '../engine/providers.js';
 import { assembleToolEnv, clampChatTier, wiredToolIds } from '../engine/tool-host/assemble.js';
 import {
+  createSessionConfinement,
+  type SessionConfinement,
+} from '../engine/tool-host/confinement/provider.js';
+import {
   createSessionOutputStore,
   SessionOutputStoreError,
   type SessionOutputStore,
@@ -328,6 +332,7 @@ export interface SessionUsageWriter {
 }
 
 export interface BuiltChatSession {
+  readonly confinement?: SessionConfinement;
   readonly verifyScripts?: readonly string[];
   readonly attentionBell?: boolean;
   readonly longCacheTtlRequested?: boolean;
@@ -506,6 +511,7 @@ function buildSessionRuntime(
 ): {
   attachUsageWriter: (writer: SessionUsageWriter) => void;
   whenHostSafeToClose: () => Promise<void>;
+  confinement: SessionConfinement | undefined;
   bus: RunEventBus;
   deps: SessionDeps;
   emit: SessionEventSink;
@@ -625,10 +631,22 @@ function buildSessionRuntime(
           });
   let sentUndoIds: readonly number[] | undefined;
   let capturedStableContext = false;
+  const confinement =
+    opts.oneShot === true ||
+    opts.requestContext !== 'chat' ||
+    opts.askUser === undefined ||
+    opts.toolHost !== undefined
+      ? undefined
+      : createSessionConfinement({
+          workspace: context.workingDir,
+          home: opts.operatorHomeDir,
+          preference: opts.chat.confinement,
+        });
   const factoryEnv = assembleToolEnv({
     profile: 'chat-read-write',
     fsScopeTier: context.fsScopeTier,
     workspaceDir: context.workingDir,
+    ...(confinement === undefined ? {} : { confinement }),
     ...(undo === undefined
       ? {}
       : {
@@ -1404,6 +1422,7 @@ function buildSessionRuntime(
     },
     whenHostSafeToClose: async () => {
       await hostWork.join();
+      await confinement?.close();
       await effectNotices.join();
       await undo?.join();
       if (releaseUndo === undefined) await undo?.abandonReseat();
@@ -1415,6 +1434,7 @@ function buildSessionRuntime(
       const failure = durabilityProbe();
       if (failure !== undefined) throw failure;
     },
+    confinement,
     bus,
     deps,
     emit,
@@ -1648,6 +1668,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
     const {
       attachUsageWriter,
       whenHostSafeToClose,
+      confinement,
       bus,
       deps,
       emit,
@@ -1727,6 +1748,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       ...(skills === undefined ? {} : { skills }),
       ...(instructions === undefined ? {} : { instructions }),
       ...(instructionFloor === undefined ? {} : { instructionFloor }),
+      ...(confinement === undefined ? {} : { confinement }),
       ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
       announceContextLoaded,
       publishContextLoaded,
@@ -2088,6 +2110,7 @@ export async function buildResumedChatSession(
     const {
       attachUsageWriter,
       whenHostSafeToClose,
+      confinement,
       bus,
       deps,
       emit,
@@ -2169,6 +2192,7 @@ export async function buildResumedChatSession(
       ...(skills === undefined ? {} : { skills }),
       ...(instructions === undefined ? {} : { instructions }),
       ...(instructionFloor === undefined ? {} : { instructionFloor }),
+      ...(confinement === undefined ? {} : { confinement }),
       ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
       announceContextLoaded,
       publishContextLoaded,

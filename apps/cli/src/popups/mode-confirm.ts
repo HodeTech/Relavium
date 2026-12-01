@@ -29,7 +29,7 @@ import { existsSync } from 'node:fs';
 
 import type { ChatMode } from '@relavium/shared';
 
-import { MODE_EFFECT } from '../chat/mode-effects.js';
+import { autoModeRisks, MODE_EFFECT } from '../chat/mode-effects.js';
 import {
   runStartupDefaultSave,
   startupDefaultResultOf,
@@ -160,7 +160,7 @@ export function confirmCard(
   const body = confirmDetails(facts);
   if (parts === undefined) return { message: writerMessage, details: body };
   if (parts.risk === undefined) return { message: confirmQuestion(mode), details: body };
-  return { message: parts.risk, details: ['', confirmQuestion(mode), ...body] };
+  return { message: parts.risk, details: [...autoModeRisks(), '', confirmQuestion(mode), ...body] };
 }
 
 /** What the flow is given: the options of the writer's startup branch without its words, and where the confirmation is drawn. */

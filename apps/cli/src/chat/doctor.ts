@@ -127,6 +127,7 @@ export interface DoctorProbes {
   readonly toolHost: ToolHost;
   readonly globalArtifacts?: () => string | undefined;
   readonly notes?: () => Promise<DoctorCheck>;
+  readonly confinement?: (deep: boolean) => Promise<DoctorCheck>;
   readonly instructions?: () => Promise<readonly DoctorCheck[]>;
   /** `--deep`: validate each configured provider key with a minimal live request (redacted on failure). */
   readonly deepProviders?: () => Promise<readonly DoctorCheck[]>;
@@ -147,6 +148,7 @@ export async function runDoctorChecks(deep: boolean, probes: DoctorProbes): Prom
     checkConfig(probes.config),
     checkTools(probes.toolHost),
   ];
+  if (probes.confinement !== undefined) checks.push(await probes.confinement(deep));
   const artifacts = probes.globalArtifacts?.();
   const git = await checkGitRead(probes.toolHost);
   if (git !== undefined) checks.push(git);

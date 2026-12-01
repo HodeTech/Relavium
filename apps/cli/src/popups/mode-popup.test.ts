@@ -191,6 +191,8 @@ describe('what is drawn: the grid', () => {
       ' approvals and a live verify grant still apply.',
       '',
       '',
+      '',
+      '',
       ' ↑/↓ select · Enter keep · Esc close',
       ' ──────────────────────────────────────────────────────────────────',
     ]);
@@ -205,6 +207,8 @@ describe('what is drawn: the grid', () => {
       '',
       ' Read-only: nothing is changed; the agent cannot write, run',
       ' commands or use the network.',
+      '',
+      '',
       '',
       '',
       ' ↑/↓ select · Enter use in this chat · [s] startup · Esc close',
@@ -228,6 +232,8 @@ describe('what is drawn: the grid', () => {
       ' new folders ask unless undo covers them. Verify asks per kind',
       ' until a file edit. Other commands ask unless approved here or',
       ' remembered since the last write. Protected paths are refused.',
+      ' Risk: granted network, MCP and OS tools can run without asking',
+      ' Risk: approved commands can run with your permissions',
     ]);
   });
 
@@ -242,6 +248,8 @@ describe('what is drawn: the grid', () => {
       '',
       ' Read-only: nothing is changed; the agent cannot write, run',
       ' commands or use the network.',
+      '',
+      '',
       '',
       '',
       ' ↑/↓ select · Enter set as startup default · Esc close',
@@ -363,7 +371,7 @@ describe('the effect under the list without colour: a leading mark carries the w
 
   it.each([
     ['accept-edits', 3],
-    ['auto', 5],
+    ['auto', 6],
   ] as const)(
     '%s without colour: the effect starts with `! `, and takes no more rows than with colour (%i) at 80 and 100 columns, alternate and inline',
     (mode, rowCount) => {
@@ -924,3 +932,21 @@ describe('what the startup default says on the host’s channel once the flow ha
     ).toBe('Startup default saved; auto applies after a restart');
   });
 });
+
+it.each(['alt', 'inline'] as const)(
+  'shows both auto risk lines before selection at 80×24 in %s',
+  (renderer) => {
+    const screen = drawn(
+      { ...chat('ask'), confinement: { kind: 'active', mechanism: 'seatbelt', version: '24H232' } },
+      'auto',
+      80,
+      24,
+      renderer,
+      false,
+    ).join('\n');
+    expect(screen).toContain('Risk: granted network, MCP and OS tools can run without asking');
+    expect(screen).toContain('Risk: approved commands may run changed code outside confinement');
+    expect(screen).toContain('Enter use in this chat');
+    expect(screen).toContain('Esc close');
+  },
+);

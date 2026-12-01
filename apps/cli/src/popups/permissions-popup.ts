@@ -23,6 +23,7 @@
  * made inert), wherever it is drawn: a row, the line that names what is withdrawn, the announcement.
  */
 
+import { confinementDetail, type ConfinementState } from '../engine/tool-host/confinement/state.js';
 import type { ChatMode } from '@relavium/shared';
 
 import type {
@@ -336,6 +337,7 @@ export function permissionsContent(
   snapshot: PermissionsSnapshot,
   mode: ChatMode,
   result?: WithdrawAnswer,
+  confinement?: ConfinementState,
 ): PopupContent {
   const entries = permissionEntries(snapshot);
   if (
@@ -346,10 +348,23 @@ export function permissionsContent(
     return {
       kind: 'empty',
       what: snapshot.project.ok ? emptyProjectText(mode) : snapshot.project.text,
-      next: EMPTY_SESSION_TEXT,
+      next:
+        confinement === undefined
+          ? EMPTY_SESSION_TEXT
+          : `Confinement: ${confinementDetail(confinement)}. ${EMPTY_SESSION_TEXT}`,
     };
   const rows = [
-    ...sentence('note', `${mode} mode · ${grantNote(mode)}`),
+    ...sentence(
+      'note',
+      `${mode} mode · ${
+        mode === 'auto' && confinement?.kind === 'active'
+          ? 'Auto runs commands confined or as you approved them.'
+          : grantNote(mode)
+      }`,
+    ),
+    ...(confinement === undefined
+      ? []
+      : sentence('confinement', `Confinement · ${confinementDetail(confinement)}`)),
     ...sentence('lifetime', 'Session approvals end on /clear, a model change or resume.'),
     ...resultRows(result),
     section('blank-project', ''),

@@ -88,6 +88,7 @@ function modeFacts(member: ModeSettingsPort): ModeListFacts | undefined {
     current: member.current(),
     startup,
     undoAvailable: member.undoAvailable?.(),
+    confinement: member.confinement?.(),
   };
 }
 

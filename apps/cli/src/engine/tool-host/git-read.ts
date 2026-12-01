@@ -70,7 +70,10 @@ type GitCall = (args: string[]) => ReturnType<Launcher>;
 type FileIdentity = Awaited<ReturnType<typeof identify>>;
 type CheckPath = (path: string) => Promise<boolean>;
 
-export interface GitReadConfig extends Pick<NodeProcessCapabilityConfig, 'nativeProcesses'> {
+export interface GitReadConfig extends Pick<
+  NodeProcessCapabilityConfig,
+  'nativeProcesses' | 'confinement'
+> {
   readonly workspaceDir: string;
   readonly fsPolicy: FsPathPolicy;
 }
@@ -591,6 +594,8 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
       return supported ? 'ready' : 'unsupported';
     },
     inspect: async (request: GitInspectRequest, signal?: AbortSignalLike) => {
+      throwIfAborted(signal, 'Git inspection was cancelled');
+      await config.confinement?.detect(signal);
       const start = performance.now();
       throwIfAborted(signal, 'Git inspection was cancelled');
       const admittedRoots = fsPolicyScopeRoots(config.fsPolicy, config.workspaceDir, 'project');

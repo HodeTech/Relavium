@@ -7,6 +7,10 @@ import { loadResolvedConfig } from '../config/load.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
 import { assembleToolEnv } from '../engine/tool-host/assemble.js';
+import {
+  confinementDetail,
+  type ConfinementAvailability,
+} from '../engine/tool-host/confinement/state.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { buildProviderProbe, mcpSessionChecks } from './doctor-deep.js';
@@ -38,6 +42,7 @@ export interface DoctorHostInputs {
   readonly operatorHomeDir?: string;
   readonly workOwner?: ProviderProbeDeps['workOwner'];
   readonly cwd: string;
+  readonly confinement?: ConfinementAvailability | undefined;
   readonly configPath?: string;
   /** A live chat supplies its pinned invocation reader so every observation can revoke startup auto. */
   readonly readConfig?: () => void;
@@ -62,7 +67,25 @@ export interface DoctorHostInputs {
 export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
   const instructions = inputs.instructions;
   const home = inputs.operatorHomeDir;
+  const confinement = inputs.confinement;
   return {
+    ...(confinement === undefined
+      ? {}
+      : {
+          confinement: async (deep: boolean) => {
+            const state =
+              deep && confinement.refresh !== undefined
+                ? await confinement.refresh()
+                : (confinement.peek() ?? (await confinement.detect()));
+            const check =
+              state.kind === 'unavailable' &&
+              state.reason !== 'windows-platform' &&
+              state.reason !== 'platform'
+                ? warnCheck
+                : okCheck;
+            return check('confinement', 'Confinement', confinementDetail(state));
+          },
+        }),
     // The invocation's own operator home when it was handed one (a test, an embedding), never `os.homedir()` behind its back.
     globalArtifacts: () => globalArtifactsNotice(inputs.operatorHomeDir, inputs.noticeSurface),
     keychain: () => {

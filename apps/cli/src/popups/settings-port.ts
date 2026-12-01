@@ -95,6 +95,9 @@ export interface ChatModeMember extends StartupDefaultMember {
   /** The mode the session is in now (the status line's). */
   readonly current: () => ChatMode;
   readonly undoAvailable?: () => boolean;
+  readonly confinement?: () =>
+    | import('../engine/tool-host/confinement/state.js').ConfinementState
+    | undefined;
   /**
    * Apply `mode` to THIS chat through the session's one mode setter (`ChatModeControl.onModeChange`): it records the change, refuses a
    * widening whose record could not be written, and says what it did on the host's channel itself (a change into `accept-edits` or `auto`,
@@ -235,6 +238,7 @@ export interface PermissionsSettingsPort {
    * (its port is the project's: no session, no mode, and its note names none: MVP-11 unit 8).
    */
   readonly mode?: (() => ChatMode) | undefined;
+  readonly confinement?: ChatModeMember['confinement'];
 }
 
 /** What a chat host hands the settings popups. Built once per chat session; nothing in it is read until a popup runs. */

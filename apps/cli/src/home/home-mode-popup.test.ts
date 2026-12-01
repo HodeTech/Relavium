@@ -247,7 +247,7 @@ async function fixture() {
 }
 
 describe('/mode in the chat the Home hosts', () => {
-  it('this chat: the popup opens from the Home’s routing, one Enter applies through the session’s setter (recorded, announced on the Home’s channel), and nothing is written into the conversation', async () => {
+  it('this chat: the popup opens from the Home’s routing, one Enter applies through the session’s setter (recorded, announced on the Home’s channel), and any confinement notice is separate from the mode change', async () => {
     const f = await fixture();
     try {
       f.command('first message');
@@ -261,7 +261,9 @@ describe('/mode in the chat the Home hosts', () => {
       expect(f.mode()).toBe('auto');
       expect(f.modeRecords()).toEqual(['ask→auto']);
       expect(f.notified).toEqual([modeChangedNotice('auto')]);
-      expect(f.transcriptNotices()).toEqual(before);
+      expect(
+        f.transcriptNotices().filter((line) => !line.startsWith('Commands are not confined (')),
+      ).toEqual(before);
     } finally {
       await f.close();
     }
@@ -285,7 +287,7 @@ describe('/mode in the chat the Home hosts', () => {
         const snapshot = prompt.getSnapshot();
         expect(snapshot.kind).toBe('chord');
         expect(snapshot.message).toBe(MODE_EFFECT.auto.full);
-        expect(snapshot.details.slice(0, 2)).toEqual(['', 'Save auto as your startup default?']);
+        expect(snapshot.details.slice(2, 4)).toEqual(['', 'Save auto as your startup default?']);
         expect(snapshot.popup).toMatchObject({ origin: 'chat', stepIndex: 1, stepCount: 3 });
         expect(snapshot.details).toContain('This chat stays in ask mode.');
       }, WAIT);

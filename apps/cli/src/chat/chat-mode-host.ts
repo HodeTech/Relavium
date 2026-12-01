@@ -51,6 +51,7 @@ export interface ChatModeEnv {
   /** The remembered command grants of this project root (ADR-0118 §2): a command they cover is pre-approved, which is what lets
    *  `auto` run it without a card. Absent ⇒ nothing is remembered. */
   readonly commandGrants?: CommandGrantsPort;
+  readonly confinement?: TurnPolicyDeps['confinement'];
   /** Whether a command's card offers "this exact command for the session" and "remember it" (see {@link TurnPolicyDeps.commandSessionGrants}). */
   readonly commandSessionGrants?: boolean;
   readonly verifyScripts?: readonly string[];
@@ -80,6 +81,7 @@ export interface MakeChatModeEnvOptions {
   readonly prompt: ApprovalPrompt;
   /** The remembered command grants of this project root (ADR-0118 §2). */
   readonly commandGrants?: CommandGrantsPort;
+  readonly confinement?: TurnPolicyDeps['confinement'];
   /** Whether a command's card offers "this exact command for the session" and "remember it". */
   readonly commandSessionGrants?: boolean;
   readonly verifyScripts?: readonly string[];
@@ -108,6 +110,7 @@ export function makeChatModeEnv(opts: MakeChatModeEnvOptions): ChatModeEnv {
     ...(opts.verifyScripts === undefined ? {} : { verifyScripts: [...opts.verifyScripts] }),
     decisionLog: opts.decisionLog,
     instructionFloor: opts.instructionFloor,
+    ...(opts.confinement === undefined ? {} : { confinement: opts.confinement }),
     commandCwd: opts.workspaceDir,
     commandPaths: opts.commandPaths,
     ...(opts.notify === undefined ? {} : { notify: opts.notify }),
@@ -167,6 +170,7 @@ export function applyChatMode(
       : { commandSessionGrants: env.commandSessionGrants }),
     ...(env.verifyScripts === undefined ? {} : { verifyScripts: env.verifyScripts }),
     decisionLog: env.decisionLog,
+    ...(env.confinement === undefined ? {} : { confinement: env.confinement }),
     commandCwd: env.commandCwd,
     commandPaths: env.commandPaths,
     instructionFloor: env.instructionFloor,

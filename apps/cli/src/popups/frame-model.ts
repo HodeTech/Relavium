@@ -134,6 +134,8 @@ export interface PopupListRow {
    * row with none leaves it blank), so the frame never jumps when the highlight moves. A list none of whose rows has one draws no room.
    */
   readonly effect?: string | undefined;
+  /** Independent lines that remain visible before selecting a row. */
+  readonly effectDetails?: readonly string[] | undefined;
   /**
    * `warn` ⇒ the effect is drawn as a notice (amber): the row approves something without a card (`/mode`'s `accept-edits` and `auto`), so its
    * effect is read as a warning BEFORE the key that applies it (MVP-11 unit 8, OD-25). Absent ⇒ the plain message.
@@ -363,7 +365,10 @@ const FLOOR_INNER_WIDTH = popupInnerWidth(POPUP_FLOOR.columns, 'standard');
 function effectRows(row: PopupListRow | undefined, width: number): readonly string[] {
   if (row?.effect === undefined || row.section === true) return [];
   const cue = row.effectTone === 'warn' && plainFormInForce() ? `${glyph('warning')} ` : '';
-  return wrapRows(`${cue}${popupText(row.effect)}`, width);
+  return [
+    ...wrapRows(`${cue}${popupText(row.effect)}`, width),
+    ...(row.effectDetails ?? []).flatMap((line) => wrapRows(popupText(line), width)),
+  ];
 }
 
 /** The rows the effect paragraph keeps under a list of `rows` at `width`: the longest effect's, or 0 when no row has one. */

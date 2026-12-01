@@ -22,6 +22,7 @@ import {
   type FsPathPolicy,
 } from './fs-policy.js';
 import { containingCheckout } from './git-checkout.js';
+import type { SessionConfinement } from './confinement/provider.js';
 import {
   createNativeProcessController,
   type NativeProcessController,
@@ -96,6 +97,7 @@ const WINDOWS_ENV_KEYS = [
 
 export interface NodeProcessCapabilityConfig {
   readonly nativeProcesses?: NativeProcessController;
+  readonly confinement?: SessionConfinement;
   readonly fsPolicy?: FsPathPolicy;
   /** The session/run working directory (absolute) — the default spawn cwd when the tool pins none. */
   readonly workspaceDir: string;
@@ -119,6 +121,10 @@ export class ProcessCapabilityError extends HostCapabilityError {}
  * command re-fails identically, so it must NOT burn the node-retry budget (error-handling.md §tool-dispatch codes).
  */
 export class ProcessDeniedError extends HostDeniedError {}
+
+const CONFINEMENT_START_FAILURE = 'the command was not run: OS confinement could not start';
+const CONFINEMENT_TRAILER =
+  '[host: this command ran with OS confinement: no network, writes only inside the workspace and its scratch directory]';
 
 /**
  * The declared-environment rule lives in `@relavium/shared`'s `isForbiddenDeclaredEnvKey` — one predicate,
@@ -269,10 +275,9 @@ export function createNodeProcessCapability(
       };
       return {
         facts,
-        dispatch: (signal) =>
-          runChild({
-            // Script interpreters receive the executable spelling from the kernel. Preserve it
-            // after checking that it still identifies the same program.
+        dispatch: async (signal, disposition) => {
+          const opts: RunChildOptions = {
+            // Preserve script interpreter spelling for explicitly approved invocations.
             executable: process.platform === 'win32' ? invocationPath : selected,
             args: [...ownedArgs],
             env,
@@ -282,7 +287,30 @@ export function createNodeProcessCapability(
             signal,
             nativeProcesses,
             recheck,
-          }),
+          };
+          const confinement = config.confinement;
+          if (disposition?.kind !== 'require') {
+            if (disposition === undefined && confinement?.peek()?.kind === 'active')
+              throw new ProcessDeniedError(CONFINEMENT_START_FAILURE);
+            return runChild(opts);
+          }
+          if (confinement === undefined) throw new ProcessDeniedError(CONFINEMENT_START_FAILURE);
+          const result = await runChild({
+            ...opts,
+            executable,
+            confinement,
+          });
+          disposition.onConfined?.();
+          if (result.exitCode === 0) return result;
+          if (disposition.offerRelease !== undefined && (await disposition.offerRelease(result))) {
+            throwIfAborted(signal);
+            return runChild(opts);
+          }
+          return {
+            ...result,
+            stderr: `${result.stderr}${result.stderr.length === 0 ? '' : '\n'}${CONFINEMENT_TRAILER}`,
+          };
+        },
       };
     },
     spawn: async (command, args, declaredEnv, opts, signal) => {
@@ -389,6 +417,7 @@ function sameExecutable(before: BigIntStats, after: BigIntStats): boolean {
 interface RunChildOptions {
   readonly executable: string;
   readonly recheck?: () => Promise<void>;
+  readonly confinement?: SessionConfinement;
   readonly args: string[];
   readonly env: Record<string, string>;
   readonly cwd: string;
@@ -406,7 +435,7 @@ interface CapturedProcessResult {
 
 /** A fixed Git profile uses the same native owner, byte limits and cancellation as a governed process. */
 export function createGitReadLauncher(
-  config: Pick<NodeProcessCapabilityConfig, 'nativeProcesses'>,
+  config: Pick<NodeProcessCapabilityConfig, 'nativeProcesses' | 'confinement'>,
 ) {
   const nativeProcesses = config.nativeProcesses ?? createNativeProcessController();
   return (
@@ -417,8 +446,9 @@ export function createGitReadLauncher(
     deadline: number,
     signal: AbortSignalLike | undefined,
     recheck: () => Promise<void>,
-  ): Promise<CapturedProcessResult> =>
-    captureChild({
+  ): Promise<CapturedProcessResult> => {
+    const confinement = config.confinement;
+    return captureChild({
       executable,
       args,
       cwd,
@@ -429,7 +459,9 @@ export function createGitReadLauncher(
       maxBufferBytes: DEFAULT_MAX_BUFFER_BYTES,
       signal,
       nativeProcesses,
+      ...(confinement?.peek()?.kind === 'active' ? { confinement } : {}),
     });
+  };
 }
 
 /** Spawn the resolved child (`shell:false`), wiring the timeout + abort kill and the bounded output capture. */
@@ -445,8 +477,18 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     throw cause;
   });
   let timeoutMs = opts.timeoutMs;
+  let launch: Pick<RunChildOptions, 'executable' | 'args' | 'cwd' | 'env'> = opts;
   try {
     throwIfAborted(opts.signal);
+    if (opts.confinement !== undefined) {
+      try {
+        const wrapped = await opts.confinement.wrap(opts);
+        launch = { ...wrapped, args: [...wrapped.args], env: { ...wrapped.env } };
+      } catch {
+        opts.confinement.startFailed();
+        throw new ProcessDeniedError(CONFINEMENT_START_FAILURE);
+      }
+    }
     if (opts.recheck !== undefined) await opts.recheck();
     throwIfAborted(opts.signal);
     if (opts.readDeadline !== undefined) {
@@ -465,9 +507,9 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     throwIfAborted(opts.signal);
     let child: ChildProcess;
     try {
-      child = spawn(opts.executable, opts.args, {
-        cwd: opts.cwd,
-        env: opts.env,
+      child = spawn(launch.executable, launch.args, {
+        cwd: launch.cwd,
+        env: launch.env,
         shell: false, // SECURITY: no shell — no metacharacter/quoting injection (the command was authorized by the engine: the allowlist or the person)
         windowsHide: true,
         // POSIX: make the child a process-group leader so a timeout/abort can SIGKILL the WHOLE group (the
@@ -477,7 +519,10 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
       });
     } catch {
       native.abandon();
-      reject(new ProcessCapabilityError('the command could not be started'));
+      if (opts.confinement !== undefined) {
+        opts.confinement.startFailed();
+        reject(new ProcessDeniedError(CONFINEMENT_START_FAILURE));
+      } else reject(new ProcessCapabilityError('the command could not be started'));
       return;
     }
     native.bindChild(child);
@@ -530,7 +575,10 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
           if (aborted) {
             reject(new ProcessCapabilityError('the command was aborted'));
           } else if (failed) {
-            reject(new ProcessCapabilityError('the command failed to run'));
+            if (opts.confinement !== undefined) {
+              opts.confinement.startFailed();
+              reject(new ProcessDeniedError(CONFINEMENT_START_FAILURE));
+            } else reject(new ProcessCapabilityError('the command failed to run'));
           } else if (timedOut && (code === null || (process.platform === 'win32' && code !== 0))) {
             reject(new ProcessCapabilityError(`the command timed out after ${opts.timeoutMs}ms`));
           } else {

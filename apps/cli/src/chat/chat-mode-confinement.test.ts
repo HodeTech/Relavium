@@ -1,0 +1,110 @@
+import type { ToolApprovalDecision, ToolApprovalRequest } from '@relavium/core';
+import type { ApprovalDecisionRecord } from '@relavium/shared';
+import { describe, expect, it, vi } from 'vitest';
+
+import type { ConfinementState } from '../engine/tool-host/confinement/state.js';
+import { ApprovalCache, buildTurnPolicy, type ApprovalPrompt } from './chat-mode.js';
+
+const VERIFY = ['npm', 'test'];
+const COMMAND = ['git', 'status'];
+const ACTIVE: ConfinementState = { kind: 'active', mechanism: 'seatbelt', version: '24H232' };
+
+function request(argv: readonly string[]): ToolApprovalRequest {
+  return {
+    action: 'process',
+    toolId: 'run_command',
+    argv,
+    preview: { command: argv.join(' ') },
+    preparedCommand: { executableTrusted: true, cwd: '/fixture', operands: 'admitted' },
+  };
+}
+
+function setup(state = ACTIVE, cache = new ApprovalCache()) {
+  const prompt = vi.fn<ApprovalPrompt>(() =>
+    Promise.resolve({ outcome: 'approve', scope: 'once' }),
+  );
+  const detect = vi.fn(() => Promise.resolve(state));
+  const enqueue = vi.fn<(record: ApprovalDecisionRecord) => void>();
+  const policy = buildTurnPolicy('auto', {
+    governed: new Set(['run_command']),
+    prompt,
+    cache,
+    commandPaths: undefined,
+    instructionFloor: undefined,
+    commandSessionGrants: true,
+    decisionLog: { enqueue, turnIndex: () => 1 },
+    confinement: { detect, peek: () => state },
+  });
+  if (policy.confirm === undefined) throw new Error('Expected an approval hook.');
+  return { confirm: policy.confirm, prompt, detect, enqueue };
+}
+
+function required(decision: ToolApprovalDecision) {
+  if (decision.outcome !== 'approve' || decision.commandDisposition?.kind !== 'require')
+    throw new Error('Expected an attempt that requires confinement.');
+  return decision.commandDisposition;
+}
+
+describe('attempt-bound confinement in auto', () => {
+  it('uses a current session approval without waiting for detection', async () => {
+    const cache = new ApprovalCache();
+    cache.rememberAlwaysCommand(COMMAND);
+    const { confirm, prompt, detect } = setup(ACTIVE, cache);
+    await expect(confirm(request(COMMAND))).resolves.toMatchObject({
+      outcome: 'approve',
+      commandDisposition: { kind: 'release' },
+    });
+    expect(prompt).not.toHaveBeenCalled();
+    expect(detect).not.toHaveBeenCalled();
+  });
+
+  it('preserves a live verify grant through a confined command', async () => {
+    const cache = new ApprovalCache();
+    cache.allowVerify(cache.writeEpoch);
+    const { confirm, prompt } = setup(ACTIVE, cache);
+    required(await confirm(request(COMMAND))).onConfined?.();
+    await expect(confirm(request(VERIFY))).resolves.toMatchObject({
+      commandDisposition: { kind: 'release' },
+    });
+    expect(cache.verifyKind()).toBe('live');
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the current approval when a backend is unavailable', async () => {
+    const { confirm, prompt } = setup({ kind: 'unavailable', reason: 'userns-denied' });
+    await expect(confirm(request(COMMAND))).resolves.toMatchObject({
+      commandDisposition: { kind: 'release' },
+    });
+    expect(prompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers one fresh escalation and records a denial without remembering it', async () => {
+    const { confirm, prompt, enqueue } = setup();
+    prompt.mockResolvedValue({ outcome: 'reject' });
+    const refused = { exitCode: 1, stderr: 'Read-only file system', stdout: '', durationMs: 1 };
+    const first = required(await confirm(request(COMMAND)));
+    await expect(first.offerRelease?.(refused)).resolves.toBe(false);
+    const later = required(await confirm(request(COMMAND)));
+    await expect(later.offerRelease?.(refused)).resolves.toBe(false);
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false, remember: false });
+    expect(prompt.mock.calls[0]?.[5]?.why).toBe('escalation');
+    expect(enqueue.mock.calls.map(([entry]) => entry.answer)).toEqual([
+      'approve',
+      'reject',
+      'approve',
+    ]);
+  });
+
+  it('keeps commands that always ask outside the automatic confinement branch', async () => {
+    const { confirm, detect, prompt } = setup();
+    await expect(confirm(request(['npm', 'install', 'fixture']))).resolves.toMatchObject({
+      commandDisposition: { kind: 'release' },
+    });
+    expect(detect).not.toHaveBeenCalled();
+    expect(prompt.mock.calls[0]?.[4]?.confinementEscalation).toEqual({
+      phase: 'before',
+      reason: 'network',
+    });
+  });
+});

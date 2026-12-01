@@ -1,0 +1,50 @@
+import type { AbortSignalLike } from '@relavium/shared';
+
+const UNAVAILABLE = {
+  platform: 'this platform has no supported confinement',
+  'windows-platform': 'Windows has no supported confinement yet',
+  'macos-version': 'macOS 15 or later is required for confinement',
+  'macos-version-unknown': 'the macOS version could not be verified',
+  'qualification-pending': 'confinement verification is pending on this platform',
+  'seatbelt-missing': 'sandbox-exec is missing',
+  'bubblewrap-missing': 'bubblewrap is not installed',
+  'userns-denied': 'this system refuses user namespaces',
+  'nested-sandbox': 'this process is already inside a sandbox',
+  'probe-failed': 'a test run under confinement failed',
+  'start-failed': 'confinement stopped working this session',
+  'workspace-too-broad': 'the workspace is your home folder or its ancestor',
+} as const;
+
+export type ConfinementState =
+  | {
+      readonly kind: 'active';
+      readonly mechanism: 'seatbelt' | 'bubblewrap';
+      readonly version: string;
+    }
+  | { readonly kind: 'unavailable'; readonly reason: keyof typeof UNAVAILABLE }
+  | { readonly kind: 'off' };
+
+export interface ConfinementAvailability {
+  readonly detect: (signal?: AbortSignalLike) => Promise<ConfinementState>;
+  readonly peek: () => ConfinementState | undefined;
+  readonly refresh?: () => Promise<ConfinementState>;
+}
+
+export function unavailableDetail(
+  state: Extract<ConfinementState, { kind: 'unavailable' }>,
+): string {
+  return UNAVAILABLE[state.reason];
+}
+
+export function confinementDetail(state: ConfinementState): string {
+  switch (state.kind) {
+    case 'off':
+      return 'off, turned off in your settings';
+    case 'unavailable':
+      return `unavailable, ${unavailableDetail(state)}`;
+    case 'active':
+      return state.mechanism === 'seatbelt'
+        ? 'active, Seatbelt'
+        : `active, bubblewrap ${state.version}`;
+  }
+}

@@ -36,6 +36,7 @@ export interface ResolvedChatConfig {
   /** Operator preferences for approval cards and verify command classification (ADR-0154). */
   readonly attentionBell?: boolean | undefined;
   readonly verifyScripts?: readonly string[] | undefined;
+  readonly confinement?: 'auto' | 'off' | undefined;
   /** Strict project > workspace > operator > ask starting preference (ADR-0116). */
   readonly defaultMode: ChatMode;
   readonly defaultModeSource: 'project' | 'workspace' | 'global' | 'fallback';
@@ -361,6 +362,9 @@ function resolveChat(
     ...(global?.preferences?.verify_scripts === undefined
       ? {}
       : { verifyScripts: [...global.preferences.verify_scripts] }),
+    ...(global?.preferences?.confinement === undefined
+      ? {}
+      : { confinement: global.preferences.confinement }),
     fsScope: p?.fs_scope ?? w?.fs_scope,
     extraRoots: p?.extra_roots ?? w?.extra_roots,
     maxTurns: resolveChatLimit('max_turns', p, w, global),

@@ -1,5 +1,6 @@
 import type {
   ConfirmActionHook,
+  ProcessResult,
   SessionTurnPolicy,
   ToolActionPreview,
   ToolApprovalDecision,
@@ -18,11 +19,17 @@ import {
   type ChatMode,
 } from '@relavium/shared';
 
+import type { ConfinementAvailability } from '../engine/tool-host/confinement/state.js';
 import type { GrantStanding } from '../permissions/command-grants.js';
+import { sanitizeInline } from '../render/sanitize.js';
 
 import type { DisplayPathRoots } from '../render/notation.js';
 import type { InstructionWriteFloor } from '../instructions/write-floor.js';
-import { commandCardFacts, type CommandCardFacts } from './command-facts.js';
+import {
+  commandCardFacts,
+  type CommandCardFacts,
+  type ConfinementEscalation,
+} from './command-facts.js';
 import {
   classifyCommand,
   DEFAULT_VERIFY_SCRIPTS,
@@ -218,6 +225,36 @@ export class ApprovalCache {
   readonly #always = new Set<string>();
   /** Commands approved for the rest of this session, keyed by their exact argv (see {@link isAlwaysCommand}). */
   readonly #commands = new Map<string, string | undefined>();
+  readonly #deniedEscalations = new Set<string>();
+  #escalationTurn: number | undefined;
+  #escalations = 0;
+  #confinementIntroduced = false;
+
+  introduceConfinement(): boolean {
+    if (this.#confinementIntroduced) return false;
+    this.#confinementIntroduced = true;
+    return true;
+  }
+
+  takeConfinementOffer(turn: number, argv: readonly string[]): boolean {
+    if (this.#escalationTurn !== turn) {
+      this.#escalationTurn = turn;
+      this.#escalations = 0;
+    }
+    if (
+      this.#escalations >= 3 ||
+      this.#deniedEscalations.size >= 256 ||
+      this.#deniedEscalations.has(JSON.stringify(argv))
+    )
+      return false;
+    this.#escalations++;
+    return true;
+  }
+
+  declineConfinementOffer(argv: readonly string[]): void {
+    if (this.#deniedEscalations.size < 256) this.#deniedEscalations.add(JSON.stringify(argv));
+  }
+
   #wrote = false;
   #writeEpoch = 0;
   #verifyEpoch: number | undefined;
@@ -405,6 +442,7 @@ export interface TurnPolicyDeps {
    * lets `auto` run it without a card. Absent ⇒ nothing is remembered. A store that cannot answer says `false`.
    */
   readonly commandGrants?: CommandGrantsPort;
+  readonly confinement?: ConfinementAvailability;
   /**
    * Whether the card offers "this exact command for the session" and "remember it" (ADR-0118 §1 "Session", "Remember"). `false` ⇒
    * a command's card offers Once and Deny only. Switched on together with the command card that words them truthfully: a card
@@ -711,6 +749,76 @@ async function askAboutCommand(
     trace.scope = prior;
     return { outcome: 'approve' };
   }
+  const confinement =
+    inAuto &&
+    deps.canAsk !== false &&
+    !onceOnly &&
+    !savedResult &&
+    request.preparedCommand !== undefined &&
+    (classification.class === 'C1' || classification.class === 'C2')
+      ? await deps.confinement?.detect(signal)
+      : undefined;
+  throwIfAborted(signal);
+  if (confinement?.kind === 'active') {
+    trace.scope = 'auto_pass';
+    return {
+      outcome: 'approve',
+      commandDisposition: {
+        kind: 'require',
+        onConfined: () => {
+          if (deps.cache.introduceConfinement())
+            deps.notify?.(
+              'Command ran confined: no network, writes inside the workspace and scratch.',
+            );
+        },
+        offerRelease: async (result) => {
+          const reason = confinementFailure(result);
+          const turn = deps.decisionLog?.turnIndex();
+          if (
+            reason === undefined ||
+            turn === undefined ||
+            signal?.aborted === true ||
+            !deps.cache.takeConfinementOffer(turn, argv)
+          )
+            return false;
+          const escalation: DecisionTrace = {
+            ...trace,
+            scope: 'once',
+            shownAt: undefined,
+            answeredAt: undefined,
+          };
+          const answer = await promptDecision(
+            deps,
+            escalation,
+            'escalation',
+            request,
+            false,
+            signal,
+            live,
+            {
+              ...commandCardFacts({
+                classification,
+                argv,
+                cwd,
+                paths: deps.commandPaths,
+                commandAdmitted: request.commandAdmitted === true,
+                remembered: false,
+                sessionOffered: false,
+                rememberAvailable: false,
+              }),
+              confinementEscalation: { phase: 'after', reason },
+            },
+          );
+          recordDecision(deps, request, escalation, toDecision(answer, request, deps.cache, false));
+          if (answer.outcome === 'approve') return true;
+          deps.cache.declineConfinementOffer(argv);
+          throwIfAborted(signal);
+          deps.notify?.('Kept confined: the command did not run again.');
+          return false;
+        },
+      },
+    };
+  }
   const standingNow = standingForCommand();
   // The same rule `askPerson` has (#W15-12): no remembered answer over a preview reduced to redaction markers or a delivered saved result.
   const shown = live?.preview.kind !== 'saved-result' && !isBlankPreview(request.preview);
@@ -737,9 +845,12 @@ async function askAboutCommand(
       grants?.remember !== undefined &&
       grants.canRemember?.(argv).ok === true,
   });
+  const baseWhy = commandWhy(trace, classification, deps.cache, facts, savedResult);
   const why = instructionPath
     ? 'instruction_file'
-    : commandWhy(trace, classification, deps.cache, facts, savedResult);
+    : baseWhy === 'auto_command_unknown' && confinement?.kind === 'unavailable'
+      ? 'auto_no_confinement'
+      : baseWhy;
   const answer = await promptDecision(
     deps,
     trace,
@@ -748,7 +859,9 @@ async function askAboutCommand(
     facts.offers.session || facts.offers.kind !== undefined,
     signal,
     live,
-    facts,
+    inAuto && deps.confinement?.peek()?.kind === 'active'
+      ? proactiveConfinementFacts(facts, classification)
+      : facts,
   );
   if (answer.outcome === 'reject') {
     const decision = toDecision(answer, request, deps.cache, false);
@@ -786,6 +899,43 @@ async function askAboutCommand(
     facts.offers.session || trace.scope === 'remember',
     grantId,
   );
+}
+
+function confinementFailure(result: ProcessResult): ConfinementEscalation['reason'] | undefined {
+  if (result.exitCode === 0) return undefined;
+  const tail = [
+    sanitizeInline(result.stderr.slice(-4096)),
+    sanitizeInline(result.stdout.slice(-4096)),
+  ].join('\n');
+  if (
+    /\b(?:network is unreachable|temporary failure in name resolution|could not resolve host|ENETUNREACH|ENOTFOUND)\b/iu.test(
+      tail,
+    )
+  )
+    return 'network';
+  if (
+    /\bread-only file system\b|\b(?:write|create|mkdir|open)[^\r\n]{0,160}operation not permitted\b/iu.test(
+      tail,
+    )
+  )
+    return 'write access';
+  return undefined;
+}
+
+function proactiveConfinementFacts(
+  facts: CommandCardFacts,
+  classification: CommandClassification,
+): CommandCardFacts {
+  if (classification.class !== 'C3') return facts;
+  const reason = classification.c3Reason;
+  if (reason !== 'network' && reason !== 'install' && reason !== 'privilege') return facts;
+  return {
+    ...facts,
+    confinementEscalation: {
+      phase: 'before',
+      reason: reason === 'privilege' ? 'elevated rights' : 'network',
+    },
+  };
 }
 
 function commandWhy(
@@ -833,6 +983,16 @@ function confirmFor(mode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHook {
       classification: argv === undefined ? undefined : commandClassification(request, argv, deps),
     };
     let decision = await modeDecision(request, deps, trace, argv, signal, live);
+    if (
+      decision.outcome === 'approve' &&
+      decision.commandDisposition === undefined &&
+      deps.confinement !== undefined &&
+      request.action === 'process' &&
+      request.preparedCommand !== undefined &&
+      live?.preview.kind !== 'saved-result'
+    ) {
+      decision = { ...decision, commandDisposition: { kind: 'release' } };
+    }
     if (decision.outcome === 'approve' && request.action === 'fs_write') {
       const beginMutation = structuralWrite(request)
         ? filePublicationFor(deps.commandGrants)
@@ -853,32 +1013,41 @@ function confirmFor(mode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHook {
         noteWrite();
       }
     }
-    const log = deps.decisionLog;
-    if (log !== undefined) {
-      try {
-        log.enqueue({
-          turnIndex: log.turnIndex(),
-          createdAt: Date.now(),
-          mode,
-          actionClass: request.action,
-          toolLabel: receiptLabel(request.toolId),
-          commandClass: request.action === 'process' ? (trace.classification?.class ?? 'C2') : null,
-          answer: decision.outcome,
-          scope: decision.outcome === 'reject' ? 'once' : trace.scope,
-          denialClass: decision.outcome === 'reject' ? (decision.denialClass ?? 'user') : null,
-          latencyMs:
-            trace.shownAt === undefined || trace.answeredAt === undefined
-              ? null
-              : Math.floor(Math.max(0, trace.answeredAt - trace.shownAt)),
-        });
-      } catch {
-        // A measurement port is advisory. Its failure cannot alter a settled approval.
-      }
-    }
+    recordDecision(deps, request, trace, decision);
     // A committed Remember remains a settled decision even when the call is cancelled.
     if (trace.scope === 'remember') throwIfAborted(signal);
     return decision;
   };
+}
+
+function recordDecision(
+  deps: TurnPolicyDeps,
+  request: ToolApprovalRequest,
+  trace: DecisionTrace,
+  decision: ToolApprovalDecision,
+): void {
+  const log = deps.decisionLog;
+  if (log !== undefined) {
+    try {
+      log.enqueue({
+        turnIndex: log.turnIndex(),
+        createdAt: Date.now(),
+        mode: trace.mode,
+        actionClass: request.action,
+        toolLabel: receiptLabel(request.toolId),
+        commandClass: request.action === 'process' ? (trace.classification?.class ?? 'C2') : null,
+        answer: decision.outcome,
+        scope: decision.outcome === 'reject' ? 'once' : trace.scope,
+        denialClass: decision.outcome === 'reject' ? (decision.denialClass ?? 'user') : null,
+        latencyMs:
+          trace.shownAt === undefined || trace.answeredAt === undefined
+            ? null
+            : Math.floor(Math.max(0, trace.answeredAt - trace.shownAt)),
+      });
+    } catch {
+      // A measurement port is advisory. Its failure cannot alter a settled approval.
+    }
+  }
 }
 
 function modeDecision(

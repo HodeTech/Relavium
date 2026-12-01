@@ -95,7 +95,12 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
       // lists, which name no mode; a chat's port draws the chat's, as it always did.
       forHome
         ? homePermissionsContent(snapshot, result)
-        : permissionsContent(snapshot, permissions.mode?.() ?? 'ask', result),
+        : permissionsContent(
+            snapshot,
+            permissions.mode?.() ?? 'ask',
+            result,
+            permissions.confinement?.(),
+          ),
       permissionsControls(snapshot),
     );
   };
