@@ -1,6 +1,6 @@
 # MVP-5 unit 8 — OS confinement: a spike gate, then commands that run confined on macOS and Linux
 
-> Status: **Phase 0 in progress — 2026-12-01.** The maintainer set macOS 15 as the confinement floor and settled the approval-lifetime and disclosure rule in [OD-U8-15](#maintainer-rulings). The [implementation log](implementation-log.md#u8-preliminary-confinement-evidence) records what has been measured. The profiles and expected results below are design inputs until confirmed by the spike. A short hosted preflight informs the implementation decision. Final platform qualification follows integration.
+> Status: **Implementation accepted — 2026-12-01.** The maintainer set macOS 15 as the confinement floor and settled the approval-lifetime and disclosure rule in [OD-U8-15](#maintainer-rulings). The [implementation log](implementation-log.md#u8-preliminary-confinement-evidence) records what has been measured. The profiles and expected results below are design inputs until confirmed by the spike. The maintainer accepted ADR-0156 after the hosted preflight. Final platform qualification follows integration.
 > Last updated: 2026-12-01
 
 - **Phase**: [MVP-5 (context and parity)](../mvp-5.md), unit 8 of 9. Build order U1, U2, U3, U4, U5, U6, **U8**, U7, U9. Size XL. Tier: rigor (D64: one NEW complete cumulative round with no blocker, high or medium finding) plus a separate security sitting; [§7.3](#73-review-and-where-each-sitting-attaches) says where each attaches.
