@@ -660,6 +660,34 @@ interface LinuxRuntimeFile {
   readonly version: BigIntStats;
 }
 
+class LinuxToolchainUnavailableError extends Error {}
+
+/** Cancel this wait without cancelling an identity probe another command may use. */
+async function awaitConfinementCheck<T>(
+  start: () => Promise<T>,
+  signal?: AbortSignalLike,
+): Promise<T> {
+  const aborted = () => new DOMException('Confinement check cancelled.', 'AbortError');
+  if (signal?.aborted === true) throw aborted();
+  if (signal === undefined) return start();
+  let cancel: (() => void) | undefined;
+  const cancelled = new Promise<never>((_resolve, reject) => {
+    cancel = () => reject(aborted());
+    signal.addEventListener('abort', cancel);
+  });
+  try {
+    return await Promise.race([
+      cancelled,
+      Promise.resolve().then(() => {
+        if (signal.aborted) throw aborted();
+        return start();
+      }),
+    ]);
+  } finally {
+    if (cancel !== undefined) signal.removeEventListener('abort', cancel);
+  }
+}
+
 /** Inspect the running Node executable or one of the fixed system runtime binaries. */
 async function linuxProbeRuntime(
   work: ProbeWork,
@@ -1049,6 +1077,79 @@ export function createSessionConfinement(
     return pending;
   }
 
+  function sharedLinuxShell(work: ProbeWork): Promise<readonly LinuxRuntimeFile[]> {
+    if (linuxShell !== undefined) return linuxShell;
+    const pending = linuxDashRuntime(work);
+    linuxShell = pending;
+    const discard = () => {
+      if (linuxShell === pending) linuxShell = undefined;
+    };
+    void pending.then((files) => {
+      if (files.length === 0) discard();
+    }, discard);
+    return pending;
+  }
+
+  async function pinCommandRuntime(command: Launch, signal?: AbortSignalLike) {
+    const executable = await linuxCommandExecutable(command.executable).catch((cause: unknown) => {
+      throw new LinuxToolchainUnavailableError('The Linux command could not be verified.', {
+        cause,
+      });
+    });
+    if (executable === undefined)
+      throw new LinuxToolchainUnavailableError(
+        'The Linux runtime does not include the requested executable.',
+      );
+    const runtimeWork = { native, deadline: performance.now() + 3_000 };
+    const node = await realpath(process.execPath);
+    let primary: Promise<readonly LinuxRuntimeFile[]> | undefined;
+    let shell: Promise<readonly LinuxRuntimeFile[]> | undefined;
+    try {
+      const primaryFiles = await awaitConfinementCheck(() => {
+        if (closed) throw new Error('Confinement is unavailable.');
+        primary = linuxRuntime(runtimeWork, executable);
+        return primary;
+      }, signal);
+      const files = [...primaryFiles];
+      if (closed) throw new Error('Confinement is unavailable.');
+      let additionalFiles: readonly LinuxRuntimeFile[] = [];
+      if (
+        executable === node &&
+        (await awaitConfinementCheck(() => linuxPathSelectsDash(command.env['PATH']), signal))
+      ) {
+        additionalFiles = await awaitConfinementCheck(() => {
+          if (closed) throw new Error('Confinement is unavailable.');
+          shell = sharedLinuxShell(runtimeWork);
+          return shell;
+        }, signal);
+      }
+      for (const file of additionalFiles) {
+        const prior = files.find(({ path }) => path === file.path);
+        if (prior === undefined) files.push(file);
+        else if (!sameLinuxFileVersion(prior.version, file.version))
+          throw new Error('A shared Linux runtime dependency changed during verification.');
+      }
+      if (!files.some(({ path }) => path === command.executable)) {
+        const selected = files.find(({ path }) => path === executable);
+        if (selected === undefined) throw new Error('The Linux runtime identity is unavailable.');
+        files.push({ ...selected, path: command.executable });
+      }
+      throwIfAborted(signal, 'Confinement check cancelled.');
+      return {
+        node,
+        observerCanReuse: command.executable === node && additionalFiles.length === 0,
+        pinned: await pinLinuxRuntime(files),
+      };
+    } catch (cause) {
+      if (signal?.aborted === true) throw cause;
+      if (linuxRuntimes.get(executable) === primary) linuxRuntimes.delete(executable);
+      if (linuxShell === shell) linuxShell = undefined;
+      throw new LinuxToolchainUnavailableError('The Linux toolchain could not be verified.', {
+        cause,
+      });
+    }
+  }
+
   async function inspect(deadline: number): Promise<ConfinementState> {
     const work = { deadline, native };
     const [root, home] = await Promise.all([
@@ -1137,21 +1238,8 @@ export function createSessionConfinement(
     return detection;
   }
 
-  async function detect(signal?: AbortSignalLike): Promise<ConfinementState> {
-    if (signal?.aborted === true)
-      throw new DOMException('Confinement check cancelled.', 'AbortError');
-    if (signal === undefined) return detectShared();
-    let cancel: (() => void) | undefined;
-    const cancelled = new Promise<never>((_resolve, reject) => {
-      cancel = () => reject(new DOMException('Confinement check cancelled.', 'AbortError'));
-      signal.addEventListener('abort', cancel);
-    });
-    try {
-      return await Promise.race([detectShared(), cancelled]);
-    } finally {
-      if (cancel !== undefined) signal.removeEventListener('abort', cancel);
-    }
-  }
+  const detect = (signal?: AbortSignalLike): Promise<ConfinementState> =>
+    awaitConfinementCheck(detectShared, signal);
 
   function stopped(reason: StoppedReason): void {
     if (state?.kind === 'unavailable' && state.reason === reason) return;
@@ -1232,36 +1320,7 @@ export function createSessionConfinement(
           const inspect = inspectLinuxOutput;
           if (inspect === undefined) throw new Error('Linux output inspection is unavailable.');
           const fs = options.linuxFs?.();
-          const executable = await linuxCommandExecutable(command.executable);
-          if (fs === undefined || executable === undefined)
-            throw new Error('The Linux runtime does not include the requested executable.');
-          const runtimeWork = { native, deadline: performance.now() + 3_000 };
-          const node = await realpath(process.execPath);
-          const discoveredRuntime = await linuxRuntime(runtimeWork, executable);
-          let shellRuntime: readonly LinuxRuntimeFile[] = [];
-          if (executable === node && (await linuxPathSelectsDash(command.env['PATH']))) {
-            if (linuxShell === undefined) {
-              const pending = linuxDashRuntime(runtimeWork);
-              linuxShell = pending;
-              void pending.catch(() => {
-                if (linuxShell === pending) linuxShell = undefined;
-              });
-            }
-            shellRuntime = await linuxShell;
-          }
-          const runtimeFiles = [...discoveredRuntime];
-          for (const file of shellRuntime) {
-            const prior = runtimeFiles.find(({ path }) => path === file.path);
-            if (prior === undefined) runtimeFiles.push(file);
-            else if (!sameLinuxFileVersion(prior.version, file.version))
-              throw new Error('A shared Linux runtime dependency changed during verification.');
-          }
-          if (!runtimeFiles.some(({ path }) => path === command.executable)) {
-            const selected = runtimeFiles.find(({ path }) => path === executable);
-            if (selected === undefined)
-              throw new Error('The Linux runtime identity is unavailable.');
-            runtimeFiles.push({ ...selected, path: command.executable });
-          }
+          if (fs === undefined) throw new Error('Linux publication is unavailable.');
           const foldPath = (path: string): string =>
             path.replaceAll('\\', '/').split('/').map(foldPathComponent).join('/');
           const fixed = paths.map(foldPath);
@@ -1281,7 +1340,7 @@ export function createSessionConfinement(
           linuxWorkspace ??= createLinuxWorkspace(root, ownedScratch.anchor, (path) =>
             operatorCredentialPath(home, path),
           );
-          const pinned = await pinLinuxRuntime(runtimeFiles);
+          const { node, observerCanReuse, pinned } = await pinCommandRuntime(command, signal);
           try {
             const observe = async (
               layout: LinuxOverlayLayout,
@@ -1291,7 +1350,7 @@ export function createSessionConfinement(
               signal: AbortSignalLike | undefined,
             ): Promise<boolean> => {
               const work = { native, deadline: performance.now() + 2_500, signal };
-              if (node === executable && shellRuntime.length === 0)
+              if (observerCanReuse)
                 return observeLinuxWorkspace(
                   work,
                   selectedBackend,
@@ -1302,7 +1361,12 @@ export function createSessionConfinement(
                   expected,
                   effects,
                 );
-              const observerRuntime = await pinLinuxRuntime(await linuxRuntime(work, node));
+              const observerRuntime = await pinLinuxRuntime(
+                await awaitConfinementCheck(
+                  () => linuxRuntime({ native, deadline: work.deadline }, node),
+                  signal,
+                ),
+              );
               try {
                 return await observeLinuxWorkspace(
                   work,
@@ -1359,7 +1423,8 @@ export function createSessionConfinement(
           }
         }
       } catch (cause) {
-        if (signal?.aborted !== true) stopped('workspace-protection');
+        if (signal?.aborted !== true && !(cause instanceof LinuxToolchainUnavailableError))
+          stopped('workspace-protection');
         throw cause;
       }
       if (closed || peek()?.kind !== 'active') {
@@ -1376,6 +1441,7 @@ export function createSessionConfinement(
     close: async () => {
       closed = true;
       await inspection;
+      await Promise.allSettled([...linuxRuntimes.values(), linuxShell]);
       const retained = await scratch?.catch(() => undefined);
       if (retained !== undefined) await removeScratch(retained.anchor, retained.anchorIdentity);
     },

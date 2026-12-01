@@ -361,6 +361,10 @@ describe('session confinement admission', () => {
               stderr: '',
             });
             await expect(provider.commandAvailable?.('/bin/sh', workspace)).resolves.toBe(false);
+            await expect(
+              provider.wrap({ executable: '/usr/bin/true', args: [], cwd: workspace, env: {} }),
+            ).rejects.toThrow('does not include the requested executable');
+            expect(provider.peek()).toMatchObject({ kind: 'active' });
             const otherPath = join(root, 'other-path');
             await mkdir(otherPath);
             await writeFile(join(otherPath, 'sh'), '#!/bin/sh\nprintf other\n', { mode: 0o700 });
