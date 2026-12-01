@@ -44,8 +44,11 @@ export interface UndoWorkspace {
 }
 
 export class UndoApplyRefusal extends Error {
-  constructor(readonly reason: UndoKeptReason) {
+  readonly reason: UndoKeptReason;
+
+  constructor(reason: UndoKeptReason) {
     super('The undo step could not be applied safely.');
+    this.reason = reason;
   }
 }
 
@@ -76,24 +79,45 @@ export function knownUndoLineage(ledger: Ledger): UndoLineage[] {
   const lineage: UndoLineage[] = [];
   for (const revert of ledger.reverts.values()) {
     for (const outcome of revert.results.values()) {
-      if (
-        outcome.step !== 0 ||
-        outcome.identity === undefined ||
-        (outcome.result !== 'restored' && outcome.result !== 'already_restored')
-      )
-        continue;
       const entry = ledger.entries.get(outcome.n)?.intent;
-      if (entry?.pre === undefined) continue;
-      lineage.push({
-        n: entry.n,
-        path: entry.path,
-        sha256: entry.pre.sha256,
-        pre: entry.pre.identity,
-        actual: outcome.identity,
-      });
+      if (entry === undefined || outcome.step !== 0) continue;
+      const proof = undoLineage(entry, outcome.result, outcome.identity);
+      if (proof !== undefined) lineage.push(proof);
     }
   }
   return lineage;
+}
+
+export function undoLineage(
+  entry: UndoEntry,
+  outcome: string,
+  actual: UndoIdentity | undefined,
+): UndoLineage | undefined {
+  if (actual === undefined) return undefined;
+  if (
+    outcome === 'moved_back' &&
+    entry.from !== undefined &&
+    entry.sourceIdentity !== undefined &&
+    entry.post !== undefined
+  ) {
+    return {
+      n: entry.n,
+      path: entry.from,
+      sha256: entry.post.sha256,
+      pre: entry.sourceIdentity,
+      actual,
+    };
+  }
+  if (entry.pre !== undefined && (outcome === 'restored' || outcome === 'already_restored')) {
+    return {
+      n: entry.n,
+      path: entry.path,
+      sha256: entry.pre.sha256,
+      pre: entry.pre.identity,
+      actual,
+    };
+  }
+  return undefined;
 }
 
 export function identitiesMatch(left: UndoIdentity, right: UndoIdentity): boolean {
@@ -177,7 +201,7 @@ function mainAction(
   }
 }
 
-function pendingEffects(ledger: Ledger): Set<number> {
+export function pendingEffects(ledger: Ledger): Set<number> {
   const pending = new Set<number>();
   for (const revert of ledger.reverts.values()) {
     for (const [key, intent] of revert.steps) {

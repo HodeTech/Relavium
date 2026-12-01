@@ -2311,11 +2311,13 @@ function chatModeSettings(
   store: Pick<ChatStoreController, 'getSnapshot'>,
   save: ChatReplDeps['saveStartupDefault'],
   startup: ChatReplDeps['readStartupDefault'],
+  undoAvailable: () => boolean,
 ): SettingsMembers['mode'] {
   if (save === undefined) return undefined;
   return {
     scope: 'chat',
     current: () => store.getSnapshot().mode,
+    undoAvailable,
     apply: control.onModeChange,
     startup: startup ?? (() => undefined),
     // The confirmation says the chat stays in the mode it is in NOW (read at the hand-off, after the list has closed).
@@ -3017,6 +3019,8 @@ export function createChatLineHandler(
       return;
     }
     if ((await built.instructions?.ready()) === false || stop) return;
+    await built.undo?.journal.openExisting();
+    if (stop) return;
     built.notes?.ready();
     built.notes?.setMode(store.getSnapshot().mode);
     built.notes?.setNotice((message) => {
@@ -3058,7 +3062,12 @@ export function createChatLineHandler(
       store.appendUser(display ?? line);
       persister.beginUserTurn(line, display);
       const priorRequest = built.session.lastRequestComposition();
-      await built.session.sendMessage(line);
+      built.undo?.preparePromptLabel(display ?? line);
+      try {
+        await built.session.sendMessage(line);
+      } finally {
+        built.undo?.preparePromptLabel(undefined);
+      }
       if (skillName !== undefined) {
         if (built.session.lastRequestComposition() !== priorRequest)
           emitOutput(`skill ${skillName} started · /skills`);
@@ -3226,9 +3235,9 @@ export function createChatLineHandler(
             : {
                 undo: {
                   session: built.undo,
-                  applied: ({ turn, files, restored, deleted, skipped }) => {
+                  applied: ({ turn, files, restored, deleted, skipped, needsInspection }) => {
+                    if (restored + deleted > 0 || needsInspection) modeControl.noteUndoWrite();
                     if (restored + deleted === 0) return;
-                    modeControl.noteUndoWrite();
                     built.emitSessionEvent({
                       type: 'session:undo_applied',
                       turn,
@@ -3335,6 +3344,7 @@ export function createChatLineHandler(
             store,
             deps.saveStartupDefault,
             deps.readStartupDefault,
+            () => built.undo?.describe().available === true,
           ),
           // `/permissions` (ADR-0137 §2, as a popup: ADR-0148 §10): the project's remembered commands and this session's approvals over the
           // store and the cache this chat holds, read when the popup opens and again after a withdrawal; the note above them reads the mode now.

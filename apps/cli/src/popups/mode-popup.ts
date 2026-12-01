@@ -20,7 +20,7 @@
 
 import { CHAT_MODES, type ChatMode } from '@relavium/shared';
 
-import { announcesEffect, MODE_EFFECT } from '../chat/mode-effects.js';
+import { announcesEffect, modeEffectForUndo, MODE_EFFECT } from '../chat/mode-effects.js';
 import type { StartupDefaultSaveResult } from '../chat/mode-settings.js';
 import type { PopupContent, PopupListRow, PopupOrigin, PopupRowControl } from './frame-model.js';
 import type { PopupSpec } from './popup-reducer.js';
@@ -62,6 +62,7 @@ export interface ModeListFacts {
   readonly current?: ChatMode | undefined;
   /** The saved startup default: the mode `startup` marks. `undefined` where it could not be read: no row is marked and `[s]` is offered on every row. */
   readonly startup?: ChatMode | undefined;
+  readonly undoAvailable?: boolean | undefined;
 }
 
 /** The mode a row stands for, or `undefined` for a row that is none (the intro). */
@@ -114,7 +115,7 @@ export function modeContent(facts: ModeListFacts): PopupContent {
         id: mode,
         label: nameOf(mode),
         detail: MODE_EFFECT[mode].short,
-        effect: MODE_EFFECT[mode].full,
+        effect: modeEffectForUndo(mode, facts.undoAvailable !== false),
         ...(announcesEffect(mode) ? { effectTone: 'warn' as const } : {}),
         ...(tag === undefined ? {} : { tag }),
         enterVerb: modeEnterVerb(facts, mode),

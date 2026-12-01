@@ -655,9 +655,18 @@ export function titleStatsGap(
  * The heavy rule that opens the approval sheet (ADR-0147 §1): it says the turn is waiting on the person and for how long (`clock`, the host's
  * display value), and is amber where colour is on. As wide as the thin rule it replaced, so the card's rows do not move.
  */
-function approvalRule(columns: number, clock: string, mode?: ChatStoreSnapshot['mode']): string {
+function approvalRule(
+  columns: number,
+  clock: string,
+  mode?: ChatStoreSnapshot['mode'],
+  command = false,
+): string {
   const label = mode === undefined ? RULE_LABEL : RULE_LABEL + ' · ' + mode + ' mode';
-  return sheetRule(label, clock, Math.max(1, columns - 1)).text;
+  return sheetRule(
+    command ? `${label} · file changes have no undo` : label,
+    clock,
+    Math.max(1, columns - 1),
+  ).text;
 }
 
 /** The colour of a key stretch by the role its builder gave it: allow green, deny red, a stop yellow, other keys cyan, the words dim; nothing with colour off. */
@@ -860,6 +869,7 @@ function ReviewCardBody({
           columns,
           clock,
           snapshot.approval?.why === undefined ? undefined : snapshot.mode,
+          toolId === 'run_command',
         )}
       </Text>
       <CardTitleRows rows={titleRows} stats={stats} gap={statsGap} color={color} />

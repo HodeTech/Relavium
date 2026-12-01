@@ -53,6 +53,7 @@ import { captureRequiredCreationMask } from './fs-creation-mask.js';
 import {
   nativeWriteAttentionFailure,
   nativeWriteFailureFacts,
+  readPublishedIdentity,
   runNativeStage,
 } from './fs-native-write.js';
 import { foldPathComponent } from './fs-path-component.js';
@@ -1471,6 +1472,60 @@ async function statIfPresent(path: string): Promise<BigIntStats | undefined> {
   }
 }
 
+async function checkDirectoryRoute(config: NodeFsCapabilityConfig, path: string): Promise<void> {
+  const roots = fsPolicyScopeRoots(config.pathPolicy, config.workspaceDir, config.tier);
+  for (let current = path; ; current = dirname(current)) {
+    await assertNotSymlink(current);
+    if (roots.includes(current) || dirname(current) === current) return;
+  }
+}
+
+function assertStructuralPath(path: string): void {
+  if (process.platform !== 'win32') return;
+  const afterDrive = path.replace(/^[A-Za-z]:/u, '');
+  if (
+    afterDrive.includes(':') ||
+    afterDrive
+      .split(/[\\/]/u)
+      .some((piece) =>
+        /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.test(piece.trimEnd()),
+      )
+  )
+    throw new FsScopeDeniedError('the path names an unsupported Windows device or stream');
+}
+
+async function makeNativeDirectory(
+  config: NodeFsCapabilityConfig,
+  native: NativeMetadataWriteAdapter,
+  path: string,
+  parent: UndoIdentity,
+  signal: AbortSignalLike | undefined,
+): Promise<UndoIdentity> {
+  if (!supportsStructuralChanges(native) || native.makeCheckedDirectory === undefined)
+    throw new ToolUnavailableError('make_directory', 'checked native directory operation');
+  const mask = await observeWriteCreationMask(config, native, signal);
+  const cancellation = native.createWriteCancellation();
+  const cancel = () => native.cancelWrite(cancellation);
+  signal?.addEventListener('abort', cancel);
+  try {
+    if (signal?.aborted === true) cancel();
+    const result = readPublishedIdentity(
+      await native.makeCheckedDirectory(
+        { path: dirname(path), ...parent },
+        basename(path),
+        mask,
+        cancellation,
+      ),
+    );
+    if (result === undefined) throw nativeWriteAttentionFailure();
+    return result;
+  } catch (error) {
+    throw nativeWriteAttentionFailure(error);
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+  }
+}
+
 async function prepareStructural(
   config: NodeFsCapabilityConfig,
   request: FsStructuralRequest,
@@ -1487,14 +1542,21 @@ async function prepareStructural(
     throw new ToolUnavailableError(toolId, 'fs.prepareStructural');
   const home = config.operatorHomeDir;
   const input = request.kind === 'move' ? request.from : request.path;
+  assertStructuralPath(input);
+  if (request.kind === 'move') assertStructuralPath(request.to);
   const admitted = await admitWriteTarget(config, input, signal, stage);
-  const path = admitted.intendedTarget;
+  const path =
+    request.kind === 'mkdir'
+      ? admitted.intendedTarget
+      : (admitted.canonicalTarget ?? admitted.intendedTarget);
+  if (request.kind !== 'mkdir') await assertNotSymlink(admitted.intendedTarget);
   const destination =
     request.kind === 'move' ? await admitWriteTarget(config, request.to, signal, stage) : undefined;
   const to = destination?.target;
   const native = await loadNativeMetadataWriteAdapter();
   const undo = config.undo;
   let coverage: UndoCoverage = { state: 'uncovered', reason: 'undo_off' };
+  let mutated = false;
   const fields: { name: string; value: string }[] = [];
   let removedText: string | undefined;
   let execute: (current?: AbortSignalLike) => Promise<FsStructuralResult>;
@@ -1504,11 +1566,14 @@ async function prepareStructural(
     const currentStage = await captureFsStageInventory(home, executeSignal);
     const current = await admitWriteTarget(config, input, executeSignal, currentStage);
     if (
-      current.intendedTarget !== path ||
+      current.intendedTarget !== admitted.intendedTarget ||
+      (request.kind !== 'mkdir' && current.canonicalTarget !== path) ||
       current.deepest !== admitted.deepest ||
       !sameUndoIdentity(undoIdentity(current.ancestor), undoIdentity(admitted.ancestor))
     )
       throw new ToolPreparationError('stale_file');
+    if (request.kind !== 'mkdir') await assertNotSymlink(current.intendedTarget);
+    else await checkDirectoryRoute(config, current.lexical);
     if (request.kind === 'move' && destination !== undefined) {
       const currentTo = await admitWriteTarget(config, request.to, executeSignal, currentStage);
       if (
@@ -1541,6 +1606,7 @@ async function prepareStructural(
   }
 
   if (request.kind === 'mkdir') {
+    await checkDirectoryRoute(config, admitted.lexical);
     const previously = await statIfPresent(path);
     if (previously !== undefined && (!previously.isDirectory() || previously.isSymbolicLink()))
       throw new FsScopeDeniedError('refusing a symlink or unsafe target');
@@ -1552,8 +1618,11 @@ async function prepareStructural(
       name: 'Folders',
       value: previously === undefined ? String(folders) : 'Already exists',
     });
-    coverage = undo?.coverageFor(0) ?? coverage;
-    if (planned.length > UNDO_DIRECTORY_LIMIT)
+    const entry = { op: 'mkdir', path, plannedDirs: planned } as const;
+    coverage = (await undo?.coverageForEntry(entry)) ?? coverage;
+    if (!supportsStructuralChanges(native) || native.makeCheckedDirectory === undefined)
+      coverage = { state: 'uncovered', reason: 'metadata_unverified' };
+    else if (planned.length > UNDO_DIRECTORY_LIMIT)
       coverage = { state: 'uncovered', reason: 'store_full' };
     execute = async (current) => {
       await recheck(current);
@@ -1571,9 +1640,9 @@ async function prepareStructural(
       const now = fresh.missing.reverse();
       if (now.length !== planned.length || now.some((directory, i) => directory !== planned[i]))
         throw new ToolPreparationError('stale_file');
-      const held = await captureEntry({ op: 'mkdir', path, plannedDirs: planned });
+      const held = await captureEntry(entry);
       const created: UndoDirectory[] = [];
-      let changed = false;
+      let parentIdentity = undoIdentity(admitted.ancestor);
       try {
         for (const directory of planned) {
           throwIfAborted(current);
@@ -1585,15 +1654,20 @@ async function prepareStructural(
           assertNotProtectedPath(directory, config.pathPolicy);
           assertNotSensitiveReadPath(directory, config.pathPolicy);
           assertFsPolicyPath(config.pathPolicy, admitted.lexical, directory);
-          await mkdir(directory, { mode: 0o700 });
-          changed = true;
-          const actual = await lstat(directory, { bigint: true });
-          if (!actual.isDirectory() || actual.isSymbolicLink())
-            throw new ToolPreparationError('stale_file');
-          if (held !== undefined) created.push({ path: directory, identity: undoIdentity(actual) });
+          parentIdentity = await makeNativeDirectory(
+            config,
+            native,
+            directory,
+            parentIdentity,
+            current,
+          );
+          mutated = true;
+          if (held !== undefined) created.push({ path: directory, identity: parentIdentity });
         }
       } catch (error) {
-        if (changed) {
+        const facts = nativeWriteFailureFacts(error);
+        mutated ||= facts?.primary === 'possibly_published';
+        if (mutated) {
           held?.leaveUnsettled();
           throw nativeWriteAttentionFailure(error);
         }
@@ -1601,8 +1675,8 @@ async function prepareStructural(
         throw error;
       }
       await held?.settle({ dirs: created });
-      if (changed) await report(coverage);
-      return { path: relWorkspace(config, path), created: changed };
+      if (mutated) await report(coverage);
+      return { path: relWorkspace(config, path), created: mutated };
     };
   } else {
     if (!supportsStructuralChanges(native))
@@ -1637,7 +1711,7 @@ async function prepareStructural(
         /^[\x20-\x7e]+$/u.test(basename(path)) &&
         /^[\x20-\x7e]+$/u.test(basename(to)) &&
         basename(path).toLowerCase() === basename(to).toLowerCase() &&
-        process.platform === 'darwin';
+        (process.platform === 'darwin' || process.platform === 'win32');
       if (existing !== undefined && !caseOnly)
         throw new FsCapabilityError('the destination already exists');
       target = {
@@ -1688,6 +1762,21 @@ async function prepareStructural(
       if (deletionProfile === undefined)
         coverage = { state: 'uncovered', reason: 'metadata_unverified' };
     }
+    const entry: Parameters<UndoJournal['begin']>[0] | undefined =
+      sha256 === undefined
+        ? undefined
+        : to !== undefined
+          ? { op: 'move', path: to, from: path, sourceIdentity: identity, post: { bytes, sha256 } }
+          : deletionProfile === undefined
+            ? undefined
+            : {
+                op: 'delete',
+                path,
+                pre: { bytes, sha256, identity },
+                creationProfile: deletionProfile,
+              };
+    if (entry !== undefined && coverage.state === 'covered')
+      coverage = (await undo?.coverageForEntry(entry, bytes)) ?? coverage;
     execute = async (current) => {
       await recheck(current);
       const cancellation = native.createWriteCancellation();
@@ -1697,25 +1786,9 @@ async function prepareStructural(
           ? undefined
           : await observeWriteCreationMask(config, native, current);
       const held =
-        sha256 === undefined || coverage.state !== 'covered'
+        entry === undefined || coverage.state !== 'covered'
           ? undefined
-          : to !== undefined
-            ? await captureEntry({
-                op: 'move',
-                path: to,
-                from: path,
-                sourceIdentity: identity,
-                post: { bytes, sha256 },
-              })
-            : await captureEntry(
-                {
-                  op: 'delete',
-                  path,
-                  pre: { bytes, sha256, identity },
-                  creationProfile: deletionProfile,
-                },
-                before.bytes,
-              );
+          : await captureEntry(entry, entry.op === 'delete' ? before.bytes : undefined);
       current?.addEventListener('abort', cancel);
       try {
         if (current?.aborted === true) cancel();
@@ -1730,6 +1803,7 @@ async function prepareStructural(
           deletionProfile,
           mask,
         );
+        mutated = true;
       } catch (error) {
         const failure = nativeWriteAttentionFailure(error);
         const facts = nativeWriteFailureFacts(failure);
@@ -1744,6 +1818,7 @@ async function prepareStructural(
           throwIfAborted(current);
           throw new ToolPreparationError('stale_file');
         }
+        mutated = true;
         held?.leaveUnsettled();
         throw failure;
       } finally {
@@ -1763,6 +1838,7 @@ async function prepareStructural(
   let pending: Promise<FsStructuralResult> | undefined;
   return {
     coverage,
+    didMutate: () => mutated,
     preview: { kind: 'operation', target: relWorkspace(config, path), fields },
     ...(removedText === undefined ? {} : { removedText }),
     targets: destination === undefined ? [path] : [path, destination.intendedTarget],
@@ -1921,7 +1997,9 @@ function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspa
     let destination: NativeStructuralTarget | undefined;
     if (effect.kind === 'move_back') {
       const allowed = await admitted(effect.to);
-      const alias = allowed.target.canonicalTarget === effect.path && process.platform === 'darwin';
+      const alias =
+        allowed.target.canonicalTarget === effect.path &&
+        (process.platform === 'darwin' || process.platform === 'win32');
       if (!alias && (await statIfPresent(effect.to)) !== undefined)
         throw new UndoApplyRefusal('exists now');
       if (allowed.target.parentReal === undefined) throw new UndoApplyRefusal('gone now');
@@ -1951,6 +2029,12 @@ function undoWorkspace(configuration: () => NodeFsCapabilityConfig): UndoWorkspa
       const facts = nativeWriteFailureFacts(failure);
       if (facts?.primary === 'changed' && facts.cleanup === 'not_needed')
         throw new UndoApplyRefusal(effect.kind === 'remove_dir' ? 'not empty' : 'changed since');
+      if (
+        process.platform === 'win32' &&
+        facts?.primary === 'access_denied' &&
+        facts.cleanup === 'not_needed'
+      )
+        throw new UndoApplyRefusal('in use');
       throw failure;
     }
     return effect.kind === 'move_back' ? identity : undefined;
@@ -2095,7 +2179,9 @@ async function prepareWrite(
     let nativePrepared: unknown;
     let preparationOwned = false;
     try {
-      const nativeTarget = target ?? join(deepest, `.relavium-fs-stage-v1.prepare.${randomUUID()}`);
+      const nativeTarget =
+        (before === null ? target : (canonicalTarget ?? target)) ??
+        join(deepest, `.relavium-fs-stage-v1.prepare.${randomUUID()}`);
       nativePrepared =
         before === null
           ? await native.prepareNewMetadata(nativeTarget, initialMask)
@@ -2183,8 +2269,18 @@ async function prepareWrite(
     const undo = config.undo;
     const image = before === null ? undefined : Buffer.from(before.text, 'utf8');
     const output = Buffer.from(after, 'utf8');
+    if (before !== null && target !== undefined && image?.equals(output) === true) {
+      // Recheck the normal native policy without replacing the same file's identity.
+      await executionCreationMask();
+      await assertPreparedSnapshot(target);
+      throwIfAborted(executeSignal);
+      const written = { path: relWorkspace(config, intendedTarget), bytesWritten: output.length };
+      recordNativeFileTouch(written, intendedTarget);
+      return written;
+    }
     let capture: UndoCapture | undefined;
-    let effectStarted = false;
+    let createdParent = false;
+    let publicationStarted = false;
     const createdDirs: UndoDirectory[] = [];
     const plannedDirs =
       undo === undefined || target !== undefined
@@ -2202,16 +2298,21 @@ async function prepareWrite(
         // Presentation has no authority over a native file effect.
       }
     };
-    if (undo !== undefined && afterDigest !== undefined && before?.digest !== afterDigest) {
+    if (undo !== undefined && afterDigest !== undefined) {
       if (before !== null && (before.ino === 0n || before.birthtimeNs <= 0n)) {
         await report({ state: 'uncovered', reason: 'metadata_unverified' });
       } else if (plannedDirs.length > 32) {
         await report({ state: 'uncovered', reason: 'store_full' });
+      } else if (
+        plannedDirs.length > 0 &&
+        (!supportsStructuralChanges(native) || native.makeCheckedDirectory === undefined)
+      ) {
+        await report({ state: 'uncovered', reason: 'metadata_unverified' });
       } else {
         const captured = await undo.begin(
           {
             op: before === null ? 'create' : 'write',
-            path: intendedTarget,
+            path: canonicalTarget ?? intendedTarget,
             ...(before === null
               ? {}
               : {
@@ -2236,6 +2337,7 @@ async function prepareWrite(
     }
     async function createParents(): Promise<void> {
       const { missing } = await missingParentChain(parent);
+      let parentIdentity = capture === undefined ? undefined : undoIdentity(freshAncestor);
       for (const directory of missing.reverse()) {
         throwIfAborted(executeSignal);
         const mask = await executionCreationMask();
@@ -2253,12 +2355,24 @@ async function prepareWrite(
         if ((await realpath(dirname(directory)).catch(() => undefined)) !== expectedParent)
           throw new ToolPreparationError('stale_file');
         let created = false;
+        let witnessed: UndoIdentity | undefined;
         try {
-          await mkdir(directory, { mode: 0o700 });
+          if (parentIdentity === undefined) await mkdir(directory, { mode: 0o700 });
+          else
+            witnessed = await makeNativeDirectory(
+              config,
+              native,
+              join(expectedParent, basename(directory)),
+              parentIdentity,
+              executeSignal,
+            );
           created = true;
-          effectStarted = true;
+          createdParent = true;
         } catch (error) {
-          if (errnoCode(error) !== 'EEXIST') throw error;
+          const nativeFailure = nativeWriteFailureFacts(error);
+          if (nativeFailure?.primary === 'possibly_published') createdParent = true;
+          if (errnoCode(error) !== 'EEXIST' && nativeFailure?.primary !== 'changed') throw error;
+          if ((await statIfPresent(directory))?.isDirectory() !== true) throw error;
         }
         const actual = await realpath(directory);
         executionNativeFloor.assertPath(actual);
@@ -2268,20 +2382,16 @@ async function prepareWrite(
         const info = await lstat(directory, { bigint: true });
         if (!info.isDirectory() || info.isSymbolicLink())
           throw new ToolPreparationError('stale_file');
-        if (created && capture !== undefined) {
-          if (!plannedDirs.includes(actual) || info.ino === 0n || info.birthtimeNs <= 0n) {
-            capture.leaveUnsettled();
-            capture = undefined;
-            await report({ state: 'uncovered', reason: 'metadata_unverified' });
-          } else {
-            createdDirs.push({
-              path: actual,
-              identity: {
-                dev: info.dev.toString(),
-                ino: info.ino.toString(),
-                birthNs: info.birthtimeNs.toString(),
-              },
-            });
+        if (capture !== undefined) {
+          parentIdentity = undoIdentity(info);
+          if (created) {
+            if (
+              witnessed === undefined ||
+              !plannedDirs.includes(actual) ||
+              !sameUndoIdentity(witnessed, parentIdentity)
+            )
+              throw nativeWriteAttentionFailure();
+            createdDirs.push({ path: actual, identity: witnessed });
           }
         }
         try {
@@ -2320,7 +2430,7 @@ async function prepareWrite(
       )
         throw new ToolPreparationError('stale_file');
       throwIfAborted(executeSignal);
-      effectStarted = true;
+      publicationStarted = true;
       const identity = await runNativeStage({
         stageMask,
         adapter: native,
@@ -2359,7 +2469,16 @@ async function prepareWrite(
       return written;
     } catch (error) {
       if (capture !== undefined) {
-        if (effectStarted) capture.leaveUnsettled();
+        const facts = nativeWriteFailureFacts(error);
+        const provenBeforePublication =
+          facts !== undefined &&
+          facts.cleanup !== 'uncertain' &&
+          (facts.primary === 'changed' ||
+            facts.primary === 'unsupported' ||
+            facts.primary === 'access_denied' ||
+            facts.primary === 'cancelled');
+        if (createdParent || (publicationStarted && !provenBeforePublication))
+          capture.leaveUnsettled();
         else await capture.voidBeforeEffect().catch(() => undefined);
       }
       throw error;

@@ -118,9 +118,9 @@ describe('the fields', () => {
     expect(body).toMatch(/Name\s+Relavium chat · the built-in chat agent/u);
     expect(body).toMatch(/Temperature\s+not set/u);
     expect(body).toMatch(/Reasoning effort\s+not set/u);
-    expect(body).toContain(`1 of 13 offered: read_file,`);
-    // Twelve tools are marked, and a mark is never split from its name over two lines.
-    expect(body.split(NOT_WIRED_MARK).length - 1).toBe(12);
+    expect(body).toContain(`1 of 16 offered: read_file,`);
+    // Fifteen tools are marked, and a mark is never split from its name over two lines.
+    expect(body.split(NOT_WIRED_MARK).length - 1).toBe(15);
     expect(body).not.toMatch(/File\s/u);
   });
 

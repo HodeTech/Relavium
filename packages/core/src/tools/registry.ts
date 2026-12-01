@@ -533,6 +533,7 @@ async function dispatch(
   let preparedCommand: PreparedCommand | undefined;
   let preview: ToolPreview | undefined;
   let onDispatchSucceeded: (() => void) | undefined;
+  let onMutation: (() => void) | undefined;
   let primaryFailure = false;
   let outputMapped: unknown;
   let bounded: Awaited<ReturnType<typeof boundForModel>>;
@@ -551,6 +552,7 @@ async function dispatch(
     replayHit = true;
     replayed = asReplayEnvelope(result, outputMapping, def.id);
     onDispatchSucceeded = undefined;
+    onMutation = undefined;
     if (prepared !== undefined) {
       const unused = prepared;
       prepared = undefined;
@@ -612,6 +614,7 @@ async function dispatch(
           prepared,
         );
         onDispatchSucceeded = decision?.onDispatchSucceeded;
+        onMutation = decision?.onMutation;
         if (tier !== undefined) {
           const verdict = await prepareEffect(def, tier, projection, ctx);
           effectDispatched = true;
@@ -660,6 +663,8 @@ async function dispatch(
           }
           await journalDispatchFailure(ctx, def.id, tier, true, cause);
           throw cause;
+        } finally {
+          if (prepared?.didMutate?.() === true) onMutation?.();
         }
         throwIfAborted(ctx, def.id);
         outputMapped = applyOutputMapping(output, outputMapping ?? undefined);

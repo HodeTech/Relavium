@@ -169,6 +169,7 @@ import {
   typingOf,
   visitStep,
   withContent,
+  withArmedChord,
   type PopupControl,
   type PopupFormValues,
   type PopupFrame,
@@ -257,6 +258,8 @@ export interface PopupContext {
   ) => boolean;
   /** Move THIS popup to a step. `false` when it is closed, or the step does not exist. */
   readonly goToStep: (stepIndex: number) => boolean;
+  /** Arm a previously declared confirmation after its review has been read. */
+  readonly armReviewedChord: () => boolean;
   /** Close this popup and optionally report the completed action outside it. */
   readonly close: (notice?: string) => void;
   /** Open a child popup over this one (depth two at most). */
@@ -937,6 +940,8 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
 
   /** Disarm the record's confirmation line: back to the step it came from (closed when it has none), answered by nothing. */
   function disarm(record: FrameRecord): void {
+    if (currentStep(record.frame).spec.chordOnDemand === true)
+      record.frame = withArmedChord(record.frame, false);
     const back = backOf(record.frame.spec, record.frame.stepIndex);
     if (back < 0) {
       closeTop(stack.length - stack.indexOf(record), 'escape');
@@ -1032,6 +1037,21 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         if (live === undefined || stepIndex < 0 || stepIndex >= live.frame.steps.length)
           return false;
         moveTo(live, enterStep(live.frame, stepIndex));
+        return true;
+      },
+      armReviewedChord: () => {
+        const live = top();
+        if (live?.frame.runId !== runId) return false;
+        const { spec, state } = currentStep(live.frame);
+        if (
+          spec.chordOnDemand !== true ||
+          state.chordArmed === true ||
+          state.content.kind !== 'report'
+        )
+          return false;
+        live.frame = withArmedChord(live.frame, true);
+        rearm(live, evidenceNow());
+        publish();
         return true;
       },
       close: (notice) => {

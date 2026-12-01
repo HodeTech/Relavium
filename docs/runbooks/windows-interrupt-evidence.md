@@ -123,6 +123,20 @@ Record exact native build and console results in the [Unit 4 implementation log]
 
 The Skills-specific Windows runtime and console cases await native execution.
 
+## Undo (MVP-5 Unit 6)
+
+Use a disposable NTFS project and operator home. Record the build, process architecture,
+Windows version, terminal, dimensions, color setting and alternate or inline renderer.
+
+| Row | Action | Expected result |
+|---|---|---|
+| 66 | Edit a fixture through the file tool, then open `/undo` in standalone chat and from a chat within Home. Read the plan, advance to confirmation, try an early chord and then deliberately confirm. Repeat in both renderers at 80×24 and 100×30. | The scope sentence is visible and the first chord applies nothing. A deliberate confirmation restores the exact fixture bytes and the popup keeps the completed result until dismissed. |
+| 67 | Move a single-link fixture to a vacant name and undo the move. Repeat with an occupied destination. Request deletion of a fixture whose security profile cannot be recreated. | A checked move keeps the content and moves it back to the original spelling. The occupied destination stays unchanged. A delete without proven metadata equivalence requires fresh Once consent and discloses the missing coverage. |
+| 68 | Open a changed fixture using a second process with an exclusive sharing mode, then check and attempt its revert. Close the handle and repeat. Include a device name and an alternate data stream in separate structural requests. | The locked file is left intact and the refusal is visible. After release, only a checked unchanged file is restored. Device and stream names are refused before mutation. |
+
+The Windows terminal and NTFS cases await native execution. Record outcomes in the
+[MVP-5 implementation log](../roadmap/phases/mvp-5/implementation-log.md).
+
 ## If `Ctrl+C` arrives as a signal
 
 If row 1 ends the process (or prints `^C` and returns to the shell) instead of showing the hint, the console delivered a SIGINT and the raw-mode key never reached the keymap. Record that fact in the register with the terminal and Windows version. Per ADR-0115 §4 the signal path then applies there, and the two hosts end differently. In a **standalone chat** (`relavium chat`, and the plain and `--json` drivers of row 12) the first SIGINT ends the session cooperatively (abort, persist, exit code 4) and a second force-exits. In the **Home**, the chat it hosts included (rows 1 to 5, and the bare `relavium permissions` of row 16, which runs the Home), the Home's own signal lifecycle applies and the process exits `130` (`128 + 2`); the `4` is what a chat ends with, and inside the Home the mode loop consumes it ([home.md](../reference/cli/home.md#signal-lifecycle--exit-codes), [commands.md](../reference/cli/commands.md#exit-codes)). Rows 2 to 9, 15 to 22, 25, 30, 41, 45, 51 to 53, 56 and 57 (the `Esc` and `Ctrl+C` rows that close a screen, a popup or a card, the hosted run's two-press cancel, row 25's two `Ctrl+C` presses on the work page, which open the exit-guard card only as a key and not as a signal, the Runs screen's `Ctrl+C` of rows 30 and 45, the inspection popup's `Ctrl+C` of row 41, and row 42's `Ctrl+C` in the `/run` form opened from `/workflows`) are then expected to differ, and the register notes which ones. It is not a defect in the keymap, but it is a documented platform difference the maintainer decides what to do about.

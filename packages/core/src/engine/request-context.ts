@@ -26,9 +26,11 @@ export type HostNotice =
   | { readonly kind: 'context-ready' }
   | {
       readonly kind: 'undo';
+      readonly turns: number;
       readonly changed: number;
       readonly kept: number;
       readonly paths: readonly string[];
+      readonly keptPaths: readonly string[];
       readonly withheld: number;
       readonly changedSince: boolean;
     };
@@ -97,7 +99,11 @@ export function snapshotRequestContext(capture: RequestContextCapture): RequestC
             .slice(0, 2)
             .map((notice) =>
               notice.kind === 'undo'
-                ? { ...notice, paths: notice.paths.slice(0, 8) }
+                ? {
+                    ...notice,
+                    paths: notice.paths.slice(0, 8),
+                    keptPaths: notice.keptPaths.slice(0, 8),
+                  }
                 : { ...notice },
             ),
         }),
@@ -143,19 +149,28 @@ export function renderHostNotice(notice: HostNotice): string | undefined {
   if (notice.kind === 'context-ready') return '\n\n[Relavium recorded a context observation.]';
   if (notice.kind === 'undo') {
     if (
-      ![notice.changed, notice.kept, notice.withheld].every(
+      ![notice.turns, notice.changed, notice.kept, notice.withheld].every(
         (count) => Number.isSafeInteger(count) && count >= 0,
       )
     )
       return undefined;
-    const paths = notice.paths
-      .slice(0, 8)
-      .filter((path) => /^[A-Za-z0-9._/+@~-]{1,80}$/u.test(path));
-    const withheld = notice.withheld + notice.paths.length - paths.length;
+    const admittedPath = (path: string) =>
+      /^[A-Za-z0-9._/+@~-]{1,80}$/u.test(path) &&
+      !path.startsWith('/') &&
+      !path.split('/').includes('..');
+    const paths = notice.paths.filter(admittedPath).slice(0, 8);
+    const keptPaths = notice.keptPaths.filter(admittedPath).slice(0, 8 - paths.length);
+    const withheld =
+      notice.withheld +
+      notice.paths.length +
+      notice.keptPaths.length -
+      paths.length -
+      keptPaths.length;
     const message = [
-      `The user reverted file-tool changes: ${notice.changed} restored or removed, ${notice.kept} kept${notice.changedSince ? ' because they had changed since' : ''}.`,
-      'Read files again before editing them.',
+      `The user reverted file-tool changes from ${notice.turns} ${notice.turns === 1 ? 'turn' : 'turns'}: ${notice.changed} restored or deleted, ${notice.kept} kept${notice.kept > 0 && notice.changedSince ? ' because they had changed since' : ''}.`,
+      'Files on disk may differ from what you last read or wrote. Read a file again before editing it.',
       ...(paths.length === 0 ? [] : [`Paths: ${paths.join(', ')}.`]),
+      ...(keptPaths.length === 0 ? [] : [`Kept: ${keptPaths.join(', ')}.`]),
       ...(withheld === 0 ? [] : [`${withheld} path(s) withheld.`]),
     ].join(' ');
     return '\n\n[Host notice · undo. ' + message + ']';

@@ -1,7 +1,7 @@
 import { undoDigest } from './files.js';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
-import { appendFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -128,6 +128,10 @@ describe('the workspace-owned undo journal', () => {
       if ('state' in capture) throw new Error(capture.reason);
       await capture.settle({ identity: publicationIdentity, dirs: [] });
     }
+    expect(await journal.coverageForEntry(change)).toEqual({
+      state: 'uncovered',
+      reason: 'store_full',
+    });
     expect(await journal.begin(change, image)).toEqual({
       state: 'uncovered',
       reason: 'store_full',
@@ -141,6 +145,41 @@ describe('the workspace-owned undo journal', () => {
     await expect(stat(join(folder, '1.pre'))).rejects.toHaveProperty('code', 'ENOENT');
     await capture.settle({ identity: publicationIdentity, dirs: [] });
     await journal.close();
+  });
+
+  it('recovers an unreferenced next image and preserves an unresolved reverse image', async () => {
+    const { folder, options, journal, input, before } = await fixture();
+    const image = Buffer.alloc(8 * 1024 * 1024, 0xa7);
+    const large = {
+      ...input,
+      pre: { ...input.pre, bytes: image.length, sha256: undoDigest(image) },
+    };
+    for (let i = 0; i < 2; i++) {
+      const capture = await journal.begin(large, image);
+      if ('state' in capture) throw new Error(capture.reason);
+      await capture.settle({ identity: publicationIdentity, dirs: [] });
+    }
+    await journal.recordRevert({ t: 'revert', v: 1, id: 1, from: 1, at: Date.now() });
+    await journal.recordRevert({
+      t: 'reverse_intent',
+      v: 1,
+      id: 1,
+      n: 2,
+      step: 0,
+      path: input.path,
+    });
+    await journal.close();
+    const orphan = join(folder, '3.pre');
+    await writeFile(orphan, before, { mode: 0o600 });
+    const resumed = new UndoJournal(options);
+    await resumed.openExisting();
+    await expect(stat(orphan)).rejects.toHaveProperty('code', 'ENOENT');
+    expect(await resumed.coverageForEntry(large)).toEqual({
+      state: 'uncovered',
+      reason: 'store_full',
+    });
+    await expect(stat(join(folder, '2.pre'))).resolves.toHaveProperty('size', image.length);
+    await resumed.close();
   });
 
   it.skipIf(process.env['RELAVIUM_UNDO_TIMINGS'] !== '1')(

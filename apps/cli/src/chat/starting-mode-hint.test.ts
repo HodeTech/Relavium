@@ -385,7 +385,7 @@ describe('the first chat in ask says how Relavium asks, in three lines and nothi
       'You started in ask mode. How Relavium asks: every write, command and network call waits for you.',
     );
     expect(modes).toContain('Shift+Tab or /mode changes the mode');
-    expect(modes).toContain('Use /mode to configure the startup default.');
+    expect(modes).toContain('See /mode for command rules and the startup default.');
   });
 
   it('names exactly the chords the approval card itself offers, with what each does', () => {
@@ -401,16 +401,16 @@ describe('the first chat in ask says how Relavium asks, in three lines and nothi
     );
   });
 
-  it('says of the other modes only what their one source says (plan only reads, accept-edits edits unasked, auto asks only about commands)', () => {
-    expect(modes).toContain('plan only reads');
-    expect(modes).toContain('accept-edits applies edits unasked');
-    expect(modes).toContain('auto asks only about commands');
+  it('states the read-only mode and the structural approval rule', () => {
+    expect(modes).toContain('Plan only reads');
+    expect(modes).toContain('accept-edits and auto, edits apply without asking');
+    expect(modes).toContain('Moves, deletes and new folders need undo or approval.');
     // the one source agrees with each clause (a drift in either breaks this)
     expect(MODE_EFFECT.plan.full).toContain('Read-only');
-    expect(MODE_EFFECT['accept-edits'].full).toContain('edits apply without asking');
+    expect(MODE_EFFECT['accept-edits'].full).toContain('Edits apply without asking');
     expect(MODE_EFFECT.auto.full).toContain('Other commands ask unless');
     expect(MODE_EFFECT.auto.full).toContain(
-      'network calls, granted OS actions and MCP tools run unasked',
+      'network, granted OS actions and MCP tools run unasked',
     );
   });
 });

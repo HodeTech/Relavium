@@ -165,8 +165,9 @@ export async function saveUndoImage(
 export async function unlinkUndoImage(
   folder: InstructionStateDirectory,
   entry: number,
+  temporary = false,
 ): Promise<void> {
-  const path = checkedName(folder, `${entry}.pre`);
+  const path = checkedName(folder, `${entry}.pre${temporary ? '.tmp' : ''}`);
   try {
     const seen = await lstat(path, { bigint: true });
     if (!privateFile(seen)) throw denied();

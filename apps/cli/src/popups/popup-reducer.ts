@@ -103,6 +103,8 @@ export interface PopupStep {
    * still counts the steps that led to it (`back`), so it reads `✓ Release ╌╌ ◉ Done`.
    */
   readonly final?: true | undefined;
+  /** A final step whose already authorized work must settle before it can close. */
+  readonly waitForResult?: true | undefined;
   /**
    * The step is a confirmation line answered by its answer key and by nothing else (ADR-0148 §3 and §8): `Ctrl+Y` (the default), or `Enter`
    * (`key: 'enter'`, {@link LineAnswerKey}); it also says `holds: 'chord'`. The key answers it only through the host's chord guard
@@ -120,6 +122,8 @@ export interface PopupStep {
         readonly deny?: string | undefined;
       }
     | undefined;
+  /** A report is reviewed on this step before its confirmation is armed. */
+  readonly chordOnDemand?: true | undefined;
   /**
    * The keys the legend keeps longest when the row does not fit, most important first (a control letter, `Enter`); every other key of the
    * step goes first. The way back is always kept.
@@ -154,6 +158,7 @@ export interface PopupSpec {
 /** The state of one step while the popup is open. */
 export interface PopupStepState {
   readonly content: PopupContent;
+  readonly chordArmed?: true | undefined;
   /** The highlighted row, an index into the rows the filter leaves. */
   readonly selected: number;
   /** The first line of a report that is shown. */
@@ -473,10 +478,12 @@ export function currentStep(frame: PopupFrame): {
   const rowControls = row?.controls;
   const enter = row?.enterVerb ?? state.enter;
   const controls = rowControls ?? state.controls;
-  if (controls === undefined && enter === undefined) return { spec, state };
+  const waitingForArm = spec.chordOnDemand === true && state.chordArmed !== true;
+  if (controls === undefined && enter === undefined && !waitingForArm) return { spec, state };
   return {
     spec: {
       ...spec,
+      ...(waitingForArm ? { chord: undefined, holds: undefined } : {}),
       ...(controls === undefined ? {} : { controls }),
       ...enterOverride(enter),
     },
@@ -885,6 +892,7 @@ export function foldPopupAction(
   pageRows: number,
 ): PopupFold {
   const { spec, state } = currentStep(frame);
+  if (spec.waitForResult === true && state.content.kind === 'loading') return { kind: 'unchanged' };
   // A step that is still loading has nothing to answer: its `Enter`, its controls and its chord do nothing until its content lands.
   const loading = state.content.kind === 'loading';
   switch (action.kind) {
@@ -988,6 +996,8 @@ export function popupLegend(
   locked = false,
 ): PopupLegend {
   const { spec, state } = currentStep(frame);
+  if (spec.waitForResult === true && state.content.kind === 'loading')
+    return { items: [], exit: exitKey.leave('Applying checked changes', []) };
   // The end of a flow is a result: `Enter` and `Esc` both close it, and it names nothing else (a result that is still being read says so).
   if (spec.final === true)
     return { items: [], exit: exitKey.close(POPUP_KEYS.finish, spec.exitVerb ?? 'close') };
@@ -1202,6 +1212,15 @@ export function withContent(
       if (content.kind === 'form') return { ...next, ...formChoices(content, state), offset: 0 };
       return { ...next, selected: selectionAfter(state, next, content), offset: 0 };
     }),
+  };
+}
+
+export function withArmedChord(frame: PopupFrame, armed: boolean): PopupFrame {
+  return {
+    ...frame,
+    steps: frame.steps.map((state, index) =>
+      index === frame.stepIndex ? { ...state, chordArmed: armed ? true : undefined } : state,
+    ),
   };
 }
 

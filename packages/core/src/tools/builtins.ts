@@ -745,7 +745,7 @@ async function prepareStructuralFile(
     preview,
     coverage: prepared.coverage,
     targets: [...new Set([...operands, ...prepared.targets])],
-    didMutate: () => mutated,
+    didMutate: () => prepared.didMutate?.() ?? mutated,
     async dispatch(dispatchCtx) {
       const result = await prepared.execute(dispatchCtx.signal, dispatchCtx.hostCallOptions);
       mutated = !('created' in result) || result.created;

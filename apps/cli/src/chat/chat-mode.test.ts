@@ -573,16 +573,14 @@ describe('the /mode descriptions', () => {
       expect(clause).not.toMatch(/\bask|prompt/iu);
     }
     // The rest of the sentence is unchanged: edits are applied, commands and network still ask.
-    expect(MODE_DESCRIPTION['accept-edits']).toMatch(/Workspace edits run unasked/u);
-    expect(MODE_DESCRIPTION['accept-edits']).toMatch(/Commands, network calls and OS actions ask/u);
+    expect(MODE_DESCRIPTION['accept-edits']).toMatch(/Edits apply without asking/u);
+    expect(MODE_DESCRIPTION['accept-edits']).toMatch(/Commands, network and OS ask/u);
   });
 
   it('says what each mode does and nothing it does not: no plan is drafted in `plan`, and `auto` still asks for a command', () => {
     expect(MODE_DESCRIPTION.plan).toMatch(/cannot write, run commands or use the network/u);
     expect(MODE_DESCRIPTION.plan).not.toMatch(/draft/iu);
-    expect(MODE_DESCRIPTION.auto).toMatch(
-      /Other commands ask unless you already approved that exact command/u,
-    );
+    expect(MODE_DESCRIPTION.auto).toMatch(/Other commands ask unless approved for this chat/u);
   });
 });
 

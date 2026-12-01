@@ -249,6 +249,12 @@ export interface NativeStructuralTarget {
 }
 
 export interface NativeStructuralAdapter extends NativeMetadataWriteAdapter {
+  makeCheckedDirectory?(
+    parent: NativeStructuralParent,
+    component: string,
+    mask: number | undefined,
+    cancellation: unknown,
+  ): Promise<unknown>;
   applyStructuralChange(
     parent: NativeStructuralParent,
     source: string,

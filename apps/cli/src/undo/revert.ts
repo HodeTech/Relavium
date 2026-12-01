@@ -6,6 +6,7 @@ import {
   identitiesMatch,
   knownUndoLineage,
   planUndo,
+  undoLineage,
   type UndoEffect,
   type UndoLineage,
   type UndoPlan,
@@ -27,6 +28,7 @@ export interface UndoResult {
   readonly restored: number;
   readonly deleted: number;
   readonly skipped: number;
+  readonly needsInspection: boolean;
 }
 
 function routes(effect: UndoEffect): string {
@@ -92,6 +94,7 @@ export async function applyUndo(
   let restored = 0;
   let deleted = 0;
   let skipped = 0;
+  let needsInspection = false;
   await journal.recordRevert({ t: 'revert', v: 1, id, from: confirmed.from, at: Date.now() });
 
   const record = (
@@ -145,6 +148,8 @@ export async function applyUndo(
       const identity = await workspace.apply(effect, image);
       return { result: status(effect), ...(identity === undefined ? {} : { identity }) };
     } catch (error) {
+      needsInspection ||=
+        !(error instanceof UndoApplyRefusal) || error.reason === 'needs inspection';
       return {
         result: 'kept',
         why: error instanceof UndoApplyRefusal ? error.reason : 'needs inspection',
@@ -166,6 +171,13 @@ export async function applyUndo(
     } else if (main === 'kept') {
       result = 'kept';
       why = row.why ?? 'failed';
+    } else if (
+      main === 'already_restored' &&
+      row.directories.length === 0 &&
+      row.why !== undefined
+    ) {
+      result = 'kept';
+      why = row.why;
     } else if (typeof main !== 'string') {
       if (typeof original.main === 'string' || routes(original.main) !== routes(main)) {
         result = 'kept';
@@ -190,15 +202,8 @@ export async function applyUndo(
     await record(entry, 0, result, identity, why);
 
     if (result !== 'kept') {
-      if (identity !== undefined && entry.pre !== undefined && result !== 'moved_back') {
-        lineage.push({
-          n: entry.n,
-          path: entry.path,
-          sha256: entry.pre.sha256,
-          pre: entry.pre.identity,
-          actual: identity,
-        });
-      }
+      const proof = undoLineage(entry, result, identity);
+      if (proof !== undefined) lineage.push(proof);
       const approvedDirectories = new Set(original.directories.map(routes));
       for (const [index, directory] of row.directories.entries()) {
         if (!approvedDirectories.has(routes(directory))) {
@@ -247,5 +252,14 @@ export async function applyUndo(
     deleted,
     skipped,
   });
-  return { id, turn: confirmed.from, rows, files: rows.length, restored, deleted, skipped };
+  return {
+    id,
+    turn: confirmed.from,
+    rows,
+    files: rows.length,
+    restored,
+    deleted,
+    skipped,
+    needsInspection,
+  };
 }

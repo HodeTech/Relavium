@@ -812,7 +812,7 @@ function confirmFor(mode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHook {
       };
       if (structuralWrite(request)) {
         if (live?.preview.kind !== 'saved-result')
-          decision = { ...decision, onDispatchSucceeded: noteWrite };
+          decision = { ...decision, onMutation: noteWrite };
       } else {
         noteWrite();
       }

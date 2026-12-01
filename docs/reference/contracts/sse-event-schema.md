@@ -672,15 +672,15 @@ older binary. Its strict read rejects that row as corruption for display as well
 unknown-type skipping does not apply. Upgrade the reader before opening such history. This
 is the accepted ADR-0096 compatibility rule, also applicable to `effect_needs_attention`.
 
-## Proposed context-loaded, undo and cache-accounting events — MVP-5
+## Context-loaded, undo and cache-accounting events — MVP-5
 
 **MVP-5 events.** Two new `session:*` events and two additive optional fields on `cost:updated`. Owned by
 [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) (`session:context_loaded`),
 [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) (`session:undo_applied`) and
-[ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) (the cache fields). ADR-0149 and ADR-0150 are Accepted. ADR-0155 remains Proposed. These events are
+[ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) (the cache fields). These events are
 built by [unit 1](../../roadmap/phases/mvp-5/unit-1-request-foundation.md) (the cache fields and the region),
 [unit 3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md) (the instruction counts) and
-[unit 6](../../roadmap/phases/mvp-5/unit-6-undo.md) (undo) of the [MVP-5 plan](../../roadmap/phases/mvp-5.md). On `development`, `session:context_loaded` and the cache fields are present. The undo event will join the stream in unit 6.
+[unit 6](../../roadmap/phases/mvp-5/unit-6-undo.md) (undo) of the [MVP-5 plan](../../roadmap/phases/mvp-5.md). The undo event is emitted after a completed interactive revert changes the workspace.
 Consumers route by `type` and ignore event variants they do not recognise.
 
 Both events are **lenient**: each is a plain object, an unknown field is stripped rather than refused, and a consumer with a `default` arm

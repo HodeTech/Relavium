@@ -96,6 +96,32 @@ describe('checked structural file tools', () => {
   );
 
   it.skipIf(process.platform === 'win32')(
+    'restores a file edited, moved, and edited again across turns',
+    async () => {
+      const { undo, prepare, prepareWrite, undoWorkspace, workspace } = await fixture();
+      await writeFile(join(workspace, 'first'), 'original');
+      for (const action of [
+        () => prepareWrite({ kind: 'write', path: 'first', content: 'one' }),
+        () => prepare({ kind: 'move', from: 'first', to: 'second' }),
+        () => prepareWrite({ kind: 'write', path: 'second', content: 'two' }),
+        () => prepareWrite({ kind: 'write', path: 'second', content: 'two' }),
+      ]) {
+        undo.nextTurn();
+        const operation = await action();
+        await operation.execute();
+        await operation.release();
+      }
+      const plan = await planUndo(undo.readOnlyIndex, 1, undoWorkspace);
+      expect(plan.rows).toHaveLength(3);
+      const result = await applyUndo(undo, plan, undoWorkspace);
+      expect(result).toMatchObject({ restored: 3, deleted: 0, skipped: 0 });
+      expect(await readFile(join(workspace, 'first'), 'utf8')).toBe('original');
+      await expect(readFile(join(workspace, 'second'))).rejects.toHaveProperty('code', 'ENOENT');
+      await undo.close();
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
     'cleans up only its own empty parents when a created file is already absent',
     async () => {
       const { undo, prepareWrite, undoWorkspace, workspace } = await fixture();

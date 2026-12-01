@@ -27,6 +27,9 @@ mod profile_api;
 mod stage_index;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod structural;
+#[cfg(windows)]
+#[path = "structural_windows.rs"]
+mod structural;
 #[cfg(target_os = "macos")]
 mod undo_sync;
 #[cfg(unix)]

@@ -226,11 +226,11 @@ describe('what is drawn: the grid', () => {
     const heights = new Set(CHAT_MODES.map((mode) => drawn(chat('ask', 'ask'), mode).length));
     expect(heights.size).toBe(1);
     expect(trimmed(drawn(chat('ask', 'ask'), 'auto')).slice(7, -2)).toEqual([
-      ' File edits, network calls, granted OS actions and MCP tools run',
-      ' unasked. A verify command asks once per kind until a file edit',
-      ' pauses it. Other commands ask unless you already approved that',
-      ' exact command or have a fresh Remember grant. Protected file',
-      ' operations are refused.',
+      ' Edits, network, granted OS actions and MCP tools run unasked.',
+      ' Moves, deletes and new folders need undo or approval. Verify',
+      ' commands ask per kind until a file edit pauses the grant. Other',
+      ' commands ask unless approved for this chat or covered by a fresh',
+      ' Remember grant. Protected paths are refused.',
     ]);
   });
 
@@ -384,7 +384,7 @@ describe('the effect under the list without colour: a leading mark carries the w
           );
           expect(coloured.length).toBeLessThanOrEqual(rowCount);
           expect(coloured.map((row) => row.trim()).join(' ')).toContain(
-            'Protected file operations are refused.',
+            mode === 'auto' ? 'Protected paths are refused.' : 'Protected paths refused.',
           );
           // colour on: the amber text alone, no mark (the maintainer's frames)
           expect(coloured[0]).not.toMatch(/^ ! /u);

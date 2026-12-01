@@ -25,7 +25,7 @@ export interface NativePublishedIdentity {
   readonly birthNs: string;
 }
 
-function readPublishedIdentity(value: unknown): NativePublishedIdentity | undefined {
+export function readPublishedIdentity(value: unknown): NativePublishedIdentity | undefined {
   if (
     typeof value !== 'object' ||
     value === null ||

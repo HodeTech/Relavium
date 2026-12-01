@@ -201,7 +201,7 @@ export function contextList(reading: ContextReading): PopupContent {
     });
   }
   if (reading.undo !== undefined) {
-    const { status, files, turns, bytes } = reading.undo;
+    const { status, files, turns, bytes, retentionDays, maxSessionMb } = reading.undo;
     rows.push({
       id: 'undo',
       label: `Undo ${status} · ${turns} turn(s) · ${files} change(s) · ${NUMBER.format(bytes)} saved bytes`,
@@ -210,6 +210,12 @@ export function contextList(reading: ContextReading): PopupContent {
     });
     for (const [index, line] of wrapPopupText(UNDO_SCOPE).entries())
       rows.push({ id: `undo-scope-${index}`, label: line, section: true, enabled: false });
+    rows.push({
+      id: 'undo-retention',
+      label: `Copies kept up to ${retentionDays} days · ${maxSessionMb} MiB per chat`,
+      section: true,
+      enabled: false,
+    });
   }
   if (reading.environment !== undefined)
     rows.push({

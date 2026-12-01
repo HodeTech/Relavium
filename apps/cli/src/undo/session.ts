@@ -17,6 +17,8 @@ export interface UndoTurn {
   readonly at: number;
   readonly count: number;
   readonly released: boolean;
+  readonly operations: ReadonlyMap<string, number>;
+  readonly label?: string;
 }
 
 type QueuedNote = { readonly id: number; readonly notice: Extract<HostNotice, { kind: 'undo' }> };
@@ -24,10 +26,14 @@ type QueuedNote = { readonly id: number; readonly notice: Extract<HostNotice, { 
 /** The session owns one store and one local, user-started command port. */
 export class ChatUndo {
   readonly journal: UndoJournal;
+  private readonly options: UndoJournalOptions;
   #applying: Promise<UndoResult> | undefined;
   #workspace: UndoWorkspace | undefined;
+  #prompt: string | undefined;
+  readonly #labels = new Map<number, string>();
 
-  constructor(private readonly options: UndoJournalOptions) {
+  constructor(options: UndoJournalOptions) {
+    this.options = options;
     this.journal = new UndoJournal(options);
   }
 
@@ -37,6 +43,10 @@ export class ChatUndo {
 
   get enabled(): boolean {
     return this.options.config.enabled;
+  }
+
+  preparePromptLabel(prompt: string | undefined): void {
+    this.#prompt = prompt?.trim().split(/\s+/u, 7).join(' ').slice(0, 80);
   }
 
   startSweep(): void {
@@ -60,6 +70,9 @@ export class ChatUndo {
       files: live.length,
       turns: new Set(live.map(({ intent }) => intent.u)).size,
       bytes: live.reduce((total, { intent }) => total + (intent.pre?.bytes ?? 0), 0),
+      maxSessionMb: this.options.config.maxSessionMb,
+      maxStoreMb: this.options.config.maxStoreMb,
+      retentionDays: this.options.config.retentionDays,
     };
   }
 
@@ -80,11 +93,16 @@ export class ChatUndo {
     for (const { intent, settled } of ledger.entries.values()) {
       if (settled === 'void' || ledger.retired.has(intent.n)) continue;
       const earlier = turns.get(intent.u);
+      const operations = new Map(earlier?.operations);
+      operations.set(intent.op, (operations.get(intent.op) ?? 0) + 1);
+      const label = this.#labels.get(intent.u);
       turns.set(intent.u, {
         turn: intent.u,
         at: earlier?.at ?? intent.at,
         count: (earlier?.count ?? 0) + 1,
         released: intent.u <= ledger.releasedThrough,
+        operations,
+        ...(label === undefined ? {} : { label }),
       });
     }
     return [...turns.values()].reverse();
@@ -114,6 +132,9 @@ export class ChatUndo {
   }
 
   async firstTeachingNotice(): Promise<boolean> {
+    const turn = this.journal.readOnlyIndex.turn;
+    if (turn > 0 && this.#prompt !== undefined && !this.#labels.has(turn))
+      this.#labels.set(turn, this.#prompt);
     if (this.journal.readOnlyIndex.notice) return false;
     await this.journal.recordRevert({ t: 'notice', v: 1 });
     return true;
@@ -125,26 +146,36 @@ export class ChatUndo {
       const done = revert.finished;
       if (done === undefined || revert.told || done.restored + done.deleted === 0) continue;
       const kept = [...revert.results.values()].filter((row) => row.result === 'kept');
-      const unique = new Set<string>();
-      let withheld = 0;
-      for (const n of new Set([...revert.results.values()].map((row) => row.n))) {
-        const entry = ledger.entries.get(n)?.intent;
-        if (entry === undefined) continue;
-        const path = this.displayPath(entry.path);
-        if (unique.size >= 8 || isAbsolute(path) || !/^[A-Za-z0-9._/+@~-]{1,80}$/u.test(path)) {
-          withheld++;
-        } else {
-          unique.add(path);
+      const changed = [...revert.results.values()].filter(
+        (row) => row.result !== 'kept' && row.result !== 'already_restored',
+      );
+      const turns = new Set<number>();
+      const pathsFor = (rows: readonly { n: number; step: number }[]) => {
+        const paths = new Set<string>();
+        for (const row of rows) {
+          const entry = ledger.entries.get(row.n)?.intent;
+          if (entry === undefined) continue;
+          turns.add(entry.u);
+          const path = revert.steps.get(`${row.n}:${row.step}`)?.path ?? entry.path;
+          paths.add(this.displayPath(path));
         }
-      }
+        return [...paths];
+      };
+      const paths = pathsFor(changed);
+      const keptPaths = pathsFor(kept);
+      const safe = (path: string) => !isAbsolute(path) && /^[A-Za-z0-9._/+@~-]{1,80}$/u.test(path);
+      const shown = paths.filter(safe).slice(0, 8);
+      const shownKept = keptPaths.filter(safe).slice(0, 8 - shown.length);
       return {
         id,
         notice: {
           kind: 'undo',
+          turns: turns.size,
           changed: done.restored + done.deleted,
           kept: done.skipped,
-          paths: [...unique],
-          withheld,
+          paths: shown,
+          keptPaths: shownKept,
+          withheld: paths.length + keptPaths.length - shown.length - shownKept.length,
           changedSince: kept.length > 0 && kept.every((row) => row.why === 'changed since'),
         },
       };

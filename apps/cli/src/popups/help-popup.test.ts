@@ -195,6 +195,7 @@ const STANDALONE_COMMANDS = [
   'compact',
   'cost',
   'details',
+  'undo',
   'agent',
   'skills',
   'workflows',

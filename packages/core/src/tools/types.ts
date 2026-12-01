@@ -326,6 +326,8 @@ export interface FsPreparedStructural {
   readonly targets: readonly string[];
   /** Checked UTF-8 delete preview, private to the interactive review. */
   readonly removedText?: string;
+  /** Trusted host evidence that a structural effect happened or could have happened. */
+  didMutate?(): boolean;
   execute(signal?: AbortSignalLike, options?: ToolHostCallOptions): Promise<FsStructuralResult>;
   release(): void | Promise<void>;
 }
@@ -334,7 +336,7 @@ export interface ToolPreparedCall<Result = unknown> {
   readonly preview: ToolPreview;
   readonly coverage?: UndoCoverage;
   readonly targets?: readonly string[];
-  /** The successful structural call actually changed the filesystem. */
+  /** Trusted host evidence of structural effects, independent of delivery. */
   readonly didMutate?: () => boolean;
   dispatch(ctx: ToolDispatchContext): Promise<Result>;
   release(): void | Promise<void>;
@@ -666,6 +668,8 @@ export type ToolApprovalDecision =
       /** Commit a provisional mutation grant only after a real, successful non-replay call.
        * Saved-result delivery never invokes this callback; previews/observers carry no authority. */
       readonly onDispatchSucceeded?: () => void;
+      /** Invalidate host authority after a checked structural effect even when delivery fails. */
+      readonly onMutation?: () => void;
     }
   | {
       readonly outcome: 'reject';

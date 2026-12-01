@@ -108,6 +108,31 @@ pub struct PublishedIdentity {
 }
 
 #[napi(object)]
+pub struct StructuralParent {
+    pub path: String,
+    pub dev: String,
+    pub ino: String,
+    pub birth_ns: String,
+}
+
+#[napi(object)]
+pub struct StructuralObject {
+    pub dev: String,
+    pub ino: String,
+    pub birth_ns: String,
+    pub size: String,
+    pub mtime_ns: String,
+    pub ctime_ns: String,
+}
+
+#[napi(object)]
+pub struct StructuralTarget {
+    pub parent: StructuralParent,
+    pub name: String,
+    pub case_only: bool,
+}
+
+#[napi(object)]
 pub struct UndoMetadataProfile {
     pub uid: u32,
     pub gid: u32,
@@ -134,7 +159,7 @@ impl From<&UndoMetadataProfile> for crate::profile_api::UndoCreationProfile {
     }
 }
 
-fn published_identity(file: &File) -> Option<PublishedIdentity> {
+pub(crate) fn published_identity(file: &File) -> Option<PublishedIdentity> {
     let identity = CurrentProfile::identity(file).ok()?;
     let birth_ns = file
         .metadata()

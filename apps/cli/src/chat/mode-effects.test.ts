@@ -47,10 +47,10 @@ describe('the effects', () => {
       'Read-only: nothing is changed; the agent cannot write, run commands or use the network.',
     );
     expect(MODE_EFFECT['accept-edits'].full).toBe(
-      'Workspace edits run unasked. Moves, deletes and new folders ask unless undo covers them. Commands, network calls and OS actions ask unless a session approval or live verify grant applies. Protected file operations are refused.',
+      'Edits apply without asking. Moves, deletes and folders need undo or approval. Commands, network and OS ask unless approved in this chat or by live verify. Protected paths refused.',
     );
     expect(MODE_EFFECT.auto.full).toBe(
-      'File edits, network calls, granted OS actions and MCP tools run unasked. Moves, deletes and new folders ask unless undo covers them. A verify command asks once per kind until a file edit pauses it. Other commands ask unless you already approved that exact command or have a fresh Remember grant. Protected file operations are refused.',
+      'Edits, network, granted OS actions and MCP tools run unasked. Moves, deletes and new folders need undo or approval. Verify commands ask per kind until a file edit pauses the grant. Other commands ask unless approved for this chat or covered by a fresh Remember grant. Protected paths are refused.',
     );
   });
 
@@ -191,13 +191,11 @@ describe('the sentences follow the policy: each class of action, through the rea
     for (const word of ['cannot write', 'run commands', 'use the network'])
       expect(MODE_EFFECT.plan.full, word).toContain(word);
     // accept-edits: the file edit is the one class without a card, and the other three still ask.
-    expect(MODE_EFFECT['accept-edits'].full).toContain('Workspace edits run unasked');
-    expect(MODE_EFFECT['accept-edits'].full).toContain(
-      'Commands, network calls and OS actions ask',
-    );
+    expect(MODE_EFFECT['accept-edits'].full).toContain('Edits apply without asking');
+    expect(MODE_EFFECT['accept-edits'].full).toContain('Commands, network and OS ask');
     // auto: a file edit, a network call and an OS action are unasked; the command is the one that still asks.
     expect(MODE_EFFECT.auto.full).toContain(
-      'File edits, network calls, granted OS actions and MCP tools run unasked',
+      'Edits, network, granted OS actions and MCP tools run unasked',
     );
     expect(MODE_EFFECT.auto.full).toContain('Other commands ask unless');
   });

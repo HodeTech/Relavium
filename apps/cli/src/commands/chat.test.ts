@@ -1390,7 +1390,7 @@ describe('chatCommand', () => {
     // The zero-config model is the starter table's Anthropic entry since MVP-11 unit 6 (ADR-0146 §6, ruled: Haiku 5.5).
     expect(out).toMatch(new RegExp(`Model\\s+${DEFAULT_CHAT_MODEL}`, 'u'));
     // A headless chat has no question card, so the grant's `ask_user` is not offered and the notice says so (the count leads).
-    expect(out).toMatch(/Tools\s+8 of 13 offered:/u);
+    expect(out).toMatch(/Tools\s+8 of 16 offered:/u);
     expect(out).toContain(`ask_user ${NOT_WIRED_MARK}`);
     expect(out).toContain(`propose_note ${NOT_WIRED_MARK}`);
     expect(out).toContain(`recall_note ${NOT_WIRED_MARK}`);

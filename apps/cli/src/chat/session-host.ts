@@ -606,8 +606,7 @@ function buildSessionRuntime(
     opts.oneShot === true ||
     opts.operatorHomeDir === undefined ||
     opts.toolHost !== undefined ||
-    opts.undoConfig === undefined ||
-    process.platform === 'win32'
+    opts.undoConfig === undefined
       ? undefined
       : new ChatUndo({
           home: opts.operatorHomeDir,

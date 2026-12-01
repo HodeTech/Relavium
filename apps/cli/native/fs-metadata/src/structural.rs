@@ -11,38 +11,16 @@ use napi::bindgen_prelude::{AsyncTask, Buffer, External};
 use napi::{Env, Result, Task};
 use napi_derive::napi;
 
-use crate::common::{native_error, Cancellation, UndoMetadataProfile};
+use crate::common::{
+    native_error, published_identity, Cancellation, PublishedIdentity, StructuralObject,
+    StructuralParent, StructuralTarget, UndoMetadataProfile,
+};
 use crate::profile_api::{NativeFailure, Profile};
 
 #[cfg(target_os = "linux")]
 use crate::linux::LinuxProfile as CurrentProfile;
 #[cfg(target_os = "macos")]
 use crate::macos::MacosProfile as CurrentProfile;
-
-#[napi(object)]
-pub struct StructuralParent {
-    pub path: String,
-    pub dev: String,
-    pub ino: String,
-    pub birth_ns: String,
-}
-
-#[napi(object)]
-pub struct StructuralObject {
-    pub dev: String,
-    pub ino: String,
-    pub birth_ns: String,
-    pub size: String,
-    pub mtime_ns: String,
-    pub ctime_ns: String,
-}
-
-#[napi(object)]
-pub struct StructuralTarget {
-    pub parent: StructuralParent,
-    pub name: String,
-    pub case_only: bool,
-}
 
 fn matches_identity(meta: &Metadata, dev: &str, ino: &str, birth_ns: &str) -> bool {
     let birth = meta
@@ -138,6 +116,69 @@ fn failure() -> NativeFailure {
         Some(libc::EPERM | libc::EACCES) => NativeFailure::AccessDenied,
         _ => NativeFailure::Unsupported,
     }
+}
+
+pub struct DirectoryTask {
+    parent: StructuralParent,
+    component: String,
+    mask: Option<u32>,
+    cancelled: Cancellation,
+}
+
+impl DirectoryTask {
+    fn apply(&self) -> std::result::Result<PublishedIdentity, NativeFailure> {
+        let parent = check_parent(&self.parent)?;
+        let policy = CurrentProfile::capture_parent(&parent, self.mask)?;
+        let child = name(&self.component)?;
+        let _ = check_parent(&self.parent)?;
+        CurrentProfile::recheck_parent(&policy, &parent, self.mask)?;
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(NativeFailure::Cancelled);
+        }
+        if unsafe { libc::mkdirat(parent.as_raw_fd(), child.as_ptr(), 0o700) } != 0 {
+            return Err(failure());
+        }
+        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        let held = unsafe { libc::openat(parent.as_raw_fd(), child.as_ptr(), flags) };
+        if held < 0 {
+            return Err(NativeFailure::PossiblyPublished);
+        }
+        let file = unsafe { File::from_raw_fd(held) };
+        let current = file
+            .metadata()
+            .map_err(|_| NativeFailure::PossiblyPublished)?;
+        check_route(&parent, &child, &current).map_err(|_| NativeFailure::PossiblyPublished)?;
+        check_parent(&self.parent).map_err(|_| NativeFailure::PossiblyPublished)?;
+        published_identity(&file).ok_or(NativeFailure::PossiblyPublished)
+    }
+}
+
+impl Task for DirectoryTask {
+    type Output = PublishedIdentity;
+    type JsValue = PublishedIdentity;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        self.apply().map_err(native_error)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[napi]
+pub fn make_checked_directory(
+    parent: StructuralParent,
+    component: String,
+    mask: Option<u32>,
+    cancellation: External<Cancellation>,
+) -> AsyncTask<DirectoryTask> {
+    AsyncTask::new(DirectoryTask {
+        parent,
+        component,
+        mask,
+        cancelled: Arc::clone(cancellation.as_ref()),
+    })
 }
 
 pub struct StructuralTask {

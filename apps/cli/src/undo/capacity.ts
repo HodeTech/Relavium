@@ -32,6 +32,28 @@ export function readUndoCharges(root: InstructionStateDirectory): Record<string,
   );
 }
 
+export function hasUndoCapacity(
+  root: InstructionStateDirectory,
+  bytes: number,
+  limit: number,
+): boolean {
+  if (bytes === 0) return true;
+  const total = Object.values(readUndoCharges(root)).reduce((sum, size) => sum + size, bytes);
+  return Number.isSafeInteger(total) && total <= limit;
+}
+
+/** The session owner has removed every proven unreferenced image before adjusting its charge. */
+export function reconcileUndoCharge(owner: UndoOwnership, session: string, retained: number): void {
+  withUndoRootClaim(owner.root, () => {
+    owner.assert();
+    const sessions = readUndoCharges(owner.root);
+    if ((sessions[session] ?? 0) === retained) return;
+    if (retained === 0) delete sessions[session];
+    else sessions[session] = retained;
+    if (!publishUndoCharges(owner.root, sessions)) throw new Error('Undo accounting is full.');
+  });
+}
+
 /** The caller holds the root claim. Reserve in the kernel before allowing image bytes to be written. */
 export function publishUndoCharges(
   root: InstructionStateDirectory,

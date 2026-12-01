@@ -1,5 +1,6 @@
 import { UNDO_SCOPE } from '../undo/session.js';
 import type { UndoPlan } from '../undo/plan.js';
+import { glyph } from '../render/tui/glyphs.js';
 
 import { CHORD_REFUSAL_PHRASE } from './chord-refusal.js';
 import type { PopupContent } from './frame-model.js';
@@ -10,17 +11,20 @@ import type { ReportOpenRequest } from './report-port.js';
 import type { UndoPort } from './undo-port.js';
 
 const CHECK = 0;
-const REVIEW = 1;
-const CONFIRM = 2;
-const DONE = 3;
+const CONFIRM = 1;
+const DONE = 2;
 const LOADING: PopupContent = { kind: 'loading', what: 'Reading undo history' };
+const TURN_TIME = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+const OPERATIONS = new Map([
+  ['write', 'edited'], ['create', 'new'], ['move', 'moved'], ['delete', 'deleted'], ['mkdir', 'folders'],
+]);
 
 export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): PopupOpenResult {
   const owner = request.port.workOwner;
   const pause = request.yieldToLoop ?? macrotask;
   const session = port.session;
   let plan: UndoPlan | undefined;
-  let nonce = 0;
+  let checking: AbortController | undefined;
   let applying = false;
 
   const failure = (context: PopupContext, step: number, what: string) => {
@@ -39,21 +43,26 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
       origin: request.origin,
       steps: [
         { name: 'Check', content: LOADING, enter: 'check changes' },
-        { name: 'Confirm', content: LOADING, enter: 'review confirmation', back: CHECK },
         {
           name: 'Confirm',
           content: LOADING,
+          enter: 'prepare confirmation',
+          chordOnDemand: true,
           holds: 'chord',
           back: CHECK,
           chord: { verb: 'revert files', deny: 'keep files' },
         },
-        { name: 'Done', content: LOADING, back: CONFIRM, final: true, enter: 'close' },
+        { name: 'Done', content: LOADING, back: CONFIRM, final: true, waitForResult: true },
       ],
     },
     {
       enter: (context, row) => {
         if (applying) return;
-        if (context.stepIndex() === REVIEW && plan !== undefined) {
+        if (context.stepIndex() === CONFIRM && plan !== undefined) {
+          if (!context.reportRead()) {
+            context.notify('Scroll through the whole undo plan before confirming.');
+            return;
+          }
           const changes = plan.rows.filter(
             (item) =>
               item.main !== 'kept' &&
@@ -67,23 +76,26 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
               ...wrapPopupText(UNDO_SCOPE),
             ],
           });
-          context.goToStep(CONFIRM);
+          context.armReviewedChord();
           return;
         }
         if (context.stepIndex() !== CHECK || row === undefined || row.enabled === false) return;
         const turn = Number(row.id);
         if (!Number.isSafeInteger(turn) || turn < 1) return;
         plan = undefined;
-        const selected = ++nonce;
-        context.setContent(REVIEW, { kind: 'loading', what: 'Checking current files' }, [], false);
-        context.goToStep(REVIEW);
+        checking?.abort();
+        const activeCheck = new AbortController();
+        checking = activeCheck;
+        const signal = AbortSignal.any([activeCheck.signal, context.signal]);
+        context.setContent(CONFIRM, { kind: 'loading', what: 'Checking current files' }, [], false);
+        context.goToStep(CONFIRM);
         startPopupWork(
           owner,
           async () => {
             await pause();
-            if (context.signal.aborted || selected !== nonce) return;
-            const result = await session.preview(turn, context.signal);
-            if (context.signal.aborted || selected !== nonce) return;
+            if (signal.aborted) return;
+            const result = await session.preview(turn, signal);
+            if (signal.aborted) return;
             plan = result;
             const lines = result.rows.flatMap(({ entry, main, directories, why }) => {
               const label =
@@ -95,15 +107,14 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
               );
             });
             context.setContent(
-              REVIEW,
-              { kind: 'report', lines: [...wrapPopupText(UNDO_SCOPE), '', ...lines] },
+              CONFIRM,
+              { kind: 'report', page: true, lines: [...wrapPopupText(UNDO_SCOPE), '', ...lines] },
               [],
-              result.rows.length === 0 ? false : 'review confirmation',
+              result.rows.length === 0 ? false : 'prepare confirmation',
             );
           },
           () => {
-            if (!context.signal.aborted && selected === nonce)
-              failure(context, REVIEW, 'The undo plan could not be checked.');
+            if (!signal.aborted) failure(context, CONFIRM, 'The undo plan could not be checked.');
           },
         );
       },
@@ -124,13 +135,15 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
             port.applied(result);
             done(context, {
               kind: 'report',
+              page: true,
               lines: [
                 `${result.restored} restored · ${result.deleted} removed · ${result.skipped} kept`,
                 ...result.rows.flatMap((row) =>
                   wrapPopupText(
-                    `${scrubPopupText(session.displayPath(row.entry.path))} · ${row.status.replaceAll('_', ' ')}${row.why === undefined ? '' : ` · ${row.why}`}`,
+                    `${glyph(row.status === 'kept' ? 'held' : 'completed')} ${row.status.replaceAll('_', ' ')} · ${scrubPopupText(session.displayPath(row.entry.path))}${row.why === undefined ? '' : ` · ${row.why}`}${row.entry.op === 'delete' && row.status === 'restored' ? ' · verified permissions' : ''}`,
                   ),
                 ),
+                ...(result.needsInspection ? ['Check changes marked for inspection before retrying.'] : []),
               ],
             });
           },
@@ -148,8 +161,9 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
         context.notify(`Nothing reverted: ${CHORD_REFUSAL_PHRASE[reason]}.`),
       chordDenied: (context) => context.notify('Nothing reverted.'),
       stepChanged: (_context, from) => {
-        if (from === REVIEW || from === CONFIRM) {
-          nonce++;
+        if (from === CONFIRM) {
+          checking?.abort();
+          checking = undefined;
           plan = undefined;
         }
       },
@@ -172,7 +186,7 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
           CHECK,
           {
             kind: 'report',
-            lines: [...wrapPopupText(UNDO_SCOPE), '', 'No recorded file changes in this chat yet.'],
+            lines: [...wrapPopupText(UNDO_SCOPE), '', "No file changes by the agent's tools in this session yet."],
           },
           [],
           false,
@@ -183,7 +197,9 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
         kind: 'list',
         rows: turns.map((item) => ({
           id: String(item.turn),
-          label: `#${item.turn} · ${item.count} change(s)`,
+          label: `#${item.turn} · ${TURN_TIME.format(item.at)} · ${item.count} ${item.count === 1 ? 'change' : 'changes'}`,
+          detail: [...item.operations].map(([op, count]) => `${count} ${OPERATIONS.get(op) ?? op}`).join(' · ') +
+            (item.label === undefined ? '' : ` · ${scrubPopupText(item.label)}`),
           enabled: !item.released,
           ...(item.released ? { reason: 'no longer undoable (size)' } : {}),
           effect: `Choosing turn #${item.turn} includes all later recorded turns. ${UNDO_SCOPE}`,

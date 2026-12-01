@@ -113,7 +113,7 @@ fn wide(path: &OsStr) -> Result<Vec<u16>, NativeFailure> {
     value.push(0);
     Ok(value)
 }
-fn component(name: &OsStr) -> Result<(), NativeFailure> {
+pub(crate) fn component(name: &OsStr) -> Result<(), NativeFailure> {
     let value: Vec<u16> = name.encode_wide().collect();
     if value.is_empty()
         || value.len() > 255
@@ -157,7 +157,7 @@ fn reopen(file: &File, access: u32) -> Result<File, NativeFailure> {
     }
     Ok(unsafe { File::from_raw_handle(result) })
 }
-fn info(file: &File) -> Result<BY_HANDLE_FILE_INFORMATION, NativeFailure> {
+pub(crate) fn info(file: &File) -> Result<BY_HANDLE_FILE_INFORMATION, NativeFailure> {
     let mut value = BY_HANDLE_FILE_INFORMATION::default();
     if unsafe { GetFileInformationByHandle(handle(file), &mut value) } == 0 {
         return Err(failure());
@@ -217,7 +217,7 @@ fn ntfs(file: &File) -> Result<(), NativeFailure> {
     }
     Ok(())
 }
-fn path_for(file: &File) -> Result<PathBuf, NativeFailure> {
+pub(crate) fn path_for(file: &File) -> Result<PathBuf, NativeFailure> {
     let mut value = vec![0u16; PATH_LIMIT];
     let length = unsafe {
         GetFinalPathNameByHandleW(
@@ -882,7 +882,12 @@ struct RenameContext<'a> {
     iosb: Box<IO_STATUS_BLOCK>,
 }
 
-fn rename(stage: &File, parent: &File, target: &OsStr, replace: bool) -> Result<(), NativeFailure> {
+pub(crate) fn rename(
+    stage: &File,
+    parent: &File,
+    target: &OsStr,
+    replace: bool,
+) -> Result<(), NativeFailure> {
     component(target)?;
     ntfs(stage)?;
     ntfs(parent)?;
