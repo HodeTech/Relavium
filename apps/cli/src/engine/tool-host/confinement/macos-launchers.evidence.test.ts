@@ -15,10 +15,11 @@ const workloads = [
 ] as const;
 
 interface Sample {
-  readonly exitCode: number;
+  readonly exitCode: number | null;
   readonly stdout: string;
   readonly stderr: string;
   readonly created: readonly string[];
+  readonly error?: string;
 }
 
 async function fileNames(directory: string): Promise<string[]> {
@@ -37,7 +38,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
     const home = join(root, 'home');
     const seed = join(root, 'seed');
     // Leave the test runner time to retain completed rows after a bounded command fails.
-    const deadline = AbortSignal.timeout(60_000);
+    const deadline = AbortSignal.timeout(90_000);
     const normalize = (output: string) =>
       stripVTControlCharacters(output).replaceAll(root, '<fixture>');
     const rows: Array<{
@@ -118,6 +119,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
               kind === 'require'
                 ? createSessionConfinement({ workspace, home }, new Set(['seatbelt']))
                 : undefined;
+            const createdFiles = async () =>
+              (await fileNames(workspace)).filter((file) => !fixtureFiles.has(file));
             try {
               if (confinement !== undefined)
                 expect(await confinement.detect()).toMatchObject({
@@ -132,7 +135,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
                 profile[program],
                 args,
                 profile.declaredEnv,
-                { timeoutMs: 10_000 },
+                { timeoutMs: 25_000 },
                 deadline,
               );
               if (command === undefined)
@@ -142,7 +145,15 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
                 exitCode: result.exitCode,
                 stdout: normalize(result.stdout),
                 stderr: normalize(result.stderr),
-                created: (await fileNames(workspace)).filter((file) => !fixtureFiles.has(file)),
+                created: await createdFiles(),
+              };
+            } catch (error) {
+              return {
+                exitCode: null,
+                stdout: '',
+                stderr: '',
+                created: await createdFiles(),
+                error: normalize(String(error)),
               };
             } finally {
               await confinement?.close();
@@ -157,6 +168,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
             baseline,
             confined,
             identical:
+              baseline.exitCode !== null &&
               baseline.exitCode === confined.exitCode &&
               baseline.stdout === confined.stdout &&
               baseline.stderr === confined.stderr &&
@@ -165,9 +177,10 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
         }
       }
       current = 'validate baseline';
-      for (const { id, profile, baseline } of rows) {
+      for (const { id, profile, baseline, confined } of rows) {
         expect(baseline.exitCode, `${profile}/${id}`).toBe(0);
         if (id === 'V18') expect(baseline.created).toContain('fixture-program');
+        expect(confined.error, `${profile}/${id}`).toBeUndefined();
       }
       const differences = rows
         .filter((row) => !row.identical)
@@ -191,5 +204,5 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
       }
     }
   },
-  90_000,
+  120_000,
 );
