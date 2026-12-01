@@ -198,7 +198,7 @@ flowchart TD
 | 0152 | [Skills are a catalog the model and the user can open](0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) | Accepted | 2026-11-29 |
 | 0153 | [Relavium keeps project notes and global notes, as files the operator owns, with the model's text tied to a quote of the user's own words](0153-relavium-keeps-project-and-global-notes.md) | Accepted | 2026-11-29 |
 | 0154 | [The policy of asking in `auto` — command classes, a session grant for a kind, typed git inspection and a decision record](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) | Accepted | 2026-11-29 |
-| 0155 | [File changes made by the agent's file tools are snapshotted and can be undone](0155-file-changes-are-snapshotted-and-can-be-undone.md) | Proposed | 2026-11-29 |
+| 0155 | [File changes made by the agent's file tools are snapshotted and can be undone](0155-file-changes-are-snapshotted-and-can-be-undone.md) | Accepted | 2026-12-01 |
 | 0156 | [Commands run confined by the operating system where it can, and the product says when it cannot](0156-commands-run-confined-by-the-operating-system-where-it-can.md) | Proposed | 2026-11-29 |
 | 0157 | [Input typed ahead is queued, and it never answers a card](0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) | Proposed | 2026-11-29 |
 | 0158 | [A second model may approve what `auto` would ask, and can never refuse or grant](0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) | Proposed | 2026-11-29 |

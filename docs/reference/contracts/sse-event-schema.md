@@ -698,7 +698,7 @@ Consumers treat the event as optional.
 | `type` | Meaning | Key payload fields |
 | --- | --- | --- |
 | `session:context_loaded` | The model-facing [context region](agent-session-spec.md#proposed-context-region-tail-observation-and-session-events--mvp-5) was rebuilt for this session: how much of each kind was loaded, cut, skipped or accepted, and how large it is. Emitted after a build, reload or change in the fitted region. | `instructions`, `rules`, `skills`, `notes`, `environment`, `totalTokens` |
-| `session:undo_applied` | An `/undo` finished: how many files it considered and what it did to them. Once per completed undo. | `turn`, `files`, `restored`, `deleted`, `skipped` |
+| `session:undo_applied` | An `/undo` finished: how many files it considered and what it did to them. Once per completed undo that changed the filesystem. | `turn`, `files`, `restored`, `deleted`, `skipped` |
 
 ```ts
 interface SessionContextLoadedEvent extends BaseSessionEvent {
@@ -799,7 +799,7 @@ Each is a proposal of the drafting pass, not a maintainer ruling.
 1. Both new events parse with an unknown field stripped, reject a negative or non-integer figure and a `consent` outside the closed set, and
    are accepted by the combined run-or-session schema; both names are in `SESSION_EVENT_TYPES`; the persister's exhaustive switch names both.
 2. **Content-free:** a canary string in an instruction file, a note, a skill name and a file path appears in neither serialised event.
-3. `restored + skipped ≤ files` and `files ≤ restored + deleted + skipped` hold for every `session:undo_applied` a test can provoke (an undo with a conflict, with a created file,
+3. `restored + skipped ≤ files` holds for every `session:undo_applied` a test can provoke (including an undo with an already-restored entry, a conflict, a created file,
    with a deleted file).
 4. `cost:updated`: an event from before this change still parses; a scripted two-request session shows `cacheReadTokens` on the second request
    and none on a provider that reports none; an explicit `0` stays `0`, an unreported class stays absent.

@@ -168,3 +168,5 @@ survey recorded in
 `plan` to enter the operator's private inbox. The tool and local notice identify it as pending.
 Specific operator approval is required before it becomes eligible for model context. The mode
 continues to refuse governed writes and other governed actions under this ADR.
+
+> **Amended 2026-12-01 by [ADR-0155](0155-file-changes-are-snapshotted-and-can-be-undone.md).** In ask, structural file operations require fresh Once approval. Accept-edits and auto run a structural call without a card only with verified coverage. Uncovered structural calls require fresh Once approval in each write-capable mode. Protected file paths are refused before approval; instruction paths still require their specific approval.

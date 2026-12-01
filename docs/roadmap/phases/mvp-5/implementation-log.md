@@ -1099,3 +1099,38 @@ Windows native terminal and filesystem verification remains in the runbook.
 
 The unit is locally accepted. Undo is next and its design remains subject to
 the maintainer's ADR-0155 approval.
+
+## U6 design review
+
+**2026-12-01.** The maintainer supplied three reviews of ADR-0155 and its unit plan and authorized
+acceptance after reconciliation. The [decision](../../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md)
+is Accepted. [Unit 6](unit-6-undo.md) remains unshipped. One integrated review unit retains the two
+fresh review rounds and the separate D64 security sitting.
+
+- **Coverage and approval:** The scope line mentions the saved-snapshot condition. The filesystem
+  floor refuses protected paths before approval. A structural call in ask and any uncovered
+  structural call takes a fresh Once approval. Both move endpoints receive the instruction and
+  protected-path checks. No-op mkdir does not advance write marks. Existing exact command grants
+  and command classification follow ADR-0154. Extend command-card copy to cover the `cp` disclosure.
+- **Forward and reverse effects:** One exclusive native rename replaces link/unlink. An unproved
+  case-only route refuses. Observation alone does not prove creation ownership. Verify directory
+  identities, clean up only owned empty parents and retain unsettled effects for inspection. An
+  already-completed inverse retires without suppressing earlier entries; genuine conflicts keep
+  older dependent entries. Reconstruct the note from keyed completed outcomes; delivery may repeat
+  if termination occurs before the `told` record. An all-kept attempt has a Done screen.
+- **Store and budgets:** Serialize takeover, capacity reservation, sweep and deletion with the
+  existing owner-claim discipline. Bind the workspace in the marker independently of entries.
+  Check fit before release; retain uncertain tails and reserve settlement space. Keep the journal
+  cap visible and retain live entries when the journal fills. Bound encoded directories as well
+  as their count. A persisted sweep cursor prevents starvation. The crash model and manual
+  inspection path make no claim about sudden power loss.
+- **Copy and wiring:** Preserve the live verify and existing command-grant sentences in /mode.
+  Keep the teaching notice once per stored session. Use the existing built-in generation table,
+  report registry and approval reason table, and cover all interactive session builders. The
+  current registry has 22 built-ins; the three structural tools make 25. Unit 7's one-shot
+  entry has explicit no-capture wiring. Binary delete previews use bytes. The amendments to
+  ADRs 0130, 0138 and 0154 are dated.
+
+The spike checks checked native publication, exact binary restore, equivalent security metadata,
+object identity, platform limitations, and the original 5 ms p95 reference target. Its results
+belong below this design record.

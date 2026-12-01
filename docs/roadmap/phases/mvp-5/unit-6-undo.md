@@ -1,15 +1,17 @@
 # MVP-5 unit 6 — Undo: file snapshots, /undo, and the file operations the agent can do without asking
 
-> Status: **Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Nothing in this file is built, run or measured. Every number is a design bound or a target for the unit's harness, never a result. The decision record is ADR-0155 (file changes are snapshotted and can be undone), written as **Proposed**: the maintainer accepts it, and this unit does not start until it is Accepted.
+> Status: **Design accepted 2026-12-01, implementation unshipped.** ADR-0155 has the accepted design. The native proof spike precedes production implementation. The implementation log owns measured results and the acceptance record.
 >
-> Last updated: 2026-11-29
+> Last updated: 2026-12-01
 
 - **Tier**: rigor (D64): one new complete cumulative review round with no blocker, high or medium finding, **and a separate security sitting** (a new store of file contents at rest, a new write path that restores them, three new destructive tools, a new terminal sink for repository text, a change to what two modes do without a card). [Section 4](#4-security) says where the sitting attaches.
-- **Order and size**: L. Unit 6 of 9, **built sixth**: after unit 2 (the approval policy and the card's "asked because" row), before unit 8, unit 7 and unit 9 (build order U1, U2, U3, U4, U5, U6, U8, U7, U9). One increment, one review cycle ([mvp-5.md](../mvp-5.md)).
+- **Order and size**: L. Unit 6 of 9, **built sixth**: after unit 2 (the approval policy and the card's "asked because" row), before unit 8, unit 7 and unit 9 (build order U1, U2, U3, U4, U5, U6, U8, U7, U9). One increment, two review rounds ([mvp-5.md](../mvp-5.md)).
 - **Decisions it builds**: D89 (undo and OS confinement are both in MVP-5), D91 (the verify kind and its suspension), D97 (the ADR set and the order), **D99** (the maintainer's ruling that the three structural tools are cardless in `accept-edits` and `auto` only when the store covers the operation). **ADR:** [ADR-0155](../../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md). It amends [ADR-0130](../../../decisions/0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md) (the mode table for the three structural tools) and [ADR-0138](../../../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md) (what counts as a write) by dated notes written when ADR-0155 is accepted.
 - **Siblings**: [unit 2](unit-2-auto-flow.md) (classes, the write epoch, the why row), [unit 3](unit-3-instruction-files.md) (the `/context` report this unit adds a section to), [unit 8](unit-8-os-confinement.md) (what confinement bounds for commands, which undo does not cover), [unit 7](unit-7-input-and-entry.md).
 - **Existing decisions it relies on**: [ADR-0125](../../../decisions/0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md), [ADR-0126](../../../decisions/0126-native-write-admission-and-recovery-keep-explicit-lifetime-proof.md), [ADR-0127](../../../decisions/0127-macos-write-metadata-has-distinct-parent-and-file-profiles.md) (every restore goes through the native write path), [ADR-0128](../../../decisions/0128-content-free-tool-receipts-ground-later-chat-turns.md) (receipts), [ADR-0105](../../../decisions/0105-filesystem-roots-are-invocation-grants-not-project-authority.md) (roots are grants), [ADR-0117](../../../decisions/0117-a-denied-tool-call-returns-to-the-model.md), [ADR-0135](../../../decisions/0135-concurrent-processes-on-one-operator-home-wait-for-the-allocation-claim.md), [ADR-0145](../../../decisions/0145-the-cli-has-one-surface-language.md), [ADR-0147](../../../decisions/0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md), [ADR-0148](../../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md), [ADR-0050](../../../decisions/0050-cli-history-db-at-rest-posture.md).
 - **Canonical homes this plan links and does not restate**: the tool spec ([built-in-tools.md](../../../reference/shared-core/built-in-tools.md#filesystem-permission-tiers)), the event ([sse-event-schema.md](../../../reference/contracts/sse-event-schema.md)), the config keys ([config-spec.md](../../../reference/contracts/config-spec.md)), the native metadata contract ([native-filesystem-metadata.md](../../../reference/cli/native-filesystem-metadata.md)), the surface language ([surface-language.md](../../../reference/cli/surface-language.md)). Where this plan and ADR-0155 differ, the ADR governs; the names, limits and texts below are the ones the ADR carries, and [section 9](#9-risks-and-open-decisions) lists the open decisions and the details this plan fixes that the ADR leaves to the unit.
+
+> **2026-12-01 design review.** The accepted native move, exact object conflict checks and coverage conditions are in [ADR-0155](../../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md). They apply to the tool, cancellation, recovery and revert paths. Keep this as one review unit. The implementation can land in internal commits for native proofs and capture, runtime wiring, then the undo flow. Two fresh review rounds and a separate security sitting cover the integrated behavior.
 
 ## 1. Goal and non-goals
 
@@ -50,20 +52,20 @@ flowchart LR
 
 ## 2. What the user sees
 
-All frames are **drawings, not screenshots**, at 80×24 (the popup is 68 columns wide, 21 rows at most; a sheet is drawn at 76 columns here, the real rule spans all 80). The surface language ([surface-language.md](../../../reference/cli/surface-language.md)) governs glyphs, the legend grammar and the way back. Dates and times use `notation.ts`; every file name is repository text and is drawn through the popup scrub ([section 4](#4-security)). The scope sentence is, word for word: `Undo covers edits and file operations by the agent's file tools, not files changed by commands.`
+All frames are **drawings, not screenshots**, at 80×24 (the popup is 68 columns wide, 21 rows at most; a sheet is drawn at 76 columns here, the real rule spans all 80). The surface language ([surface-language.md](../../../reference/cli/surface-language.md)) governs glyphs, the legend grammar and the way back. Dates and times use `notation.ts`; every file name is repository text and is drawn through the popup scrub ([section 4](#4-security)). The scope sentence is, word for word: `Undo covers file-tool changes with a saved snapshot. It never covers commands.`
 
 ### 2.1 After the agent changes a file
 
-The first covered change of a session adds **one** dim transcript notice, once per session (`store.notice`, no margin mark; ADR-0155 §1; it grows the closed set of notice lines of chat-session.md by one row; kept as a proposal of the drafting pass, which the maintainer can override: OD-U6-16). An uncovered write or edit is applied as before and its **tool row** says so, each time (ADR-0155 §3 item 5), and does not trigger the notice. There is no per-turn banner: undo is silent when it works.
+The first covered change of a session adds **one** dim transcript notice, once per session (`store.notice`, no margin mark; ADR-0155 §1; durable private journal marker; OD-U6-16). An uncovered write or edit is applied as before and its **tool row** says so, each time (ADR-0155 §3 item 5), and does not trigger the notice. There is no per-turn banner: undo is silent when it works.
 
 ```text
    ▸  edit_file   src/billing/invoice.py     ✓ 0.1s
 
       Updated the total.
 
-      Undo is on for this chat · /undo reverts the agent's file changes.
-      Undo covers edits and file operations by the agent's file tools,
-      not files changed by commands.
+      Undo is on for this chat · open /undo to see covered changes.
+      Undo covers file-tool changes with a saved snapshot.
+      It never covers commands.
 ```
 
 ```text
@@ -73,6 +75,8 @@ The first covered change of a session adds **one** dim transcript notice, once p
 The row suffix is one of `not undoable · undo store full`, `not undoable · undo is off`, `not undoable · undo store unavailable`. (A structural call prepared as covered whose capture then fails is **not applied**; its refusal returns to the model, [section 3.3](#33-capture-the-order-that-survives-a-crash).)
 
 ### 2.2 The card for a file operation
+
+A binary delete preview shows a byte count and the fact that it is binary; it has no text diff or line count. Every command card discloses that command changes are outside undo coverage, including a card for `cp`; the classifier and command approval policy stay as defined by ADR-0154.
 
 The cards reuse the sheet frame and its guards unchanged ([ADR-0147](../../../decisions/0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md), [ADR-0129](../../../decisions/0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md)). The rule carries the mode and the card has one `Undo:` row (from the typed coverage, never from model text) and unit 2's `Asked because:` row. `delete_file` is drawn as an all-removed diff with counts; over the diff limit only the counts show and the existing locks apply.
 
@@ -98,7 +102,7 @@ The cards reuse the sheet frame and its guards unchanged ([ADR-0147](../../../de
  Undo: covered
  Asked because: ask mode asks before every action
 
- [Ctrl+Y] Allow · [Ctrl+G] Allow all move_file calls this session
+ [Ctrl+Y] Allow once
  [Ctrl+N] Deny · [Ctrl+R] Deny + reason · Esc stops the turn
 ```
 
@@ -123,14 +127,14 @@ In `accept-edits` and `auto` the same call is applied with no card **when covere
 
 ### 2.3 `/undo`: Check, Confirm, Done
 
-A chat-only flow popup ([ADR-0148](../../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) class). It opens only at an idle prompt with no turn, card or sheet open; a refused open is one notification. Check is read-only and lists the turns that have a live entry, newest first, with the first words of the person's prompt **when the live transcript holds the mapping** (in memory only; after a resume the label is the time alone). Choosing turn `k` reverts `k` and every later turn, and the row under the list says so before any key is pressed.
+A chat-only flow popup ([ADR-0148](../../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) class). It opens only at an idle prompt with no turn, card or sheet open; a refused open is one notification. Check is read-only and lists the turns that have a live entry, newest first, with the first words of the person's prompt, passed through `scrubPopupText`, **when the live transcript holds the mapping** (in memory only; after a resume the label is the time alone). Choosing turn `k` reverts `k` and every later turn, and the row under the list says so before any key is pressed.
 
 ```text
  ─ /undo ──────────────────────────────── from chat · step 1 of 3 ─
  ◉ Check ╌╌ ○ Confirm ╌╌ ○ Done
 
- Undo covers edits and file operations by the agent's file tools,
- not files changed by commands.
+ Undo covers file-tool changes with a saved snapshot.
+ It never covers commands.
 
    #4  14:32  3 files  3 edited           fix the tax rounding
    #3  14:21  1 file   1 moved            rename helpers to util
@@ -160,8 +164,8 @@ Confirm is read-only: it hashes the files as they are now (`Esc` cancels the has
    remove folder  docs/                               created in #2
 
  Nothing changes until you confirm. A kept file is not touched.
- Undo covers edits and file operations by the agent's file tools,
- not files changed by commands.
+ Undo covers file-tool changes with a saved snapshot.
+ It never covers commands.
 
  [Ctrl+Y] Revert 5 files · Esc back
  ──────────────────────────────────────────────────────────────────
@@ -179,7 +183,7 @@ Done is the persistent result (the flows' one shape: a sentence, the rows, `› 
    ✓ restored    tests/test_invoice.py
    ⊘ kept        src/billing/tax.py   changed since
    ✓ moved back  src/util.py
-   ✓ restored    old.txt   default permissions (was 0755)
+   ✓ restored    old.txt   verified permissions
    ✓ deleted     docs/notes.md
    ✓ deleted     docs/
 
@@ -210,7 +214,7 @@ Reasons a file is **kept** (closed words, ADR-0155 §7): `changed since`, `gone 
 |---|---|---|
 | The `/undo` popup, every step it fits and its empty state | the scope sentence | this unit |
 | The first-change notice and the `not undoable` tool rows | the scope sentence; the reason | this unit |
-| The `/mode` effect text of `accept-edits` and `auto` | `accept-edits`: `Workspace edits, moves and deletes apply without asking (/undo reverts them); commands, network and OS actions still ask, and protected paths stay refused.` `auto`: the base sentence of [ADR-0154](../../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) §6 (unit 2 lands first; no wording older than it survives), naming moves and deletes among the actions that run unasked, with the clause `/undo reverts file-tool changes, not commands`. Both gain `Undo is off or full: moves and deletes still ask.` while true (final copy within the popup's row budget). The full scope sentence is **not** repeated in the `/mode` text, only these short clauses (ADR-0155 §1). When unit 8's replaced `auto` sentence (confinement active) and the undo clause do not fit together, the confinement sentence takes the row and the clause lives in the `/undo` popup and the `/context` section (OD-U6-17) | this unit, in `chat/mode-effects.ts` (a data module; the pins of `mode-effects.test.ts` move) |
+| The `/mode` effect text of `accept-edits` and `auto` | ADR-0155 §5 owns the wording. Keep the existing command grants and add `Moves, deletes and new folders ask unless undo covers them.` Unavailable copy says `Undo is unavailable: moves, deletes and new folders ask.` Confinement copy has priority at the row limit. | `chat/mode-effects.ts` and its pins |
 | The `/context` report, an **Undo** section | state, covered turns and files, bytes kept against the cap, retention date | this unit supplies `undoSummary()`; unit 3's report builder draws it (placement fixed with that builder) |
 
 ```text
@@ -248,14 +252,14 @@ File names are proposals; the exported names in 3.2 to 3.10 are the contract. Ne
 | `apps/cli/src/chat/session-host.ts` | required `undo` option; the grant union |
 | the seven session-build call sites | pass the recorder or an explicit `undefined` (3.8) |
 | `apps/cli/src/popups/undo-popup.ts`, `undo-session.ts`, `report-port.ts`, `report-session.ts` | the flow popup, its state machine, its row in `REPORTS` and in `OPENERS` |
-| `apps/cli/src/commands/repl-commands.ts`, `chat/mode-effects.ts`, `chat/why-asked.ts` (unit 2) | the `/undo` definition; the effect text; the producer of the reserved why code `undo_uncovered` (3.5) |
+| `apps/cli/src/commands/repl-commands.ts`, `chat/mode-effects.ts`, `chat/approval-why.ts` (unit 2) | the `/undo` definition; the effect text; the producer of the reserved why code `undo_uncovered` (3.5) |
 
 ### 3.2 The store and its records
 
 ```text
 ~/.relavium/undo-v1/               0700, created lazily, never a link
   <sessionId>/                     0700; the session's UUID; a name that is not a UUID is left alone
-    .owner.json                    0600  {version:1, pid, instance, dev, ino, startedAt}
+    .owner.json                    0600  {version:1, pid, instance, dev, ino, startedAt, workspaceIdentity}
     index.ndjson                   0600  append-only, LF, one object per line, at most 16 KiB a line, 8 MiB in all
     <n>.pre                        0600  the exact bytes of the file before entry n (n: decimal, from the index)
     <n>.pre.tmp                    0600  only while being written
@@ -263,50 +267,13 @@ File names are proposals; the exported names in 3.2 to 3.10 are the contract. Ne
 
 The directory is under `.relavium`, which every file tool already refuses to read or write, so the model cannot read, edit or plant a pre-image. A command run as the same operating-system user can (the limit ADR-0118 and ADR-0138 already record). Every path component is checked with `lstat` and `realpath`: a real directory, owned by the current user, with no group or world bits (POSIX); Windows inherits the owner-controlled profile assumption the session-output store states. A violation makes undo unavailable for the session, visibly, and nothing is repaired or followed.
 
-The records (the unit writes the Zod schema; unknown fields, an unknown `t`, a gap in `n` or a record that breaks a rule below fails the **whole** index closed, so a revert never acts on a line it does not understand):
+The strict codec distinguishes forward intent, forward settlement, reverse intent, and reverse settlement. The index stores these as separate durable records. The intent reserves every possible changed path, pre-state identity and digest, and intended digest. A settlement stores actual native identities for an applied file and each directory created by this operation. A `void` is an attested before-effect refusal. Every reverse intent and result includes the revert ID and entry number, and a successful reverse records the resulting state and identity. Each completed revert records content-free counts needed for the model note, keyed by its revert ID. A proved action can retire; a known conflict can be reviewed again. Unknown ownership, a missing inverse result, or a potentially published effect with no safe evidence requires inspection. No automatic retry follows such an outcome. The resulting on-disk identity from a verified reverse can satisfy the next older entry only via this recorded chain and exact digest and path, including after a resume.
 
-```ts
-type UndoLine =
-  | { t: 'entry'; v: 1; n: number; u: number; at: number;
-      op: 'write' | 'create' | 'delete' | 'move' | 'mkdir';
-      path: string;                       // canonical absolute path; the destination of a move
-      from?: string;                      // move only: the source
-      pre?: { file: string; bytes: number; sha256: string; mode?: string };  // write, delete
-      post?: { bytes: number; sha256: string };                              // write, create, move
-      dirs?: string[] }                   // folders this operation created, deepest last, at most 32
-  | { t: 'void'; v: 1; n: number }
-  | { t: 'undone'; v: 1; n: number; r: 'restored' | 'deleted' | 'moved_back' | 'removed_dir' | 'kept'; why?: KeptWhy; at: number }
-  | { t: 'release'; v: 1; through: number }
-  | { t: 'revert'; v: 1; id: number; from: number; at: number }
-  | { t: 'told'; v: 1; id: number };
-```
+An incomplete final line is never applied. Retain the original index and blobs when publication cannot be ruled out. Truncate an incomplete tail only with proof that it could not authorize an effect. A malformed complete line fails the index closed. Process-crash recovery uses synced intent and settlement; sudden power loss can lose otherwise synced evidence.
 
-An excerpt (digests shortened for the page; real lines carry 64 hex characters) of the scenario of the frames above. A `void` line, not shown, names an existing `n` whose publication was refused before anything changed; `release` is what the Check frame's dim `#1` row comes from:
+**Ownership.** First open, takeover, sweep and history deletion take the same kernel-backed owner claim used for Notes. Under the claim, verify the private session directory identity and marker, then create or replace the marker. A second live instance cannot take it. A dead owner must be proved by `ESRCH`; an invalid marker or unknown owner keeps the directory untouched. Bind the marker to the canonical workspace identity and to the directory identity. Validate the canonical workspace at resume, independently of the first entry and any extra authorized root. Reuse the live recorder for reseats. Use a private root claim for global capacity reservations and removal. Contention is bounded and reported as unavailable; it never opens a second writer.
 
-```text
-{"t":"entry","v":1,"n":1,"u":1,"at":1795958700000,"op":"write","path":"/Users/ada/acme-web/README.md","pre":{"file":"1.pre","bytes":1873,"sha256":"9f2c…","mode":"0644"},"post":{"bytes":1911,"sha256":"41ab…"}}
-{"t":"entry","v":1,"n":2,"u":2,"at":1795959120000,"op":"create","path":"/Users/ada/acme-web/docs/notes.md","post":{"bytes":240,"sha256":"c0d1…"},"dirs":["/Users/ada/acme-web/docs"]}
-{"t":"entry","v":1,"n":3,"u":2,"at":1795959131000,"op":"delete","path":"/Users/ada/acme-web/old.txt","pre":{"file":"3.pre","bytes":2148,"sha256":"aa90…","mode":"0755"}}
-{"t":"entry","v":1,"n":4,"u":3,"at":1795959660000,"op":"move","path":"/Users/ada/acme-web/src/util.py","from":"/Users/ada/acme-web/src/helpers.py","post":{"bytes":912,"sha256":"7e11…"}}
-{"t":"entry","v":1,"n":5,"u":4,"at":1795960320000,"op":"write","path":"/Users/ada/acme-web/src/billing/tax.py","pre":{"file":"5.pre","bytes":604,"sha256":"3b7d…","mode":"0644"},"post":{"bytes":655,"sha256":"d82e…"}}
-{"t":"release","v":1,"through":1}
-{"t":"revert","v":1,"id":1,"from":2,"at":1795960900000}
-{"t":"undone","v":1,"n":5,"r":"kept","why":"changed since","at":1795960901000}
-{"t":"undone","v":1,"n":4,"r":"moved_back","at":1795960902000}
-{"t":"told","v":1,"id":1}
-```
-
-Rules the codec enforces on read **and** on write:
-
-- `v` is `1`. `n` starts at 1 and rises by exactly one per `entry`; `u` never decreases and rises only on the first entry after a `session:turn_started`.
-- `path` and `from` are absolute, normalised (no `..`, no NUL, no empty component), at most 4,096 UTF-8 bytes. `pre.file` equals `<n>.pre`; `sha256` is 64 lowercase hex; `bytes` is at most 8 MiB; `mode` is four octal digits.
-- `pre` is required for `write` and `delete` and forbidden elsewhere; `post` is required for `write`, `create` and `move` and forbidden for `delete` and `mkdir`; `from` only for `move`; every `dirs` entry is a strict ancestor of `path`.
-- `undone.n` and `void.n` name an existing entry; `release.through` is at most the highest `u`; `told.id` names an existing `revert`.
-- A **torn final line** (the file does not end in LF) is truncated at open, the only repair the store ever makes: an entry line that was not whole was never followed by a publication (3.3).
-
-`u`, the undo turn, is counted by the store, not by the transcript: it advances at the first entry after each `session:turn_started`, so a turn with no covered change has no number and the list never shows an empty turn. After a resume the next entry takes `max(u) + 1`. A no-op write (`before.digest` equal to the digest of the bytes to publish) records nothing.
-
-**Ownership.** The first open takes the directory: absent, it is created with its marker; present with a dead owner (`process.kill(pid, 0)` says `ESRCH`, the output store's probe) the new process rewrites the marker (temporary file, rename) and continues the index; a live owner that is another process, an owner it cannot prove dead, or a marker that does not parse makes undo unavailable for this process and session (`store unavailable`) and touches nothing. A `/models` reseat reopens the same directory in the same process.
+Validate canonical absolute paths to 4,096 UTF-8 bytes, reject unknown keys and invalid sequence or references, and bound every line to 16 KiB. Positions are monotonic. A blob name is derived from the entry number and is never accepted as an independent path.
 
 ### 3.3 Capture: the order that survives a crash
 
@@ -338,9 +305,9 @@ The algorithm for one change, in order (any failure before step 6 leaves the tar
 2. **Pre-image bytes.** For an existing file, `Buffer.from(before.text, 'utf8')`; its sha-256 must equal `before.digest` (a mismatch is a bug and refuses the write). For a delete or a move the bytes come from a **bytes-level snapshot** (3.4): no UTF-8 requirement. A no-op write returns `{ covered: true, noop: true }` here and records nothing.
 3. **Reserve.** Check the session cap and the index bounds (3.7); if the oldest turns' pre-images must go, release them (a `release` line) before continuing.
 4. **Pre-image.** Write `<n>.pre.tmp` with `O_CREAT | O_EXCL | O_NOFOLLOW`, mode 0600; write all bytes; `fsync`; rename to `<n>.pre`; `fsync` the directory (not on Windows).
-5. **Entry.** Append the `entry` line with one `write` (`O_APPEND`), `fsync`. It carries the **intended** `post` (the digest of the bytes about to be published, the whole file after an append or an edit), so no line has to be written after publication: if the process dies, the revert classifies the entry by comparing the file with `pre` and `post`. Steps 4 and 5 may overlap; publication waits for both.
+5. **Entry.** Append the `entry` line with one `write` (`O_APPEND`), `fsync`. It carries the **intended** `post` (the digest of the bytes about to be published, the whole file after an append or an edit), then an acknowledged native result records the actual identity and outcome. An unsettled entry stays available for recovery. Digest equality alone does not establish ownership. Steps 4 and 5 may overlap; publication waits for both.
 6. **Publish.** `runNativeStage` (or the structural operation).
-7. **A refusal that proves nothing changed** (a preparation or native refusal before publication) calls `voidEntry()`, which appends `void` best effort. An uncertain outcome (`possibly_published`, a failure that needs attention) writes no `void`: the hash comparison decides at revert time.
+7. **A refusal that proves nothing changed** (a preparation or native refusal before publication) calls `voidEntry()`, which appends `void` best effort. An uncertain outcome (`possibly_published`, a failure that needs attention) writes no `void`: retain the intent until the owned native outcome can be checked.
 
 | Crash point | On disk | Next open or revert |
 |---|---|---|
@@ -380,7 +347,7 @@ export interface FsPreparedStructural {
 | Operation | Does | Refuses (fixed text per class; never names the target) |
 |---|---|---|
 | `make_directory` | creates the folder and every missing parent through the one `createParents` routine (ancestor re-resolution and creation-mask recheck included), so the created folders have exactly the policy a `write_file` `createDirs` folder has; an existing folder is a successful no-op (`created: false`) | an existing non-directory; a link anywhere in the chain; any floor, scope or policy refusal; a Windows `:` or reserved device name in any component |
-| `move_file` | moves one regular, single-link file on the **same filesystem** by creating the new name with a hard link (which fails if `to` exists) and then unlinking the old name; **no overwrite**; `to`'s parent must already exist; a file over 8 MiB is moved only with a card in every mode (uncovered) | `to` exists (a case-only rename of the same inode is allowed); `from` missing, a directory, a symbolic link, hard-linked or special; another device (`EXDEV`); a file system with no hard links (a recoverable, fixed refusal); either path protected, sensitive-read or out of scope |
+| `move_file` | moves one regular, single-link file on the **same filesystem** using one exclusive native rename under both checked parent directories. The move never replaces a destination; `to`'s parent must already exist; a file over 8 MiB is moved only with a card in every mode (uncovered) | `to` exists (a case-only change requires proved native same-object semantics); `from` missing, a directory, a symbolic link, hard-linked or special; another device (`EXDEV`); an unavailable native exclusive route (a recoverable, fixed refusal); either path protected, sensitive-read or out of scope |
 | `delete_file` | unlinks one regular, single-link file; a file over 8 MiB is **allowed with a card in every mode** (uncovered) | a directory, a symbolic link, a hard-linked or special file; missing; protected, sensitive-read or out of scope |
 
 Numbered steps for each prepare (all read-only; the host holds the prepared object until `execute` or `release`):
@@ -388,25 +355,27 @@ Numbered steps for each prepare (all read-only; the host holds the prepared obje
 1. Validate the arguments (strict Zod); reject a path over 4,096 bytes or not round-tripping as UTF-8 (`unsupported_text`).
 2. Run `admitWriteTarget` for every path; capture the stage inventory identity as `prepareWrite` does.
 3. `lstat` the final component with `O_NOFOLLOW` semantics: a symbolic link, a non-regular file or `nlink !== 1` refuses (`refusing a symlink or unsafe target`, the existing text). Intermediate links are resolved by the admission's canonical checks, so a moved or deleted file is never the target of an ancestor link that leaves scope.
-4. For `move`: `lstat(to)` must say `ENOENT`, **except** that if it resolves to the same `dev:ino` as `from` and the names differ only by what `foldPathComponent` folds (case, Unicode form, trailing dot or space), the call is a case-only rename and proceeds. On a case-insensitive file system a different-case spelling of another existing file resolves to that file and refuses; no directory scan is needed. The destination name also passes the fold-aware protected and sensitive-read predicates (`.GIT`, `.Env`).
-5. For `delete` and `move`: read a **bytes-level snapshot** with the same bounded, identity-checked read `snapshotPrepared` does but with no UTF-8 or NUL requirement (the digest is over bytes; the identity is re-read after, and a change throws `stale_file`). This resolves ADR-0155's open item OD-U6-7: a binary file is covered, byte exact, and its restore uses the new-file native stage, which takes bytes.
+4. For `move`: `lstat(to)` must say `ENOENT`, **except** that if it resolves to the same `dev:ino` as `from` and the names differ only by what `foldPathComponent` folds (case, Unicode form, trailing dot or space), the host requires a separate native same-object witness for the case-only rename before it can proceed. On a case-insensitive file system a different-case spelling of another existing file resolves to that file and refuses; no directory scan is needed. The destination name also passes the fold-aware protected and sensitive-read predicates (`.GIT`, `.Env`).
+5. For `delete` and `move`: read a **bytes-level snapshot** with the same bounded, identity-checked read `snapshotPrepared` does but with no UTF-8 or NUL requirement (the digest is over bytes; the identity is re-read after, and a change throws `stale_file`). This resolves ADR-0155's open item OD-U6-7: binary bytes are captured exactly. A covered delete also requires a provable equivalent security profile for its restore.
 6. Compute `coverage` from the recorder's `coverageFor` and the sizes; build the preview (the cards of 2.2) and the `Undo:` row text from it.
-7. At `execute`: re-run steps 2 to 5 (a changed identity or digest throws `stale_file`), `recorder.begin(...)` (3.3), then the operation: `mkdir` per missing parent (each re-resolved as `createParents` does), `link` then `unlink`, or `unlink`. A crash between `link` and `unlink` leaves two names for one inode (`nlink` 2): the entry classifies as applied for a revert (`to` holds `post`, `from` is present with the same inode), and a later write to either name refuses on the hard-link rule until the person removes one. Recorded, not hidden.
+7. At execute, verify the approved routes, identities and durable reservation again. Bind intent before creating a missing directory. Apply the native operation and publish a settlement of the observed effect. Preserve the original source when a safe exclusive move cannot proceed.
 
-**Race residual.** After the checks, a hostile process of the same user can swap a path in the window before the `link` or `unlink`; this is the cooperating-process window [ADR-0105](../../../decisions/0105-filesystem-roots-are-invocation-grants-not-project-authority.md) already accepts. The hard-link move removes the rename-over-an-existing-file race of a plain `rename`; the Windows `MoveFileEx` replace-existing behaviour is why a plain rename was not chosen (OD-U6-9 records the trade).
+**Native change window.** Each operation revalidates the admitted object and route at its publication boundary. Without reliable ownership evidence after interruption, keep the affected objects and report the unresolved operation. The spike records the residual same-user race properties in the native metadata reference.
 
 ### 3.5 The approval policy
+
+A structural call always takes a fresh Once-only answer in `ask`. An uncovered structural call is Once-only in every write-capable mode. Test with a seeded tool approval. A protected target is refused before the card. The saved-result and instruction-path floors retain precedence. The F-card steer uses the closed host tag `file_ops_use_typed_tools`.
 
 **The ADR-0130 change, stated once.** Classing the tools as `fs_write` would have approved them cardlessly by accident, because the hook branches on the action class. ADR-0155 makes it a decision, and the maintainer ruled it (D99, 2026-11-29): in `accept-edits` and `auto` a structural operation counts as an edit **only while the host says undo covers it**, and the hook decides on the typed `coverage` field the engine copied into the confirm request, which the model cannot influence (S9). `F` (a file operation made by a command) is not touched by this: it asks in every mode, and the steer below is its remedy.
 
 | Mode | `write_file`, `edit_file` | `make_directory`, `move_file` | `delete_file` |
 |---|---|---|---|
-| `ask` | card (unchanged) | card; `Ctrl+G` per tool offered; the why code is `mode_ask` | card; **Once only** (OD-U6-10); the why code is `mode_ask` |
+| `ask` | card (unchanged) | card, Once only; the why code is `mode_ask` | card; **Once only** (OD-U6-10); the why code is `mode_ask` |
 | `plan` | refused with the fixed mode text (unchanged) | refused the same way | refused the same way |
-| `accept-edits`, `auto` | no card (unchanged; capture best effort, the row says when it was not) | no card if covered, else a card | no card if covered, else a card |
+| `accept-edits`, `auto` | no card (unchanged; capture best effort, the row says when it was not) | no card if covered, else a Once-only card | no card if covered, else a Once-only card |
 | no one to ask | not offered (unchanged) | not offered | not offered |
 
-A protected target and a delivered saved result keep asking in every mode, as before. With `[undo].enabled = false`, for a file over 8 MiB, or with the store full, deleting and moving ask even in `auto`: **autonomy follows reversibility**. In `ask` every structural card asks anyway, so its `Asked because:` code is `mode_ask`, covered or not; `undo_uncovered` is produced only in `accept-edits` and `auto` (the card's `Undo:` row still names the reason in every mode). The edit and write tools are not changed: their cardlessness never depended on undo, and ADR-0155 §5 keeps `ask` as the default with a card for every write.
+The filesystem floor refuses protected file targets before any card. A delivered saved result keeps its own approval. With `[undo].enabled = false`, for a file over 8 MiB, or with the store full, deleting and moving ask even in `auto`: **autonomy follows reversibility**. In `ask` every structural card asks anyway, so its `Asked because:` code is `mode_ask`, covered or not; `undo_uncovered` is produced only in `accept-edits` and `auto` (the card's `Undo:` row still names the reason in every mode). The edit and write tools are not changed: their cardlessness never depended on undo, and ADR-0155 §5 keeps `ask` as the default with a card for every write.
 
 In `modeDecision` (`apps/cli/src/chat/chat-mode.ts`) the branch sits after the protected-target check in both cardless arms:
 
@@ -416,15 +385,15 @@ if (request.action === 'fs_write' && isStructuralTool(request.toolId) && request
 }
 ```
 
-A missing `coverage` (a hand-built request) reads as uncovered: the fail-closed side. **Order in `modeDecision`:** the protected-target check, then unit 3's instruction-path write floor (which sits before the `switch` and before `askPerson`'s `isAlways`), then this branch, then the cardless approval; so a move or delete that names an instruction file asks in every mode, covered or not, once only, because the floor comes first. `askAboutUncovered` reuses `askAboutProtectedTarget`'s shape: the answer is never cached, so a session-wide grant cannot be created from it, and the card's why row (in `accept-edits` and `auto` only; in `ask` the code is `mode_ask`) is the code `undo_uncovered` (`undo cannot cover this · asks every time`), which is a row of unit 2's closed `why-asked.ts` table (the one table of [ADR-0154](../../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) §6 and [command-permissions.md](../../../reference/cli/command-permissions.md#the-mode-label-and-the-reason-row), reserved there and produced here), ranked **directly after `saved_result` and before `file_op`**, so `protected_path`, `instruction_file` and `saved_result` win over it and every `escalation`, `reviewer_*`, `auto_*`, `kind_*` and `mode_*` code ranks below it (the first applicable row wins; this unit adds a test that the code is reachable and that a move naming an instruction file shows `instruction_file`, not this code). `isStructuralTool` is a closed set of three ids read from one constant.
+A missing `coverage` (a hand-built request) reads as uncovered: the fail-closed side. **Order in `modeDecision`:** the protected-target check, then unit 3's instruction-path write floor (which sits before the `switch` and before `askPerson`'s `isAlways`), then this branch, then the cardless approval; so a move or delete that names an instruction file asks in each write-capable mode, covered or not, once only, because the floor comes first. `askAboutUncovered` reuses `askAboutProtectedTarget`'s shape: the answer is never cached, so a session-wide grant cannot be created from it, and the card's why row (in `accept-edits` and `auto` only; in `ask` the code is `mode_ask`) is the code `undo_uncovered` (`undo cannot cover this · asks every time`), which is a row of unit 2's closed `approval-why.ts` table (the one table of [ADR-0154](../../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) §6 and [command-permissions.md](../../../reference/cli/command-permissions.md#the-mode-label-and-the-reason-row), reserved there and produced here), ranked **directly after `saved_result` and before `file_op`**, so `protected_path`, `instruction_file` and `saved_result` win over it and every `escalation`, `reviewer_*`, `auto_*`, `kind_*` and `mode_*` code ranks below it (the first applicable row wins; this unit adds a test that the code is reachable and that a move naming an instruction file shows `instruction_file`, not this code). `isStructuralTool` is a closed set of three ids read from one constant.
 
 **Every path a call names reaches the floors.** `ToolActionPreview` carries one `path`, so a move's destination would be invisible to unit 3's `names(request)` and to `isProtectedTarget`. The confirm request therefore gains `targets: readonly string[]` (unredacted, in-process, classification only, never logged or forwarded; for a move `[from, to]`, otherwise the one path), and both checks judge **every** entry (unit 3 places exactly this requirement on this unit). The event's display preview keeps showing the source only.
 
-**Write marks and the verify kind (what ADR-0155 §9 decides, restated).** Every approved `fs_write`, the three structural tools included, is a write for [ADR-0138](../../../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md): `confirmFor` already calls `deps.cache.noteWrite()` (which advances unit 2's write epoch and suspends the verify kind) and `commandGrants.noteFileWrite()` (the per-project mark that outdates remembered grants) for any approved `fs_write`. **A covered write does not lift this, and a revert is a write too**: an applied revert that changed anything calls both once. A changed file can change what an approved command does (a `test` script, a moved script), and undo reverses the content after the fact, not the command that ran between the write and the revert. **Open decision OD-A (unchanged):** if unit 2's measurement shows the suspension makes the verify kind ineffective off confinement, the lever is a "verify after edit" setting, not an undo exemption. This unit adds three events to the set that suspend and measures nothing itself.
+**Write marks and the verify kind.** The model note is rebuilt from the completed revert and its keyed results. Use `changed since` only if every kept result had that reason; otherwise use the count and `kept`. Delivery is at least once: a process that ends after delivery and before recording `told` can deliver the same note again. Emit one content-free `session:undo_applied` after a completed revert that changed the filesystem. Keep the Done screen for an all-kept or already-restored attempt. Advance write marks once when a revert changed anything. Mark a structural action only when the native settlement reports a mutation; a successful no-op mkdir does not pause or stale any grant.
 
-**The grants and the cache.** `Ctrl+G` (the per-tool session grant) on `move_file` and `make_directory` is the existing mechanism over the tool id. `delete_file` sets `cacheable = false` (OD-U6-10).
+**The grants and the cache.** Structural cards in `ask` and any uncovered structural card skip grant lookup and create no grant (OD-U6-10).
 
-**`DEFAULT_CHAT_TOOLS`** gains `make_directory`, `move_file`, `delete_file` **always** (after `edit_file`); `default-agent.test.ts` pins the list. **The snapshot-union hazard:** an existing session's frozen `agent_snapshot` holds the old grant, and `isBuiltInChatAgent` compares the whole definition, so the old snapshot would read as authored and a resumed or reseated session would not offer the new tools. The fix is the `withMcpGrant` pattern (`session-host.ts`): a `withBuiltInFileOps(agent)` union applied beside it **only when** the agent is recognised as the built-in chat agent of **any** known generation; an authored agent never receives the tools. The generation list is the one unit 1 and unit 2 extend for their own grant and prompt changes; if it does not exist when this unit starts, this unit creates it as a frozen table of the historical `DEFAULT_CHAT_TOOLS` values and `isBuiltInChatAgent` accepts any of them. The built-in prompt does **not** change in this unit (the model is not told undo exists), so unit 1's prompt-recognition list is untouched here.
+**Built-in tool grants.** Append the three IDs after `edit_file`. Extend the current `RECOGNISED_BUILT_IN_DEFINITIONS` generation table and `withBuiltInChatGrants` union. A frozen built-in snapshot may gain the new file tools where offered. A custom agent maintains its exact grant. The registry grows from 22 unique built-ins to 25 in U6.
 
 **The steer owed to ADR-0154's F class.** ADR-0154 recognises a file operation made by a command (`mkdir`, `mv`, `rm`, `rmdir`) so its card says `a file operation by command: not undoable`, and leaves the model-facing steer to ADR-0155: the refusal text that returns to the model when the person denies an F-class command ends `For file operations use make_directory, move_file or delete_file.` The mechanism (ADR-0155 §4; the unit's design review fixes the field's exact name): a closed optional `steer` field on the host's reject decision, rendered by `denial-text.ts` as that one fixed sentence; the field never carries text. `built-in-tools.md`'s refusals table gains the row.
 
@@ -432,40 +401,36 @@ A missing `coverage` (a hand-built request) reads as uncovered: the fail-closed 
 
 **Planning (Check and Confirm) is pure reads; applying is the only write.** `planRevert(ledger, fromU, observe)` is a pure function: the ledger is the replayed index, `observe(path)` returns the current state of a path from a bounded read.
 
-1. **Replay** the index once per session instance and cache it (invalidated by this process's own appends). Drop `void` entries, entries with an `undone` line, and entries whose pre-image was released.
+1. **Replay** the index once per session instance and cache it (invalidated by this process's own appends). Drop proved before-effect refusals, completed reverse settlements and entries whose pre-images were released.
 2. **Select** the entries with `u >= fromU`, sorted by `n` **descending** (latest first).
 3. **Observe** each distinct path: `absent`; `file` (bytes read with `O_NOFOLLOW | O_NONBLOCK`, identity re-read after, at most 8 MiB + 1 byte, sha-256); or `other` (a directory, link, special file, hard-linked file, over 8 MiB, unreadable). Hashing is streamed and cancellable; no path is read twice.
 4. **Re-admit** every path through the **current** session's scope tier, roots, protected-path, sensitive-read and invocation-policy checks, exactly as `prepareWrite` admits a model's path. A path outside now is kept as `outside scope now`. A forged or damaged index cannot aim a restore at a file the session could not write.
-5. **Decide** each entry with the table below; after a **kept** entry every older entry of the same path in this revert is kept as well (`later change kept`): applying an older pre-image around a change that was refused would resurrect a state that never coexisted with it. Different paths are independent.
+5. **Decide** each entry with the rules below; after a **kept** entry every older entry of the same path in this revert is kept as well (`later change kept`): applying an older pre-image around a change that was refused would resurrect a state that never coexisted with it. Different paths are independent.
 6. **Count.** The plan states `files` (entries considered), what acts, what is kept.
 
-| Entry | Current state of the path | Evidence | Action | Otherwise (kept, why) |
-|---|---|---|---|---|
-| `write` | `file`, sha equals `post.sha256` | content equality | **restore** `pre` through the native stage with the current bytes as `before` | sha equals `pre.sha256`: `not applied` (nothing to do); another sha: `changed since`; `absent`: `gone now`; `other`: `unreadable now` |
-| `create` | `file`, sha equals `post.sha256` | content equality | **delete** the file; then each of `dirs` that is empty (`rmdir`, never recursive) | `absent`: `already gone`; another sha: `changed since`; `other`: `unreadable now` |
-| `delete` | `absent` | the path is vacant and its parent exists | **recreate** the exact bytes through the new-file native stage; verify the digest | `file`: `exists now`; `other`: `exists now`; parent missing: `gone now` |
-| `move` | `to` is a `file` with `post.sha256` **and** `from` is `absent` | content equality at `to`; vacancy at `from` | **move back** (link, then unlink; a case-only rename of the same inode counts as vacant) | `to` absent: `gone now`; `to` another sha: `changed since`; `from` occupied: `exists now` |
-| `mkdir` | a directory, empty | emptiness | `rmdir` | not empty: `not empty`; `absent`: `already gone` |
-| any | `release` covers its `u`; `<n>.pre` missing; a pre-image whose digest no longer matches its line | | | `released`; `copy missing`; `copy damaged` |
-| any | a file system refusal during apply | | | `in use` (a locked file on Windows), `failed` |
+A verified target state is a separate completion outcome (`already restored`), never a conflict. It does not block earlier entries. For a write it requires the checked pre-state or a verified reverse result and matching content; for a moved or deleted file it requires the corresponding owned native outcome and current exact identity and digest. Matching bytes on a replacement do not qualify. For a create or mkdir whose target is absent, still try to remove the operation's provably owned empty directories, deepest first. Only successful creation identities count. `EEXIST`, a planned directory, or the presence of an empty directory never establishes ownership. Recheck scope, identity and emptiness before each nonrecursive removal. Record ownership, results and uncertainty for every substep; a resumed attempt can finish only operations it can still prove. A real `kept` conflict blocks older dependent entries. Missing or damaged copies do too. Released entries are unavailable in Check and are excluded from the apply set.
 
-**Metadata-only differences never decide.** The test is content, so a file whose permission bits, owner or modification time changed since (a `chmod` by the person, a `touch`) still equals `post` by content and is restored; the native stage preserves the **current** file's owner, group, mode, ACL, extended attributes and quarantine marks (ADR-0125), which are the original's because the agent's own write preserved them. A write whose bytes did not change records nothing and is never listed. The product has no `chmod` tool, so there is no chmod entry to revert; a later tool that adds one adds a row here.
+**Same-object metadata changes do not invalidate a content restore.** The file must still have the recorded post-publication identity and bytes; the native stage preserves the **current** file's owner, group, mode, ACL, extended attributes and quarantine marks (ADR-0125), including changes made since the edit. An equal-content replacement is kept. A write whose bytes did not change records nothing and is never listed. The product has no `chmod` tool, so there is no chmod entry to revert; a later tool that adds one adds a row here.
 
 **Applying.** On `Ctrl+Y`:
 
 1. Re-check the turn-in-flight gate and the popup's confirmed frame; append the `revert` line (`id` = the next free).
-2. **Recompute the plan against the files as they are now.** The apply does only what the confirmed plan showed: an entry whose action is not in the confirmed plan with the same verb is kept as `failed` for this run; an entry that became a conflict is kept with its reason. Nothing new is ever done.
+2. **Recompute the plan against the files as they are now.** Apply only the confirmed effects. A new conflict keeps its specific reason. An action that would exceed the confirmed plan requires fresh confirmation. Use `failed` for an actual execution failure.
 3. For each entry in descending `n`, re-observe immediately before acting and act:
    - **restore:** `native.prepareExistingMetadata`, verify the identity against the observation, `stageExistingMetadata(prepared, home, before = current bytes, after = pre-image bytes, …)`, `publishMetadata`. The native stage re-proves the exact `before` bytes at publication and refuses if the file changed since the hash, so an overwrite is a **compare-and-swap**; a refusal is `changed since`. Pre-image bytes are read from `<n>.pre` and verified against `pre.sha256` first (`copy damaged`).
-   - **recreate:** `prepareNewMetadata` + `stageNewMetadata` for the exact bytes; verify the digest of what landed. The file takes the OS-derived creation profile; its mode is **not** re-applied (OD-U6-3), and Done says `default permissions` and, if the recorded mode differs, `(was 0755)`.
-   - **delete / move back / rmdir:** compare identity (`dev`, `ino`) and digest of the open file immediately before `unlink` or `link`, then act. These have no native byte proof; the residual is the cooperating-process window.
+   - **recreate:** `prepareNewMetadata` + `stageNewMetadata` for the exact bytes; verify the digest of what landed. The adapter verifies an equivalent security profile before publication. When that proof is unavailable, Done keeps the pre-image and reports the conflict.
+   - **delete / move back / rmdir:** verify the recorded object identity and checked parent route. Make the exclusive change and settle the native outcome. A different object with equal bytes is kept.
    - A native failure that needs attention (`possibly_published`, `unknown`) is `failed` with the fixed text `could not confirm · check the file` and is never retried.
-4. Append one `undone` line per entry **after** acting; delete the `<n>.pre` of an entry that was restored or deleted (reclaims space). Re-running after a crash is safe: entries with an `undone` line are skipped, the rest are re-classified by hash.
-5. If anything changed: call `noteWrite()` and `noteFileWrite()` once, queue the model note, emit `session:undo_applied`. Show Done.
+4. Append and sync reverse intent before each destructive step and the checked per-step settlement afterward. Retire and reclaim a copy only after verified completion. Retain evidence and require inspection after an uncertain native result.
+5. Record the completed revert and show Done. Emit the event, queue the note and advance the marks only if there was a filesystem effect.
 
-The apply runs as **one owned work item** under the session's work owner (the producer custody of ADR-0126): quitting while it runs waits for the current file to settle and never abandons a native write. A revert is not itself undoable and has no redo; its own writes bypass the recorder. **Effect journal (OD-U6-6):** this plan recommends **no** effect-journal row for a revert: the journal exists for model tool dispatch and resume non-replay, a revert is user-initiated, idempotent by its hash conditions, and records every outcome in its own `undone` lines; the unit's design review confirms this with the journal's owner.
+Run apply as one session-owned work item. Shutdown waits for the current native operation to settle. Use the undo journal for this user-started action and leave model dispatch in the existing effect journal (OD-U6-6).
 
 ### 3.7 Caps, the sweep, and the time budget
+
+Calculate whether the complete reservation fits before releasing older turns. Reserve entry, settlement, reverse outcomes, and release overhead at admission. Apply a release record only as part of an admitted reservation, and retain anything belonging to an unresolved intent. Count encoded bytes including all paths and directories. More than 32 new directory components or a record over 16 KiB means uncovered before mutation; never truncate ownership. When the append-only index reaches its 8 MiB limit despite releasing blobs, report that capacity on the tool row and in /undo, and keep prior entries usable. Do not compact or silently reset the live journal.
+
+Use checked private sweep state to persist a rotating cursor and a bounded name enumeration, so retained live or malformed directories cannot starve later dead sessions. Charge cursor and traversal work to the 100 ms and 512-name limits. If progress cannot be persisted, report an incomplete sweep.
 
 | Bound | Value | When it would be exceeded |
 |---|---|---|
@@ -480,7 +445,7 @@ The apply runs as **one owned work item** under the session's work owner (the pr
 1. Read the entries of `undo-v1/` (at most 512 names; the rest wait for the next start). Ignore any name that is not a UUID.
 2. For each directory: `lstat`/`realpath` identity checks (a link or a loose mode is retained); parse `.owner.json`; skip a **live or unprovable** owner (`process.kill(pid, 0)`; this process's own directory is never visited).
 3. Compute `lastWrite` from `index.ndjson`'s modification time and the directory's size (sum of `*.pre` sizes, capped at the entries visited).
-4. Remove a dead-owner directory older than `retention_days`: only files named `index.ndjson`, `.owner.json`, `<n>.pre` and `<n>.pre.tmp`, then the directory with `rmdir`. A directory that holds anything else is retained and counted `incomplete`.
+4. Remove a dead-owner directory older than `retention_days`: only files named `index.ndjson`, `.owner.json`, `<n>.pre` and `<n>.pre.tmp`, then the directory with `rmdir`. A directory that holds anything else is retained and counted `incomplete`. Acquire the private owner claim before rechecking and removing an eligible directory.
 5. If the store total still exceeds `max_store_mb`, remove dead-owner directories oldest first until it is at most 90% of the cap.
 6. Remove a `<n>.pre.tmp` and a `<n>.pre` no index line names, only inside a directory this process owns.
 7. Stop the moment 100 ms of monotonic time is spent, report `incomplete`, and continue at the next start. Everything it cannot prove (a live or unknown owner, an unmarked directory, a link, a malformed name) is retained, as the output store retains it.
@@ -494,16 +459,16 @@ When the product deletes a session from its history, the same call removes that 
 | New session | no directory until the first covered capture (lazy); `[undo].enabled = false` creates none |
 | `/models` reseat | the same session id: the same directory, the same recorder; the next entry continues `n` and `u` |
 | `/clear` | a new session id: a new, empty store; the `/clear` notice names the old session and the resume command already, and gains one clause when the old store holds live entries: `File changes in that chat stay undoable there: resume it and type /undo.` |
-| Resume (`chat-resume`, `--continue`) | the store of that session id is reopened (ownership as in 3.2), the index replayed, the next `n` and `u` continue; a `revert` with no `told` queues the model note again; a different workspace than the index's first entry refuses with `store unavailable` |
+| Resume (`chat-resume`, `--continue`) | the store of that session id is reopened (ownership as in 3.2), the index replayed, the next `n` and `u` continue; a completed changed revert with no `told` queues its keyed note again; a different canonical workspace identity than the marker refuses with `store unavailable` |
 | Exit, crash | nothing to finalise: every line was durable when written |
 | `--allow-fs-root` roots | entries outside the workspace keep their absolute path; at revert time each path is re-admitted against the **current** roots, so a resume without the root keeps them as `outside scope now` |
 | Plain, `--json`, one-shot, workflow | `undo: undefined`; the governed tools are not offered there, so nothing is written to capture |
 
-**The seven build sites** are `buildChatSession` called from `commands/chat.ts` (the fresh build, the `/clear` rebuild, the reseat rebuild, the resumed build) and `home/drive-home.tsx` (the fresh and the resumed builds), plus `commands/agent-run.ts`. `BuildChatSessionOptions` and `BuildResumedChatSessionOptions` gain a **required** key `undo: UndoRecorder | undefined` (an explicit `undefined` for `agent run`), so a site that forgets does not compile; `buildSessionRuntime` threads it to `NodeFsCapabilityConfig.recorder`. Twice a field was lost between a call site and its consumer in this repository, so each of the six interactive sites has a **surface test** that a real `write_file` through that path produces an index line (not only a test of `begin`), including after a reseat and after a resume.
+The production build call expressions are `commands/chat.ts` (initial `runChat`, initial `runChatResume`, fresh builder shared by `/clear` and start-fresh, and the resumed builder shared by reseats), `home/drive-home.tsx` (fresh and resumed builders), and `commands/agent-run.ts` (one-shot). The fresh and resumed options carry the recorder explicitly, and every lifecycle caller supplies the interactive recorder or `undefined`. Test each interactive route even when two share one builder. Unit 7's `chat -p` passes `undefined`; `--model` must retain the renderer's choice of interactive or one-shot setup.
 
 ### 3.9 The popup and the registry
 
-`/undo` is a new row of `REPORTS` in `popups/report-port.ts` (`{ kind: 'undo', command: '/undo', takesRelease: false }`; the table holds five rows today, `agent`, `cost`, `workflows`, `help` and `export`, and units 3, 4 and 5 may add theirs before this one lands, so no ordinal or total is stated), `ReportsPort` gains `undo?: UndoPort`, and `OPENERS` in `popups/report-session.ts` gains `openUndo` (the table is typed over `ReportKind`, so a missing opener does not compile). A typed argument (`/undo now`) is an undeclared argument and gets the existing notice; `/undo` never takes one because a destructive flow must pass Confirm.
+`/undo` is a new row of `REPORTS` in `popups/report-port.ts` (`{ kind: 'undo', command: '/undo', takesRelease: false }`; the table holds eight routes at the U6 baseline), `ReportsPort` gains `undo?: UndoPort`, and `OPENERS` in `popups/report-session.ts` gains `openUndo` (the table is typed over `ReportKind`, so a missing opener does not compile). A typed argument (`/undo now`) is an undeclared argument and gets the existing notice; `/undo` never takes one because a destructive flow must pass Confirm.
 
 ```ts
 export interface UndoPort {
@@ -552,13 +517,13 @@ After an applied revert the model's history still says it wrote files it no long
 
 ### 3.12 Windows and platform notes
 
-- **Hard links.** `move_file` needs a volume or file system with hard links (NTFS has them; some Windows volumes and some network shares do not); on one without them it refuses with a fixed recoverable text, and `delete_file` and the rest work. `nlink` is read from `fstat` as the write path does.
+- **Native move support.** Verify exclusive same-volume publication on each supported platform and filesystem. An unavailable route returns a recoverable refusal. Preserve the existing single-link check on regular files.
 - **Locked files.** An `unlink` of a file open elsewhere fails; the entry is kept as `in use` on revert and `delete_file` refuses recoverably.
 - **Path forms.** Index paths are compared with the project's folding (`foldPathComponent`: case, trailing dot or space, NTFS stream). `make_directory`, `move_file` and `delete_file` additionally refuse a `:` after the drive prefix and Windows reserved device names in any component (a rename to `a.txt:x` would create an alternate stream, not a file); the unit checks whether `prepareWrite` already refuses them and the structural tools refuse regardless.
 - **Durability.** `fsync` on a directory does not exist on Windows: the order of 3.3 holds for the file and the line, and the directory step is skipped. `O_NOFOLLOW` does not exist there either: the directory checks and `O_EXCL` carry the rule.
 - **Owner probe.** The same `process.kill(pid, 0)` the output store uses; the `.owner.json` identity is `dev:ino` as exact bigints.
 - **Case-insensitive file systems (macOS APFS by default, NTFS).** The case-only rename rule of 3.4 step 4; entry `path` is the canonical (`realpath`) spelling.
-- **macOS.** The recreated-file profile is ADR-0127's file profile; extended attributes and ACLs of a recreated deleted file are not restored (stated on Done as `default permissions`).
+- **macOS.** Use the checked creation profile from ADR-0127 only when the resulting file security profile can be proved equivalent. Test real ACLs and extended attributes before enabling covered delete for a class of file.
 - Windows runbook rows are owed with the unit (6).
 
 ## 4. Security
@@ -579,7 +544,7 @@ After an applied revert the model's history still says it wrote files it no long
 | T10 | The scope read as wider than it is | one sentence, word for word, in the popup, the first-change notice and the docs, and its short clauses in the `/mode` text; never softened | people may still assume it |
 | T11 | A file name that forges host chrome or a key token in the popup, the first-change notice or the tool row | `scrubPopupText`, host-glyph blanking, `<U+XXXX>` for invisible and bidirectional characters, a length cut at the row | none beyond the surface language's own accepted limits |
 | T12 | A hard-linked or special file used to make a delete or move touch another name | `nlink` and type checks at prepare and at execute | a hard link made in the window (same-user race) |
-| T13 | A torn write or a half-applied revert | `fsync` order; `undone` lines after each entry; re-classification by hash on a re-run | none: a re-run is safe |
+| T13 | A torn write or a partly applied revert | durable intent and an owned native outcome, recorded per path | Retain uncertainty with a fixed inspection notice |
 | T14 | A revert racing a new turn | popups open only between turns; the apply re-checks the turn gate; one owned work item | none |
 | T15 | The store used to infer the user's files without access to the repository | owner-only modes; same-user limit as `history.db` | same as T6 |
 
@@ -611,18 +576,18 @@ New tests by name (each regression test is mutation-checked; a mutation filter m
 |---|---|
 | `packages/core/src/tools/builtins-file-ops.test.ts` | the three schemas (strict, bounds, unknown field rejected), `llmVisibleParams`, policy class, `effect` tier 3, `requiresFsMethod`, descriptions end `Prefer this to a shell command.` and name no undo |
 | `packages/core/src/tools/registry-structural-approval.test.ts` | the confirm request carries `coverage`; plan refuses; a lexical protected path returns to the model; the F-class steer sentence |
-| `apps/cli/src/engine/tool-host/fs-structural.test.ts` | success and every refusal row of 3.4 (symlink final, symlink ancestor in and out of scope, `..`, absolute outside, protected, sensitive-read, the stage directory, destination exists, case-only rename, hard link, directory for delete, over 8 MiB, binary delete, `EXDEV` through an injected `rename`/`link`, no hard links) |
+| `apps/cli/src/engine/tool-host/fs-structural.test.ts` | success and every refusal row of 3.4 (symlink final, symlink ancestor in and out of scope, `..`, absolute outside, protected, sensitive-read, the stage directory, destination exists, case-only rename, hard link, directory for delete, over 8 MiB, binary delete, `EXDEV` through the exclusive native move, an unsupported volume) |
 | `fs-structural-windows.test.ts` (win32 only) | `:` in a component, reserved device names, `in use` on a locked file |
 | `fs-structural-race.test.ts` | a change between prepare and execute throws `stale_file`; the crash between `link` and `unlink` classifies as applied |
-| `apps/cli/src/undo/index-codec.test.ts` | every record accepted and rejected; a torn final line truncated; any other invalid line fails the whole index; the rules of 3.2 |
+| `apps/cli/src/undo/index-codec.test.ts` | every record accepted and rejected; a torn final line retains uncertain evidence; any invalid complete line fails the whole index; the rules of 3.2 |
 | `store.test.ts`, `store-permissions.test.ts` | layout, ownership (live, dead, unparseable), loose mode, wrong owner, link, a non-UUID name left alone |
 | `recorder.test.ts`, `recorder-crash.test.ts` | capture order; the four crash windows by fault injection; `before.digest` equals the pre-image digest; a pre-image write failure leaves the target untouched; a no-op write records nothing; `void` on a refusal; no `void` on an uncertain outcome |
-| `plan.test.ts` | **every cell of the decision table**, plus `later change kept`, `released`, `copy missing`, `copy damaged`, a metadata-only change, a re-run after a crash |
+| `plan.test.ts` | every revert decision and the released-entry filter, with an already-completed inverse, crash between inverse substeps, same-content replacement, exact lineage, missing or damaged copy, and a metadata-only change |
 | `apply.test.ts` | restore, recreate (with a binary file), delete, move back, rmdir; latest first; a byte changed between plan and apply is kept; the native restore preserves an extended attribute on macOS and a mode and owner on Linux; the apply keeps going after a `kept` |
 | `sweep.test.ts` | retention, caps, a live owner and an unknown owner retained, an unmarked and a linked directory retained, the budget stops it, files outside the known four names retained |
 | `note.test.ts` | the exact template; the character set; the 8-path cap and the 80-character path limit; `withheld`; the clause rules; the worst-case total is at most 1,200 characters |
 | `config-undo.test.ts` | defaults, ranges, a repository layer that sets a key is a `config_error` |
-| `chat-mode-structural.test.ts` | the whole matrix of 3.5 for every mode, covered and uncovered, including a card in `auto` for an uncovered `delete_file`; the card in `ask` shows `mode_ask`, covered or not, and `undo_uncovered` appears only in `accept-edits` and `auto`; `delete_file` is never cached; a missing `coverage` asks; a move or delete that names an instruction file (source or destination, folded alias, a link's target) asks in every mode, covered or not, and is never cached; a move onto a protected path asks or is refused; the write epoch and the mark advance |
+| `chat-mode-structural.test.ts` | the whole matrix of 3.5 for every mode, covered and uncovered, including a card in `auto` for an uncovered `delete_file`; the card in `ask` shows `mode_ask`, covered or not, and `undo_uncovered` appears only in `accept-edits` and `auto`; `delete_file` is never cached; a missing `coverage` asks; a move or delete that names an instruction file (source or destination, folded alias, a link's target) asks in every mode, covered or not, and is never cached; a move onto a protected path is refused before the card; the write epoch and the mark advance |
 | `default-agent.test.ts`, `session-host-grant-union.test.ts` | the list; a snapshot of an older generation gains the three tools on resume and reseat; an authored agent never does |
 | `undo-popup.test.ts` | the frames of 2.3 at 80×24 and 100×30, alternate and inline, colour on and off, exact strings, the scope sentence; the hostile corpus through `scrubPopupText` |
 | `undo-session.test.ts` | the chord guard; `Esc` steps; a turn starting closes it; a stale Confirm changes nothing; the apply never exceeds the confirmed plan |
@@ -630,15 +595,15 @@ New tests by name (each regression test is mutation-checked; a mutation filter m
 | `session-undo-event.test.ts` | schema, persister no-op, the `--json` stream, the view model ignores it |
 | `undo-storage-leak.test.ts` | a planted pre-image marker never appears in `history.db`, `agent_snapshot` or an ADR-0026 export |
 
-**Existing pins that change on purpose** (verified by name; each change is listed in its commit and none is rewritten to pass): `packages/core/src/tools/builtins.test.ts` ("registers 17 unique built-ins") and `registry.test.ts` (`reg.list()` length) grow by three (17 to 25 in all across units 2, 4, 5 and 6: unit 2 alone makes it 18 and, in the planned order, this unit brings it from 22 to 25; the absolute number depends on the order the units land, so the test states the set, not a competing total), `builtins-identifier-order.test.ts`, `builtin-model-schema.test.ts`; `apps/cli/src/chat/default-agent.test.ts`; `repl-registry.test.ts` (`CHAT_ORDER`, `HOME_CHAT_ORDER`, `CLASSES`, `POPUP_NOT_BUILT_YET` or `POPUP_MODULES`, `BUILT_BY`), `repl-commands.test.ts`, `palette-entries.test.ts`, `chat-palette-direction.test.tsx`, `home-registry-dispatch.test.ts`, `commands/chat.test.ts`, `no-shell-remedy.test.ts` (no string names a shell command or a `/command` the surface lacks); the legend golden (new producers in `legend-golden/producers.ts`, regenerated only with the diff read), the surface matrix (`PRODUCT_SURFACES`, `surfaces-chat.ts`); `chat/mode-effects.test.ts` (it pins the short clauses in the `accept-edits` and `auto` effects and that the full scope sentence is absent there); `fs-write-floor-contract.test.ts` and the `tools/fs-policy-controls/mutations.mjs` anchors that pin `fs.ts` text (the hook insertion moves them); the receipt label tests (the label set derives from `BUILTIN_TOOL_IDS`, so they follow). **Run explicitly** (the aggregate stops before them): `node tools/fs-policy-controls/check.mjs --mechanism workspace-admission` and `--mechanism resume-grants`; the secrets controls only if a card string moves; `pnpm run ci` on a still, committed tree and `pnpm coverage:enforced`.
+**Existing pins that change on purpose** (verified by name; each change is listed in its commit and none is rewritten to pass): `packages/core/src/tools/builtins.test.ts` ("registers 22 unique built-ins") and `registry.test.ts` (`reg.list()` length) grow by three (22 before U6, 25 after U6), `builtins-identifier-order.test.ts`, `builtin-model-schema.test.ts`; `apps/cli/src/chat/default-agent.test.ts`; `repl-registry.test.ts` (`CHAT_ORDER`, `HOME_CHAT_ORDER`, `CLASSES`, `POPUP_NOT_BUILT_YET` or `POPUP_MODULES`, `BUILT_BY`), `repl-commands.test.ts`, `palette-entries.test.ts`, `chat-palette-direction.test.tsx`, `home-registry-dispatch.test.ts`, `commands/chat.test.ts`, `no-shell-remedy.test.ts` (no string names a shell command or a `/command` the surface lacks); the legend golden (new producers in `legend-golden/producers.ts`, regenerated only with the diff read), the surface matrix (`PRODUCT_SURFACES`, `surfaces-chat.ts`); `chat/mode-effects.test.ts` (it pins the short clauses in the `accept-edits` and `auto` effects and that the full scope sentence is absent there); `fs-write-floor-contract.test.ts` and the `tools/fs-policy-controls/mutations.mjs` anchors that pin `fs.ts` text (the hook insertion moves them); the receipt label tests (the label set derives from `BUILTIN_TOOL_IDS`, so they follow). **Run explicitly** (the aggregate stops before them): `node tools/fs-policy-controls/check.mjs --mechanism workspace-admission` and `--mechanism resume-grants`; the secrets controls only if a card string moves; `pnpm run ci` on a still, committed tree and `pnpm coverage:enforced`.
 
-**Mutation checks** (each run on a private copy; each must fail a named test): delete the `begin` call; move `begin` after `runNativeStage`; drop the `fsync` of the pre-image; drop the entry-line `fsync`; compare against `pre` instead of `post` in the `write` row; process entries ascending; remove the `later change kept` rule; skip the recompute before applying; pass the stale `before` to the native stage; remove the `nlink` check; allow an existing `to` in `move_file`; drop the case-only exception (a regression on APFS); drop the fold-aware destination check; remove the `foldPathComponent` check on `from`; make an uncovered structural call cardless; treat a missing `coverage` as covered; cache `delete_file`; drop `noteWrite()` for a structural tool; drop the `told` bookkeeping; let the sweep visit a live owner; remove the scrub on a path in the popup; remove the whole-index fail-closed on one bad line. A **new causal control** in `tools/fs-policy-controls` pins the capture-before-publish ordering in `fs.ts` (the name is the unit's; it follows the existing `control(...)` pattern).
+**Mutation checks** (each run on a private copy; each must fail a named test): delete the `begin` call; move `begin` after `runNativeStage`; drop the `fsync` of the pre-image; drop the entry-line `fsync`; compare against `pre` instead of `post` in the `write` row; process entries ascending; remove the `later change kept` rule; skip the recompute before applying; pass the stale `before` to the native stage; remove the `nlink` check; allow an existing `to` in `move_file`; allow an unproved case-only rename; drop the fold-aware destination check; remove the `foldPathComponent` check on `from`; make an uncovered structural call cardless; treat a missing `coverage` as covered; cache `delete_file`; drop `noteWrite()` for a structural tool; drop the `told` bookkeeping; let the sweep visit a live owner; remove the scrub on a path in the popup; remove the whole-index fail-closed on one bad line. A **new causal control** in `tools/fs-policy-controls` pins the capture-before-publish ordering in `fs.ts` (the name is the unit's; it follows the existing `control(...)` pattern).
 
 ## 7. Work steps
 
 | # | Step | Done when |
 |---|---|---|
-| 1 | **Gate and spike.** ADR-0155 is Accepted. A spike (no product code) proves: the native new-file stage restores a binary file byte for byte; the native existing-file stage is a compare-then-swap with the current bytes as `before`; capture cost (two `fsync`s) on the reference machine; `link` then `unlink` on each platform. The spike's table decides OD-U6-7, OD-U6-8 and OD-U6-9 | The spike notes are in the implementation log; the open items it decides are closed or re-recorded |
+| 1 | **Gate and spike.** ADR-0155 is Accepted. A spike (no product code) proves: the native new-file stage restores a binary file byte for byte; the native existing-file stage is a compare-then-swap with the current bytes as `before`; capture cost at 1 KiB, 64 KiB and 1 MiB; native exclusive same-volume rename; equal-content replacement; directory ownership and metadata equivalence on each supported platform. The spike's table decides OD-U6-7, OD-U6-8 and OD-U6-9 | The spike notes are in the implementation log; the open items it decides are closed or re-recorded |
 | 2 | **Core.** Types, three tools, registry copy of `coverage`, steer field, event schema, config schema; the pins of core and shared | Core tests green; `pnpm --filter @relavium/core build`; the engine-purity fence passes |
 | 3 | **Tool host.** Extract `admitWriteTarget`; `fs-structural.ts`; the bytes-level snapshot; the recorder port in `NodeFsCapabilityConfig` | The refusal tables and the race tests pass; the existing `fs` suites pass unchanged |
 | 4 | **Store and capture.** Codec, store, recorder, the hook in `fs.ts`, the crash-window tests, the new control | The four crash windows pass by fault injection; the mutation sweep for capture fails each mutant |
@@ -651,11 +616,11 @@ New tests by name (each regression test is mutation-checked; a mutation filter m
 ## 8. Acceptance criteria
 
 1. A scripted corpus (edit, create with `createDirs`, overwrite, append, delete, move, mkdir, conflict) restores **byte-identical** or keeps the file with its reason, never partially overwrites; the corpus runs on a real filesystem with a binary file and a file with an extended attribute (macOS) or a mode and owner (Linux).
-2. Capture precedes publication: a crash injected at each of the four windows leaves a state the plan classifies correctly; the capture-before-publish control fails when the call is removed or moved.
+2. Capture precedes publication: a crash injected before or after each durable intent, publication and settlement leaves a proved or explicitly unsettled state; the capture-before-publish control fails when the call is removed or moved.
 3. A file the person edited after the agent's write is never overwritten; a byte changed between plan and apply is kept (`changed since`).
-4. The decision table has a passing test for **every cell**, including `later change kept`, `released`, `copy missing`, `copy damaged` and the metadata-only case.
+4. Every revert decision and the released-entry filter have a passing test, including same-path chains, metadata-only changes, kept conflicts, missing or damaged copies and partial inverse recovery.
 5. `make_directory`, `move_file` and `delete_file` refuse every row of 3.4, never overwrite, never act on a symbolic link, a hard link or a directory, and name no target in a refusal.
-6. The mode matrix of 3.5 holds for every mode, covered and uncovered; an uncovered structural call asks even in `auto`, and a structural card in `ask` shows `mode_ask`, never `undo_uncovered`; `delete_file` is never cached; a structural call prepared as covered whose capture fails is not applied; a move or delete that names an instruction file or a protected path (source or destination) asks in every mode.
+6. The mode matrix of 3.5 holds for every mode, covered and uncovered; an uncovered structural call asks even in `auto`, and a structural card in `ask` shows `mode_ask`, never `undo_uncovered`; `delete_file` is never cached; a structural call prepared as covered whose capture fails is not applied; either move endpoint and the delete target are checked. An instruction path asks in a write-capable mode. A protected path is refused before a card.
 7. Every approved structural call and every applied revert that changed something advances the write epoch and records the project mark.
 8. A pre-unit session resumed or reseated is offered the three tools; an authored agent is not.
 9. The scope sentence appears word for word in the popup (Check and Confirm and the empty state), the first-change notice and the reference page; the `/mode` effect text carries only the short clauses of 2.4 (`(/undo reverts them)` for `accept-edits`, `/undo reverts file-tool changes, not commands` for `auto`; ADR-0155 §1), never the full sentence; a test pins each string.
@@ -679,7 +644,7 @@ New tests by name (each regression test is mutation-checked; a mutation filter m
 | R3 | The capture hook moves with `fs.ts` edits and the mutation matrix anchors break | Medium / Low | the new control; the anchors are updated in the same commit; run the controls explicitly |
 | R4 | A verify loop asks more after the suspension rule | Medium / Medium | OD-A and unit 8's confinement are the levers; this unit does not exempt covered writes |
 | R5 | A half-built native restore on one platform | Low / High | the step 1 spike on every CI platform; the apply is gated on the adapter being present (`store unavailable` otherwise) |
-| R6 | `link` then `unlink` leaves two names after a crash | Low / Low | the entry classifies as applied; the later write refusal is the existing hard-link rule; recorded |
+| R6 | A host stops after native publication before settlement | Medium / High | recover the native evidence or retain the unsettled entry |
 | R7 | The unit's pins are numerous and shared with other units | High / Low | new tests in new files; the shared tables change by one row; the golden is regenerated with the diff read |
 
 **Where this plan and ADR-0155 stood apart, now settled in the ADR.** The typed `coverage` field and its names, the first-change notice, the `undo_uncovered` code, the bytes-level snapshot (OD-U6-7), the meaning of `files` in the event, the F-class steer mechanism, the `From` and `To` rows of the move card, the `targets` list of every path a call names, and the `[undo]` ranges are carried by ADR-0155 and config-spec.md; nothing is left to reconcile. Two details stay the unit's: the Check list shows no `not undoable` count (the ADR's index has no record type for an uncovered change, so a per-turn count cannot be derived; the tool row and the notice carry it), and the effect-journal recommendation (OD-U6-6, below).
@@ -690,18 +655,18 @@ New tests by name (each regression test is mutation-checked; a mutation filter m
 |---|---|---|---|
 | OD-A | A "verify after edit" setting if the write suspension makes the verify kind ineffective off confinement | default no (restated from ADR-0155 and unit 2) | unit 2's acceptance numbers |
 | OD-U6-1 to 5 | ADR-0155's own: capture for workflow and one-shot runs; cross-session undo; re-applying a recorded mode; a "forget undo data" action; compression of pre-images | as the ADR states (not in MVP-5) | the ADR |
-| OD-U6-6 | Effect-journal row for a revert | no (3.6) | the unit's design review |
+| OD-U6-6 | Durable revert outcome | per-entry intent and settlement in the undo journal (3.6) | the unit’s design review |
 | OD-U6-7 | Non-UTF-8 deletes | resolved here (3.4) | the spike confirms |
 | OD-U6-8 | `fsync` strength (`F_FULLFSYNC` on macOS) | plain `fsync`; say so | the spike's measurement |
-| OD-U6-9 | `rename` versus `link` then `unlink` | `link` then `unlink` (ADR) | the security sitting |
-| OD-U6-10 | `delete_file` is Once only in `ask` (no session grant) | yes | the maintainer |
+| OD-U6-9 | Native exclusive move and reverse | one pinned, same-volume operation with no replacement, or a fixed refusal | the native spike and security sitting |
+| OD-U6-10 | Structural card scope | Once-only in ask and when uncovered in any write-capable mode | design accepted |
 | OD-U6-11 | The `/undo` rank inside the `inspect` group (the group and class are surface-language.md's) and effect `destructive` (commands.md's OD-CM1: an annotation, never enforced) | as stated | the one ordering the drafting pass proposes across all new commands; the maintainer confirms it |
 | OD-U6-12 | The `[undo]` ranges | as 3.11; the same ranges stand in config-spec.md, so only a change to them reopens it | the config reference review |
 | OD-U6-13 | Should a content write or edit also ask when undo cannot cover it | no: their cardlessness never depended on undo, and the row says so | the maintainer, after use is seen |
 | OD-U6-14 | Per-file deselect in Confirm | not in MVP-5 | after use is seen |
 | OD-U6-15 | Directory moves and `rmdir` as typed tools | not in MVP-5 | a later unit |
-| OD-U6-16 | The first-change notice (2.1): one more row in the closed set of notice lines, while `/undo`'s own result writes no transcript line | **kept** (a proposal of the drafting pass, listed in the table `Awaiting the maintainer` of [mvp-5.md](../mvp-5.md), which the maintainer can override): undo is otherwise invisible until needed; dropping it would leave the closed set unchanged and the scope sentence on the first covered tool row only | the maintainer, if the notice is struck |
-| OD-U6-17 | How the undo clause and unit 8's replaced `auto` sentence share the `/mode` row budget (2.4) | the confinement sentence wins the row when both do not fit; the undo clause then lives in the `/undo` popup and the `/context` section, where the scope sentence is always shown | the unit's design review, with unit 8's |
+| OD-U6-16 (resolved) | First-change notice | Keep the single notice with a per-session journal marker | design accepted |
+| OD-U6-17 (resolved) | /mode row budget | Confinement wording takes priority on overflow; /undo and /context retain the scope line | design accepted |
 
 ## 10. Documentation to update on landing
 

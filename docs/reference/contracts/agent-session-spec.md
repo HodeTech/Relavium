@@ -1044,7 +1044,7 @@ ignores an unknown type), both are produced by the **host that owns the work** t
 | Event | Emitted | Never |
 |---|---|---|
 | `session:context_loaded` | once per session build and once per reload (start, resume, `/clear`, an explicit `/context` reload), after the load finishes and before the next turn; after a model reseat it is emitted again from the same place with the held bundle under the new model's ceiling (`proposed — OD-SES8`); **not** per turn; **only when the build's `requestContext` is `'chat'`**: a `'none'` build (`relavium agent run`) builds no region and emits nothing | carries a path, a file name or text |
-| `session:undo_applied` | once per completed `/undo`, at its end; the note telling the model what was reverted is a separate host-framed line in the next user message, not this event | carries a path or content |
+| `session:undo_applied` | once per completed `/undo` that changed the filesystem, at its end; the note telling the model what was reverted is a separate host-framed line in the next user message, not this event | carries a path or content |
 
 Consumers: the persister lists both in its no-op arms (an exhaustive switch must name them); the CLI view model may show a status segment or a
 transcript notice; `relavium chat --json` emits both like every session event, and `relavium agent run --json` emits **neither** (its build is

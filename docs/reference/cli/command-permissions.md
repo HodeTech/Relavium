@@ -638,8 +638,8 @@ Keep the same meaning in `/mode`, the compact state description and the `/permis
 | C3 `carrier`, `destructive` | refuse | card, Once only | card, Once only | card, Once only | card, Once only |
 | F | refuse | card, Once only | card, Once only | card, Once only | card, Once only |
 | `write_file`, `edit_file` in scope, not protected | refuse | card | runs (the row keeps target and stats) | runs (same) | runs |
-| `make_directory`, `move_file`, `delete_file` in scope, not protected, **covered by undo** | refuse | card | runs | runs | runs |
-| the same three, **not covered** by undo (a file over 8 MiB, the store full, undo off) | refuse | card (`mode_ask`) | card (`undo_uncovered`) | card (`undo_uncovered`) | card (`undo_uncovered`) |
+| `make_directory`, `move_file`, `delete_file` in scope, not protected, **covered by undo** | refuse | card, Once only | runs | runs | runs |
+| the same three, **not covered** by undo (a file over 8 MiB, the store full, undo off) | refuse | Once only (`mode_ask`) | Once only (`undo_uncovered`) | Once only (`undo_uncovered`) | Once only (`undo_uncovered`) |
 | `fs_write` outside every authorised root, or to a protected path (a file tool) | floor | floor | floor | floor | floor |
 | A command naming a protected path (any class) | refuse | card, Once only | card, Once only | card, Once only | card, Once only |
 | A write to an **instruction path** ([below](#the-instruction-path-write-floor)) | refuse | card, Once only | card, Once only | card, Once only | card, Once only |
