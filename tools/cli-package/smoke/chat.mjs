@@ -40,6 +40,7 @@ export async function assertInstalledChat(context) {
       RELAVIUM_OPENAI_API_KEY: 'sk-relavium-synthetic-package-smoke',
       RELAVIUM_PACKAGE_SMOKE_PROMPT: prompts[index],
       RELAVIUM_PACKAGE_SMOKE_REPLY: replies[index],
+      RELAVIUM_PACKAGE_SMOKE_CHAT: '1',
     });
     const owned = startOwned(cli(args), { cwd, env });
     let lastReadError;
@@ -121,25 +122,20 @@ export async function assertInstalledChat(context) {
   // completeness marker exists), so the first request after the resume opens with ONE fixed notice, once.
   const resumedNotice =
     '[Some earlier tool activity may not be listed here. A turn without records is not evidence that no tool ran.]';
-  assert.ok(
-    dispatches[0].body.messages.some(
-      (message) => message.role === 'user' && message.content === prompts[0],
-    ),
-    'The live request must carry the prompt with no receipt notice',
-  );
-  assert.ok(
-    dispatches[1].body.messages.some(
-      (message) =>
-        message.role === 'user' && message.content === `${resumedNotice}\n\n${prompts[0]}`,
-    ),
-    'The resumed request must carry the first prompt behind the one fixed ADR-0128 notice',
-  );
-  assert.ok(
-    dispatches[1].body.messages.some(
-      (message) => message.role === 'user' && message.content === prompts[1],
-    ),
-    'The new prompt of the resumed session must stay plain',
-  );
+  const live = dispatches[0].body.messages.filter((message) => message.role === 'user');
+  const resumed = dispatches[1].body.messages.filter((message) => message.role === 'user');
+  const observation =
+    '\n\n[Observation recorded by Relavium when this turn started, not typed by the user: ';
+  assert.equal(live.length, 1);
+  assert.equal(resumed.length, 2);
+  assert.ok(live[0].content.includes('origin="host environment"'));
+  assert.ok(live[0].content.includes(`\n\n${prompts[0]}${observation}`));
+  assert.ok(!live[0].content.includes(resumedNotice));
+  assert.ok(resumed[0].content.includes('origin="host environment"'));
+  assert.ok(resumed[0].content.endsWith(`${resumedNotice}\n\n${prompts[0]}`));
+  assert.equal(resumed[0].content.split(resumedNotice).length, 2);
+  assert.ok(!resumed[0].content.includes(observation));
+  assert.ok(resumed[1].content.startsWith(`${prompts[1]}${observation}`));
   assert.ok(
     dispatches[1].body.messages.some(
       (message) => message.role === 'assistant' && message.content === replies[0],
