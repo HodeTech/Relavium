@@ -1893,7 +1893,11 @@ matched exit code, stdout after folding timings and stderr. The regular file
 write matched the expected contents. A second fresh guest repeated those
 results and matched status and log through the typed Git host. `/usr/bin/true`
 remained outside the admitted Linux runtime set and succeeded through the
-ordinary release path.
+ordinary release path. A separate Node fixture read a fixed string from a
+shell subprocess on the ordinary path. The same subprocess was absent from
+the confined runtime (`ENOENT`), and the candidate remained active. A verified
+Node entry point alone therefore leaves shell-dependent verify scripts outside
+the supported workload.
 
 The macOS evidence workflow now collects paired output and recursive created-file
 sets for V18–V20 on all three hosted macOS legs. Each half starts with the same
@@ -1903,3 +1907,21 @@ Xcode warnings in all three confined cases while exit codes, stdout and created
 files matched. The raw launcher report retains these differences and completed
 rows if a later measurement fails. Typed Git and Clang module-cache checks are
 separate parts of platform acceptance.
+
+A separate local Make fixture compiled and executed a C program importing a
+Clang module. Both runs produced one compiled module with matching command
+output after folding the cache path. Seatbelt redirected the module cache
+from the direct run's fixture path into its private session scratch. No module
+cache file appeared in the workspace.
+
+On the [hosted comparison at `b1b0736a`](https://github.com/HodeTech/Relavium/actions/runs/46725119666),
+both macOS 15 ARM64 (`24H232`) and Intel (`24G830`) with Xcode 16.4 reproduced
+the same three diagnostic differences with the stock launchers and three
+exact pairs with the direct Xcode programs. The first macOS 26 job was
+cancelled before it received a runner. The targeted second attempt passed and
+collected the same result on macOS 26 ARM64 (`25G332`) with Xcode 26.6. All
+three hosted reports have matching exit codes, stdout and created-file sets.
+The stock launchers add warnings in V18–V20, and the direct Xcode programs
+match stderr in all three rows. A local replay with an explicit, matching
+`DEVELOPER_DIR` still produced the stock-launcher differences. The workflow
+passed after the retry and the launcher differences remain open under G2.
