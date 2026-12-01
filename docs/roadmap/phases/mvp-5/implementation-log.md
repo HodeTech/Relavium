@@ -1551,3 +1551,22 @@ measures launches against an already prepared lower tree. It supplies no evidenc
 preparing a fresh lower tree or safely applying a general diff. The stock Ubuntu 22.04 and
 24.04 preflight wrapper versions lack the [overlay options introduced upstream in 0.11.0](https://github.com/containers/bubblewrap/blob/main/NEWS.md#bubblewrap-0110).
 The product's minimum wrapper capability and platform qualification remain open.
+
+The [Ubuntu 22.04 hosted prototype](https://github.com/HodeTech/Relavium/actions/runs/46649270455/job/142648747710)
+passed on `60f9f553` with bubblewrap 0.6.1 and Node 24.22.3. Warm start overhead across 40
+pairs measured 5.93 ms median and 6.30 ms p95. Twenty fresh copies of 5,000 small files on
+the runner's filesystem measured 1,473.34 ms median and 1,667.63 ms p95. The report
+retained the normal operation, scratch, and no-clobber assertions.
+
+### U8 local macOS compatibility sample
+
+The current Seatbelt profile was compared with direct runs on the development Mac in
+private fixture workspaces. The two Node test cases, the Node version and direct file
+write, Go test and vet, a Make C build, and Git status and log returned identical normalized
+results and project file sets. This covers V01–V03, V14–V15 and V18–V20 through the production
+wrapper. The remaining verification rows and hosted runs remain due.
+
+The workspace lint, type check and test gate passed at `60f9f553`, and the build passed.
+The CLI reported 30,175 passing tests and 24 skips. The [advisory run](https://github.com/HodeTech/Relavium/actions/runs/46649270455)
+has five successful legs. The macOS 15 ARM64 leg and [general CI](https://github.com/HodeTech/Relavium/actions/runs/46649270842)
+were still queued at this checkpoint. The previous advisory run covered all six legs at `ba80216b`.
