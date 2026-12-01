@@ -624,6 +624,7 @@ function buildSessionRuntime(
             config: opts.undoConfig,
           });
   let sentUndoIds: readonly number[] | undefined;
+  let capturedStableContext = false;
   const factoryEnv = assembleToolEnv({
     profile: 'chat-read-write',
     fsScopeTier: context.fsScopeTier,
@@ -1168,9 +1169,11 @@ function buildSessionRuntime(
             )
               requestFitChanged = true;
             const request = requestContextState.source(input);
-            const pending = input.operation === 'turn' ? undo?.pendingNote() : undefined;
+            if (input.operation !== 'turn') return request;
+            capturedStableContext = request.tokens > 0;
+            const pending = undo?.pendingNote();
+            sentUndoIds = pending?.ids;
             if (pending === undefined) return request;
-            sentUndoIds = pending.ids;
             return { ...request, notices: [...(request.notices ?? []), pending.notice] };
           },
     ...(opts.requestContext === 'chat' && !memoryless && opts.chat.promptCache?.mode !== 'off'
@@ -1181,7 +1184,6 @@ function buildSessionRuntime(
       ? {}
       : {
           onRequestContextSent: (cacheEnabled: boolean) => {
-            requestContextState?.noteContextSent();
             if (undo !== undefined && sentUndoIds !== undefined) {
               const ids = sentUndoIds;
               sentUndoIds = undefined;
@@ -1191,6 +1193,8 @@ function buildSessionRuntime(
                   onListenerError?.('The undo notice could not be acknowledged.');
                 });
             }
+            if (!capturedStableContext) return undefined;
+            requestContextState?.noteContextSent();
             if (requestFitChanged) {
               requestFitChanged = false;
               publishContextLoaded();
