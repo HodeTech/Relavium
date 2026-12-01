@@ -8,7 +8,7 @@
 
 > **Draft.** The maintainer accepts; nothing downstream starts until Accepted.
 
-**Evidence boundary.** Nothing here was built or run, and no operating-system behaviour below was measured. Statements about what a mechanism does are the design's expectation, marked **(to be confirmed by the spike)** where the outcome decides something. Every number is a target.
+**Evidence boundary.** Unit 8 product behaviour remains unverified. The [implementation log](../roadmap/phases/mvp-5/implementation-log.md#u8-preliminary-confinement-evidence) records preliminary mechanism measurements and the hosted preflight. The integrated product and platform qualification are tested under §9.
 
 ## Context
 

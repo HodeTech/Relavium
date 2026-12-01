@@ -754,7 +754,7 @@ This is a recommendation; the maintainer rules it, with the U8 spike's evidence 
 | Path-scoped rules (`paths` globs) | U5 | Rules are always loaded or manual only (the unit decides); the glob matcher is not built |
 | `Alt+Enter` steer ([OD-C](#72-open-decisions)) | U7 | The queue stays; there is no steer key (the spike decides the chord, and if none works the unit ships without one); a queued message is sent by `Esc`, which pauses the queue, and then `Enter` on the empty prompt |
 
-- **If the confinement spike fails on a platform**, that platform ships as "OS confinement unavailable" with its reason and today's matrix (D89), **and the maintainer is told at once**; it is a decision point, not a silent cut (R1, R7).
+- **If final confinement qualification fails on a platform**, that platform ships as "OS confinement unavailable" with its reason and today's matrix (D89), **and the maintainer is told at once**; it is a decision point, not a silent cut (R1, R7).
 
 ---
 
