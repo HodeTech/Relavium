@@ -1,6 +1,7 @@
 # MVP-5 unit 6 — Undo: file snapshots, /undo, and the file operations the agent can do without asking
 
-> Status: **Design accepted 2026-12-01, implementation unshipped.** ADR-0155 has the accepted design. The native proof spike precedes production implementation. The implementation log owns measured results and the acceptance record.
+> Status: **ADR-0155 accepted 2026-12-01. Implemented on `development`, local acceptance in progress.**
+> The [implementation log](implementation-log.md#u6-implementation-and-review-evidence) owns the native proofs, review corrections and measured results.
 >
 > Last updated: 2026-12-01
 

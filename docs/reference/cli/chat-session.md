@@ -1161,14 +1161,14 @@ The approval card's rule carries the mode (`Approval needed · auto mode`) in ev
 ### 6. Undo in a session
 
 ([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) owns the store, the popup's three steps and the revert; this is the session's side.) `/undo` opens at an **idle prompt only** (no turn, card or
-sheet open), like every popup, in a chat and in the chat the Home hosts; on a plain, `--json` or one-shot chat it says `Undo is not available in this chat.`
+sheet open), in standalone chat and Home chat on `development`. On a plain, `--json` or one-shot chat it says `Undo is not available in this chat.`
 
 - **The first change teaches, once.** The first covered file change of a session adds one dim transcript notice (`Undo is on for this chat · open /undo to see covered changes.` and the scope line below, [§3](#3-notice-lines-a-closed-set)); an uncovered write says so on its own tool row each time. Undo is otherwise silent when it works.
 - **The scope line, word for word,** at the top of every step it fits and in the empty state: `Undo covers file-tool changes with a saved snapshot. It never covers commands.` A command's writes are
   never captured: an approved command that changed files is a command, and it keeps asking as the policy decides.
 - **What a revert does.** The list is by *undo turn* (`#u`: a counter of turns that changed a covered file, independent of the transcript's turn count). Choosing turn *k* reverts turn *k* **and every later turn**, newest first.
   A file is restored only when it **still equals the state the agent left**; one that changed since is **kept**, with the reason (`changed since`, `gone now`, `exists now`, and the rest of the closed set), and nothing is overwritten.
-  A file the agent created is deleted only if unchanged; a file the agent deleted is recreated with the platform's default permissions and the result says so. The Confirm step is answered by `Ctrl+Y` through the popup host's chord guard.
+  A file the agent created is deleted only when it still matches the recorded object. A deleted file is recreated only into a vacant target with verified equivalent security metadata. If the profile cannot be verified, the undo copy is kept. The Confirm step is answered by `Ctrl+Y` through the popup host's chord guard.
 - **The result is the Done step.** It persists until closed and lists each file as `restored`, `deleted`, `moved back`, `already restored`, `kept` or `failed`, with the reason for a kept file. **`/undo` itself writes nothing to the transcript** (the undo never edits
   it and writes no session row); a completed revert that changes the filesystem emits the content-free `session:undo_applied` event (`{ turn, files, restored, deleted, skipped }`).
 - **A revert is a write.** It records the project's write mark and advances the session's write epoch once if it changed anything, so a verify-kind grant is paused by it and a remembered command asks again
@@ -1176,6 +1176,7 @@ sheet open), like every popup, in a chat and in the chat the Home hosts; on a pl
 - **The model is told.** The next user message carries one host-authored, closed-vocabulary note that the earlier file changes were reverted and that files should be read again before they are edited; its text is
   [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §7's and is delivered through the context region, never stored as transcript text. Neither its tools nor its prompt say that undo exists.
 - **With undo off.** `[undo].enabled = false` (the operator's global setting): nothing is captured and the popup says so in its body.
+- **Through a session change.** A model change in the same session keeps its undo history. A cleared chat starts a new history. Resume the previous session and use `/undo` to reach its remaining covered changes.
 
 ### 7. Type-ahead: queue messages while a turn runs
 

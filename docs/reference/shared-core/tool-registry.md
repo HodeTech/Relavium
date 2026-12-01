@@ -1012,7 +1012,8 @@ the same curated public-API approval as the MVP-3 additions. Method and field na
 ### 1. `FsCapability` — one prepared structural operation
 
 [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §4 adds a single optional method that
-prepares a structural operation, in the shape of `prepareWrite`; the three tools differ only in the request they send.
+prepares a structural operation, in the shape of `prepareWrite`. The three tools differ in the request they send.
+The contract and the interactive CLI host are implemented on `development`.
 
 ```ts
 interface FsCapability {

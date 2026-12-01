@@ -771,7 +771,8 @@ constants of ADR-0152.
 
 ### `[undo]`
 
-Read by the undo store (ADR-0155). The per-file capture cap of 8 MiB is a constant of that ADR. A `_mb` key counts
+The global-only table is implemented on `development` by the [undo store](../cli/chat-session.md#6-undo-in-a-session).
+The per-file capture cap of 8 MiB is a constant of ADR-0155. A `_mb` key counts
 mebibytes (1 MiB = 1,048,576 bytes). What happens when a cap is reached is the ADR's and is never silent.
 
 | Key | Type | Default | Bounds | Effect | Unit |

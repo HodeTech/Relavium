@@ -1224,3 +1224,16 @@ it removes the copies in bounded passes and releases the store charge before
 removing the last ownership evidence. A 650-image fixture exercises continuation.
 The released chat's in-memory Undo actor and ownership now pass to a same-session
 model reseat; a clear starts a new actor and points back to the prior session.
+
+The acceptance correction passes the undo actor directly across a same-session model
+change even when the agent disables conversation memory. A change to the effective
+undo settings builds a new actor. Retention scans bounded batches, releases its
+root claim before yielding, and rechecks the session owner when it takes the claim
+again to remove a candidate. A session resumed in that gap keeps its images.
+
+The macOS/APFS acceptance fixture verified 50 byte-identical restores (per-file
+checked apply p95 45.096 ms) and a 2,000-directory pass that yielded to the terminal
+turn and stopped after 256 slots in 48.083 ms. In the same single-worker run,
+capture was 1.842 / 1.773 / 2.145 ms p95 at 1 KiB / 64 KiB / 1 MiB, Check was
+12.573 / 0.076 ms p95 cold / warm, and Confirm was 48.911 ms p95 at 200 files
+and 20 MiB. The two test files passed all 26 tests with timing fixtures enabled.
