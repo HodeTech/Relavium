@@ -1436,3 +1436,37 @@ on the development Mac. The same provider's self-test and a trivial
 confined command passed on an isolated OrbStack Linux guest with
 bubblewrap 0.9.0. These runs cover the implementation path and remain
 preliminary platform evidence.
+
+### U8 first independent review
+
+Three independent reviewers read the candidate at `5d68d0fe`. The host now uses a separate
+wrapper status channel and reports an uncertain outcome conservatively when it cannot verify
+what ran. The journal discards the claim only for a provably unstarted attempt. An unavailable
+backend stays unavailable for the process after a start failure. Cancellation abandons the
+caller's detection wait, and session close joins the underlying work. Scratch ownership and mode
+are checked before use and cleanup. Cleanup errors cannot skip durable session joins.
+
+The candidate carries configured instruction paths and checked instruction sources into the
+wrapper. A bounded inventory that cannot be verified refuses the launch. Protection for as-yet
+undiscovered nested paths and the full filesystem boundary still require qualification. The
+production qualification list remains empty. The reactive card discloses the first exit status,
+the possibility of workspace changes, and that Allow runs the command again outside confinement.
+The Home's `/mode`, startup confirmation, `/permissions` and `/doctor` use one cached state.
+
+The real Seatbelt candidate blocked writes to the two selected instruction files and wrote to
+scratch on the development Mac. The same two paths stayed intact and the wrapper returned its
+verified completion status on an isolated Ubuntu 24.04 ARM64 OrbStack guest with bubblewrap 0.9.0.
+The guest uses a different kernel and namespace policy from the hosted Ubuntu 24.04 runners.
+The workspace retains its ordinary approval flow on platforms pending qualification.
+
+Forty alternating `/usr/bin/true` pairs with the wrapper protocol enabled added 10.84 ms median
+and 11.72 ms p95 on the development Mac, and 2.81 ms median and 4.43 ms p95 in the OrbStack guest.
+The timings include wrapper preparation and verified child close. The isolated fixture uses an
+empty workspace and synthetic home. These samples supplement the hosted G3 measurements.
+
+The general CI run on the hosted preflight head failed at `existing-replace-exact-bytes`
+in the native metadata lifecycle job across multiple platforms. Its fixture still required a
+Boolean result after Unit 6 changed publication to return an optional file identity. Commit
+`1d22a4ad` checks the receipt against the published file wherever available and retains the
+byte, policy and cleanup assertions. All twelve lifecycle cases passed on the development Mac.
+The hosted rerun verifies the other platforms.

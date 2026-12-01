@@ -1023,7 +1023,8 @@ Provider keys are read from the **OS keychain** exactly as for `relavium run` â€
 [0156 (OS confinement)](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md),
 [0157 (the type-ahead queue)](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) and
 [0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md).
-Confinement, type-ahead and the reviewer are Proposed.
+ADR-0156 is accepted for implementation. Confinement activation depends on platform
+qualification. Type-ahead and the reviewer are Proposed.
 Planned in the [MVP-5 plan](../../roadmap/phases/mvp-5.md) and its unit plans
 [3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md), [4](../../roadmap/phases/mvp-5/unit-4-notes.md),
 [5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md), [6](../../roadmap/phases/mvp-5/unit-6-undo.md),
