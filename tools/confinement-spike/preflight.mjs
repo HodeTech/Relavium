@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { mkdtemp, mkdir, realpath, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { release, tmpdir } from 'node:os';
+import { cpus, release, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const seatbeltProfile = `
@@ -140,13 +140,19 @@ async function main(report) {
       env: { HOME: home, TMPDIR: scratch, LANG: 'C', PATH: '/usr/bin:/bin' },
     };
     if (process.platform === 'darwin') {
-      const version = await run('/usr/bin/sw_vers', ['-productVersion'], options);
-      if (version.exit !== 0) return { status: 'failed', reason: 'version-unavailable' };
+      const [version, build] = await Promise.all([
+        run('/usr/bin/sw_vers', ['-productVersion'], options),
+        run('/usr/bin/sw_vers', ['-buildVersion'], options),
+      ]);
+      if (version.exit !== 0 || build.exit !== 0)
+        return { status: 'failed', reason: 'version-unavailable' };
       report.osVersion = version.stdout.trim();
+      report.osBuild = build.stdout.trim();
     } else {
       const releaseInfo = await readFile('/etc/os-release', 'utf8');
       report.osVersion = /^VERSION_ID="?([\d.]+)"?$/mu.exec(releaseInfo)?.[1] ?? null;
       report.osId = /^ID="?([\w-]+)"?$/mu.exec(releaseInfo)?.[1] ?? null;
+      report.osDescription = /^PRETTY_NAME="([^"\r\n]+)"$/mu.exec(releaseInfo)?.[1] ?? null;
       report.apparmorRestrictsUserNamespaces = await readPolicyFile(
         '/proc/sys/kernel/apparmor_restrict_unprivileged_userns',
       );
@@ -249,6 +255,7 @@ async function main(report) {
 const report = {
   platform: process.platform,
   arch: process.arch,
+  cpu: cpus()[0]?.model ?? null,
   kernel: release(),
   node: process.version,
 };

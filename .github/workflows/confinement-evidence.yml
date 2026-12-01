@@ -37,11 +37,20 @@ jobs:
         env:
           EXPECTED_TARGET: ${{ matrix.target }}
         run: node tools/confinement-spike/preflight.mjs "$EXPECTED_TARGET" > "$RUNNER_TEMP/confinement-preflight.json"
+      - name: Record setup failure
+        if: failure()
+        env:
+          EXPECTED_TARGET: ${{ matrix.target }}
+        run: |
+          RESULT="$RUNNER_TEMP/confinement-preflight.json"
+          if [[ ! -s "$RESULT" ]]; then
+            printf '{"target":"%s","status":"failed","reason":"setup-failed"}\n' "$EXPECTED_TARGET" > "$RESULT"
+          fi
       - name: Upload preflight result
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: confinement-preflight-${{ matrix.runner }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/confinement-preflight.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
