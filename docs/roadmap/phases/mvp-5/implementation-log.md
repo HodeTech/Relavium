@@ -1505,3 +1505,49 @@ the production-host bundle step and failed there because a filesystem helper tra
 imported database error projection. Commit `47deab82` removes that import from the fixture's
 production closure. The same source bundle now builds locally and the eight force-write
 tests pass. The native Linux execution and downstream checks need hosted confirmation.
+
+### U8 security sitting
+
+The independent D64 sitting inspected `ba80216b`. The [integrated smoke run](https://github.com/HodeTech/Relavium/actions/runs/46647110565)
+passed all six jobs on that source. Local lint, type checking, the workspace test gate and the
+build passed. The CLI suite reported 30,174 passing tests and 24 skips. The native Linux
+producers passed their execution and bundle checks in the [general CI run](https://github.com/HodeTech/Relavium/actions/runs/46647110569).
+That result covers the Linux producer jobs. Downstream CI depends on the remaining jobs.
+
+The sitting confirmed the closed production gate and the attempt-bound approval and journal
+path. A follow-up verifies that the provider is still active immediately before native entry
+and refuses the unstarted call if availability changed during the earlier identity recheck.
+The focused process, typed Git and real Seatbelt suite passed 64 cases. The independent
+review keeps platform activation blocked pending the complete acceptance evidence for each
+environment, including the actual Linux distribution and policy where they affect eligibility.
+
+### U8 Linux filesystem view prototype
+
+The maintainer accepted [ADR-0161](../../../decisions/0161-linux-confinement-requires-a-verified-filesystem-view.md)
+on 2026-12-01 and asked to measure the prototype before full implementation. The
+[fixture](../../../../tools/confinement-spike/linux-workspace.mjs) starts with an isolated
+temporary workspace, mounts the required Node executable and runtime files read-only, and
+leaves the host root outside the view. It checks normal Node execution, scratch output,
+an unpublished result, atomic creation, and preservation of a competing creation.
+
+On the unprivileged Ubuntu 24.04 ARM64 OrbStack guest with bubblewrap 0.9.0 and Btrfs,
+40 alternating warm launches added 3.02 ms median and 15.57 ms p95. Creating a private
+copy of 5,000 small files with the Node copy API measured 542.81 ms median and 561.45 ms
+p95 across 20 snapshots. The same synthetic tree copied with the distribution's reflink-enabled
+`cp` measured 43.85 ms median and 59.71 ms p95. These observations rule out a per-command
+copy at the 30 ms warm target on this fixture.
+
+The existing native metadata adapter refused the Btrfs replacement as specified by its
+filesystem policy. The exact [native Linux artifact](https://github.com/HodeTech/Relavium/actions/runs/46647110569/artifacts/15487084343)
+from `ba80216b` passed checked replacement and preserved a concurrent edit in an isolated
+OverlayFS fixture on the guest. The prototype covers two individually checked publications.
+Multi-file publication, interruption and integration with the CLI journal remain open.
+
+The unprivileged Debian 13 ARM64 OrbStack guest with bubblewrap 0.12.0 ran a separate
+copy-on-write check with a private 5,000-file input tree. A synthetic command read the input,
+wrote to the upper directory and left the original untouched. Forty paired `true` launches
+added 1.01 ms median and 1.57 ms p95 with the overlay and wrapper status checked. This
+measures launches against an already prepared lower tree. It supplies no evidence for
+preparing a fresh lower tree or safely applying a general diff. The stock Ubuntu 22.04 and
+24.04 preflight wrapper versions lack the [overlay options introduced upstream in 0.11.0](https://github.com/containers/bubblewrap/blob/main/NEWS.md#bubblewrap-0110).
+The product's minimum wrapper capability and platform qualification remain open.
