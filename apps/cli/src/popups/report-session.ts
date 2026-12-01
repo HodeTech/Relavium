@@ -23,6 +23,7 @@ import { copyControlsFor, copyReport } from './popup-copy.js';
 import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
 import { openNotesPopup } from './notes-session.js';
 import { openSkillsPopup } from './skills-session.js';
+import { openUndoPopup } from './undo-session.js';
 import { macrotask, startPopupWork } from './popup-work.js';
 import type { ReportKind, ReportOpenRequest, ReportsPort } from './report-port.js';
 import {
@@ -149,6 +150,8 @@ const OPENERS: Readonly<Record<ReportKind, (request: ReportOpenRequest) => Popup
           skills: request.port.skills,
           ...(request.line.skill === undefined ? {} : { invocation: request.line.skill }),
         }),
+  undo: (request) =>
+    request.port.undo === undefined ? MISSING : openUndoPopup(request, request.port.undo),
   export: openExport,
 };
 

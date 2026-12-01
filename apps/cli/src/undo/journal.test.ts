@@ -1,0 +1,173 @@
+import { undoDigest } from './files.js';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
+import { appendFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { decodeUndoIndex } from './index-codec.js';
+import { UndoJournal, type UndoJournalOptions } from './journal.js';
+
+const roots: string[] = [];
+const publicationIdentity = { dev: '1', ino: '42', birthNs: '100' };
+
+async function fixture() {
+  const home = mkdtempSync(join(tmpdir(), 'relavium-undo-journal-'));
+  roots.push(home);
+  const workspace = join(home, 'workspace');
+  await mkdir(workspace, { mode: 0o700 });
+  const options: UndoJournalOptions = {
+    home,
+    workspace,
+    sessionId: randomUUID(),
+    config: { enabled: true, retentionDays: 14, maxSessionMb: 16, maxStoreMb: 64 },
+  };
+  const folder = join(home, '.relavium', 'undo-v1', options.sessionId);
+  const journal = new UndoJournal(options);
+  const before = Buffer.from([0, 0xff, 0xe8]);
+  const after = Buffer.from('edited');
+  const input = {
+    op: 'write',
+    path: join(workspace, 'example'),
+    pre: {
+      bytes: before.length,
+      sha256: undoDigest(before),
+      identity: publicationIdentity,
+    },
+    post: { bytes: after.length, sha256: undoDigest(after) },
+  } as const;
+  return { options, folder, journal, before, input };
+}
+
+afterEach(async () => {
+  for (const root of roots.splice(0)) await rm(root, { force: true, recursive: true });
+});
+
+describe('the workspace-owned undo journal', () => {
+  it('settles only after preserving exact binary evidence and a private durable intent', async () => {
+    const { folder, journal, before, input } = await fixture();
+    const capture = await journal.begin(input, before);
+    if ('state' in capture) throw new Error(capture.reason);
+    expect(await readFile(join(folder, '1.pre'))).toEqual(before);
+    expect(decodeUndoIndex(await readFile(join(folder, 'index.ndjson')))).toEqual([capture.entry]);
+    if (process.platform !== 'win32') {
+      expect((await stat(folder)).mode & 0o777).toBe(0o700);
+      expect((await stat(join(folder, '1.pre'))).mode & 0o777).toBe(0o600);
+    }
+    await capture.settle({ identity: publicationIdentity, dirs: [] });
+    expect(journal.readOnlyIndex.entries.get(1)?.settled).toEqual({
+      t: 'settlement',
+      v: 1,
+      n: 1,
+      identity: publicationIdentity,
+      dirs: [],
+    });
+    await journal.close();
+  });
+
+  it('excludes a second writer and permits an ended session on the original workspace', async () => {
+    const { journal, before, input, options } = await fixture();
+    const capture = await journal.begin(input, before);
+    if ('state' in capture) throw new Error(capture.reason);
+    await capture.settle({ identity: publicationIdentity, dirs: [] });
+    const second = new UndoJournal(options);
+    await second.openExisting();
+    expect(second.coverageFor(before.length)).toEqual({
+      state: 'uncovered',
+      reason: 'store_unavailable',
+    });
+    await journal.close();
+
+    const other = join(options.home, 'other');
+    await mkdir(other);
+    const misplaced = new UndoJournal({ ...options, workspace: other });
+    await misplaced.openExisting();
+    expect(misplaced.coverageFor(before.length).state).toBe('uncovered');
+
+    const resumed = new UndoJournal(options);
+    await resumed.openExisting();
+    const next = await resumed.begin(input, before);
+    if ('state' in next) throw new Error(next.reason);
+    expect(next.entry).toMatchObject({ n: 2, u: 2 });
+    await next.voidBeforeEffect();
+    await resumed.close();
+  });
+
+  it('retains a torn tail and does not authorize more effects through an unreadable journal', async () => {
+    const { folder, journal, before, input, options } = await fixture();
+    const capture = await journal.begin(input, before);
+    if ('state' in capture) throw new Error(capture.reason);
+    capture.leaveUnsettled();
+    await journal.close();
+    const path = join(folder, 'index.ndjson');
+    await appendFile(path, '{"t":"settle');
+    const torn = await readFile(path);
+
+    const resumed = new UndoJournal(options);
+    await resumed.openExisting();
+    expect(await resumed.begin(input, before)).toEqual({
+      state: 'uncovered',
+      reason: 'store_unavailable',
+    });
+    expect(await readFile(path)).toEqual(torn);
+    expect(await readFile(join(folder, '1.pre'))).toEqual(before);
+    await resumed.close();
+  });
+
+  it('checks complete fit before releasing any older turn', async () => {
+    const { journal, input, folder } = await fixture();
+    const image = Buffer.alloc(8 * 1024 * 1024, 0x61);
+    const change = {
+      ...input,
+      pre: { ...input.pre, bytes: image.length, sha256: undoDigest(image) },
+    };
+    for (let i = 0; i < 2; i++) {
+      const capture = await journal.begin(change, image);
+      if ('state' in capture) throw new Error(capture.reason);
+      await capture.settle({ identity: publicationIdentity, dirs: [] });
+    }
+    expect(await journal.begin(change, image)).toEqual({
+      state: 'uncovered',
+      reason: 'store_full',
+    });
+    expect(journal.readOnlyIndex.releasedThrough).toBe(0);
+    await expect(stat(join(folder, '1.pre'))).resolves.toHaveProperty('size', image.length);
+    journal.nextTurn();
+    const capture = await journal.begin(change, image);
+    if ('state' in capture) throw new Error(capture.reason);
+    expect(journal.readOnlyIndex.releasedThrough).toBe(1);
+    await expect(stat(join(folder, '1.pre'))).rejects.toHaveProperty('code', 'ENOENT');
+    await capture.settle({ identity: publicationIdentity, dirs: [] });
+    await journal.close();
+  });
+
+  it.skipIf(process.env['RELAVIUM_UNDO_TIMINGS'] !== '1')(
+    'captures a prepared image at or below the five millisecond p95 target',
+    async () => {
+      for (const bytes of [1024, 65536, 1048576]) {
+        const { journal, input } = await fixture();
+        const image = Buffer.alloc(bytes, 0xa7);
+        const change = {
+          ...input,
+          pre: { ...input.pre, bytes, sha256: undoDigest(image) },
+        };
+        const times: number[] = [];
+        for (let i = 0; i < 1020; i++) {
+          const start = performance.now();
+          const capture = await journal.begin(change, image);
+          if ('state' in capture) throw new Error(capture.reason);
+          if (i >= 20) times.push(performance.now() - start);
+          await capture.voidBeforeEffect();
+        }
+        const p95 = times.sort((a, b) => a - b)[949];
+        if (p95 === undefined) throw new Error('Missing timing evidence.');
+        process.stdout.write(`Undo capture ${bytes} bytes p95 ${p95.toFixed(3)} ms\n`);
+        expect(p95).toBeLessThanOrEqual(5);
+        await journal.close();
+      }
+    },
+    120_000,
+  );
+});

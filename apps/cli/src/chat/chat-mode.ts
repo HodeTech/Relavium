@@ -723,7 +723,12 @@ async function askAboutCommand(
     live,
     facts,
   );
-  if (answer.outcome === 'reject') return toDecision(answer, request, deps.cache, false);
+  if (answer.outcome === 'reject') {
+    const decision = toDecision(answer, request, deps.cache, false);
+    return decision.outcome === 'reject' && classification.class === 'F'
+      ? { ...decision, steer: 'file_ops_use_typed_tools' }
+      : decision;
+  }
   let scope = answer.scope;
   if (scope === 'kind') {
     if (facts.offers.kind !== 'verify') return { outcome: 'approve' };
@@ -778,6 +783,16 @@ function commandWhy(
 }
 
 /** Every governed dispatch comes through this hook. The approval and its measurement settle independently. */
+const STRUCTURAL_TOOLS: ReadonlySet<string> = new Set([
+  'make_directory',
+  'move_file',
+  'delete_file',
+]);
+
+function structuralWrite(request: ToolApprovalRequest): boolean {
+  return request.action === 'fs_write' && STRUCTURAL_TOOLS.has(request.toolId);
+}
+
 function confirmFor(mode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHook {
   return async (request, signal, live): Promise<ToolApprovalDecision> => {
     const argv = commandArgv(request);
@@ -788,11 +803,19 @@ function confirmFor(mode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHook {
       mode,
       classification: argv === undefined ? undefined : commandClassification(request, argv, deps),
     };
-    const decision = await modeDecision(request, deps, trace, argv, signal, live);
+    let decision = await modeDecision(request, deps, trace, argv, signal, live);
     if (decision.outcome === 'approve' && request.action === 'fs_write') {
-      if (deps.cache.noteWrite(live?.preview.kind !== 'saved-result'))
-        deps.notify?.('A file was written: verify commands ask again in this chat.');
-      deps.commandGrants?.noteFileWrite?.();
+      const noteWrite = () => {
+        if (deps.cache.noteWrite(live?.preview.kind !== 'saved-result'))
+          deps.notify?.('A file was written: verify commands ask again in this chat.');
+        deps.commandGrants?.noteFileWrite?.();
+      };
+      if (structuralWrite(request)) {
+        if (live?.preview.kind !== 'saved-result')
+          decision = { ...decision, onDispatchSucceeded: noteWrite };
+      } else {
+        noteWrite();
+      }
     }
     const log = deps.decisionLog;
     if (log !== undefined) {
@@ -833,6 +856,12 @@ function modeDecision(
   if (trace.mode === 'plan')
     return { outcome: 'reject', denialClass: 'mode', reason: PLAN_REFUSAL };
   if (argv !== undefined) return askAboutCommand(request, argv, deps, trace, signal, live);
+  const structural = structuralWrite(request);
+  if (structural && deps.isProtectedTarget?.(request) === true) {
+    return promptDecision(deps, trace, 'protected_path', request, false, signal, live).then(
+      (answer) => toDecision(answer, request, deps.cache, false),
+    );
+  }
   if (
     request.action === 'fs_write' &&
     deps.instructionFloor?.namesWrite(request, live, signal) === true
@@ -841,6 +870,15 @@ function modeDecision(
       (answer) => toDecision(answer, request, deps.cache, false),
     );
 
+  if (structural) {
+    if (live?.preview.kind === 'saved-result') return askPerson(request, deps, trace, signal, live);
+    if (trace.mode === 'ask' || request.coverage?.state !== 'covered' || deps.canAsk === false) {
+      const why = trace.mode === 'ask' ? 'mode_ask' : 'undo_uncovered';
+      return promptDecision(deps, trace, why, request, false, signal, live).then((answer) =>
+        toDecision(answer, request, deps.cache, false),
+      );
+    }
+  }
   const ordinaryWrite =
     request.action === 'fs_write' &&
     deps.isProtectedTarget?.(request) !== true &&

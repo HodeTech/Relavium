@@ -670,6 +670,44 @@ fn supported_xattrs(
 }
 
 impl crate::profile_api::Profile for MacosProfile {
+    fn plain_undo_file(
+        file: &std::fs::File,
+    ) -> Result<Option<crate::profile_api::UndoCreationProfile>, crate::profile_api::NativeFailure>
+    {
+        use crate::profile_api::{NativeFailure, UndoCreationProfile};
+        let facts = source_state(file)?;
+        if facts.flags != 0
+            || facts.mode & 0o7000 != 0
+            || capture_acl(file.as_raw_fd())
+                .map_err(|_| NativeFailure::Unsupported)?
+                .is_some()
+            || !supported_xattrs(file.as_raw_fd(), AttributeRole::File)?.is_empty()
+        {
+            return Ok(None);
+        }
+        Ok(Some(UndoCreationProfile {
+            uid: facts.uid,
+            gid: facts.gid,
+            mode: facts.mode & 0o777,
+        }))
+    }
+
+    fn plain_undo_creation(
+        parent: &std::fs::File,
+        mask: Option<u32>,
+    ) -> Result<Option<crate::profile_api::UndoCreationProfile>, crate::profile_api::NativeFailure>
+    {
+        use crate::profile_api::UndoCreationProfile;
+        let facts = parent_snapshot(parent, mask)?;
+        if facts.flags != 0 || facts.acl.is_some() || !facts.attributes.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(UndoCreationProfile {
+            uid: facts.effective_uid,
+            gid: facts.gid,
+            mode: 0o666 & !facts.creation_mask,
+        }))
+    }
     type ExistingSnapshot = MacosExistingSnapshot;
     type ParentSnapshot = MacosParentSnapshot;
     type NewFileSnapshot = MacosNewFileSnapshot;

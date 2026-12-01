@@ -125,8 +125,11 @@ export function makeChatModeEnv(opts: MakeChatModeEnvOptions): ChatModeEnv {
     // fs floor still hard-denies the write — while the primary path cannot under-classify at all.
     isProtectedTarget: (request) => {
       const path = request.unredactedPreview?.path ?? request.preview.path;
-      return (
-        path !== undefined && isProtectedPolicyPath(resolve(opts.workspaceDir, path), opts.fsPolicy)
+      const targets = request.targets ?? [];
+      return [path, ...targets].some(
+        (target) =>
+          target !== undefined &&
+          isProtectedPolicyPath(resolve(opts.workspaceDir, target), opts.fsPolicy),
       );
     },
   };

@@ -64,6 +64,7 @@ export interface ReplCommandContext {
   readonly toggleReasoning: () => void | Promise<void>;
   /** Open the interactive, read-only list of this instance's recent tool calls. */
   readonly openDetails: () => void | Promise<void>;
+  readonly undoUnavailable?: () => void;
   /** The counts a plain chat prints when there is no /context popup host. */
   readonly showContext?: () => void | Promise<void>;
   readonly showNotes?: () => void;
@@ -552,6 +553,18 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       group: 'inspect',
       rank: 20,
       description: 'Inspect recent tool calls and their available previews.',
+      surface: 'popup',
+    }),
+  },
+  {
+    name: 'undo',
+    label: 'Undo',
+    effect: 'destructive',
+    run: (ctx) => ctx.undoUnavailable?.(),
+    placements: inChats({
+      group: 'inspect',
+      rank: 25,
+      description: 'Review and revert recorded file-tool changes.',
       surface: 'popup',
     }),
   },

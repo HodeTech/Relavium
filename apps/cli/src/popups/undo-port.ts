@@ -1,0 +1,8 @@
+import type { ChatUndo } from '../undo/session.js';
+import type { UndoResult } from '../undo/revert.js';
+
+export interface UndoPort {
+  readonly session: ChatUndo;
+  readonly applied: (result: UndoResult) => void;
+  readonly needsInspection: () => void;
+}

@@ -411,7 +411,7 @@ fn assert_entry(directory: &File, name: &CString, held: &File) -> Result<(), Nat
     Ok(())
 }
 
-fn rename_noreplace(
+pub(crate) fn rename_noreplace(
     source_parent: &File,
     source_name: &CString,
     parent: &File,
@@ -432,6 +432,38 @@ fn rename_noreplace(
 }
 
 impl Profile for LinuxProfile {
+    fn plain_undo_file(
+        file: &File,
+    ) -> Result<Option<crate::profile_api::UndoCreationProfile>, NativeFailure> {
+        let facts = policy(file, false)?;
+        if facts.flags != 0 || !facts.attributes.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(crate::profile_api::UndoCreationProfile {
+            uid: facts.uid,
+            gid: facts.gid,
+            mode: facts.mode,
+        }))
+    }
+
+    fn plain_undo_creation(
+        parent: &File,
+        mask: Option<u32>,
+    ) -> Result<Option<crate::profile_api::UndoCreationProfile>, NativeFailure> {
+        let facts = Self::capture_parent(parent, mask)?;
+        if facts.policy.flags != 0 || !facts.policy.attributes.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(crate::profile_api::UndoCreationProfile {
+            uid: facts.credentials.uid,
+            gid: if facts.policy.mode & 0o2000 == 0 {
+                facts.credentials.gid
+            } else {
+                facts.policy.gid
+            },
+            mode: 0o666 & !facts.credentials.umask,
+        }))
+    }
     type ExistingSnapshot = ExistingSnapshot;
     type ParentSnapshot = ParentSnapshot;
     type NewFileSnapshot = NewFileSnapshot;

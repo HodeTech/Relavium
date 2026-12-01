@@ -1,3 +1,4 @@
+import { UNDO_SCOPE } from '../undo/session.js';
 import { INSTRUCTION_SKIP_LABEL, type InstructionSubject } from '../instructions/discover.js';
 import type { InstructionConsentRequest } from '../instructions/loader.js';
 import { formatTokensCompact } from '../render/notation.js';
@@ -120,6 +121,7 @@ export function contextList(reading: ContextReading): PopupContent {
     reading.rows.length === 0 &&
     reading.environment === undefined &&
     reading.notes === undefined &&
+    reading.undo === undefined &&
     reading.skills === undefined
   )
     return { kind: 'report', lines: location === undefined ? [header] : [header, location] };
@@ -197,6 +199,17 @@ export function contextList(reading: ContextReading): PopupContent {
       enterVerb: 'details',
       controls: [RELOAD, ...managedContextControls(item)],
     });
+  }
+  if (reading.undo !== undefined) {
+    const { status, files, turns, bytes } = reading.undo;
+    rows.push({
+      id: 'undo',
+      label: `Undo ${status} · ${turns} turn(s) · ${files} change(s) · ${NUMBER.format(bytes)} saved bytes`,
+      section: true,
+      enabled: false,
+    });
+    for (const [index, line] of wrapPopupText(UNDO_SCOPE).entries())
+      rows.push({ id: `undo-scope-${index}`, label: line, section: true, enabled: false });
   }
   if (reading.environment !== undefined)
     rows.push({

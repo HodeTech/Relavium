@@ -214,7 +214,9 @@ export function createInstructionWriteFloor(options: {
       const target = live?.preview.target;
       const names = [
         ...new Set(
-          [raw, target].flatMap((path) => (path === undefined ? [] : [resolve(options.cwd, path)])),
+          [raw, target, ...(request.targets ?? [])].flatMap((path) =>
+            path === undefined ? [] : [resolve(options.cwd, path)],
+          ),
         ),
       ];
       const current = options.discovery();

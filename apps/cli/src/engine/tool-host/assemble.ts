@@ -1,6 +1,15 @@
 import type { NativeProcessController } from '../../process/native-process-owner.js';
-import type { FsScopeTier, ToolDef, ToolDelegateName, ToolHost, ToolHostArm } from '@relavium/core';
+import type {
+  FsScopeTier,
+  ToolDef,
+  ToolDelegateName,
+  ToolHost,
+  ToolHostArm,
+  UndoCoverage,
+} from '@relavium/core';
 import type { ToolPolicy } from '@relavium/shared';
+import type { UndoJournal } from '../../undo/journal.js';
+import type { UndoWorkspace } from '../../undo/plan.js';
 
 import { createNodeEgressCapability } from './egress.js';
 import { createNodeFsEnvironment } from './fs.js';
@@ -64,6 +73,8 @@ export interface AssembleToolEnvOptions {
   readonly workspaceDir: string;
   /** Explicit host-owned operator home for the staging inventory. */
   readonly operatorHomeDir?: string;
+  readonly undo?: UndoJournal;
+  readonly onUndoCapture?: (coverage: UndoCoverage) => void | Promise<void>;
   /** Immutable host-only invocation policy; never a project-authored grant. */
   readonly fsPolicy?: FsPathPolicy;
   /** Exact host-issued private scratch descriptor; its producer owns the separate lifetime. */
@@ -85,6 +96,7 @@ export interface AssembledToolEnv {
   readonly host: ToolHost;
   /** The chat-default policy (empty allowlists). The run path overrides per node with the workflow policy. */
   readonly policy: ToolPolicy;
+  readonly undoWorkspace?: UndoWorkspace;
 }
 
 /**
@@ -112,12 +124,20 @@ export function assembleToolEnv(opts: AssembleToolEnvOptions): AssembledToolEnv 
   // refuses exactly the arm this host lacks.
   const unwired = unwiredToolArms(opts.profile);
   // Strings in committed config cannot grant roots. Capture exactly one shared host policy.
-  const { capability: fs, pathPolicy } = createNodeFsEnvironment({
+  const {
+    capability: fs,
+    pathPolicy,
+    undoWorkspace,
+  } = createNodeFsEnvironment({
     tier,
     workspaceDir: opts.workspaceDir,
     ...(opts.operatorHomeDir === undefined ? {} : { operatorHomeDir: opts.operatorHomeDir }),
     ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
     readOnly,
+    ...(opts.undo === undefined || opts.profile !== 'chat-read-write'
+      ? {}
+      : { undo: opts.undo, structuralOperations: true }),
+    ...(opts.onUndoCapture === undefined ? {} : { onUndoCapture: opts.onUndoCapture }),
     ...(opts.fsPolicy === undefined ? {} : { pathPolicy: opts.fsPolicy }),
     ...(opts.scratch === undefined ? {} : { scratch: opts.scratch }),
   });
@@ -174,7 +194,7 @@ export function assembleToolEnv(opts: AssembleToolEnvOptions): AssembledToolEnv 
   // policy; the `{ host, policy }` shape is the ADR-0055 seam that 2.5.E/ADR-0057 populates with per-mode
   // allowlists. Pinned by the factory test so the chat default can't silently drift.
   const policy: ToolPolicy = {};
-  return { host, policy };
+  return { host, policy, ...(undoWorkspace === undefined ? {} : { undoWorkspace }) };
 }
 
 /**

@@ -648,6 +648,16 @@ async function dispatch(
           output = dispatched.value;
           mediaAttachments = dispatched.media;
         } catch (cause) {
+          if (prepared?.targets !== undefined && cause instanceof ToolPreparationError) {
+            // Prepared structural hosts use this type only before a workspace
+            // mutation, including a native refusal that proves it never ran.
+            if (tier !== undefined) await discardQuietly(ctx, def.id);
+            effectDispatched = false;
+            throw new ToolExecutionError(def.id, cause.message, undefined, {
+              retryable: false,
+              recoverable: true,
+            });
+          }
           await journalDispatchFailure(ctx, def.id, tier, true, cause);
           throw cause;
         }

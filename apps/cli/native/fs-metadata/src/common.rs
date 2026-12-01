@@ -100,6 +100,60 @@ pub struct PreparedIdentity {
     pub ino: String,
 }
 
+#[napi(object)]
+pub struct PublishedIdentity {
+    pub dev: String,
+    pub ino: String,
+    pub birth_ns: String,
+}
+
+#[napi(object)]
+pub struct UndoMetadataProfile {
+    pub uid: u32,
+    pub gid: u32,
+    pub mode: u32,
+}
+
+impl From<crate::profile_api::UndoCreationProfile> for UndoMetadataProfile {
+    fn from(value: crate::profile_api::UndoCreationProfile) -> Self {
+        Self {
+            uid: value.uid,
+            gid: value.gid,
+            mode: value.mode,
+        }
+    }
+}
+
+impl From<&UndoMetadataProfile> for crate::profile_api::UndoCreationProfile {
+    fn from(value: &UndoMetadataProfile) -> Self {
+        Self {
+            uid: value.uid,
+            gid: value.gid,
+            mode: value.mode,
+        }
+    }
+}
+
+fn published_identity(file: &File) -> Option<PublishedIdentity> {
+    let identity = CurrentProfile::identity(file).ok()?;
+    let birth_ns = file
+        .metadata()
+        .ok()?
+        .created()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    if birth_ns == 0 {
+        return None;
+    }
+    Some(PublishedIdentity {
+        dev: identity.node_dev.to_string(),
+        ino: identity.node_ino.to_string(),
+        birth_ns: birth_ns.to_string(),
+    })
+}
+
 pub struct PreparedIdentityTask {
     prepared: SharedPrepared,
 }
@@ -473,7 +527,7 @@ fn publish_staged_existing(
     mut state: StagedExisting,
     mask: Option<u32>,
     cancelled: &std::sync::atomic::AtomicBool,
-) -> std::result::Result<(), crate::profile_api::NativeFailure> {
+) -> std::result::Result<Option<PublishedIdentity>, crate::profile_api::NativeFailure> {
     use crate::profile_api::NativeFailure;
     use std::sync::atomic::Ordering;
     let result = (|| {
@@ -534,9 +588,13 @@ fn publish_staged_existing(
             .recheck_authority()
             .map_err(|_| NativeFailure::PossiblyPublished)
     })();
+    let witness = result
+        .as_ref()
+        .ok()
+        .and_then(|()| published_identity(&state.payload));
     let cleanup = state.owned.cleanup();
     match (result, cleanup) {
-        (Ok(()), Ok(())) => Ok(()),
+        (Ok(()), Ok(())) => Ok(witness),
         (Ok(()), Err(_)) => Err(NativeFailure::PossiblyPublished.with_cleanup(true)),
         (Err(error), cleanup) => Err(error.with_cleanup(cleanup.is_err())),
     }
@@ -942,13 +1000,15 @@ mod macos_publication_tests {
         bytes: &[u8],
         dense: bool,
     ) -> (Fixture, OwnedPreparedStage, u32) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let root = std::env::temp_dir().join(format!(
-            "relavium-macos-publication-{}-{}",
+            "relavium-macos-publication-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .expect("clock")
-                .as_nanos()
+                .as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new()
@@ -1033,10 +1093,10 @@ mod macos_publication_tests {
     fn publish(state: OwnedPreparedStage, mask: u32) -> std::result::Result<(), NativeFailure> {
         match state {
             OwnedPreparedStage::Existing(state) => {
-                publish_staged_existing(state, Some(mask), &AtomicBool::new(false))
+                publish_staged_existing(state, Some(mask), &AtomicBool::new(false)).map(|_| ())
             }
             OwnedPreparedStage::New(state) => {
-                publish_staged_new(state, Some(mask), &AtomicBool::new(false))
+                publish_staged_new(state, Some(mask), &AtomicBool::new(false)).map(|_| ())
             }
         }
     }
@@ -1558,7 +1618,7 @@ fn publish_staged_new(
     mut state: StagedNew,
     mask: Option<u32>,
     cancelled: &std::sync::atomic::AtomicBool,
-) -> std::result::Result<(), crate::profile_api::NativeFailure> {
+) -> std::result::Result<Option<PublishedIdentity>, crate::profile_api::NativeFailure> {
     use crate::profile_api::NativeFailure;
     use std::sync::atomic::Ordering;
     let result = (|| {
@@ -1633,9 +1693,13 @@ fn publish_staged_new(
             .recheck_authority()
             .map_err(|_| NativeFailure::PossiblyPublished)
     })();
+    let witness = result
+        .as_ref()
+        .ok()
+        .and_then(|()| published_identity(&state.payload));
     let cleanup = state.owned.cleanup();
     match (result, cleanup) {
-        (Ok(()), Ok(())) => Ok(()),
+        (Ok(()), Ok(())) => Ok(witness),
         (Ok(()), Err(_)) => Err(NativeFailure::PossiblyPublished.with_cleanup(true)),
         (Err(error), cleanup) => Err(error.with_cleanup(cleanup.is_err())),
     }
@@ -1643,7 +1707,7 @@ fn publish_staged_new(
 
 // These native methods are host-private building blocks. The CLI must keep the
 // model write gate closed until the complete adapter and target controls pass.
-type Cancellation = Arc<std::sync::atomic::AtomicBool>;
+pub(crate) type Cancellation = Arc<std::sync::atomic::AtomicBool>;
 type SharedNew = Arc<Mutex<Option<PreparedNew>>>;
 pub enum OwnedPreparedStage {
     Existing(StagedExisting),
@@ -1651,7 +1715,7 @@ pub enum OwnedPreparedStage {
 }
 type SharedStage = Arc<Mutex<Option<OwnedPreparedStage>>>;
 
-fn native_error(error: crate::profile_api::NativeFailure) -> Error {
+pub(crate) fn native_error(error: crate::profile_api::NativeFailure) -> Error {
     use crate::profile_api::{NativeFailure, NativePrimary};
     let (primary, cleanup) = match error {
         NativeFailure::CleanupFacts { primary, uncertain } => {
@@ -1886,9 +1950,9 @@ pub struct PublishTask {
     cancelled: Cancellation,
 }
 impl Task for PublishTask {
-    type Output = bool;
-    type JsValue = bool;
-    fn compute(&mut self) -> Result<bool> {
+    type Output = Option<PublishedIdentity>;
+    type JsValue = Option<PublishedIdentity>;
+    fn compute(&mut self) -> Result<Self::Output> {
         let mut guard = self
             .stage
             .lock()
@@ -1902,10 +1966,9 @@ impl Task for PublishTask {
             }
             OwnedPreparedStage::New(state) => publish_staged_new(state, self.mask, &self.cancelled),
         }
-        .map_err(native_error)?;
-        Ok(true)
+        .map_err(native_error)
     }
-    fn resolve(&mut self, _env: Env, output: bool) -> Result<bool> {
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
         Ok(output)
     }
 }
@@ -1919,6 +1982,46 @@ pub fn publish_metadata(
         stage: Arc::clone(stage.as_ref()),
         mask,
         cancelled: Arc::clone(cancellation.as_ref()),
+    })
+}
+
+pub struct VerifyUndoProfileTask {
+    stage: SharedStage,
+    expected: UndoMetadataProfile,
+}
+
+impl Task for VerifyUndoProfileTask {
+    type Output = ();
+    type JsValue = ();
+
+    fn compute(&mut self) -> Result<()> {
+        use crate::profile_api::NativeFailure;
+        let guard = self
+            .stage
+            .lock()
+            .map_err(|_| native_error(NativeFailure::Changed))?;
+        let Some(OwnedPreparedStage::New(state)) = guard.as_ref() else {
+            return Err(native_error(NativeFailure::Changed));
+        };
+        let actual = CurrentProfile::plain_undo_file(&state.payload).map_err(native_error)?;
+        if actual != Some((&self.expected).into()) {
+            return Err(native_error(NativeFailure::Changed));
+        }
+        Ok(())
+    }
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[napi]
+pub fn verify_undo_restore_profile(
+    stage: External<SharedStage>,
+    expected: UndoMetadataProfile,
+) -> AsyncTask<VerifyUndoProfileTask> {
+    AsyncTask::new(VerifyUndoProfileTask {
+        stage: Arc::clone(stage.as_ref()),
+        expected,
     })
 }
 

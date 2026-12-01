@@ -47,10 +47,10 @@ describe('the effects', () => {
       'Read-only: nothing is changed; the agent cannot write, run commands or use the network.',
     );
     expect(MODE_EFFECT['accept-edits'].full).toBe(
-      'Workspace edits apply without asking. Commands, network calls and OS actions ask unless a session approval or live verify grant applies. Protected file operations are refused.',
+      'Workspace edits run unasked. Moves, deletes and new folders ask unless undo covers them. Commands, network calls and OS actions ask unless a session approval or live verify grant applies. Protected file operations are refused.',
     );
     expect(MODE_EFFECT.auto.full).toBe(
-      'File edits, network calls, granted OS actions and MCP tools run unasked. A verify command asks once per kind until a file edit pauses it. Other commands ask unless you already approved that exact command or have a fresh Remember grant. Protected file operations are refused.',
+      'File edits, network calls, granted OS actions and MCP tools run unasked. Moves, deletes and new folders ask unless undo covers them. A verify command asks once per kind until a file edit pauses it. Other commands ask unless you already approved that exact command or have a fresh Remember grant. Protected file operations are refused.',
     );
   });
 
@@ -191,7 +191,7 @@ describe('the sentences follow the policy: each class of action, through the rea
     for (const word of ['cannot write', 'run commands', 'use the network'])
       expect(MODE_EFFECT.plan.full, word).toContain(word);
     // accept-edits: the file edit is the one class without a card, and the other three still ask.
-    expect(MODE_EFFECT['accept-edits'].full).toContain('Workspace edits apply without asking');
+    expect(MODE_EFFECT['accept-edits'].full).toContain('Workspace edits run unasked');
     expect(MODE_EFFECT['accept-edits'].full).toContain(
       'Commands, network calls and OS actions ask',
     );

@@ -1,0 +1,186 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync, realpathSync, renameSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { z } from 'zod';
+
+import { withOwnedStateClaim } from '../instructions/owned-state-claim.js';
+import {
+  appendStateFile,
+  assertStateDirectory,
+  instructionStateChild,
+  instructionStateDirectory,
+  readStateFile,
+  syncStateDirectory,
+  withStateFile,
+  type InstructionStateDirectory,
+} from '../instructions/owned-state.js';
+
+const OWNER = '.owner.json';
+const CLAIM = '.claim';
+const MAX_OWNER_BYTES = 2048;
+export const UNDO_SESSION_LIST = '.sessions.ndjson';
+export const UNDO_SESSION_SLOT = 37;
+export const UNDO_SESSION_LIST_LIMIT = 8 * 1024 * 1024;
+
+const OwnerSchema = z
+  .object({
+    version: z.literal(1),
+    pid: z.number().int().positive().max(0x7fffffff),
+    instance: z.string().uuid(),
+    dev: z.string().regex(/^\d{1,20}$/u),
+    ino: z.string().regex(/^[1-9]\d{0,19}$/u),
+    workspaceIdentity: z.string().regex(/^[a-f0-9]{64}$/u),
+    startedAt: z.number().int().safe().nonnegative(),
+    ended: z.boolean(),
+  })
+  .strict();
+
+type Owner = z.infer<typeof OwnerSchema>;
+
+export interface UndoOwnership {
+  readonly root: InstructionStateDirectory;
+  readonly folder: InstructionStateDirectory;
+  assert(): void;
+  close(): void;
+}
+
+function unavailable(): Error {
+  return new Error('The undo store is unavailable for this session.');
+}
+
+export function undoOwnerEnded(owner: Owner): boolean {
+  if (owner.ended) return true;
+  try {
+    process.kill(owner.pid, 0);
+    return false;
+  } catch (error) {
+    return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ESRCH';
+  }
+}
+
+export function readUndoOwner(folder: InstructionStateDirectory): Owner | undefined {
+  return withStateFile(folder, OWNER, 'read', (file) => {
+    const { bytes } = readStateFile(file, MAX_OWNER_BYTES);
+    const owner = OwnerSchema.parse(
+      JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
+    );
+    if (owner.dev !== folder.stat.dev.toString() || owner.ino !== folder.stat.ino.toString())
+      throw unavailable();
+    return owner;
+  });
+}
+
+function publishOwner(folder: InstructionStateDirectory, owner: Owner): void {
+  const temp = `.owner.${randomUUID()}.tmp`;
+  withStateFile(folder, temp, 'new', (file) => {
+    appendStateFile(file, file.stat, [Buffer.from(JSON.stringify(owner), 'utf8')]);
+  });
+  assertStateDirectory(folder);
+  renameSync(join(folder.path, temp), join(folder.path, OWNER));
+  syncStateDirectory(folder);
+}
+
+function workspaceIdentity(workspace: string): string {
+  const canonical = realpathSync.native(workspace);
+  const stat = lstatSync(canonical, { bigint: true });
+  if (!stat.isDirectory() || stat.ino === 0n) throw unavailable();
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        canonical,
+        stat.dev.toString(),
+        stat.ino.toString(),
+        stat.birthtimeNs.toString(),
+      ]),
+    )
+    .digest('hex');
+}
+
+export function openUndoRoot(home: string, create: boolean): InstructionStateDirectory | undefined {
+  const parent = instructionStateDirectory(home, create);
+  if (parent === undefined) return undefined;
+  const root = instructionStateChild(parent, 'undo-v1', false);
+  if (root !== undefined || !create) return root;
+  const created = instructionStateChild(parent, 'undo-v1', true);
+  syncStateDirectory(parent);
+  return created;
+}
+
+export function withUndoRootClaim<T>(root: InstructionStateDirectory, action: () => T): T {
+  return withOwnedStateClaim(root, CLAIM, action);
+}
+
+/** Allocate and transfer each session under the same root claim used by removal. */
+export function claimUndoSession(
+  home: string,
+  workspace: string,
+  sessionId: string,
+  create: boolean,
+): UndoOwnership | undefined {
+  const session = z.string().uuid().parse(sessionId);
+  const root = openUndoRoot(home, create);
+  if (root === undefined) return undefined;
+  const workspaceKey = workspaceIdentity(workspace);
+  return withUndoRootClaim(root, () => {
+    const existing = instructionStateChild(root, session, false);
+    if (existing === undefined && !create) return undefined;
+    if (existing === undefined) {
+      // The bounded sweep can seek to a fixed UUID slot across clock budgets.
+      withStateFile(root, UNDO_SESSION_LIST, 'append', (file) => {
+        if (
+          file.stat.size % BigInt(UNDO_SESSION_SLOT) !== 0n ||
+          file.stat.size + BigInt(UNDO_SESSION_SLOT) > BigInt(UNDO_SESSION_LIST_LIMIT)
+        )
+          throw unavailable();
+        appendStateFile(file, file.stat, [Buffer.from(`${session}\n`, 'utf8')]);
+      });
+    }
+    const folder = existing ?? instructionStateChild(root, session, true);
+    if (folder === undefined) throw unavailable();
+    if (existing !== undefined) {
+      const previous = readUndoOwner(folder);
+      if (
+        previous === undefined ||
+        previous.workspaceIdentity !== workspaceKey ||
+        !undoOwnerEnded(previous)
+      )
+        throw unavailable();
+    } else {
+      syncStateDirectory(root);
+    }
+    const owner = OwnerSchema.parse({
+      version: 1,
+      pid: process.pid,
+      instance: randomUUID(),
+      dev: folder.stat.dev.toString(),
+      ino: folder.stat.ino.toString(),
+      workspaceIdentity: workspaceKey,
+      startedAt: Date.now(),
+      ended: false,
+    });
+    publishOwner(folder, owner);
+    const assert = () => {
+      assertStateDirectory(root);
+      const observed = readUndoOwner(folder);
+      if (
+        observed === undefined ||
+        observed.ended ||
+        observed.pid !== owner.pid ||
+        observed.instance !== owner.instance ||
+        observed.workspaceIdentity !== owner.workspaceIdentity
+      )
+        throw unavailable();
+    };
+    return {
+      root,
+      folder,
+      assert,
+      close: () =>
+        withUndoRootClaim(root, () => {
+          assert();
+          publishOwner(folder, { ...owner, ended: true });
+        }),
+    };
+  });
+}

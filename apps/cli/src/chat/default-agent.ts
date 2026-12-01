@@ -97,11 +97,17 @@ const BUILT_IN_CHAT_TOOLS_V4 = Object.freeze([
   'recall_note',
 ]);
 
-export const DEFAULT_CHAT_TOOLS = Object.freeze([
+const BUILT_IN_CHAT_TOOLS_V5 = Object.freeze([
   ...BUILT_IN_CHAT_TOOLS_V4,
   'use_skill',
   'read_skill_file',
 ]);
+
+export const DEFAULT_CHAT_TOOLS = Object.freeze(
+  BUILT_IN_CHAT_TOOLS_V5.flatMap((tool) =>
+    tool === 'edit_file' ? [tool, 'make_directory', 'move_file', 'delete_file'] : [tool],
+  ),
+);
 
 /** Append each replaced definition here so persisted snapshots retain recognition. */
 export const RECOGNISED_BUILT_IN_DEFINITIONS: readonly {
@@ -109,6 +115,7 @@ export const RECOGNISED_BUILT_IN_DEFINITIONS: readonly {
   readonly tools: readonly string[];
 }[] = [
   { systemPrompt: DEFAULT_CHAT_SYSTEM_PROMPT, tools: DEFAULT_CHAT_TOOLS },
+  { systemPrompt: DEFAULT_CHAT_SYSTEM_PROMPT, tools: BUILT_IN_CHAT_TOOLS_V5 },
   { systemPrompt: DEFAULT_CHAT_SYSTEM_PROMPT, tools: BUILT_IN_CHAT_TOOLS_V4 },
   { systemPrompt: BUILT_IN_CHAT_PROMPT_V3, tools: BUILT_IN_CHAT_TOOLS_V3 },
   { systemPrompt: BUILT_IN_CHAT_PROMPT_V2, tools: BUILT_IN_CHAT_TOOLS_V1 },

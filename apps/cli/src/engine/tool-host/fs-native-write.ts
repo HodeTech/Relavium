@@ -1,7 +1,10 @@
 import { ToolDispatchError } from '@relavium/core/tool-dispatch-error';
 import type { AbortSignalLike } from '@relavium/shared';
 
-import type { NativeMetadataWriteAdapter } from './fs-native-metadata.js';
+import type {
+  NativeMetadataWriteAdapter,
+  NativeUndoMetadataProfile,
+} from './fs-native-metadata.js';
 
 interface NativeStageInput {
   readonly adapter: NativeMetadataWriteAdapter;
@@ -13,6 +16,31 @@ interface NativeStageInput {
   readonly stageMask: number | undefined;
   readonly creationMask: () => Promise<number | undefined>;
   readonly signal?: AbortSignalLike;
+  readonly undoProfile?: NativeUndoMetadataProfile;
+}
+
+export interface NativePublishedIdentity {
+  readonly dev: string;
+  readonly ino: string;
+  readonly birthNs: string;
+}
+
+function readPublishedIdentity(value: unknown): NativePublishedIdentity | undefined {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !('dev' in value) ||
+    typeof value.dev !== 'string' ||
+    !/^\d{1,20}$/u.test(value.dev) ||
+    !('ino' in value) ||
+    typeof value.ino !== 'string' ||
+    !/^[1-9]\d{0,19}$/u.test(value.ino) ||
+    !('birthNs' in value) ||
+    typeof value.birthNs !== 'string' ||
+    !/^[1-9]\d{0,24}$/u.test(value.birthNs)
+  )
+    return undefined;
+  return Object.freeze({ dev: value.dev, ino: value.ino, birthNs: value.birthNs });
 }
 
 const PRIMARY = [
@@ -80,7 +108,9 @@ export function nativeWriteAttentionFailure(error?: unknown): ToolDispatchError 
 }
 
 /** Own the stage, mask child, publication and cleanup until their native producers settle. */
-export async function runNativeStage(input: NativeStageInput): Promise<void> {
+export async function runNativeStage(
+  input: NativeStageInput,
+): Promise<NativePublishedIdentity | undefined> {
   const { adapter, signal } = input;
   let cancellation: unknown;
   try {
@@ -92,6 +122,7 @@ export async function runNativeStage(input: NativeStageInput): Promise<void> {
   let hasStage = false;
   let failed = false;
   let facts: NativeWriteFailureFacts | undefined;
+  let witness: NativePublishedIdentity | undefined;
   const cancel = (): void => {
     try {
       adapter.cancelWrite(cancellation);
@@ -130,9 +161,15 @@ export async function runNativeStage(input: NativeStageInput): Promise<void> {
           );
     hasStage = true;
     checkCancellation();
+    if (input.undoProfile !== undefined) {
+      if (adapter.verifyUndoRestoreProfile === undefined) throw nativeWriteAttentionFailure();
+      await adapter.verifyUndoRestoreProfile(stage, input.undoProfile);
+    }
     const publishMask = await input.creationMask();
     checkCancellation();
-    await adapter.publishMetadata(stage, publishMask, cancellation);
+    witness = readPublishedIdentity(
+      await adapter.publishMetadata(stage, publishMask, cancellation),
+    );
   } catch (error) {
     facts ??= nativeWriteFailureFacts(error) ?? readNativeFacts(error);
     // Native exception text can expose metadata or paths. Publication may have
@@ -151,4 +188,5 @@ export async function runNativeStage(input: NativeStageInput): Promise<void> {
     }
   }
   if (failed) throw new NativeWriteNeedsAttentionError(facts);
+  return witness;
 }

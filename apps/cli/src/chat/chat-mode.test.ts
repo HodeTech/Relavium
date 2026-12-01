@@ -80,6 +80,9 @@ describe('isGovernedTool — mirrors the registry governedAction (advertise-filt
       new Set([
         'write_file',
         'edit_file',
+        'make_directory',
+        'move_file',
+        'delete_file',
         'run_command',
         'git_commit',
         'http_request',
@@ -570,7 +573,7 @@ describe('the /mode descriptions', () => {
       expect(clause).not.toMatch(/\bask|prompt/iu);
     }
     // The rest of the sentence is unchanged: edits are applied, commands and network still ask.
-    expect(MODE_DESCRIPTION['accept-edits']).toMatch(/Workspace edits apply without asking/u);
+    expect(MODE_DESCRIPTION['accept-edits']).toMatch(/Workspace edits run unasked/u);
     expect(MODE_DESCRIPTION['accept-edits']).toMatch(/Commands, network calls and OS actions ask/u);
   });
 

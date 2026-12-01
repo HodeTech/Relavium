@@ -1,0 +1,251 @@
+import { undoDigest } from './files.js';
+import type { UndoEntry, UndoIdentity, UndoKeptReason, UndoReverseOutcome } from './index-codec.js';
+import { UndoJournal, undoRevertAllowance } from './journal.js';
+import {
+  UndoApplyRefusal,
+  identitiesMatch,
+  knownUndoLineage,
+  planUndo,
+  type UndoEffect,
+  type UndoLineage,
+  type UndoPlan,
+  type UndoWorkspace,
+} from './plan.js';
+
+export interface UndoResultRow {
+  readonly entry: UndoEntry;
+  readonly status: UndoReverseOutcome['result'];
+  readonly why?: UndoKeptReason;
+  readonly removedDirectories: number;
+}
+
+export interface UndoResult {
+  readonly id: number;
+  readonly turn: number;
+  readonly rows: readonly UndoResultRow[];
+  readonly files: number;
+  readonly restored: number;
+  readonly deleted: number;
+  readonly skipped: number;
+}
+
+function routes(effect: UndoEffect): string {
+  return JSON.stringify([
+    effect.kind,
+    effect.path,
+    effect.kind === 'move_back' ? effect.to : undefined,
+  ]);
+}
+
+function translate(effect: UndoEffect, lineage: readonly UndoLineage[]): UndoEffect {
+  if (!('expected' in effect)) return effect;
+  const { expected } = effect;
+  let identity = expected.identity;
+  for (const row of lineage) {
+    if (
+      row.path === effect.path &&
+      row.sha256 === expected.sha256 &&
+      identitiesMatch(row.pre, identity)
+    )
+      identity = row.actual;
+  }
+  return identity === expected.identity
+    ? effect
+    : { ...effect, expected: { ...expected, identity } };
+}
+
+function status(effect: UndoEffect): UndoReverseOutcome['result'] {
+  switch (effect.kind) {
+    case 'restore':
+    case 'recreate':
+      return 'restored';
+    case 'move_back':
+      return 'moved_back';
+    case 'remove_file':
+      return 'deleted';
+    case 'remove_dir':
+      return 'removed_dir';
+  }
+}
+
+/** Apply only effects present in the confirmed plan, with exact filesystem rechecks in the host. */
+export async function applyUndo(
+  journal: UndoJournal,
+  confirmed: UndoPlan,
+  workspace: UndoWorkspace,
+): Promise<UndoResult> {
+  const ledger = journal.readOnlyIndex;
+  const fresh = await planUndo(ledger, confirmed.from, workspace);
+  const proposals = new Map(confirmed.rows.map((row) => [row.entry.n, row]));
+  const selected = fresh.rows.filter((row) => proposals.has(row.entry.n));
+  if (selected.length === 0) throw new UndoApplyRefusal('gone now');
+  if (
+    !journal.canRecordRevert(
+      512 + selected.reduce((sum, row) => sum + undoRevertAllowance(row.entry), 0),
+    )
+  )
+    throw new UndoApplyRefusal('needs inspection');
+  const id = ledger.reverts.size + 1;
+  const rows: UndoResultRow[] = [];
+  const blocked = new Set<string>();
+  const lineage = knownUndoLineage(ledger);
+  let restored = 0;
+  let deleted = 0;
+  let skipped = 0;
+  await journal.recordRevert({ t: 'revert', v: 1, id, from: confirmed.from, at: Date.now() });
+
+  const record = (
+    entry: UndoEntry,
+    step: number,
+    result: UndoReverseOutcome['result'],
+    identity?: UndoIdentity,
+    why?: UndoKeptReason,
+  ) =>
+    journal.recordRevert({
+      t: 'undone',
+      v: 1,
+      id,
+      n: entry.n,
+      step,
+      result,
+      ...(identity === undefined ? {} : { identity }),
+      ...(why === undefined ? {} : { why }),
+    });
+
+  async function perform(
+    entry: UndoEntry,
+    step: number,
+    requested: UndoEffect,
+  ): Promise<{
+    result: UndoReverseOutcome['result'];
+    why?: UndoKeptReason;
+    identity?: UndoIdentity;
+  }> {
+    let image: Buffer | undefined;
+    if (requested.kind === 'restore' || requested.kind === 'recreate') {
+      try {
+        image = await journal.readImage(entry);
+      } catch {
+        return { result: 'kept', why: 'copy damaged' };
+      }
+      if (image === undefined) return { result: 'kept', why: 'copy missing' };
+      if (image.length !== entry.pre?.bytes || undoDigest(image) !== entry.pre.sha256)
+        return { result: 'kept', why: 'copy damaged' };
+    }
+    const effect = translate(requested, lineage);
+    await journal.recordRevert({
+      t: 'reverse_intent',
+      v: 1,
+      id,
+      n: entry.n,
+      step,
+      path: effect.path,
+    });
+    try {
+      const identity = await workspace.apply(effect, image);
+      return { result: status(effect), ...(identity === undefined ? {} : { identity }) };
+    } catch (error) {
+      return {
+        result: 'kept',
+        why: error instanceof UndoApplyRefusal ? error.reason : 'needs inspection',
+      };
+    }
+  }
+
+  for (const row of selected) {
+    const { entry, main } = row;
+    const original = proposals.get(entry.n);
+    if (original === undefined) continue;
+    let result: UndoReverseOutcome['result'] = 'already_restored';
+    let why: UndoKeptReason | undefined;
+    let identity: UndoIdentity | undefined;
+    let changedFolders = 0;
+    if (blocked.has(entry.path) || (entry.from !== undefined && blocked.has(entry.from))) {
+      result = 'kept';
+      why = 'later change kept';
+    } else if (main === 'kept') {
+      result = 'kept';
+      why = row.why ?? 'failed';
+    } else if (typeof main !== 'string') {
+      if (typeof original.main === 'string' || routes(original.main) !== routes(main)) {
+        result = 'kept';
+        why = 'changed since';
+      } else {
+        ({ result, why, identity } = await perform(entry, 0, main));
+        if (result === 'restored' || result === 'moved_back') restored++;
+        if (result === 'deleted') deleted++;
+      }
+    } else if (entry.op === 'write' && entry.pre !== undefined) {
+      const already = await workspace.observe(entry.path);
+      const settled = ledger.entries.get(entry.n)?.settled;
+      const published = settled === 'void' ? undefined : settled?.identity;
+      if (
+        already.kind === 'file' &&
+        already.sha256 === entry.pre.sha256 &&
+        (identitiesMatch(already.identity, entry.pre.identity) ||
+          (published !== undefined && identitiesMatch(already.identity, published)))
+      )
+        identity = already.identity;
+    }
+    await record(entry, 0, result, identity, why);
+
+    if (result !== 'kept') {
+      if (identity !== undefined && entry.pre !== undefined && result !== 'moved_back') {
+        lineage.push({
+          n: entry.n,
+          path: entry.path,
+          sha256: entry.pre.sha256,
+          pre: entry.pre.identity,
+          actual: identity,
+        });
+      }
+      const approvedDirectories = new Set(original.directories.map(routes));
+      for (const [index, directory] of row.directories.entries()) {
+        if (!approvedDirectories.has(routes(directory))) {
+          why = 'changed since';
+          break;
+        }
+        const finished = await perform(entry, index + 1, directory);
+        await record(entry, index + 1, finished.result, finished.identity, finished.why);
+        if (finished.result === 'kept') {
+          why = finished.why ?? 'failed';
+          break;
+        }
+        changedFolders++;
+        deleted++;
+      }
+      why ??= row.why;
+    }
+
+    if (why === undefined && result !== 'kept') {
+      await journal.recordRevert({ t: 'retired', v: 1, id, n: entry.n });
+      try {
+        await journal.reclaim(entry);
+      } catch {
+        // The result is already durable. The owned-session sweep may reclaim a retained image.
+      }
+    } else {
+      if (result === 'kept') skipped++;
+      blocked.add(entry.path);
+      if (entry.from !== undefined) blocked.add(entry.from);
+    }
+    if (result === 'already_restored' && changedFolders > 0) result = 'removed_dir';
+    rows.push({
+      entry,
+      status: result,
+      ...(why === undefined ? {} : { why }),
+      removedDirectories: changedFolders,
+    });
+  }
+
+  await journal.recordRevert({
+    t: 'finished',
+    v: 1,
+    id,
+    files: rows.length,
+    restored,
+    deleted,
+    skipped,
+  });
+  return { id, turn: confirmed.from, rows, files: rows.length, restored, deleted, skipped };
+}

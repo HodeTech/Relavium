@@ -273,6 +273,8 @@ export function commandFactRows(
   // One row each: the key that is not offered is already missing from the legend, so these say why in few words.
   if (!compact && facts.commandClass === 'C1')
     rows.push('Kind: verify · tests, lint, type checks, builds · runs project code');
+  if (!compact && facts.commandClass !== 'F')
+    rows.push('File changes made by commands cannot be undone here.');
   if (facts.commandClass === 'C3')
     rows.push(`${glyph('warning')} Allow once only. This command always asks.`);
   else if (facts.runsCode)

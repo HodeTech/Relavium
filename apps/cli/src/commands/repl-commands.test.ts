@@ -38,6 +38,7 @@ function spyContext(): { ctx: ReplCommandContext; calls: () => Map<string, numbe
     setReasoningEffort: vi.fn(),
     toggleReasoning: vi.fn(),
     openDetails: vi.fn(),
+    undoUnavailable: vi.fn(),
     compactHistory: vi.fn(),
     trimHistory: vi.fn(),
     clearSession: vi.fn(),
@@ -74,6 +75,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'compact',
       'cost',
       'details',
+      'undo',
       'agent',
       'skills',
       'workflows',
@@ -162,6 +164,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       ['effort', 'setReasoningEffort'],
       ['thinking', 'toggleReasoning'],
       ['details', 'openDetails'],
+      ['undo', 'undoUnavailable'],
       ['compact', 'compactHistory'],
       ['trim', 'trimHistory'],
       ['clear', 'clearSession'],
@@ -210,7 +213,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
 
   it('replCommandList renders the slash hint, formatReplHelp lists every command', () => {
     expect(replCommandList()).toBe(
-      '/models, /mode, /effort, /thinking, /permissions, /context, /remember, /notes, /trim, /compact, /cost, /details, /agent, /skills, /workflows, /doctor, /help, /copy, /export, /edit, /scrollback, /clear, /cancel, /exit',
+      '/models, /mode, /effort, /thinking, /permissions, /context, /remember, /notes, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /doctor, /help, /copy, /export, /edit, /scrollback, /clear, /cancel, /exit',
     );
     const help = formatReplHelp();
     for (const command of REPL_COMMANDS) {
@@ -238,6 +241,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     '  /compact  Summarise the conversation so far to reclaim context (spends tokens).',
     "  /cost  Show this session's cumulative cost; --release clears held estimates.",
     '  /details  Inspect recent tool calls and their available previews.',
+    '  /undo  Review and revert recorded file-tool changes.',
     '  /agent  Show the agent this chat is bound to.',
     '  /skills  Browse skills and rules, or use a skill by name.',
     '  /workflows  List the workflows and agents discovered in this project.',
@@ -324,6 +328,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'compact',
       'cost',
       'details',
+      'undo',
       'agent',
       'skills',
       'workflows',

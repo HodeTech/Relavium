@@ -711,10 +711,38 @@ async function prepareStructuralFile(
     throw new ToolUnavailableError(toolId, 'fs.prepareStructural');
   }
   const prepared = await host.fs.prepareStructural(request, ctx.signal);
+  let preview = prepared.preview;
+  if (prepared.removedText !== undefined) {
+    try {
+      const diff = await diffLines(prepared.removedText, '', {
+        checkCancelled: () => {
+          if (ctx.signal?.aborted === true) throw new ToolCancelledError(toolId);
+        },
+        yield: () => {
+          if (host.yieldControl === undefined)
+            throw new ToolUnavailableError(toolId, 'yieldControl');
+          return host.yieldControl();
+        },
+      });
+      preview = { ...preview, diff };
+    } catch (error) {
+      if (!(error instanceof DiffLimitError)) {
+        await prepared.release();
+        throw error;
+      }
+      preview = {
+        ...preview,
+        fields: [
+          ...preview.fields,
+          { name: 'Preview', value: 'Too large to show; byte count only.' },
+        ],
+      };
+    }
+  }
   const operands = request.kind === 'move' ? [request.from, request.to] : [request.path];
   let mutated = false;
   return {
-    preview: prepared.preview,
+    preview,
     coverage: prepared.coverage,
     targets: [...new Set([...operands, ...prepared.targets])],
     didMutate: () => mutated,

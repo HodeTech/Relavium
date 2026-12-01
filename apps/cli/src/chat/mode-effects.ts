@@ -38,11 +38,11 @@ export const MODE_EFFECT: Readonly<Record<ChatMode, ModeEffect>> = {
     short: 'read-only, nothing is changed',
   },
   'accept-edits': {
-    full: 'Workspace edits apply without asking. Commands, network calls and OS actions ask unless a session approval or live verify grant applies. Protected file operations are refused.',
+    full: 'Workspace edits run unasked. Moves, deletes and new folders ask unless undo covers them. Commands, network calls and OS actions ask unless a session approval or live verify grant applies. Protected file operations are refused.',
     short: 'files are edited without asking',
   },
   auto: {
-    full: 'File edits, network calls, granted OS actions and MCP tools run unasked. A verify command asks once per kind until a file edit pauses it. Other commands ask unless you already approved that exact command or have a fresh Remember grant. Protected file operations are refused.',
+    full: 'File edits, network calls, granted OS actions and MCP tools run unasked. Moves, deletes and new folders ask unless undo covers them. A verify command asks once per kind until a file edit pauses it. Other commands ask unless you already approved that exact command or have a fresh Remember grant. Protected file operations are refused.',
     short: 'commands ask; granted actions run unasked',
   },
 };

@@ -1,0 +1,373 @@
+import type { UndoCoverage } from '@relavium/core';
+
+import type { ResolvedUndoConfig } from '../config/resolve.js';
+import { changeUndoCharge } from './capacity.js';
+import { UNDO_FILE_LIMIT, undoDigest } from './files.js';
+import {
+  decodeUndoIndex,
+  encodeUndoRecord,
+  replayUndoIndex,
+  UNDO_INDEX_LIMIT,
+  UNDO_LINE_LIMIT,
+  type UndoEntry,
+  type UndoRecord,
+  type UndoSettlement,
+} from './index-codec.js';
+import { claimUndoSession, type UndoOwnership } from './owner.js';
+import {
+  appendUndoRecord,
+  joinUndoFlushes,
+  readUndoFile,
+  saveUndoImage,
+  unlinkUndoImage,
+} from './private-io.js';
+
+const INDEX = 'index.ndjson';
+const MIB = 1024 * 1024;
+const covered: UndoCoverage = Object.freeze({ state: 'covered' });
+
+type Uncovered = Extract<UndoCoverage, { state: 'uncovered' }>;
+
+export type UndoEntryInput = Omit<UndoEntry, 't' | 'v' | 'u' | 'n' | 'at'>;
+export type UndoJournalOptions = {
+  readonly home: string;
+  readonly workspace: string;
+  readonly sessionId: string;
+  readonly config: ResolvedUndoConfig;
+};
+
+export function undoRevertAllowance(entry: UndoEntry): number {
+  const paths = [entry.path, ...(entry.plannedDirs ?? [])];
+  return (
+    320 +
+    paths.reduce((sum, path) => sum + Buffer.byteLength(JSON.stringify(path), 'utf8') + 420, 0)
+  );
+}
+
+export interface UndoCapture {
+  readonly entry: UndoEntry;
+  settle(outcome: Pick<UndoSettlement, 'identity' | 'dirs'>): Promise<void>;
+  voidBeforeEffect(): Promise<void>;
+  leaveUnsettled(): void;
+}
+
+function missingCoverage(reason: Uncovered['reason']): Uncovered {
+  return { state: 'uncovered', reason };
+}
+
+/** A single session work owner serializes capture and revert; disk claims exclude other processes. */
+export class UndoJournal {
+  #ownership: UndoOwnership | undefined;
+  #opening: Promise<UndoOwnership | undefined> | undefined;
+  #records: UndoRecord[] = [];
+  #indexBytes = 0;
+  #turn = 0;
+  #nextEntry = 1;
+  #liveBytes = 0;
+  #reservedReverse = 0;
+  #reverseEntries = new Map<number, { turn: number; bytes: number }>();
+  #failed = false;
+  #active = false;
+  #turnStarted = true;
+
+  constructor(private readonly options: UndoJournalOptions) {}
+
+  nextTurn(): void {
+    this.#turnStarted = true;
+  }
+
+  async openExisting(): Promise<void> {
+    await this.#open(false);
+  }
+
+  async #open(create: boolean): Promise<UndoOwnership | undefined> {
+    if (this.#opening !== undefined) {
+      const previous = await this.#opening;
+      if (previous !== undefined || !create || this.#failed) return previous;
+    }
+    const opening = this.#load(create);
+    this.#opening = opening;
+    try {
+      return await opening;
+    } finally {
+      if (this.#opening === opening) this.#opening = undefined;
+    }
+  }
+
+  async #load(create: boolean): Promise<UndoOwnership | undefined> {
+    if (this.#failed || !this.options.config.enabled) return undefined;
+    if (this.#ownership !== undefined) return this.#ownership;
+    let ownership: UndoOwnership | undefined;
+    try {
+      const { home, workspace, sessionId } = this.options;
+      ownership = claimUndoSession(home, workspace, sessionId, create);
+      if (ownership === undefined) return undefined;
+      const bytes = await readUndoFile(ownership.folder, INDEX, UNDO_INDEX_LIMIT);
+      const records = bytes === undefined ? [] : decodeUndoIndex(bytes);
+      const loaded = replayUndoIndex(records);
+      this.#records = records;
+      this.#indexBytes = bytes?.length ?? 0;
+      this.#turn = loaded.turn;
+      this.#nextEntry = loaded.entries.size + 1;
+      for (const { intent, settled } of loaded.entries.values()) {
+        if (
+          settled === 'void' ||
+          intent.u <= loaded.releasedThrough ||
+          loaded.retired.has(intent.n)
+        )
+          continue;
+        this.#reserveReverse(intent);
+      }
+      this.#liveBytes = [...loaded.entries.values()].reduce((sum, { intent, settled }) => {
+        if (
+          settled === 'void' ||
+          intent.u <= loaded.releasedThrough ||
+          loaded.retired.has(intent.n)
+        )
+          return sum;
+        return sum + (intent.pre?.bytes ?? 0);
+      }, 0);
+      this.#ownership = ownership;
+      return ownership;
+    } catch {
+      this.#failed = true;
+      if (ownership !== undefined) this.#ownership = ownership;
+      return undefined;
+    }
+  }
+
+  coverageFor(bytes: number): UndoCoverage {
+    const { enabled, maxSessionMb, maxStoreMb } = this.options.config;
+    if (!enabled) return missingCoverage('undo_off');
+    if (bytes > UNDO_FILE_LIMIT) return missingCoverage('file_over_8_mib');
+    if (this.#failed) return missingCoverage('store_unavailable');
+    if (
+      this.#indexBytes + this.#reservedReverse + UNDO_LINE_LIMIT * 2 > UNDO_INDEX_LIMIT ||
+      bytes > Math.min(maxSessionMb, maxStoreMb) * MIB
+    )
+      return missingCoverage('store_full');
+    return covered;
+  }
+
+  get readOnlyIndex() {
+    return replayUndoIndex(this.#records);
+  }
+
+  get unavailable(): boolean {
+    return this.#failed;
+  }
+
+  canRecordRevert(bytes: number): boolean {
+    return this.#indexBytes + bytes <= UNDO_INDEX_LIMIT;
+  }
+
+  #reserveReverse(entry: UndoEntry): void {
+    const bytes = undoRevertAllowance(entry);
+    this.#reverseEntries.set(entry.n, { turn: entry.u, bytes });
+    this.#reservedReverse += bytes;
+  }
+
+  #forgetReverse(n: number): void {
+    this.#reservedReverse -= this.#reverseEntries.get(n)?.bytes ?? 0;
+    this.#reverseEntries.delete(n);
+  }
+
+  async readImage(entry: UndoEntry): Promise<Buffer | undefined> {
+    const owner = this.#ownership;
+    if (owner === undefined || entry.pre === undefined) return undefined;
+    owner.assert();
+    return readUndoFile(owner.folder, `${entry.n}.pre`, UNDO_FILE_LIMIT);
+  }
+
+  async recordRevert(record: UndoRecord): Promise<void> {
+    if (this.#active) throw new Error('An undo capture is still being settled.');
+    replayUndoIndex([...this.#records, record]);
+    await this.#append(record);
+  }
+
+  async reclaim(entry: UndoEntry): Promise<void> {
+    if (entry.pre === undefined || this.#ownership === undefined) return;
+    const owner = this.#ownership;
+    owner.assert();
+    await unlinkUndoImage(owner.folder, entry.n);
+    const { sessionId, config } = this.options;
+    if (changeUndoCharge(owner, sessionId, -entry.pre.bytes, config.maxStoreMb * MIB))
+      this.#liveBytes -= entry.pre.bytes;
+  }
+
+  async #append(record: UndoRecord): Promise<void> {
+    await this.#appendBatch([record]);
+  }
+
+  async #appendBatch(records: readonly UndoRecord[]): Promise<void> {
+    const ownership = this.#ownership;
+    if (ownership === undefined || this.#failed) throw new Error('Undo journal is unavailable.');
+    ownership.assert();
+    const bytes = Buffer.concat(records.map(encodeUndoRecord));
+    if (bytes.length + this.#indexBytes > UNDO_INDEX_LIMIT)
+      throw new Error('Undo journal is full.');
+    try {
+      await appendUndoRecord(ownership.folder, INDEX, bytes, this.#indexBytes);
+      this.#indexBytes += bytes.length;
+      this.#records.push(...records);
+      for (const record of records) {
+        if (record.t === 'entry') this.#reserveReverse(record);
+        if (record.t === 'void' || record.t === 'retired') this.#forgetReverse(record.n);
+        if (record.t === 'release') {
+          for (const [n, reservation] of this.#reverseEntries)
+            if (reservation.turn <= record.through) this.#forgetReverse(n);
+        }
+      }
+    } catch {
+      this.#failed = true;
+      throw new Error('The undo record could not be made durable.');
+    }
+  }
+
+  #planRelease(
+    turn: number,
+    incoming: number,
+  ): { through: number; entries: UndoEntry[] } | undefined {
+    let needed = incoming + this.#liveBytes - this.options.config.maxSessionMb * MIB;
+    if (needed <= 0) return { through: 0, entries: [] };
+    const ledger = this.readOnlyIndex;
+    const turns = new Map<number, UndoEntry[]>();
+    const unsettled = new Set<number>();
+    for (const { intent, settled } of ledger.entries.values()) {
+      if (intent.u >= turn || intent.u <= ledger.releasedThrough || ledger.retired.has(intent.n))
+        continue;
+      if (settled === undefined) unsettled.add(intent.u);
+      if (!turns.has(intent.u)) turns.set(intent.u, []);
+      if (settled !== undefined && settled !== 'void' && intent.pre !== undefined)
+        turns.get(intent.u)?.push(intent);
+    }
+    const entries: UndoEntry[] = [];
+    for (const [through, old] of turns) {
+      if (unsettled.has(through)) break;
+      entries.push(...old);
+      needed -= old.reduce((sum, entry) => sum + (entry.pre?.bytes ?? 0), 0);
+      if (needed <= 0) return { through, entries };
+    }
+    return undefined;
+  }
+
+  async begin(input: UndoEntryInput, bytes?: Buffer): Promise<UndoCapture | Uncovered> {
+    const count = input.pre?.bytes ?? 0;
+    const check = this.coverageFor(count);
+    if (check.state === 'uncovered') return check;
+    if (this.#active) return missingCoverage('store_unavailable');
+    this.#active = true;
+    let retain = false;
+    try {
+      const owner = await this.#open(true);
+      if (owner === undefined) return missingCoverage('store_unavailable');
+      owner.assert();
+      if (
+        (input.pre === undefined) !== (bytes === undefined) ||
+        (bytes !== undefined && (bytes.length !== count || undoDigest(bytes) !== input.pre?.sha256))
+      )
+        throw new Error('Undo image does not match its prepared source.');
+      const turn = this.#turnStarted ? this.#turn + 1 : this.#turn;
+      const entry: UndoEntry = {
+        ...input,
+        t: 'entry',
+        v: 1,
+        n: this.#nextEntry,
+        u: turn,
+        at: Date.now(),
+      };
+      const release = this.#planRelease(turn, count);
+      if (release === undefined) return missingCoverage('store_full');
+      const records: UndoRecord[] = [entry];
+      if (release.through > 0) records.push({ t: 'release', v: 1, through: release.through });
+      let encodedBytes: number;
+      try {
+        encodedBytes = records.reduce(
+          (total, record) => total + encodeUndoRecord(record).length,
+          0,
+        );
+      } catch {
+        return missingCoverage('store_full');
+      }
+      if (
+        this.#indexBytes +
+          this.#reservedReverse +
+          undoRevertAllowance(entry) +
+          encodedBytes +
+          UNDO_LINE_LIMIT >
+        UNDO_INDEX_LIMIT
+      )
+        return missingCoverage('store_full');
+      if (
+        !changeUndoCharge(
+          owner,
+          this.options.sessionId,
+          count,
+          this.options.config.maxStoreMb * MIB,
+        )
+      )
+        return missingCoverage('store_full');
+      if (release.entries.length > 0) {
+        // Both capacity checks succeeded before a release became visible.
+        await this.#appendBatch(records);
+        for (const old of release.entries) await this.reclaim(old);
+        if (bytes !== undefined) await saveUndoImage(owner.folder, entry.n, bytes);
+      } else {
+        const intent = this.#appendBatch(records);
+        if (bytes === undefined) await intent;
+        else await joinUndoFlushes([intent, saveUndoImage(owner.folder, entry.n, bytes)]);
+      }
+      this.#nextEntry++;
+      this.#turn = turn;
+      this.#turnStarted = false;
+      this.#liveBytes += count;
+      retain = true;
+      const finish = async (record: UndoRecord) => {
+        if (!retain) throw new Error('Undo capture was already settled.');
+        retain = false;
+        try {
+          await this.#append(record);
+          if (record.t === 'void' && bytes !== undefined) {
+            await unlinkUndoImage(owner.folder, entry.n);
+            if (
+              changeUndoCharge(
+                owner,
+                this.options.sessionId,
+                -count,
+                this.options.config.maxStoreMb * MIB,
+              )
+            )
+              this.#liveBytes -= count;
+          }
+        } catch {
+          this.#failed = true;
+          throw new Error('The undo outcome needs inspection.');
+        } finally {
+          this.#active = false;
+        }
+      };
+      return {
+        entry,
+        settle: (outcome) => finish({ ...outcome, t: 'settlement', v: 1, n: entry.n }),
+        voidBeforeEffect: () => finish({ t: 'void', v: 1, n: entry.n }),
+        leaveUnsettled: () => {
+          if (!retain) throw new Error('Undo capture was already settled.');
+          retain = false;
+          this.#active = false;
+        },
+      };
+    } catch {
+      this.#failed = true;
+      return missingCoverage('store_unavailable');
+    } finally {
+      if (!retain) this.#active = false;
+    }
+  }
+
+  async close(): Promise<void> {
+    await this.#opening;
+    if (this.#active) throw new Error('Undo capture is still active.');
+    this.#ownership?.close();
+    this.#ownership = undefined;
+  }
+}

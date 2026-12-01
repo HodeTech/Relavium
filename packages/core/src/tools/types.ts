@@ -324,6 +324,8 @@ export interface FsPreparedStructural {
   readonly preview: ToolPreview;
   readonly coverage: UndoCoverage;
   readonly targets: readonly string[];
+  /** Checked UTF-8 delete preview, private to the interactive review. */
+  readonly removedText?: string;
   execute(signal?: AbortSignalLike, options?: ToolHostCallOptions): Promise<FsStructuralResult>;
   release(): void | Promise<void>;
 }

@@ -109,10 +109,12 @@ import { sourceLabel } from '../process/source-label.js';
 import type { SessionWorkOwner } from './session-work-owner.js';
 import type { SessionHostOwner } from './session-host-owner.js';
 import { ownSessionNotification } from './session-presentation.js';
-import type { ResolvedNotesConfig } from '../config/resolve.js';
+import type { ResolvedNotesConfig, ResolvedUndoConfig } from '../config/resolve.js';
+import { ChatUndo, UNDO_SCOPE, UNDO_TEACHING_NOTICE } from '../undo/session.js';
 import { ChatNotes } from '../notes/port.js';
 import { ChatSkills } from '../skills/session.js';
-import { nativeFileTouches } from '../engine/tool-host/fs-touch.js';
+import { nativeFileTouches, toolUndoOutcome } from '../engine/tool-host/fs-touch.js';
+import { undoCoverageText } from '../engine/tool-host/fs.js';
 
 import {
   createChatRequestContext,
@@ -143,6 +145,7 @@ const SESSION_DURABILITY_FAILURE =
 
 export interface BuildChatSessionOptions {
   readonly notesConfig?: ResolvedNotesConfig;
+  readonly undoConfig?: ResolvedUndoConfig | undefined;
   readonly requestContext: 'chat' | 'none';
   readonly instructions: InstructionsOption;
   /** A new standalone view schedules disk work after its first frame. */
@@ -330,6 +333,7 @@ export interface BuiltChatSession {
   readonly longCacheTtlRequested?: boolean;
   readonly requestContextState?: ChatRequestContext;
   readonly notes?: ChatNotes;
+  readonly undo?: ChatUndo;
   readonly skills?: ChatSkills;
   readonly instructions?: InstructionSession;
   readonly instructionFloor?: InstructionWriteFloor;
@@ -448,6 +452,7 @@ type SessionRuntimeOptions = Pick<
   | 'requestContext'
   | 'instructions'
   | 'notesConfig'
+  | 'undoConfig'
   | 'deferInstructionsUntilPaint'
   | 'onRequestContextFault'
   | 'onRequestContextSent'
@@ -507,6 +512,7 @@ function buildSessionRuntime(
   governor: GovernorWiring | undefined;
   requestContextState: ChatRequestContext | undefined;
   notes: ChatNotes | undefined;
+  undo: ChatUndo | undefined;
   skills: ChatSkills | undefined;
   instructions: InstructionSession | undefined;
   instructionFloor: InstructionWriteFloor | undefined;
@@ -596,14 +602,38 @@ function buildSessionRuntime(
   // capability absence — the REPL activates the fail-closed `confirmAction` regime via `applyChatMode` (default
   // `ask` shows a card for every governed action; `plan` refuses them). Building it pins native filesystem identities, so we always assemble it for the policy
   // even when a test injects its own `toolHost` (e.g. a fail-closed `{}` for a capability-gap assertion).
+  const undo =
+    opts.oneShot === true ||
+    opts.operatorHomeDir === undefined ||
+    opts.toolHost !== undefined ||
+    opts.undoConfig === undefined ||
+    process.platform === 'win32'
+      ? undefined
+      : new ChatUndo({
+          home: opts.operatorHomeDir,
+          workspace: context.workingDir,
+          sessionId,
+          config: opts.undoConfig,
+        });
+  let sentUndoId: number | undefined;
   const factoryEnv = assembleToolEnv({
     profile: 'chat-read-write',
     fsScopeTier: context.fsScopeTier,
     workspaceDir: context.workingDir,
+    ...(undo === undefined
+      ? {}
+      : {
+          undo: undo.journal,
+          onUndoCapture: async (coverage) => {
+            if (coverage.state === 'covered' && (await undo.firstTeachingNotice()))
+              opts.onRequestContextFault?.(`${UNDO_TEACHING_NOTICE} ${UNDO_SCOPE}`);
+          },
+        }),
     ...(opts.operatorHomeDir === undefined ? {} : { operatorHomeDir: opts.operatorHomeDir }),
     ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
     ...(opts.fsPolicy === undefined ? {} : { fsPolicy: opts.fsPolicy }),
   });
+  undo?.bind(factoryEnv.undoWorkspace);
   const originalHost: ToolHost = opts.toolHost ?? factoryEnv.host;
   const fs = originalHost.fs;
   const baseHost: ToolHost =
@@ -644,8 +674,19 @@ function buildSessionRuntime(
   const registry: ToolRegistry = {
     ...innerRegistry,
     dispatch: async (call, ctx) => {
+      let completed:
+        | Extract<Parameters<NonNullable<typeof ctx.onToolLiveEvent>>[0], { phase: 'completed' }>
+        | undefined;
       const outcome = await innerRegistry.dispatch(call, {
         ...ctx,
+        ...(undo === undefined || ctx.onToolLiveEvent === undefined
+          ? {}
+          : {
+              onToolLiveEvent: (event) => {
+                if (event.phase === 'completed' && event.outcome === 'success') completed = event;
+                else ctx.onToolLiveEvent?.(event);
+              },
+            }),
         beforeDispatch: (toolId) => {
           ctx.beforeDispatch?.(toolId);
           assertDurableDispatch(toolId);
@@ -658,6 +699,18 @@ function buildSessionRuntime(
             );
         },
       });
+      const coverage = toolUndoOutcome(outcome.output);
+      const summary =
+        coverage?.state === 'uncovered'
+          ? `Undo: ${undoCoverageText(coverage)} · ${outcome.events.result.outputSummary ?? ''}`
+          : undefined;
+      if (completed !== undefined) {
+        try {
+          ctx.onToolLiveEvent?.(summary === undefined ? completed : { ...completed, summary });
+        } catch {
+          // The renderer is advisory, including the undo status it draws.
+        }
+      }
       for (const notice of skills?.claimToolNotices() ?? []) ownedContextFault?.(notice);
       for (const path of nativeFileTouches(outcome.output)) {
         if (ctx.signal?.aborted === true) break;
@@ -690,7 +743,15 @@ function buildSessionRuntime(
           if (!ctx.signal?.aborted) contextFault?.('capture');
         }
       }
-      return outcome;
+      return summary === undefined
+        ? outcome
+        : {
+            ...outcome,
+            events: {
+              ...outcome.events,
+              result: { ...outcome.events.result, outputSummary: summary },
+            },
+          };
     },
   };
   // The chat `ToolPolicy` (ADR-0055's single source) extended with the `[chat].allowed_commands` /
@@ -872,13 +933,21 @@ function buildSessionRuntime(
     if (contextAnnounced || opts.requestContext !== 'chat' || instructionSignal.aborted)
       return contextLoad;
     contextAnnounced = true;
+    undo?.startSweep();
     if (opts.askUser !== undefined) notes?.ready();
     const noteNotice = opts.askUser === undefined ? undefined : notes?.unfinishedOnReload();
     if (noteNotice !== undefined) ownedContextFault?.(noteNotice);
-    if (instructions === undefined || instructions.option.mode === 'off') publishContextLoaded();
+    if ((instructions === undefined || instructions.option.mode === 'off') && undo === undefined)
+      publishContextLoaded();
     else {
       const load = async (): Promise<void> => {
-        if (await instructions.ready()) publishContextLoaded();
+        await undo?.journal.openExisting();
+        if (
+          instructions === undefined ||
+          instructions.option.mode === 'off' ||
+          (await instructions.ready())
+        )
+          publishContextLoaded();
       };
       const work = opts.workOwner === undefined ? load() : opts.workOwner.enter(load);
       contextLoad = work.catch(() => {
@@ -1077,7 +1146,11 @@ function buildSessionRuntime(
               instructions?.bindWindow(input.firstAttempt.windowTokens) === true
             )
               requestFitChanged = true;
-            return requestContextState.source(input);
+            const request = requestContextState.source(input);
+            const pending = input.operation === 'turn' ? undo?.pendingNote() : undefined;
+            if (pending === undefined) return request;
+            sentUndoId = pending.id;
+            return { ...request, notices: [...(request.notices ?? []), pending.notice] };
           },
     ...(opts.requestContext === 'chat' && !memoryless && opts.chat.promptCache?.mode !== 'off'
       ? { promptCache: { enabled: true } }
@@ -1088,6 +1161,15 @@ function buildSessionRuntime(
       : {
           onRequestContextSent: (cacheEnabled: boolean) => {
             requestContextState?.noteContextSent();
+            if (undo !== undefined && sentUndoId !== undefined) {
+              const id = sentUndoId;
+              sentUndoId = undefined;
+              void hostWork
+                .invoke(() => undo.noteDelivered(id))
+                .catch(() => {
+                  onListenerError?.('The undo notice could not be acknowledged.');
+                });
+            }
             if (requestFitChanged) {
               requestFitChanged = false;
               publishContextLoaded();
@@ -1184,6 +1266,7 @@ function buildSessionRuntime(
     emit: (event) => {
       if (event.type === 'session:cancelled') instructionCancel.abort();
       if (event.type === 'session:turn_started') {
+        undo?.journal.nextTurn();
         void announceContextLoaded();
         turnClaims = new Set();
         turnDisclosed = false;
@@ -1297,6 +1380,8 @@ function buildSessionRuntime(
     whenHostSafeToClose: async () => {
       await hostWork.join();
       await effectNotices.join();
+      await undo?.join();
+      await undo?.journal.close();
       if (effectNoticeFailure !== undefined) throw effectNoticeFailure;
       await money.waitForWrites();
       await joinMoney();
@@ -1311,6 +1396,7 @@ function buildSessionRuntime(
     governor,
     requestContextState,
     notes,
+    undo,
     skills,
     instructions,
     instructionFloor,
@@ -1546,6 +1632,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       attachEffectTurnAllocator,
       requestContextState,
       notes,
+      undo,
       skills,
       instructions,
       instructionFloor,
@@ -1610,6 +1697,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       agent,
       ...(requestContextState === undefined ? {} : { requestContextState }),
       ...(notes === undefined ? {} : { notes }),
+      ...(undo === undefined ? {} : { undo }),
       ...(skills === undefined ? {} : { skills }),
       ...(instructions === undefined ? {} : { instructions }),
       ...(instructionFloor === undefined ? {} : { instructionFloor }),
@@ -1719,6 +1807,9 @@ function withBuiltInChatGrants(agent: AgentDefinition): AgentDefinition {
         'recall_note',
         'use_skill',
         'read_skill_file',
+        'make_directory',
+        'move_file',
+        'delete_file',
       ]),
     ],
   };
@@ -1812,6 +1903,7 @@ export interface BuildResumedChatSessionOptions extends Pick<
   | 'requestContext'
   | 'instructions'
   | 'notesConfig'
+  | 'undoConfig'
   | 'deferInstructionsUntilPaint'
   | 'onRequestContextFault'
   | 'onRequestContextSent'
@@ -1979,6 +2071,7 @@ export async function buildResumedChatSession(
       attachEffectTurnAllocator,
       requestContextState,
       notes,
+      undo,
       skills,
       instructions,
       instructionFloor,
@@ -2045,6 +2138,7 @@ export async function buildResumedChatSession(
       agent,
       ...(requestContextState === undefined ? {} : { requestContextState }),
       ...(notes === undefined ? {} : { notes }),
+      ...(undo === undefined ? {} : { undo }),
       ...(skills === undefined ? {} : { skills }),
       ...(instructions === undefined ? {} : { instructions }),
       ...(instructionFloor === undefined ? {} : { instructionFloor }),

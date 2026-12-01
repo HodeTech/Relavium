@@ -31,6 +31,7 @@ export interface ContextRow {
 }
 
 export interface ContextReading {
+  readonly undo?: ReturnType<import('../undo/session.js').ChatUndo['describe']> | undefined;
   readonly skills?:
     | ReturnType<import('../chat/request-context-port.js').ChatRequestContext['skillFacts']>
     | undefined;
@@ -168,13 +169,15 @@ export function createContextPort(
   memoryOff?: boolean,
   notes?: { readonly reload: () => void; readonly facts: () => ContextReading['notes'] },
   skills?: () => ContextReading['skills'],
+  undo?: () => ContextReading['undo'],
 ): ContextPort | undefined {
   if (session === undefined)
-    return memoryOff === true
+    return memoryOff === true || undo !== undefined
       ? {
           read: () =>
             Promise.resolve({
-              memoryOff: true,
+              ...(memoryOff === true ? { memoryOff: true as const } : {}),
+              undo: undo?.(),
               snapshot: undefined,
               rows: [],
               budget: undefined,
@@ -268,6 +271,7 @@ export function createContextPort(
       return {
         ...(notes === undefined ? {} : { notes: notes.facts() }),
         ...(skills === undefined ? {} : { skills: skills() }),
+        undo: undo?.(),
         snapshot,
         rows,
         environment: { body: session.environmentBody, tokens: facts.environmentTokens },

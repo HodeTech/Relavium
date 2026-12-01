@@ -1213,10 +1213,16 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const runShellCommand = (
           command: string,
           args: readonly string[],
-        ): ReturnType<typeof built.session.runUserCommand> =>
-          built.workOwner === undefined
+        ): ReturnType<typeof built.session.runUserCommand> => {
+          if (built.undo?.busy === true)
+            return Promise.resolve({
+              kind: 'failed',
+              message: 'Undo is still applying file changes.',
+            });
+          return built.workOwner === undefined
             ? built.session.runUserCommand(command, args)
             : built.workOwner.enter(() => built.session.runUserCommand(command, args));
+        };
         const ownedTeardown =
           built.hostOwner === undefined
             ? undefined
@@ -1441,6 +1447,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           (deps.buildSession ?? buildChatSession)({
             requestContext: 'chat',
             notesConfig: start.loaded.config.notes,
+            undoConfig: start.loaded.config.undo,
             deferInstructionsUntilPaint: true,
             instructions: instructionsOptionFor(
               start.loaded.config.instructions,
@@ -1618,6 +1625,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           (deps.buildResumedSession ?? buildResumedChatSession)({
             requestContext: 'chat',
             notesConfig: start.loaded.config.notes,
+            undoConfig: start.loaded.config.undo,
             deferInstructionsUntilPaint: true,
             instructions: instructionsOptionFor(
               start.loaded.config.instructions,

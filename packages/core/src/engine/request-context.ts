@@ -22,10 +22,16 @@ export interface TailObservation {
   readonly mode?: (typeof MODES)[number];
 }
 
-/** U1 uses this only to test the typed notice path. U6 adds an undo-specific variant. */
-export interface HostNotice {
-  readonly kind: 'context-ready';
-}
+export type HostNotice =
+  | { readonly kind: 'context-ready' }
+  | {
+      readonly kind: 'undo';
+      readonly changed: number;
+      readonly kept: number;
+      readonly paths: readonly string[];
+      readonly withheld: number;
+      readonly changedSince: boolean;
+    };
 
 export interface RequestContextCapture {
   readonly sections: readonly Untrusted<string>[];
@@ -86,7 +92,15 @@ export function snapshotRequestContext(capture: RequestContextCapture): RequestC
     ...(capture.tail === undefined ? {} : { tail: { ...capture.tail } }),
     ...(capture.notices === undefined
       ? {}
-      : { notices: capture.notices.slice(0, 2).map((notice) => ({ ...notice })) }),
+      : {
+          notices: capture.notices
+            .slice(0, 2)
+            .map((notice) =>
+              notice.kind === 'undo'
+                ? { ...notice, paths: notice.paths.slice(0, 8) }
+                : { ...notice },
+            ),
+        }),
   };
 }
 
@@ -127,5 +141,24 @@ export function renderTail(tail: TailObservation): string | undefined {
 
 export function renderHostNotice(notice: HostNotice): string | undefined {
   if (notice.kind === 'context-ready') return '\n\n[Relavium recorded a context observation.]';
+  if (notice.kind === 'undo') {
+    if (
+      ![notice.changed, notice.kept, notice.withheld].every(
+        (count) => Number.isSafeInteger(count) && count >= 0,
+      )
+    )
+      return undefined;
+    const paths = notice.paths
+      .slice(0, 8)
+      .filter((path) => /^[A-Za-z0-9._/+@~-]{1,80}$/u.test(path));
+    const withheld = notice.withheld + notice.paths.length - paths.length;
+    const message = [
+      `The user reverted file-tool changes: ${notice.changed} restored or removed, ${notice.kept} kept${notice.changedSince ? ' because they had changed since' : ''}.`,
+      'Read files again before editing them.',
+      ...(paths.length === 0 ? [] : [`Paths: ${paths.join(', ')}.`]),
+      ...(withheld === 0 ? [] : [`${withheld} path(s) withheld.`]),
+    ].join(' ');
+    return '\n\n[Host notice · undo. ' + message + ']';
+  }
   return undefined;
 }

@@ -279,13 +279,16 @@ export type ToolPreparationReason =
   | 'match_not_unique'
   | 'unobserved_match'
   | 'unsupported_text'
-  | 'diff_limit';
+  | 'diff_limit'
+  | 'undo_capture_failed';
 export class ToolPreparationError extends RelaviumError {
   override readonly name = 'ToolPreparationError';
   readonly code = 'tool_preparation_refused';
   constructor(readonly reason: ToolPreparationReason) {
     super(
-      `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
+      reason === 'undo_capture_failed'
+        ? 'The operation was not applied: its undo copy could not be kept.'
+        : `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
     );
   }
 }

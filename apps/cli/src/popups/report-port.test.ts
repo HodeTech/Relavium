@@ -1,3 +1,4 @@
+import { ChatUndo } from '../undo/session.js';
 /**
  * The eager half of the report popups ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
  * §10): which typed lines it recognises (and that every other form is left to the command's own dispatch), what a port has to hold for a report
@@ -79,6 +80,7 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
       ['context', '/context', false],
       ['notes', '/notes', false],
       ['skills', '/skills', false],
+      ['undo', '/undo', false],
       // `/export`'s confirmation popup (ADR-0148 §10, MVP-11 unit 6): routed and opened as the reports are
       ['export', '/export', false],
     ]);
@@ -99,6 +101,16 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
         help: { keys: [] },
         context: contextSurfacePort,
         skills: { read: () => undefined },
+        undo: {
+          session: new ChatUndo({
+            home: '',
+            workspace: '',
+            sessionId: 'fixture',
+            config: { enabled: false, retentionDays: 14, maxSessionMb: 256, maxStoreMb: 1024 },
+          }),
+          applied: vi.fn(),
+          needsInspection: vi.fn(),
+        },
         notes: {
           notes: new ChatNotes('', '', NOTE_DEFAULTS, true, false),
           cwd: '',

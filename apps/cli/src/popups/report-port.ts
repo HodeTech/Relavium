@@ -132,6 +132,7 @@ export interface ReportsPort extends PopupPortBase {
   readonly notes?: import('./notes-port.js').NotesPort | undefined;
   readonly skills?: import('./skills-port.js').SkillsPort | undefined;
   readonly context?: import('./context-port.js').ContextPort | undefined;
+  readonly undo?: import('./undo-port.js').UndoPort | undefined;
   /** `/export`'s confirmation popup (ADR-0148 §10). Absent ⇒ `/export` is dispatched and writes as it did (a plain, `--json` or one-shot chat). */
   readonly export?: SessionExportPort | undefined;
 }
@@ -157,6 +158,7 @@ export const REPORTS = [
   { kind: 'context', command: '/context', takesRelease: false },
   { kind: 'notes', command: '/notes', takesRelease: false },
   { kind: 'skills', command: '/skills', takesRelease: false },
+  { kind: 'undo', command: '/undo', takesRelease: false },
   // Not a report but a one-step write that asks first (ADR-0148 §10, OD-10): routed, gated and opened exactly as the reports are, so it rides the
   // same one routing function and the same open adapter of every host, BEFORE the line is counted as a submit.
   { kind: 'export', command: '/export', takesRelease: false },

@@ -66,6 +66,7 @@ export async function captureNativeRuntimeWriteFloor(): Promise<NativeRuntimeWri
 /** The fixed first-party protocol identifies the loaded native component. */
 interface NativeMetadataProtocol {
   protocolVersion(): unknown;
+  syncPrivateUndoDescriptor?(fd: number, path: string): Promise<unknown>;
 }
 
 function isNativeMetadataProtocol(value: unknown): value is NativeMetadataProtocol {
@@ -191,6 +192,86 @@ export interface NativeMetadataWriteAdapter extends NativeMetadataProtocol {
     cancellation: unknown,
   ): Promise<unknown>;
   releaseMetadataStage(stage: unknown): Promise<unknown>;
+  verifyUndoRestoreProfile?(stage: unknown, profile: NativeUndoMetadataProfile): Promise<unknown>;
+}
+
+export interface NativeUndoMetadataProfile {
+  readonly uid: number;
+  readonly gid: number;
+  readonly mode: number;
+}
+
+export function readNativeUndoMetadataProfile(
+  value: unknown,
+): NativeUndoMetadataProfile | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  if (
+    !('uid' in value) ||
+    typeof value.uid !== 'number' ||
+    !Number.isInteger(value.uid) ||
+    value.uid < 0 ||
+    value.uid > 0xffffffff ||
+    !('gid' in value) ||
+    typeof value.gid !== 'number' ||
+    !Number.isInteger(value.gid) ||
+    value.gid < 0 ||
+    value.gid > 0xffffffff ||
+    !('mode' in value) ||
+    typeof value.mode !== 'number' ||
+    !Number.isInteger(value.mode) ||
+    value.mode < 0 ||
+    value.mode > 0o777
+  )
+    return undefined;
+  return { uid: value.uid, gid: value.gid, mode: value.mode };
+}
+
+export interface NativeStructuralParent {
+  readonly path: string;
+  readonly dev: string;
+  readonly ino: string;
+  readonly birthNs: string;
+}
+
+export interface NativeStructuralObject {
+  readonly dev: string;
+  readonly ino: string;
+  readonly birthNs: string;
+  readonly size: string;
+  readonly mtimeNs: string;
+  readonly ctimeNs: string;
+}
+
+export interface NativeStructuralTarget {
+  readonly parent: NativeStructuralParent;
+  readonly name: string;
+  readonly caseOnly: boolean;
+}
+
+export interface NativeStructuralAdapter extends NativeMetadataWriteAdapter {
+  applyStructuralChange(
+    parent: NativeStructuralParent,
+    source: string,
+    expected: NativeStructuralObject,
+    before: Buffer | undefined,
+    destination: NativeStructuralTarget | undefined,
+    directory: boolean,
+    cancellation: unknown,
+    profile?: NativeUndoMetadataProfile,
+    mask?: number,
+  ): Promise<unknown>;
+  undoDeleteProfile?(
+    parent: NativeStructuralParent,
+    source: string,
+    expected: NativeStructuralObject,
+    mask: number | undefined,
+  ): Promise<unknown>;
+}
+
+export function supportsStructuralChanges(
+  adapter: NativeMetadataWriteAdapter,
+): adapter is NativeStructuralAdapter {
+  return 'applyStructuralChange' in adapter && typeof adapter.applyStructuralChange === 'function';
 }
 
 function isNativeMetadataWriteAdapter(value: unknown): value is NativeMetadataWriteAdapter {

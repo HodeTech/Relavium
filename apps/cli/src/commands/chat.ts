@@ -1006,6 +1006,9 @@ async function chatCommandBody(
         (deps.buildSession ?? buildChatSession)({
           requestContext: 'chat',
           notesConfig: start.loaded.config.notes,
+          undoConfig: chatIsInteractive(deps.io, deps.global)
+            ? start.loaded.config.undo
+            : undefined,
           deferInstructionsUntilPaint: true,
           instructions: instructionsOptionFor(
             config.instructions,
@@ -1547,6 +1550,9 @@ async function chatResumeCommandBody(
         (deps.buildResumedSession ?? buildResumedChatSession)({
           requestContext: 'chat',
           notesConfig: start.loaded.config.notes,
+          undoConfig: chatIsInteractive(deps.io, deps.global)
+            ? start.loaded.config.undo
+            : undefined,
           deferInstructionsUntilPaint: true,
           instructions: instructionsOptionFor(
             config.instructions,
@@ -1909,6 +1915,7 @@ export interface ChatModeControl {
   readonly onSetEffort: (effort: ReasoningEffort) => void;
   /** The commands approved for this session (the exact-argv memory of the mode policy), for `/permissions` (ADR-0118 §2). */
   readonly commandApprovals: SessionCommandApprovals;
+  readonly noteUndoWrite: () => void;
 }
 
 /**
@@ -2096,6 +2103,11 @@ export function createChatModeControl(
   }
   return {
     commandApprovals: modeEnv.cache,
+    noteUndoWrite: () => {
+      if (modeEnv.cache.noteWrite())
+        store.notice('Files were reverted: verify commands ask again in this chat.');
+      opts.commandGrants?.noteFileWrite?.();
+    },
     onAbort: () => {
       built.session.abort(); // void-returning: block body so it never forwards abort()'s return value
     },
@@ -2852,6 +2864,7 @@ export function createChatLineHandler(
       store.toggleReasoning();
       emitOutput(`reasoning panel: ${store.getSnapshot().reasoningVisible ? 'shown' : 'hidden'}`);
     },
+    undoUnavailable: () => emitOutput('Undo is not available in this chat.'),
     openDetails: () => {
       if (!interactive) {
         emitOutput('/details is available in interactive chat.');
@@ -2922,6 +2935,8 @@ export function createChatLineHandler(
         emitOutput('/clear needs an interactive terminal — start a new `relavium chat` instead.');
         return;
       }
+      if ((built.undo?.describe().files ?? 0) > 0)
+        emitOutput('File changes in that chat stay undoable there: resume it and type /undo.');
       clearRequested = true;
       stop = true;
     },
@@ -3061,6 +3076,10 @@ export function createChatLineHandler(
   ): Promise<void> => {
     const line = raw.trim();
     if (line.length === 0) return;
+    if (built.undo?.busy === true) {
+      emitOutput('Undo is still applying file changes.');
+      return;
+    }
     if (line.startsWith('/')) await handleSlashCommand(line);
     else await sendUserTurn(line, display, source);
   };
@@ -3168,6 +3187,7 @@ export function createChatLineHandler(
     onModeChange: modeControl.onModeChange,
     onSetEffort: modeControl.onSetEffort,
     commandApprovals: modeControl.commandApprovals,
+    noteUndoWrite: modeControl.noteUndoWrite,
     boundAgent,
     // The report popups' members (ADR-0148 §10): interactive only, where there is a popup host to open them on.
     reports: interactive
@@ -3201,6 +3221,32 @@ export function createChatLineHandler(
             },
           },
           help: { keys: Object.values(CHAT_KEYS) },
+          ...(built.undo === undefined
+            ? {}
+            : {
+                undo: {
+                  session: built.undo,
+                  applied: ({ turn, files, restored, deleted, skipped }) => {
+                    if (restored + deleted === 0) return;
+                    modeControl.noteUndoWrite();
+                    built.emitSessionEvent({
+                      type: 'session:undo_applied',
+                      turn,
+                      files,
+                      restored,
+                      deleted,
+                      skipped,
+                    });
+                  },
+                  needsInspection: () => {
+                    modeControl.noteUndoWrite();
+                    const message =
+                      'An undo effect needs inspection. Check affected files before repeating it.';
+                    if (deps.effectAttention !== undefined) deps.effectAttention.note();
+                    else emitOutput(message);
+                  },
+                },
+              }),
           skills: skillsPort(),
           ...(built.notes === undefined
             ? {}
@@ -3234,6 +3280,7 @@ export function createChatLineHandler(
                   facts: () => built.requestContextState?.noteFacts(),
                 },
             built.skills === undefined ? undefined : () => built.requestContextState?.skillFacts(),
+            built.undo === undefined ? undefined : () => built.undo?.describe(),
           ),
           // `/export` asks first (ADR-0148 §10, OD-10): where the scaffold would go, worked out and not written, then this session's own
           // `/export` write at the answer, the file named project-relative and a fault in the product's words. Nothing reaches the transcript.
@@ -3363,6 +3410,7 @@ async function buildFreshChatWiring(
     deps.buildSession({
       requestContext: 'chat',
       notesConfig: start.loaded.config.notes,
+      undoConfig: chatIsInteractive(deps.io, deps.global) ? start.loaded.config.undo : undefined,
       deferInstructionsUntilPaint: true,
       instructions: instructionsOptionFor(
         start.loaded.config.instructions,
@@ -3753,6 +3801,7 @@ async function buildReseatWiring(
     deps.buildResumedSession({
       requestContext: 'chat',
       notesConfig: start.loaded.config.notes,
+      undoConfig: chatIsInteractive(deps.io, deps.global) ? start.loaded.config.undo : undefined,
       deferInstructionsUntilPaint: true,
       instructions: instructionsOptionFor(
         start.loaded.config.instructions,
@@ -3983,9 +4032,13 @@ function buildInteractiveShellRunner(
 ): ((command: string, args: readonly string[]) => Promise<UserCommandOutcome>) | undefined {
   if (!interactive) return undefined;
   const workOwner = built.workOwner;
-  return workOwner === undefined
-    ? (command, args) => built.session.runUserCommand(command, args)
-    : (command, args) => workOwner.enter(() => built.session.runUserCommand(command, args));
+  return (command, args) => {
+    if (built.undo?.busy === true)
+      return Promise.resolve({ kind: 'failed', message: 'Undo is still applying file changes.' });
+    return workOwner === undefined
+      ? built.session.runUserCommand(command, args)
+      : workOwner.enter(() => built.session.runUserCommand(command, args));
+  };
 }
 
 /**

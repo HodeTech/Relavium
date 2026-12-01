@@ -25,6 +25,10 @@ mod macos;
 mod profile_api;
 #[allow(dead_code)]
 mod stage_index;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod structural;
+#[cfg(target_os = "macos")]
+mod undo_sync;
 #[cfg(unix)]
 mod unix_private_guard;
 #[cfg(unix)]
