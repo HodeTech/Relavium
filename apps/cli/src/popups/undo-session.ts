@@ -220,7 +220,9 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
             lines: [
               ...wrapPopupText(UNDO_SCOPE),
               '',
-              "No file changes by the agent's tools in this session yet.",
+              session.journal.indexFull
+                ? 'Undo history is full. No covered changes are available.'
+                : "No file changes by the agent's tools in this session yet.",
             ],
           },
           [],

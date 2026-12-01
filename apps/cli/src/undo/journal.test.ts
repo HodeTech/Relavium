@@ -215,6 +215,26 @@ describe('the workspace-owned undo journal', () => {
     }
   });
 
+  it.each([false, true])(
+    'continues a sweep interrupted after intent, with the empty staging directory present: %s',
+    async (directoryExists) => {
+      const { folder, journal, options, input, before } = await fixture();
+      const capture = await journal.begin(input, before);
+      if ('state' in capture) throw new Error(capture.reason);
+      await capture.settle({ identity: publicationIdentity, dirs: [] });
+      await journal.close();
+      const marker = join(folder, '.owner.json');
+      const old = Date.now() - 30 * 86_400_000;
+      const owner: unknown = JSON.parse(await readFile(marker, 'utf8'));
+      if (owner === null || typeof owner !== 'object') throw new Error('Missing owner marker.');
+      await writeFile(marker, JSON.stringify({ ...owner, sweepStartedAt: old }));
+      if (directoryExists) await mkdir(join(folder, '.sweep-images'), { mode: 0o700 });
+
+      expect(await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('complete');
+      await expect(stat(folder)).rejects.toHaveProperty('code', 'ENOENT');
+    },
+  );
+
   it.skipIf(process.env['RELAVIUM_UNDO_TIMINGS'] !== '1')(
     'bounds a sweep of 2,000 session directories and yields to other terminal work',
     async () => {

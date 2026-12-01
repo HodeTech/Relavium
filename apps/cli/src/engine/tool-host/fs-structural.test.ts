@@ -82,7 +82,7 @@ describe('checked structural file tools', () => {
         const plan = await planUndo(undo.readOnlyIndex, 1, undoWorkspace);
         const times: number[] = [];
         const result = await applyUndo(undo, plan, {
-          observe: undoWorkspace.observe,
+          observe: (path, signal) => undoWorkspace.observe(path, signal),
           apply: async (effect, image) => {
             const start = performance.now();
             const outcome = await undoWorkspace.apply(effect, image);

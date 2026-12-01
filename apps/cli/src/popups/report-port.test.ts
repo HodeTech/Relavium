@@ -132,6 +132,32 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
   );
 });
 
+it('reports a full undo index when no covered turns remain', async () => {
+  const session = new ChatUndo({
+    home: '',
+    workspace: '',
+    sessionId: 'fixture',
+    config: { enabled: true, retentionDays: 14, maxSessionMb: 256, maxStoreMb: 1024 },
+  });
+  vi.spyOn(session.journal, 'indexFull', 'get').mockReturnValue(true);
+  vi.spyOn(session, 'list').mockResolvedValue([]);
+  const rig = reportRig();
+  rig.open(
+    {
+      undo: {
+        session,
+        markMutation: vi.fn(),
+        applied: vi.fn(),
+        needsInspection: vi.fn(),
+      },
+    },
+    { kind: 'undo' },
+  );
+  await vi.waitFor(() =>
+    expect(rig.words()).toContain('Undo history is full. No covered changes are available.'),
+  );
+});
+
 describe('reportAvailable', () => {
   const full: ReportsPort = {
     surface: 'standalone-chat',

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, realpathSync, renameSync } from 'node:fs';
+import { lstatSync, opendirSync, realpathSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { z } from 'zod';
@@ -36,6 +36,7 @@ const OwnerSchema = z
     startedAt: z.number().int().safe().nonnegative(),
     ended: z.boolean(),
     retiringSince: z.number().int().safe().nonnegative().optional(),
+    sweepStartedAt: z.number().int().safe().nonnegative().optional(),
     sweepDirectory: z
       .object({
         at: z.number().int().safe().nonnegative(),
@@ -107,7 +108,8 @@ export function undoSweepDirectory(
 ): InstructionStateDirectory | undefined {
   const owner = readUndoOwner(folder);
   if (owner === undefined || !undoOwnerEnded(owner)) throw unavailable();
-  if (owner.sweepDirectory === undefined && startAt === undefined) return undefined;
+  const startedAt = owner.sweepStartedAt ?? startAt;
+  if (owner.sweepDirectory === undefined && startedAt === undefined) return undefined;
   const existing = instructionStateChild(folder, SWEEP_IMAGES, false);
   if (owner.sweepDirectory !== undefined) {
     // After retirement an empty staged directory may already have been removed.
@@ -118,14 +120,29 @@ export function undoSweepDirectory(
       throw unavailable();
     return existing;
   }
-  if (existing !== undefined || startAt === undefined) throw unavailable();
-  const created = instructionStateChild(folder, SWEEP_IMAGES, true);
+  if (startedAt === undefined) throw unavailable();
+  if (owner.sweepStartedAt === undefined) {
+    if (existing !== undefined) throw unavailable();
+    publishOwner(folder, { ...owner, ended: true, sweepStartedAt: Math.trunc(startedAt) });
+  }
+  const created = existing ?? instructionStateChild(folder, SWEEP_IMAGES, true);
   if (created === undefined) throw unavailable();
+  // A crash after mkdir can leave an empty checked directory before identity is
+  // published. Images are moved only after this identity is recorded.
+  assertStateDirectory(created);
+  const pending = opendirSync(created.path);
+  try {
+    if (pending.readSync() !== null) throw unavailable();
+  } finally {
+    pending.closeSync();
+  }
+  assertStateDirectory(created);
   const { dev, ino } = normalizeNodeFsIdentity(created.stat);
   publishOwner(folder, {
     ...owner,
     ended: true,
-    sweepDirectory: { at: Math.trunc(startAt), dev: dev.toString(), ino: ino.toString() },
+    sweepStartedAt: Math.trunc(startedAt),
+    sweepDirectory: { at: Math.trunc(startedAt), dev: dev.toString(), ino: ino.toString() },
   });
   return created;
 }
@@ -196,6 +213,7 @@ export function claimUndoSession(
       if (
         previous === undefined ||
         previous.retiringSince !== undefined ||
+        previous.sweepStartedAt !== undefined ||
         previous.sweepDirectory !== undefined ||
         previous.workspaceIdentity !== workspaceKey ||
         !undoOwnerEnded(previous)

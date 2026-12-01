@@ -66,8 +66,12 @@ function checkEnded(root: InstructionStateDirectory, id: string) {
     at:
       owner.retiringSince ??
       owner.sweepDirectory?.at ??
+      owner.sweepStartedAt ??
       (last === undefined ? owner.startedAt : Number(last.mtimeMs)),
-    retiring: owner.retiringSince !== undefined || owner.sweepDirectory !== undefined,
+    retiring:
+      owner.retiringSince !== undefined ||
+      owner.sweepDirectory !== undefined ||
+      owner.sweepStartedAt !== undefined,
   };
 }
 
