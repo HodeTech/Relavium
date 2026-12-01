@@ -2024,8 +2024,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // (until then the lease still claims it, and it reads `running` for up to a minute). Here, after the signal
     // and exit nets (#50): an await before mount must not open a listener-free window. Best-effort and never rejects. The opener supplies it, so the database and the outbox belong to
     // one home; an injected test store has none and mounts without the extra turn.
+    const permissionsReady = preparePermissionState();
     if (opened.reconcileInterruptedRuns !== undefined) await opened.reconcileInterruptedRuns();
-    await preparePermissionState();
+    if (permissionsReady !== undefined) await permissionsReady;
 
     ownership?.surface.work.assertAdmitting();
     // Bracketed paste (DECSET 2004) is enabled by ink 7's `usePaste` on mount (home-app.tsx). The defensive

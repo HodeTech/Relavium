@@ -4162,8 +4162,10 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
           readStartupDefault: () => readStartupDefault(runtime, built.context.workingDir),
         }),
   };
-  if (chatIsInteractive(deps.io, deps.global) && built.operatorHomeDir !== undefined)
-    await preparePermissionState();
+  if (chatIsInteractive(deps.io, deps.global) && built.operatorHomeDir !== undefined) {
+    const permissionsReady = preparePermissionState();
+    if (permissionsReady !== undefined) await permissionsReady;
+  }
   const {
     processLine,
     cancelOnce,
