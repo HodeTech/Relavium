@@ -1,11 +1,10 @@
-import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { FsCapability } from '@relavium/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { recordNativeDirectoryCreation } from '../fs-touch.js';
 import { linuxOverlayArgs } from './linux-overlay.js';
 import { publishLinuxChanges } from './linux-publication.js';
 import {
@@ -82,6 +81,21 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     );
   });
 
+  it('applies a provider-owned exclusion throughout workspace capture and output checks', async () => {
+    const excluded = join(source, 'private-store');
+    await mkdir(excluded);
+    await writeFile(join(excluded, 'data'), 'synthetic fixture');
+    const tree = await prepareLinuxLowerTree(source, lower, undefined, (path) => path === excluded);
+    await expect(readFile(join(lower, 'private-store', 'data'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+    await expect(matchesLinuxLowerTree(tree)).resolves.toBe(true);
+    await writeFile(join(upper, 'private-store'), 'fixture output');
+    await expect(inspectLinuxUpperTree(tree, upper, () => false)).rejects.toThrow(
+      'could not be verified',
+    );
+  });
+
   it('refuses an output whose permissions the checked writer would discard', async () => {
     const tree = await prepareLinuxLowerTree(source, lower);
     await writeFile(join(upper, 'program'), 'fixture', { mode: 0o700 });
@@ -137,39 +151,13 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     await expect(readFile(join(source, 'source.txt'), 'utf8')).resolves.toBe('operator edit');
   });
 
-  it('does not publish into a concurrently replaced directory created by the same plan', async () => {
+  it('refuses a new directory before any part of its output can be published', async () => {
     const tree = await prepareLinuxLowerTree(source, lower);
     await mkdir(join(upper, 'result'), { mode: 0o700 });
     await writeFile(join(upper, 'result', 'child'), 'fixture');
-    const plan = await inspectLinuxUpperTree(tree, upper, () => false);
-    const prepareWrite = vi.fn<NonNullable<FsCapability['prepareWrite']>>();
-    const prepareStructural: NonNullable<FsCapability['prepareStructural']> = (request) => {
-      if (request.kind !== 'mkdir') throw new Error('Expected mkdir.');
-      const path = join(source, request.path);
-      return Promise.resolve({
-        preview: { kind: 'operation', fields: [] },
-        coverage: { state: 'uncovered', reason: 'undo_off' },
-        targets: [path],
-        async execute() {
-          await mkdir(path, { mode: 0o700 });
-          const stat = await lstat(path, { bigint: true });
-          const result = { path, created: true };
-          recordNativeDirectoryCreation(result, {
-            dev: String(stat.dev),
-            ino: String(stat.ino),
-            birthNs: String(stat.birthtimeNs),
-          });
-          await rename(path, join(source, 'former-result'));
-          await mkdir(path, { mode: 0o700 });
-          return result;
-        },
-        release() {},
-      });
-    };
-    await expect(
-      publishLinuxChanges({ prepareWrite, prepareStructural }, tree, plan),
-    ).rejects.toThrow('workspace changed');
-    expect(prepareWrite).not.toHaveBeenCalled();
+    await expect(inspectLinuxUpperTree(tree, upper, () => false)).rejects.toThrow(
+      'could not be verified',
+    );
     await expect(readFile(join(source, 'result', 'child'))).rejects.toMatchObject({
       code: 'ENOENT',
     });
@@ -186,6 +174,25 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     await expect(publishLinuxChanges({ prepareWrite }, tree, plan)).rejects.toThrow(
       'unsupported by checked publication',
     );
+    expect(prepareWrite).not.toHaveBeenCalled();
+  });
+
+  it('validates all replacement preimages before preparing any output', async () => {
+    await writeFile(join(source, 'binary.dat'), Buffer.from([0, 255]));
+    const tree = await prepareLinuxLowerTree(source, lower);
+    await Promise.all([
+      writeFile(join(upper, 'result.txt'), 'created'),
+      writeFile(join(upper, 'binary.dat'), 'replacement', { mode: 0o600 }),
+    ]);
+    const plan = await inspectLinuxUpperTree(tree, upper, () => false);
+    const prepareWrite = vi.fn<NonNullable<FsCapability['prepareWrite']>>();
+    await expect(
+      publishLinuxChanges(
+        { prepareWrite },
+        tree,
+        plan.toSorted((a, b) => a.action.localeCompare(b.action)),
+      ),
+    ).rejects.toThrow('unsupported by checked publication');
     expect(prepareWrite).not.toHaveBeenCalled();
   });
 });

@@ -57,11 +57,7 @@ import {
   runNativeStage,
 } from './fs-native-write.js';
 import { foldPathComponent } from './fs-path-component.js';
-import {
-  recordNativeDirectoryCreation,
-  recordNativeFileTouch,
-  recordUndoOutcome,
-} from './fs-touch.js';
+import { recordNativeFileTouch, recordUndoOutcome } from './fs-touch.js';
 import { literalFailureTable, scanLiteral } from './literal-search.js';
 import {
   captureFsStageInventory,
@@ -1770,10 +1766,7 @@ async function prepareStructural(
       await held?.settle({ dirs: created });
       if (mutated) await report(coverage);
       const result = { path: relWorkspace(config, path), created: mutated };
-      if (mutated) {
-        recordUndoOutcome(result, coverage);
-        recordNativeDirectoryCreation(result, parentIdentity);
-      }
+      if (mutated) recordUndoOutcome(result, coverage);
       return result;
     };
   } else {
@@ -2329,7 +2322,9 @@ async function prepareWrite(
     try {
       const nativeTarget =
         (before === null ? target : (canonicalTarget ?? target)) ??
-        join(deepest, `.relavium-fs-stage-v1.prepare.${randomUUID()}`);
+        (parentReal === undefined
+          ? join(deepest, `.relavium-fs-stage-v1.prepare.${randomUUID()}`)
+          : intendedTarget);
       nativePrepared =
         before === null
           ? await native.prepareNewMetadata(nativeTarget, initialMask)
@@ -2561,8 +2556,12 @@ async function prepareWrite(
       if (target === undefined) {
         try {
           await native.recheckNewMetadata(nativePrepared, stageMask);
-          await native.releaseNewMetadata(nativePrepared);
-          nativePrepared = await native.prepareNewMetadata(finalTarget, stageMask);
+          // A new parent can only be pinned after it has been created. Retain the original
+          // native handle when the destination already had a parent at preparation.
+          if (parentReal === undefined) {
+            await native.releaseNewMetadata(nativePrepared);
+            nativePrepared = await native.prepareNewMetadata(finalTarget, stageMask);
+          }
         } catch (error) {
           throw nativeWriteAttentionFailure(error);
         }

@@ -568,6 +568,15 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
       const roots = [checkout ?? workspace, ...admittedRoots];
       const executable = await selectGit(roots);
       if (executable === undefined) return 'missing';
+      const confinement = config.confinement?.peek();
+      if (
+        confinement?.kind === 'active' &&
+        ((confinement.mechanism === 'bubblewrap' &&
+          checkout !== undefined &&
+          checkout !== workspace) ||
+          (await config.confinement?.commandAvailable?.(executable, workspace)) === false)
+      )
+        return 'unsupported';
       const identity = await identify(executable);
       if (version?.executable === executable && sameFile(version.identity, identity))
         return version.supported ? 'ready' : 'unsupported';
@@ -584,7 +593,7 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
         performance.now() + 2000,
         signal,
         assertExecutable,
-        config.confinement?.peek()?.kind === 'active',
+        confinement?.kind === 'active',
       );
       await assertExecutable();
       const supported =
@@ -619,6 +628,12 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
       ]);
       if (executable === undefined)
         throw new ProcessDeniedError('A trusted Git executable is unavailable');
+      if (
+        confinement?.kind === 'active' &&
+        ((confinement.mechanism === 'bubblewrap' && checkout !== workspace) ||
+          (await config.confinement?.commandAvailable?.(executable, workspace)) === false)
+      )
+        throw new ProcessDeniedError('Git inspection is unavailable inside OS confinement');
       const executableIdentity = await identify(executable);
       const profile = profileFor(checkout);
       let configuration: readonly {

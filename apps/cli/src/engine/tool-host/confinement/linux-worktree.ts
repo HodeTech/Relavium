@@ -34,10 +34,10 @@ export interface LinuxLowerTree {
   readonly source: string;
   readonly directory: string;
   readonly entries: ReadonlyMap<string, WorktreeEntry>;
+  readonly excluded: (absolutePath: string) => boolean;
 }
 
 export type LinuxOverlayChange =
-  | { readonly path: string; readonly action: 'make-directory' }
   | { readonly path: string; readonly action: 'create'; readonly bytes: Buffer }
   | {
       readonly path: string;
@@ -104,6 +104,7 @@ async function readExact(path: FileHandle, before: BigIntStats): Promise<Buffer>
 interface WalkOptions {
   readonly signal?: AbortSignalLike | undefined;
   readonly excludes?: (path: string) => boolean;
+  readonly fileBatch?: number;
   readonly directory: (path: string, info: BigIntStats) => void | Promise<void>;
   readonly file: (path: string, handle: FileHandle, info: BigIntStats) => void | Promise<void>;
 }
@@ -125,33 +126,60 @@ async function walk(root: string, options: WalkOptions): Promise<void> {
       if (!before.isDirectory() || before.dev !== device) throw unverified();
       const anchored = descriptorPath(handle);
       await options.directory(path, before);
+      const loadChild = async (
+        name: string,
+        childPath: string,
+        directory: boolean,
+      ): Promise<void> => {
+        throwIfAborted(options.signal, 'Confinement workspace verification cancelled.');
+        const child = await open(join(anchored, name), LINUX_OPEN_PATH);
+        try {
+          if ((await mountId(child)) !== mount) throw unverified();
+          if (directory) {
+            await visit(child, childPath, depth + 1);
+            return;
+          }
+          const info = await child.stat({ bigint: true });
+          if (
+            !info.isFile() ||
+            info.dev !== device ||
+            info.nlink !== 1n ||
+            info.size > MAX_FILE_BYTES
+          )
+            throw unverified();
+          bytes += Number(info.size);
+          if (bytes > MAX_TREE_BYTES) throw unverified();
+          await options.file(childPath, child, info);
+        } finally {
+          await child.close();
+        }
+      };
+      const batch: { name: string; path: string }[] = [];
+      const flush = async (): Promise<void> => {
+        if (batch.length === 0) return;
+        const results = await Promise.allSettled(
+          batch.splice(0).map(({ name, path }) => loadChild(name, path, false)),
+        );
+        for (const result of results) {
+          if (result.status === 'rejected') throw result.reason;
+        }
+      };
+      const batchLimit = options.fileBatch ?? 1;
       for await (const entry of await opendir(anchored, { bufferSize: 128 })) {
         throwIfAborted(options.signal, 'Confinement workspace verification cancelled.');
         if (++entries > MAX_ENTRIES || entry.name.includes('\uFFFD')) throw unverified();
         const childPath = path === '' ? entry.name : `${path}/${entry.name}`;
         if (options.excludes?.(childPath) === true) continue;
         if (!entry.isDirectory() && !entry.isFile()) throw unverified();
-        const child = await open(join(anchored, entry.name), LINUX_OPEN_PATH);
-        try {
-          if ((await mountId(child)) !== mount) throw unverified();
-          if (entry.isDirectory()) await visit(child, childPath, depth + 1);
-          else {
-            const info = await child.stat({ bigint: true });
-            if (
-              !info.isFile() ||
-              info.dev !== device ||
-              info.nlink !== 1n ||
-              info.size > MAX_FILE_BYTES
-            )
-              throw unverified();
-            bytes += Number(info.size);
-            if (bytes > MAX_TREE_BYTES) throw unverified();
-            await options.file(childPath, child, info);
-          }
-        } finally {
-          await child.close();
+        if (entry.isDirectory()) {
+          await flush();
+          await loadChild(entry.name, childPath, true);
+        } else {
+          batch.push({ name: entry.name, path: childPath });
+          if (batch.length === batchLimit) await flush();
         }
       }
+      await flush();
       if (!sameLinuxFileVersion(before, await handle.stat({ bigint: true }))) throw unverified();
     };
     await visit(start, '', 0);
@@ -165,14 +193,18 @@ export async function prepareLinuxLowerTree(
   source: string,
   directory: string,
   signal?: AbortSignalLike,
+  excludes?: (absolutePath: string) => boolean,
 ): Promise<LinuxLowerTree> {
-  if (isSensitiveReadPath(source)) throw unverified();
+  const excluded = (absolutePath: string): boolean =>
+    isSensitiveReadPath(absolutePath) || excludes?.(absolutePath) === true;
+  if (excluded(source)) throw unverified();
   const entries = new Map<string, WorktreeEntry>();
   await mkdir(directory, { mode: 0o700 });
   try {
     await walk(source, {
       signal,
-      excludes: (path) => isSensitiveReadPath(join(source, path)),
+      excludes: (path) => excluded(join(source, path)),
+      fileBatch: 8,
       directory: async (path, version) => {
         entries.set(path, { type: 'directory', version });
         if (path !== '') await mkdir(join(directory, path), { mode: 0o700 });
@@ -186,7 +218,7 @@ export async function prepareLinuxLowerTree(
         entries.set(path, { type: 'file', version });
       },
     });
-    return { source, directory, entries };
+    return { source, directory, entries, excluded };
   } catch (cause) {
     await rm(directory, { recursive: true, force: true });
     throw cause;
@@ -223,7 +255,7 @@ export async function matchesLinuxLowerTree(
       const childPath = path === '' ? name : `${path}/${name}`;
       const prior = tree.entries.get(childPath);
       if (prior === undefined) {
-        if (isSensitiveReadPath(join(tree.source, childPath))) continue;
+        if (tree.excluded(join(tree.source, childPath))) continue;
         matches = false;
         break;
       }
@@ -265,21 +297,13 @@ export async function inspectLinuxUpperTree(
   const changes: LinuxOverlayChange[] = [];
   let outputBytes = 0;
   const protectedOutput = (path: string): boolean =>
-    protects(path) || isSensitiveReadPath(join(lower.source, path));
+    protects(path) || lower.excluded(join(lower.source, path));
   await walk(upper, {
     signal,
-    directory: (path, version) => {
-      if (path === '') return;
-      const before = lower.entries.get(path);
-      // An existing upper directory may carry an overlay opacity marker. A file-only
-      // inventory cannot distinguish a copied directory from a replaced subtree.
-      if (
-        protectedOutput(path) ||
-        before !== undefined ||
-        (version.mode & 0o7777n) !== BigInt(0o700 & ~process.umask())
-      )
-        throw unverified();
-      changes.push({ path, action: 'make-directory' });
+    directory: (path) => {
+      // Copy-up directories require overlay metadata. New directories also require
+      // a creation receipt that identifies the original inode before the name is exposed.
+      if (path !== '') throw unverified();
     },
     file: async (path, handle, version) => {
       const before = lower.entries.get(path);

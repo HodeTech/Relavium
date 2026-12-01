@@ -659,7 +659,6 @@ function buildSessionRuntime(
                 : { nativeProcesses: opts.nativeProcesses }),
               tier: 'sandboxed',
               readOnly: false,
-              structuralOperations: true,
             })),
           extraInstructionPaths,
           discoveredInstructionPaths: () => {

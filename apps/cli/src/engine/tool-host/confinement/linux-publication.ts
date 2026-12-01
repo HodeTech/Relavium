@@ -4,9 +4,8 @@ import { dirname, join } from 'node:path';
 import type { FsCapability } from '@relavium/core';
 import type { AbortSignalLike } from '@relavium/shared';
 
-import type { UndoIdentity } from '../../../undo/index-codec.js';
 import { throwIfAborted } from '../errors.js';
-import { nativeDirectoryCreation } from '../fs-touch.js';
+import { isProtectedPath } from '../fs.js';
 import {
   LinuxWorkspaceUnsupportedError,
   matchesLinuxLowerTree,
@@ -30,43 +29,45 @@ function decode(bytes: Buffer): string {
 
 /** The tool journal already holds the command. Every mutation uses the ordinary checked file host. */
 export async function publishLinuxChanges(
-  fs: Pick<FsCapability, 'prepareWrite' | 'prepareStructural'>,
+  fs: Pick<FsCapability, 'prepareWrite'>,
   lower: LinuxLowerTree,
   changes: readonly LinuxOverlayChange[],
   signal?: AbortSignalLike,
 ): Promise<void> {
   if (changes.length === 0) return;
   const prepareWrite = fs.prepareWrite;
-  const prepareDirectory = fs.prepareStructural;
-  if (
-    prepareWrite === undefined ||
-    (prepareDirectory === undefined && changes.some((change) => change.action === 'make-directory'))
-  )
+  if (prepareWrite === undefined)
     throw new LinuxWorkspaceUnsupportedError(
       'Checked publication of confined output is unavailable.',
     );
   if (!(await matchesLinuxLowerTree(lower, signal))) throw conflict();
 
-  // Validate all bytes before publishing the first path.
-  const decoded = changes.map((change) =>
-    change.action === 'make-directory' ? change : { ...change, content: decode(change.bytes) },
-  );
-  const createdDirectories = new Map<string, UndoIdentity>();
+  // Check predictable refusals for the entire plan before the first host mutation.
+  const decoded: (LinuxOverlayChange & { content: string; before: string | null })[] = [];
+  let preimageBytes = 0;
+  for (const change of changes) {
+    throwIfAborted(signal, 'Confinement workspace publication cancelled.');
+    if (isProtectedPath(join(lower.source, change.path)))
+      throw new LinuxWorkspaceUnsupportedError();
+    let before: string | null = null;
+    if (change.action === 'replace') {
+      const bytes = await readFile(join(lower.directory, change.path));
+      preimageBytes += bytes.length;
+      if (preimageBytes > 64 * 1024 * 1024) throw new LinuxWorkspaceUnsupportedError();
+      before = decode(bytes);
+    }
+    decoded.push({ ...change, content: decode(change.bytes), before });
+  }
   async function assertParents(path: string): Promise<void> {
     for (let parent = dirname(path); ; parent = dirname(parent)) {
       const lowerEntry = lower.entries.get(parent === '.' ? '' : parent);
-      const created = createdDirectories.get(parent);
       const current = await lstat(join(lower.source, parent), { bigint: true });
       if (
         !current.isDirectory() ||
-        (created === undefined
-          ? lowerEntry?.type !== 'directory' ||
-            lowerEntry.version.dev !== current.dev ||
-            lowerEntry.version.ino !== current.ino ||
-            lowerEntry.version.birthtimeNs !== current.birthtimeNs
-          : created.dev !== String(current.dev) ||
-            created.ino !== String(current.ino) ||
-            created.birthNs !== String(current.birthtimeNs))
+        lowerEntry?.type !== 'directory' ||
+        lowerEntry.version.dev !== current.dev ||
+        lowerEntry.version.ino !== current.ino ||
+        lowerEntry.version.birthtimeNs !== current.birthtimeNs
       )
         throw conflict();
       if (parent === '.') return;
@@ -75,23 +76,6 @@ export async function publishLinuxChanges(
   for (const change of decoded) {
     throwIfAborted(signal, 'Confinement workspace publication cancelled.');
     await assertParents(change.path);
-    if (change.action === 'make-directory') {
-      if (prepareDirectory === undefined)
-        throw new Error('Checked directory publication is unavailable.');
-      const prepared = await prepareDirectory({ kind: 'mkdir', path: change.path }, signal);
-      try {
-        await assertParents(change.path);
-        const created = await prepared.execute(signal);
-        const identity = nativeDirectoryCreation(created);
-        if (!('created' in created) || !created.created || identity === undefined) throw conflict();
-        createdDirectories.set(change.path, identity);
-      } finally {
-        await prepared.release();
-      }
-      continue;
-    }
-
-    let before: string | null = null;
     const assertOriginal = async (): Promise<void> => {
       if (change.action !== 'replace') return;
       const visible = await lstat(join(lower.source, change.path), { bigint: true });
@@ -102,16 +86,13 @@ export async function publishLinuxChanges(
       )
         throw conflict();
     };
-    if (change.action === 'replace') {
-      before = decode(await readFile(join(lower.directory, change.path)));
-      await assertOriginal();
-    }
+    await assertOriginal();
     const prepared = await prepareWrite(
       { kind: 'write', path: change.path, content: change.content },
       signal,
     );
     try {
-      if (prepared.before !== before) throw conflict();
+      if (prepared.before !== change.before) throw conflict();
       await assertParents(change.path);
       await assertOriginal();
       await prepared.execute(signal);

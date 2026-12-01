@@ -119,6 +119,39 @@ describe('session confinement admission', () => {
     expect(startFailed).not.toHaveBeenCalled();
   });
 
+  it('bounds Linux preparation before allowing native entry', async () => {
+    const active = { kind: 'active', mechanism: 'bubblewrap', version: 'fixture' } as const;
+    const wrap = vi.fn<SessionConfinement['wrap']>(
+      (_command, signal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new Error('fixture deadline')));
+        }),
+    );
+    const host = createNodeProcessCapability({
+      workspaceDir: workspace,
+      confinement: {
+        detect: () => Promise.resolve(active),
+        peek: () => active,
+        wrap,
+        startFailed: vi.fn(),
+        close: () => Promise.resolve(),
+      },
+    });
+    const prepared = await host.prepareCommand?.(
+      process.execPath,
+      ['--version'],
+      {},
+      {
+        timeoutMs: 10,
+      },
+    );
+    if (prepared === undefined) throw new Error('Expected prepared command.');
+    await expect(prepared.dispatch(undefined, { kind: 'require' })).rejects.toMatchObject({
+      reason: 'confinement_start_failed',
+    });
+    expect(wrap).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses a prepared launch when confinement stops before native entry', async () => {
     const marker = join(workspace, 'written');
     let preparedLaunch = false;

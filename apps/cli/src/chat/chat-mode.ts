@@ -851,12 +851,12 @@ async function askAboutCommand(
       grants.canRemember?.(argv).ok === true,
   });
   const baseWhy = commandWhy(trace, classification, deps.cache, facts, savedResult);
-  const why = instructionPath
-    ? 'instruction_file'
-    : baseWhy === 'auto_command_unknown' &&
-        (confinement?.kind === 'unavailable' || unsupportedRuntime)
-      ? 'auto_no_confinement'
-      : baseWhy;
+  let why = baseWhy;
+  if (instructionPath) why = 'instruction_file';
+  else if (baseWhy === 'auto_command_unknown') {
+    if (unsupportedRuntime) why = 'auto_unverified_toolchain';
+    else if (confinement?.kind === 'unavailable') why = 'auto_no_confinement';
+  }
   const currentConfinement = deps.confinement?.peek();
   const discloseConfinement =
     inAuto &&

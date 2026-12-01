@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { constants, type BigIntStats } from 'node:fs';
+import { constants, lstatSync, type BigIntStats } from 'node:fs';
 import {
   lstat,
   mkdir,
@@ -9,6 +9,7 @@ import {
   readFile,
   realpath,
   rm,
+  stat,
   type FileHandle,
   writeFile,
 } from 'node:fs/promises';
@@ -30,11 +31,17 @@ import {
   type NativeProcessController,
 } from '../../../process/native-process-owner.js';
 import { trustedExecutableRoute } from '../executable-route.js';
+import { loadNativeMetadataWriteAdapter } from '../fs-native-metadata.js';
 import { findOnPath } from '../../find-on-path.js';
 import { isWithinFsRoot } from '../fs-policy.js';
 import { linuxOverlayArgs } from './linux-overlay.js';
 import { createLinuxWorkspace } from './linux-run.js';
-import { inspectLinuxUpperTree, LINUX_OPEN_PATH, prepareLinuxLowerTree } from './linux-worktree.js';
+import {
+  inspectLinuxUpperTree,
+  LINUX_OPEN_PATH,
+  prepareLinuxLowerTree,
+  sameLinuxFileVersion,
+} from './linux-worktree.js';
 import type { ConfinementAvailability, ConfinementState } from './state.js';
 import { confinedCompletion } from './status.js';
 
@@ -48,6 +55,7 @@ interface Launch {
 export interface ConfinedLaunch extends Launch {
   readonly mechanism: Mechanism;
   readonly runtimeFds?: readonly number[];
+  readonly recheck?: () => void;
   readonly publish?: (
     signal: AbortSignalLike | undefined,
     output: 'publish' | 'require-empty',
@@ -58,6 +66,7 @@ export interface ConfinedLaunch extends Launch {
 export interface SessionConfinement extends ConfinementAvailability {
   readonly wrap: (command: Launch, signal?: AbortSignalLike) => Promise<ConfinedLaunch>;
   readonly startFailed: () => void;
+  readonly outcomeUnverified?: () => void;
   readonly close: () => Promise<void>;
 }
 
@@ -72,6 +81,7 @@ interface Backend {
   readonly executable: string;
   readonly mechanism: Mechanism;
   readonly version: string;
+  readonly identity?: BigIntStats;
 }
 
 interface Workspace {
@@ -130,6 +140,12 @@ const CREDENTIAL_FILES = [
   '.terraformrc',
   '.envrc',
 ];
+
+function operatorCredentialPath(home: string, path: string): boolean {
+  return [...CREDENTIAL_DIRECTORIES, ...CREDENTIAL_FILES].some((name) =>
+    isWithinFsRoot(join(home, name), path),
+  );
+}
 
 const denyRead = (name: string) => `(subpath (string-append (param "OPERATOR_HOME") "/${name}"))`;
 
@@ -249,6 +265,7 @@ async function platformBackend(
     const entry = await existing(executable);
     if (entry?.isFile() !== true || entry.uid !== 0 || (entry.mode & 0o022) !== 0) continue;
     if (!(await systemOwnedParents(executable))) continue;
+    const identity = await lstat(executable, { bigint: true });
     const version = await run(work, executable, ['--version']);
     if (version.code === 0 && /^bubblewrap [\d.]+$/u.test(version.stdout.trim())) {
       const help = await run(work, executable, ['--help']);
@@ -262,10 +279,12 @@ async function platformBackend(
         missingOverlay = true;
         continue;
       }
+      if (!sameLinuxFileVersion(identity, await lstat(executable, { bigint: true }))) continue;
       return {
         executable,
         mechanism: 'bubblewrap',
         version: version.stdout.trim().slice('bubblewrap '.length),
+        identity,
       };
     }
   }
@@ -577,8 +596,21 @@ async function removeScratch(anchor: string, expected: BigIntStats): Promise<voi
   await rm(anchor, { recursive: true, force: true });
 }
 
+function backendKey(backend: Backend): string {
+  const entry = backend.identity;
+  return `${backend.executable}\0${backend.version}\0${entry?.dev ?? ''}:${entry?.ino ?? ''}:${entry?.ctimeNs ?? ''}`;
+}
+
+function assertWrapperIdentity(backend: Backend): void {
+  if (
+    backend.identity !== undefined &&
+    !sameLinuxFileVersion(backend.identity, lstatSync(backend.executable, { bigint: true }))
+  )
+    throw new Error('The Linux confinement wrapper changed.');
+}
+
 function probeBackend(backend: Backend, work: ProbeWork): Promise<Unavailable | undefined> {
-  const key = `${backend.executable}\0${backend.version}`;
+  const key = backendKey(backend);
   const saved = verifiedBackends.get(key);
   if (saved !== undefined) return saved;
   const result = probe(backend, work).catch((): Unavailable => 'probe-failed');
@@ -588,8 +620,22 @@ function probeBackend(backend: Backend, work: ProbeWork): Promise<Unavailable | 
 
 /** The harmless probe uses the already running Node executable. No model-selected program is inspected here. */
 async function linuxProbeRuntime(work: ProbeWork, node: string): Promise<readonly string[]> {
+  const executable = await lstat(node, { bigint: true });
+  const runningNode = await stat('/proc/self/exe', { bigint: true });
+  if (
+    !sameLinuxFileVersion(executable, runningNode) &&
+    (node !== '/usr/bin/git' ||
+      executable.uid !== 0n ||
+      (executable.mode & 0o022n) !== 0n ||
+      !(await systemOwnedParents(node)))
+  )
+    throw new Error('The Linux runtime executable could not be verified.');
   const dependencies = await run(work, '/usr/bin/ldd', [node]);
-  if (dependencies.code !== 0 || /not found/u.test(dependencies.stdout))
+  if (
+    dependencies.code !== 0 ||
+    /not found/u.test(dependencies.stdout) ||
+    !sameLinuxFileVersion(executable, await lstat(node, { bigint: true }))
+  )
     throw new Error('The installed Node runtime dependencies could not be verified.');
   const files = new Set([node]);
   for (const line of dependencies.stdout.split('\n')) {
@@ -718,6 +764,7 @@ async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | u
           cwd: workspace,
           env: isolatedEnvironment(command.env, scratch),
         };
+        assertWrapperIdentity(backend);
         const result = await run(work, wrapped.executable, wrapped.args, wrapped);
         if (
           result.code === 0 &&
@@ -798,7 +845,7 @@ export function createSessionConfinement(
     readonly nativeProcesses?: NativeProcessController | undefined;
     readonly extraInstructionPaths?: readonly string[];
     readonly discoveredInstructionPaths?: () => readonly string[];
-    readonly linuxFs?: () => Pick<FsCapability, 'prepareWrite' | 'prepareStructural'> | undefined;
+    readonly linuxFs?: () => Pick<FsCapability, 'prepareWrite'> | undefined;
   },
   candidateMechanisms?: ReadonlySet<Mechanism>,
 ): SessionConfinement {
@@ -823,6 +870,8 @@ export function createSessionConfinement(
     ]);
     if (root === parse(root).root || isWithinFsRoot(root, home))
       return unavailable('workspace-too-broad');
+    if (process.platform === 'linux' && operatorCredentialPath(home, root))
+      return unavailable('workspace-protection');
     workspace = { root, home };
     const found = await platformBackend(workspace, work);
     if (typeof found === 'string') return unavailable(found);
@@ -840,11 +889,15 @@ export function createSessionConfinement(
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
     candidate = found;
     const issue = await probeBackend(found, work);
-    if (
-      issue !== undefined &&
-      !(issue === 'linux-publication-pending' && options.linuxFs?.()?.prepareWrite !== undefined)
-    )
-      return unavailable(issue);
+    if (issue !== undefined) {
+      if (issue !== 'linux-publication-pending' || options.linuxFs?.()?.prepareWrite === undefined)
+        return unavailable(issue);
+      try {
+        await loadNativeMetadataWriteAdapter();
+      } catch {
+        return unavailable(issue);
+      }
+    }
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
     backend = found;
     return { kind: 'active', mechanism: found.mechanism, version: found.version };
@@ -930,8 +983,7 @@ export function createSessionConfinement(
         return detect();
       await Promise.all([inspection, detection]);
       if (closed) return detect();
-      if (candidate !== undefined)
-        verifiedBackends.delete(`${candidate.executable}\0${candidate.version}`);
+      if (candidate !== undefined) verifiedBackends.delete(backendKey(candidate));
       state = undefined;
       detection = undefined;
       return detect();
@@ -969,6 +1021,7 @@ export function createSessionConfinement(
         if (backend.mechanism === 'seatbelt') {
           launch = buildLaunch(backend, workspace, scratchPath, command, paths, suffixes);
         } else {
+          const selectedBackend = backend;
           const fs = options.linuxFs?.();
           const executable = await linuxCommandExecutable(command.executable);
           if (fs === undefined || executable === undefined)
@@ -997,7 +1050,10 @@ export function createSessionConfinement(
               )
             );
           };
-          linuxWorkspace ??= createLinuxWorkspace(root, ownedScratch.anchor);
+          const home = workspace.home;
+          linuxWorkspace ??= createLinuxWorkspace(root, ownedScratch.anchor, (path) =>
+            operatorCredentialPath(home, path),
+          );
           const pinned = await pinLinuxRuntime(runtimeFiles);
           try {
             const prepared = await linuxWorkspace.prepare({
@@ -1014,6 +1070,7 @@ export function createSessionConfinement(
               executable: backend.executable,
               mechanism: backend.mechanism,
               runtimeFds: pinned.fds,
+              recheck: () => assertWrapperIdentity(selectedBackend),
               cwd: command.cwd,
               env: isolatedEnvironment(command.env, scratchPath),
               cleanup: async () => {
@@ -1048,6 +1105,7 @@ export function createSessionConfinement(
       if (backend !== undefined) failedBackends.add(backend.mechanism);
       stopped('start-failed');
     },
+    outcomeUnverified: () => stopped('start-failed'),
     close: async () => {
       closed = true;
       await inspection;

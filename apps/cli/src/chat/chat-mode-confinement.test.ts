@@ -97,7 +97,7 @@ describe('attempt-bound confinement in auto', () => {
     await expect(confirm(request(['custom-tool', '--version']))).resolves.toMatchObject({
       commandDisposition: { kind: 'release' },
     });
-    expect(prompt.mock.calls[0]?.[5]?.why).toBe('auto_no_confinement');
+    expect(prompt.mock.calls[0]?.[5]?.why).toBe('auto_unverified_toolchain');
     required(await confirm(request(COMMAND)));
     expect(commandAvailable).toHaveBeenCalledWith('git', '/fixture');
     expect(prompt).toHaveBeenCalledTimes(1);

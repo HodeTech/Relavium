@@ -20,7 +20,11 @@ interface Generation {
   leases: number;
 }
 
-export function createLinuxWorkspace(source: string, parent: string) {
+export function createLinuxWorkspace(
+  source: string,
+  parent: string,
+  excludes: (absolutePath: string) => boolean,
+) {
   let current: Generation | undefined;
   let preparing: Promise<unknown> = Promise.resolve();
   let publishing: Promise<unknown> = Promise.resolve();
@@ -34,7 +38,7 @@ export function createLinuxWorkspace(source: string, parent: string) {
       }
       const location = await mkdtemp(join(parent, 'linux-lower-'));
       try {
-        const tree = await prepareLinuxLowerTree(source, join(location, 'root'), signal);
+        const tree = await prepareLinuxLowerTree(source, join(location, 'root'), signal, excludes);
         if (!(await matchesLinuxLowerTree(tree, signal)))
           throw new Error('The workspace changed while its private view was prepared.');
         if (previous !== undefined && previous.leases === 0)
@@ -67,7 +71,7 @@ export function createLinuxWorkspace(source: string, parent: string) {
       readonly scratch: string;
       readonly runtimeFiles: readonly LinuxRuntimeMount[];
       readonly protects: (path: string) => boolean;
-      readonly fs: Pick<FsCapability, 'prepareWrite' | 'prepareStructural'>;
+      readonly fs: Pick<FsCapability, 'prepareWrite'>;
       readonly signal: AbortSignalLike | undefined;
       readonly onUnsupportedOutput: () => void;
     }) {

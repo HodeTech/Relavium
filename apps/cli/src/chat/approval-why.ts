@@ -18,6 +18,7 @@ export const APPROVAL_WHY = {
   auto_remembered_unavailable: 'remembered, but file-change status is unavailable',
   auto_repo_allowlist: 'the repository lists it; in auto only your own approval counts',
   auto_first_verify: 'first verify command this session',
+  auto_unverified_toolchain: 'this toolchain is unavailable inside OS confinement',
   auto_no_confinement: 'OS confinement is unavailable here, so auto asks',
   auto_command_unknown: 'auto asks about commands it was not told to trust',
   mode_accept_edits: 'accept-edits applies file edits only',
