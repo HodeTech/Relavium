@@ -20,6 +20,7 @@ import {
   LINUX_VIEW_LIMITS,
   linuxViewDigest,
   visibleLinuxEntry,
+  type LinuxOutputReceipt,
   type LinuxVisibleEntry,
 } from './linux-observation.js';
 
@@ -67,6 +68,19 @@ export type LinuxOverlayChange =
       readonly bytes: Buffer;
       readonly expected: FileVersion;
     };
+
+type ObservedLinuxChange = LinuxOverlayChange & { readonly upper: FileVersion };
+
+export function linuxOutputReceipts(changes: readonly ObservedLinuxChange[]): LinuxOutputReceipt[] {
+  return changes.map(({ path, upper }) => ({
+    path,
+    dev: upper.dev.toString(),
+    ino: upper.ino.toString(),
+    size: upper.size.toString(),
+    mtime: upper.mtimeNs.toString(),
+    ctime: upper.ctimeNs.toString(),
+  }));
+}
 
 export function sameLinuxFileVersion(a: FileVersion, b: FileVersion): boolean {
   return (
@@ -347,8 +361,8 @@ export async function inspectLinuxUpperTree(
   protects: (path: string) => boolean,
   inspect: LinuxOverlayInspection,
   signal?: AbortSignalLike,
-): Promise<readonly LinuxOverlayChange[]> {
-  const changes: LinuxOverlayChange[] = [];
+): Promise<readonly ObservedLinuxChange[]> {
+  const changes: ObservedLinuxChange[] = [];
   const upperDirectories = new Set<string>();
   let outputBytes = 0;
   let rootTimesChanged = false;
@@ -420,8 +434,8 @@ export async function inspectLinuxUpperTree(
         throw unverified();
       changes.push(
         before === undefined
-          ? { path, action: 'create', bytes }
-          : { path, action: 'replace', bytes, expected: before.version },
+          ? { path, action: 'create', bytes, upper: version }
+          : { path, action: 'replace', bytes, upper: version, expected: before.version },
       );
     },
   }).catch(() => {

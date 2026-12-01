@@ -27,7 +27,7 @@ export const LINUX_OBSERVER_MOUNTS = {
 export function linuxOverlayArgs(
   layout: LinuxOverlayLayout,
   command: { readonly executable: string; readonly args: readonly string[]; readonly cwd: string },
-  readOnly = false,
+  readOnlyLayers?: readonly [number, number, number],
 ): string[] {
   const { workspace, lower, upper, work, scratch } = layout;
   const storage = [lower, upper, work, scratch];
@@ -89,18 +89,18 @@ export function linuxOverlayArgs(
     upper,
     work,
     workspace,
-    ...(readOnly
+    ...(readOnlyLayers !== undefined
       ? [
           '--remount-ro',
           workspace,
-          '--ro-bind',
-          lower,
+          '--ro-bind-fd',
+          String(readOnlyLayers[0]),
           LINUX_OBSERVER_MOUNTS.lower,
-          '--ro-bind',
-          upper,
+          '--ro-bind-fd',
+          String(readOnlyLayers[1]),
           LINUX_OBSERVER_MOUNTS.upper,
-          '--ro-bind',
-          work,
+          '--ro-bind-fd',
+          String(readOnlyLayers[2]),
           LINUX_OBSERVER_MOUNTS.work,
         ]
       : ['--bind', scratch, scratch, ...protectedPaths]),

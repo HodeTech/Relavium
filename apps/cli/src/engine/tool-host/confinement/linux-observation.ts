@@ -21,6 +21,12 @@ export interface LinuxMountReceipt {
   readonly ino: string;
 }
 
+export interface LinuxOutputReceipt extends LinuxMountReceipt {
+  readonly size: string;
+  readonly mtime: string;
+  readonly ctime: string;
+}
+
 export function visibleLinuxEntry(
   kind: LinuxVisibleEntry[0],
   stat: { readonly mode: bigint; readonly uid: bigint; readonly gid: bigint },
@@ -52,8 +58,11 @@ export const LINUX_OBSERVER =
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const rows = new Map();
-const fromMountInfo = (field) => field.replace(/\\([0-7]{3})/g, (_, octal) =>
-  String.fromCharCode(Number.parseInt(octal, 8)));
+const fromMountInfo = (field) => field
+  .replaceAll('\\040', ' ')
+  .replaceAll('\\011', '\t')
+  .replaceAll('\\012', '\n')
+  .replaceAll('\\134', '\\');
 const refuse = () => { throw new Error('Workspace observation refused.'); };
 const same = (a, b) => ['dev','ino','size','mode','uid','gid','nlink','mtimeNs','ctimeNs']
   .every((key) => a[key] === b[key]);
@@ -77,7 +86,8 @@ function boundedRead(path, limit) {
 }
 function checkMount(path, table, directory, expected) {
   const entry = table.get(path);
-  if (entry === undefined || !entry[5].split(',').includes('ro')) refuse();
+  const flags = entry?.[5]?.split(',') ?? [];
+  if (entry === undefined || !flags.includes('ro') || flags.includes('rw')) refuse();
   const fd = fs.openSync(path, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW |
     fs.constants.O_NONBLOCK | (directory ? fs.constants.O_DIRECTORY : 0));
   try {
@@ -92,10 +102,11 @@ function checkMount(path, table, directory, expected) {
 }
 let bytes = 0;
 function observe(path, relative, device, depth) {
-  if (rows.size >= limits.entries || depth > limits.depth) refuse();
+  if (rows.size > limits.entries || depth > limits.depth + 1) refuse();
   const stat = fs.lstatSync(path, { bigint: true });
   if (stat.dev !== device) refuse();
   const directory = stat.isDirectory();
+  if (directory && depth > limits.depth) refuse();
   let digest = '';
   if (!directory) {
     if (!stat.isFile() || stat.nlink !== 1n || stat.size > limits.fileBytes) refuse();
@@ -154,7 +165,8 @@ try {
   for (const line of mounts.trim().split('\n')) {
     const fields = line.split(' ');
     const target = fromMountInfo(fields[4] ?? '');
-    if (target.startsWith(root + '/') || table.has(target)) refuse();
+    if (target.startsWith(root + '/') || table.has(target) ||
+        proof.layers.some(({ path }) => target.startsWith(path + '/'))) refuse();
     table.set(target, fields);
   }
   const workspace = table.get(root);
@@ -167,7 +179,8 @@ try {
     if (!known.includes(key) || options.has(key) || rest.length !== 0) refuse();
     options.set(key, value ?? '');
   }
-  if (separator < 6 || workspace[separator + 1] !== 'overlay' || !options.has('userxattr') ||
+  if (separator < 6 || workspace[separator + 1] !== 'overlay' || options.get('userxattr') !== '' ||
+      !workspace[5].split(',').includes('nodev') || !workspace[5].split(',').includes('nosuid') ||
       options.get('redirect_dir') !== 'nofollow') refuse();
   for (const name of ['lowerdir','upperdir','workdir'])
     if (!/^\/proc\/self\/fd\/[1-9][0-9]*$/.test(options.get(name) ?? '')) refuse();
@@ -179,6 +192,18 @@ try {
   if (program === undefined || !matchesReceipt(fs.statSync('/proc/self/exe', { bigint: true }), program)) refuse();
   const [lower, upper] = proof.layers;
   const parents = proof.layers.map((expected) => checkMount(expected.path, table, true, expected));
+  for (const effect of proof.effects) {
+    const path = upper.path + '/' + effect.path;
+    const fd = fs.openSync(path, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    try {
+      const file = fs.fstatSync(fd, { bigint: true });
+      if (!file.isFile() || file.nlink !== 1n || !matchesReceipt(file, effect) ||
+          file.size.toString() !== effect.size || file.mtimeNs.toString() !== effect.mtime ||
+          file.ctimeNs.toString() !== effect.ctime) refuse();
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
   if (proof.empty) {
     const lowerInfo = parents[0];
     if (names(upper.path) !== '[]' || info.mode !== lowerInfo.mode ||

@@ -63,13 +63,17 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     );
     expect(plan).toEqual(
       expect.arrayContaining([
-        { path: 'result.txt', action: 'create', bytes: Buffer.from('result') },
-        {
+        expect.objectContaining({
+          path: 'result.txt',
+          action: 'create',
+          bytes: Buffer.from('result'),
+        }),
+        expect.objectContaining({
           path: 'source.txt',
           action: 'replace',
           bytes: Buffer.from('modified'),
           expected: tree.entries.get('source.txt')?.version,
-        },
+        }),
       ]),
     );
     await expect(readFile(join(source, 'source.txt'), 'utf8')).resolves.toBe('fixture');
@@ -338,7 +342,7 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
       () => false,
       () => true,
     );
-    expect(plan).toEqual([
+    expect(plan).toMatchObject([
       { path: 'feature/created.txt', action: 'create', bytes: Buffer.from('result') },
     ]);
     expect(expectedLinuxView(tree, plan)).not.toBe(expectedLinuxView(tree, []));
@@ -378,8 +382,9 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
       fs: { prepareWrite },
       signal: undefined,
       onUnsupportedOutput: vi.fn(),
-      observe: async ({ upper }, layers, expected) => {
+      observe: async ({ upper }, layers, expected, effects) => {
         expect(layers.receipts).toHaveLength(3);
+        expect(effects).toMatchObject([{ path: 'output.txt' }]);
         expect(expected).toMatch(/^[0-9a-f]{64}$/u);
         expect(await readFile(join(upper, 'output.txt'), 'utf8')).toBe('fixture output');
         return false;
@@ -456,14 +461,18 @@ describe('Linux overlay mount layout', () => {
   const command = { executable: '/usr/bin/node', args: ['fixture.mjs'], cwd: '/work/project' };
 
   it('provides a single read-only workspace mount for the fixed observer', () => {
-    const args = linuxOverlayArgs(storage, command, true);
+    const args = linuxOverlayArgs(storage, command, [5, 6, 7]);
     const remount = args.indexOf('--remount-ro');
     expect(args.slice(remount, remount + 2)).toEqual(['--remount-ro', storage.workspace]);
-    for (const layer of ['lower', 'upper', 'work'] as const) {
-      const source = args.lastIndexOf(storage[layer]);
-      expect(args.slice(source - 1, source + 2)).toEqual([
-        '--ro-bind',
-        storage[layer],
+    for (const [layer, fd] of [
+      ['lower', '5'],
+      ['upper', '6'],
+      ['work', '7'],
+    ] as const) {
+      const target = args.indexOf(`/run/relavium-view/${layer}`);
+      expect(args.slice(target - 2, target + 1)).toEqual([
+        '--ro-bind-fd',
+        fd,
         `/run/relavium-view/${layer}`,
       ]);
     }

@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { access, lstat, readFile } from 'node:fs/promises';
+import { access, lstat, open, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import type { FsCapability, FsPreparedWrite } from '@relavium/core';
@@ -93,6 +93,24 @@ export async function publishLinuxChanges(
     )
       throw conflict();
   }
+  async function assertWritableParent(path: string): Promise<void> {
+    const parent = dirname(path);
+    const baseline = lower.entries.get(parent === '.' ? '' : parent)?.version;
+    const handle = await open(
+      join(lower.source, parent),
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    );
+    try {
+      const info = await handle.stat({ bigint: true });
+      if (!info.isDirectory() || info.dev !== baseline?.dev || info.ino !== baseline.ino)
+        throw conflict();
+      await access('/proc/self/fd/' + handle.fd, constants.W_OK | constants.X_OK).catch(() => {
+        throw new LinuxWorkspaceUnsupportedError('A workspace output directory is not writable.');
+      });
+    } finally {
+      await handle.close();
+    }
+  }
   const ready: { change: LinuxOverlayChange; prepared: FsPreparedWrite }[] = [];
   let releaseFailed: boolean;
   try {
@@ -100,11 +118,7 @@ export async function publishLinuxChanges(
       throwIfAborted(signal, 'Confinement workspace publication cancelled.');
       await assertParents(change.path);
       await assertOriginal(change);
-      await access(dirname(join(lower.source, change.path)), constants.W_OK | constants.X_OK).catch(
-        () => {
-          throw new LinuxWorkspaceUnsupportedError('A workspace output directory is not writable.');
-        },
-      );
+      await assertWritableParent(change.path);
       const prepared = await prepareWrite(
         { kind: 'write', path: change.path, content: change.content },
         signal,

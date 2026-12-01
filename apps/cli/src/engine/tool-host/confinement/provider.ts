@@ -41,12 +41,17 @@ import {
 } from '../fs-native-metadata.js';
 import { findOnPath } from '../../find-on-path.js';
 import { isWithinFsRoot } from '../fs-policy.js';
-import { LINUX_OBSERVER, type LinuxMountReceipt } from './linux-observation.js';
+import {
+  LINUX_OBSERVER,
+  type LinuxMountReceipt,
+  type LinuxOutputReceipt,
+} from './linux-observation.js';
 import { linuxOverlayArgs, type LinuxOverlayLayout } from './linux-overlay.js';
 import { createLinuxWorkspace, pinLinuxLayers } from './linux-run.js';
 import {
   expectedLinuxView,
   inspectLinuxUpperTree,
+  linuxOutputReceipts,
   LINUX_OPEN_PATH,
   LinuxWorkspaceUnsupportedError,
   prepareLinuxLowerTree,
@@ -761,6 +766,7 @@ async function observeLinuxWorkspace(
   node: string,
   pinned: Awaited<ReturnType<typeof pinLinuxRuntime>>,
   expected: string | undefined,
+  effects: readonly LinuxOutputReceipt[],
 ): Promise<boolean> {
   const defaults = await Promise.all(
     ['index', 'metacopy', 'nfs_export'].map((flag) =>
@@ -773,17 +779,19 @@ async function observeLinuxWorkspace(
     node,
     layers: layers.receipts,
     runtime: pinned.receipts,
+    effects,
     empty: expected === undefined,
   });
+  const firstLayerFd = pinned.fds.length + 4;
   const args = linuxOverlayArgs(
     { ...layout, runtimeFiles: pinned.mounts, protectedPaths: [] },
     { executable: node, args: ['-e', LINUX_OBSERVER, proof], cwd: layout.workspace },
-    true,
+    [firstLayerFd, firstLayerFd + 1, firstLayerFd + 2],
   );
   const launch = {
     executable: backend.executable,
     mechanism: backend.mechanism,
-    runtimeFds: pinned.fds,
+    runtimeFds: [...pinned.fds, ...layers.fds],
     args,
     cwd: layout.workspace,
     env: { HOME: '/tmp', PATH: '/usr/bin:/bin', LANG: 'C' },
@@ -911,6 +919,7 @@ async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | u
               command.executable,
               pinned,
               expectedLinuxView(lower, changes),
+              linuxOutputReceipts(changes),
             ))
           )
             return undefined;
@@ -1227,6 +1236,7 @@ export function createSessionConfinement(
               layout: LinuxOverlayLayout,
               layers: Awaited<ReturnType<typeof pinLinuxLayers>>,
               expected: string | undefined,
+              effects: readonly LinuxOutputReceipt[],
               signal: AbortSignalLike | undefined,
             ): Promise<boolean> => {
               const work = { native, deadline: performance.now() + 2_500, signal };
@@ -1240,6 +1250,7 @@ export function createSessionConfinement(
                   node,
                   pinned,
                   expected,
+                  effects,
                 );
               let runtime = linuxRuntimes.get(node);
               if (runtime === undefined) {
@@ -1260,6 +1271,7 @@ export function createSessionConfinement(
                   node,
                   observerRuntime,
                   expected,
+                  effects,
                 );
               } finally {
                 await observerRuntime.close();

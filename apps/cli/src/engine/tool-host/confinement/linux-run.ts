@@ -7,6 +7,7 @@ import type { AbortSignalLike } from '@relavium/shared';
 
 import { throwIfAborted } from '../errors.js';
 import type { LinuxOverlayInspection } from '../fs-native-metadata.js';
+import type { LinuxOutputReceipt } from './linux-observation.js';
 import {
   LINUX_OBSERVER_MOUNTS,
   linuxOverlayArgs,
@@ -17,6 +18,7 @@ import { publishLinuxChanges } from './linux-publication.js';
 import {
   expectedLinuxView,
   inspectLinuxUpperTree,
+  linuxOutputReceipts,
   LinuxWorkspaceUnsupportedError,
   matchesLinuxLowerTree,
   prepareLinuxLowerTree,
@@ -74,6 +76,7 @@ export async function pinLinuxLayers(layout: LinuxOverlayLayout) {
     return {
       verify,
       close,
+      fds: bindings.map(({ handle }) => handle.fd),
       receipts: bindings.map(({ path, dev, ino }) => ({ path, dev, ino })),
     };
   } catch (cause) {
@@ -138,6 +141,7 @@ export function createLinuxWorkspace(
         layout: LinuxOverlayLayout,
         layers: Awaited<ReturnType<typeof pinLinuxLayers>>,
         expected: string | undefined,
+        effects: readonly LinuxOutputReceipt[],
         signal: AbortSignalLike | undefined,
       ) => Promise<boolean>;
       readonly fs: Pick<FsCapability, 'prepareWrite'>;
@@ -200,7 +204,7 @@ export function createLinuxWorkspace(
                 const expected =
                   changes.length === 0 ? undefined : expectedLinuxView(generation.tree, changes);
                 const observed = await input
-                  .observe(layout, layers, expected, signal)
+                  .observe(layout, layers, expected, linuxOutputReceipts(changes), signal)
                   .catch(() => false);
                 throwIfAborted(signal, 'Confinement workspace verification cancelled.');
                 if (!observed)

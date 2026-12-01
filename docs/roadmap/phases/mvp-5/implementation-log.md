@@ -1772,3 +1772,21 @@ A separate Linux overlay-filesystem fixture used the source-bound addon and
 real checked writer to admit and publish a two-file create/replace plan. This
 proves the publisher's owned preparations on that fixture, separately from the
 Debian mount observer. It does not establish a complete supported combination.
+
+The second independent review identified receipt and mount-profile refinements.
+The companion layer mounts now use the retained descriptors. The observer
+checks the identity and version of each raw output again in its read-only
+namespace. Workspace checks require canonical options and no nested mounts
+under the observer's workspace or layer bindings. Destination access is
+checked with the held parent descriptor before the native writer prepares the
+plan. The exact writer credential profile and the relationship between the
+wrapper's effective overlay sources and the retained layer receipts still
+require qualification. The wrapper's public overlay flags take paths, so the
+prototype's rechecks do not attest those kernel mount source descriptors.
+
+The digest covers types, modes, ownership and data in the private workspace.
+Filesystem timestamps changed by ordinary directory updates are not transferred
+to the host. Same-byte file copy-up and an empty result with unexpected root
+timestamp changes are refused. The checked writer owns actual filesystem
+metadata and preimage validation. Bounded cleanup and end-to-end installed
+publication still need a supported platform receipt.
