@@ -965,9 +965,12 @@ workflow-API tightenings, cheap now because no workflow exists yet, never sold a
   headless paths and workflows never read the store. The format, bounds and failure table are
   [command-permissions.md](../reference/cli/command-permissions.md). A review also confirms the write
   marks: `command-write-marks.json` is keyed by the grants' root digest, authenticated by the
-  installation key, replaced whole (never appended), never overwritten when unreadable, and removed
-  by `revoke --all`; losing it can only make a remembered command run unasked again, as the chat
-  without the file did.
+  installation key, replaced whole, and removed after the grants by `revoke --all`.
+  [ADR-0160](../decisions/0160-native-file-publication-suspends-remembered-commands.md) requires a durable pending
+  record before structural and inverse native effects. A review confirms that the coordinated replacement
+  preserves other operations' records, that unresolved evidence fails toward asking, and that retirement
+  either proves the whole operation had no effect or durably publishes its write mark. Check process-stop
+  recovery, mixed versions, keychain failure, bounds and truthful card copy.
 - **The command card shows the whole command, and the answers it offers are the narrowest that fit.** *(ADR-0118 §1; MVP-4
   step 4.)* A review confirms: the card's target is the entire argv as one quoted line and its body one row per argument
   (`["cat","a b"]` and `["cat","a","b"]` read differently on the card, in the event preview and in the in-process copy);

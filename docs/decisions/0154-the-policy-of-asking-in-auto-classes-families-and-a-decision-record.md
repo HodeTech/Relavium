@@ -433,3 +433,5 @@ OD-A: a verify-after-edit setting (§3). OD-U2-1: git below 2.32 (a doctor row, 
 > before unasked confined execution. See the [review record](../roadmap/phases/mvp-5/implementation-log.md#u2-design-review).
 
 > **Amended 2026-12-01 by [ADR-0155](0155-file-changes-are-snapshotted-and-can-be-undone.md).** The structural rows and reserved undo disclosure take effect when Unit 6 ships. ADR-0155 owns fresh Once approval for structural calls in ask and for uncovered calls in the other write-capable modes. The mode copy adds the structural coverage condition and keeps the accepted command grant clauses. This amendment does not change command classification or grant authority.
+
+> **Amended 2026-12-01 by [ADR-0160](0160-native-file-publication-suspends-remembered-commands.md).** In `auto`, `auto_remembered_pending` reports a pending native file change for an affected remembered permission. It ranks just before `auto_remembered_stale`, with the higher-priority floor and verify-kind reasons preserved.

@@ -96,6 +96,28 @@ function chat(grants: CommandGrantStore, mode: 'auto' | 'accept-edits', answer: 
 }
 
 describe('a grant, a file write and a new chat, through the real store and the real hook (ADR-0138)', () => {
+  it('shows the pending cause and withholds a new Remember while honouring the current answer', async () => {
+    const grants = store();
+    await grants.remember(TEST);
+    const finish = grants.beginFilePublication();
+    if (finish === undefined) throw new Error('Fixture publication unavailable.');
+    try {
+      const { confirm, prompt } = chat(store(), 'auto', { outcome: 'approve', scope: 'once' });
+      expect(await confirm(command(TEST), undefined, undefined)).toMatchObject({
+        outcome: 'approve',
+      });
+      expect(prompt.mock.calls[0]?.[4]).toMatchObject({
+        standing: 'remembered',
+        grantPending: true,
+        grantOutdated: false,
+        offers: { remember: false },
+      });
+    } finally {
+      finish(false);
+    }
+    expect(store().standing(TEST)).toBe('fresh');
+  });
+
   it('runs unasked while fresh; asks in a NEW chat after a write was approved; Remember renews it for the chat after that', async () => {
     const remembered: ApprovalAnswer = { outcome: 'approve', scope: 'remember' };
     // Chat 1 (auto): the person remembers the command on its card.

@@ -20,6 +20,13 @@ import {
 } from './file-state.js';
 import {
   COMMAND_WRITE_MARKS_FILE,
+  beginWritePublication,
+  canResetWriteMarks,
+  publicationAffects,
+  publicationNeedsRecovery,
+  recoverWritePublications,
+  withWriteMarkClaim,
+  type WriteMarks,
   latestWriteMark,
   readWriteMarks,
   recordUnkeyedWriteMark,
@@ -38,8 +45,8 @@ import {
  *
  * The file protocol is [ADR-0084](../../../../docs/decisions/0084-consent-before-a-local-mcp-spawn.md) §5's, for the same reasons:
  * created with the owner-only mode `0600` from its first byte, one bounded record per write with a LEADING newline (so a process
- * killed mid-append cannot weld its partial line onto the next record), the mode self-healed on every write, NO lock, and
- * append-only with tombstones. The file is opened WITHOUT following a symlink and without blocking (where the platform has those
+ * killed mid-append cannot weld its partial line onto the next record), the mode self-healed on every write, and
+ * append-only with tombstones. Remember and whole-store reset use the ADR-0160 writer claim. The file is opened WITHOUT following a symlink and without blocking (where the platform has those
  * flags; a symlink is refused on every platform by an `lstat`), and only a regular file is read or written.
  *
  * **Who can do what.** A grant record carries a MAC over all of its fields under the installation key, so a grant cannot be forged,
@@ -124,7 +131,7 @@ export interface GrantSummary {
 }
 
 /** Where a remembered grant stands against the file writes recorded for its root (ADR-0138). */
-export type GrantStanding = 'none' | 'fresh' | 'stale';
+export type GrantStanding = 'none' | 'fresh' | 'stale' | 'pending';
 
 /** Why the store cannot answer or accept a grant right now. */
 export type CommandGrantUnavailable =
@@ -133,7 +140,8 @@ export type CommandGrantUnavailable =
   /** A line did not parse, or the file passes a bound: the whole store reads as "no grants". */
   | 'unreadable'
   /** The directory or file cannot be written safely (a symlink, a permission). */
-  | 'unwritable';
+  | 'unwritable'
+  | 'pending';
 
 export type RememberResult =
   | { readonly ok: true; readonly id: string; readonly alreadyRemembered: boolean }
@@ -170,7 +178,7 @@ export type RevokeResult =
 /** `removed: false` means there was no file to remove; a file that could not be removed is a failure, never "nothing to remove". */
 export type RevokeAllResult =
   | { readonly ok: true; readonly removed: boolean }
-  | { readonly ok: false; readonly reason: 'unwritable' };
+  | { readonly ok: false; readonly reason: 'unwritable' | 'pending' };
 
 /** The grant store for ONE project root. */
 export interface CommandGrantStore {
@@ -187,6 +195,7 @@ export interface CommandGrantStore {
    * could not be recorded (told once through `notify`); a store with no key yet has no grant to protect and says `true`.
    */
   noteFileWrite: () => boolean;
+  beginFilePublication: () => ((changed: boolean) => void) | undefined;
   /** Whether Remember can be offered right now: the key is usable, the file is readable and writable, and a bound has room. */
   canRemember: (
     argv?: readonly string[],
@@ -424,17 +433,28 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
 
   const marksPath = join(dirname(path), COMMAND_WRITE_MARKS_FILE);
 
-  /**
-   * Where a grant made at `renewedAt` stands against the writes recorded for its root (ADR-0138): `fresh`, `stale` (a write was
-   * recorded after it, in this root or keyless), or `unreadable` (the file of marks cannot be read, told once: without it nothing says
-   * no write happened, so the grant counts as stale and nothing can renew it).
-   */
+  const readMarks = (key: Buffer | undefined, root: string): WriteMarks => {
+    const marks = readWriteMarks(marksPath, key);
+    if (
+      marks.kind !== 'ready' ||
+      marks.pending?.some((row) => publicationNeedsRecovery(row, root)) !== true
+    )
+      return marks;
+    try {
+      withWriteMarkClaim(marksPath, (folder) =>
+        recoverWritePublications(folder, marksPath, key, root, now()),
+      );
+      return readWriteMarks(marksPath, key);
+    } catch {
+      return marks;
+    }
+  };
+
   const markState = (
-    key: Buffer,
+    marks: WriteMarks,
     root: string,
     renewedAt: string,
-  ): 'fresh' | 'stale' | 'unreadable' => {
-    const marks = readWriteMarks(marksPath, key);
+  ): 'fresh' | 'stale' | 'pending' | 'unreadable' => {
     if (marks.kind === 'absent') return 'fresh';
     if (marks.kind === 'unreadable') {
       report(
@@ -442,8 +462,8 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
       );
       return 'unreadable';
     }
+    if (marks.pending?.some((row) => publicationAffects(row, root)) === true) return 'pending';
     const renewed = Date.parse(renewedAt);
-    // A write applied while the keychain was unavailable could not be signed for a root: it outdates every grant older than it.
     if (marks.unkeyedMs !== undefined && !(renewed > marks.unkeyedMs)) return 'stale';
     const latest = latestWriteMark(marks.marks, root);
     return latest !== undefined && !(renewed > latest) ? 'stale' : 'fresh';
@@ -461,7 +481,25 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
       sameDigest(record.grant, candidate),
     );
     if (grant === undefined) return 'none';
-    return markState(state.key, root, grant.renewedAt) === 'fresh' ? 'fresh' : 'stale';
+    const stateOfMark = markState(readMarks(state.key, root), root, grant.renewedAt);
+    return stateOfMark === 'unreadable' ? 'stale' : stateOfMark;
+  };
+
+  const beginFilePublication = () => {
+    keyState = undefined;
+    const state = readKey();
+    const identity =
+      state.kind === 'ready'
+        ? { key: state.key, root: rootDigest(state.key, canonical) }
+        : undefined;
+    const finish = beginWritePublication(marksPath, identity, now);
+    if (finish === undefined) return undefined;
+    return (changed: boolean) => {
+      if (!finish(changed))
+        report(
+          'A file change could not be finalized in the permission store. Remembered commands may ask again.',
+        );
+    };
   };
 
   const noteFileWrite = (): boolean => {
@@ -546,12 +584,15 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
     const folded = readFold(state.kind === 'ready' ? state.key : undefined);
     if (!folded.ok) return { ok: false, reason: 'unreadable' };
     if (!writable()) return { ok: false, reason: 'unwritable' };
-    // While the marks cannot be read every grant reads as stale, so a Remember would add a record that cannot make anything fresh:
-    // not offered (the notice that says why comes from the read).
-    if (state.kind === 'ready' && readWriteMarks(marksPath, state.key).kind === 'unreadable') {
-      return { ok: false, reason: 'unreadable' };
-    }
-    const root = state.kind === 'ready' ? rootDigest(state.key, canonical) : '0'.repeat(64); // no grants can exist without a key
+    const key = state.kind === 'ready' ? state.key : undefined;
+    const root = key === undefined ? '' : rootDigest(key, canonical);
+    const marks = readMarks(key, root);
+    if (marks.kind === 'unreadable') return { ok: false, reason: 'unreadable' };
+    if (
+      marks.kind === 'ready' &&
+      marks.pending?.some((row) => publicationAffects(row, root)) === true
+    )
+      return { ok: false, reason: 'pending' };
     // Renewing a grant adds no grant (a twin folds into it): only the line and size bounds apply, as in `remember`.
     const renewal =
       state.kind === 'ready' &&
@@ -565,50 +606,64 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
 
   const remember = async (argv: readonly string[]): Promise<RememberResult> => {
     if (argv.length === 0) throw new RangeError('a command grant needs a program');
-    // The only await comes first: from the read of the file to the append nothing yields, so two calls in one process cannot both
-    // pass the "already remembered" check. Two PROCESSES still can; the fold treats the two records as one grant.
     const program = await namedProgram(argv[0], findProgram);
-    // A write reads the keychain afresh: another process may have cleared the key (`revoke --all`) since this store cached it, and a
-    // grant signed with the cached key would be reported as remembered and never match again.
-    keyState = undefined;
-    // Look before generating anything: an unusable keychain or an unreadable file must not leave a new key behind.
-    const state = readKey();
-    if (state.kind === 'unavailable') return { ok: false, reason: 'no-key' };
-    const folded = readFold(state.kind === 'ready' ? state.key : undefined);
-    if (!folded.ok) return { ok: false, reason: 'unreadable' };
-    const key = ensureKey();
-    if (key === undefined) return { ok: false, reason: 'no-key' };
-    const root = rootDigest(key, canonical);
-    const grant = grantDigest(key, root, argv);
-    const existing = rootGrants(folded.fold, root).find((record) =>
-      sameDigest(record.grant, grant),
-    );
-    // A grant that stands as it is is reported, not duplicated. One that a recorded file write has outdated is renewed: a new record
-    // for the same argv (a twin, folded into the one grant) dated now, so `auto` runs it unasked again.
-    const mark = existing === undefined ? 'fresh' : markState(key, root, existing.renewedAt);
-    if (existing !== undefined && mark === 'fresh') {
-      return { ok: true, id: existing.id, alreadyRemembered: true };
-    }
-    // A renewal that nothing can make fresh (the marks cannot be read) is refused, not reported as remembered.
-    if (mark === 'unreadable') return { ok: false, reason: 'unreadable' };
-    const space = room(folded.fold, root, existing !== undefined);
-    if (!space.ok) return space;
-    const fields: Omit<GrantRecord, 'mac'> = {
-      v: 1,
-      id: newId(),
-      root,
-      grant,
-      ...(program === undefined ? {} : { program }),
-      args: Math.max(0, argv.length - 1),
-      at: now().toISOString(),
-    };
-    const record: GrantRecord = { ...fields, mac: grantRecordMac(key, fields) };
     try {
-      appendLine(path, record);
+      return withWriteMarkClaim(marksPath, (folder) => {
+        // A write reads the keychain afresh: another process may have cleared the key (`revoke --all`) since this store cached it, and a
+        // grant signed with the cached key would be reported as remembered and never match again.
+        keyState = undefined;
+        // Look before generating anything: an unusable keychain or an unreadable file must not leave a new key behind.
+        const state = readKey();
+        if (state.kind === 'unavailable') return { ok: false, reason: 'no-key' };
+        const folded = readFold(state.kind === 'ready' ? state.key : undefined);
+        if (!folded.ok) return { ok: false, reason: 'unreadable' };
+        const observedKey = state.kind === 'ready' ? state.key : undefined;
+        const candidateRoot = observedKey === undefined ? '' : rootDigest(observedKey, canonical);
+        recoverWritePublications(folder, marksPath, observedKey, candidateRoot, now());
+        const marks = readWriteMarks(marksPath, observedKey);
+        if (marks.kind === 'unreadable') return { ok: false, reason: 'unreadable' };
+        if (
+          marks.kind === 'ready' &&
+          marks.pending?.some((row) => publicationAffects(row, candidateRoot)) === true
+        )
+          return { ok: false, reason: 'pending' };
+        const key = ensureKey();
+        if (key === undefined) return { ok: false, reason: 'no-key' };
+        const root = rootDigest(key, canonical);
+        const grant = grantDigest(key, root, argv);
+        const existing = rootGrants(folded.fold, root).find((record) =>
+          sameDigest(record.grant, grant),
+        );
+        // A grant that stands as it is is reported, not duplicated. One that a recorded file write has outdated is renewed: a new record
+        // for the same argv (a twin, folded into the one grant) dated now, so `auto` runs it unasked again.
+        const mark = existing === undefined ? 'fresh' : markState(marks, root, existing.renewedAt);
+        if (existing !== undefined && mark === 'fresh') {
+          return { ok: true, id: existing.id, alreadyRemembered: true };
+        }
+        // A renewal that nothing can make fresh (the marks cannot be read) is refused, not reported as remembered.
+        if (mark === 'unreadable') return { ok: false, reason: 'unreadable' };
+        const space = room(folded.fold, root, existing !== undefined);
+        if (!space.ok) return space;
+        const fields: Omit<GrantRecord, 'mac'> = {
+          v: 1,
+          id: newId(),
+          root,
+          grant,
+          ...(program === undefined ? {} : { program }),
+          args: Math.max(0, argv.length - 1),
+          at: now().toISOString(),
+        };
+        const record: GrantRecord = { ...fields, mac: grantRecordMac(key, fields) };
+        try {
+          appendLine(path, record);
+        } catch {
+          return { ok: false, reason: 'unwritable' };
+        }
+        return { ok: true, id: record.id, alreadyRemembered: false };
+      });
     } catch {
       return { ok: false, reason: 'unwritable' };
     }
-    return { ok: true, id: record.id, alreadyRemembered: false };
   };
 
   const list = (): ListResult => {
@@ -684,6 +739,7 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
     matches,
     standing,
     noteFileWrite,
+    beginFilePublication,
     canRemember,
     remember,
     list,
@@ -705,35 +761,32 @@ export function removeCommandGrantsFile(
   keychain?: KeychainStore,
 ): RevokeAllResult {
   const path = commandGrantsPath(homeDir);
-  // The write marks are keyed by the same installation key, so they are of no use without the grants; best effort, like the key, and
-  // only once the grants are gone: a removal that fails must not leave the grants standing with the marks that outdate them gone.
-  const forgetMarks = (): void => {
-    removeWriteMarks(join(dirname(path), COMMAND_WRITE_MARKS_FILE));
-  };
-  const forgetKey = (): void => {
-    try {
-      keychain?.delete(COMMAND_GRANTS_KEY_ACCOUNT);
-    } catch {
-      // Locked or absent: nothing was written to a file, and the grants are gone with it.
-    }
-  };
-  if (statState(path) === undefined) {
-    forgetMarks();
-    forgetKey();
-    return { ok: true, removed: false };
-  }
+  const marksPath = join(dirname(path), COMMAND_WRITE_MARKS_FILE);
   try {
-    unlinkSync(path);
+    return withWriteMarkClaim(marksPath, () => {
+      if (!canResetWriteMarks(marksPath)) return { ok: false, reason: 'pending' };
+      let removed = false;
+      if (statState(path) !== undefined) {
+        try {
+          unlinkSync(path);
+          removed = true;
+        } catch {
+          if (statState(path) !== undefined) return { ok: false, reason: 'unwritable' };
+        }
+      }
+      if (!removeWriteMarks(marksPath)) return { ok: false, reason: 'unwritable' };
+      try {
+        keychain?.delete(COMMAND_GRANTS_KEY_ACCOUNT);
+      } catch {
+        // A locked key is harmless once both permission files are gone.
+      }
+      return { ok: true, removed };
+    });
   } catch {
-    // Lost a race with another remover, or a refusal: only the file's absence now tells them apart.
-    if (statState(path) !== undefined) return { ok: false, reason: 'unwritable' };
-    forgetMarks();
-    forgetKey();
-    return { ok: true, removed: false };
+    if (statState(path) === undefined && statState(marksPath) === undefined)
+      return { ok: true, removed: false };
+    return { ok: false, reason: 'unwritable' };
   }
-  forgetMarks();
-  forgetKey();
-  return { ok: true, removed: true };
 }
 
 const REVOKE_ALL_HINT = '`relavium permissions revoke --all` removes it.';

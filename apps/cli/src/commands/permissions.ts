@@ -78,6 +78,11 @@ function unavailable(reason: CommandGrantUnavailable | 'full', homeDir: string):
       );
     case 'unwritable':
       return new CliError('storage_unavailable', '');
+    case 'pending':
+      return new CliError(
+        'storage_unavailable',
+        'A file change may be pending. Let it finish and retry.',
+      );
   }
 }
 

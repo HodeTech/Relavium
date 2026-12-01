@@ -1,43 +1,21 @@
-import { createHmac, randomBytes } from 'node:crypto';
-import {
-  closeSync,
-  constants,
-  fchmodSync,
-  fstatSync,
-  mkdirSync,
-  openSync,
-  renameSync,
-  unlinkSync,
-  writeSync,
-} from 'node:fs';
-import { dirname } from 'node:path';
+import { createHmac, randomUUID } from 'node:crypto';
+import { renameSync, unlinkSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 
 import { z } from 'zod';
 
+import { withOwnedStateClaim } from '../instructions/owned-state-claim.js';
 import {
-  DIR_MODE,
-  FILE_MODE,
-  HEX_DIGEST,
-  ISO_TIME,
-  readRegularFile,
-  sameDigest,
-  statState,
-} from './file-state.js';
+  appendStateFile,
+  assertStateDirectory,
+  instructionStateDirectory,
+  syncStateDirectory,
+  withStateFile,
+  type InstructionStateDirectory,
+} from '../instructions/owned-state.js';
+import { HEX_DIGEST, ISO_TIME, readRegularFile, sameDigest, statState } from './file-state.js';
 
-/**
- * The write marks of ADR-0138: for each project root, when a chat of this machine last applied a file write there. A remembered
- * command whose grant is OLDER than its root's mark asks again in `auto` ("the write may have changed what the command does",
- * ADR-0118 §2), however many chats ago the write was; a grant made after the mark stands. The in-memory flag the chat keeps for its
- * own writes is the same rule inside one chat; this file is what carries it across `/clear`, a model reseat, a resume and a new
- * process.
- *
- * One small JSON file, replaced whole (write a sibling, rename over): unlike the grants file nothing in it is a revocation, so
- * losing it can only make a remembered command run unasked again, which is what the chat without the file did. Each entry is
- * keyed by the same root digest the grants use and authenticated by the same installation key, so a mark minted without the key is
- * ignored; deleting the file or an entry needs the same operator account that can edit the grants themselves, which the store
- * does not defend against (ADR-0118 §2).
- */
-
+/** Shared command write marks and native publication records (ADRs 0138 and 0160). */
 /** The file's name beside the grants file. */
 export const COMMAND_WRITE_MARKS_FILE = 'command-write-marks.json';
 
@@ -67,58 +45,121 @@ const MarksFileSchema = z
   })
   .strict();
 
-export interface WriteMark {
-  readonly root: string;
-  readonly at: string;
-  readonly mac: string;
-  /** `at` as milliseconds since the epoch. */
+const PENDING_LIMIT = 256;
+const PENDING_BYTES = 128 * 1024;
+const pendingBase = {
+  id: z.string().uuid(),
+  pid: z.number().int().positive().max(0x7fffffff),
+  at: z.string().regex(ISO_TIME),
+};
+const PublicationSchema = z.discriminatedUnion('kind', [
+  z.object({ ...pendingBase, kind: z.literal('global') }).strict(),
+  z
+    .object({
+      ...pendingBase,
+      kind: z.literal('project'),
+      root: z.string().regex(HEX_DIGEST),
+      mac: z.string().regex(HEX_DIGEST),
+    })
+    .strict(),
+]);
+const PendingMarksSchema = MarksFileSchema.extend({
+  v: z.literal(2),
+  pending: z.array(PublicationSchema).min(1).max(PENDING_LIMIT),
+}).strict();
+
+type Publication = z.infer<typeof PublicationSchema>;
+type ProjectPublication = Extract<Publication, { kind: 'project' }>;
+type Mark = z.infer<typeof MarkSchema>;
+type RawMarks = {
+  readonly marks: readonly Mark[];
+  readonly unkeyed?: string;
+  readonly pending: readonly Publication[];
+};
+
+export interface WriteMark extends Mark {
   readonly ms: number;
 }
 
 export type WriteMarks =
   | { readonly kind: 'absent' }
-  /** A line of reasoning for a notice, never a path or a command: the file cannot be trusted, so every remembered command asks. */
   | { readonly kind: 'unreadable'; readonly why: string }
   | {
       readonly kind: 'ready';
       readonly marks: readonly WriteMark[];
-      /** The latest write recorded while the keychain was unavailable, in milliseconds; it outdates every grant older than it. */
       readonly unkeyedMs?: number;
+      readonly pending?: readonly Publication[];
     };
 
-interface RawMarks {
-  readonly marks: readonly { readonly root: string; readonly at: string; readonly mac: string }[];
-  readonly unkeyed?: string;
+const EMPTY: RawMarks = { marks: [], pending: [] };
+let syncedOperatorState: InstructionStateDirectory | undefined;
+
+function unreadable(why: string): Extract<WriteMarks, { kind: 'unreadable' }> {
+  return { kind: 'unreadable', why };
 }
 
-/** The file as it stands, with nothing verified: the shape, the bound and the file kind are checked, the MACs are not. */
+/** Read one immutable snapshot, including marks and pending state. */
 function parseMarksFile(
   path: string,
-): { kind: 'absent' } | { kind: 'unreadable'; why: string } | { kind: 'parsed'; raw: RawMarks } {
-  const read = readRegularFile(path, WRITE_MARK_LIMITS.bytes);
-  if (read.kind === 'absent') return { kind: 'absent' };
-  if (read.kind === 'refused') return { kind: 'unreadable', why: read.why };
+): Exclude<WriteMarks, { kind: 'ready' }> | { kind: 'parsed'; raw: RawMarks } {
+  const read = readRegularFile(path, PENDING_BYTES);
+  if (read.kind === 'absent') return read;
+  if (read.kind === 'refused') return unreadable(read.why);
   let json: unknown;
   try {
     json = JSON.parse(read.text);
   } catch {
-    return { kind: 'unreadable', why: 'it does not parse' };
+    return unreadable(
+      read.bytes > WRITE_MARK_LIMITS.bytes
+        ? 'it is larger than the size bound'
+        : 'it does not parse',
+    );
   }
-  const parsed = MarksFileSchema.safeParse(json);
-  if (!parsed.success) return { kind: 'unreadable', why: 'it is not a write-mark file' };
+  const old = MarksFileSchema.safeParse(json);
+  const current = old.success ? undefined : PendingMarksSchema.safeParse(json);
+  const data = old.success ? old.data : current?.data;
+  if (data === undefined) return unreadable('it is not a write-mark file');
+  if (data.v === 1 && read.bytes > WRITE_MARK_LIMITS.bytes)
+    return unreadable('it is larger than the size bound');
+  const pending = data.v === 2 ? data.pending : [];
+  if (data.v === 2 && !read.privateFile) return unreadable('it is not a private regular file');
   if (
-    parsed.data.marks.some((mark) => Number.isNaN(Date.parse(mark.at))) ||
-    (parsed.data.unkeyed !== undefined && Number.isNaN(Date.parse(parsed.data.unkeyed)))
-  ) {
-    return { kind: 'unreadable', why: 'a time does not parse' };
-  }
+    data.marks.some(({ at }) => !Number.isFinite(Date.parse(at))) ||
+    (data.unkeyed !== undefined && !Number.isFinite(Date.parse(data.unkeyed))) ||
+    pending.some(({ at }) => !Number.isFinite(Date.parse(at))) ||
+    new Set(pending.map(({ id }) => id)).size !== pending.length
+  )
+    return unreadable('a permission record is invalid');
   return {
     kind: 'parsed',
     raw: {
-      marks: parsed.data.marks,
-      ...(parsed.data.unkeyed === undefined ? {} : { unkeyed: parsed.data.unkeyed }),
+      marks: data.marks,
+      pending,
+      ...(data.unkeyed === undefined ? {} : { unkeyed: data.unkeyed }),
     },
   };
+}
+
+function publicationMac(key: Buffer, record: Omit<ProjectPublication, 'mac'>): string {
+  return createHmac('sha256', key)
+    .update(
+      [
+        'relavium/command-grants/publication/v2',
+        record.kind,
+        record.id,
+        record.root,
+        record.pid,
+        record.at,
+      ].join('\0'),
+    )
+    .digest('hex');
+}
+
+function authenticated(pending: readonly Publication[], key: Buffer | undefined): boolean {
+  return pending.every(
+    (row) =>
+      row.kind === 'global' || (key !== undefined && sameDigest(row.mac, publicationMac(key, row))),
+  );
 }
 
 /** HMAC-SHA256 over the tag, the root digest and the time, NUL-separated. */
@@ -132,17 +173,20 @@ export function markMac(key: Buffer, root: string, at: string): string {
  * that cannot be read or does not have exactly the shape is `unreadable`, never "no marks": the reader then treats every
  * remembered command as stale.
  */
-export function readWriteMarks(path: string, key: Buffer): WriteMarks {
+export function readWriteMarks(path: string, key: Buffer | undefined): WriteMarks {
   const file = parseMarksFile(path);
   if (file.kind !== 'parsed') return file;
+  if (!authenticated(file.raw.pending, key))
+    return unreadable('a pending file change cannot be verified');
   const marks: WriteMark[] = [];
   for (const mark of file.raw.marks) {
-    if (!sameDigest(mark.mac, markMac(key, mark.root, mark.at))) continue;
+    if (key === undefined || !sameDigest(mark.mac, markMac(key, mark.root, mark.at))) continue;
     marks.push({ ...mark, ms: Date.parse(mark.at) });
   }
   return {
     kind: 'ready',
     marks,
+    ...(file.raw.pending.length === 0 ? {} : { pending: file.raw.pending }),
     ...(file.raw.unkeyed === undefined ? {} : { unkeyedMs: Date.parse(file.raw.unkeyed) }),
   };
 }
@@ -164,110 +208,208 @@ export type RecordWriteMarkResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: 'unreadable' | 'unwritable' };
 
-/**
- * Record that a file write was applied under `root` at `when`. The mark never moves backwards (a clock set back keeps the later
- * mark), the other roots' marks are kept (the oldest dropped past {@link WRITE_MARK_LIMITS}), and a file that cannot be read is
- * NOT replaced: overwriting an unreadable file would hand every other project's remembered commands a clean slate, so it stays
- * unreadable (and every remembered command asks) until `relavium permissions revoke --all` removes it.
- */
+/** All current writers, including ordinary writes, share the same checked coordinator. */
+export function withWriteMarkClaim<T>(
+  path: string,
+  run: (folder: InstructionStateDirectory) => T,
+): T {
+  const folder = instructionStateDirectory(dirname(dirname(path)), true, syncedOperatorState, true);
+  if (folder === undefined) throw new Error('The permission state directory is unavailable.');
+  syncedOperatorState = folder;
+  return withOwnedStateClaim(folder, '.command-write-claim', () => run(folder));
+}
+
+function markApplied(
+  raw: RawMarks,
+  identity: { key: Buffer; root: string } | undefined,
+  when: Date,
+): RawMarks {
+  if (identity === undefined) {
+    const ms = Math.max(raw.unkeyed === undefined ? 0 : Date.parse(raw.unkeyed), when.getTime());
+    return { ...raw, unkeyed: new Date(ms).toISOString() };
+  }
+  const { key, root } = identity;
+  let ms = when.getTime();
+  for (const mark of raw.marks) {
+    if (sameDigest(mark.root, root) && sameDigest(mark.mac, markMac(key, root, mark.at)))
+      ms = Math.max(ms, Date.parse(mark.at));
+  }
+  const at = new Date(ms).toISOString();
+  const others = raw.marks
+    .filter((mark) => !sameDigest(mark.root, root))
+    .sort((left, right) => Date.parse(right.at) - Date.parse(left.at))
+    .slice(0, WRITE_MARK_LIMITS.roots - 1);
+  return { ...raw, marks: [{ root, at, mac: markMac(key, root, at) }, ...others] };
+}
+
 export function recordWriteMark(
   path: string,
   key: Buffer,
   root: string,
   when: Date,
 ): RecordWriteMarkResult {
-  const file = parseMarksFile(path);
-  if (file.kind === 'unreadable') return { ok: false, reason: 'unreadable' };
-  const existing = file.kind === 'parsed' ? file.raw.marks : [];
-  // The mark of THIS root that verifies under this key; entries of other roots, and entries that do not verify under this key (another
-  // installation's, or an older key's), are kept as they are: a chat holding a key the keychain has since replaced must not erase what a
-  // later key wrote, and an entry that never verifies for anyone is only ever ignored.
-  let previous: number | undefined;
-  for (const mark of existing) {
-    if (!sameDigest(mark.root, root)) continue;
-    if (!sameDigest(mark.mac, markMac(key, mark.root, mark.at))) continue;
-    const ms = Date.parse(mark.at);
-    if (previous === undefined || ms > previous) previous = ms;
-  }
-  const ms = previous === undefined ? when.getTime() : Math.max(previous, when.getTime());
-  const at = new Date(ms).toISOString();
-  const others = existing
-    .filter((mark) => !sameDigest(mark.root, root))
-    .sort((left, right) => Date.parse(right.at) - Date.parse(left.at))
-    .slice(0, WRITE_MARK_LIMITS.roots - 1);
-  const marks = [{ root, at, mac: markMac(key, root, at) }, ...others];
-  return writeMarks(path, marks, file.kind === 'parsed' ? file.raw.unkeyed : undefined);
+  return recordApplied(path, { key, root }, when);
 }
 
-/**
- * Record that a file write was applied while the keychain was unavailable, so no key could sign a mark for a root: one global,
- * unauthenticated time that outdates every grant older than it (ADR-0138 §5). It only ever makes a grant stricter, so it needs no
- * MAC. The marks already in the file are kept as they are; an unreadable file is not replaced, as for {@link recordWriteMark}.
- */
 export function recordUnkeyedWriteMark(path: string, when: Date): RecordWriteMarkResult {
-  const file = parseMarksFile(path);
-  if (file.kind === 'unreadable') return { ok: false, reason: 'unreadable' };
-  const marks = file.kind === 'parsed' ? file.raw.marks : [];
-  const before = file.kind === 'parsed' ? file.raw.unkeyed : undefined;
-  const ms = before === undefined ? when.getTime() : Math.max(Date.parse(before), when.getTime());
-  return writeMarks(path, marks, new Date(ms).toISOString());
+  return recordApplied(path, undefined, when);
 }
 
-function writeMarks(
+function recordApplied(
   path: string,
-  marks: readonly { readonly root: string; readonly at: string; readonly mac: string }[],
-  unkeyed: string | undefined,
+  identity: { key: Buffer; root: string } | undefined,
+  when: Date,
 ): RecordWriteMarkResult {
+  // Preserve the legacy diagnostic without trying to allocate a claim for a refused file.
+  if (parseMarksFile(path).kind === 'unreadable') return { ok: false, reason: 'unreadable' };
   try {
-    replaceFile(
-      path,
-      `${JSON.stringify({ v: 1, marks, ...(unkeyed === undefined ? {} : { unkeyed }) })}\n`,
-    );
+    return withWriteMarkClaim(path, (folder) => {
+      const file = parseMarksFile(path);
+      if (file.kind === 'unreadable') return { ok: false, reason: 'unreadable' };
+      const raw = file.kind === 'parsed' ? file.raw : EMPTY;
+      publishMarks(folder, path, markApplied(raw, identity, when), raw.pending.length > 0);
+      return { ok: true };
+    });
   } catch {
     return { ok: false, reason: 'unwritable' };
   }
-  return { ok: true };
 }
 
-/**
- * Replace the file whole: write a sibling created with the owner-only mode from its first byte (exclusive, without following a
- * link), then rename it over the target. A target that is a symbolic link or cannot be inspected is refused; a rename replaces a
- * link itself, never what it points at, and a directory in the way makes the rename fail.
- */
-function replaceFile(path: string, data: string): void {
-  mkdirSync(dirname(path), { recursive: true, mode: DIR_MODE });
-  const seen = statState(path);
-  if (seen === 'error' || seen?.isSymbolicLink() === true) {
-    throw new Error(
-      'the write-mark file cannot be inspected or is a symbolic link; refusing to write',
-    );
+export type FinishWritePublication = (changed: boolean) => boolean;
+
+export function beginWritePublication(
+  path: string,
+  identity: { key: Buffer; root: string } | undefined,
+  now: () => Date,
+): FinishWritePublication | undefined {
+  try {
+    const record = withWriteMarkClaim(path, (folder) => {
+      const file = parseMarksFile(path);
+      if (file.kind === 'unreadable') return undefined;
+      const raw = file.kind === 'parsed' ? file.raw : EMPTY;
+      if (
+        raw.pending.length >= PENDING_LIMIT ||
+        (identity !== undefined && !authenticated(raw.pending, identity.key))
+      )
+        return undefined;
+      const base = { id: randomUUID(), pid: process.pid, at: now().toISOString() };
+      const project =
+        identity === undefined
+          ? undefined
+          : { ...base, kind: 'project' as const, root: identity.root };
+      const record: Publication =
+        project === undefined || identity === undefined
+          ? { ...base, kind: 'global' }
+          : { ...project, mac: publicationMac(identity.key, project) };
+      publishMarks(folder, path, { ...raw, pending: [...raw.pending, record] }, true);
+      return record;
+    });
+    if (record === undefined) return undefined;
+    return (changed) => {
+      try {
+        return withWriteMarkClaim(path, (folder) => {
+          const file = parseMarksFile(path);
+          if (file.kind !== 'parsed') return false;
+          const held = file.raw.pending.find(({ id }) => id === record.id);
+          if (
+            held === undefined ||
+            held.pid !== record.pid ||
+            held.at !== record.at ||
+            held.kind !== record.kind ||
+            (held.kind === 'project' &&
+              (record.kind !== 'project' ||
+                !sameDigest(held.mac, record.mac) ||
+                !sameDigest(held.root, record.root)))
+          )
+            return false;
+          const raw = {
+            ...file.raw,
+            pending: file.raw.pending.filter(({ id }) => id !== record.id),
+          };
+          publishMarks(folder, path, changed ? markApplied(raw, identity, now()) : raw, true);
+          return true;
+        });
+      } catch {
+        return false;
+      }
+    };
+  } catch {
+    return undefined;
   }
-  const sibling = `${path}.${String(process.pid)}.${randomBytes(6).toString('hex')}.tmp`;
-  const fd = openSync(
-    sibling,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0),
-    FILE_MODE,
+}
+
+function ownerExited({ pid }: Publication): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ESRCH';
+  }
+}
+
+export function publicationAffects(record: Publication, root: string): boolean {
+  return record.kind === 'global' || sameDigest(record.root, root);
+}
+
+export function publicationNeedsRecovery(record: Publication, root: string): boolean {
+  return publicationAffects(record, root) && ownerExited(record);
+}
+
+/** Called under the writer claim with the freshest key available. */
+export function recoverWritePublications(
+  folder: InstructionStateDirectory,
+  path: string,
+  key: Buffer | undefined,
+  root: string,
+  changedAt: Date,
+): void {
+  const file = parseMarksFile(path);
+  if (file.kind !== 'parsed' || !authenticated(file.raw.pending, key)) return;
+  const finished = file.raw.pending.filter(
+    (row) => publicationAffects(row, root) && ownerExited(row),
   );
-  try {
-    if (!fstatSync(fd).isFile()) throw new Error('the write-mark sibling is not a regular file');
-    const bytes = Buffer.from(data, 'utf8');
-    let written = 0;
-    while (written < bytes.length) written += writeSync(fd, bytes, written);
-    try {
-      fchmodSync(fd, FILE_MODE);
-    } catch {
-      // Windows, or a file we do not own: the guard there is the per-user profile ACL (ADR-0050).
-    }
-  } catch (error) {
-    closeSync(fd);
-    removeQuietly(sibling);
-    throw error;
+  if (finished.length === 0) return;
+  const retired = new Set(finished.map(({ id }) => id));
+  let next = { ...file.raw, pending: file.raw.pending.filter(({ id }) => !retired.has(id)) };
+  for (const row of finished) {
+    const identity =
+      row.kind === 'project' && key !== undefined ? { key, root: row.root } : undefined;
+    const marked = markApplied(next, identity, changedAt);
+    next = { ...marked, pending: next.pending };
   }
-  closeSync(fd);
+  publishMarks(folder, path, next, true);
+}
+
+export function canResetWriteMarks(path: string): boolean {
+  const file = parseMarksFile(path);
+  return file.kind !== 'parsed' || file.raw.pending.every(ownerExited);
+}
+
+function publishMarks(
+  folder: InstructionStateDirectory,
+  path: string,
+  raw: RawMarks,
+  durable: boolean,
+): void {
+  const files =
+    raw.pending.length === 0
+      ? { v: 1, marks: raw.marks, unkeyed: raw.unkeyed }
+      : { v: 2, marks: raw.marks, unkeyed: raw.unkeyed, pending: raw.pending };
+  const bytes = Buffer.from(`${JSON.stringify(files)}\n`, 'utf8');
+  if (bytes.length > (raw.pending.length === 0 ? WRITE_MARK_LIMITS.bytes : PENDING_BYTES))
+    throw new Error('The permission state exceeds its size bound.');
+  const name = basename(path);
+  const sibling = `.${name}.${randomUUID()}.tmp`;
+  const tempPath = join(folder.path, sibling);
   try {
-    renameSync(sibling, path);
+    withStateFile(folder, sibling, 'new', (file) => {
+      appendStateFile(file, file.stat, [bytes], durable);
+    });
+    assertStateDirectory(folder);
+    renameSync(tempPath, join(folder.path, name));
+    if (durable) syncStateDirectory(folder);
   } catch (error) {
-    removeQuietly(sibling);
+    removeQuietly(tempPath);
     throw error;
   }
 }

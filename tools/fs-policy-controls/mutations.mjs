@@ -1441,6 +1441,7 @@ mutations.push({
 const nativeIdentityCli = 'apps/cli/src/engine/tool-host/native-identity.test.ts';
 const nativeIdentityMedia = 'packages/db/src/media-store-native-identity.test.ts';
 const undoNativeCli = 'apps/cli/src/engine/tool-host/fs-undo-capture.test.ts';
+const publicationPermissions = 'apps/cli/src/permissions/write-marks.test.ts';
 mutations.push(
   mediaControl(
     'UNDO_CAPTURE',
@@ -1451,6 +1452,26 @@ mutations.push(
     undoNativeCli,
     'FS_CAUSAL_UNDO_CAPTURE: the durable capture precedes prepared publication',
     1,
+  ),
+  mediaControl(
+    'PUBLICATION_PERMISSION',
+    'apps/cli/src/engine/tool-host/fs.ts',
+    'throwIfAborted(current);\n        beginPublication();',
+    'throwIfAborted(current);',
+    'FS_CAUSAL_PUBLICATION_PERMISSION',
+    publicationPermissions,
+    'checks a remembered grant after a real move process stops at after-native',
+    45,
+  ),
+  mediaControl(
+    'PUBLICATION_RETIREMENT',
+    'apps/cli/src/permissions/write-marks.ts',
+    'publishMarks(folder, path, changed ? markApplied(raw, identity, now()) : raw, true);',
+    'void changed;\n          publishMarks(folder, path, raw, true);',
+    'FS_CAUSAL_PUBLICATION_PERMISSION',
+    publicationPermissions,
+    'checks a remembered grant after a real move process stops at after-mark',
+    45,
   ),
   mediaControl(
     'FS_ROOT_IDENTITY_PRECISION',

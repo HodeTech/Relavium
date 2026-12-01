@@ -392,7 +392,7 @@ A missing `coverage` (a hand-built request) reads as uncovered: the fail-closed 
 
 **Write marks and the verify kind.** The model note is rebuilt from the completed revert and its keyed results. Use `changed since` only if every kept result had that reason; otherwise use the count and `kept`. Delivery is at least once: a process that ends after delivery and before recording `told` can deliver the same note again. Emit one content-free `session:undo_applied` after a completed revert that changed the filesystem. Keep the Done screen for an all-kept or already-restored attempt. Advance write marks once when a revert changed anything. Mark a structural action only when the native settlement reports a mutation; a successful no-op mkdir does not pause or stale any grant.
 
-**The grants and the cache.** Structural cards in `ask` and any uncovered structural card skip grant lookup and create no grant (OD-U6-10).
+**The grants and the cache.** Structural cards in `ask` and any uncovered structural card skip grant lookup and create no grant (OD-U6-10). The durable pending record and the whole-operation settlement rule are in [ADR-0160](../../../decisions/0160-native-file-publication-suspends-remembered-commands.md).
 
 **Built-in tool grants.** Append the three IDs after `edit_file`. Extend the current `RECOGNISED_BUILT_IN_DEFINITIONS` generation table and `withBuiltInChatGrants` union. A frozen built-in snapshot may gain the new file tools where offered. A custom agent maintains its exact grant. The registry grows from 22 unique built-ins to 25 in U6.
 

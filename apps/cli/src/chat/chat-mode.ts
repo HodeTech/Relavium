@@ -9,7 +9,7 @@ import type {
   ToolApprovalLiveContext,
   ToolLiveObserver,
 } from '@relavium/core';
-import { receiptLabel } from '@relavium/core';
+import { receiptLabel, ToolPreparationError } from '@relavium/core';
 import {
   CHAT_MODES,
   type AbortSignalLike,
@@ -375,6 +375,7 @@ export interface CommandGrantsPort {
   readonly standing?: (argv: readonly string[]) => GrantStanding;
   /** Record that a file write was applied, so a grant made before it asks again in `auto` (ADR-0138). */
   readonly noteFileWrite?: () => boolean;
+  readonly beginFilePublication?: () => ((changed: boolean) => void) | undefined;
   /** Whether Remember can be offered for this command (the argv matters: renewing a grant needs no new slot). */
   readonly canRemember?: (argv?: readonly string[]) => { readonly ok: boolean };
   readonly remember?: (
@@ -619,7 +620,19 @@ const REMEMBER_FAILURES: Readonly<Record<string, string>> = {
   unreadable: 'the remembered-commands file could not be read',
   unwritable: 'the remembered-commands file could not be written',
   full: 'the remembered-commands file is full',
+  pending: 'a file change may still be pending',
 };
+
+export function filePublicationFor(
+  grants: CommandGrantsPort | undefined,
+): (() => (changed: boolean) => void) | undefined {
+  if (grants?.beginFilePublication === undefined) return undefined;
+  return () => {
+    const finish = grants.beginFilePublication?.();
+    if (finish === undefined) throw new ToolPreparationError('permission_state_unavailable');
+    return finish;
+  };
+}
 
 /**
  * What a *Remember* answer comes to: the grant written for this exact argv and the scope `Session` too (`always`), or `once` when the card did
@@ -697,6 +710,7 @@ async function askAboutCommand(
     commandAdmitted: request.commandAdmitted === true,
     remembered: standingNow !== 'none',
     grantOutdated: standingNow === 'stale',
+    grantPending: standingNow === 'pending',
     // Only `auto` consults a grant, so only there does an outdated one say why it asks; `ask` and `accept-edits` ask about everything.
     autoAsks: inAuto,
     filesChanged,
@@ -775,6 +789,7 @@ function commandWhy(
   if (classification.class === 'C1' && cache.verifyKind() === 'paused')
     return 'kind_paused_by_edit';
   if (trace.mode === 'auto') {
+    if (facts.grantPending === true) return 'auto_remembered_pending';
     if (facts.filesChanged === true || facts.grantOutdated === true) return 'auto_remembered_stale';
     if (facts.standing === 'allowlisted') return 'auto_repo_allowlist';
     if (classification.class === 'C1') return 'auto_first_verify';
@@ -805,14 +820,21 @@ function confirmFor(mode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHook {
     };
     let decision = await modeDecision(request, deps, trace, argv, signal, live);
     if (decision.outcome === 'approve' && request.action === 'fs_write') {
+      const beginMutation = structuralWrite(request)
+        ? filePublicationFor(deps.commandGrants)
+        : undefined;
       const noteWrite = () => {
         if (deps.cache.noteWrite(live?.preview.kind !== 'saved-result'))
           deps.notify?.('A file was written: verify commands ask again in this chat.');
-        deps.commandGrants?.noteFileWrite?.();
+        if (beginMutation === undefined) deps.commandGrants?.noteFileWrite?.();
       };
       if (structuralWrite(request)) {
         if (live?.preview.kind !== 'saved-result')
-          decision = { ...decision, onMutation: noteWrite };
+          decision = {
+            ...decision,
+            onMutation: noteWrite,
+            ...(beginMutation === undefined ? {} : { beginMutation }),
+          };
       } else {
         noteWrite();
       }

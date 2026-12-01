@@ -76,6 +76,7 @@ export async function applyUndo(
   confirmed: UndoPlan,
   workspace: UndoWorkspace,
   onMutation?: () => void,
+  beforeEffect?: () => void,
 ): Promise<UndoResult> {
   const ledger = journal.readOnlyIndex;
   const fresh = await planUndo(ledger, confirmed.from, workspace);
@@ -166,6 +167,7 @@ export async function applyUndo(
         return { result: 'kept', why: 'copy damaged' };
     }
     const effect = translate(requested, lineage);
+    beforeEffect?.();
     await journal.recordRevert({
       t: 'reverse_intent',
       v: 1,

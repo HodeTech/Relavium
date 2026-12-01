@@ -227,6 +227,7 @@ export interface CommandCardFacts {
    * (ADR-0138), in this chat or an earlier one. Remember renews it.
    */
   readonly grantOutdated?: boolean | undefined;
+  readonly grantPending?: true;
   /** The command is a code carrier: its card says it runs code, and Remember is not offered. */
   readonly runsCode: boolean;
   /** An argument names a protected path: its card says so and the only answer that approves is Once. */
@@ -250,6 +251,7 @@ export interface CommandFactsInput {
   readonly filesChanged?: boolean;
   /** The remembered grant is older than the last file write recorded for this project (ADR-0138). */
   readonly grantOutdated?: boolean;
+  readonly grantPending?: boolean;
   /** The mode is `auto`, the only one that consults a grant: an outdated grant is only a reason the card asks there. */
   readonly autoAsks?: boolean;
   readonly cwd: string;
@@ -279,6 +281,9 @@ export function commandCardFacts(input: CommandFactsInput): CommandCardFacts {
     standing: commandStanding(input.remembered, input.commandAdmitted),
     filesChanged: input.filesChanged === true && input.remembered,
     grantOutdated: input.grantOutdated === true && input.remembered && input.autoAsks === true,
+    ...(input.grantPending === true && input.remembered && input.autoAsks === true
+      ? { grantPending: true }
+      : {}),
     runsCode,
     protectedPath,
     cwd: input.cwd,

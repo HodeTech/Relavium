@@ -162,9 +162,18 @@ that asks again in `auto`.
   gone, so a removal that fails does not leave the grants standing without the marks that outdate them.
 - **Whose writes.** A write is recorded against the root of the chat that applied it. A chat rooted at a parent directory that edits a file inside a nested
   project (a directory with its own `.relavium/`) does not outdate that project's grants; a file written by an MCP tool (an egress-class action) is not seen either.
-- **What it does not defend against.** There is no lock, so two chats of different projects that write in the same instant can drop one entry (that
-  project's grants read as fresh again, which is the behaviour before the marks). A process running as the same operating-system user can delete
-  the file, as it can delete a revocation (see *What the store defends against*).
+- **Pending native changes.** [ADR-0160](../../decisions/0160-native-file-publication-suspends-remembered-commands.md)
+  records a structural tool call or a confirmed Undo before its first possible native effect. The store adds a private
+  version 2 snapshot to the same file while any record is pending. Current writers coordinate publication and retirement
+  with the same local claim. Either a verified change or an uncertain completion publishes an ordinary mark when the
+  record retires. A verified no-effect completion preserves permission freshness.
+- **While the outcome is pending.** An affected remembered command asks and Remember is withheld. A fresh Once or
+  Session answer remains available under the command's usual policy. A dead process's unresolved record becomes a mark
+  when an affected permission is checked. An unavailable key fences all projects until the record is resolved.
+  If the record cannot be made durable, the file operation is refused before its effect. If completion cannot be recorded,
+  pending protection stays available. `revoke --all` refuses while a readable record has an active owner.
+- **Compatibility boundary.** A version 1 reader asks while reading a version 2 snapshot. Upgrade concurrent writers
+  together. A same-user process can replace the local file and a command already admitted before publication can continue.
 
 ## `relavium permissions list`
 
@@ -677,6 +686,7 @@ computed, **never from model text** (S9); when several apply the **first row of 
 | `escalation` | `needs more than the confinement allows` | the **reactive** card of [unit 8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md): `auto` + confinement active, a confined run failed with a closed denial signature and offers to run again unconfined (the proactive C3 card shows its `c3_*` code instead) |
 | `reviewer_abstained` | `the reviewer was not sure` | `auto`, C2, the reviewer was **consulted** and did not approve: it abstained, its reply was unusable, it timed out, the provider failed or the budget refused the call ([the reviewer](#the-reviewer-optional-mvp-5-unit-9); one code for all of them) |
 | `kind_paused_by_edit` | `a file edit paused your verify grant` | C1, kind granted, epoch moved and a card is being shown |
+| `auto_remembered_pending` | `remembered, but a file change may be pending` | an affected remembered grant with unresolved publication, `auto` |
 | `auto_remembered_stale` | `remembered, but files changed since` | a stale grant, `auto` |
 | `auto_repo_allowlist` | `the repository lists it; in auto only your own approval counts` | the allowlist admits it, no grant |
 | `auto_first_verify` | `first verify command this session` | C1, kind never granted |

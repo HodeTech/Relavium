@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ToolPreparationError } from '@relavium/core';
 import { existsSync } from 'node:fs';
 import {
   chmod,
@@ -14,7 +15,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { UndoJournal } from '../../undo/journal.js';
 import { undoDigest } from '../../undo/files.js';
@@ -64,6 +65,51 @@ afterEach(async () => {
 });
 
 describe('checked structural file tools', () => {
+  it('refuses before native publication if the permission record cannot be made durable', async () => {
+    const { undo, workspace, prepare } = await fixture();
+    await writeFile(join(workspace, 'original'), 'file contents');
+    const move = await prepare({ kind: 'move', from: 'original', to: 'new-name' });
+    try {
+      await expect(
+        move.execute(undefined, {
+          beginCheckedMutation: () => {
+            throw new ToolPreparationError('permission_state_unavailable');
+          },
+        }),
+      ).rejects.toMatchObject({ reason: 'permission_state_unavailable' });
+      expect(await readFile(join(workspace, 'original'), 'utf8')).toBe('file contents');
+      expect(existsSync(join(workspace, 'new-name'))).toBe(false);
+      expect(move.didMutate?.()).toBe(false);
+    } finally {
+      await move.release();
+      await undo.close();
+    }
+  });
+
+  it('holds one permission record for all directories and skips it for a verified no-op', async () => {
+    const { undo, workspace, prepare } = await fixture();
+    const complete = vi.fn<(changed: boolean) => void>();
+    const begin = vi.fn(() => {
+      expect(existsSync(join(workspace, 'outer'))).toBe(false);
+      return complete;
+    });
+    const request = { kind: 'mkdir', path: 'outer/inner' } as const;
+    try {
+      const first = await prepare(request);
+      await first.execute(undefined, { beginCheckedMutation: begin });
+      await first.release();
+      expect(begin).toHaveBeenCalledOnce();
+      expect(complete.mock.calls).toEqual([[true]]);
+      const second = await prepare(request);
+      await second.execute(undefined, { beginCheckedMutation: begin });
+      await second.release();
+      expect(begin).toHaveBeenCalledOnce();
+      expect(complete).toHaveBeenCalledOnce();
+    } finally {
+      await undo.close();
+    }
+  });
+
   it.skipIf(process.env['RELAVIUM_UNDO_TIMINGS'] !== '1')(
     'measures checked apply while restoring 50 real files',
     async () => {

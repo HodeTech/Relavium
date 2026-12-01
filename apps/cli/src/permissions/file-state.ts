@@ -31,7 +31,12 @@ export function sameDigest(a: string, b: string): boolean {
 }
 
 export type RegularFileRead =
-  | { readonly kind: 'text'; readonly text: string; readonly bytes: number }
+  | {
+      readonly kind: 'text';
+      readonly text: string;
+      readonly bytes: number;
+      readonly privateFile: boolean;
+    }
   | { readonly kind: 'absent' }
   | {
       readonly kind: 'refused';
@@ -75,7 +80,15 @@ export function readRegularFile(path: string, bound: number): RegularFileRead {
       if (count === 0) break;
       filled += count;
     }
-    return { kind: 'text', text: buffer.toString('utf8', 0, filled), bytes: info.size };
+    const uid = process.geteuid?.();
+    return {
+      kind: 'text',
+      text: buffer.toString('utf8', 0, filled),
+      bytes: info.size,
+      privateFile:
+        info.nlink === 1 &&
+        (uid === undefined || (info.uid === uid && (info.mode & 0o777) === FILE_MODE)),
+    };
   } catch {
     return { kind: 'refused', why: 'it cannot be read', byHand: false };
   } finally {

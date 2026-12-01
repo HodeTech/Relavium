@@ -125,6 +125,7 @@ import {
 } from './repl-commands.js';
 import {
   CHAT_MODES,
+  filePublicationFor,
   MODE_DESCRIPTION,
   MODE_LABEL,
   nonInteractiveApprovalPrompt,
@@ -2107,7 +2108,8 @@ export function createChatModeControl(
     noteUndoWrite: () => {
       if (modeEnv.cache.noteWrite())
         store.notice('Files were reverted: verify commands ask again in this chat.');
-      opts.commandGrants?.noteFileWrite?.();
+      if (opts.commandGrants?.beginFilePublication === undefined)
+        opts.commandGrants?.noteFileWrite?.();
     },
     onAbort: () => {
       built.session.abort(); // void-returning: block body so it never forwards abort()'s return value
@@ -2406,6 +2408,7 @@ export function createChatLineHandler(
   // keys (Shift+Tab / Esc) drive the SAME control. It applies the resolved starting mode immediately, so the
   // full-capability host is never live without the approval regime (unconfigured/headless `ask` denies governed).
   const commandGrants = openCommandGrants(interactive, built, deps, store);
+  const undoPublication = filePublicationFor(commandGrants);
   // The host's own notification channel (ADR-0148 §2), bound by the host through `setAnnouncer`; nothing is announced until it is, and
   // nothing after this invocation stopped publishing output.
   let announcer: Announce | undefined;
@@ -3236,6 +3239,7 @@ export function createChatLineHandler(
                   session: built.undo,
                   ...(built.requestContextState === undefined ? {} : { canSendNotice: true }),
                   markMutation: modeControl.noteUndoWrite,
+                  ...(undoPublication === undefined ? {} : { beginPublication: undoPublication }),
                   applied: ({ turn, files, restored, deleted, skipped }) => {
                     if (restored + deleted === 0) return;
                     built.emitSessionEvent({

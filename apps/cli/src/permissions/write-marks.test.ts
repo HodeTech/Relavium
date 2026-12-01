@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -5,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -12,6 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { KeychainUnavailableError, type KeychainStore } from '../secrets/keychain.js';
@@ -240,6 +244,171 @@ function store(root: string): CommandGrantStore {
 }
 
 const TEST = ['npm', 'test'];
+
+describe('native publication records (ADR-0160)', () => {
+  it.skipIf(process.platform === 'win32').each([
+    ['before-record', false, 'fresh'],
+    ['before-native', false, 'stale'],
+    ['after-native', true, 'stale'],
+    ['after-mark', true, 'stale'],
+  ])(
+    'checks a remembered grant after a real move process stops at %s',
+    async (cut, applied, standing) => {
+      const first = store(project);
+      await first.remember(TEST);
+      const key = keychain.entries.get(COMMAND_GRANTS_KEY_ACCOUNT);
+      if (key === undefined) throw new Error('Fixture key not recorded.');
+      writeFileSync(join(project, 'before.txt'), 'fixture');
+      const worker = fileURLToPath(
+        new URL('./fixtures/publication-crash-worker.ts', import.meta.url),
+      );
+      const loader = new URL(
+        '../engine/fixtures/usage-coverage-crash-register.mjs',
+        import.meta.url,
+      );
+      const result = spawnSync(
+        process.execPath,
+        [
+          '--experimental-strip-types',
+          '--no-warnings',
+          '--import',
+          loader.href,
+          worker,
+          home,
+          project,
+          key,
+          cut,
+        ],
+        { encoding: 'utf8', timeout: 10_000 },
+      );
+      expect(result.signal, result.stderr).toBe('SIGKILL');
+      expect(existsSync(join(project, 'after.txt'))).toBe(applied);
+      expect(existsSync(join(project, 'before.txt'))).toBe(!applied);
+      const next = store(project);
+      clock = Date.now() + 1_000;
+      expect(next.standing(TEST), 'FS_CAUSAL_PUBLICATION_PERMISSION').toBe(standing);
+      if (standing === 'stale') {
+        clock += 1_000;
+        expect(await next.remember(TEST)).toMatchObject({ ok: true, alreadyRemembered: false });
+        expect(store(project).standing(TEST)).toBe('fresh');
+      }
+    },
+  );
+
+  it('keeps independent operations pending across clients and retires a clean no-effect without ageing permission', async () => {
+    const first = store(project);
+    const concurrent = store(project);
+    const unrelated = store(other);
+    await first.remember(TEST);
+    await unrelated.remember(TEST);
+    clock += 1_000;
+    const finishFirst = first.beginFilePublication();
+    const finishSecond = concurrent.beginFilePublication();
+    if (finishFirst === undefined || finishSecond === undefined) throw new Error('Missing guard');
+    const raw: unknown = JSON.parse(readFileSync(marksFile(), 'utf8'));
+    expect(raw).toMatchObject({ v: 2, pending: [{ kind: 'project' }, { kind: 'project' }] });
+    expect(JSON.stringify(raw)).not.toContain(project);
+    expect(concurrent.standing(TEST)).toBe('pending');
+    expect(unrelated.standing(TEST)).toBe('fresh');
+    expect(first.canRemember(TEST)).toEqual({ ok: false, reason: 'pending' });
+    expect(await first.remember(TEST)).toEqual({ ok: false, reason: 'pending' });
+    expect(removeCommandGrantsFile(home, keychain)).toEqual({ ok: false, reason: 'pending' });
+    finishFirst(false);
+    expect(store(project).standing(TEST)).toBe('pending');
+    finishSecond(false);
+    expect(store(project).standing(TEST)).toBe('fresh');
+    expect(JSON.parse(readFileSync(marksFile(), 'utf8'))).toEqual({ v: 1, marks: [] });
+  });
+
+  it('makes a completed effect stale in a fresh chat and accepts a later renewal', async () => {
+    const first = store(project);
+    await first.remember(TEST);
+    clock += 1_000;
+    const finish = first.beginFilePublication();
+    if (finish === undefined) throw new Error('Missing guard');
+    const second = store(project);
+    expect(second.standing(TEST)).toBe('pending');
+    finish(true);
+    expect(second.standing(TEST)).toBe('stale');
+    clock += 1_000;
+    expect(await second.remember(TEST)).toMatchObject({ ok: true, alreadyRemembered: false });
+    expect(first.standing(TEST)).toBe('fresh');
+  });
+
+  it('globally withholds Remember when a record was written before any key existed', async () => {
+    const first = store(project);
+    const finish = first.beginFilePublication();
+    if (finish === undefined) throw new Error('Missing global guard');
+    const second = store(other);
+    expect(second.canRemember(TEST)).toEqual({ ok: false, reason: 'pending' });
+    expect(await second.remember(TEST)).toEqual({ ok: false, reason: 'pending' });
+    expect(keychain.entries.size).toBe(0);
+    finish(false);
+    expect(await second.remember(TEST)).toMatchObject({ ok: true });
+  });
+
+  it('retains an unkeyed pending record through an ordinary mark and ages both roots on effect', async () => {
+    const first = store(project);
+    const second = store(other);
+    await first.remember(TEST);
+    await second.remember(TEST);
+    clock += 1_000;
+    keychain.failure = 'throws';
+    const finish = first.beginFilePublication();
+    if (finish === undefined) throw new Error('Missing global guard');
+    expect(first.noteFileWrite()).toBe(true);
+    keychain.failure = 'none';
+    expect(second.standing(TEST)).toBe('pending');
+    finish(true);
+    expect(first.standing(TEST)).toBe('stale');
+    expect(second.standing(TEST)).toBe('stale');
+  });
+
+  it('refuses an authenticated record evaluated with a different installation key', async () => {
+    const first = store(project);
+    await first.remember(TEST);
+    const finish = first.beginFilePublication();
+    if (finish === undefined) throw new Error('Missing guard');
+    expect(readWriteMarks(marksFile(), Buffer.alloc(32, 3))).toMatchObject({ kind: 'unreadable' });
+    finish(false);
+  });
+
+  it('refuses a full pending array and preserves every record', async () => {
+    const first = store(project);
+    await first.remember(TEST);
+    const pending = Array.from({ length: 256 }, () => ({
+      id: randomUUID(),
+      pid: process.pid,
+      kind: 'global',
+      at: new Date(clock).toISOString(),
+    }));
+    const original = JSON.stringify({ v: 2, pending, marks: [] });
+    writeFileSync(marksFile(), original, { mode: 0o600 });
+    expect(first.beginFilePublication()).toBeUndefined();
+    expect(readFileSync(marksFile(), 'utf8')).toBe(original);
+    expect(store(other).canRemember(TEST)).toEqual({ ok: false, reason: 'pending' });
+  });
+
+  it('retains pending permission if the completion cannot publish', async () => {
+    const first = store(project);
+    await first.remember(TEST);
+    const finish = first.beginFilePublication();
+    if (finish === undefined) throw new Error('Missing guard');
+    const fixtureBackup = marksFile() + '.fixture';
+    renameSync(marksFile(), fixtureBackup);
+    mkdirSync(marksFile());
+    try {
+      finish(true);
+    } finally {
+      rmSync(marksFile(), { recursive: true });
+      renameSync(fixtureBackup, marksFile());
+    }
+    expect(store(project).standing(TEST)).toBe('pending');
+    expect(messages).toEqual([
+      'A file change could not be finalized in the permission store. Remembered commands may ask again.',
+    ]);
+  });
+});
 
 describe('a remembered grant against the writes recorded for its project (ADR-0138)', () => {
   it('stands, with no write recorded, and is `none` for a command nobody remembered', async () => {

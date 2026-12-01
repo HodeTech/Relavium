@@ -1,3 +1,4 @@
+import { ToolPreparationError } from '@relavium/core';
 import { UNDO_SCOPE } from '../undo/session.js';
 import { UndoApplyRefusal, type UndoPlan } from '../undo/plan.js';
 import { glyph } from '../render/tui/glyphs.js';
@@ -143,7 +144,7 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
         startPopupWork(
           owner,
           async () => {
-            const result = await session.revert(approved, port.markMutation);
+            const result = await session.revert(approved, port.markMutation, port.beginPublication);
             port.applied(result);
             done(context, {
               kind: 'report',
@@ -171,6 +172,17 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
             });
           },
           (cause) => {
+            if (
+              cause instanceof ToolPreparationError &&
+              cause.reason === 'permission_state_unavailable'
+            ) {
+              done(context, {
+                kind: 'error',
+                what: 'Nothing was reverted.',
+                next: 'The permission store could not protect the file change.',
+              });
+              return;
+            }
             if (cause instanceof UndoApplyRefusal) {
               done(context, {
                 kind: 'error',

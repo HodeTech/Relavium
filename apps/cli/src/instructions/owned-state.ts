@@ -24,6 +24,7 @@ const SAFE_OPEN = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 export interface InstructionStateDirectory {
   readonly path: string;
   readonly stat: BigIntStats;
+  readonly allowReadable?: true;
 }
 
 export interface StateFile {
@@ -65,7 +66,11 @@ export function sameStateFileSnapshot(a: BigIntStats, b: BigIntStats): boolean {
   );
 }
 
-function inspectDirectory(path: string, create: boolean): InstructionStateDirectory | undefined {
+function inspectDirectory(
+  path: string,
+  create: boolean,
+  allowReadable?: true,
+): InstructionStateDirectory | undefined {
   let stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
   if (stat === undefined) {
     if (!create) return undefined;
@@ -90,25 +95,27 @@ function inspectDirectory(path: string, create: boolean): InstructionStateDirect
       stat = repaired;
     }
   }
-  if (!stat.isDirectory() || !owned(stat, DIR_MODE)) throw refused();
+  if (!stat.isDirectory() || !(allowReadable ? canRepairMode(stat) : owned(stat, DIR_MODE)))
+    throw refused();
   const canonical = realpathSync.native(path);
   if (
     dirname(canonical) !== dirname(path) ||
     !sameObject(stat, lstatSync(canonical, { bigint: true }))
   )
     throw refused();
-  return { path: canonical, stat };
+  return { path: canonical, stat, ...(allowReadable === undefined ? {} : { allowReadable }) };
 }
 
 export function instructionStateDirectory(
   home: string,
   create: boolean,
   previouslySynced?: InstructionStateDirectory,
+  allowReadable?: true,
 ): InstructionStateDirectory | undefined {
   const canonicalHome = realpathSync.native(home);
   const stat = lstatSync(canonicalHome, { bigint: true });
   if (!stat.isDirectory() || !canRepairMode(stat)) throw refused();
-  const folder = inspectDirectory(globalConfigDir(canonicalHome), create);
+  const folder = inspectDirectory(globalConfigDir(canonicalHome), create, allowReadable);
   // Also flush on a retry that observed a directory left by an interrupted writer.
   if (
     create &&
@@ -131,7 +138,7 @@ export function instructionStateChild(
 }
 
 export function assertStateDirectory(folder: InstructionStateDirectory): void {
-  const current = inspectDirectory(folder.path, false);
+  const current = inspectDirectory(folder.path, false, folder.allowReadable);
   if (current?.path !== folder.path || !sameObject(folder.stat, current.stat)) throw refused();
 }
 
@@ -288,6 +295,7 @@ export function appendStateFile(
   file: StateFile,
   before: BigIntStats,
   frames: readonly Uint8Array[],
+  flush = true,
 ): BigIntStats {
   if (!sameStateFileSnapshot(before, assertStateFilePath(file.folder, file.path, before)))
     throw refused();
@@ -301,7 +309,7 @@ export function appendStateFile(
     }
     size += BigInt(bytes.length);
   }
-  fsyncSync(file.fd);
+  if (flush) fsyncSync(file.fd);
   const after = fstatSync(file.fd, { bigint: true });
   if (
     after.size !== size ||
