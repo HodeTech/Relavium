@@ -580,7 +580,7 @@ describe('the /mode descriptions', () => {
   it('says what each mode does and nothing it does not: no plan is drafted in `plan`, and `auto` still asks for a command', () => {
     expect(MODE_DESCRIPTION.plan).toMatch(/cannot write, run commands or use the network/u);
     expect(MODE_DESCRIPTION.plan).not.toMatch(/draft/iu);
-    expect(MODE_DESCRIPTION.auto).toMatch(/Other commands ask unless approved for this chat/u);
+    expect(MODE_DESCRIPTION.auto).toMatch(/Other commands ask unless approved here/u);
   });
 });
 

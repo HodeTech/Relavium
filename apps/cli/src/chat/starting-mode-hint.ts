@@ -24,7 +24,7 @@ import {
 export const STARTING_MODE_HINT = [
   'You started in ask mode. How Relavium asks: every write, command and network call waits for you.',
   `${keyToken('Ctrl+Y')} allows it once, ${keyToken('Ctrl+G')} then ${keyToken('Enter')} for this chat, ${keyToken('Ctrl+N')} denies it.`,
-  `${keyToken('Shift+Tab')} or /mode changes the mode. Plan only reads. In accept-edits and auto, edits apply without asking. Moves, deletes and new folders need undo or approval. See /mode for command rules and the startup default.`,
+  `${keyToken('Shift+Tab')} or /mode changes the mode. Plan only reads. In accept-edits and auto, edits apply without asking. Moves, deletes and new folders need undo or approval. Use /mode to configure the startup default.`,
 ].join('\n');
 const REWRITE =
   'Recording this hint rewrites the global config and removes its comments and ordering.';

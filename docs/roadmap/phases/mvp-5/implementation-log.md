@@ -1205,3 +1205,22 @@ for already-open undo descriptors and avoids repeatedly opening the loader. The 
 above use the production journal and host observation paths. The isolated capture control
 failed when the call to save the image and intent was removed, and passed after restoration.
 The final still-tree gate and separate security sitting remain open at this checkpoint.
+
+### U6 separate security sitting
+
+Two independent reviewers read `c4ad1083`. The macOS snapshot path now verifies
+the held file's privacy before the first byte, and a fixture with an inherited ACL
+checks that a refused capture leaves its temporary file empty. Confirmed structural
+and reverse publications advance the project write mark before appending their
+settlements. A proved before-effect refusal leaves the mark alone. The first
+structural publication in a multipart operation reports its mark once.
+
+Retention runs with capture enabled or disabled. For an eligible directory too
+large to validate in one bounded pass, the sweep moves checked regular files into
+a checked private directory under the same session. It persists that directory's
+identity and leaves the copies in place until all remaining names have been checked.
+Unexpected contents block retirement without deleting the copies. After retirement,
+it removes the copies in bounded passes and releases the store charge before
+removing the last ownership evidence. A 650-image fixture exercises continuation.
+The released chat's in-memory Undo actor and ownership now pass to a same-session
+model reseat; a clear starts a new actor and points back to the prior session.

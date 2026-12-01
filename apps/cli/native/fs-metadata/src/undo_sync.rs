@@ -18,6 +18,7 @@ fn refused() -> Error {
 pub struct SyncUndoStateTask {
     file: File,
     path: PathBuf,
+    flush: bool,
 }
 
 impl Task for SyncUndoStateTask {
@@ -36,6 +37,9 @@ impl Task for SyncUndoStateTask {
             MacosProfile::verify_private_file(&self.file)
         }
         .map_err(|_| refused())?;
+        if !self.flush {
+            return Ok(());
+        }
         loop {
             // ADR-0155 defines a process-crash barrier. libuv's macOS path
             // tries F_FULLFSYNC first, which has a different latency contract.
@@ -56,7 +60,11 @@ impl Task for SyncUndoStateTask {
 /// Duplicate before leaving the caller's stack, so a closed or reused JS descriptor
 /// cannot retarget a queued blocking task.
 #[napi]
-pub fn sync_private_undo_descriptor(fd: i32, path: String) -> Result<AsyncTask<SyncUndoStateTask>> {
+pub fn sync_private_undo_descriptor(
+    fd: i32,
+    path: String,
+    flush: Option<bool>,
+) -> Result<AsyncTask<SyncUndoStateTask>> {
     let path = PathBuf::from(path);
     if fd < 0 || !path.is_absolute() {
         return Err(refused());
@@ -68,5 +76,6 @@ pub fn sync_private_undo_descriptor(fd: i32, path: String) -> Result<AsyncTask<S
     Ok(AsyncTask::new(SyncUndoStateTask {
         file: unsafe { File::from_raw_fd(duplicate) },
         path,
+        flush: flush.unwrap_or(true),
     }))
 }

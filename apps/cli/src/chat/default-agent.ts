@@ -103,11 +103,12 @@ const BUILT_IN_CHAT_TOOLS_V5 = Object.freeze([
   'read_skill_file',
 ]);
 
-export const DEFAULT_CHAT_TOOLS = Object.freeze(
-  BUILT_IN_CHAT_TOOLS_V5.flatMap((tool) =>
-    tool === 'edit_file' ? [tool, 'make_directory', 'move_file', 'delete_file'] : [tool],
-  ),
-);
+export const DEFAULT_CHAT_TOOLS = Object.freeze([
+  ...BUILT_IN_CHAT_TOOLS_V5,
+  'make_directory',
+  'move_file',
+  'delete_file',
+]);
 
 /** Append each replaced definition here so persisted snapshots retain recognition. */
 export const RECOGNISED_BUILT_IN_DEFINITIONS: readonly {

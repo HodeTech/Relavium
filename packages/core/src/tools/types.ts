@@ -447,6 +447,8 @@ export interface SpawnOpts {
 export interface ToolHostCallOptions {
   /** Synchronously admit/invoke the factory and retain its exact Promise; throwing refuses fresh I/O. */
   readonly retainWork?: <T>(factory: () => Promise<T>) => Promise<T>;
+  /** Report checked structural publication before a durable receipt or result is emitted. */
+  readonly onCheckedMutation?: () => void;
 }
 
 export interface EgressCapability {

@@ -1558,6 +1558,12 @@ async function prepareStructural(
   const undo = config.undo;
   let coverage: UndoCoverage = { state: 'uncovered', reason: 'undo_off' };
   let mutated = false;
+  let notifyMutation: (() => void) | undefined;
+  const markMutation = () => {
+    if (mutated) return;
+    mutated = true;
+    notifyMutation?.();
+  };
   const fields: { name: string; value: string }[] = [];
   let removedText: string | undefined;
   let execute: (current?: AbortSignalLike) => Promise<FsStructuralResult>;
@@ -1662,7 +1668,7 @@ async function prepareStructural(
             parentIdentity,
             current,
           );
-          mutated = true;
+          markMutation();
           if (held !== undefined) {
             const proof = { path: directory, identity: parentIdentity };
             created.push(proof);
@@ -1671,7 +1677,7 @@ async function prepareStructural(
         }
       } catch (error) {
         const facts = nativeWriteFailureFacts(error);
-        mutated ||= facts?.primary === 'possibly_published';
+        if (facts?.primary === 'possibly_published') markMutation();
         if (mutated) {
           if (facts?.primary === 'possibly_published' || created.length === 0)
             held?.leaveUnsettled();
@@ -1812,7 +1818,7 @@ async function prepareStructural(
           deletionProfile,
           mask,
         );
-        mutated = true;
+        markMutation();
       } catch (error) {
         const failure = nativeWriteAttentionFailure(error);
         const facts = nativeWriteFailureFacts(failure);
@@ -1831,7 +1837,7 @@ async function prepareStructural(
             throw new ToolPreparationError('structural_in_use');
           throw new ToolPreparationError('stale_file');
         }
-        mutated = true;
+        markMutation();
         held?.leaveUnsettled();
         throw failure;
       } finally {
@@ -1864,6 +1870,7 @@ async function prepareStructural(
       if (started || released)
         return Promise.reject(new ToolUnavailableError(toolId, 'prepared operation'));
       started = true;
+      notifyMutation = options?.onCheckedMutation;
       const run = () => {
         const work = guarded(() => execute(current));
         pending = work;

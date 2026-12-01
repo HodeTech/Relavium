@@ -27,12 +27,12 @@ export interface ModeEffect {
   readonly short: string;
 }
 
-const UNDO_APPROVAL_EFFECT = 'Moves, deletes and folders need undo or approval.';
+const UNDO_APPROVAL_EFFECT = 'Moves, deletes and new folders ask unless undo covers them.';
 
 export function modeEffectForUndo(mode: ChatMode, available: boolean): string {
   const effect = MODE_EFFECT[mode].full;
   if (available) return effect;
-  return effect.replace(/Moves, deletes and (?:new )?folders need undo or approval\./u, 'Undo unavailable. Moves, deletes and folders ask.');
+  return effect.replace(UNDO_APPROVAL_EFFECT, 'Undo unavailable. Moves, deletes and folders ask.');
 }
 
 /** The effect of every mode (the one source; ADR-0148 §6). */
@@ -46,11 +46,11 @@ export const MODE_EFFECT: Readonly<Record<ChatMode, ModeEffect>> = {
     short: 'read-only, nothing is changed',
   },
   'accept-edits': {
-    full: `Edits apply without asking. ${UNDO_APPROVAL_EFFECT} Commands, network and OS ask unless approved in this chat or by live verify. Protected paths refused.`,
+    full: `Edits apply without asking. ${UNDO_APPROVAL_EFFECT} Commands, network and OS ask unless approved here or by live verify. Protected paths refused.`,
     short: 'files are edited without asking',
   },
   auto: {
-    full: 'Edits, network, granted OS actions and MCP tools run unasked. Moves, deletes and new folders need undo or approval. Verify commands ask per kind until a file edit pauses the grant. Other commands ask unless approved for this chat or covered by a fresh Remember grant. Protected paths are refused.',
+    full: 'Edits, network, granted OS and MCP run unasked. Moves, deletes and new folders ask unless undo covers them. Verify asks per kind until a file edit. Other commands ask unless approved here or remembered since the last write. Protected paths are refused.',
     short: 'commands ask; granted actions run unasked',
   },
 };

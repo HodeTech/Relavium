@@ -66,7 +66,7 @@ export async function captureNativeRuntimeWriteFloor(): Promise<NativeRuntimeWri
 /** The fixed first-party protocol identifies the loaded native component. */
 interface NativeMetadataProtocol {
   protocolVersion(): unknown;
-  syncPrivateUndoDescriptor?(fd: number, path: string): Promise<unknown>;
+  syncPrivateUndoDescriptor?(fd: number, path: string, flush?: boolean): Promise<unknown>;
 }
 
 function isNativeMetadataProtocol(value: unknown): value is NativeMetadataProtocol {

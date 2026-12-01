@@ -3,6 +3,7 @@ import type { UndoResult } from '../undo/revert.js';
 
 export interface UndoPort {
   readonly session: ChatUndo;
+  readonly markMutation: () => void;
   readonly applied: (result: UndoResult) => void;
   readonly needsInspection: () => void;
 }

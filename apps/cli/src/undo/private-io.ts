@@ -36,9 +36,9 @@ function checkedName(folder: InstructionStateDirectory, name: string): string {
   return join(folder.path, name);
 }
 
-async function flushOwned(file: FileHandle, path: string): Promise<void> {
+async function flushOwned(file: FileHandle, path: string, flush = true): Promise<void> {
   if (process.platform !== 'darwin') {
-    await file.sync();
+    if (flush) await file.sync();
     return;
   }
   syncAdapter ??= loadNativeMetadataProtocol().catch((error: unknown) => {
@@ -47,7 +47,7 @@ async function flushOwned(file: FileHandle, path: string): Promise<void> {
   });
   const adapter = await syncAdapter;
   if (typeof adapter.syncPrivateUndoDescriptor !== 'function') throw denied();
-  await adapter.syncPrivateUndoDescriptor(file.fd, path);
+  await adapter.syncPrivateUndoDescriptor(file.fd, path, flush);
 }
 
 export async function flushUndoDirectory(folder: InstructionStateDirectory): Promise<void> {
@@ -83,6 +83,7 @@ export async function readUndoFile(
   try {
     const before = await file.stat({ bigint: true });
     if (!sameStateFileSnapshot(observed, before)) throw denied();
+    await flushOwned(file, path, false);
     const bytes = Buffer.alloc(Number(before.size) + 1);
     let count = 0;
     while (count < bytes.length) {
@@ -125,6 +126,7 @@ export async function appendUndoRecord(
     const before = await file.stat({ bigint: true });
     if (!privateFile(before) || before.size !== BigInt(offset)) throw denied();
     if (!sameStateFileSnapshot(before, assertStateFilePath(folder, path, before))) throw denied();
+    await flushOwned(file, path, false);
     await file.writeFile(bytes);
     if (offset === 0) {
       await joinUndoFlushes([flushOwned(file, path), flushUndoDirectory(folder)]);
@@ -163,6 +165,7 @@ export async function saveUndoImage(
     const held = await file.stat({ bigint: true });
     if (!privateFile(held)) throw denied();
     assertStateFilePath(folder, temp, held);
+    await flushOwned(file, temp, false);
     await file.writeFile(bytes);
     await rename(temp, path);
     assertStateFilePath(folder, path, held);

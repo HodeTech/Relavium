@@ -19,6 +19,7 @@ import {
 
 const OWNER = '.owner.json';
 const CLAIM = '.claim';
+const SWEEP_IMAGES = '.sweep-images';
 const MAX_OWNER_BYTES = 2048;
 export const UNDO_SESSION_LIST = '.sessions.ndjson';
 export const UNDO_SESSION_SLOT = 37;
@@ -35,6 +36,14 @@ const OwnerSchema = z
     startedAt: z.number().int().safe().nonnegative(),
     ended: z.boolean(),
     retiringSince: z.number().int().safe().nonnegative().optional(),
+    sweepDirectory: z
+      .object({
+        at: z.number().int().safe().nonnegative(),
+        dev: z.string().regex(/^\d{1,20}$/u),
+        ino: z.string().regex(/^[1-9]\d{0,19}$/u),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -89,6 +98,36 @@ export function retireUndoOwner(folder: InstructionStateDirectory, lastWrite: nu
   if (owner === undefined || !undoOwnerEnded(owner)) throw unavailable();
   if (owner.retiringSince === undefined)
     publishOwner(folder, { ...owner, ended: true, retiringSince: Math.trunc(lastWrite) });
+}
+
+/** Keep checked images in the same private session directory while a bounded inventory advances. */
+export function undoSweepDirectory(
+  folder: InstructionStateDirectory,
+  startAt?: number,
+): InstructionStateDirectory | undefined {
+  const owner = readUndoOwner(folder);
+  if (owner === undefined || !undoOwnerEnded(owner)) throw unavailable();
+  if (owner.sweepDirectory === undefined && startAt === undefined) return undefined;
+  const existing = instructionStateChild(folder, SWEEP_IMAGES, false);
+  if (owner.sweepDirectory !== undefined) {
+    // After retirement an empty staged directory may already have been removed.
+    if (existing === undefined && owner.retiringSince !== undefined) return undefined;
+    if (existing === undefined) throw unavailable();
+    const { dev, ino } = normalizeNodeFsIdentity(existing.stat);
+    if (owner.sweepDirectory.dev !== dev.toString() || owner.sweepDirectory.ino !== ino.toString())
+      throw unavailable();
+    return existing;
+  }
+  if (existing !== undefined || startAt === undefined) throw unavailable();
+  const created = instructionStateChild(folder, SWEEP_IMAGES, true);
+  if (created === undefined) throw unavailable();
+  const { dev, ino } = normalizeNodeFsIdentity(created.stat);
+  publishOwner(folder, {
+    ...owner,
+    ended: true,
+    sweepDirectory: { at: Math.trunc(startAt), dev: dev.toString(), ino: ino.toString() },
+  });
+  return created;
 }
 
 function workspaceIdentity(workspace: string): string {
@@ -153,6 +192,7 @@ export function claimUndoSession(
       if (
         previous === undefined ||
         previous.retiringSince !== undefined ||
+        previous.sweepDirectory !== undefined ||
         previous.workspaceIdentity !== workspaceKey ||
         !undoOwnerEnded(previous)
       )

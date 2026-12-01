@@ -83,7 +83,12 @@ function modeFacts(member: ModeSettingsPort): ModeListFacts | undefined {
   const startup = member.startup();
   if (member.scope === 'home')
     return startup === undefined ? undefined : { surface: 'home', startup };
-  return { surface: 'chat', current: member.current(), startup, undoAvailable: member.undoAvailable?.() };
+  return {
+    surface: 'chat',
+    current: member.current(),
+    startup,
+    undoAvailable: member.undoAvailable?.(),
+  };
 }
 
 /**

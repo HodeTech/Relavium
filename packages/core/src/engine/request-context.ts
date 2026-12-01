@@ -95,17 +95,15 @@ export function snapshotRequestContext(capture: RequestContextCapture): RequestC
     ...(capture.notices === undefined
       ? {}
       : {
-          notices: capture.notices
-            .slice(0, 2)
-            .map((notice) =>
-              notice.kind === 'undo'
-                ? {
-                    ...notice,
-                    paths: notice.paths.slice(0, 8),
-                    keptPaths: notice.keptPaths.slice(0, 8),
-                  }
-                : { ...notice },
-            ),
+          notices: capture.notices.slice(0, 2).map((notice) =>
+            notice.kind === 'undo'
+              ? {
+                  ...notice,
+                  paths: notice.paths.slice(0, 8),
+                  keptPaths: notice.keptPaths.slice(0, 8),
+                }
+              : { ...notice },
+          ),
         }),
   };
 }
@@ -166,10 +164,13 @@ export function renderHostNotice(notice: HostNotice): string | undefined {
       notice.keptPaths.length -
       paths.length -
       keptPaths.length;
-    const kept = notice.kept === 0 ? '' : `, ${notice.kept} kept${notice.changedSince ? ' because the state had changed since' : ''}`;
+    const keptReason = notice.changedSince
+      ? ` because ${notice.kept === 1 ? 'it' : 'they'} had changed since`
+      : '';
+    const kept = notice.kept === 0 ? '' : `, ${notice.kept} kept${keptReason}`;
     const message = [
-      `The user reverted file-tool changes from ${notice.turns} ${notice.turns === 1 ? 'turn' : 'turns'}: ${notice.changed} restored or deleted${kept}.`,
-      'Files on disk may differ from what you last read or wrote. Read a file again before editing it.',
+      `The user reverted the file changes your file tools made in the latest ${notice.turns} ${notice.turns === 1 ? 'turn' : 'turns'} that changed files: ${notice.changed} ${notice.changed === 1 ? 'file' : 'files'} restored or deleted${kept}.`,
+      'Files on disk may differ from what you last read or wrote; read a file again before editing it.',
       ...(paths.length === 0 ? [] : [`Paths: ${paths.join(', ')}.`]),
       ...(keptPaths.length === 0 ? [] : [`Kept: ${keptPaths.join(', ')}.`]),
       ...(withheld === 0 ? [] : [`${withheld} path(s) withheld.`]),

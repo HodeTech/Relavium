@@ -71,6 +71,7 @@ import {
   buildChatSession,
   buildResumedChatSession,
   swapAgentModel,
+  undoForReseat,
   type BuildChatSessionOptions,
   type BuiltChatSession,
   type ChatBudgetWarning,
@@ -1391,7 +1392,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     ): Promise<HomeChatSession> =>
       ownership === undefined ? factory() : ownership.hosts.construct(factory);
     const startChat = (
-      bound?: Pick<BuiltChatSession, 'agent' | 'context' | 'fsPolicy'>,
+      bound?: Pick<BuiltChatSession, 'agent' | 'context' | 'fsPolicy' | 'undo'>,
       agentRequest?: HomeAgentRequest,
     ): Promise<HomeChatSession> =>
       constructChat(async (host) => {
@@ -1536,6 +1537,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const built = host === undefined ? await build() : await host.build(build);
         host?.work.assertAdmitting();
         ownership?.surface.work.assertAdmitting();
+        if ((bound?.undo?.describe().files ?? 0) > 0)
+          store.notice('Resume the previous chat and open /undo to see its covered changes.');
         return wireHomeChatSession(built, store, { open: true });
       });
 
@@ -1748,12 +1751,31 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         }
       });
 
-    const reseatChat = (
+    const reseatChat = async (
       sessionId: string,
       target: ReseatTarget,
       transcript: readonly TranscriptEntry[],
       contextState?: ChatRequestContext,
-    ) => restoreChat(sessionId, target, transcript, false, undefined, undefined, contextState);
+    ) => {
+      const undo = undoForReseat(contextState);
+      undo?.holdForReseat();
+      try {
+        const replacement = await restoreChat(
+          sessionId,
+          target,
+          transcript,
+          false,
+          undefined,
+          undefined,
+          contextState,
+        );
+        if (replacement === undefined) await undo?.abandonReseat();
+        return replacement;
+      } catch (error) {
+        await undo?.abandonReseat();
+        throw error;
+      }
+    };
     /** The `/resume` popup while the controller holds it open ({@link resumeFrame}): the picker and the restore are its two stages. */
     let resumeFlow: FramedFlow | undefined;
     /**

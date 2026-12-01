@@ -216,6 +216,13 @@ export function contextList(reading: ContextReading): PopupContent {
       section: true,
       enabled: false,
     });
+    if (reading.undo.cleanupIncomplete)
+      rows.push({
+        id: 'undo-cleanup',
+        label: 'Undo cleanup will continue on a later start.',
+        section: true,
+        enabled: false,
+      });
   }
   if (reading.environment !== undefined)
     rows.push({

@@ -108,6 +108,7 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
             sessionId: 'fixture',
             config: { enabled: false, retentionDays: 14, maxSessionMb: 256, maxStoreMb: 1024 },
           }),
+          markMutation: vi.fn(),
           applied: vi.fn(),
           needsInspection: vi.fn(),
         },

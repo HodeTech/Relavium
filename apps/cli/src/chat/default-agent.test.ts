@@ -59,15 +59,15 @@ describe('buildDefaultChatAgent', () => {
       'find_files',
       'write_file',
       'edit_file',
-      'make_directory',
-      'move_file',
-      'delete_file',
       'run_command',
       'ask_user',
       'propose_note',
       'recall_note',
       'use_skill',
       'read_skill_file',
+      'make_directory',
+      'move_file',
+      'delete_file',
     ]);
     expect(agent.system_prompt).toContain('same turn');
     // ADR-0132: the prompt prefers the question tool only where it exists, and never promises it.

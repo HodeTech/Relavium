@@ -8,7 +8,7 @@ import {
 } from '../config/write.js';
 import { CliError } from '../process/errors.js';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
-import { CHAT_MODES, MODE_DESCRIPTION } from './chat-mode.js';
+import { CHAT_MODES } from './chat-mode.js';
 import { MODE_EFFECT } from './mode-effects.js';
 import {
   startingModePreference,
@@ -84,7 +84,7 @@ export async function runModeSettings(options: ModeSettingsOptions): Promise<voi
         options: CHAT_MODES.map((value) => ({
           value,
           label: value,
-          hint: MODE_DESCRIPTION[value],
+          hint: MODE_EFFECT[value].short,
         })),
         initialValue: preference.globalMode,
       }),
@@ -146,7 +146,7 @@ async function selectStartupAction(
   const action = await options.flow.select({
     message: `Current mode: ${current}. Change current mode or save a startup default.`,
     options: [
-      ...CHAT_MODES.map((mode) => ({ value: mode, label: mode, hint: MODE_DESCRIPTION[mode] })),
+      ...CHAT_MODES.map((mode) => ({ value: mode, label: mode, hint: MODE_EFFECT[mode].short })),
       {
         value: 'save-startup',
         label: 'Save startup default',

@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, opendirSync, readSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import { z } from 'zod';
 
 import {
   appendStateFile,
+  assertStateDirectory,
   assertStateFilePath,
   instructionStateChild,
   readStateFile,
@@ -18,6 +19,7 @@ import {
   readUndoOwner,
   retireUndoOwner,
   undoOwnerEnded,
+  undoSweepDirectory,
   UNDO_SESSION_LIST,
   UNDO_SESSION_LIST_LIMIT,
   UNDO_SESSION_SLOT,
@@ -30,6 +32,7 @@ const SAFE_NAME =
   /^(?:\.owner\.json|index\.ndjson|[1-9]\d{0,8}\.pre(?:\.tmp)?|\.owner\.[0-9a-f-]{36}\.tmp)$/u;
 const DAY = 86_400_000;
 const started = new Set<string>();
+const completed = new Map<string, 'complete' | 'incomplete'>();
 
 function readCursor(root: InstructionStateDirectory): number {
   return (
@@ -59,43 +62,105 @@ function checkEnded(root: InstructionStateDirectory, id: string) {
   if (last !== undefined) assertStateFilePath(folder, path, last);
   return {
     folder,
-    at: owner.retiringSince ?? (last === undefined ? owner.startedAt : Number(last.mtimeMs)),
-    retiring: owner.retiringSince !== undefined,
+    at:
+      owner.retiringSince ??
+      owner.sweepDirectory?.at ??
+      (last === undefined ? owner.startedAt : Number(last.mtimeMs)),
+    retiring: owner.retiringSince !== undefined || owner.sweepDirectory !== undefined,
   };
+}
+
+type NameBudget = { names: number };
+type OwnedFile = { path: string; stat: ReturnType<typeof assertStateFilePath> };
+
+function inspectSweepFiles(
+  folder: InstructionStateDirectory,
+  deadline: number,
+  budget: NameBudget,
+  allowedChild?: string,
+): { complete: boolean; files: OwnedFile[] } {
+  const names = opendirSync(folder.path);
+  const files: OwnedFile[] = [];
+  try {
+    // Keep time for applying or advancing this batch after checking it.
+    while (budget.names > 0 && performance.now() < deadline) {
+      const item = names.readSync();
+      if (item === null) return { complete: true, files };
+      budget.names--;
+      if (item.name === allowedChild) continue;
+      if (!SAFE_NAME.test(item.name)) throw new Error('The session contains an unknown entry.');
+      const path = join(folder.path, item.name);
+      const stat = lstatSync(path, { bigint: true });
+      files.push({ path, stat: assertStateFilePath(folder, path, stat) });
+    }
+    return { complete: false, files };
+  } finally {
+    names.closeSync();
+  }
+}
+
+function advanceInventory(
+  folder: InstructionStateDirectory,
+  files: readonly OwnedFile[],
+  staging: InstructionStateDirectory,
+  deadline: number,
+): void {
+  for (const file of files) {
+    if (performance.now() >= deadline) return;
+    const name = basename(file.path);
+    if (name === 'index.ndjson' || name === '.owner.json') continue;
+    assertStateFilePath(folder, file.path, file.stat);
+    assertStateDirectory(staging);
+    const destination = join(staging.path, name);
+    if (lstatSync(destination, { throwIfNoEntry: false }) !== undefined)
+      throw new Error('The retained undo name is already occupied.');
+    renameSync(file.path, destination);
+    assertStateFilePath(staging, destination, file.stat);
+  }
 }
 
 function removeSessionFolder(
   folder: InstructionStateDirectory,
   deadline: number,
-  budget: { names: number },
+  budget: NameBudget,
   lastWrite: number,
+  releaseCharge: () => void,
 ): boolean {
-  const names = opendirSync(folder.path);
-  const files: { path: string; stat: ReturnType<typeof assertStateFilePath> }[] = [];
-  try {
-    for (;;) {
-      if (performance.now() >= deadline || budget.names <= 0) return false;
-      const item = names.readSync();
-      if (item === null) break;
-      budget.names--;
-      if (!SAFE_NAME.test(item.name)) return false;
-      const path = join(folder.path, item.name);
-      const stat = lstatSync(path, { bigint: true });
-      files.push({ path, stat: assertStateFilePath(folder, path, stat) });
+  const staging = undoSweepDirectory(folder);
+  const inspected = inspectSweepFiles(
+    folder,
+    deadline - 25,
+    budget,
+    staging === undefined ? undefined : basename(staging.path),
+  );
+  if (!inspected.complete) {
+    if (inspected.files.length > 0 && performance.now() < deadline - 15) {
+      const checked = staging ?? undoSweepDirectory(folder, lastWrite);
+      if (checked !== undefined) advanceInventory(folder, inspected.files, checked, deadline);
     }
-  } finally {
-    names.closeSync();
+    return false;
   }
-  if (performance.now() >= deadline) return false;
-  // Remove the owner and age evidence last. The full enumeration above
-  // retains a directory with unexpected contents without deleting any image.
+
+  // The owner marker names the checked staging directory. Images are never
+  // destroyed until the remaining original names have all been accounted for.
+  retireUndoOwner(folder, lastWrite);
+  if (staging !== undefined) {
+    const staged = inspectSweepFiles(staging, deadline - 15, budget);
+    for (const file of staged.files) {
+      if (performance.now() >= deadline) return false;
+      assertStateFilePath(staging, file.path, file.stat);
+      unlinkSync(file.path);
+    }
+    if (!staged.complete) return false;
+    rmdirSync(staging.path);
+  }
   const marker = join(folder.path, '.owner.json');
   const index = join(folder.path, 'index.ndjson');
-  retireUndoOwner(folder, lastWrite);
   const priority = (path: string) => (path === marker ? 2 : path === index ? 1 : 0);
-  files.sort((left, right) => priority(left.path) - priority(right.path));
+  const files = inspected.files.sort((left, right) => priority(left.path) - priority(right.path));
   for (const file of files) {
     if (performance.now() >= deadline) return false;
+    if (file.path === marker) releaseCharge();
     const expected = file.path === marker ? lstatSync(marker, { bigint: true }) : file.stat;
     assertStateFilePath(folder, file.path, expected);
     unlinkSync(file.path);
@@ -175,13 +240,25 @@ export function sweepEndedUndo(
           (!trim || total <= maxStoreBytes * 0.9)
         )
           continue;
-        if (!removeSessionFolder(row.folder, deadline - 10, budget, row.at)) {
+        try {
+          const releaseCharge = () => {
+            const amount = charges[row.id];
+            if (amount === undefined) return;
+            delete charges[row.id];
+            try {
+              if (!publishUndoCharges(root, charges)) throw new Error('Undo accounting is full.');
+              total -= amount;
+            } catch (error) {
+              charges[row.id] = amount;
+              throw error;
+            }
+          };
+          if (!removeSessionFolder(row.folder, deadline - 10, budget, row.at, releaseCharge)) {
+            unfinished = true;
+          }
+        } catch {
           unfinished = true;
-          continue;
         }
-        total -= charges[row.id] ?? 0;
-        delete charges[row.id];
-        changed = true;
       }
       if (changed) publishUndoCharges(root, charges);
       return scanned !== false && !unfinished && performance.now() < deadline
@@ -197,6 +274,10 @@ export function startUndoSweep(home: string, retentionDays: number, maxStoreMb: 
   if (started.has(home)) return;
   started.add(home);
   setImmediate(() => {
-    sweepEndedUndo(home, retentionDays, maxStoreMb * 1024 * 1024);
+    completed.set(home, sweepEndedUndo(home, retentionDays, maxStoreMb * 1024 * 1024));
   });
+}
+
+export function undoSweepIncomplete(home: string): boolean {
+  return completed.get(home) === 'incomplete';
 }

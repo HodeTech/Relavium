@@ -1062,7 +1062,10 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
     display?.stats === undefined
       ? ''
       : ` · +${display.stats.addedLines} -${display.stats.removedLines}`;
-  const undo = display?.undoUncovered === undefined ? '' : ` · not undoable · ${UNDO_REASON[display.undoUncovered]}`;
+  const undo =
+    display?.undoUncovered === undefined
+      ? ''
+      : ` · not undoable · ${UNDO_REASON[display.undoUncovered]}`;
   return `${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)))} ${marks[outcome]}${target}${stats}${undo}`;
 }
 

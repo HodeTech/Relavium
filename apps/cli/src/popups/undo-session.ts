@@ -1,5 +1,5 @@
 import { UNDO_SCOPE } from '../undo/session.js';
-import type { UndoPlan } from '../undo/plan.js';
+import { UndoApplyRefusal, type UndoPlan } from '../undo/plan.js';
 import { glyph } from '../render/tui/glyphs.js';
 
 import { CHORD_REFUSAL_PHRASE } from './chord-refusal.js';
@@ -143,7 +143,7 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
         startPopupWork(
           owner,
           async () => {
-            const result = await session.revert(approved);
+            const result = await session.revert(approved, port.markMutation);
             port.applied(result);
             done(context, {
               kind: 'report',
@@ -167,7 +167,18 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
               ],
             });
           },
-          () => {
+          (cause) => {
+            if (cause instanceof UndoApplyRefusal) {
+              done(context, {
+                kind: 'error',
+                what: 'Nothing was reverted.',
+                next:
+                  cause.reason === 'gone now'
+                    ? 'Reopen Undo to check the current changes.'
+                    : 'The undo journal could not reserve this revert.',
+              });
+              return;
+            }
             port.needsInspection();
             done(context, {
               kind: 'error',
@@ -219,6 +230,9 @@ export function openUndoPopup(request: ReportOpenRequest, port: UndoPort): Popup
       }
       context.setContent(CHECK, {
         kind: 'list',
+        ...(session.journal.indexFull
+          ? { lead: 'Undo history is full. Older covered changes remain available.' }
+          : {}),
         rows: turns.map((item) => ({
           id: String(item.turn),
           label: `#${item.turn} · ${TURN_TIME.format(item.at)} · ${item.count} ${item.count === 1 ? 'change' : 'changes'}`,

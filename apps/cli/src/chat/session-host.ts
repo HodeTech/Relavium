@@ -143,6 +143,12 @@ const SESSION_DURABILITY_FAILURE =
  * unwired here, so `read_media` stays fail-closed.
  */
 
+const undoByContext = new WeakMap<ChatRequestContext, ChatUndo>();
+
+export function undoForReseat(context: ChatRequestContext | undefined): ChatUndo | undefined {
+  return context === undefined ? undefined : undoByContext.get(context);
+}
+
 export interface BuildChatSessionOptions {
   readonly notesConfig?: ResolvedNotesConfig;
   readonly undoConfig?: ResolvedUndoConfig | undefined;
@@ -602,18 +608,21 @@ function buildSessionRuntime(
   // capability absence — the REPL activates the fail-closed `confirmAction` regime via `applyChatMode` (default
   // `ask` shows a card for every governed action; `plan` refuses them). Building it pins native filesystem identities, so we always assemble it for the policy
   // even when a test injects its own `toolHost` (e.g. a fail-closed `{}` for a capability-gap assertion).
+  const retainedUndo = undoForReseat(opts.requestContextState);
   const undo =
     opts.oneShot === true ||
     opts.operatorHomeDir === undefined ||
     opts.toolHost !== undefined ||
     opts.undoConfig === undefined
       ? undefined
-      : new ChatUndo({
-          home: opts.operatorHomeDir,
-          workspace: context.workingDir,
-          sessionId,
-          config: opts.undoConfig,
-        });
+      : retainedUndo?.matchesSession(sessionId, context.workingDir, opts.operatorHomeDir) === true
+        ? retainedUndo
+        : new ChatUndo({
+            home: opts.operatorHomeDir,
+            workspace: context.workingDir,
+            sessionId,
+            config: opts.undoConfig,
+          });
   let sentUndoIds: readonly number[] | undefined;
   const factoryEnv = assembleToolEnv({
     profile: 'chat-read-write',
@@ -632,7 +641,10 @@ function buildSessionRuntime(
     ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
     ...(opts.fsPolicy === undefined ? {} : { fsPolicy: opts.fsPolicy }),
   });
-  undo?.bind(factoryEnv.undoWorkspace);
+  let releaseUndo: (() => Promise<void>) | undefined;
+  const activateUndo = () => {
+    releaseUndo ??= undo?.bind(factoryEnv.undoWorkspace);
+  };
   const originalHost: ToolHost = opts.toolHost ?? factoryEnv.host;
   const fs = originalHost.fs;
   const baseHost: ToolHost =
@@ -689,6 +701,7 @@ function buildSessionRuntime(
         beforeDispatch: (toolId) => {
           ctx.beforeDispatch?.(toolId);
           assertDurableDispatch(toolId);
+          activateUndo();
           if (opts.startingMode !== undefined)
             assertStartingModeDispatch(
               opts.startingMode.authority,
@@ -795,6 +808,7 @@ function buildSessionRuntime(
       requestContextState =
         opts.requestContextState?.fork() ??
         createChatRequestContext(context.workingDir, opts.now, opts.operatorHomeDir);
+      if (undo !== undefined) undoByContext.set(requestContextState, undo);
     } catch {
       contextBuildFault = true;
     }
@@ -940,6 +954,7 @@ function buildSessionRuntime(
     if (contextAnnounced || opts.requestContext !== 'chat' || instructionSignal.aborted)
       return contextLoad;
     contextAnnounced = true;
+    activateUndo();
     undo?.startSweep();
     if (opts.askUser !== undefined) notes?.ready();
     const noteNotice = opts.askUser === undefined ? undefined : notes?.unfinishedOnReload();
@@ -1388,7 +1403,8 @@ function buildSessionRuntime(
       await hostWork.join();
       await effectNotices.join();
       await undo?.join();
-      await undo?.journal.close();
+      if (releaseUndo === undefined) await undo?.abandonReseat();
+      else await releaseUndo();
       if (effectNoticeFailure !== undefined) throw effectNoticeFailure;
       await money.waitForWrites();
       await joinMoney();

@@ -910,7 +910,7 @@ describe('what the card draws: the question is its own line (W1 X-6, O-10)', () 
               .slice(0, question - 1)
               .map((row) => row.trim())
               .join(' '),
-          ).toMatch(/Protected file operations are refused\.$/u);
+          ).toMatch(/Protected paths are refused\.$/u);
           expect(rows.some((row) => row.includes('refused. Save'))).toBe(false);
           expect(rows.some((row) => row.includes(CONFIRM_AUTO_LINE))).toBe(true);
         }

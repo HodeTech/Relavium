@@ -6,7 +6,7 @@ import type { AbortSignalLike } from '@relavium/shared';
 import { UndoJournal, type UndoJournalOptions } from './journal.js';
 import { planUndo, type UndoPlan, type UndoWorkspace } from './plan.js';
 import { applyUndo, type UndoResult } from './revert.js';
-import { startUndoSweep } from './sweep.js';
+import { startUndoSweep, undoSweepIncomplete } from './sweep.js';
 
 export const UNDO_SCOPE =
   'Undo covers file-tool changes with a saved snapshot. It never covers commands.';
@@ -32,6 +32,8 @@ export class ChatUndo {
   private readonly options: UndoJournalOptions;
   #applying: Promise<UndoResult> | undefined;
   #workspace: UndoWorkspace | undefined;
+  #surface: symbol | undefined;
+  #reseating = false;
   #prompt: string | undefined;
   readonly #labels = new Map<number, string>();
 
@@ -40,8 +42,34 @@ export class ChatUndo {
     this.journal = new UndoJournal(options);
   }
 
-  bind(workspace: UndoWorkspace | undefined): void {
+  matchesSession(sessionId: string, workspace: string, home: string): boolean {
+    return (
+      this.options.sessionId === sessionId &&
+      this.options.workspace === workspace &&
+      this.options.home === home
+    );
+  }
+
+  bind(workspace: UndoWorkspace | undefined): () => Promise<void> {
+    const surface = Symbol();
+    this.#surface = surface;
     this.#workspace = workspace;
+    this.#reseating = false;
+    return async () => {
+      if (this.#surface !== surface) return;
+      this.#surface = undefined;
+      if (!this.#reseating) await this.journal.close();
+    };
+  }
+
+  holdForReseat(): void {
+    this.#reseating = true;
+  }
+
+  async abandonReseat(): Promise<void> {
+    if (!this.#reseating) return;
+    this.#reseating = false;
+    if (this.#surface === undefined) await this.journal.close();
   }
 
   get enabled(): boolean {
@@ -53,12 +81,11 @@ export class ChatUndo {
   }
 
   startSweep(): void {
-    if (this.enabled)
-      startUndoSweep(
-        this.options.home,
-        this.options.config.retentionDays,
-        this.options.config.maxStoreMb,
-      );
+    startUndoSweep(
+      this.options.home,
+      this.options.config.retentionDays,
+      this.options.config.maxStoreMb,
+    );
   }
 
   describe() {
@@ -76,6 +103,8 @@ export class ChatUndo {
       maxSessionMb: this.options.config.maxSessionMb,
       maxStoreMb: this.options.config.maxStoreMb,
       retentionDays: this.options.config.retentionDays,
+      indexFull: this.journal.indexFull,
+      cleanupIncomplete: undoSweepIncomplete(this.options.home),
     };
   }
 
@@ -122,10 +151,10 @@ export class ChatUndo {
     return planUndo(this.journal.readOnlyIndex, turn, this.#workspace, signal);
   }
 
-  async revert(plan: UndoPlan): Promise<UndoResult> {
+  async revert(plan: UndoPlan, onMutation?: () => void): Promise<UndoResult> {
     if (this.#workspace === undefined || !this.enabled || this.busy)
       throw new Error('Undo is unavailable.');
-    const applying = applyUndo(this.journal, plan, this.#workspace);
+    const applying = applyUndo(this.journal, plan, this.#workspace, onMutation);
     this.#applying = applying;
     try {
       return await applying;

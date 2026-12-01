@@ -191,7 +191,6 @@ describe('what is drawn: the grid', () => {
       ' approvals and a live verify grant still apply.',
       '',
       '',
-      '',
       ' ↑/↓ select · Enter keep · Esc close',
       ' ──────────────────────────────────────────────────────────────────',
     ]);
@@ -206,7 +205,6 @@ describe('what is drawn: the grid', () => {
       '',
       ' Read-only: nothing is changed; the agent cannot write, run',
       ' commands or use the network.',
-      '',
       '',
       '',
       ' ↑/↓ select · Enter use in this chat · [s] startup · Esc close',
@@ -226,11 +224,10 @@ describe('what is drawn: the grid', () => {
     const heights = new Set(CHAT_MODES.map((mode) => drawn(chat('ask', 'ask'), mode).length));
     expect(heights.size).toBe(1);
     expect(trimmed(drawn(chat('ask', 'ask'), 'auto')).slice(7, -2)).toEqual([
-      ' Edits, network, granted OS actions and MCP tools run unasked.',
-      ' Moves, deletes and new folders need undo or approval. Verify',
-      ' commands ask per kind until a file edit pauses the grant. Other',
-      ' commands ask unless approved for this chat or covered by a fresh',
-      ' Remember grant. Protected paths are refused.',
+      ' Edits, network, granted OS and MCP run unasked. Moves, deletes and',
+      ' new folders ask unless undo covers them. Verify asks per kind',
+      ' until a file edit. Other commands ask unless approved here or',
+      ' remembered since the last write. Protected paths are refused.',
     ]);
   });
 
@@ -245,7 +242,6 @@ describe('what is drawn: the grid', () => {
       '',
       ' Read-only: nothing is changed; the agent cannot write, run',
       ' commands or use the network.',
-      '',
       '',
       '',
       ' ↑/↓ select · Enter set as startup default · Esc close',

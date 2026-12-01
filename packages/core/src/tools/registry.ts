@@ -631,6 +631,19 @@ async function dispatch(
           throw cause;
         }
         let output: unknown;
+        let marked = false;
+        const mark = () => {
+          if (marked || onMutation === undefined) return;
+          marked = true;
+          onMutation();
+        };
+        const dispatchContext =
+          onMutation === undefined
+            ? ctx
+            : {
+                ...ctx,
+                hostCallOptions: { ...ctx.hostCallOptions, onCheckedMutation: mark },
+              };
         try {
           if (prepared !== undefined) effectDispatched = true;
           dispatchStarted = true;
@@ -639,7 +652,7 @@ async function dispatch(
               ? preparedCommand.dispatch(ctx.signal)
               : prepared === undefined
                 ? def.dispatch(args, host, ctx)
-                : prepared.dispatch(ctx)),
+                : prepared.dispatch(dispatchContext)),
           );
           if (tier !== undefined && dispatched.media.length > 0)
             throw new ToolExecutionError(
@@ -664,7 +677,7 @@ async function dispatch(
           await journalDispatchFailure(ctx, def.id, tier, true, cause);
           throw cause;
         } finally {
-          if (prepared?.didMutate?.() === true) onMutation?.();
+          if (prepared?.didMutate?.() === true) mark();
         }
         throwIfAborted(ctx, def.id);
         outputMapped = applyOutputMapping(output, outputMapping ?? undefined);

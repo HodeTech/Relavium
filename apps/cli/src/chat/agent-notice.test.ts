@@ -242,7 +242,7 @@ describe('the tools this chat does not offer, and the file the agent was read fr
   });
 
   it('a cut leaves out OFFERED names before it leaves out a mark, so the tools this chat cannot call stay on the sheet and in the notice', () => {
-    // The built-in agent in a chat that cannot ask or run: thirteen declared tools, with process, question, Notes and Skills tools unwired, and a grant too long for the lines.
+    // This host withholds governed structural changes as well as the other unavailable actions.
     const agent = buildDefaultChatAgent('claude-sonnet-4-6', undefined, 'anthropic');
     const declared = agent.tools ?? [];
     const wired = declared.filter(
@@ -254,15 +254,18 @@ describe('the tools this chat does not offer, and the file the agent was read fr
           'recall_note',
           'use_skill',
           'read_skill_file',
+          'make_directory',
+          'move_file',
+          'delete_file',
         ].includes(tool),
     );
     const view = hostView(agent, wired);
-    expect(declared).toHaveLength(13);
+    expect(declared).toHaveLength(16);
     for (const [name, text] of [
       ['the sheet at 80×24', texts(fieldsAt(view, SIZES[0])).join('\n')],
       ['the notice', agentNotice(view)],
     ] as const) {
-      expect(text, name).toMatch(/Tools\s+7 of 13 offered:/u);
+      expect(text, name).toMatch(/Tools\s+7 of 16 offered:/u);
       expect(text, name).toContain(`run_command ${NOT_WIRED_MARK}`);
       expect(text, name).toContain(`ask_user ${NOT_WIRED_MARK}`);
       // The names that are offered are what a cut leaves out, shown by one `…`, and the order of what stays is the declared order.

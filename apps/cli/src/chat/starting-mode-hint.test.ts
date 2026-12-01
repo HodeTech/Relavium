@@ -385,7 +385,7 @@ describe('the first chat in ask says how Relavium asks, in three lines and nothi
       'You started in ask mode. How Relavium asks: every write, command and network call waits for you.',
     );
     expect(modes).toContain('Shift+Tab or /mode changes the mode');
-    expect(modes).toContain('See /mode for command rules and the startup default.');
+    expect(modes).toContain('Use /mode to configure the startup default.');
   });
 
   it('names exactly the chords the approval card itself offers, with what each does', () => {
@@ -409,8 +409,6 @@ describe('the first chat in ask says how Relavium asks, in three lines and nothi
     expect(MODE_EFFECT.plan.full).toContain('Read-only');
     expect(MODE_EFFECT['accept-edits'].full).toContain('Edits apply without asking');
     expect(MODE_EFFECT.auto.full).toContain('Other commands ask unless');
-    expect(MODE_EFFECT.auto.full).toContain(
-      'network, granted OS actions and MCP tools run unasked',
-    );
+    expect(MODE_EFFECT.auto.full).toContain('network, granted OS and MCP run unasked');
   });
 });

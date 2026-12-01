@@ -143,6 +143,23 @@ describe('checked structural file tools', () => {
     await undo.close();
   });
 
+  it('reports a structural mutation before publishing its durable result and only once', async () => {
+    const { undo, prepare, workspace } = await fixture();
+    const operation = await prepare({ kind: 'mkdir', path: 'outer/inner' });
+    const observed: boolean[] = [];
+    await operation.execute(undefined, {
+      onCheckedMutation: () => {
+        observed.push(
+          existsSync(join(workspace, 'outer')) &&
+            undo.readOnlyIndex.entries.get(1)?.settled === undefined,
+        );
+      },
+    });
+    await operation.release();
+    expect(observed).toEqual([true]);
+    await undo.close();
+  });
+
   it.skipIf(process.platform !== 'darwin')(
     'reverses consecutive checked case-only moves to the original spelling',
     async () => {

@@ -1,5 +1,6 @@
 import { undoDigest } from './files.js';
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { appendFile, mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -68,6 +69,28 @@ describe('the workspace-owned undo journal', () => {
     });
     await journal.close();
   });
+
+  it.skipIf(process.platform !== 'darwin')(
+    'checks inherited snapshot ACLs before writing any bytes',
+    async () => {
+      const { folder, journal, before, input } = await fixture();
+      const first = await journal.begin(input, before);
+      if ('state' in first) throw new Error(first.reason);
+      await first.voidBeforeEffect();
+      execFileSync('/bin/chmod', ['+a', 'everyone allow read,file_inherit', folder]);
+      try {
+        expect(await journal.begin(input, before)).toEqual({
+          state: 'uncovered',
+          reason: 'store_unavailable',
+        });
+        await expect(stat(join(folder, '2.pre'))).rejects.toHaveProperty('code', 'ENOENT');
+        expect((await readFile(join(folder, '2.pre.tmp'))).length).toBe(0);
+      } finally {
+        execFileSync('/bin/chmod', ['-N', folder]);
+        await journal.close();
+      }
+    },
+  );
 
   it('excludes a second writer and permits an ended session on the original workspace', async () => {
     const { journal, before, input, options } = await fixture();
@@ -148,6 +171,25 @@ describe('the workspace-owned undo journal', () => {
     expect(await readFile(unexpected, 'utf8')).toBe('keep');
     await rm(unexpected);
     expect(sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('complete');
+    await expect(stat(folder)).rejects.toHaveProperty('code', 'ENOENT');
+  });
+
+  it('reclaims an eligible folder containing more than one pass of image names', async () => {
+    const { folder, journal, options, input, before } = await fixture();
+    const capture = await journal.begin(input, before);
+    if ('state' in capture) throw new Error(capture.reason);
+    await capture.settle({ identity: publicationIdentity, dirs: [] });
+    await journal.close();
+    for (let n = 2; n <= 650; n++)
+      await writeFile(join(folder, `${n}.pre`), before, { mode: 0o600 });
+    const old = Date.now() / 1000 - 30 * 86_400;
+    await utimes(join(folder, 'index.ndjson'), old, old);
+    let state = sweepEndedUndo(options.home, 14, 64 * 1024 * 1024);
+    expect(state).toBe('incomplete');
+    for (let pass = 0; pass < 16 && state === 'incomplete'; pass++) {
+      state = sweepEndedUndo(options.home, 14, 64 * 1024 * 1024);
+    }
+    expect(state).toBe('complete');
     await expect(stat(folder)).rejects.toHaveProperty('code', 'ENOENT');
   });
 

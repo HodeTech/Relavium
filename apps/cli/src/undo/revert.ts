@@ -75,6 +75,7 @@ export async function applyUndo(
   journal: UndoJournal,
   confirmed: UndoPlan,
   workspace: UndoWorkspace,
+  onMutation?: () => void,
 ): Promise<UndoResult> {
   const ledger = journal.readOnlyIndex;
   const fresh = await planUndo(ledger, confirmed.from, workspace);
@@ -118,6 +119,12 @@ export async function applyUndo(
   let deleted = 0;
   let skipped = 0;
   let needsInspection = false;
+  let marked = false;
+  const markMutation = () => {
+    if (marked) return;
+    marked = true;
+    onMutation?.();
+  };
   await journal.recordRevert({ t: 'revert', v: 1, id, from: confirmed.from, at: Date.now() });
 
   const record = (
@@ -169,10 +176,13 @@ export async function applyUndo(
     });
     try {
       const identity = await workspace.apply(effect, image);
+      markMutation();
       return { result: status(effect), ...(identity === undefined ? {} : { identity }) };
     } catch (error) {
-      needsInspection ||=
-        !(error instanceof UndoApplyRefusal) || error.reason === 'needs inspection';
+      if (!(error instanceof UndoApplyRefusal) || error.reason === 'needs inspection') {
+        needsInspection = true;
+        markMutation();
+      }
       return {
         result: 'kept',
         why: error instanceof UndoApplyRefusal ? error.reason : 'needs inspection',

@@ -2937,8 +2937,6 @@ export function createChatLineHandler(
         emitOutput('/clear needs an interactive terminal — start a new `relavium chat` instead.');
         return;
       }
-      if ((built.undo?.describe().files ?? 0) > 0)
-        emitOutput('File changes in that chat stay undoable there: resume it and type /undo.');
       clearRequested = true;
       stop = true;
     },
@@ -3235,8 +3233,8 @@ export function createChatLineHandler(
             : {
                 undo: {
                   session: built.undo,
-                  applied: ({ turn, files, restored, deleted, skipped, needsInspection }) => {
-                    if (restored + deleted > 0 || needsInspection) modeControl.noteUndoWrite();
+                  markMutation: modeControl.noteUndoWrite,
+                  applied: ({ turn, files, restored, deleted, skipped }) => {
                     if (restored + deleted === 0) return;
                     built.emitSessionEvent({
                       type: 'session:undo_applied',
@@ -3248,7 +3246,6 @@ export function createChatLineHandler(
                     });
                   },
                   needsInspection: () => {
-                    modeControl.noteUndoWrite();
                     const message =
                       'An undo effect needs inspection. Check affected files before repeating it.';
                     if (deps.effectAttention !== undefined) deps.effectAttention.note();
@@ -4366,7 +4363,9 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
           }),
     });
     // A `/models` reseat attaches the captured target here (the one place holding the line handler); see the helper.
-    return finalizeReseatOutcome(outcome, reseatTarget);
+    const next = finalizeReseatOutcome(outcome, reseatTarget);
+    if (next.kind === 'reseat' && next.target !== undefined) built.undo?.holdForReseat();
+    return next;
   } catch (cause) {
     built.workOwner?.failure(cause);
     throw cause;
@@ -4838,7 +4837,10 @@ export async function runReplLoop(
             // The end-of-session summary is LIFTED out of driveInk (ADR-0068 §c): the wrapper prints it after the single
             // alt-exit, on the PRIMARY buffer. Only a final `'exit'` carries one; a `/clear` / reseat swap carries none.
             if (outcome.kind === 'exit') summaryText = outcome.summaryText;
-            if (deps.chatLifetime?.interrupted === true) return { summaryText };
+            if (deps.chatLifetime?.interrupted === true) {
+              await current.built.undo?.abandonReseat();
+              return { summaryText };
+            }
             // The old session is ALREADY torn down (driveOneSession's finally fired its terminal → the row is 'ended' +
             // resumable). Resolve the rebuild for this swap kind, or `undefined` to END the REPL (see resolveSwapRebuild).
             const oldSessionId = current.built.sessionId;
@@ -4852,7 +4854,10 @@ export async function runReplLoop(
               current.store.getSnapshot().state.transcript,
               current.built.requestContextState,
             );
-            if (next === undefined) return { summaryText };
+            if (next === undefined) {
+              await current.built.undo?.abandonReseat();
+              return { summaryText };
+            }
             // Clear the persistent alt buffer between the just-unmounted session and the next mount, so a `/clear` swap
             // never briefly shows two stacked transcripts (ink's non-fullscreen unmount does not erase). No-op inactive.
             alt.clearBetween();
@@ -4861,8 +4866,17 @@ export async function runReplLoop(
             // RETURNED (not written here) so the wrapper emits it AFTER the alt-exit — writing it inside the still-entered
             // alt buffer would discard it (the recovery hint with the resumable session id — Step-4b-3 Opus review).
             try {
-              current = await next();
+              const oldUndo = current.built.undo;
+              const hasUndo = (oldUndo?.describe().files ?? 0) > 0;
+              const nextWiring = await next();
+              if (oldUndo !== nextWiring.built.undo) await oldUndo?.abandonReseat();
+              current = nextWiring;
+              if (outcome.kind === 'clear' && hasUndo)
+                current.store.notice(
+                  'Resume the previous chat and open /undo to see its covered changes.',
+                );
             } catch (err) {
+              await current.built.undo?.abandonReseat();
               if (deps.chatLifetime !== undefined) {
                 deps.chatLifetime.surface.work.failure(err);
                 if (toUserFacing(err).exitCode === EXIT_CODES.infrastructureFailed) throw err;

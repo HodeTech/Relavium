@@ -172,10 +172,7 @@ export class UndoJournal {
     if (!enabled) return missingCoverage('undo_off');
     if (bytes > UNDO_FILE_LIMIT) return missingCoverage('file_over_8_mib');
     if (this.#failed) return missingCoverage('store_unavailable');
-    if (
-      this.#indexBytes + this.#reservedReverse + UNDO_LINE_LIMIT * 2 > UNDO_INDEX_LIMIT ||
-      bytes > Math.min(maxSessionMb, maxStoreMb) * MIB
-    )
+    if (this.indexFull || bytes > Math.min(maxSessionMb, maxStoreMb) * MIB)
       return missingCoverage('store_full');
     return covered;
   }
@@ -211,6 +208,10 @@ export class UndoJournal {
 
   get unavailable(): boolean {
     return this.#failed;
+  }
+
+  get indexFull(): boolean {
+    return this.#indexBytes + this.#reservedReverse + UNDO_LINE_LIMIT * 2 > UNDO_INDEX_LIMIT;
   }
 
   canRecordRevert(bytes: number): boolean {
