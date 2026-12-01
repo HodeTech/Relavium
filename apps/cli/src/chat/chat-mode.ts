@@ -851,6 +851,11 @@ async function askAboutCommand(
     : baseWhy === 'auto_command_unknown' && confinement?.kind === 'unavailable'
       ? 'auto_no_confinement'
       : baseWhy;
+  const currentConfinement = deps.confinement?.peek();
+  const discloseConfinement =
+    inAuto &&
+    deps.confinement !== undefined &&
+    (currentConfinement === undefined || currentConfinement.kind === 'active');
   const answer = await promptDecision(
     deps,
     trace,
@@ -859,9 +864,7 @@ async function askAboutCommand(
     facts.offers.session || facts.offers.kind !== undefined,
     signal,
     live,
-    inAuto && deps.confinement?.peek()?.kind === 'active'
-      ? proactiveConfinementFacts(facts, classification)
-      : facts,
+    discloseConfinement ? proactiveConfinementFacts(facts, classification) : facts,
   );
   if (answer.outcome === 'reject') {
     const decision = toDecision(answer, request, deps.cache, false);

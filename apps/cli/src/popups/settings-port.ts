@@ -25,7 +25,10 @@ import type { ChatMode, ReasoningEffort } from '@relavium/shared';
 
 import type { ModelCatalogEntry, ProviderId } from '@relavium/llm';
 
-import type { ConfinementState } from '../engine/tool-host/confinement/state.js';
+import type {
+  ConfinementAvailability,
+  ConfinementState,
+} from '../engine/tool-host/confinement/state.js';
 import type { RefreshReport } from '../engine/model-refresh.js';
 import type { PermissionsPort } from '../permissions/chat-permissions.js';
 import type { Surface } from '../render/surface.js';
@@ -237,7 +240,7 @@ export interface PermissionsSettingsPort {
    * (its port is the project's: no session, no mode, and its note names none: MVP-11 unit 8).
    */
   readonly mode?: (() => ChatMode) | undefined;
-  readonly confinement?: ChatModeMember['confinement'];
+  readonly confinement?: ConfinementAvailability;
 }
 
 /** What a chat host hands the settings popups. Built once per chat session; nothing in it is read until a popup runs. */

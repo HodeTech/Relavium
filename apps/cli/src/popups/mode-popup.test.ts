@@ -233,7 +233,7 @@ describe('what is drawn: the grid', () => {
       ' until a file edit. Other commands ask unless approved here or',
       ' remembered since the last write. Protected paths are refused.',
       ' Risk: granted network, MCP and OS tools can run without asking',
-      ' Risk: approved commands can run with your permissions',
+      ' Risk: approved commands may run changed code outside confinement',
     ]);
   });
 

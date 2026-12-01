@@ -584,6 +584,7 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
         performance.now() + 2000,
         signal,
         assertExecutable,
+        config.confinement?.peek()?.kind === 'active',
       );
       await assertExecutable();
       const supported =
@@ -595,7 +596,7 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
     },
     inspect: async (request: GitInspectRequest, signal?: AbortSignalLike) => {
       throwIfAborted(signal, 'Git inspection was cancelled');
-      await config.confinement?.detect(signal);
+      const confinement = await config.confinement?.detect(signal);
       const start = performance.now();
       throwIfAborted(signal, 'Git inspection was cancelled');
       const admittedRoots = fsPolicyScopeRoots(config.fsPolicy, config.workspaceDir, 'project');
@@ -677,6 +678,7 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
           start + GIT_TIMEOUT_MS,
           signal,
           assertIdentity,
+          confinement?.kind === 'active',
         );
         await assertIdentity();
         assertActive();

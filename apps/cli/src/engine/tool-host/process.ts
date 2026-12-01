@@ -25,6 +25,7 @@ import {
 } from './fs-policy.js';
 import { containingCheckout } from './git-checkout.js';
 import type { ConfinedLaunch, SessionConfinement } from './confinement/provider.js';
+import { confinedCompletion } from './confinement/status.js';
 import {
   createNativeProcessController,
   type NativeProcessController,
@@ -315,7 +316,7 @@ export function createNodeProcessCapability(
             }))
           ) {
             throwIfAborted(signal);
-            return runChild(opts);
+            return runChild({ ...opts, beforeSpawn: disposition.beforeRelease });
           }
           return {
             ...result,
@@ -427,6 +428,7 @@ function sameExecutable(before: BigIntStats, after: BigIntStats): boolean {
 
 interface RunChildOptions {
   readonly executable: string;
+  readonly beforeSpawn?: (() => void) | undefined;
   readonly recheck?: () => Promise<void>;
   readonly confinement?: SessionConfinement;
   readonly args: string[];
@@ -459,8 +461,11 @@ export function createGitReadLauncher(
     deadline: number,
     signal: AbortSignalLike | undefined,
     recheck: () => Promise<void>,
+    requireConfinement: boolean,
   ): Promise<CapturedProcessResult> => {
     const confinement = config.confinement;
+    if (requireConfinement && confinement === undefined)
+      return Promise.reject(new ToolPreparationError('confinement_start_failed'));
     return captureChild({
       executable,
       args,
@@ -472,7 +477,7 @@ export function createGitReadLauncher(
       maxBufferBytes: DEFAULT_MAX_BUFFER_BYTES,
       signal,
       nativeProcesses,
-      ...(confinement?.peek()?.kind === 'active' ? { confinement } : {}),
+      ...(requireConfinement && confinement !== undefined ? { confinement } : {}),
     });
   };
 }
@@ -483,8 +488,14 @@ async function runChild(opts: RunChildOptions): Promise<ProcessResult> {
 }
 
 async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResult> {
-  throwIfAborted(opts.signal);
+  const checkUnstarted = () => {
+    if (opts.signal?.aborted && opts.confinement !== undefined)
+      throw new ToolPreparationError('confinement_start_cancelled');
+    throwIfAborted(opts.signal);
+  };
+  checkUnstarted();
   const native = await opts.nativeProcesses.reserve('group').catch((cause: unknown) => {
+    checkUnstarted();
     if (cause instanceof WindowsTeardownUnavailableError)
       throw new ProcessDeniedError(WINDOWS_TEARDOWN_UNAVAILABLE_MESSAGE);
     throw cause;
@@ -493,33 +504,33 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
   let launch: Pick<RunChildOptions, 'executable' | 'args' | 'cwd' | 'env'> = opts;
   let mechanism: ConfinedLaunch['mechanism'] | undefined;
   try {
-    throwIfAborted(opts.signal);
+    checkUnstarted();
     if (opts.confinement !== undefined) {
       try {
         const wrapped = await opts.confinement.wrap(opts);
         launch = { ...wrapped, args: [...wrapped.args], env: { ...wrapped.env } };
         mechanism = wrapped.mechanism;
       } catch {
-        opts.confinement.startFailed();
+        checkUnstarted();
         throw new ToolPreparationError('confinement_start_failed');
       }
     }
     if (opts.recheck !== undefined) await opts.recheck();
-    throwIfAborted(opts.signal);
+    checkUnstarted();
     if (opts.readDeadline !== undefined) {
       timeoutMs = Math.floor(opts.readDeadline - performance.now());
       if (timeoutMs < 1) throw new ProcessCapabilityError('Git inspection timed out');
     }
     native.assertAdmitting();
+    opts.beforeSpawn?.();
+    checkUnstarted();
   } catch (cause) {
     native.abandon();
+    checkUnstarted();
     throw cause;
   }
   const start = Date.now();
   return new Promise<CapturedProcessResult>((resolvePromise, reject) => {
-    // Check cancellation after executable/cwd resolution and argument copying, at native entry.
-    // An already-aborted signal never fires a newly attached listener: refuse before spawning.
-    throwIfAborted(opts.signal);
     let child: ChildProcess;
     try {
       child = spawn(launch.executable, launch.args, {
@@ -642,34 +653,6 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
       );
     });
   });
-}
-
-function confinedCompletion(
-  mechanism: ConfinedLaunch['mechanism'],
-  receipt: string,
-  exit: number,
-): boolean {
-  if (mechanism === 'seatbelt') return receipt === 'relavium-ready\n';
-  const records = receipt.trim().split('\n');
-  if (records.length !== 2) return false;
-  try {
-    const start: unknown = JSON.parse(records[0] ?? '');
-    const end: unknown = JSON.parse(records[1] ?? '');
-    return (
-      typeof start === 'object' &&
-      start !== null &&
-      'child-pid' in start &&
-      typeof start['child-pid'] === 'number' &&
-      Number.isSafeInteger(start['child-pid']) &&
-      start['child-pid'] > 0 &&
-      typeof end === 'object' &&
-      end !== null &&
-      'exit-code' in end &&
-      end['exit-code'] === exit
-    );
-  } catch {
-    return false;
-  }
 }
 
 class StreamTail {

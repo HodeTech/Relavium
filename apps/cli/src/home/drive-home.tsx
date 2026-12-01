@@ -387,6 +387,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     workspace: deps.global.cwd,
     home: homeDir,
     preference: config.chat.confinement,
+    nativeProcesses,
   });
   let confinementCheck: ReturnType<typeof setImmediate> | undefined;
   let landingNotes: { config: typeof config.notes; notes: ChatNotes } | undefined;
@@ -2473,9 +2474,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // `startup`, read through the invocation's own runtime); saving is the startup-default writer's own flow, framed as the confirmation
         // popup (`Mode · Confirm · Done`: the chord confirmation, the Done step that names the file). Loaded when first asked for, as the
         // popups are. What it resolves with is what the popup says: its Done step, ONE notification (a declined confirmation) or a step back.
+        confinement: homeConfinement,
         startupMode: {
           read: () => readStartupDefault(startingModes, deps.global.cwd),
-          confinement: homeConfinement.peek,
           save: async (mode) => {
             const { saveHomeStartupDefault } = await import('../popups/mode-home.js');
             return saveHomeStartupDefault(

@@ -300,7 +300,7 @@ describe('the words of the confirmation: one set for both surfaces', () => {
     expect(auto.message).toBe(MODE_EFFECT.auto.full);
     expect(auto.details.slice(0, 2)).toEqual([
       'Risk: granted network, MCP and OS tools can run without asking',
-      'Risk: approved commands can run with your permissions',
+      'Risk: approved commands may run changed code outside confinement',
     ]);
     expect(auto.details.slice(2, 5)).toEqual([
       '',
@@ -914,7 +914,7 @@ describe('what the card draws: the question is its own line (W1 X-6, O-10)', () 
               .slice(0, question - 1)
               .map((row) => row.trim())
               .join(' '),
-          ).toMatch(/Risk: approved commands can run with your permissions$/u);
+          ).toMatch(/Risk: approved commands may run changed code outside confinement$/u);
           expect(rows.some((row) => row.includes('refused. Save'))).toBe(false);
           expect(rows.some((row) => row.includes(CONFIRM_AUTO_LINE))).toBe(true);
         }

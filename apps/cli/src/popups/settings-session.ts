@@ -105,7 +105,7 @@ function useInThisChat(
   picked: ChatMode,
 ): void {
   if (member.current() === picked) {
-    port.announce(modeChangedNotice(picked), 'mode');
+    port.announce(modeChangedNotice(picked, member.confinement?.()), 'mode');
     return;
   }
   if (member.apply(picked) && !announcesEffect(picked))

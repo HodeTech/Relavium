@@ -23,7 +23,7 @@
  * made inert), wherever it is drawn: a row, the line that names what is withdrawn, the announcement.
  */
 
-import { confinementDetail, type ConfinementState } from '../engine/tool-host/confinement/state.js';
+import { unavailableDetail, type ConfinementState } from '../engine/tool-host/confinement/state.js';
 import type { ChatMode } from '@relavium/shared';
 
 import type {
@@ -197,6 +197,38 @@ function sentence(prefix: string, text: string): PopupListRow[] {
   );
 }
 
+function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
+  if (state === undefined) return [];
+  switch (state.kind) {
+    case 'active': {
+      const mechanism = state.mechanism === 'seatbelt' ? 'macOS Seatbelt' : 'bubblewrap';
+      return [
+        section('confinement', `Confinement · on · ${mechanism}`),
+        ...sentence(
+          'confinement-body',
+          "No network. Writes only in this workspace and the session's scratch folder. A command that needs more asks first, once, and is never remembered.",
+        ),
+      ];
+    }
+    case 'unavailable':
+      return [
+        section('confinement', 'Confinement · unavailable'),
+        ...sentence(
+          'confinement-body',
+          `Not confined: ${unavailableDetail(state)}. Auto asks about commands. /doctor has the details.`,
+        ),
+      ];
+    case 'off':
+      return [
+        section('confinement', 'Confinement · off'),
+        ...sentence(
+          'confinement-body',
+          'Turned off in your settings. Commands run as you approve them.',
+        ),
+      ];
+  }
+}
+
 /** What a withdrawal said that the list alone does not show (a note, a failure), above the lists; nothing for one that was done. */
 function resultRows(result: WithdrawAnswer | undefined): PopupListRow[] {
   if (result === undefined || result.tone === 'done') return [];
@@ -340,32 +372,30 @@ export function permissionsContent(
   confinement?: ConfinementState,
 ): PopupContent {
   const entries = permissionEntries(snapshot);
+  const protection = confinementRows(confinement);
   if (
     entries.length === 0 &&
     (snapshot.decisions?.rows.length ?? 0) === 0 &&
     (snapshot.decisions?.dropped ?? 0) === 0
-  )
+  ) {
+    const what = snapshot.project.ok ? emptyProjectText(mode) : snapshot.project.text;
+    if (protection.length === 0) return { kind: 'empty', what, next: EMPTY_SESSION_TEXT };
     return {
-      kind: 'empty',
-      what: snapshot.project.ok ? emptyProjectText(mode) : snapshot.project.text,
-      next:
-        confinement === undefined
-          ? EMPTY_SESSION_TEXT
-          : `Confinement: ${confinementDetail(confinement)}. ${EMPTY_SESSION_TEXT}`,
+      kind: 'report',
+      lines: [...protection.map((row) => row.label), '', what, EMPTY_SESSION_TEXT],
     };
+  }
   const rows = [
     ...sentence(
       'note',
       `${mode} mode · ${
         mode === 'auto' && confinement?.kind === 'active'
-          ? 'Auto runs commands confined or as you approved them.'
+          ? 'Auto runs commands confined, or as you approved them.'
           : grantNote(mode)
       }`,
     ),
-    ...(confinement === undefined
-      ? []
-      : sentence('confinement', `Confinement · ${confinementDetail(confinement)}`)),
     ...sentence('lifetime', 'Session approvals end on /clear, a model change or resume.'),
+    ...protection,
     ...resultRows(result),
     section('blank-project', ''),
     ...projectRows(snapshot, mode, entries),
@@ -448,9 +478,7 @@ export function homePermissionsContent(
   const entries = permissionEntries(snapshot);
   const rows: PopupListRow[] = [
     ...sentence('note', grantNote(undefined)),
-    ...(confinement === undefined
-      ? []
-      : sentence('confinement', `Confinement · ${confinementDetail(confinement)}`)),
+    ...confinementRows(confinement),
     ...resultRows(result),
     section('blank-project', ''),
     ...projectRows(snapshot, undefined, entries, homePermissionText),

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -5,6 +6,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createNodeProcessCapability } from '../process.js';
+import { createFsPathPolicy } from '../fs-policy.js';
+import { createNodeGitReadCapability } from '../git-read.js';
 import { createSessionConfinement, type SessionConfinement } from './provider.js';
 
 let root: string;
@@ -86,11 +89,34 @@ describe('session confinement admission', () => {
     );
     await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(wrap).toHaveBeenCalledTimes(1);
-    expect(startFailed).toHaveBeenCalledTimes(1);
+    expect(startFailed).not.toHaveBeenCalled();
     await expect(prepared.dispatch(undefined, { kind: 'release' })).resolves.toMatchObject({
       exitCode: 0,
     });
     await expect(readFile(marker, 'utf8')).resolves.toBe('fixture');
+  });
+
+  it('classifies cancellation while preparing the wrapper before spawning', async () => {
+    const cancel = new AbortController();
+    const startFailed = vi.fn();
+    const confinement: SessionConfinement = {
+      detect: () => Promise.resolve({ kind: 'off' }),
+      peek: () => ({ kind: 'off' }),
+      wrap: async () => {
+        await Promise.resolve();
+        cancel.abort();
+        throw new Error('Fixture setup stopped.');
+      },
+      startFailed,
+      close: () => Promise.resolve(),
+    };
+    const host = createNodeProcessCapability({ workspaceDir: workspace, confinement });
+    const prepared = await host.prepareCommand?.(process.execPath, ['--version'], {}, {});
+    if (prepared === undefined) throw new Error('Expected prepared command.');
+    await expect(prepared.dispatch(cancel.signal, { kind: 'require' })).rejects.toMatchObject({
+      reason: 'confinement_start_cancelled',
+    });
+    expect(startFailed).not.toHaveBeenCalled();
   });
 
   it.skipIf(process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
@@ -99,8 +125,14 @@ describe('session confinement admission', () => {
       const mechanism = process.platform === 'darwin' ? 'seatbelt' : 'bubblewrap';
       const nested = join(workspace, 'feature', 'AGENTS.md');
       const extra = join(workspace, 'guide.md');
+      const protectedFiles = [nested, extra];
+      if (mechanism === 'seatbelt')
+        protectedFiles.push(
+          join(workspace, 'feature', 'Agents.local.md'),
+          join(workspace, 'feature', 'guide.md'),
+        );
       await mkdir(join(workspace, 'feature'));
-      await Promise.all([writeFile(nested, 'fixture'), writeFile(extra, 'fixture')]);
+      await Promise.all(protectedFiles.map((path) => writeFile(path, 'fixture')));
       const qualified = new Set<typeof mechanism>([mechanism]);
       provider = createSessionConfinement(
         {
@@ -131,8 +163,7 @@ describe('session confinement admission', () => {
            }
            fs.writeFileSync(require('node:path').join(require('node:os').tmpdir(), 'fixture'), 'scratch');
            process.stdout.write('fixture');`,
-          nested,
-          extra,
+          ...protectedFiles,
         ],
         {},
         {},
@@ -142,8 +173,30 @@ describe('session confinement admission', () => {
         exitCode: 0,
         stdout: 'fixture',
       });
-      await expect(readFile(nested, 'utf8')).resolves.toBe('fixture');
-      await expect(readFile(extra, 'utf8')).resolves.toBe('fixture');
+      for (const path of protectedFiles)
+        await expect(readFile(path, 'utf8')).resolves.toBe('fixture');
+
+      execFileSync('git', ['init', '-q', '--template='], { cwd: workspace });
+      const active = provider;
+      const wrap = vi
+        .fn<SessionConfinement['wrap']>(() => Promise.reject(new Error('Backend stopped.')))
+        .mockImplementationOnce(active.wrap);
+      const git = createNodeGitReadCapability({
+        workspaceDir: workspace,
+        fsPolicy: createFsPathPolicy({ workspaceDir: workspace }),
+        confinement: {
+          ...active,
+          wrap,
+          peek: () =>
+            wrap.mock.calls.length === 0
+              ? active.peek()
+              : { kind: 'unavailable', reason: 'start-failed' },
+        },
+      });
+      await expect(git.inspect({ op: 'status' })).rejects.toMatchObject({
+        reason: 'confinement_start_failed',
+      });
+      expect(wrap).toHaveBeenCalledTimes(2);
 
       provider.startFailed();
       const next = createSessionConfinement({ workspace, home }, qualified);

@@ -1817,7 +1817,11 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       timeout: WAIT_MS,
     });
     // Nothing remembered and nothing approved: the popup says so, and writes nothing into the Home's notice or the transcript.
-    expect(props.popups?.getSnapshot().frame?.steps[0]?.content.kind).toBe('empty');
+    const permissionContent = props.popups?.getSnapshot().frame?.steps[0]?.content;
+    expect(permissionContent).toMatchObject({ kind: 'report' });
+    if (permissionContent?.kind !== 'report') throw new Error('Expected the permissions report.');
+    expect(permissionContent.lines).toContain('Confinement · unavailable');
+    expect(permissionContent.lines).toContain('Nothing is approved for this session.');
     expect(props.controller.getSnapshot().notice).toBeUndefined();
     closeReport(props);
 

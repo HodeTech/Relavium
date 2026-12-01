@@ -645,6 +645,7 @@ function buildSessionRuntime(
           workspace: context.workingDir,
           home: opts.operatorHomeDir,
           preference: opts.chat.confinement,
+          nativeProcesses: opts.nativeProcesses,
           extraInstructionPaths,
           discoveredInstructionPaths: () => {
             const discovery = instructions?.loader.writeFloorDiscovery();
@@ -657,9 +658,11 @@ function buildSessionRuntime(
               ) ?? []),
             ];
           },
-          onStartFailed: () => {
+          onStopped: (reason) => {
             opts.onRequestContextFault?.(
-              'OS confinement stopped working this session. Current command approvals still apply.',
+              reason === 'start-failed'
+                ? 'OS confinement stopped working this session. Current command approvals still apply.'
+                : 'OS confinement could not verify workspace protection. Current command approvals still apply.',
             );
           },
         });

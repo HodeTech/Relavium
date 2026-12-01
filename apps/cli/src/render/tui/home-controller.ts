@@ -728,9 +728,9 @@ export interface HomeControllerDeps {
     | {
         readonly read: StartupDefaultMember['startup'];
         readonly save: StartupDefaultMember['saveStartupDefault'];
-        readonly confinement?: StartupDefaultMember['confinement'];
       }
     | undefined;
+  readonly confinement?: NonNullable<SettingsPort['permissions']>['confinement'];
   /**
    * `/init` at the landing (ADR-0148 §1, §6): the popup that shows what it would create, asks with `Ctrl+Y` and ends in its Done step. It
    * resolves with the ONE notification the Home shows (a cancel, a folder that is already a project), or `undefined` when the popup said what
@@ -3730,9 +3730,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         : {
             permissions: {
               port: deps.permissions,
-              ...(startupMode?.confinement === undefined
-                ? {}
-                : { confinement: startupMode.confinement }),
+              ...(deps.confinement === undefined ? {} : { confinement: deps.confinement }),
             },
           }),
       ...(port === undefined
@@ -3755,7 +3753,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               scope: 'home',
               startup: startupMode.read,
               saveStartupDefault: saveStartupMode,
-              confinement: startupMode.confinement,
+              confinement: deps.confinement?.peek,
             },
           }),
     };

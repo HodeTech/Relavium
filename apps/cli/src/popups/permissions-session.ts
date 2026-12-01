@@ -45,7 +45,7 @@ import {
   withdrawRefusedText,
 } from './permissions-popup.js';
 import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
-import { faultCode } from './popup-work.js';
+import { faultCode, startPopupWork } from './popup-work.js';
 import type { SettingsOpenRequest } from './settings-port.js';
 
 /** The answer a withdrawal gets when the port itself throws: nothing is known to have changed. */
@@ -94,12 +94,12 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
       // The bare Home has no chat: a `project` port (the remembered commands and the repository's allowlist, no session) draws the Home's
       // lists, which name no mode; a chat's port draws the chat's, as it always did.
       forHome
-        ? homePermissionsContent(snapshot, result, permissions.confinement?.())
+        ? homePermissionsContent(snapshot, result, permissions.confinement?.peek())
         : permissionsContent(
             snapshot,
             permissions.mode?.() ?? 'ask',
             result,
-            permissions.confinement?.(),
+            permissions.confinement?.peek(),
           ),
       permissionsControls(snapshot),
     );
@@ -153,6 +153,21 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
     handlers,
   );
   if (!opened.opened) return opened;
-  land(opened.context);
+  const { context } = opened;
+  const confinement = permissions.confinement;
+  if (confinement !== undefined && confinement.peek() === undefined) {
+    startPopupWork(
+      port.workOwner,
+      async () => {
+        await confinement.detect(context.signal).catch((cause: unknown) => {
+          if (!context.signal.aborted) throw cause;
+        });
+        if (!context.signal.aborted) land(context);
+      },
+      () => {
+        if (!context.signal.aborted) land(context);
+      },
+    );
+  } else land(context);
   return opened;
 }

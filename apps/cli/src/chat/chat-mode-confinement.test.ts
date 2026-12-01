@@ -19,7 +19,11 @@ function request(argv: readonly string[]): ToolApprovalRequest {
   };
 }
 
-function setup(state = ACTIVE, cache = new ApprovalCache()) {
+function setup(
+  state = ACTIVE,
+  cache = new ApprovalCache(),
+  peek: () => ConfinementState | undefined = () => state,
+) {
   const prompt = vi.fn<ApprovalPrompt>(() =>
     Promise.resolve({ outcome: 'approve', scope: 'once' }),
   );
@@ -33,7 +37,7 @@ function setup(state = ACTIVE, cache = new ApprovalCache()) {
     instructionFloor: undefined,
     commandSessionGrants: true,
     decisionLog: { enqueue, turnIndex: () => 1 },
-    confinement: { detect, peek: () => state },
+    confinement: { detect, peek },
   });
   if (policy.confirm === undefined) throw new Error('Expected an approval hook.');
   return { confirm: policy.confirm, prompt, detect, enqueue };
@@ -124,6 +128,16 @@ describe('attempt-bound confinement in auto', () => {
     await expect(confirm(request(['npm', 'install', 'fixture']))).resolves.toMatchObject({
       commandDisposition: { kind: 'release' },
     });
+    expect(detect).not.toHaveBeenCalled();
+    expect(prompt.mock.calls[0]?.[4]?.confinementEscalation).toEqual({
+      phase: 'before',
+      reason: 'network',
+    });
+  });
+
+  it('discloses the outside-confinement command while detection is pending', async () => {
+    const { confirm, detect, prompt } = setup(ACTIVE, new ApprovalCache(), () => undefined);
+    await confirm(request(['npm', 'install', 'fixture']));
     expect(detect).not.toHaveBeenCalled();
     expect(prompt.mock.calls[0]?.[4]?.confinementEscalation).toEqual({
       phase: 'before',

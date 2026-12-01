@@ -83,6 +83,45 @@ function opened(port: PermissionsPort, mode: () => 'ask' | 'auto' | 'plan' = () 
 }
 
 describe('opening', () => {
+  it('shows the full confinement explanation when a pending check settles', async () => {
+    const { port } = fakePort();
+    const r = settingsRig();
+    const active = { kind: 'active', mechanism: 'seatbelt', version: 'fixture' } as const;
+    let state: typeof active | undefined;
+    const detect = vi.fn(async () => {
+      await Promise.resolve();
+      state = active;
+      return state;
+    });
+    expect(
+      r.open(
+        {
+          permissions: {
+            port,
+            mode: () => 'auto',
+            confinement: {
+              peek: () => state,
+              detect,
+            },
+          },
+        },
+        'permissions',
+      ).opened,
+    ).toBe(true);
+    const contents = () => {
+      const frame = r.host.getSnapshot().frame;
+      return frame === undefined ? undefined : currentStep(frame).state.content;
+    };
+    expect(contents()?.kind).toBe('loading');
+    await vi.waitFor(() => expect(contents()?.kind).toBe('list'));
+    const content = contents();
+    if (content?.kind !== 'list') throw new Error('Expected the approval list.');
+    const text = content.rows.map(({ label }) => label).join(' ');
+    expect(text).toContain('Confinement · on · macOS Seatbelt');
+    expect(text).toContain('No network. Writes only in this workspace');
+    expect(text).toContain('once, and is never remembered.');
+  });
+
   it('a `[d]` in the popup’s first half second is dropped without a word (nothing armed, nothing said); the next `[d]` after it arms', () => {
     const { port } = fakePort();
     const r = settingsRig();

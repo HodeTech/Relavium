@@ -3384,7 +3384,7 @@ export function createChatLineHandler(
               'chat',
             ),
             mode: () => store.getSnapshot().mode,
-            ...(built.confinement === undefined ? {} : { confinement: built.confinement.peek }),
+            ...(built.confinement === undefined ? {} : { confinement: built.confinement }),
           },
         }
       : undefined,
