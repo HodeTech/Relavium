@@ -1270,8 +1270,15 @@ fixed/mutated/restored assertions on that same tree. The fresh unprivileged
 GNU Linux ARM64 addon run at `be5307c5` reported 164 passes and eight skips in
 the structural, journal and session-host files. The latest macOS native test
 run reported 84 passes and five ignored. Windows was cross-checked at compile
-time. The full gate on the final accepted tree, controlled first-paint
-measurement and real Windows runtime remain open.
+time. The full gate on the final accepted tree and real Windows runtime
+remain open.
+
+With the parallel workspace suites stopped, the packaged CLI at `356ffe80`
+ran 20 measured pairs per cell after four warm-up pairs. On and off used the
+same binary, a scripted provider and 80×24 PTYs. A cold run used fresh operator
+state, and a warm run reused it. Undo added 4.954 / 7.661 ms paired p95 in
+standalone cold / warm and 6.812 / 3.984 ms in Home cold / warm. The startup runs
+alongside the workspace suite showed substantially higher timing variance.
 
 ## U8 preliminary confinement evidence
 
@@ -1287,9 +1294,10 @@ Bubblewrap 0.12.0 passed the equivalent fixture on an isolated Debian 13
 arm64 guest and an Alpine 3.23 x86-64 userspace on the development Mac.
 The paired warm p95 observations with the protected-path mounts were
 9.427 ms and 11.185 ms respectively. The default unprivileged container
-refused namespace creation. A simple second Seatbelt wrapper succeeded
-inside the first on the local macOS build, so the negative nested case
-requires a behavioural test.
+refused namespace creation. Running two of the same candidate Seatbelt
+wrappers in succession on this macOS build succeeded. Their nested fixture
+still refused the outside write and the test-listener connection. The nested
+check therefore needs to consider the observed sandbox behavior on each OS build.
 
 These are preliminary observations with a small fixture and a partial
 environment matrix. G1–G6 remain open, and ADR-0156 remains Proposed.
