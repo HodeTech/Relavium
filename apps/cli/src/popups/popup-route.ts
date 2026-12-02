@@ -12,6 +12,7 @@
  */
 
 import { parseDoctorLine } from './doctor-port.js';
+import { SETTINGS_SECTIONS, type SettingsSection } from '../config/operator-settings.js';
 import { looksLikeProviderKey } from '../render/provider-key-shape.js';
 import { parseSkillInvocation } from './skills-port.js';
 import {
@@ -31,6 +32,7 @@ import {
 export type PopupRoute =
   | { readonly kind: 'doctor'; readonly deep: boolean }
   | { readonly kind: 'report'; readonly line: ParsedReportLine }
+  | { readonly kind: 'operator-settings'; readonly section?: SettingsSection }
   | { readonly kind: 'settings'; readonly command: SettingsKind };
 
 /** What the host has wired, as far as the routing needs it. */
@@ -61,6 +63,14 @@ function reportRoute(line: string, reports: ReportsPort | undefined): PopupRoute
 /** The setting `line` opens on a host whose settings port is `settings`, or `undefined`. */
 function settingsRoute(line: string, settings: SettingsPort | undefined): PopupRoute | undefined {
   if (settings === undefined) return undefined;
+  const [name, argument, ...rest] = line.trim().split(/\s+/u);
+  if (name === '/settings' && settings.operator !== undefined && rest.length === 0) {
+    if (argument === undefined) return { kind: 'operator-settings' };
+    const section = SETTINGS_SECTIONS.find(
+      ({ id }) => id === argument && (id !== 'install' || settings.surface === 'home'),
+    );
+    return section === undefined ? undefined : { kind: 'operator-settings', section: section.id };
+  }
   const setting = parseSettingsLine(line);
   return setting !== undefined && settingsAvailable(settings, setting.kind)
     ? { kind: 'settings', command: setting.kind }

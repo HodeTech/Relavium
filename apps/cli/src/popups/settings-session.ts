@@ -190,6 +190,8 @@ const OPENERS: Readonly<Record<SettingsKind, (request: SettingsOpenRequest) => P
 };
 
 /** Open the settings popup `request.command` names; see the module header. A refused open is said by the host in one notification. */
-export function openSettingsPopup(request: SettingsOpenRequest): PopupOpenResult {
+export function openSettingsPopup(
+  request: SettingsOpenRequest & { readonly command: SettingsKind },
+): PopupOpenResult {
   return OPENERS[request.command](request);
 }

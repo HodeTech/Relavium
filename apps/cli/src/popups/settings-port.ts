@@ -21,6 +21,7 @@
  * A data module: it imports nothing from `ink`, `react` or `node:` (ADR-0145 §10), and its loader is a relative dynamic import.
  */
 
+import type { OperatorSettingsPort, SettingsSection } from './operator-settings-port.js';
 import type { ChatMode, ReasoningEffort } from '@relavium/shared';
 
 import type { ModelCatalogEntry, ProviderId } from '@relavium/llm';
@@ -258,6 +259,7 @@ export interface SettingsPort {
   readonly effort?: EffortSettingsPort | undefined;
   readonly models?: ModelsSettingsPort | undefined;
   readonly permissions?: PermissionsSettingsPort | undefined;
+  readonly operator?: OperatorSettingsPort | undefined;
 }
 
 /** One setting: the port member it needs, the command that names it, and what its typed argument does. */
@@ -292,7 +294,7 @@ export type SettingsKind = (typeof SETTINGS)[number]['kind'];
  * The members of a {@link SettingsPort} that come from the session's own line handler: the settings and the announcement it routes to the
  * host's channel (the host adds the surface and the owner).
  */
-export type SettingsMembers = Pick<SettingsPort, SettingsKind | 'announce'>;
+export type SettingsMembers = Pick<SettingsPort, SettingsKind | 'announce' | 'operator'>;
 
 export interface ParsedSettingsLine {
   readonly kind: SettingsKind;
@@ -347,7 +349,8 @@ export function effortAnnouncement(label: string, already: boolean): string {
 export interface SettingsOpenRequest {
   readonly host: PopupHost;
   readonly port: SettingsPort;
-  readonly command: SettingsKind;
+  readonly command: SettingsKind | 'operator';
+  readonly section?: SettingsSection | undefined;
   readonly origin: PopupOrigin;
   /**
    * Told when the popup closes, however it closed (never an answer): only the `/permissions` popup reads it, for a bare `relavium permissions`,
@@ -362,6 +365,12 @@ export interface SettingsOpenRequest {
  * a fault of its own, as `openReport`'s caller does.
  */
 export async function openSettings(request: SettingsOpenRequest): Promise<void> {
+  if (request.command === 'operator') {
+    if (request.port.operator === undefined) return;
+    const { openOperatorSettings } = await import('./operator-settings-session.js');
+    openOperatorSettings(request, request.port.operator);
+    return;
+  }
   const { openSettingsPopup } = await import('./settings-session.js');
-  openSettingsPopup(request);
+  openSettingsPopup({ ...request, command: request.command });
 }

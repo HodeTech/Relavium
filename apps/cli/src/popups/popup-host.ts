@@ -169,6 +169,8 @@ import {
   typingOf,
   visitStep,
   withContent,
+  withEntry,
+  type PopupNumericEntry,
   withArmedChord,
   type PopupControl,
   type PopupFormValues,
@@ -255,6 +257,7 @@ export interface PopupContext {
     content: PopupContent,
     controls?: readonly PopupControl[],
     enter?: string | false,
+    entry?: PopupNumericEntry,
   ) => boolean;
   /** Move THIS popup to a step. `false` when it is closed, or the step does not exist. */
   readonly goToStep: (stepIndex: number) => boolean;
@@ -277,7 +280,9 @@ export interface PopupHandlers {
     | ((context: PopupContext, direction: -1 | 1, row: PopupListRow | undefined) => void)
     | undefined;
   /** `Enter` on a step that answers it (the step's `enter`), with the highlighted row of a list. */
-  readonly enter?: ((context: PopupContext, row: PopupListRow | undefined) => void) | undefined;
+  readonly enter?:
+    | ((context: PopupContext, row: PopupListRow | undefined, entry?: string) => void)
+    | undefined;
   /**
    * `Enter` on a form (a step whose content is a `form` and that has an `enter`), with the ids of the options chosen. Called only while the
    * form is wholly on the page its frame is drawn on (`formFits`), and, as every answer, behind the opening guard, and only once the form's own
@@ -1026,11 +1031,13 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
           content === live.readReport.content && live.readReport.rows.size === content.lines.length
         );
       },
-      setContent: (stepIndex, content, controls, enter) => {
+      setContent: (stepIndex, content, controls, enter, entry) => {
         const live = recordOf(runId);
         if (live === undefined || stepIndex < 0 || stepIndex >= live.frame.steps.length)
           return false;
         live.frame = withContent(live.frame, stepIndex, content, controls, enter);
+        if (entry !== undefined && live.frame.spec.steps[stepIndex]?.integerEntry === true)
+          live.frame = withEntry(live.frame, stepIndex, entry);
         if (stepIndex === live.frame.stepIndex)
           live.loadingSince = content.kind === 'loading' ? now() : undefined;
         publish();
@@ -1219,13 +1226,24 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         return;
       case 'enter': {
         const { spec, state } = currentStep(record.frame);
+        if (spec.deliberateEnter === true && stamp.now - stamp.lastResolvedAt < formSettleMs) {
+          chord.resolved(stamp);
+          return;
+        }
         if (spec.wholeReport === true && !lineFitsPage(state.content, pageNow(), widthNow()))
           return;
         chord.resolved(stamp);
         // An admitted selection or report navigation ends the previous typing sequence.
         record.typing = false;
         const enter = record.handlers.enter;
-        if (enter !== undefined) guarded(() => enter(contextOf(runId), fold.row));
+        if (enter !== undefined)
+          guarded(() =>
+            enter(
+              contextOf(runId),
+              fold.row,
+              spec.integerEntry === true ? state.filter : undefined,
+            ),
+          );
         return;
       }
       case 'apply':
@@ -1346,9 +1364,15 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         return true;
       }
       // Typed text goes only into a text field (§3): a step with no filter takes no paste, and one that is not on screen takes none.
-      if (currentStep(record.frame).spec.filter !== true) return true;
+      const { spec } = currentStep(record.frame);
+      if (spec.filter !== true) return true;
       if (visibility?.(snapshot) !== true || !record.guard.admits('type', stamp.now)) return true;
-      const line = sanitizeInline(text).replace(/\s+/gu, ' ').slice(0, PASTE_LIMIT);
+      const line =
+        spec.integerEntry === true
+          ? /^[0-9]{1,32}$/u.test(text.trim())
+            ? text.trim()
+            : 'Invalid input'
+          : sanitizeInline(text).replace(/\s+/gu, ' ').slice(0, PASTE_LIMIT);
       const fold = foldPopupAction(record.frame, { kind: 'append', text: line }, 1);
       if (fold.kind === 'frame') {
         record.frame = fold.frame;

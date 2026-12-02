@@ -177,9 +177,10 @@ instead of scanning other repositories.
    transition tests. Verify the configured target and untouched repository
    layers, including a custom operator file inside a repository. Add terminal
    evidence rows for Windows. Record the available evidence once run.
-8. Security review covers S1–S3 for separation of terminal and model input,
-   the operator/repository authority of S8, and the unchanged boundaries on
-   egress, stored approvals and confinement. Exercise existing mode
+8. Security review verifies terminal input ownership and S14 for disclosed
+   paths, S8 for operator and repository authority, S7 and S13 for the
+   Notes and Undo controls, and S15 for measurement. Check that the popup
+   cannot widen egress, stored approvals or confinement. Exercise existing mode
    revocation with an unrelated setting write and without a new grant.
    Mutation-check stale publication, no-op, Esc and guarded reset.
 9. Update the command and surface references, Home/chat guide entries, popup

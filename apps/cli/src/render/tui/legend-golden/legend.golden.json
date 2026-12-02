@@ -1562,6 +1562,8 @@
     "content=loading colour=on [1]": " ⟦bold: Esc⟧⟦dim:  cancel⟧",
     "content=report colour=off [1]": " Esc close",
     "content=report colour=on [1]": " ⟦bold: Esc⟧⟦dim:  close⟧",
+    "content=integer colour=off [1]": " ↑/↓ adjust · PgUp/PgDn by 10 · Enter save · Esc discard",
+    "content=integer colour=on [1]": " ⟦bold: ↑/↓⟧⟦dim:  adjust · ⟧⟦bold: PgUp/PgDn⟧⟦dim:  by 10 · ⟧⟦bold: Enter⟧⟦dim:  save · ⟧⟦bold: Esc⟧⟦dim:  discard⟧",
     "content=empty colour=off [1]": " Esc close",
     "content=empty colour=on [1]": " ⟦bold: Esc⟧⟦dim:  close⟧"
   },

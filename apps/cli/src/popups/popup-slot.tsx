@@ -302,7 +302,11 @@ function HostPopup(
       parts,
       popupBody(
         state.content,
-        { ...state, filter: spec.filter === true ? state.filter : undefined },
+        {
+          ...state,
+          filter: spec.filter === true ? state.filter : undefined,
+          integerEntry: spec.integerEntry,
+        },
         geometry,
         // Nothing ticks inline (the accessible mode, ADR-0148 §4).
         snapshot.placement === 'overlay' ? elapsed : undefined,

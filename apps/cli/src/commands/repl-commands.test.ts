@@ -28,6 +28,7 @@ function spyContext(): { ctx: ReplCommandContext; calls: () => Map<string, numbe
     showWorkflows: vi.fn(),
     showAgent: vi.fn(),
     showCost: vi.fn(),
+    settingsUnavailable: vi.fn(),
     showContext: vi.fn(),
     showNotes: vi.fn(),
     showSkills: vi.fn(),
@@ -68,6 +69,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'effort',
       'thinking',
       'permissions',
+      'settings',
       'context',
       'remember',
       'notes',
@@ -213,7 +215,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
 
   it('replCommandList renders the slash hint, formatReplHelp lists every command', () => {
     expect(replCommandList()).toBe(
-      '/models, /mode, /effort, /thinking, /permissions, /context, /remember, /notes, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /doctor, /help, /copy, /export, /edit, /scrollback, /clear, /cancel, /exit',
+      '/models, /mode, /effort, /thinking, /permissions, /settings, /context, /remember, /notes, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /doctor, /help, /copy, /export, /edit, /scrollback, /clear, /cancel, /exit',
     );
     const help = formatReplHelp();
     for (const command of REPL_COMMANDS) {
@@ -234,6 +236,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     '  /effort  Set the reasoning-effort tier: off / low / medium / high / max.',
     '  /thinking  Show or hide the reasoning ("thinking") panel (or [Ctrl+T] to toggle).',
     '  /permissions  See the commands remembered for this project and approved for this session; [d] withdraws one.',
+    '  /settings  View operator preferences and the settings this chat uses.',
     '  /context  Inspect the instructions loaded in this chat.',
     '  /remember  Save a project note, or use --global to save it for every project.',
     '  /notes  Review pending, project and global notes.',
@@ -279,9 +282,10 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     expect(help).not.toBe(STAND_ALONE_HELP);
   });
 
-  it('effects are sound: export + compact write, clear destructive, the rest read', () => {
+  it('declares the write effects of export, compact and operator settings', () => {
     expect(REPL_COMMANDS_BY_NAME.get('export')?.effect).toBe('write');
     expect(REPL_COMMANDS_BY_NAME.get('compact')?.effect).toBe('write'); // /compact spends tokens (ADR-0062)
+    expect(REPL_COMMANDS_BY_NAME.get('settings')?.effect).toBe('write');
     expect(REPL_COMMANDS_BY_NAME.get('clear')?.effect).toBe('destructive'); // /clear ends the session (ADR-0062 §7)
     for (const name of [
       'help',
@@ -321,6 +325,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'effort',
       'thinking',
       'permissions',
+      'settings',
       'context',
       'remember',
       'notes',
@@ -363,6 +368,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'mode',
       'permissions',
       'pricing',
+      'settings',
       'init',
       'import',
       'doctor',

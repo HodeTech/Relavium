@@ -299,9 +299,7 @@ A config file is committed to a repository; a grant is not.
 > guarantee for the bytes published. A pre-publication failure leaves the target
 > unchanged; no post-rename failure is described as rollback. Two documented tradeoffs: re-serialization
 > **drops comments and key ordering** in `config.toml` (the global file is a preference store, not a
-> hand-curated artifact — project/workspace files are never written by the tool); and there is **no lock**, so
-> two concurrent writes resolve **last-writer-wins** (a lost update, never a torn file) — acceptable for a
-> single-user, rarely-written preference store.
+> hand-curated artifact — project/workspace files are never written by the tool); [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md) checks the exact source revision before staging and again immediately before rename. Observed conflicts refuse the write. An independent writer can still change the file between the comparison and rename.
 
 ## `project.toml` / `workspace.toml` (project) — keys
 
@@ -417,7 +415,7 @@ configured hard cap takes priority. One-shot `agent run` and workflow agent
 nodes use the authored tool-round limit and retain the engine's correction
 policy.
 
-The accepted preference writer for `/settings` edits the three global operator turn-count preferences ([ADR-0171](../../decisions/0171-agent-turn-limits-are-opt-in.md)). [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md) owns the approved popup integration and its publication checks. Off removes
+The preference writer for [`/settings`](../cli/settings.md) edits the three global operator turn-count preferences ([ADR-0171](../../decisions/0171-agent-turn-limits-are-opt-in.md)). [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md) owns the approved popup integration and its publication checks. Off removes
 the selected preference, allowing any repository or agent value to apply.
 The editor shows each allowed range and can display a recommended value when
 enabling a setting. Settings take effect after config reload for a new or
@@ -546,8 +544,7 @@ clipped card waits for visible recovery or cancellation and grants nothing.
 consent table and restart Relavium. This is the MVP-2 revocation path; adding a
 revoke action to `/providers` is not required for its keys slice. There is no
 watcher: existing invocation consent, including an explicit ephemeral choice,
-lasts until that invocation ends. Config rewrites are last-writer-wins; neither
-concurrency nor a crash is claimed to preserve a revoked value durably.
+lasts until that invocation ends. The shared writer rejects observed changes to its source revision. There is still an independent check-to-rename race, and crash persistence remains qualified.
 
 **Typed availability:** expose a value-free state per known provider:
 `usable`, `missing`, `unavailable`, `present-standard-not-allowed`, or

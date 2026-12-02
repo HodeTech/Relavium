@@ -274,7 +274,7 @@ export function mountHome(
       command,
       chat,
     }: {
-      readonly command: SettingsKind;
+      readonly command: SettingsKind | 'operator';
       readonly chat: SettingsPort;
     }) => {
       void openSettings({

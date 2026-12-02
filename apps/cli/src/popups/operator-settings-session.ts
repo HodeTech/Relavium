@@ -1,0 +1,581 @@
+import { basename, join } from 'node:path';
+
+import type { GlobalConfig } from '@relavium/shared';
+
+import type { LoadedConfig } from '../config/load.js';
+import {
+  OPERATOR_SETTINGS,
+  SETTINGS_SECTIONS,
+  configuredSetting,
+  settingEffect,
+  settingId,
+  settingValueFits,
+  type OperatorSetting,
+  type SettingValue,
+} from '../config/operator-settings.js';
+import { describeChatLimit } from '../config/resolve.js';
+import {
+  ConfigRevisionChangedError,
+  ConfigWriteRefusedError,
+  type PreparedOperatorSetting,
+} from '../config/write.js';
+import { confinementDetail } from '../engine/tool-host/confinement/state.js';
+import { CliError } from '../process/cli-error.js';
+import { displayPath } from '../render/notation.js';
+import { displayRoots } from '../render/display-roots.js';
+import { resolveMouseMode, resolveRenderMode } from '../render/render-mode.js';
+import { flowLine } from '../render/tui/flow-text.js';
+import { displayWidth } from '../render/tui/viewport.js';
+import { CLI_VERSION } from '../version.js';
+
+import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
+import type { OperatorSettingsPort, SettingsSection } from './operator-settings-port.js';
+import type { PopupContext, PopupOpenResult } from './popup-host.js';
+import type { PopupStep } from './popup-reducer.js';
+import {
+  openSettings,
+  settingsAvailable,
+  type SettingsKind,
+  type SettingsOpenRequest,
+} from './settings-port.js';
+
+const SEARCH = { key: '/', verb: 'search' };
+const PATH = { key: 'f', verb: 'config file', short: 'file' };
+const RESET = { key: 'd', verb: 'reset' };
+const REFRESH = { key: 'r', verb: 'retry' };
+const LOW_LIMIT =
+  'Lower limits apply across repositories and can conflict with a repository setting.';
+const LOCK_DISPLAY_WIDTH = 58;
+
+const LINKS = [
+  { id: 'models', label: 'Models', detail: 'Open /models' },
+  { id: 'mode', label: 'Mode', detail: 'Open /mode' },
+  { id: 'effort', label: 'Reasoning effort', detail: 'Open /effort' },
+  { id: 'permissions', label: 'Command permissions', detail: 'Open /permissions' },
+] as const satisfies readonly { id: SettingsKind; label: string; detail: string }[];
+
+interface SectionSteps {
+  readonly section: SettingsSection;
+  readonly list: number;
+  readonly number: number;
+  readonly choice: number;
+  readonly confirm: number;
+  readonly path: number;
+}
+
+interface Draft {
+  readonly row: OperatorSetting;
+  readonly steps: SectionSteps;
+  readonly entry?: string;
+}
+
+interface PendingSave {
+  readonly draft: Draft;
+  readonly prepared: PreparedOperatorSetting;
+}
+
+function valueLabel(row: OperatorSetting, value: SettingValue | undefined): string {
+  if (value === undefined) return 'Off';
+  if (typeof value === 'boolean') return value ? 'On' : 'Off';
+  if (row.kind === 'choice')
+    return row.options.find((option) => option.value === value)?.label ?? 'Unavailable';
+  return String(value);
+}
+
+function timing(row: OperatorSetting): string {
+  if (row.timing === 'restart') return 'Applies the next time Relavium starts.';
+  if (row.timing === 'model-list') return 'Applies the next time you list models from the shell.';
+  return 'Applies to new or reopened chats.';
+}
+
+function pathLines(path: string): string[] {
+  return wrapRows(flowLine(path), LOCK_DISPLAY_WIDTH).slice();
+}
+
+function report(lines: readonly string[]): PopupContent {
+  return { kind: 'report', lines: lines.flatMap((line) => wrapRows(line, LOCK_DISPLAY_WIDTH)) };
+}
+
+function saveError(cause: unknown): string {
+  if (cause instanceof ConfigRevisionChangedError)
+    return 'File changed. Review the current value and retry.';
+  if (cause instanceof ConfigWriteRefusedError)
+    return 'The selected config is a symbolic link. Choose a regular config file.';
+  if (cause instanceof CliError && cause.code === 'invalid_invocation')
+    return flowLine(cause.message);
+  return 'Could not save. Check the selected config and try again.';
+}
+
+export function openOperatorSettings(
+  request: SettingsOpenRequest,
+  port: OperatorSettingsPort,
+): PopupOpenResult {
+  const { host, origin } = request;
+  const atHome = request.port.surface === 'home';
+  const sections = SETTINGS_SECTIONS.filter(({ id }) => atHome || id !== 'install');
+  const target = flowLine(displayPath(port.target, displayRoots(undefined, port.home)));
+  const fileLabel = flowLine(basename(port.target));
+  const targetSummary = displayWidth(target) <= 42 ? target : `…/${fileLabel}`;
+  const header = `Editing ${targetSummary}${port.explicit ? ' (--config)' : ''}`;
+  const pathStep: PopupContent = {
+    kind: 'report',
+    lines: ['Operator config', ...pathLines(port.target)],
+    page: true,
+  };
+  const sectionSteps = new Map<SettingsSection, SectionSteps>();
+  const specs: PopupStep[] = [
+    {
+      name: 'Settings',
+      content: { kind: 'loading', what: 'Reading settings' },
+      enter: 'open',
+      controls: [SEARCH, PATH],
+      legendKeep: ['Enter', '/', 'f'],
+    },
+    {
+      name: 'Search',
+      back: 0,
+      content: { kind: 'list', rows: [] },
+      filter: true,
+      enter: 'go to setting',
+    },
+    { name: 'Config file', back: 0, content: pathStep },
+  ];
+  for (const section of sections) {
+    const list = specs.length;
+    const steps = {
+      section: section.id,
+      list,
+      number: list + 1,
+      choice: list + 2,
+      confirm: list + 3,
+      path: list + 4,
+    };
+    sectionSteps.set(section.id, steps);
+    specs.push(
+      {
+        name: section.label,
+        back: 0,
+        content: { kind: 'list', rows: [] },
+        deliberateEnter: true,
+        controls: [SEARCH, PATH],
+        legendKeep: ['Enter', 'd', 'f', '/'],
+        closeGivesWay: true,
+      },
+      {
+        name: 'Edit value',
+        back: list,
+        content: report([]),
+        filter: true,
+        integerEntry: true,
+        deliberateEnter: true,
+        wholeReport: true,
+        enter: 'save',
+        closeGivesWay: true,
+      },
+      { name: 'Choose value', back: list, content: { kind: 'form' }, enter: 'apply' },
+      { name: 'Confirm', back: list, content: report([]), holds: 'chord', chord: { verb: 'save' } },
+      { name: 'Config file', back: list, content: pathStep },
+    );
+  }
+
+  let loaded: LoadedConfig | undefined;
+  let result: string | undefined;
+  let draft: Draft | undefined;
+  let pending: PendingSave | undefined;
+  let searchedFrom = 0;
+  const config = (): GlobalConfig => loaded?.globalConfig ?? {};
+
+  const activeLimit = (row: OperatorSetting): string | undefined => {
+    if (row.kind !== 'count' || row.chatLimit === undefined || loaded === undefined) return;
+    if (!atHome && port.activeLimits !== undefined)
+      return `This chat: ${valueLabel(row, port.activeLimits()[row.chatLimit])}`;
+    const { value, source } = describeChatLimit(
+      row.chatLimit,
+      loaded.projectConfig?.chat,
+      loaded.workspaceConfig?.chat,
+      loaded.globalConfig,
+    );
+    return `Next chat: ${valueLabel(row, value ?? row.default)} (${source})`;
+  };
+
+  const terminalHint = (row: OperatorSetting): string | undefined => {
+    const prefs = config().preferences;
+    const mode = resolveRenderMode({
+      outputMode: 'tui',
+      noAltScreenFlag: port.noAltScreen,
+      configAltScreen: prefs?.alt_screen,
+    });
+    const mouse = resolveMouseMode({
+      renderMode: mode,
+      noMouseFlag: port.noMouse,
+      configMouse: prefs?.mouse,
+    });
+    if (row.name === 'alt_screen' && port.noAltScreen)
+      return 'This invocation uses --no-alt-screen.';
+    if (row.name === 'mouse' && (port.noMouse || mode !== 'alt'))
+      return port.noMouse
+        ? 'This invocation uses --no-mouse.'
+        : 'Mouse reporting needs the alternate screen.';
+    if (row.name === 'copy_on_select' && !mouse) return 'Copy on select needs mouse reporting.';
+    return undefined;
+  };
+
+  const rowView = (row: OperatorSetting, search = false): PopupListRow => {
+    const configured = configuredSetting(config(), row);
+    const resolved = activeLimit(row);
+    const special = row.section === 'terminal' ? terminalHint(row) : undefined;
+    const tail = configured === undefined ? '' : ' · saved';
+    const on =
+      row.kind === 'count' && row.default === undefined && configured !== undefined ? 'On · ' : '';
+    const extra = [
+      resolved,
+      special,
+      row.kind === 'count'
+        ? `Range: ${String(row.bounds.min)}–${String(row.bounds.max)}`
+        : undefined,
+      row.section === 'limits' &&
+      (port.activeMode?.() ?? loaded?.config.chat.defaultMode) === 'auto'
+        ? 'Off removes this operator limit. Approval and budget checks still apply.'
+        : undefined,
+      row.name === 'prompt_cache' && config().preferences?.prompt_cache_ttl === '1h'
+        ? 'The requested 1h lifetime currently uses 5m.'
+        : undefined,
+    ].filter((item) => item !== undefined);
+    return {
+      id: settingId(row),
+      label: search
+        ? `${sections.find(({ id }) => row.section === id)?.label ?? ''} / ${row.label}`
+        : row.label,
+      detail: `${on}${valueLabel(row, configured ?? row.default)}${tail}`,
+      match: `${row.detail} ${row.name.replaceAll('_', ' ')}`,
+      effect: `${row.detail} ${timing(row)}`,
+      effectDetails: extra,
+      enterVerb: search ? 'go to setting' : row.kind === 'toggle' ? 'toggle' : 'edit',
+      controls: search
+        ? []
+        : [
+            SEARCH,
+            PATH,
+            ...(configured === undefined
+              ? []
+              : [
+                  row.kind === 'count' && row.default === undefined
+                    ? { ...RESET, verb: 'turn off' }
+                    : RESET,
+                ]),
+          ],
+    };
+  };
+
+  const modelRows = (): PopupListRow[] => {
+    const rows: PopupListRow[] = LINKS.filter(({ id }) => settingsAvailable(request.port, id)).map(
+      ({ id, label, detail }) => ({
+        id: `link:${id}`,
+        label,
+        detail,
+        enterVerb: 'open',
+        effect:
+          id === 'models' && atHome ? 'Choose the model and effort for new chats.' : undefined,
+      }),
+    );
+    const confinement = request.port.permissions?.confinement?.peek();
+    if (confinement !== undefined)
+      rows.push({
+        id: 'confinement',
+        label: 'Confinement',
+        detail: flowLine(confinementDetail(confinement)),
+        enabled: false,
+        reason: 'See /permissions for details.',
+      });
+    return rows;
+  };
+
+  const installReport = (): PopupContent => {
+    const dir = loaded?.projectConfigDir;
+    return {
+      kind: 'report',
+      page: true,
+      lines: [
+        'Operator config' + (port.explicit ? ' (--config)' : ''),
+        ...pathLines(port.target),
+        'Operator home',
+        ...pathLines(port.home),
+        'History database',
+        ...pathLines(join(port.home, '.relavium', 'history.db')),
+        `Relavium ${CLI_VERSION}`,
+        'Local execution · requests go to the configured provider.',
+        ...(dir === undefined
+          ? ['Repository configuration: none']
+          : [
+              'Repository layers (read-only)',
+              ...(loaded?.projectConfig === undefined ? [] : pathLines(join(dir, 'project.toml'))),
+              ...(loaded?.workspaceConfig === undefined
+                ? []
+                : pathLines(join(dir, 'workspace.toml'))),
+            ]),
+        'For diagnostics, open /doctor.',
+      ],
+    };
+  };
+
+  const sectionView = (section: SettingsSection, initialRow?: string): PopupContent => {
+    if (section === 'install') return installReport();
+    return {
+      kind: 'list',
+      lead: result === undefined ? header : `${header} · ${result}`,
+      rows:
+        section === 'models'
+          ? modelRows()
+          : OPERATOR_SETTINGS.filter((row) => row.section === section).map((row) => rowView(row)),
+      initialRow,
+    };
+  };
+
+  const read = (context: PopupContext): boolean => {
+    try {
+      loaded = port.load();
+    } catch {
+      loaded = undefined;
+      const error: PopupContent = {
+        kind: 'error',
+        what: 'Configuration could not be read.',
+        next: 'Check the selected configuration and reopen Settings.',
+      };
+      context.setContent(0, error, [REFRESH, PATH], false);
+      for (const steps of sectionSteps.values())
+        context.setContent(steps.list, error, [REFRESH, PATH]);
+      return false;
+    }
+    context.setContent(
+      0,
+      { kind: 'list', lead: header, rows: sections.map(({ id, label }) => ({ id, label })) },
+      [SEARCH, PATH],
+      'open',
+    );
+    context.setContent(1, {
+      kind: 'list',
+      lead: header,
+      rows: [
+        ...OPERATOR_SETTINGS.map((row) => rowView(row, true)),
+        ...modelRows()
+          .filter((row) => row.enabled !== false)
+          .map((row) => ({
+            ...row,
+            label: `Models & permissions / ${row.label}`,
+            enterVerb: 'go to setting',
+          })),
+      ],
+    });
+    for (const steps of sectionSteps.values()) {
+      context.setContent(steps.list, sectionView(steps.section), [SEARCH, PATH]);
+    }
+    return true;
+  };
+
+  const openSection = (context: PopupContext, id: string, focus?: string): void => {
+    const steps = [...sectionSteps.values()].find(({ section }) => section === id);
+    if (steps === undefined) return;
+    if (focus !== undefined) {
+      context.setContent(steps.list, { kind: 'loading', what: 'Opening section' });
+      context.setContent(steps.list, sectionView(steps.section, focus));
+    }
+    context.goToStep(steps.list);
+  };
+
+  const numberBody = (row: Extract<OperatorSetting, { kind: 'count' }>, error?: string) =>
+    report([
+      row.label,
+      `Whole number from ${String(row.bounds.min)} to ${String(row.bounds.max)}. ${timing(row)}`,
+      ...(row.section === 'limits' ? [LOW_LIMIT] : []),
+      ...(error === undefined ? [] : [error]),
+    ]);
+
+  const fail = (context: PopupContext, current: Draft, message: string): void => {
+    result = message;
+    read(context);
+    if (current.row.kind === 'count' && current.entry !== undefined) {
+      context.setContent(current.steps.number, numberBody(current.row, message));
+      context.goToStep(current.steps.number);
+    } else context.goToStep(current.steps.list);
+  };
+
+  const publish = (context: PopupContext, save: PendingSave): void => {
+    const { draft: current, prepared } = save;
+    const assertAdmitting = () => {
+      context.signal.throwIfAborted();
+      port.assertAdmitting();
+    };
+    try {
+      const { durability } = prepared.publish(assertAdmitting);
+      result =
+        durability === 'confirmed'
+          ? `Saved ${current.row.label} to ${fileLabel}. ${timing(current.row)}`
+          : `Saved ${current.row.label} to ${fileLabel}. Directory sync could not be confirmed.`;
+    } catch (cause) {
+      fail(context, current, saveError(cause));
+      return;
+    }
+    read(context);
+    context.goToStep(current.steps.list);
+  };
+
+  const commit = (context: PopupContext, current: Draft, value: SettingValue | null): void => {
+    if (loaded === undefined) return;
+    let prepared: PreparedOperatorSetting;
+    try {
+      context.signal.throwIfAborted();
+      port.assertAdmitting();
+      prepared = port.prepare(settingId(current.row), value);
+    } catch (cause) {
+      fail(context, current, saveError(cause));
+      return;
+    }
+    if (prepared.previousConfigured !== configuredSetting(config(), current.row)) {
+      fail(context, current, 'This setting changed on disk. Review the current value and retry.');
+      return;
+    }
+    if (prepared.text === undefined) {
+      result = 'Already set. No write needed.';
+      read(context);
+      context.goToStep(current.steps.list);
+      return;
+    }
+
+    const next = value === null ? current.row.default : value;
+    const effect = settingEffect(settingId(current.row), prepared.previous, next);
+    if (effect !== undefined || prepared.reformats === true) {
+      pending = { draft: current, prepared };
+      context.setContent(
+        current.steps.confirm,
+        report([
+          `Save ${current.row.label} as ${valueLabel(current.row, next)}?`,
+          ...(effect === undefined ? [] : [effect]),
+          ...(prepared.reformats === true
+            ? ['Saving reformats this file and can remove comments and key order.']
+            : []),
+          'Operator config',
+          ...pathLines(port.target),
+        ]),
+      );
+      context.goToStep(current.steps.confirm);
+    } else publish(context, { draft: current, prepared });
+  };
+
+  const openRow = (context: PopupContext, steps: SectionSteps, row: OperatorSetting): void => {
+    const current: Draft = { row, steps };
+    const value = configuredSetting(config(), row) ?? row.default;
+    switch (row.kind) {
+      case 'toggle':
+        commit(context, current, value !== true);
+        break;
+      case 'count':
+        draft = current;
+        context.setContent(steps.number, numberBody(row), [], 'save', {
+          value: String(value ?? row.bounds.suggested ?? row.bounds.min),
+          min: row.bounds.min,
+          max: row.bounds.max,
+        });
+        context.goToStep(steps.number);
+        break;
+      case 'choice':
+        draft = current;
+        context.setContent(steps.choice, {
+          kind: 'form',
+          summary: row.label,
+          radio: {
+            label: 'Value',
+            verb: 'choose',
+            initial: String(value),
+            options: row.options.map(({ value: id, label }) => ({ id, label })),
+          },
+          warning: `${row.detail} ${timing(row)}`,
+        });
+        context.goToStep(steps.choice);
+        break;
+    }
+  };
+
+  const initial =
+    request.section === undefined ? 0 : (sectionSteps.get(request.section)?.list ?? 0);
+  const opened = host.openForUser(
+    {
+      id: 'operator-settings',
+      title: '/settings',
+      origin,
+      steps: specs,
+      rail: 'path',
+      initialStep: initial,
+    },
+    {
+      enter: (context, selected, entry) => {
+        const step = context.stepIndex();
+        if (step === 0 && selected !== undefined) openSection(context, selected.id);
+        else if (step === 1) {
+          const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === selected?.id);
+          if (row !== undefined) openSection(context, row.section, settingId(row));
+          else if (selected?.id.startsWith('link:') === true)
+            openSection(context, 'models', selected.id);
+        } else if (
+          entry !== undefined &&
+          draft?.row.kind === 'count' &&
+          step === draft.steps.number
+        ) {
+          const text = entry.trim();
+          const value = /^[0-9]{1,10}$/u.test(text) ? Number(text) : Number.NaN;
+          if (settingValueFits(draft.row, value)) commit(context, { ...draft, entry }, value);
+          else
+            context.setContent(
+              draft.steps.number,
+              numberBody(draft.row, 'Enter a whole number in the displayed range.'),
+            );
+        } else {
+          const steps = [...sectionSteps.values()].find(({ list }) => list === step);
+          if (steps === undefined) return;
+          const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === selected?.id);
+          if (row !== undefined) openRow(context, steps, row);
+          const link = LINKS.find(({ id }) => `link:${id}` === selected?.id);
+          if (link !== undefined) {
+            context.close();
+            void openSettings({ host, command: link.id, port: request.port, origin }).catch(() => {
+              request.port.announce('The selected popup could not open.');
+            });
+          }
+        }
+      },
+      apply: (context, { radio }) => {
+        if (
+          draft?.row.kind === 'choice' &&
+          radio !== undefined &&
+          settingValueFits(draft.row, radio)
+        )
+          commit(context, draft, radio);
+      },
+      control: (context, key, selected) => {
+        const steps = [...sectionSteps.values()].find(({ list }) => list === context.stepIndex());
+        if (key === SEARCH.key) {
+          searchedFrom = context.stepIndex() ?? 0;
+          context.goToStep(1);
+        } else if (key === PATH.key) context.goToStep(steps?.path ?? 2);
+        else if (key === REFRESH.key) read(context);
+        else if (key === RESET.key && steps !== undefined) {
+          const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === selected?.id);
+          if (row !== undefined) commit(context, { row, steps }, null);
+        }
+      },
+      chord: (context) => {
+        const save = pending;
+        pending = undefined;
+        if (save !== undefined && context.stepIndex() === save.draft.steps.confirm)
+          publish(context, save);
+      },
+      stepChanged: (context, from) => {
+        if (pending?.draft.steps.confirm === from) pending = undefined;
+        if (from === 1 && searchedFrom !== 0) context.goToStep(searchedFrom);
+      },
+      chordRefused: (context) =>
+        context.notify('Save was not confirmed. Choose the setting again to retry.'),
+    },
+  );
+  if (opened.opened) read(opened.context);
+  return opened;
+}

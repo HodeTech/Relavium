@@ -280,6 +280,8 @@ Each **assistant** message is persisted with the `model_catalog` id of the model
 
 ## The multi-turn loop
 
+Between turns both chat hosts offer [`/settings`](settings.md) for operator preferences and effective limits.
+
 Each prompt you type is one user turn; the assistant turn that follows may include tool-call round-trips before it completes, then control returns to the prompt:
 
 1. you type a message → it is appended as a `user` [`SessionMessage`](../contracts/agent-session-spec.md#session-messages);

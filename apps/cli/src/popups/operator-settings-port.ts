@@ -1,0 +1,48 @@
+import type { ChatLimitKey, ChatMode } from '@relavium/shared';
+
+import { startingModeConfigObserver, type StartingModeRuntime } from '../chat/starting-mode.js';
+import type { LoadedConfig } from '../config/load.js';
+import type { SettingValue, SettingsSection } from '../config/operator-settings.js';
+import type { GlobalOptions } from '../process/options.js';
+import { prepareOperatorSetting, type PreparedOperatorSetting } from '../config/write.js';
+
+export type { SettingsSection };
+
+export interface OperatorSettingsPort {
+  readonly target: string;
+  readonly home: string;
+  readonly explicit: boolean;
+  readonly noAltScreen: boolean;
+  readonly noMouse: boolean;
+  readonly load: () => LoadedConfig;
+  readonly prepare: (id: string, value: SettingValue | null) => PreparedOperatorSetting;
+  readonly assertAdmitting: () => void;
+  readonly activeLimits?: () => Readonly<Record<ChatLimitKey, number | undefined>>;
+  readonly activeMode?: () => ChatMode;
+}
+
+export function createOperatorSettingsPort(
+  runtime: StartingModeRuntime,
+  cwd: string,
+  global: Pick<GlobalOptions, 'configPath' | 'noAltScreen' | 'noMouse'>,
+  assertAdmitting: () => void,
+): OperatorSettingsPort {
+  const observer = startingModeConfigObserver(runtime.authority);
+  const explicit = global.configPath !== undefined;
+  return {
+    target: runtime.configPath,
+    home: runtime.homeDir,
+    explicit,
+    noAltScreen: global.noAltScreen === true,
+    noMouse: global.noMouse === true,
+    load: () => runtime.read(cwd),
+    prepare: (id, value) =>
+      prepareOperatorSetting(id, value, {
+        cwd,
+        home: runtime.homeDir,
+        ...(explicit ? { configPath: runtime.configPath } : {}),
+        observer,
+      }),
+    assertAdmitting,
+  };
+}

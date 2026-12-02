@@ -54,6 +54,7 @@ import type { ChatUndo } from '../../undo/session.js';
 import { nextMode, type ChatMode } from '../../chat/chat-mode.js';
 import { clearedNotice, modelSwitchNotice } from '../../chat/repl-info.js';
 import type { DoctorPort } from '../../popups/doctor-port.js';
+import type { OperatorSettingsPort, SettingsSection } from '../../popups/operator-settings-port.js';
 import { refusedOpenText, type PopupRefusal } from '../../popups/popup-host.js';
 import { popupRefusal } from '../../popups/popup-refusal.js';
 import { turnInFlight, type TurnFacts } from '../../popups/turn-in-flight.js';
@@ -677,6 +678,7 @@ export interface HomeModelsPort {
 }
 
 export interface HomeControllerDeps {
+  readonly operatorSettings?: OperatorSettingsPort | undefined;
   /**
    * Build + wire + START a fresh chat session (no first message — the controller sends it on transition). May reject.
    *
@@ -923,7 +925,8 @@ export interface HomeControllerDeps {
    */
   readonly openSettings?:
     | ((request: {
-        readonly command: SettingsKind;
+        readonly command: SettingsKind | 'operator';
+        readonly section?: SettingsSection | undefined;
         readonly chat: SettingsPort;
         /** Told when the popup closes, however it closed (a bare `relavium permissions` ends with its popup: MVP-11 unit 8). */
         readonly closed?: (() => void) | undefined;
@@ -3418,6 +3421,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       set({
         notice: `${word} works in a chat. Start one, then type it. /help lists the commands.`,
       });
+    } else if (name === 'settings' && withArguments) {
+      set({ notice: 'Choose a Settings section from /settings.' });
     } else if (withArguments) {
       set({ notice: `${word} accepts no arguments here. Start a chat to use them.` });
     } else if (!openLandingSetting(word)) {
@@ -3447,6 +3452,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     if (REPL_COMMANDS_BY_NAME.has(token.slice(1))) {
       if (!landing) return false; // a chat's own command: the dispatch takes it
+      if (token === '/settings' && openLandingSetting(text)) {
+        set({ input: emptyEditor() });
+        return true;
+      }
       answerLandingWord(token, text.length > token.length);
       return true;
     }
@@ -3825,7 +3834,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const announce = deps.announce;
     if (announce === undefined) return undefined;
     const startupMode = deps.startupMode;
-    const members: Pick<SettingsPort, 'models' | 'mode' | 'permissions'> = {
+    const members: Pick<SettingsPort, 'models' | 'mode' | 'permissions' | 'operator'> = {
+      operator: deps.operatorSettings,
       // `/permissions` on the bare Home (MVP-11 unit 8, OD-24): the project's remembered commands and the repository's allowlist, over the
       // project's port (no session, so no mode: the popup draws the Home's lists).
       ...(deps.permissions === undefined
@@ -3863,7 +3873,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (
       members.models === undefined &&
       members.mode === undefined &&
-      members.permissions === undefined
+      members.permissions === undefined &&
+      members.operator === undefined
     )
       return undefined;
     return {
@@ -3915,8 +3926,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const open = deps.openSettings;
     if (port === undefined || open === undefined) return false;
     const route = routePopupLine(word, { doctor: false, settings: port });
-    if (route?.kind !== 'settings') return false;
-    open({ command: route.command, chat: port, ...(closed === undefined ? {} : { closed }) });
+    if (route?.kind === 'operator-settings')
+      open({ command: 'operator', section: route.section, chat: port });
+    else if (route?.kind === 'settings')
+      open({ command: route.command, chat: port, ...(closed === undefined ? {} : { closed }) });
+    else return false;
     return true;
   };
 
@@ -3928,6 +3942,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // `/permissions`, `/import`, `/pricing`, `/resume`, `/mode`); the commands of that second kind have no `run` in the registry, or a
   // chat's, which this context does not call.
   const homeReplCtx: ReplCommandContext = {
+    settingsUnavailable: () => {
+      const message = 'Settings are not available here.';
+      if (deps.announce === undefined) set({ notice: message });
+      else deps.announce(message);
+    },
     exit: () => requestExit(),
     cancel: () => undefined,
     exportSession: () => undefined,
@@ -4403,9 +4422,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       if (active.doctor !== undefined) deps.openDoctor?.({ deep: route.deep, chat: active.doctor });
       return;
     }
-    if (route.kind === 'settings') {
+    if (route.kind === 'settings' || route.kind === 'operator-settings') {
       const settings = chatSettings(active);
-      if (settings !== undefined) deps.openSettings?.({ command: route.command, chat: settings });
+      if (settings !== undefined)
+        deps.openSettings?.({
+          command: route.kind === 'settings' ? route.command : 'operator',
+          ...(route.kind === 'operator-settings' ? { section: route.section } : {}),
+          chat: settings,
+        });
       return;
     }
     if (active.reports !== undefined)

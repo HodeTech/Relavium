@@ -79,6 +79,10 @@ export interface PopupStep {
   readonly wholeReport?: true | undefined;
   /** The step has a filter line that typed text goes into. */
   readonly filter?: boolean | undefined;
+  /** A bounded integer entry uses the text line and discards its draft on Esc. */
+  readonly integerEntry?: true | undefined;
+  /** A deliberate selection may write. Ignore Enter repeated through step transitions. */
+  readonly deliberateEnter?: true | undefined;
   /** The row a list step opens on: the CURRENT value, so a bare `Enter` changes nothing (§3). Absent ⇒ the first row that can act. */
   readonly initialRow?: string | undefined;
   /**
@@ -164,6 +168,8 @@ export interface PopupStepState {
   /** The first line of a report that is shown. */
   readonly offset: number;
   readonly filter: string;
+  readonly replaceEntry?: true | undefined;
+  readonly entryBounds?: { readonly min: number; readonly max: number } | undefined;
   /**
    * The letters the step answers to NOW, when the command set them with its content ({@link withContent}): a control that exists only once
    * the data is read (`/cost`'s `[r]`, offered only when something is held). Absent ⇒ the step's own `controls`. `[]` ⇒ none.
@@ -347,6 +353,28 @@ export function enterStep(frame: PopupFrame, stepIndex: number): PopupFrame {
       : state,
   );
   return { ...frame, steps, stepIndex };
+}
+
+export interface PopupNumericEntry {
+  readonly value: string;
+  readonly min: number;
+  readonly max: number;
+}
+
+export function withEntry(frame: PopupFrame, index: number, entry: PopupNumericEntry): PopupFrame {
+  return {
+    ...frame,
+    steps: frame.steps.map((state, at) =>
+      at === index
+        ? {
+            ...state,
+            filter: entry.value.slice(0, 32),
+            replaceEntry: true,
+            entryBounds: { min: entry.min, max: entry.max },
+          }
+        : state,
+    ),
+  };
 }
 
 /** A popup frame as it opens: on its initial step (the first unless the spec names another), every step in its initial state. */
@@ -828,11 +856,35 @@ function moveIn(
 }
 
 function edited(frame: PopupFrame, state: PopupStepState, filter: string): PopupFold {
-  const next = { ...state, filter };
+  const next = {
+    ...state,
+    filter,
+    ...(state.replaceEntry === true ? { replaceEntry: undefined } : {}),
+  };
   return {
     kind: 'frame',
     frame: withStep(frame, { ...next, selected: firstEnabled(visibleRows(next)) }),
   };
+}
+
+function adjustEntry(
+  frame: PopupFrame,
+  state: PopupStepState,
+  action: NavigationAction,
+): PopupFold {
+  const bounds = state.entryBounds;
+  if (bounds === undefined) return { kind: 'unchanged' };
+  const current = /^[0-9]+$/u.test(state.filter) ? Number(state.filter) : bounds.min;
+  const value =
+    action.kind === 'jump'
+      ? action.to === 'first'
+        ? bounds.min
+        : bounds.max
+      : Math.max(
+          bounds.min,
+          Math.min(bounds.max, current - action.delta * (action.kind === 'page' ? 10 : 1)),
+        );
+  return edited(frame, state, String(value));
 }
 
 /**
@@ -840,7 +892,8 @@ function edited(frame: PopupFrame, state: PopupStepState, filter: string): Popup
  * step (§3). A disarmed line steps back the same way, answered by nothing.
  */
 function foldBack(frame: PopupFrame, state: PopupStepState, leaving: boolean): PopupFold {
-  if (leaving && state.filter.length > 0) return edited(frame, state, '');
+  if (leaving && state.filter.length > 0 && currentStep(frame).spec.integerEntry !== true)
+    return edited(frame, state, '');
   const back = backOf(frame.spec, frame.stepIndex);
   return back >= 0 ? { kind: 'frame', frame: { ...frame, stepIndex: back } } : { kind: 'close' };
 }
@@ -911,16 +964,34 @@ export function foldPopupAction(
       return foldEnter(spec, state);
     case 'control':
       return loading ? { kind: 'unchanged' } : { kind: 'control', key: action.key };
-    case 'append':
-      return edited(frame, state, state.filter + action.text);
+    case 'append': {
+      const input = spec.integerEntry === true ? action.text.trim() : action.text;
+      const text = (state.replaceEntry === true ? '' : state.filter) + input;
+      return edited(
+        frame,
+        state,
+        spec.integerEntry === true && (text.length > 32 || /[^0-9]/u.test(text))
+          ? 'Invalid input'
+          : text,
+      );
+    }
     case 'backspace':
       return state.filter.length === 0
         ? { kind: 'unchanged' }
-        : edited(frame, state, Array.from(state.filter).slice(0, -1).join(''));
+        : edited(
+            frame,
+            state,
+            state.replaceEntry === true ||
+              (spec.integerEntry === true && /[^0-9]/u.test(state.filter))
+              ? ''
+              : Array.from(state.filter).slice(0, -1).join(''),
+          );
     case 'move':
     case 'page':
     case 'jump':
-      return moveIn(frame, state, action, pageRows);
+      return spec.integerEntry === true
+        ? adjustEntry(frame, state, action)
+        : moveIn(frame, state, action, pageRows);
     case 'adjust':
       return adjustIn(frame, state, action.delta);
     case 'none':
@@ -934,6 +1005,7 @@ export const POPUP_KEYS = {
   scroll: '↑/↓',
   /** `PgUp` and `PgDn`: a page of lines that overflows names them beside `↑/↓ scroll`. */
   page: 'PgUp/PgDn',
+  bounds: 'Home/End',
   /** The keys that change a form's tabs (`←/→ effort`). */
   adjust: '←/→',
   enter: 'Enter',
@@ -1006,7 +1078,9 @@ export function popupLegend(
   const width = (): number => innerWidth ?? floorInnerWidth(frame);
   if (spec.chord !== undefined) return chordLegend(spec, state, back, page, width, locked);
   const items = stepItems(spec, state, page, width, locked);
-  const keep = spec.legendKeep;
+  const keep =
+    spec.legendKeep ??
+    (spec.integerEntry === true ? [POPUP_KEYS.enter, POPUP_KEYS.select] : undefined);
   const finish = (exit: LegendExit): PopupLegend => {
     const fitted = shortenToFit(items, exit, spec.controls, width());
     return keep === undefined
@@ -1015,9 +1089,12 @@ export function popupLegend(
   };
   // Where `Esc` does not close, `Ctrl+C` is named as the key that does, and `Esc` is still the way back the legend ends with: a step (ADR-0145
   // §2). With a filter typed `Esc` clears it first; otherwise it goes back.
-  const filtered = state.filter.length > 0;
+  const filtered = state.filter.length > 0 && spec.integerEntry !== true;
   if (filtered || back) {
-    const exit = exitKey.step(POPUP_KEYS.leave, filtered ? 'clear the filter' : 'back');
+    const exit = exitKey.step(
+      POPUP_KEYS.leave,
+      spec.integerEntry === true ? 'discard' : filtered ? 'clear the filter' : 'back',
+    );
     const close: LegendItem = { keys: POPUP_KEYS.closeAll, verb: 'close' };
     const holds = displayWidth(legend([...items, close], exit)) <= width();
     if (spec.closeGivesWay !== true || holds) items.push(close);
@@ -1153,7 +1230,13 @@ function stepItems(
     if (state.content.tabs !== undefined) items.push({ keys: POPUP_KEYS.adjust, verb: 'list' });
     items.push(...listItems(state, page()));
   }
-  if (state.content.kind === 'report' && state.content.lines.length > page())
+  if (spec.integerEntry === true) {
+    items.push(
+      { keys: POPUP_KEYS.select, verb: 'adjust' },
+      { keys: POPUP_KEYS.page, verb: 'by 10' },
+      { keys: POPUP_KEYS.bounds, verb: 'min/max' },
+    );
+  } else if (state.content.kind === 'report' && state.content.lines.length > page())
     items.push({ keys: POPUP_KEYS.scroll, verb: 'scroll' });
   if (state.content.kind === 'form') items.push(...formItems(state.content));
   if (state.content.kind === 'loading') return items;

@@ -239,7 +239,11 @@ export function frameRows(
   legendParts?: { readonly items: readonly LegendItem[]; readonly exit: LegendExit },
 ) {
   const { spec: current, state } = currentStep(frame);
-  const body = { ...state, filter: current.filter === true ? state.filter : undefined };
+  const body = {
+    ...state,
+    filter: current.filter === true ? state.filter : undefined,
+    integerEntry: current.integerEntry,
+  };
   const rail = railOf(frame);
   const geometry = popupGeometry({
     columns: 80,
@@ -321,6 +325,27 @@ const recordFrameLegend: Recorder = (): StateRows => {
     ...frameStates(
       label({ content: 'report' }),
       openFrame(spec([step({ content: { kind: 'report', lines: ['one line'] } })]), 1),
+    ),
+    ...frameStates(
+      label({ content: 'integer' }),
+      openFrame(
+        {
+          ...spec([
+            step(),
+            step({
+              back: 0,
+              content: { kind: 'report', lines: ['Whole number'] },
+              integerEntry: true,
+              filter: true,
+              closeGivesWay: true,
+              wholeReport: true,
+              enter: 'save',
+            }),
+          ]),
+          initialStep: 1,
+        },
+        1,
+      ),
     ),
     ...frameStates(
       label({ content: 'empty' }),

@@ -26,6 +26,7 @@ import { flowLine } from '../render/tui/flow-text.js';
 import { discardedQueueNotice, type QueuedTurnAdmission } from '../render/tui/queue-host.js';
 import { pauseQueue, type QueueState } from '../render/tui/type-ahead-queue.js';
 import type { StartupDefaultOutcome } from '../popups/settings-port.js';
+import { createOperatorSettingsPort } from '../popups/operator-settings-port.js';
 import { publishModePreference } from '../chat/mode-preference-publication.js';
 import { createNativeFlushPort, NativeHostUnavailableError } from '../chat/native-flush-port.js';
 import { activateStartingModeHint } from '../chat/starting-mode-hint.js';
@@ -2605,6 +2606,8 @@ export function createChatLineHandler(
   };
 
   const replCtx: ReplCommandContext = {
+    settingsUnavailable: () =>
+      announce('Settings are available between turns in an interactive terminal.'),
     remember: (text, global) => {
       if (text.trim() === '') {
         noteReply('Usage · /remember [--global] <note>');
@@ -3431,6 +3434,23 @@ export function createChatLineHandler(
     settings: interactive
       ? {
           announce,
+          ...(wiring.startingModes === undefined
+            ? {}
+            : {
+                operator: {
+                  ...createOperatorSettingsPort(
+                    wiring.startingModes,
+                    built.context.workingDir,
+                    deps.global,
+                    () => built.workOwner?.assertAdmitting(),
+                  ),
+                  activeLimits: () => ({
+                    ...built.session.turnLimits,
+                    max_tool_corrections: built.session.maxToolCorrections,
+                  }),
+                  activeMode: () => store.getSnapshot().mode,
+                },
+              }),
           effort: {
             model: () => built.agent.model,
             tiers: () => effortTiersFor(built.agent.model),

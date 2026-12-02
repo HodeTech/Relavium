@@ -120,8 +120,8 @@ async function intoChat(m: Mounted): Promise<void> {
 describe('every command the registry places on the Home is handled by the Home’s dispatch', () => {
   const HOME_COMMANDS = commandDefinitionsOf('home').map((definition) => definition.name);
 
-  it('has the seventeen of the Home’s order', () => {
-    expect(HOME_COMMANDS).toHaveLength(17);
+  it('has the eighteen of the Home’s order', () => {
+    expect(HOME_COMMANDS).toHaveLength(18);
   });
 
   /**
@@ -145,6 +145,7 @@ describe('every command the registry places on the Home is handled by the Home�
     models: { notice: '/models is unavailable here.' },
     mode: { notice: 'Startup mode settings are unavailable here.' },
     permissions: { notice: 'Remembered commands are not available here.' },
+    settings: { notified: 'Settings are not available here.' },
     pricing: { notice: 'Model pricing is not available here.' },
     init: { notice: 'Project initialization is unavailable in this session.' },
     import: { notice: 'Import is unavailable in this session.' },
@@ -254,6 +255,7 @@ describe('a word of the Home, with an argument, is refused with its own sentence
     models: '/models accepts no arguments here. Start a chat to use them.',
     mode: 'No conversation is active. Use /mode to set the startup default.',
     permissions: '/permissions accepts no arguments.',
+    settings: 'Choose a Settings section from /settings.',
     pricing: '/pricing accepts no arguments.',
     init: '/init accepts no arguments.',
     import: '/import accepts no arguments. It asks for the path.',

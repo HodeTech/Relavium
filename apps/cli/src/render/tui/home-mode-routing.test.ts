@@ -36,7 +36,7 @@ const type = (c: HomeController, text: string): void => {
 };
 
 function home(deps: Partial<HomeControllerDeps> = {}) {
-  const opened: { command: SettingsKind; chat: SettingsPort }[] = [];
+  const opened: { command: SettingsKind | 'operator'; chat: SettingsPort }[] = [];
   const c = createHomeController({
     startChat: vi.fn(() => new Promise<never>(() => {})),
     homeStore: { read: () => EMPTY },

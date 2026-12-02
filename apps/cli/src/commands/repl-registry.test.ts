@@ -43,6 +43,7 @@ const HOME_ORDER = [
   'mode',
   'permissions',
   'pricing',
+  'settings',
   'init',
   'import',
   // check
@@ -60,6 +61,7 @@ const CHAT_ORDER = [
   'effort',
   'thinking',
   'permissions',
+  'settings',
   // context
   'context',
   'remember',
@@ -142,6 +144,7 @@ const CLASSES: Readonly<Record<string, Partial<Record<'home' | 'chat', SurfaceCl
   doctor: { home: 'popup', chat: 'popup' },
   mode: { home: 'popup', chat: 'popup' },
   effort: { chat: 'popup' },
+  settings: { home: 'popup', chat: 'popup' },
   thinking: { chat: 'instant' },
   details: { chat: 'popup' },
   undo: { chat: 'popup' },
@@ -216,6 +219,9 @@ const POPUP_NOT_BUILT_YET: readonly string[] = [
  * popup host exists (Step 4a); the first popup built moves its placements here from {@link POPUP_NOT_BUILT_YET}. The module has to exist.
  */
 const POPUP_MODULES: Readonly<Record<string, string>> = {
+  'home:settings': 'popups/operator-settings-session.ts',
+  'home-chat:settings': 'popups/operator-settings-session.ts',
+  'standalone-chat:settings': 'popups/operator-settings-session.ts',
   'standalone-chat:context': 'popups/context-session.ts',
   'home-chat:context': 'popups/context-session.ts',
   'home:notes': 'popups/notes-session.ts',
@@ -241,6 +247,7 @@ const BUILT_BY: Readonly<
     | 'MVP-5 unit 4'
     | 'MVP-5 unit 5'
     | 'MVP-5 unit 6'
+    | 'MVP-5 Unit 10'
   >
 > = {
   // 4b · reports
@@ -266,6 +273,7 @@ const BUILT_BY: Readonly<
   details: '5b',
   // 8 · the Home's management popups (MVP-11 unit 8): `/agents` is a popup of the Home only
   agents: '8',
+  settings: 'MVP-5 Unit 10',
   context: 'MVP-5 unit 3',
   notes: 'MVP-5 unit 4',
   skills: 'MVP-5 unit 5',
@@ -376,19 +384,19 @@ describe('the order of each surface is the contract (ADR-0145 §7.3)', () => {
   it('Home: Work, Set up, Check, End (16 entries)', () => {
     expect(names(commandDefinitionsOf('home'))).toEqual(HOME_ORDER);
     expect(names(HOME_PALETTE_COMMANDS)).toEqual(HOME_ORDER);
-    expect(HOME_ORDER).toHaveLength(17);
+    expect(HOME_ORDER).toHaveLength(18);
   });
 
   it('a stand-alone chat: Model, Context, Inspect, Take away, End (25 entries)', () => {
     expect(names(commandDefinitionsOf('standalone-chat'))).toEqual(CHAT_ORDER);
     expect(names(REPL_COMMANDS)).toEqual(CHAT_ORDER);
-    expect(CHAT_ORDER).toHaveLength(25);
+    expect(CHAT_ORDER).toHaveLength(26);
   });
 
   it('the chat the Home hosts: a chat’s list with /resume first in End, without /providers and /init (26 entries)', () => {
     expect(names(commandDefinitionsOf('home-chat'))).toEqual(HOME_CHAT_ORDER);
     expect(names(HOME_CHAT_PALETTE_COMMANDS)).toEqual(HOME_CHAT_ORDER);
-    expect(HOME_CHAT_ORDER).toHaveLength(26);
+    expect(HOME_CHAT_ORDER).toHaveLength(27);
     expect(HOME_CHAT_ORDER.slice(-4)).toEqual(['resume', 'clear', 'cancel', 'exit']);
     for (const home of ['providers', 'init', 'import', 'pricing', 'run', 'agents'])
       expect(HOME_CHAT_ORDER, `/${home} is the Home's`).not.toContain(home);
@@ -566,13 +574,19 @@ describe('availability: a command that cannot act is shown dim with its reason, 
         });
   });
 
-  it('nothing else dims in v0.2.0: with every cached fact against it, only /clear on the Home and /resume go dim', () => {
+  it('dims unavailable chat settings, the Home clear action and resume', () => {
     const dim: string[] = [];
     for (const surface of PALETTE_SURFACES)
       for (const definition of commandDefinitionsOf(surface))
         if (!availabilityOf(definition.name, surface, NOTHING).enabled)
           dim.push(`${surface}:${definition.name}`);
-    expect(dim.sort()).toEqual(['home-chat:resume', 'home:clear', 'home:resume']);
+    expect(dim.sort()).toEqual([
+      'home-chat:resume',
+      'home-chat:settings',
+      'home:clear',
+      'home:resume',
+      'standalone-chat:settings',
+    ]);
   });
 
   it('/run stays enabled even with no key and no saved session: its popup shows the empty state', () => {

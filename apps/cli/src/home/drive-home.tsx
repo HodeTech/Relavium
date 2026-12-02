@@ -130,6 +130,7 @@ import { openDoctor, type DoctorKeySample, type DoctorPort } from '../popups/doc
 import { openHomePopup } from '../popups/home-port.js';
 import { openReport } from '../popups/report-port.js';
 import { openSettings } from '../popups/settings-port.js';
+import { createOperatorSettingsPort } from '../popups/operator-settings-port.js';
 import { openUnreadableRun } from '../popups/unreadable-run-port.js';
 import { createNotificationChannel, type NotificationSource } from '../popups/notifications.js';
 import { createPopupHost, type PopupHost } from '../popups/popup-host.js';
@@ -2293,12 +2294,22 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         },
         // The settings popups (ADR-0148 §3, §6) open on the Home's host: over the chat in front with its port, or (`/models`) over the bare
         // Home with the Home's own, the origin said by the port's surface.
-        openSettings: ({ command, chat, closed }) => {
+        operatorSettings: createOperatorSettingsPort(
+          startingModes,
+          deps.global.cwd,
+          deps.global,
+          () => {
+            ownership?.surface.work.assertAdmitting();
+            if (homeInputSealed) throw new CliError('invalid_invocation', 'Home is closing.');
+          },
+        ),
+        openSettings: ({ command, section, chat, closed }) => {
           openOnHome((host) =>
             openSettings({
               host,
               port: chat,
               command,
+              section,
               origin: chat.surface === 'home' ? 'home' : 'chat',
               ...(closed === undefined ? {} : { closed }),
             }),

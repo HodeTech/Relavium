@@ -2481,12 +2481,13 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (route.kind === 'doctor') {
       if (props.doctor !== undefined)
         opening = openDoctor({ host, port: props.doctor, deep: route.deep, origin: 'chat' });
-    } else if (route.kind === 'settings') {
+    } else if (route.kind === 'settings' || route.kind === 'operator-settings') {
       if (settingsPort !== undefined)
         opening = openSettings({
           host,
           port: settingsPort,
-          command: route.command,
+          command: route.kind === 'settings' ? route.command : 'operator',
+          ...(route.kind === 'operator-settings' ? { section: route.section } : {}),
           origin: 'chat',
         });
     } else if (props.reports !== undefined) {

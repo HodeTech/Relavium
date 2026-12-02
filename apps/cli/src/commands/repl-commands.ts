@@ -20,6 +20,7 @@
  */
 
 import { CHAT_MODES, REASONING_EFFORTS } from '@relavium/shared';
+import { SETTINGS_SECTIONS } from '../config/operator-settings.js';
 
 import type { Surface } from '../render/surface.js';
 import { keyToken } from '../render/tui/legend.js';
@@ -32,6 +33,7 @@ import type { CommandEffect } from './manifest.js';
  * always awaited (see {@link ReplCommand.run}), never silently fire-and-forget.
  */
 export interface ReplCommandContext {
+  readonly settingsUnavailable?: () => void;
   /** End the chat session cleanly (the REPL stops; exit code 4 in a standalone chat). */
   readonly exit: () => void | Promise<void>;
   /** Cancel the in-flight turn and end the (persisted, resumable) session. */
@@ -529,6 +531,31 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       description: 'Set the reasoning-effort tier: off / low / medium / high / max.',
       surface: 'popup',
     }),
+  },
+  {
+    name: 'settings',
+    label: 'Settings',
+    effect: 'write',
+    positional: { name: 'section', values: SETTINGS_SECTIONS.map(({ id }) => id) },
+    run: (ctx) => ctx.settingsUnavailable?.(),
+    placements: {
+      home: {
+        group: 'setup',
+        rank: 55,
+        description: 'View and edit operator preferences.',
+        surface: 'popup',
+      },
+      ...inChats({
+        group: 'model',
+        rank: 60,
+        description: 'View operator preferences and the settings this chat uses.',
+        surface: 'popup',
+        available: ({ turnRunning }) =>
+          turnRunning === true
+            ? { enabled: false, reason: 'Available between turns.' }
+            : { enabled: true },
+      }),
+    },
   },
   {
     name: 'thinking',

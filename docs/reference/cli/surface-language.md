@@ -38,17 +38,17 @@ A command declares a class on **every placement**: `SurfaceClass = 'popup' | 'sc
 
 ### 1.3 Where each command lives
 
-The table holds **27 definitions**, one per name. A name offered on several surfaces is one definition with a **placement** each (`home`, `standalone-chat`, `home-chat`), and the words may differ (`/exit` leaves Relavium, ends a chat or goes back to the Home).
+The table holds **33 definitions**, one per name. A name offered on several surfaces is one definition with a **placement** each (`home`, `standalone-chat`, `home-chat`), and the words may differ (`/exit` leaves Relavium, ends a chat or goes back to the Home).
 
 | Placement | Entries | Popup | Screen | Instant |
 | --- | --- | --- | --- | --- |
-| `home` (the bare Home) | 17 | 15 | 0 | 2 |
+| `home` (the bare Home) | 18 | 16 | 0 | 2 |
 | `standalone-chat` (`relavium chat`) | 24 | 14 | 0 | 10 |
-| `home-chat` (the chat the Home hosts) | 25 | 15 | 0 | 10 |
+| `home-chat` (the chat the Home hosts) | 27 | 17 | 0 | 10 |
 
 | Class and where | Commands |
 | --- | --- |
-| Popup, on the Home and in both chats | `/help`, `/workflows`, `/doctor`, `/mode`, `/permissions`, `/models`, `/notes`, `/skills` |
+| Popup, on the Home and in both chats | `/help`, `/workflows`, `/doctor`, `/mode`, `/permissions`, `/models`, `/notes`, `/skills`, `/settings` |
 | Popup, on the Home only | `/providers`, `/init`, `/import`, `/pricing`, `/run`, `/agents` |
 | Popup, on the Home and in the Home-hosted chat | `/resume` |
 | Popup, in both chats only | `/export`, `/agent`, `/cost`, `/effort`, `/details`, `/context` |
@@ -307,14 +307,14 @@ kinds of surface (popup and sheet) plus status segments and notifications, and e
 
 ### 1. The registry: counts and classes
 
-The table of [§1.3](#13-where-each-command-lives) holds **32 definitions** (from 27) and **68 placements** (from 56). The rows to add, the three orders and the pinned counts are
+The table of [§1.3](#13-where-each-command-lives) holds **33 definitions** and **71 placements**. The rows to add, the three orders and the pinned counts are
 [commands.md](commands.md#the-orders-after-the-change); only the classes and counts are repeated here.
 
 | Placement | Entries | Popup | Screen | Instant |
 | --- | --- | --- | --- | --- |
-| `home` (the bare Home) | 17 | 15 | 0 | 2 |
-| `standalone-chat` (`relavium chat`) | 25 | 15 | 0 | 10 |
-| `home-chat` (the chat the Home hosts) | 26 | 16 | 0 | 10 |
+| `home` (the bare Home) | 18 | 16 | 0 | 2 |
+| `standalone-chat` (`relavium chat`) | 26 | 16 | 0 | 10 |
+| `home-chat` (the chat the Home hosts) | 27 | 17 | 0 | 10 |
 
 | Class and where | Commands added to §1.3's table |
 | --- | --- |
@@ -362,11 +362,13 @@ The row's text is repository-origin, so it passes the consent-surface scrub (`<U
 
 ### 3. Popups: what a user asks
 
+[`/settings`](settings.md) uses a bounded integer field and a persistent result in its section under [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md).
+
 | Popup | Class and placements | Steps | The legend of the first step, and who owns it |
 | --- | --- | --- | --- |
 | `/context` | popup; chats | a list of the region's sections and sources, and a detail step for one source (`Enter`) | `↑/↓ select · Enter details · [r] reload · [t] withdraw · [c] copy · Esc close`, and on an auto-accepted row `[a] approve` joins it ([instruction-files.md](instruction-files.md)). `[c] copy` puts the report on the clipboard as text (paths, statuses, counts and fingerprints), never a file's body. At the popup's 68 columns the optional items drop in this order: `↑/↓ select`, `[c] copy`, `[t] withdraw`, `[r] reload`; `Enter details` and `Esc close` never *(proposed — OD-SL1)* |
 | `/undo` | popup, a flow; chats | `Check · Confirm · Done` (the rail of §4.2) | the confirmation is answered by `Ctrl+Y` through the popup host's chord guard and by nothing else; `Esc` steps back and `Ctrl+C` closes; neither reverts anything; the Done step persists until closed and is the result: **no transcript line** ([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §6). Its rows use the table's glyphs with their words: `✓ restored`, `✓ deleted`, `✓ moved back`, `⊘ kept`, `✗ failed` |
-| `/notes` | popup; Home and chats | Inbox, Project and Global lists; a detail; an edit step; a Done step after a write | [notes.md](notes.md); the detail of a note the model proposed shows `from your words: <quote>`; an edit is a native-prompt text step or the `$EDITOR` hatch, because a popup has no free-text field of its own. Keys: Inbox `[a]` accept (a global proposal behind an armed `Enter` line), `[n]` dismiss, `[e]` edit; Project and Global `[p]` pin or unpin, `[k]` keep, `[e]` edit, `[m]` move (an armed line), `[d]` or `Delete` delete (an armed `Enter` line, never a single key), `[x]` export this scope, the letter `/workflows` uses for export |
+| `/notes` | popup; Home and chats | Inbox, Project and Global lists; a detail; an edit step; a Done step after a write | [notes.md](notes.md); the detail of a note the model proposed shows `from your words: <quote>`; an edit is a native-prompt text step or the `$EDITOR` hatch, because that flow uses the native text editor. Keys: Inbox `[a]` accept (a global proposal behind an armed `Enter` line), `[n]` dismiss, `[e]` edit; Project and Global `[p]` pin or unpin, `[k]` keep, `[e]` edit, `[m]` move (an armed line), `[d]` or `Delete` delete (an armed `Enter` line, never a single key), `[x]` export this scope, the letter `/workflows` uses for export |
 | `/skills` | popup; Home and chats | two lists (Skills, Rules; `←/→`), a detail and an approval step | [skills.md](skills.md); `Enter` opens the detail and **never puts text in the prompt**, in a chat `[u]` uses a skill now, `[d]` deactivates an active one, `[a]` approves a project skill or rule that is not approved (a step answered by `Ctrl+Y` alone) and `[c]` copies; `[t]` does nothing there; a popup never sends; **on the Home it is read-only**: `[u]`, `[d]` and `[a]` are absent (all three are chat-only) |
 | `/init` | popup; Home | `Check · Confirm · AGENTS.md · Done` when the skeleton is offered, else unchanged | [commands.md](commands.md#init-and-doctor) |
 | `/permissions` | popup | its three added sections, in one list, and the line `Reviewer: off`, `Reviewer: shadow` or `Reviewer: on · <model>` with, when it is not `off`, two plain sentences of risk and how to turn it off (the words are [command-permissions.md](command-permissions.md)'s) | [command-permissions.md](command-permissions.md#permissions-kinds-tools-and-decisions) |

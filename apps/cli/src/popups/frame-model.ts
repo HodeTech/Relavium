@@ -330,6 +330,7 @@ export interface PopupBodyState {
   readonly offset: number;
   /** The filter's text, when the step has a filter line (`undefined` ⇒ no filter line). */
   readonly filter?: string | undefined;
+  readonly integerEntry?: true | undefined;
   /** The chosen option of a form's tabs (absent ⇒ the first). */
   readonly tab?: number | undefined;
 }
@@ -962,7 +963,13 @@ export function popupBody(
   const width = geometry.innerWidth;
   const lines: SheetLine[] = [];
   if (state.filter !== undefined)
-    lines.push(bodyLine('row', `Filter: ${popupText(state.filter)}${glyph('caret')}`, width));
+    lines.push(
+      bodyLine(
+        'row',
+        `${state.integerEntry === true ? 'Value' : 'Filter'}: ${popupText(state.filter)}${glyph('caret')}`,
+        width,
+      ),
+    );
   const room = Math.max(1, geometry.bodyRows - lines.length);
   switch (content.kind) {
     case 'loading': {

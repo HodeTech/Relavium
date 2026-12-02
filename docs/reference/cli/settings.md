@@ -1,0 +1,44 @@
+# Operator settings
+
+[ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md)
+adds `/settings` to the Home and both interactive chats. Open it with the
+palette or type `/settings`. In a chat, open it between turns. A section name
+opens that section directly, for example `/settings limits`.
+
+| Section name | What you can do |
+| --- | --- |
+| `models` | Open the existing model, mode, effort and permissions views. The Home sets startup effort through Models. |
+| `limits` | Set session turns, tool rounds per task, the continue checkpoint, and the separate no-progress correction count. |
+| `context` | Choose instruction and rule loading, Skills, Notes capture, and Undo coverage and retention. |
+| `terminal` | Set the alternate screen, mouse reporting, copy on select, the Home banner and the attention bell. |
+| `requests` | Set prompt caching and automatic catalog refresh when listing models from the shell. |
+| `install` | On the Home, inspect the selected config, installation and discovered repository files. |
+
+Use the arrows and `Enter` to open a section. Press `/` for search or
+`f` for the full operator config path. `Enter` changes a switch or
+opens a value editor. An integer editor shows the allowed range. Type a
+value, use the arrows to adjust it, or press `Esc` to discard the draft.
+Use `d` to reset a saved value. A switch or accepted value is saved to the
+selected config one setting at a time. The popup stays open and shows the
+result. Where a change needs confirmation, read the effect and press
+`Ctrl+Y`. This covers the consent-sensitive settings and writes that
+would reformat a manually edited file.
+
+The three optional turn limits are Off by default. Setting one to Off
+removes the operator value. A repository or agent can still provide a
+limit. A lower operator cap can conflict with an existing setting in
+another repository. Chats show the saved operator value and the live
+driver's limit separately. Start a new chat, reopen one or rebuild its
+driver to use updated turn limits. See
+[config precedence and limits](../contracts/config-spec.md#chat-limits) and
+[authored agent limits](../contracts/agent-yaml-spec.md#turn-limits).
+Terminal preferences marked for the next start use the invocation flags
+when Relavium next starts.
+
+The target defaults to the operator's `~/.relavium/config.toml`. When
+`--config` is supplied the selected file is read and edited. Discovered
+project and workspace layers are read-only. If the operator file changes
+while a save is pending, the popup refuses that save and shows how to retry.
+The file can still be edited by another program in the interval between
+the final check and atomic rename. For configuration, defaults and
+publication outcomes, see the [operator config contract](../contracts/config-spec.md).

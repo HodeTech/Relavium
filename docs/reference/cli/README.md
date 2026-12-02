@@ -10,6 +10,7 @@ Part of [reference/](../README.md).
 
 | File | Reference |
 |------|-----------|
+| [settings.md](settings.md) | The operator preferences popup, its controls, saved and effective values, and config targets. |
 | [commands.md](commands.md) | The full `relavium` command surface (run, chat, chat-resume/list/export, agent run, list, create, import, export, logs, gate, init, provider) plus interactive TUI vs CI JSON mode. |
 | [home.md](home.md) | The bare-invocation interactive **Home** — the TTY gate, indexed management strip and openable recent sessions over `history.db`, native provider/project setup, the Home↔chat mode machine + keymap, bracketed paste, the min-terminal degrade, and the signal/exit-code lifecycle (ADR-0054 / ADR-0122). |
 | [chat-session.md](chat-session.md) | The `relavium chat` agent-session REPL — entry, agent/model selection, the multi-turn loop, streaming, tool availability, the `--json` session-event stream, and exit code 4. |
