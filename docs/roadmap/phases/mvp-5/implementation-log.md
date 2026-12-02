@@ -2210,6 +2210,20 @@ can retry its own preparation if a shared preparer was cancelled. The
 refreshed runner report includes installation and selection facts and the
 closed stock Git verification outcome.
 
+The [diagnostic matrix](https://github.com/HodeTech/Relavium/actions/runs/46828190413)
+identified `source-route` on hosted macOS. The system selector is explicit.
+The selected Xcode bundle and Git file are installed by the runner account,
+while the local Xcode is owned by root. A system-selected application under
+`/Applications` can use the operator-owned source route with the same
+descriptor proof, checked private copy and Apple signature requirement. The
+selection and the rest of the system route retain their existing proof.
+
+The same diagnostic run retained 200 warm `true` pairs on each hosted macOS
+leg. Added dispatch p95 was 32.27 ms on macOS 15 ARM64, 68.41 ms on macOS 15
+Intel and 39.57 ms on macOS 26 ARM64. These are dispatch measurements with
+incomplete Git rows. They establish the need for full G3 measurement on the
+pinned tree before any macOS activation.
+
 | Gate | What completes platform acceptance |
 |---|---|
 | G1 | Complete the containment corpus on each required capability profile with valid controls. |

@@ -34,8 +34,17 @@ function refusal(reason = 'unverified-profile'): ConfinementToolchainUnavailable
 }
 
 /** Raw POSIX permissions for the operator-installed application anchor and its sealed child route. */
-function trustedEntry(path: string, info: BigIntStats, isFile: boolean): boolean {
-  if (info.uid !== 0n) return false;
+function trustedEntry(
+  path: string,
+  info: BigIntStats,
+  isFile: boolean,
+  selectedApp?: string,
+): boolean {
+  const installedByOperator =
+    selectedApp !== undefined &&
+    isWithinFsRoot(selectedApp, path) &&
+    info.uid === BigInt(process.getuid?.() ?? -1);
+  if (info.uid !== 0n && !installedByOperator) return false;
   if (isFile)
     return info.isFile() && (info.mode & 0o6111n) === 0o111n && (info.mode & 0o022n) === 0n;
   // macOS gives the root-owned /Applications directory to the admin group (80).
@@ -47,11 +56,14 @@ function trustedEntry(path: string, info: BigIntStats, isFile: boolean): boolean
   );
 }
 
-async function captureRoute(executable: string): Promise<readonly RouteEntry[]> {
+async function captureRoute(
+  executable: string,
+  selectedApp: string | undefined,
+): Promise<readonly RouteEntry[]> {
   const entries: RouteEntry[] = [];
   for (let path = executable; ; path = dirname(path)) {
     const info = await lstat(path, { bigint: true });
-    if (!trustedEntry(path, info, path === executable)) throw refusal('source-route');
+    if (!trustedEntry(path, info, path === executable, selectedApp)) throw refusal('source-route');
     entries.push({ path, info });
     if (path === '/') return entries;
   }
@@ -77,16 +89,24 @@ function sameFile(before: BigIntStats, after: BigIntStats): boolean {
   );
 }
 
-function recheckRoute(route: readonly RouteEntry[], executable: string): void {
+function recheckRoute(
+  route: readonly RouteEntry[],
+  executable: string,
+  selectedApp: string | undefined,
+): void {
   for (const { path, info } of route) {
     const current = lstatSync(path, { bigint: true });
     const isFile = path === executable;
     if (
-      !trustedEntry(path, current, isFile) ||
+      !trustedEntry(path, current, isFile, selectedApp) ||
       !(isFile ? sameFile(info, current) : sameIdentity(info, current))
     )
       throw refusal();
   }
+}
+
+function applicationRoot(developer: string): string | undefined {
+  return developer.startsWith('/Applications/') ? dirname(dirname(developer)) : undefined;
 }
 
 function selectionReceipt(expected: string): string {
@@ -96,9 +116,7 @@ function selectionReceipt(expected: string): string {
     if (path === '/') break;
   }
   const info = lstatSync(selectionLink, { bigint: true });
-  const selectedApp = expected.startsWith('/Applications/')
-    ? dirname(dirname(expected))
-    : undefined;
+  const selectedApp = applicationRoot(expected);
   const target = info.isSymbolicLink() ? readlinkSync(selectionLink) : undefined;
   if (
     !info.isSymbolicLink() ||
@@ -202,11 +220,14 @@ export function createMacDeveloperToolVerifier() {
       throw refusal();
     // An explicit selection receipt is mandatory. Absence can choose a different default Xcode.
     const link = selectionReceipt(selected);
+    const selectedApp = applicationRoot(selected);
     const stage = async (): Promise<DeveloperTool> => {
       let directory: string | undefined;
       try {
         const executable = join(selected, 'usr', 'bin', 'git');
-        const route = await captureRoute(executable);
+        // A root-selected Xcode bundle can belong to the operator. Its source version is
+        // checked through the descriptor, and only the Apple-signed private image can run.
+        const route = await captureRoute(executable, selectedApp);
         const source = route[0]?.info;
         if (source === undefined || (await lookup.findGit()) !== executable)
           throw refusal('resolver-target');
@@ -230,7 +251,7 @@ export function createMacDeveloperToolVerifier() {
                 if (!(path === image ? sameFile(info, current) : sameIdentity(info, current)))
                   throw refusal('private-route-changed');
               }
-              recheckRoute(route, executable);
+              recheckRoute(route, executable, selectedApp);
             } catch (cause) {
               if (cause instanceof ConfinementToolchainUnavailableError) throw cause;
               throw new ConfinementToolchainUnavailableError('The macOS developer tool changed.', {
