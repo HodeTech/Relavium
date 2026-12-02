@@ -1,15 +1,18 @@
-import { constants, lstatSync, type BigIntStats } from 'node:fs';
+import { constants, lstatSync, readlinkSync, type BigIntStats } from 'node:fs';
+import { createHash } from 'node:crypto';
 import {
   lstat,
   mkdir,
   open,
   opendir,
   readFile,
+  readlink,
   rm,
+  symlink,
   type FileHandle,
   writeFile,
 } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 
 import type { AbortSignalLike } from '@relavium/shared';
 
@@ -45,19 +48,28 @@ interface FileVersion {
   readonly birthtimeNs: bigint;
   readonly mtimeNs: bigint;
   readonly ctimeNs: bigint;
+  readonly nlink: bigint;
 }
 
-interface WorktreeEntry {
-  readonly type: 'file' | 'directory';
+type WorktreeEntry = {
   readonly version: FileVersion;
   readonly visible: LinuxVisibleEntry;
-}
+} & (
+  | { readonly type: 'file' }
+  | { readonly type: 'directory' }
+  | {
+      readonly type: 'link';
+      readonly spelling: string;
+      readonly resolved: string;
+    }
+);
 
 export interface LinuxLowerTree {
   readonly source: string;
   readonly directory: string;
   readonly entries: ReadonlyMap<string, WorktreeEntry>;
   readonly excluded: (absolutePath: string) => boolean;
+  readonly dependencyRoots: readonly string[];
 }
 
 export type LinuxOverlayChange =
@@ -92,7 +104,8 @@ export function sameLinuxFileVersion(a: FileVersion, b: FileVersion): boolean {
     a.gid === b.gid &&
     a.birthtimeNs === b.birthtimeNs &&
     a.mtimeNs === b.mtimeNs &&
-    a.ctimeNs === b.ctimeNs
+    a.ctimeNs === b.ctimeNs &&
+    a.nlink === b.nlink
   );
 }
 
@@ -121,8 +134,9 @@ async function readExact(
   path: FileHandle,
   before: BigIntStats,
   inspect?: (fd: number) => boolean,
+  fileLimit = MAX_FILE_BYTES,
 ): Promise<Buffer> {
-  if (before.size > MAX_FILE_BYTES || before.nlink !== 1n) throw unverified();
+  if (before.size > fileLimit || (inspect !== undefined && before.nlink !== 1n)) throw unverified();
   const size = Number(before.size);
   const contents = Buffer.alloc(size + 1);
   // The held O_PATH descriptor has already established this is a regular file.
@@ -136,8 +150,7 @@ async function readExact(
       offset += bytesRead;
     }
     const after = await handle.stat({ bigint: true });
-    if (offset !== size || !sameLinuxFileVersion(before, after) || after.nlink !== 1n)
-      throw unverified();
+    if (offset !== size || !sameLinuxFileVersion(before, after)) throw unverified();
     return contents.subarray(0, size);
   } finally {
     await handle.close();
@@ -149,11 +162,14 @@ interface WalkOptions {
   readonly excludes?: (path: string) => boolean;
   readonly authorize?: (info: BigIntStats) => boolean;
   readonly fileBatch?: number;
+  readonly fileLimit?: (path: string) => number;
+  readonly acceptsShared?: (path: string) => boolean;
+  readonly link?: (path: string, info: BigIntStats, spelling: string) => void;
   readonly directory: (path: string, info: BigIntStats, handle: FileHandle) => void | Promise<void>;
   readonly file: (path: string, handle: FileHandle, info: BigIntStats) => void | Promise<void>;
 }
 
-/** Walk from held directory descriptors. Special files and symbolic links have no authority here. */
+/** Walk from held directories. Capture an allowed alias as bytes without traversing it. */
 async function walk(root: string, options: WalkOptions): Promise<void> {
   if (process.platform !== 'linux' || (process.arch !== 'x64' && process.arch !== 'arm64'))
     throw unverified();
@@ -174,22 +190,42 @@ async function walk(root: string, options: WalkOptions): Promise<void> {
       const loadChild = async (
         name: string,
         childPath: string,
-        directory: boolean,
+        kind: 'directory' | 'file' | 'link',
       ): Promise<void> => {
         throwIfAborted(options.signal, 'Confinement workspace verification cancelled.');
         const child = await open(join(anchored, name), LINUX_OPEN_PATH);
         try {
           if ((await mountId(child)) !== mount) throw unverified();
-          if (directory) {
+          if (kind === 'directory') {
             await visit(child, childPath, depth + 1);
             return;
           }
           const info = await child.stat({ bigint: true });
+          if (kind === 'link') {
+            if (
+              !info.isSymbolicLink() ||
+              info.dev !== device ||
+              info.nlink !== 1n ||
+              info.size === 0n ||
+              info.size > 4096 ||
+              options.link === undefined
+            )
+              throw unverified();
+            const spelling = await readlink(join(anchored, name));
+            if (
+              Buffer.byteLength(spelling) !== Number(info.size) ||
+              spelling.includes('\uFFFD') ||
+              !sameLinuxFileVersion(info, await lstat(join(anchored, name), { bigint: true }))
+            )
+              throw unverified();
+            options.link(childPath, info, spelling);
+            return;
+          }
           if (
             !info.isFile() ||
             info.dev !== device ||
-            info.nlink !== 1n ||
-            info.size > MAX_FILE_BYTES ||
+            (info.nlink !== 1n && options.acceptsShared?.(childPath) !== true) ||
+            info.size > (options.fileLimit?.(childPath) ?? MAX_FILE_BYTES) ||
             options.authorize?.(info) === false
           )
             throw unverified();
@@ -204,7 +240,7 @@ async function walk(root: string, options: WalkOptions): Promise<void> {
       const flush = async (): Promise<void> => {
         if (batch.length === 0) return;
         const results = await Promise.allSettled(
-          batch.splice(0).map(({ name, path }) => loadChild(name, path, false)),
+          batch.splice(0).map(({ name, path }) => loadChild(name, path, 'file')),
         );
         for (const result of results) {
           if (result.status === 'rejected') throw result.reason;
@@ -216,14 +252,13 @@ async function walk(root: string, options: WalkOptions): Promise<void> {
         if (++entries > MAX_ENTRIES || entry.name.includes('\uFFFD')) throw unverified();
         const childPath = path === '' ? entry.name : `${path}/${entry.name}`;
         if (options.excludes?.(childPath) === true) continue;
-        if (!entry.isDirectory() && !entry.isFile()) throw unverified();
-        if (entry.isDirectory()) {
+        if (entry.isDirectory() || (entry.isSymbolicLink() && options.link !== undefined)) {
           await flush();
-          await loadChild(entry.name, childPath, true);
-        } else {
+          await loadChild(entry.name, childPath, entry.isDirectory() ? 'directory' : 'link');
+        } else if (entry.isFile()) {
           batch.push({ name: entry.name, path: childPath });
           if (batch.length === batchLimit) await flush();
-        }
+        } else throw unverified();
       }
       await flush();
       if (!sameLinuxFileVersion(before, await handle.stat({ bigint: true }))) throw unverified();
@@ -234,6 +269,54 @@ async function walk(root: string, options: WalkOptions): Promise<void> {
   }
 }
 
+function dependencyPath(path: string): boolean {
+  return path.split('/').includes('node_modules');
+}
+
+function dependencyTarget(
+  path: string,
+  spelling: string,
+  links: ReadonlyMap<string, { readonly spelling: string }>,
+  entries: ReadonlyMap<string, WorktreeEntry>,
+  protects: (path: string) => boolean,
+): string {
+  const base = path.split('/').slice(0, -1);
+  let parts = spelling.split('/');
+  let hops = 0;
+  let components = 0;
+  if (posix.isAbsolute(spelling)) throw unverified();
+  while (parts.length !== 0) {
+    const part = parts.shift();
+    if (++components > 512) throw unverified();
+    if (part === '.' || part === '') continue;
+    if (part === '..') {
+      if (base.pop() === undefined) throw unverified();
+      continue;
+    }
+    if (part === undefined) throw unverified();
+    const candidate = [...base, part].join('/');
+    if (protects(candidate)) throw unverified();
+    const alias = links.get(candidate);
+    if (alias !== undefined) {
+      if (++hops > 40 || posix.isAbsolute(alias.spelling)) throw unverified();
+      parts = [...alias.spelling.split('/'), ...parts];
+      continue;
+    }
+    const entry = entries.get(candidate);
+    if (entry === undefined || (parts.length !== 0 && entry.type !== 'directory'))
+      throw unverified();
+    base.push(part);
+  }
+  const target = base.join('/');
+  if (target === '' || protects(target)) throw unverified();
+  return target;
+}
+
+interface LowerTreeOptions {
+  readonly protects?: (path: string) => boolean;
+  readonly fileLimit?: (path: string) => number;
+}
+
 /** Capture private standard files, so a child never writes back through an alias to the source. */
 export async function prepareLinuxLowerTree(
   source: string,
@@ -241,36 +324,138 @@ export async function prepareLinuxLowerTree(
   signal?: AbortSignalLike,
   excludes?: (absolutePath: string) => boolean,
   authorize?: (info: BigIntStats) => boolean,
+  options?: LowerTreeOptions,
 ): Promise<LinuxLowerTree> {
   const excluded = (absolutePath: string): boolean =>
     isSensitiveReadPath(absolutePath) || excludes?.(absolutePath) === true;
   if (excluded(source)) throw unverified();
+  const protects = options?.protects;
   const entries = new Map<string, WorktreeEntry>();
+  const aliases = new Map<string, { version: BigIntStats; spelling: string }>();
+  const shared = new Map<string, BigIntStats>();
+  const dependencies: string[] = [];
+  const write = async (path: string, version: BigIntStats, contents: Buffer): Promise<void> => {
+    const target = join(directory, path);
+    await writeFile(target, contents, {
+      flag: 'wx',
+      mode: (version.mode & 0o111n) === 0n ? 0o600 : 0o700,
+    });
+    const visible = visibleLinuxEntry('f', await lstat(target, { bigint: true }), contents);
+    entries.set(path, { type: 'file', version, visible });
+  };
   await mkdir(directory, { mode: 0o700 });
   try {
     await walk(source, {
       signal,
       excludes: (path) => excluded(join(source, path)),
       ...(authorize === undefined ? {} : { authorize }),
+      ...(options?.fileLimit === undefined ? {} : { fileLimit: options.fileLimit }),
+      ...(protects === undefined
+        ? {}
+        : {
+            acceptsShared: (path: string) => !protects(path),
+            link: (path: string, version: BigIntStats, spelling: string) => {
+              if (
+                !dependencyPath(path) ||
+                posix.basename(path) === 'node_modules' ||
+                protects(path)
+              )
+                throw unverified();
+              aliases.set(path, { version, spelling });
+            },
+          }),
       fileBatch: 8,
       directory: async (path, version) => {
         const target = join(directory, path);
         if (path !== '') await mkdir(target, { mode: 0o700 });
         const visible = visibleLinuxEntry('d', await lstat(target, { bigint: true }));
         entries.set(path, { type: 'directory', version, visible });
+        if (
+          protects !== undefined &&
+          posix.basename(path) === 'node_modules' &&
+          !dependencies.some((root) => path.startsWith(`${root}/`))
+        ) {
+          if (dependencies.length >= 64) throw unverified();
+          dependencies.push(path);
+        }
       },
       file: async (path, handle, version) => {
-        const contents = await readExact(handle, version);
-        const target = join(directory, path);
-        await writeFile(target, contents, {
-          flag: 'wx',
-          mode: (version.mode & 0o111n) === 0n ? 0o600 : 0o700,
-        });
-        const visible = visibleLinuxEntry('f', await lstat(target, { bigint: true }), contents);
-        entries.set(path, { type: 'file', version, visible });
+        if (version.nlink !== 1n) shared.set(path, version);
+        else
+          await write(
+            path,
+            version,
+            await readExact(handle, version, undefined, options?.fileLimit?.(path)),
+          );
       },
     });
-    return { source, directory, entries, excluded };
+    if (shared.size !== 0 && protects !== undefined) {
+      const inode = (version: FileVersion): string => `${version.dev}:${version.ino}`;
+      const counts = new Map<string, number>();
+      const dependencyInodes = new Set<string>();
+      const needed = new Set<string>(shared.keys());
+      for (const [path, version] of shared) {
+        const id = inode(version);
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+        if (dependencyPath(path)) dependencyInodes.add(id);
+        for (let parent = posix.dirname(path); parent !== '.'; parent = posix.dirname(parent))
+          needed.add(parent);
+      }
+      // A separately admitted workspace file can vouch for identical dependency bytes.
+      const witnesses = new Map<string, string>();
+      for (const [path, entry] of entries) {
+        if (entry.type === 'file' && !protects(path) && !dependencyPath(path))
+          witnesses.set(entry.visible[4], path);
+      }
+      for (const [path, version] of shared) {
+        const id = inode(version);
+        if (
+          !dependencyInodes.has(id) ||
+          (!dependencyPath(path) && BigInt(counts.get(id) ?? 0) !== version.nlink)
+        )
+          throw unverified();
+      }
+      await walk(source, {
+        signal,
+        excludes: (path) => !needed.has(path),
+        acceptsShared: (path) => shared.has(path),
+        directory: (path, version) => {
+          const prior = entries.get(path);
+          if (prior?.type !== 'directory' || !sameLinuxFileVersion(prior.version, version))
+            throw unverified();
+        },
+        file: async (path, handle, version) => {
+          const prior = shared.get(path);
+          if (prior === undefined || !sameLinuxFileVersion(prior, version)) throw unverified();
+          const bytes = await readExact(handle, version);
+          if (BigInt(counts.get(inode(version)) ?? 0) === version.nlink) {
+            await write(path, version, bytes);
+          } else {
+            const witness = witnesses.get(createHash('sha256').update(bytes).digest('hex'));
+            if (witness === undefined) throw unverified();
+            const independent = await readFile(join(directory, witness));
+            if (!bytes.equals(independent)) throw unverified();
+            await write(path, version, independent);
+          }
+        },
+      });
+      if ([...shared.keys()].some((path) => !entries.has(path))) throw unverified();
+    }
+    for (const [path, { version, spelling }] of aliases) {
+      if (protects === undefined) throw unverified();
+      const resolved = dependencyTarget(path, spelling, aliases, entries, protects);
+      const target = join(directory, path);
+      await symlink(spelling, target);
+      const stat = await lstat(target, { bigint: true });
+      entries.set(path, {
+        type: 'link',
+        version,
+        spelling,
+        resolved,
+        visible: visibleLinuxEntry('l', stat, Buffer.from(JSON.stringify([spelling, resolved]))),
+      });
+    }
+    return { source, directory, entries, excluded, dependencyRoots: dependencies };
   } catch (cause) {
     await rm(directory, { recursive: true, force: true });
     throw cause;
@@ -312,13 +497,17 @@ export async function matchesLinuxLowerTree(
         break;
       }
       const child = join(anchored, name);
-      if (prior.type === 'file') {
+      if (prior.type !== 'directory') {
         const info = lstatSync(child, { bigint: true });
-        if (!info.isFile() || info.nlink !== 1n) {
+        if (
+          prior.type === 'file'
+            ? !info.isFile()
+            : !info.isSymbolicLink() || readlinkSync(child) !== prior.spelling
+        ) {
           matches = false;
           break;
         }
-        compare(childPath, 'file', info);
+        compare(childPath, prior.type, info);
       } else {
         const descriptor = await open(child, LINUX_OPEN_PATH);
         try {
@@ -372,7 +561,9 @@ export async function inspectLinuxUpperTree(
   let outputBytes = 0;
   let rootTimesChanged = false;
   const protectedOutput = (path: string): boolean =>
-    protects(path) || lower.excluded(join(lower.source, path));
+    protects(path) ||
+    lower.excluded(join(lower.source, path)) ||
+    lower.dependencyRoots.some((root) => path === root || path.startsWith(`${root}/`));
   await walk(upper, {
     signal,
     directory: async (path, before, handle) => {
@@ -420,7 +611,7 @@ export async function inspectLinuxUpperTree(
         version.uid !== expectedRoot.uid ||
         version.gid !== expectedRoot.gid ||
         protectedOutput(path) ||
-        before?.type === 'directory'
+        (before !== undefined && (before.type !== 'file' || before.version.nlink !== 1n))
       )
         throw unverified();
       const expectedMode =

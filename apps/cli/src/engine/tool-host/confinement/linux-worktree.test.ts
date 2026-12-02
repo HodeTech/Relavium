@@ -1,4 +1,15 @@
-import { lstat, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import {
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readlink,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -79,6 +90,50 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     await expect(readFile(join(source, 'source.txt'), 'utf8')).resolves.toBe('fixture');
     await writeFile(join(source, 'source.txt'), 'operator');
     await expect(matchesLinuxLowerTree(tree)).resolves.toBe(false);
+  });
+
+  it('recreates a dependency alias and copies independently admitted bytes to an unshared inode', async () => {
+    const dependency = join(source, 'node_modules', '.pnpm', 'fixture');
+    await mkdir(dependency, { recursive: true });
+    const stored = join(fixture, 'stored');
+    await writeFile(stored, 'fixture');
+    await link(stored, join(dependency, 'index.cjs'));
+    await symlink('.pnpm/fixture', join(source, 'node_modules', 'fixture'));
+    const tree = await prepareLinuxLowerTree(source, lower, undefined, undefined, undefined, {
+      protects: () => false,
+    });
+    expect(tree.dependencyRoots).toEqual(['node_modules']);
+    await expect(readlink(join(lower, 'node_modules', 'fixture'))).resolves.toBe('.pnpm/fixture');
+    await expect(
+      readFile(join(lower, 'node_modules', 'fixture', 'index.cjs'), 'utf8'),
+    ).resolves.toBe('fixture');
+    const captured = await lstat(join(lower, 'node_modules', 'fixture', 'index.cjs'));
+    expect(captured.nlink).toBe(1);
+    expect(captured.ino).not.toBe((await lstat(stored)).ino);
+    await expect(matchesLinuxLowerTree(tree)).resolves.toBe(true);
+    await writeFile(stored, 'changed');
+    await expect(matchesLinuxLowerTree(tree)).resolves.toBe(false);
+  });
+
+  it('refuses a shared dependency without admitted bytes and an alias to an excluded input', async () => {
+    const modules = join(source, 'node_modules');
+    await mkdir(modules);
+    const stored = join(fixture, 'stored');
+    await writeFile(stored, 'authority missing');
+    await link(stored, join(modules, 'shared.cjs'));
+    const prepare = () =>
+      prepareLinuxLowerTree(
+        source,
+        lower,
+        undefined,
+        (path) => path === join(source, 'source.txt'),
+        undefined,
+        { protects: () => false },
+      );
+    await expect(prepare()).rejects.toThrow('could not be verified');
+    await rm(join(modules, 'shared.cjs'));
+    await symlink('../source.txt', join(modules, 'alias'));
+    await expect(prepare()).rejects.toThrow('could not be verified');
   });
 
   it('refuses output to a protected file before constructing a publishable plan', async () => {

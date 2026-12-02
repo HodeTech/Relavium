@@ -2,6 +2,7 @@ import type { AbortSignalLike } from '@relavium/shared';
 
 /** The host refused the installed runtime before entering a confined child. */
 export class LinuxToolchainUnavailableError extends Error {}
+export class LinuxWorkspaceUnavailableError extends LinuxToolchainUnavailableError {}
 
 const UNAVAILABLE = {
   platform: 'this platform has no supported confinement',

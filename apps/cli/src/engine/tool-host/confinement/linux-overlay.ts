@@ -34,6 +34,7 @@ export function linuxOverlayArgs(
   command: { readonly executable: string; readonly args: readonly string[]; readonly cwd: string },
   readOnlyLayers?: readonly [number, number, number],
   runtimeAlias?: LinuxRuntimeAlias,
+  dependencies: readonly LinuxRuntimeMount[] = [],
 ): string[] {
   const { workspace, lower, upper, work, scratch } = layout;
   const storage = [lower, upper, work, scratch];
@@ -79,6 +80,17 @@ export function linuxOverlayArgs(
       throw new Error('The Linux confinement protected path could not be verified.');
     return ['--ro-bind', join(lower, path), join(workspace, path)];
   });
+  const dependencyPaths = dependencies.flatMap(({ path, fd }) => {
+    if (
+      !isWithinFsRoot(workspace, path) ||
+      path === workspace ||
+      !path.endsWith('/node_modules') ||
+      !Number.isSafeInteger(fd) ||
+      fd < 4
+    )
+      throw new Error('The Linux confinement dependency path could not be verified.');
+    return ['--ro-bind-fd', String(fd), path];
+  });
 
   return [
     '--json-status-fd',
@@ -121,6 +133,7 @@ export function linuxOverlayArgs(
           LINUX_OBSERVER_MOUNTS.work,
         ]
       : ['--bind', scratch, scratch, ...protectedPaths]),
+    ...dependencyPaths,
     '--remount-ro',
     '/',
     '--chdir',

@@ -6,29 +6,66 @@ import { join, relative } from 'node:path';
 import { byCodeUnit, type AbortSignalLike } from '@relavium/shared';
 
 import { throwIfAborted } from '../errors.js';
-import { LINUX_MOUNT_CHECKS, type LinuxMountReceipt } from './linux-observation.js';
+import {
+  LINUX_MOUNT_CHECKS,
+  LINUX_VIEW_LIMITS,
+  type LinuxMountReceipt,
+} from './linux-observation.js';
 import { prepareLinuxLowerTree, sameLinuxFileVersion } from './linux-worktree.js';
 
-export const LINUX_NPM_DIRECTORY = '/usr/local/lib/node_modules/npm';
-export const LINUX_NPM_ENTRY = `${LINUX_NPM_DIRECTORY}/bin/npm-cli.js`;
 export const LINUX_NPM_LAUNCHER = '/usr/local/bin/npm';
 export const LINUX_NPM_ENV = '/usr/bin/env';
 
-const RUNTIME_ROOT_ENTRIES = new Set(['bin', 'lib', 'node_modules', 'package.json']);
+export interface LinuxPackageProfile {
+  readonly name: 'npm' | 'pnpm';
+  readonly directory: string;
+  readonly entry: string;
+  readonly launcher: string;
+  readonly roots: ReadonlySet<string>;
+  readonly inventories: ReadonlyMap<string, string>;
+  readonly accepts: (args: readonly string[]) => boolean;
+  readonly fileLimit?: (path: string) => number;
+}
+
 // Measured installed packages. Each inventory covers names, kinds, executable bits and content.
-const NPM_RUNTIME_INVENTORIES = new Map([
-  ['10.5.1', '5854b0135fd2a983666e373eae89061f38fb163ef83124eb071c7d2b2fbb6a9b'],
-  ['10.9.2', '9d9c503446ed26a7fe2373f433dbb29973028b4ca12f9fe198ae07c9576225a7'],
-  ['10.9.8', '60a0a70dacb2d8db7957b840fb672a4dcc35509c9b571b92df886d6c0c2b6406'],
-  ['11.19.1', 'e1b4f7f5b96545bda4ea8de26d5ccd4b825b9ac436b62888d3ebfc5f43848f23'],
-]);
+export const LINUX_PACKAGE_PROFILES: readonly LinuxPackageProfile[] = [
+  {
+    name: 'npm',
+    directory: '/usr/local/lib/node_modules/npm',
+    entry: '/usr/local/lib/node_modules/npm/bin/npm-cli.js',
+    launcher: LINUX_NPM_LAUNCHER,
+    roots: new Set(['bin', 'lib', 'node_modules', 'package.json']),
+    inventories: new Map([
+      ['10.5.1', '5854b0135fd2a983666e373eae89061f38fb163ef83124eb071c7d2b2fbb6a9b'],
+      ['10.9.2', '9d9c503446ed26a7fe2373f433dbb29973028b4ca12f9fe198ae07c9576225a7'],
+      ['10.9.8', '60a0a70dacb2d8db7957b840fb672a4dcc35509c9b571b92df886d6c0c2b6406'],
+      ['11.19.1', 'e1b4f7f5b96545bda4ea8de26d5ccd4b825b9ac436b62888d3ebfc5f43848f23'],
+    ]),
+    accepts: (args) => args.length === 1 && args[0] === 'test',
+  },
+  {
+    name: 'pnpm',
+    directory: '/usr/local/lib/node_modules/pnpm',
+    entry: '/usr/local/lib/node_modules/pnpm/bin/pnpm.cjs',
+    launcher: '/usr/local/bin/pnpm',
+    roots: new Set(['bin', 'dist', 'package.json']),
+    inventories: new Map([
+      ['9.12.3', '63783911060ad4e882fdb285a545b78e881c798a4d91d36bdc4cacd0c096466c'],
+    ]),
+    accepts: (args) =>
+      (args.length === 1 && args[0] === 'test') ||
+      (args.length === 2 && args[0] === 'run' && (args[1] === 'lint' || args[1] === 'typecheck')),
+    fileLimit: (path) =>
+      path === 'dist/pnpm.cjs' ? 16 * 1024 * 1024 : LINUX_VIEW_LIMITS.fileBytes,
+  },
+];
 const SOURCE_BATCH = 64;
 const PREPARATION_MS = 3_000;
 const OPEN_DIRECTORY = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 
-export class LinuxNpmRuntimeChangedError extends Error {
+export class LinuxPackageRuntimeChangedError extends Error {
   constructor() {
-    super('The installed npm runtime has changed.');
+    super('The installed package runtime has changed.');
   }
 }
 
@@ -36,10 +73,10 @@ export function rootOwnedRuntime(info: BigIntStats): boolean {
   return info.uid === 0n && (info.mode & 0o022n) === 0n;
 }
 
-export async function hasLinuxNpmProfile(): Promise<boolean> {
+export async function hasLinuxPackageProfile(profile: LinuxPackageProfile): Promise<boolean> {
   const maxBytes = 32 * 1024;
   const handle = await open(
-    join(LINUX_NPM_DIRECTORY, 'package.json'),
+    join(profile.directory, 'package.json'),
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   );
   try {
@@ -57,57 +94,61 @@ export async function hasLinuxNpmProfile(): Promise<boolean> {
       typeof manifest === 'object' &&
       manifest !== null &&
       'name' in manifest &&
-      manifest.name === 'npm' &&
+      manifest.name === profile.name &&
       'version' in manifest &&
       typeof manifest.version === 'string' &&
-      NPM_RUNTIME_INVENTORIES.has(manifest.version)
+      profile.inventories.has(manifest.version)
     );
   } finally {
     await handle.close();
   }
 }
 
-function excludes(path: string): boolean {
-  const [top] = relative(LINUX_NPM_DIRECTORY, path).split('/');
+function excludes(profile: LinuxPackageProfile, path: string): boolean {
+  const [top] = relative(profile.directory, path).split('/');
   return (
-    (top !== '' && (top === undefined || !RUNTIME_ROOT_ENTRIES.has(top))) ||
+    (top !== '' && (top === undefined || !profile.roots.has(top))) ||
     path.split('/').some((part) => part.startsWith('.'))
   );
 }
 
 /** Capture a private runtime from the fixed root-owned installation. */
-export async function prepareLinuxNpmRuntime(anchor: string) {
-  const location = await mkdtemp(join(anchor, 'linux-npm-'));
+export async function prepareLinuxPackageRuntime(anchor: string, profile: LinuxPackageProfile) {
+  const location = await mkdtemp(join(anchor, `linux-${profile.name}-`));
   const signal = AbortSignal.timeout(PREPARATION_MS);
   try {
     const tree = await prepareLinuxLowerTree(
-      LINUX_NPM_DIRECTORY,
-      join(location, 'npm'),
+      profile.directory,
+      join(location, profile.name),
       signal,
-      excludes,
+      (path) => excludes(profile, path),
       rootOwnedRuntime,
+      profile.fileLimit === undefined ? undefined : { fileLimit: profile.fileLimit },
     );
     const inventory = createHash('sha256');
     for (const [path, entry] of [...tree.entries].sort(([a], [b]) => byCodeUnit(a, b))) {
       const executable = entry.type === 'file' && (entry.version.mode & 0o111n) !== 0n;
       inventory.update(JSON.stringify([path, entry.type, executable, entry.visible[4]]) + '\n');
     }
-    if (![...NPM_RUNTIME_INVENTORIES.values()].includes(inventory.digest('hex')))
-      throw new Error('The installed npm package does not match the verified inventory.');
-    const launcher = await readFile(join(tree.directory, 'bin/npm-cli.js'), 'utf8');
+    if (![...profile.inventories.values()].includes(inventory.digest('hex')))
+      throw new Error('The installed package does not match the verified inventory.');
+    const launcher = await readFile(
+      join(tree.directory, relative(profile.directory, profile.entry)),
+      'utf8',
+    );
     if (!launcher.startsWith('#!/usr/bin/env node\n'))
-      throw new Error('The installed npm entry point could not be verified.');
+      throw new Error('The installed package entry point could not be verified.');
     const version = await lstat(tree.directory, { bigint: true });
 
     async function pin(signal?: AbortSignalLike) {
       const source = await open(tree.source, OPEN_DIRECTORY).catch(() => {
-        throw new LinuxNpmRuntimeChangedError();
+        throw new LinuxPackageRuntimeChangedError();
       });
       try {
         const sourceRoot = await source.stat({ bigint: true });
         const rootReceipt = tree.entries.get('');
         if (rootReceipt === undefined || !sameLinuxFileVersion(rootReceipt.version, sourceRoot))
-          throw new LinuxNpmRuntimeChangedError();
+          throw new LinuxPackageRuntimeChangedError();
         const entries = [...tree.entries];
         const base = `/proc/self/fd/${source.fd}`;
         for (let start = 0; start < entries.length; start += SOURCE_BATCH) {
@@ -126,28 +167,28 @@ export async function prepareLinuxNpmRuntime(anchor: string) {
             }),
           );
           if (valid.some((entry) => entry.status === 'rejected' || !entry.value))
-            throw new LinuxNpmRuntimeChangedError();
+            throw new LinuxPackageRuntimeChangedError();
         }
         if (!sameLinuxFileVersion(sourceRoot, await lstat(tree.source, { bigint: true })))
-          throw new LinuxNpmRuntimeChangedError();
+          throw new LinuxPackageRuntimeChangedError();
       } catch (cause) {
         throwIfAborted(signal, 'Confinement check cancelled.');
-        throw cause instanceof LinuxNpmRuntimeChangedError
+        throw cause instanceof LinuxPackageRuntimeChangedError
           ? cause
-          : new LinuxNpmRuntimeChangedError();
+          : new LinuxPackageRuntimeChangedError();
       } finally {
         await source.close();
       }
       throwIfAborted(signal, 'Confinement check cancelled.');
       const handle = await open(tree.directory, OPEN_DIRECTORY).catch(() => {
-        throw new LinuxNpmRuntimeChangedError();
+        throw new LinuxPackageRuntimeChangedError();
       });
       try {
         const info = await handle.stat({ bigint: true });
-        if (!sameLinuxFileVersion(version, info)) throw new LinuxNpmRuntimeChangedError();
+        if (!sameLinuxFileVersion(version, info)) throw new LinuxPackageRuntimeChangedError();
         return {
           handle,
-          receipt: { path: LINUX_NPM_DIRECTORY, dev: String(info.dev), ino: String(info.ino) },
+          receipt: { path: profile.directory, dev: String(info.dev), ino: String(info.ino) },
         };
       } catch (cause) {
         await handle.close();
@@ -164,10 +205,10 @@ export async function prepareLinuxNpmRuntime(anchor: string) {
 
 // Node checks the effective read-only mount within this command's namespace.
 // The shell then replaces itself with the original launcher and its exact argv.
-const CHECK_NPM_MOUNTS =
+const CHECK_LAUNCH_MOUNTS =
   String.raw`
 const fs = require('node:fs');
-const refuse = () => { throw new Error('npm runtime verification refused.'); };
+const refuse = () => { throw new Error('Linux launch verification refused.'); };
 ` +
   LINUX_MOUNT_CHECKS +
   String.raw`
@@ -189,20 +230,22 @@ function selectedNode() {
   refuse();
 }
 try {
-  const [tree, runtime, node, executable, target] = JSON.parse(process.argv[1]);
+  const [tree, runtime, node, executable, target, dependencies] = JSON.parse(process.argv[1]);
   const mounts = boundedRead('/proc/self/mountinfo', 1024 * 1024);
   const table = new Map();
   for (const line of mounts.trim().split('\n')) {
     const fields = line.split(' ');
     const path = fromMountInfo(fields[4] ?? '');
-    if (path.startsWith(tree.path + '/') || table.has(path)) refuse();
+    if ((tree !== null && path.startsWith(tree.path + '/')) ||
+        dependencies.some(receipt => path.startsWith(receipt.path + '/')) || table.has(path)) refuse();
     table.set(path, fields);
   }
-  checkMount(tree.path, table, true, tree);
+  if (tree !== null) checkMount(tree.path, table, true, tree);
+  for (const dependency of dependencies) checkMount(dependency.path, table, true, dependency);
   for (const receipt of runtime) checkMount(receipt.path, table, false, receipt);
   const interpreter = runtime.find(({ path }) => path === node);
   if (interpreter === undefined || !matchesReceipt(fs.statSync('/proc/self/exe', { bigint: true }), interpreter) ||
-      selectedNode() !== node || fs.realpathSync(executable) !== target) refuse();
+      (target !== null && (selectedNode() !== node || fs.realpathSync(executable) !== target))) refuse();
   fs.writeSync(4, 'ready');
   process.exit(0);
 } catch {}
@@ -210,23 +253,34 @@ fs.writeSync(4, 'refused');
 process.exit(125);
 `;
 
-export function linuxNpmLaunch(
+export function linuxVerifiedLaunch(
   node: string,
-  tree: LinuxMountReceipt,
   runtime: readonly LinuxMountReceipt[],
-  args: readonly string[],
+  command: { readonly executable: string; readonly args: readonly string[] },
+  dependencies: readonly LinuxMountReceipt[],
+  packageRuntime?: { readonly receipt: LinuxMountReceipt; readonly target: string },
 ) {
+  const proof = JSON.stringify([
+    packageRuntime?.receipt ?? null,
+    runtime,
+    node,
+    command.executable,
+    packageRuntime?.target ?? null,
+    dependencies,
+  ]);
+  if (Buffer.byteLength(proof) > 64 * 1024)
+    throw new Error('The Linux launch proof exceeds its byte limit.');
   return {
     executable: '/usr/bin/sh',
     args: [
       '-c',
       '"$1" -e "$2" "$3" || exit $?; shift 3; exec "$@" 4>&-',
-      'relavium-npm-runtime',
+      'relavium-runtime',
       node,
-      CHECK_NPM_MOUNTS,
-      JSON.stringify([tree, runtime, node, LINUX_NPM_LAUNCHER, LINUX_NPM_ENTRY]),
-      LINUX_NPM_LAUNCHER,
-      ...args,
+      CHECK_LAUNCH_MOUNTS,
+      proof,
+      command.executable,
+      ...command.args,
     ],
   };
 }

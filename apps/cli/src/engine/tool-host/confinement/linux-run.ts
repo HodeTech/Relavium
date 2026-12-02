@@ -32,7 +32,10 @@ interface Generation {
   leases: number;
 }
 
-export async function pinLinuxLayers(layout: LinuxOverlayLayout) {
+export async function pinLinuxLayers(
+  layout: LinuxOverlayLayout,
+  dependencies: readonly string[] = [],
+) {
   const bindings: { host: string; path: string; dev: string; ino: string; handle: FileHandle }[] =
     [];
   const close = async (): Promise<void> => {
@@ -53,8 +56,17 @@ export async function pinLinuxLayers(layout: LinuxOverlayLayout) {
     }
   };
   try {
-    for (const name of ['lower', 'upper', 'work'] as const) {
-      const host = layout[name];
+    const roots = (['lower', 'upper', 'work'] as const).map((name) => ({
+      host: layout[name],
+      path: LINUX_OBSERVER_MOUNTS[name],
+    }));
+    for (const { host, path } of [
+      ...roots,
+      ...dependencies.map((dependency) => ({
+        host: join(layout.lower, dependency),
+        path: join(layout.workspace, dependency),
+      })),
+    ]) {
       const handle = await open(
         host,
         constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
@@ -63,7 +75,7 @@ export async function pinLinuxLayers(layout: LinuxOverlayLayout) {
         const { dev, ino } = await handle.stat({ bigint: true });
         bindings.push({
           host,
-          path: LINUX_OBSERVER_MOUNTS[name],
+          path,
           dev: dev.toString(),
           ino: ino.toString(),
           handle,
@@ -95,16 +107,30 @@ export function createLinuxWorkspace(
   let preparing: Promise<unknown> = Promise.resolve();
   let publishing: Promise<unknown> = Promise.resolve();
 
-  async function acquire(signal: AbortSignalLike | undefined): Promise<Generation> {
+  async function acquire(
+    signal: AbortSignalLike | undefined,
+    protects: (path: string) => boolean,
+  ): Promise<Generation> {
     const operation = preparing.then(async () => {
       const previous = current;
       if (previous !== undefined && (await matchesLinuxLowerTree(previous.tree, signal))) {
+        for (const [path, entry] of previous.tree.entries) {
+          if (entry.type === 'link' && (protects(path) || protects(entry.resolved)))
+            throw new LinuxWorkspaceUnsupportedError();
+        }
         previous.leases++;
         return previous;
       }
       const location = await mkdtemp(join(parent, 'linux-lower-'));
       try {
-        const tree = await prepareLinuxLowerTree(source, join(location, 'root'), signal, excludes);
+        const tree = await prepareLinuxLowerTree(
+          source,
+          join(location, 'root'),
+          signal,
+          excludes,
+          undefined,
+          { protects },
+        );
         if (!(await matchesLinuxLowerTree(tree, signal)))
           throw new Error('The workspace changed while its private view was prepared.');
         if (previous !== undefined && previous.leases === 0)
@@ -150,7 +176,7 @@ export function createLinuxWorkspace(
       readonly signal: AbortSignalLike | undefined;
       readonly onUnsupportedOutput: () => void;
     }) {
-      const generation = await acquire(input.signal);
+      const generation = await acquire(input.signal, input.protects);
       let directory: string | undefined;
       let custody: Awaited<ReturnType<typeof pinLinuxLayers>> | undefined;
       try {
@@ -165,6 +191,9 @@ export function createLinuxWorkspace(
           if (
             path !== '' &&
             input.protects(path) &&
+            !generation.tree.dependencyRoots.some(
+              (root) => path === root || path.startsWith(`${root}/`),
+            ) &&
             !protectedPaths.some((prior) => path.startsWith(`${prior}/`))
           )
             protectedPaths.push(path);
@@ -180,13 +209,34 @@ export function createLinuxWorkspace(
           runtimeFiles: input.runtimeFiles,
           protectedPaths,
         };
-        const args = linuxOverlayArgs(layout, input.command, undefined, input.runtimeAlias);
-        const layers = await pinLinuxLayers(layout);
+        const layers = await pinLinuxLayers(layout, generation.tree.dependencyRoots);
         custody = layers;
+        const dependencyReceipts = layers.receipts.slice(3);
+        const launchArgs = (
+          command: typeof input.command,
+          runtimeFiles: readonly LinuxRuntimeMount[],
+          runtimeAlias?: LinuxRuntimeAlias,
+        ) => {
+          const firstDependencyFd = Math.max(3, ...runtimeFiles.map(({ fd }) => fd)) + 1;
+          const dependencies = dependencyReceipts.map(({ path }, index) => ({
+            path,
+            fd: firstDependencyFd + index,
+          }));
+          return linuxOverlayArgs(
+            { ...layout, runtimeFiles },
+            command,
+            undefined,
+            runtimeAlias,
+            dependencies,
+          );
+        };
 
         let cleaned = false;
         return {
-          args,
+          args: launchArgs(input.command, input.runtimeFiles, input.runtimeAlias),
+          launchArgs,
+          dependencyReceipts,
+          dependencyFds: layers.fds.slice(3),
           recheck: layers.verify,
           publish: async (
             signal: AbortSignalLike | undefined,
@@ -204,7 +254,9 @@ export function createLinuxWorkspace(
                   signal,
                 );
                 const expected =
-                  changes.length === 0 ? undefined : expectedLinuxView(generation.tree, changes);
+                  changes.length === 0 && dependencyReceipts.length === 0
+                    ? undefined
+                    : expectedLinuxView(generation.tree, changes);
                 const observed = await input
                   .observe(layout, layers, expected, linuxOutputReceipts(changes), signal)
                   .catch(() => false);

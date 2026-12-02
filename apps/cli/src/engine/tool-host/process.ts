@@ -25,7 +25,10 @@ import {
 } from './fs-policy.js';
 import { containingCheckout } from './git-checkout.js';
 import type { ConfinedLaunch, SessionConfinement } from './confinement/provider.js';
-import { LinuxToolchainUnavailableError } from './confinement/state.js';
+import {
+  LinuxToolchainUnavailableError,
+  LinuxWorkspaceUnavailableError,
+} from './confinement/state.js';
 import { confinedCompletion } from './confinement/status.js';
 import {
   createNativeProcessController,
@@ -321,7 +324,9 @@ export function createNodeProcessCapability(
             checkReleaseCancellation();
             let answer: Awaited<ReturnType<typeof disposition.offerToolchainRelease>>;
             try {
-              answer = await disposition.offerToolchainRelease();
+              answer = await disposition.offerToolchainRelease(
+                cause instanceof LinuxWorkspaceUnavailableError ? 'workspace' : undefined,
+              );
             } catch {
               checkReleaseCancellation();
               throw new ToolPreparationError('confinement_start_failed');

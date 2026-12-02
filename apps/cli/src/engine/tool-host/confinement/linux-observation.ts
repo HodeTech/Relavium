@@ -8,7 +8,7 @@ export const LINUX_VIEW_LIMITS = Object.freeze({
 });
 
 export type LinuxVisibleEntry = readonly [
-  kind: 'd' | 'f',
+  kind: 'd' | 'f' | 'l',
   mode: number,
   uid: number,
   gid: number,
@@ -108,12 +108,25 @@ const same = (a, b) => ['dev','ino','size','mode','uid','gid','nlink','mtimeNs',
   LINUX_MOUNT_CHECKS +
   String.raw`
 let bytes = 0;
-function observe(path, relative, device, depth) {
+function observe(path, relative, device, depth, root, dependencies) {
   if (rows.size > limits.entries || depth > limits.depth + 1) refuse();
   const stat = fs.lstatSync(path, { bigint: true });
+  const dependency = dependencies.get(path);
+  if (dependency !== undefined) device = BigInt(dependency.dev);
   if (stat.dev !== device) refuse();
   const directory = stat.isDirectory();
   if (directory && depth > limits.depth) refuse();
+  if (stat.isSymbolicLink()) {
+    if (stat.nlink !== 1n || stat.size <= 0n || stat.size > 4096n ||
+        !relative.split('/').includes('node_modules')) refuse();
+    const spelling = fs.readlinkSync(path);
+    const resolved = fs.realpathSync(path);
+    if (spelling.startsWith('/') || spelling.includes('\uFFFD') ||
+        !resolved.startsWith(root + '/') || !same(stat, fs.lstatSync(path, { bigint: true }))) refuse();
+    rows.set(relative, ['l', Number(stat.mode & 0o7777n), Number(stat.uid), Number(stat.gid),
+      createHash('sha256').update(JSON.stringify([spelling, resolved.slice(root.length + 1)])).digest('hex')]);
+    return;
+  }
   let digest = '';
   if (!directory) {
     if (!stat.isFile() || stat.nlink !== 1n || stat.size > limits.fileBytes) refuse();
@@ -142,7 +155,8 @@ function observe(path, relative, device, depth) {
     try {
       for (let child = children.readSync(); child !== null; child = children.readSync()) {
         if (child.name.includes('\uFFFD')) refuse();
-        observe(path + '/' + child.name, relative === '' ? child.name : relative + '/' + child.name, device, depth + 1);
+        observe(path + '/' + child.name, relative === '' ? child.name : relative + '/' + child.name,
+          device, depth + 1, root, dependencies);
       }
     } finally {
       children.closeSync();
@@ -167,12 +181,13 @@ function names(path) {
 try {
   const proof = JSON.parse(process.argv[1]);
   const root = proof.workspace;
+  const dependencies = new Map((proof.dependencies ?? []).map(receipt => [receipt.path, receipt]));
   const mounts = boundedRead('/proc/self/mountinfo', 1024 * 1024);
   const table = new Map();
   for (const line of mounts.trim().split('\n')) {
     const fields = line.split(' ');
     const target = fromMountInfo(fields[4] ?? '');
-    if (target.startsWith(root + '/') || table.has(target) ||
+    if ((target.startsWith(root + '/') && !dependencies.has(target)) || table.has(target) ||
         proof.layers.some(({ path }) => target.startsWith(path + '/'))) refuse();
     table.set(target, fields);
   }
@@ -194,6 +209,7 @@ try {
   for (const name of ['index','metacopy','nfs_export'])
     if (options.has(name) && options.get(name) !== 'off') refuse();
   const info = checkMount(root, table, true);
+  for (const receipt of dependencies.values()) checkMount(receipt.path, table, true, receipt);
   for (const expected of proof.runtime) checkMount(expected.path, table, false, expected);
   const program = proof.runtime.find(({ path }) => path === proof.node);
   if (program === undefined || !matchesReceipt(fs.statSync('/proc/self/exe', { bigint: true }), program)) refuse();
@@ -218,7 +234,7 @@ try {
         names(root) !== names(lower.path)) refuse();
     process.stdout.write('empty');
   } else {
-    observe(root, '', info.dev, 0);
+    observe(root, '', info.dev, 0, root, dependencies);
     const hash = createHash('sha256');
     for (const path of [...rows.keys()].sort())
       hash.update(JSON.stringify([path, ...rows.get(path)]) + '\n');

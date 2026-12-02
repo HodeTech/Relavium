@@ -25,7 +25,7 @@ import {
   selectInvocationFsPolicy,
 } from '../fs-policy.js';
 import { createNodeGitReadCapability } from '../git-read.js';
-import { LINUX_NPM_LAUNCHER } from './linux-npm-runtime.js';
+import { LINUX_NPM_LAUNCHER } from './linux-package-runtime.js';
 import { createSessionConfinement, type SessionConfinement } from './provider.js';
 import { LinuxToolchainUnavailableError } from './state.js';
 
@@ -51,6 +51,86 @@ afterEach(async () => {
 });
 
 describe('session confinement admission', () => {
+  it.skipIf(
+    process.platform !== 'linux' || process.env['RELAVIUM_CONFINEMENT_PNPM_EVIDENCE'] !== '1',
+  )(
+    'runs a default pnpm dependency layout and publishes only ordinary output',
+    async () => {
+      const active = createSessionConfinement(
+        {
+          workspace,
+          home,
+          linuxFs: () =>
+            createNodeFsCapability({
+              tier: 'sandboxed',
+              workspaceDir: workspace,
+              operatorHomeDir: home,
+              readOnly: false,
+            }),
+        },
+        new Set(['bubblewrap']),
+      );
+      provider = active;
+      const local = join(workspace, 'local');
+      await mkdir(local);
+      await writeFile(
+        join(local, 'package.json'),
+        JSON.stringify({
+          name: 'fixture-dependency',
+          version: '1.0.0',
+          main: 'index.cjs',
+        }),
+      );
+      await writeFile(join(local, 'index.cjs'), `module.exports = 'fixture';\n`);
+      await writeFile(
+        join(workspace, 'package.json'),
+        JSON.stringify({
+          name: 'fixture',
+          version: '1.0.0',
+          private: true,
+          dependencies: { 'fixture-dependency': 'file:./local' },
+          scripts: { test: 'node fixture.cjs' },
+        }),
+      );
+      await writeFile(
+        join(workspace, 'fixture.cjs'),
+        `
+      const fs = require('node:fs');
+      const assert = require('node:assert/strict');
+      assert.throws(() => fs.accessSync(require.resolve('fixture-dependency'), fs.constants.W_OK),
+        {code: 'EROFS'});
+      fs.writeFileSync('result.txt', require('fixture-dependency'));
+    `,
+      );
+      vi.stubEnv('PATH', '/usr/local/bin:/usr/bin');
+      try {
+        execFileSync(
+          '/usr/local/bin/pnpm',
+          ['install', '--offline', '--ignore-scripts', '--store-dir', join(root, 'store')],
+          {
+            cwd: workspace,
+            env: { ...process.env, HOME: home },
+          },
+        );
+        await expect(active.detect()).resolves.toMatchObject({
+          kind: 'active',
+          mechanism: 'bubblewrap',
+        });
+        await expect(active.commandAvailable?.('pnpm', workspace)).resolves.toBe(true);
+        const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: active });
+        const prepared = await host.prepareCommand?.('pnpm', ['test'], {}, {});
+        if (prepared === undefined) throw new Error('Expected prepared pnpm command.');
+        await expect(prepared.dispatch(undefined, { kind: 'require' })).resolves.toMatchObject({
+          exitCode: 0,
+        });
+        await expect(readFile(join(workspace, 'result.txt'), 'utf8')).resolves.toBe('fixture');
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+    15_000,
+  );
+
   it.skipIf(
     process.platform !== 'linux' || process.env['RELAVIUM_CONFINEMENT_NPM_EVIDENCE'] !== '1',
   )(

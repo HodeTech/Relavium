@@ -2098,5 +2098,18 @@ reported `workspace-protection`. The link-free pnpm launcher pilot does not
 cover this project layout.
 
 [ADR-0166](../../../decisions/0166-linux-confinement-verifies-workspace-dependency-inputs.md)
-proposes checked workspace dependency inputs as the next step. It awaits the
-maintainer's decision.
+was accepted on 2026-12-02. The candidate captures checked dependency aliases
+and copies eligible shared-inode files to private independent files. It counts
+all readable names for an inode or checks its content against an independently
+admitted workspace file. The command and observer verify read-only dependency
+mounts. Checked publication uses direct workspace paths.
+
+The Debian ARM64 candidate ran the verified pnpm launcher through a default
+offline installation of the local dependency fixture. Nine paired package
+script invocations matched exit, normalized output and generated workspace
+files. A separate command confirmed that installed dependencies were read-only.
+A write through a verified alias to a first-party package reached the ordinary
+canonical file and published through the existing checked writer. One cold
+sample added 392 ms. The eight warm increments ranged from 38 to 83 ms.
+The fixture's lint and typecheck scripts use Node syntax checks. The standard
+ecosystem fixtures and the complete platform acceptance remain separate gates.

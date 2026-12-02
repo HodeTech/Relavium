@@ -57,7 +57,12 @@ export async function publishLinuxChanges(
   let preimageBytes = 0;
   for (const change of changes) {
     throwIfAborted(signal, 'Confinement workspace publication cancelled.');
-    if (isProtectedPath(join(lower.source, change.path)))
+    if (
+      isProtectedPath(join(lower.source, change.path)) ||
+      lower.dependencyRoots.some(
+        (root) => change.path === root || change.path.startsWith(`${root}/`),
+      )
+    )
       throw new LinuxWorkspaceUnsupportedError();
     let before: string | null = null;
     if (change.action === 'replace') {

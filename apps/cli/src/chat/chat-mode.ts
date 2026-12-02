@@ -787,7 +787,7 @@ async function askAboutCommand(
               'Command ran confined: no network, writes inside the workspace and scratch.',
             );
         },
-        offerToolchainRelease: async () => {
+        offerToolchainRelease: async (reason) => {
           const turn = deps.decisionLog?.turnIndex();
           if (
             turn === undefined ||
@@ -804,7 +804,7 @@ async function askAboutCommand(
           const answer = await promptDecision(
             deps,
             fallback,
-            'auto_unverified_toolchain',
+            reason === 'workspace' ? 'auto_no_confinement' : 'auto_unverified_toolchain',
             request,
             false,
             signal,

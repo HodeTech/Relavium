@@ -1,6 +1,6 @@
 # ADR-0166: Linux confinement verifies workspace dependency inputs
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-02
 - **Build tier**: D64 rigor with a separate security sitting
 - **Amends**: [ADR-0161](0161-linux-confinement-requires-a-verified-filesystem-view.md) workspace input admission and [ADR-0164](0164-linux-publication-requires-a-verified-merged-view.md) merged-view verification
