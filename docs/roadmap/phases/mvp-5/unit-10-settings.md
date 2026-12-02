@@ -25,6 +25,15 @@ Phase 2.6.L extends this command. Later update diagnostics, a shell settings
 interface and controls for future configuration keys each need their own
 runtime contract.
 
+## Maintenance follow-up
+
+The maintainer accepted [ADR-0173](../../../decisions/0173-settings-maintenance-keeps-preferences-and-history-separate.md)
+on 2026-12-03. The first increment puts the running version and environment
+at the top of This install and adds a guarded reset for the typed registry
+editors. The second increment adds recoverable, project-scoped history
+archiving with the session and run ownership checks that D33 requires.
+Each increment receives the D64 reviews applicable to its write boundary.
+
 ## Surface and controls
 
 Home uses Set up, rank 55. Both chat hosts use Model and behavior, rank 60,

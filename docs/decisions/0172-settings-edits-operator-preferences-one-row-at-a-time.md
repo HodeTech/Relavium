@@ -4,6 +4,11 @@
 - **Date**: 2026-12-02
 - **Related**: [ADR-0063](0063-cli-config-write-contract.md), [ADR-0148](0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md), [ADR-0171](0171-agent-turn-limits-are-opt-in.md), [MVP-5 Unit 10](../roadmap/phases/mvp-5/unit-10-settings.md)
 
+> **Amended 2026-12-03 by [ADR-0173](0173-settings-maintenance-keeps-preferences-and-history-separate.md).**
+> The Home can restore the editable preferences through one explicit,
+> guarded operation with a recovery copy. Ordinary editing keeps the per-row
+> contract. Recoverable local history maintenance uses its own confirmation.
+
 ## Context
 
 The CLI has dedicated settings popups for model selection, reasoning effort,
