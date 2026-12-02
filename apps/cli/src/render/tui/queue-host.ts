@@ -24,7 +24,7 @@ import {
 
 export const QUEUE_FILE_REFUSED =
   'Could not recheck a queued file · take the message back to edit it';
-const QUEUE_SEND_PAUSED = 'Waiting messages paused · use Enter from an empty draft';
+const QUEUE_SEND_PAUSED = 'Send unconfirmed · review waiting messages';
 
 export interface QueuedTurnAdmission {
   readonly signal: AbortSignal;
@@ -130,7 +130,7 @@ export function releaseQueuedDrafts(args: {
         const waiting = store.getSnapshot().queue.items;
         const position =
           waiting.at(-1) === item ? 'the latest' : waiting[0] === item ? 'the first' : 'an earlier';
-        refuse(`Could not recheck a file in ${position} waiting message · take back to edit`);
+        refuse(`File check failed in ${position} waiting message · take back to edit`);
         return;
       }
       const outbound = buildOutbound(item.text, attachments);

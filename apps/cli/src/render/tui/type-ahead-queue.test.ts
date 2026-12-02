@@ -334,7 +334,7 @@ describe('type-ahead ownership', () => {
       if (!valid) {
         expect(store.getSnapshot().queue).toEqual(pauseQueue(last));
         expect(store.getSnapshot().state.warnings).toContain(
-          'Could not recheck a file in the latest waiting message · take back to edit',
+          'File check failed in the latest waiting message · take back to edit',
         );
         expect(submit).not.toHaveBeenCalled();
         expect(recordHistory).not.toHaveBeenCalled();
@@ -372,6 +372,9 @@ describe('type-ahead ownership', () => {
     expect(rows[1]).not.toContain('[Ctrl+Y]');
     expect(rows.slice(2)).toEqual(['… 2 more', 'four']);
     expect(queueStripRows(state, 28, true)[0]).toBe('4 waiting · auto unasked');
+    expect(queueStripRows(stopAndContinueQueue(state), 30, true)[0]).toBe(
+      '4 waiting · auto unasked',
+    );
     expect(queueStripRows(pauseQueue(state), 28, true)[0]).toBe('4 paused · resume unasked');
     expect(queueStripRows(add(EMPTY_QUEUE, 'x'.repeat(65536)), 80, false)[1]).toBe(
       'Long first line · take back to edit',

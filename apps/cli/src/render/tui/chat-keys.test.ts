@@ -15,6 +15,7 @@ import { CHAT_HEADER_ROWS } from './chat-layout.js';
 import { chatGrid } from './chat-grid.js';
 import { queueDraft } from './queue-host.js';
 import {
+  beginQueuedTurn,
   claimQueued,
   pauseQueue,
   removeQueuedHead,
@@ -277,6 +278,20 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
         await vi.waitFor(() => {
           expect(m.text()).toContain('preparing to send');
           expect(m.text()).toMatch(/auto (unasked|can continue without asking)/u);
+        });
+        m.store.updateQueue((queue) =>
+          queue.release === undefined ? queue : beginQueuedTurn(queue, queue.release),
+        );
+        startTurn(m, 10);
+        queueDraft(m.store, 'added during preparation', [], true);
+        await vi.waitFor(() => {
+          const text = m.text();
+          expect(text).toContain('2 preparing to send · 1 waiting');
+          expect(text).toContain('first pending');
+          expect(text).toContain('added during preparation');
+          expect(text).toContain('Esc pauses the queue');
+          expect(text).not.toContain('Esc stop & continue');
+          expect(text).toMatch(/auto (unasked|can continue without asking)/u);
         });
       } finally {
         m.unmount();

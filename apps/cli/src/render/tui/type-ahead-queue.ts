@@ -156,7 +156,8 @@ export function startQueueWork(state: QueueState): QueueState {
 
 export function settleQueueTurn(state: QueueState, clean: boolean, stopped = false): QueueState {
   if (state.continueAfterStop && (clean || stopped)) {
-    const { continueAfterStop, ...pending } = state;
+    const pending = { ...state };
+    delete pending.continueAfterStop;
     return { ...pending, paused: false, eligible: pending.items.length > 0 };
   }
   if (!clean) return pauseQueue(state);
@@ -187,7 +188,8 @@ export function beginQueuedTurn(state: QueueState, release: Release): QueueState
 export function finishQueuedTurn(state: QueueState, release: Release, sent: boolean): QueueState {
   if (state.release === release && !sent) return pauseQueue(state);
   if (state.opening !== release) return state;
-  const { opening, ...pending } = state;
+  const pending = { ...state };
+  delete pending.opening;
   if (!sent) return pauseQueue({ ...pending, items: [...release.messages, ...pending.items] });
   return pending.items.length === 0 ? EMPTY_QUEUE : pending;
 }

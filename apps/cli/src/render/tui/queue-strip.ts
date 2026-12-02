@@ -47,10 +47,13 @@ export function queueStripRows(
   auto: boolean,
   removing = false,
 ): readonly string[] {
-  const count = queue.items.length;
+  const messages =
+    queue.opening === undefined ? queue.items : [...queue.opening.messages, ...queue.items];
+  const count = messages.length;
   if (count === 0) return [];
+  const preparing = (queue.opening ?? queue.release)?.messages.length ?? 0;
   const status =
-    queue.release !== undefined
+    preparing > 0
       ? 'preparing to send'
       : queue.continueAfterStop
         ? 'continuing after stop'
@@ -58,27 +61,37 @@ export function queueStripRows(
           ? 'paused'
           : undefined;
   const waiting = `${count} message${count === 1 ? '' : 's'} waiting`;
-  const base = status === undefined ? waiting : `${waiting} · ${status}`;
-  const compact = status === undefined ? `${count} waiting` : `${count} waiting · ${status}`;
+  const later = preparing === 0 ? 0 : count - preparing;
+  const base =
+    later > 0
+      ? `${preparing} preparing to send · ${later} waiting`
+      : status === undefined
+        ? waiting
+        : `${waiting} · ${status}`;
+  const compact =
+    later > 0
+      ? `${preparing} preparing · ${later} waiting`
+      : status === undefined
+        ? `${count} waiting`
+        : `${count} waiting · ${status}`;
   let title = base;
-  if (auto && (!queue.paused || queue.continueAfterStop)) {
-    const autoState = `${base} · auto can continue without asking`;
-    title = displayWidth(autoState) <= columns ? autoState : `${compact} · auto unasked`;
-  } else if (auto && queue.paused) {
-    const resumed = `${base} · resume can run unasked`;
-    title =
-      displayWidth(resumed) <= columns
-        ? resumed
-        : queue.release === undefined
-          ? `${count} paused · resume unasked`
-          : `${compact} · auto unasked`;
+  if (auto) {
+    const paused = queue.paused && !queue.continueAfterStop && preparing === 0;
+    const candidates = paused
+      ? [`${base} · resume can run unasked`, `${count} paused · resume unasked`]
+      : [
+          `${base} · auto can continue without asking`,
+          `${compact} · auto unasked`,
+          `${count} waiting · auto unasked`,
+        ];
+    title = candidates.find((candidate) => displayWidth(candidate) <= columns) ?? 'auto unasked';
   }
   const rows = [clipLine(title, columns)];
   const preview = (index: number): string => {
-    const message = queue.items[index];
+    const message = messages[index];
     return message === undefined ? '' : queuePreview(message, columns).text;
   };
-  if (removing) return [...rows, preview(0)];
-  if (count <= 3) return [...rows, ...queue.items.map((_, index) => preview(index))];
+  if (removing && queue.opening === undefined) return [...rows, preview(0)];
+  if (count <= 3) return [...rows, ...messages.map((_, index) => preview(index))];
   return [...rows, preview(0), clipLine(`… ${count - 2} more`, columns), preview(count - 1)];
 }

@@ -1146,7 +1146,9 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   // avoid two competing prompts (the palette owns the input focus until it closes).
   const showPrompt = paletteOpen !== true;
   const queue = props.queue ?? EMPTY_QUEUE;
-  const queuePreparing = isQueueReleasing(queue) && state.status !== 'running';
+  const queueCount = queue.items.length + (queue.opening?.messages.length ?? 0);
+  const queuePreparing =
+    queue.opening !== undefined || (isQueueReleasing(queue) && state.status !== 'running');
   const running = workRunning || queuePreparing;
   const queueShown =
     showPrompt &&
@@ -1158,6 +1160,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     queueShown &&
     props.queueStore !== undefined &&
     queue.release === undefined &&
+    queue.opening === undefined &&
     chromeGrid.text >= QUEUE_ACTIONS_MIN_COLUMNS &&
     (props.terminalRows ?? 24) >= 24;
   const queueHead = queueActions ? queue.items[0] : undefined;
@@ -1168,7 +1171,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   const queueRemovalVisible =
     queueControls?.kind === 'remove' &&
     queuePreview(queueControls.head, chromeGrid.content).canRemove;
-  const hideLiveStopHint = queueShown && queue.items.length > 0;
+  const hideLiveStopHint = queueShown && queueCount > 0;
   const queueRows = useMemo(
     () =>
       queueShown
@@ -1518,7 +1521,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           editor={editor}
           cursor={props.composerCursor !== false && queueControls === undefined}
           attachments={attachments}
-          queueCount={queue.items.length}
+          queueCount={queueCount}
           queuePaused={queue.paused}
           queuePreparing={queuePreparing}
           queueActions={queueHead !== undefined}
@@ -1526,6 +1529,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           queueRemovalVisible={queueRemovalVisible}
           queueContinuesOnStop={
             state.status === 'running' &&
+            queue.opening === undefined &&
             !state.compacting &&
             props.busyCommand === undefined &&
             queue.items.length > 0

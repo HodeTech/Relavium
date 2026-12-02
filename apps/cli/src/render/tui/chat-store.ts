@@ -613,6 +613,7 @@ export function createChatStore(
       queueControls !== undefined &&
       (queueControls.head !== queue.items[0] ||
         queue.release !== undefined ||
+        queue.opening !== undefined ||
         waitingOnPerson() ||
         review !== undefined)
     ) {
@@ -858,6 +859,7 @@ export function createChatStore(
       const next =
         canContinue &&
         state.status === 'running' &&
+        queue.opening === undefined &&
         !state.compacting &&
         !waitingOnPerson() &&
         review === undefined
@@ -889,7 +891,8 @@ export function createChatStore(
       if (controls === undefined && !open && !bundled && !queuePrefixKey(input, key)) return false;
       if (!composerOwnsInput() || waitingOnPerson() || review !== undefined) return false;
       if (bundled) return true;
-      const head = queue.release === undefined ? queue.items[0] : undefined;
+      const head =
+        queue.release === undefined && queue.opening === undefined ? queue.items[0] : undefined;
       const frameMatches =
         head !== undefined && queueFrame?.head === head && queueFrame.controls === controls;
       const plain = plainQueueKey(key);
@@ -1061,6 +1064,7 @@ export function createChatStore(
       }
     },
     handleReviewInput: (input, key) => {
+      observeQueuedTurn?.();
       // The input route includes keys the composer takes or drops and keys a card swallows.
       const now = performance.now();
       if (consumeHeldQueueInput(input, key, now)) return 'handled';
@@ -1520,6 +1524,7 @@ export function createChatStore(
       flush();
     },
     tick: () => {
+      observeQueuedTurn?.();
       tickCount += 1;
       // Repaint when there is coalesced state, or a turn is streaming and NOT blocked on the person (so the spinner animates live). A card
       // that waits keeps the turn `running`, and nothing it draws animates: its wait clock is its host's own display value, re-rendered by
