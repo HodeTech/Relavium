@@ -8,6 +8,7 @@ type FileReference = {
   readonly kind: 'file';
   readonly path: string;
   readonly canonicalTouch: string;
+  readonly markerStart?: number;
 };
 export type QueuedAttachment = FileReference | Extract<PendingAttachment, { kind: 'command' }>;
 
@@ -85,6 +86,7 @@ export function enqueueDraft(
       kind: 'file',
       path: attachment.path,
       canonicalTouch: attachment.canonicalTouch,
+      ...(attachment.markerStart === undefined ? {} : { markerStart: attachment.markerStart }),
     });
   }
   const bytes = refs.reduce((total, item) => total + attachmentBytes(item), textBytes(text));

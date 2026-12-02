@@ -3,10 +3,11 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
-import { llmProviders, modelCatalog } from '@relavium/db';
-import { catalogModel, catalogModelIds, type ProviderId } from '@relavium/llm';
+import { createModelMetadataStore, llmProviders, modelCatalog } from '@relavium/db';
+import { catalogModel, catalogModelIds, type PricingOverlay, type ProviderId } from '@relavium/llm';
 
 import { globalConfigDir } from '../config/paths.js';
+import { installCatalogFromDb } from '../engine/catalog-metadata.js';
 import {
   KNOWN_PROVIDER_IDS,
   KNOWN_PROVIDERS,
@@ -44,6 +45,16 @@ type MembershipRow = {
   readonly tokenRatesStated: boolean;
 };
 
+function hasColumn(columns: unknown, name: string): boolean {
+  return (
+    Array.isArray(columns) &&
+    columns.some(
+      (column: unknown) =>
+        column !== null && typeof column === 'object' && 'name' in column && column.name === name,
+    )
+  );
+}
+
 /** Read only matching operator catalogue rows, without initializing or migrating a session database. */
 function readMembershipRows(
   homeDir: string,
@@ -72,15 +83,29 @@ function readMembershipRows(
     },
     ({ sqlite }) => {
       if (sqlite === undefined) return [];
+      const db = drizzle(sqlite);
       try {
-        const db = drizzle(sqlite);
+        // Use the same authoritative refreshed metadata and admission checks as session pricing.
+        installCatalogFromDb(createModelMetadataStore(db, { now: Date.now }));
+      } catch (cause) {
+        // Legacy stores may have no model_metadata table. The packaged and file-cache catalogue still answer.
+        if (!(cause instanceof Database.SqliteError) || cause.code !== 'SQLITE_ERROR') throw cause;
+      }
+      try {
+        const columns: unknown = sqlite.pragma('table_info(model_catalog)');
+        // SQLite lower() only folds ASCII. Use the same fold as the in-memory catalogue.
+        sqlite.function('relavium_model_fold', { deterministic: true }, (value) =>
+          typeof value === 'string' ? value.toLowerCase() : null,
+        );
         return db
           .select({
             modelId: modelCatalog.modelId,
             provider: llmProviders.name,
             source: modelCatalog.source,
-            visible: modelCatalog.visible,
-            tokenRatesStated: modelCatalog.tokenRatesStated,
+            visible: hasColumn(columns, 'visible') ? modelCatalog.visible : sql<boolean>`1`,
+            tokenRatesStated: hasColumn(columns, 'token_rates_stated')
+              ? modelCatalog.tokenRatesStated
+              : sql<number>`1`.mapWith(Boolean),
           })
           .from(modelCatalog)
           .innerJoin(llmProviders, eq(llmProviders.id, modelCatalog.providerId))
@@ -90,7 +115,7 @@ function readMembershipRows(
               isNull(modelCatalog.deletedAt),
               isNull(llmProviders.deletedAt),
               eq(llmProviders.isActive, true),
-              sql`lower(${modelCatalog.modelId}) = ${modelId}`,
+              sql`relavium_model_fold(${modelCatalog.modelId}) = ${modelId}`,
             ),
           )
           .all();
@@ -113,6 +138,8 @@ export function modelMembership(
   const catalogued = canonicalId === undefined ? undefined : catalogModel(canonicalId);
   const candidates: EntryModelSelection[] = [];
   for (const provider of KNOWN_PROVIDER_IDS) {
+    // Described IDs use provider-specific wire metadata and a model-keyed catalogue price.
+    if (catalogued !== undefined && catalogued.provider !== provider) continue;
     const offered = rows.filter(
       (row) => row.provider === provider && row.modelId.toLowerCase() === id,
     );
@@ -178,4 +205,17 @@ export function resolveEntryModel(
       ? 'chat: that model is offered by more than one provider with a usable key. Add --provider.'
       : 'chat: no provider with a usable key offers that model. Connect a provider key or add --provider.',
   );
+}
+
+/** Live IDs can collide across providers. An authored price belongs to its original endpoint. */
+export function entryPricing(
+  selection: EntryModelSelection | undefined,
+  prices: PricingOverlay | undefined,
+): PricingOverlay | undefined {
+  if (selection === undefined || prices === undefined) return prices;
+  const price = prices.get(selection.modelId);
+  if (price === undefined || price.provider === selection.provider) return prices;
+  const scoped = new Map(prices);
+  scoped.delete(selection.modelId);
+  return scoped;
 }

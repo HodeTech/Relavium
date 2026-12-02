@@ -75,6 +75,7 @@ export async function drivePrint(args: {
   readonly io: CliIo;
   readonly global: GlobalOptions;
   readonly owner?: SessionWorkOwner;
+  readonly subscribeInterrupt?: (listener: () => void) => () => void;
 }): Promise<ExitCode> {
   const io = ownSessionOutput(args.io, args.owner);
   let completed: Completed | undefined;
@@ -96,7 +97,17 @@ export async function drivePrint(args: {
       }
     }),
   );
+  let removeInterrupt: (() => void) | undefined;
+  let interrupted = false;
   try {
+    removeInterrupt = args.subscribeInterrupt?.(() => {
+      interrupted = true;
+      try {
+        args.finalize();
+      } finally {
+        args.owner?.invocation.finiteExit.signal(2);
+      }
+    });
     args.owner?.assertAdmitting();
     args.start();
     await args.activate();
@@ -119,10 +130,14 @@ export async function drivePrint(args: {
         );
     }
     return failure === undefined ? EXIT_CODES.success : EXIT_CODES.workflowFailed;
+  } catch (cause) {
+    if (interrupted && args.owner?.isStoppedFailure(cause) === true) return EXIT_CODES.chatEnded;
+    throw cause;
   } finally {
     try {
       args.finalize();
     } finally {
+      removeInterrupt?.();
       unsubscribe();
     }
   }

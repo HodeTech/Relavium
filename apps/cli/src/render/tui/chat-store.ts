@@ -12,6 +12,7 @@ import {
   type ToolRoundLimitDecision,
 } from '@relavium/core';
 
+import { createPickEnterLock } from './attachments.js';
 import { createReviewDocument, reviewBytes, type ReviewPage } from './tool-review-projection.js';
 import {
   approvalKeyRefusal,
@@ -302,6 +303,8 @@ export interface ChatStoreController extends ChatStore {
    * not an answer), exactly as a typed key is when no card owns it. The paste itself goes wherever the host sends it.
    */
   noteForeignInput: () => void;
+  /** An Enter used to queue a message cannot repeat into a question that opens next. */
+  noteQueueEnter: () => void;
   /** Bind whether the question card's exact frame has been acknowledged visible (the host component owns the measurement). */
   bindQuestionVisibility: (visible: (() => boolean) | undefined) => void;
   /**
@@ -389,6 +392,7 @@ export function createChatStore(
   const screen = new ScreenStream();
   let state = initialSessionViewState(seed, transcriptBound);
   let queue = EMPTY_QUEUE;
+  const queueEnter = createPickEnterLock();
   let mode: ChatMode = DEFAULT_CHAT_MODE;
   let reasoningEffort: ReasoningEffort | undefined;
   let reasoningVisible = false; // the "thinking" panel is collapsed by default (2.5.H); `/thinking` / Ctrl+T flips it
@@ -840,6 +844,8 @@ export function createChatStore(
     handleReviewInput: (input, key) => {
       // The input route includes keys the composer takes or drops and keys a card swallows.
       const now = performance.now();
+      const heldQueueEnter = key.return === true && queueEnter.holds(now);
+      if (key.return !== true) queueEnter.typed();
       const previousKeyAt = keyHistory.previousKeyAt;
       keyHistory.previousKeyAt = now;
       if (instructionConsent !== undefined) {
@@ -903,7 +909,12 @@ export function createChatStore(
       // once the card's exact frame has been acknowledged visible, and every other key is consumed.
       if (question !== undefined) {
         const waiting = questionTypingPending(now);
-        const action = reduceQuestionKey(question, input, key, !waiting && questionAcceptsKeys());
+        const action = reduceQuestionKey(
+          question,
+          input,
+          key,
+          !heldQueueEnter && !waiting && questionAcceptsKeys(),
+        );
         // Everything the question card takes — the characters of an own answer, the Enter that submits it, a choosing key, a
         // key typed before its frame settled — is a person at the keyboard, and the governed call the model made right after
         // the question opens its card a few milliseconds later: a key typed into the question is not an answer to THAT card
@@ -1108,9 +1119,9 @@ export function createChatStore(
           break;
         }
         case 'abort':
-          queue = pauseQueue(queue);
           // An `Esc` mashed right after the one that stepped back from the full view: nothing is rejected and the turn goes on.
           if (mashedEscape(key, now)) return 'handled';
+          queue = pauseQueue(queue);
           // Reject FIRST (ADR-0115 §2): the pending call is settled as a rejection by the person — recorded as rejected, which is
           // true, and never as "cancelled, state unknown" — BEFORE the surface signals the abort. The settle resolves the hook's
           // promise and drops the store's own abort listener, so the abort that follows cannot turn it into a cancellation; the
@@ -1218,6 +1229,11 @@ export function createChatStore(
               event.error === undefined &&
               event.interruption === undefined,
           );
+        if (
+          event.type === 'session:compaction_failed' ||
+          event.type === 'session:compaction_budget_refused'
+        )
+          queue = pauseQueue(queue);
         if (event.type === 'session:cancelled') queue = EMPTY_QUEUE;
         if (event.type === 'agent:token')
           markdown.append(screen.append(terminal.append(event.token)));
@@ -1441,11 +1457,17 @@ export function createChatStore(
       const now = performance.now();
       keyHistory.previousKeyAt = now;
       keyHistory.lastForeignKeyAt = now;
+      if (alwaysAsk !== undefined) {
+        alwaysAsk = undefined;
+        flush();
+      }
       if (question !== undefined && questionTypingPending(now)) {
         questionTypingUntil = now + approvalGuard.typeaheadMs;
       }
     },
+    noteQueueEnter: () => queueEnter.chosen(performance.now()),
     pasteIntoQuestion: (text, ineligible) => {
+      queueEnter.typed();
       if (question === undefined) return false;
       const next = pasteIntoQuestion(
         question,

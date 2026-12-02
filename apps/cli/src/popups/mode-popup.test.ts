@@ -228,11 +228,11 @@ describe('what is drawn: the grid', () => {
     const heights = new Set(CHAT_MODES.map((mode) => drawn(chat('ask', 'ask'), mode).length));
     expect(heights.size).toBe(1);
     expect(trimmed(drawn(chat('ask', 'ask'), 'auto')).slice(7, -2)).toEqual([
-      ' Edits, network, granted OS and MCP run unasked. Moves, deletes and',
-      ' new folders ask unless undo covers them. Verify asks per kind',
-      ' until a file edit. Other commands ask unless approved here or',
-      ' remembered since the last write. Protected paths are refused.',
-      ' Risk: granted tools can run without asking on queued turns too',
+      ' Edits and granted tools run unasked, including queued turns.',
+      ' Moves, deletes and new folders ask unless undo covers them. Verify',
+      ' asks per kind until a write. Other commands ask unless approved.',
+      ' Protected paths are refused.',
+      ' Risk: granted network, MCP and OS tools can run without asking',
       ' Risk: approved commands may run changed code outside confinement',
     ]);
   });
@@ -944,7 +944,8 @@ it.each(['alt', 'inline'] as const)(
       renderer,
       false,
     ).join('\n');
-    expect(screen).toContain('Risk: granted tools can run without asking on queued turns too');
+    expect(screen).toContain('Risk: granted network, MCP and OS tools can run without asking');
+    expect(screen).toContain('including queued turns');
     expect(screen).toContain('Risk: approved commands may run changed code outside confinement');
     expect(screen).toContain('Enter use in this chat');
     expect(screen).toContain('Esc close');

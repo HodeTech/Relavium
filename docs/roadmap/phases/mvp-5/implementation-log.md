@@ -2326,4 +2326,21 @@ Local verification included the descriptor and manifest tests, the input and dia
 the two mounted hosts, and the independently regenerated legend. The compiled CLI was exercised
 with a local scripted provider in an isolated operator home, including a cold explicit-model run,
 argv text, stdin NDJSON, literal flag-shaped prompts, nested-command refusal and a real PTY.
-The full local gate, performance acceptance and the independent review rounds follow.
+The candidate passed the workspace lint, types and tests, build and format check, and seam fence
+at `adcfb2f6`.
+
+### U7 implementation review round 1
+
+Three independent reads covered the real Home dispatch and queue, the displayed input and mode
+experience, and offline entry, billing and print. The real Home had dropped its final queue claim.
+The correction forwards that claim through session admission, cancels outstanding preparation on
+stop, and makes a card stop reach the session ahead of the picker. Compaction failure pauses the
+queue and a held queue Enter cannot release it or answer a newly opened question. A paste ends a
+pending wider approval confirmation. Selected file occurrences keep their positions across edits
+and take-back. The preview bounds its input and the mode choice includes both existing risk rows
+and the queued-turn effect.
+
+Offline selection now uses admitted database metadata and reads live rows from legacy schemas
+with the same case fold as the model catalog. Pricing and history keep the selected provider
+when live IDs collide. Print publishes its existing JSON terminal event before first SIGINT
+closes the output owner. Quiet print omits the routine context-sent notice.

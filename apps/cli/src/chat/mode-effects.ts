@@ -56,7 +56,7 @@ export const MODE_EFFECT: Readonly<Record<ChatMode, ModeEffect>> = {
     short: 'files are edited without asking',
   },
   auto: {
-    full: 'Edits, network, granted OS and MCP run unasked. Moves, deletes and new folders ask unless undo covers them. Verify asks per kind until a file edit. Other commands ask unless approved here or remembered since the last write. Protected paths are refused.',
+    full: `Edits and granted tools run unasked, including queued turns. ${UNDO_APPROVAL_EFFECT} Verify asks per kind until a write. Other commands ask unless approved. Protected paths are refused.`,
     short: 'commands ask; granted actions run unasked',
   },
 };
@@ -82,14 +82,14 @@ export function autoModeEffect(mode: ChatMode, confinement?: ConfinementState): 
       full: `${MODE_EFFECT.auto.full} Commands are not confined here: ${unavailableDetail(confinement)}.`,
     };
   return {
-    full: `Edits and granted tools can run unasked. ${UNDO_APPROVAL_EFFECT} Unapproved commands can run confined with no network and workspace-only writes. Current approvals keep their effect. Protected file operations are refused.`,
+    full: `Edits and granted tools can run unasked, including queued turns. ${UNDO_APPROVAL_EFFECT} Unapproved commands can run confined with no network and workspace-only writes. Current approvals keep their effect. Protected file operations are refused.`,
     short: 'commands confined; actions run unasked',
   };
 }
 
 export function autoModeRisks(confinement?: ConfinementState): readonly string[] {
   return [
-    'Risk: granted tools can run without asking on queued turns too',
+    'Risk: granted network, MCP and OS tools can run without asking',
     confinement === undefined || confinement.kind === 'active'
       ? 'Risk: approved commands may run changed code outside confinement'
       : 'Risk: approved commands can run with your permissions',

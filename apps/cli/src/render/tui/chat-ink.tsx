@@ -81,6 +81,7 @@ import {
   queueDraft,
   releaseQueuedDraft,
   restoreQueuedDraft,
+  type QueuedTurnAdmission,
 } from './queue-host.js';
 import {
   EMPTY_QUEUE,
@@ -90,7 +91,11 @@ import {
   type QueueState,
 } from './type-ahead-queue.js';
 import { queueStripRows } from './queue-strip.js';
-import { refreshAttachments, restoreQueuedAttachments } from './attachments.js';
+import {
+  attachmentsAfterEdit,
+  refreshAttachments,
+  restoreQueuedAttachments,
+} from './attachments.js';
 import {
   DISARMED,
   INTERRUPT_ARM_WINDOW_MS,
@@ -337,7 +342,7 @@ interface ChatAppProps {
     message: string,
     display?: string,
     source?: SubmittedNoteSource,
-    admit?: () => boolean,
+    admit?: QueuedTurnAdmission,
   ) => Promise<void>;
   /** `true` once the session should end — the app unmounts via {@link onExit}. */
   readonly shouldStop: () => boolean;
@@ -891,6 +896,8 @@ interface PromptBlockProps {
   readonly attachments: readonly PendingAttachment[];
   readonly queueCount: number;
   readonly queuePaused: boolean;
+  readonly queuePreparing: boolean;
+  readonly canTakeBack: boolean;
   readonly queueRows: readonly string[];
   /** The idle prompt is drawn: nothing is running and no submode owns the bottom of the view. */
   readonly promptShown: boolean;
@@ -922,7 +929,9 @@ function hintFor(props: PromptBlockProps): string {
   const empty = props.editor.text === '' && props.attachments.length === 0;
   if (props.running || (empty && hasQueue)) {
     const exit = props.running
-      ? STOP_THE_TURN
+      ? props.queuePreparing
+        ? exitKey.close('Esc', 'pauses the queue')
+        : STOP_THE_TURN
       : props.queuePaused
         ? exitKey.close('Ctrl+C', 'discards the queue')
         : leavesTwice(props.host);
@@ -930,7 +939,7 @@ function hintFor(props: PromptBlockProps): string {
       { keys: 'Enter', verb: props.running ? 'queues the draft' : 'sends the first' },
     ];
     const optional =
-      empty && hasQueue ? [{ item: { keys: '↑', verb: 'take back' }, priority: 1 }] : [];
+      empty && props.canTakeBack ? [{ item: { keys: '↑', verb: 'take back' }, priority: 1 }] : [];
     return legend(fitLegend(required, optional, exit, props.grid.text, displayWidth), exit);
   }
   return idleHint(props.interruptArmed, empty, props.host);
@@ -1050,7 +1059,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     tick,
     color,
     editor,
-    running,
+    running: workRunning,
     mode,
     reasoningEffort,
     reasoningVisible,
@@ -1084,6 +1093,8 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   // avoid two competing prompts (the palette owns the input focus until it closes).
   const showPrompt = paletteOpen !== true;
   const queue = props.queue ?? EMPTY_QUEUE;
+  const queuePreparing = queue.release !== undefined && state.status !== 'running';
+  const running = workRunning || queuePreparing;
   const queueRows = useMemo(
     () =>
       showPrompt && props.cardDocked !== true && props.composerCursor !== false
@@ -1385,6 +1396,8 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           attachments={attachments}
           queueCount={queue.items.length}
           queuePaused={queue.paused}
+          queuePreparing={queuePreparing}
+          canTakeBack={queue.items.some((item) => item !== queue.release?.message)}
           queueRows={queueRows}
           promptShown={showPrompt}
           palette={props.palette}
@@ -1851,7 +1864,9 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (!noteMarkers.edit(previous, value)) noteEvidenceIneligible.current = true;
     if (value.text === '') noteEvidenceIneligible.current = false;
     setEditor(value);
-    keepNamedAttachments(value.text);
+    const pending = attachmentsRef.current;
+    const kept = attachmentsAfterEdit(previous, value, pending);
+    if (kept !== pending) applyAttachments(kept);
   };
   const cancelFired = useRef(false);
   // The one interrupt keymap (ADR-0115 §1). `interruptRef` is its whole state (when it was armed, on the monotonic clock);
@@ -2103,17 +2118,15 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const kept = attachmentsOfDraft(editorRef.current.text, next);
     if (
       editorRef.current.text !== '' &&
-      attachmentsRef.current.some((item) => item.kind === 'file' && !kept.includes(item))
+      attachmentsRef.current.some(
+        (item) =>
+          item.kind === 'file' &&
+          !kept.some((candidate) => candidate.kind === 'file' && candidate.path === item.path),
+      )
     )
       noteEvidenceIneligible.current = true;
     attachmentsRef.current = kept;
     setAttachments(kept);
-  };
-  const keepNamedAttachments = (draft: string): void => {
-    const pending = attachmentsRef.current;
-    if (pending.length === 0) return;
-    const kept = attachmentsOfDraft(draft, pending);
-    if (kept !== pending) applyAttachments(kept);
   };
   // A held `Enter` that chose a file in the `@` picker sends nothing (`PickEnterLock`, shared with the Home's controller).
   const [pickEnter] = useState(createPickEnterLock);
@@ -2178,6 +2191,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           path,
           content,
           sizeBytes,
+          markerStart: offset,
           ...(canonicalTouch === undefined ? {} : { canonicalTouch }),
         });
         const warn = fileAttachmentWarning(path, content, sizeBytes);
@@ -2328,7 +2342,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     message: string,
     display?: string,
     source?: SubmittedNoteSource,
-    admit?: () => boolean,
+    admit?: QueuedTurnAdmission,
   ): Promise<void> | undefined => {
     if (!acceptsInput()) return;
     if (!activationReady.current && message !== '/cancel' && message !== '/exit') return;
@@ -2440,12 +2454,13 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // in flight, no keyboard-owning overlay/submode, and NO pending approval (read FRESH from the store). This also
   // closes the standalone-chat paste gap — it never enabled DECSET 2004 before; usePaste enables it natively now.
   usePaste((text) => {
-    props.store.noteForeignInput();
     // A paste goes into a popup's text field or nowhere: never to the composer behind it.
     if (popupReads()) {
       popups?.paste(text);
       return;
     }
+    if (props.inputEnabled?.() === false || props.modePrompt?.ui.getSnapshot().active !== true)
+      props.store.noteForeignInput();
     if (!acceptsInput()) return;
     if (!activationReady.current) return;
     // Line breaks normalised and control characters dropped, as a typed chunk is (`draftText`, MVP-11 unit 7 round 2: F6).
@@ -2647,6 +2662,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     key: Parameters<NonNullable<PopupHost['input']>>[1],
   ): void => {
     if (char === '\x1a' || (key.ctrl === true && key.meta !== true && char.toLowerCase() === 'z')) {
+      props.store.noteForeignInput();
       props.store.invalidateToolReview();
       popupAcknowledgement?.invalidate();
       props.onSuspend?.();
@@ -2661,10 +2677,15 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       routePopupKey(char, key);
       return;
     }
-    if (!acceptsInput()) return;
+    if (!acceptsInput()) {
+      if (props.inputEnabled?.() === false || props.modePrompt?.ui.getSnapshot().active !== true)
+        props.store.noteForeignInput();
+      return;
+    }
     // Raw Ink input represents Ctrl-Z as Ctrl+`z` (and a few test streams retain the literal SUB byte). It must win
     // over mouse parsing, overlays, and approval routing: job control is never prompt text and never consent.
     if (char === '\x1a' || (key.ctrl === true && key.meta !== true && char.toLowerCase() === 'z')) {
+      props.store.noteForeignInput();
       props.store.invalidateToolReview();
       props.onSuspend?.();
       return;
@@ -2673,6 +2694,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     // Before activation only the interrupt is live, and it ends the session: nothing is on screen yet that could be lost.
     if (!activationReady.current) {
       if (interrupt) cancelOnce();
+      else props.store.noteForeignInput();
       return;
     }
     // Mouse reports (Step 5): the alt screen enables mouse reporting, so a wheel/click arrives in EVERY state —
@@ -2771,7 +2793,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           // subsequent Down doesn't clobber it with the stale pre-search draft, and a subsequent Up saves it fresh.
           historyRef.current = resetHistoryNav(historyRef.current);
           noteEvidenceIneligible.current = true;
-          return editorFromText(step.text); // load the matched entry (a replace, not a fold)
+          applyAttachments(attachmentsRef.current.filter((item) => item.kind === 'command'));
+          return editorFromText(step.text); // history never owns a picker selection
         });
         return;
       }
@@ -2944,6 +2967,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           if (recall === null) return current;
           historyRef.current = recall.history;
           noteEvidenceIneligible.current = true;
+          applyAttachments(attachmentsRef.current.filter((item) => item.kind === 'command'));
           return editorFromText(recall.text);
         });
         return;
@@ -3019,6 +3043,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             !noteEvidenceIneligible.current,
           )
         ) {
+          pickEnter.chosen(performance.now());
           submitGenRef.current += 1;
           historyRef.current = resetHistoryNav(historyRef.current);
           applyAttachments([]);

@@ -1278,9 +1278,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           clear: () => startChat(built),
           resumeAfterFailedClear,
           store,
-          processLine: async (line, display, source) => {
+          processLine: async (line, display, source, admit) => {
             try {
-              await processLine(line, display, source);
+              await processLine(line, display, source, admit);
             } finally {
               if (persister?.hasSavedTurns === true) lastSavedSessionId = built.sessionId;
             }

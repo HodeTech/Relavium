@@ -7,12 +7,16 @@ import {
 } from '@relavium/core';
 import {
   createModelCatalogStore,
+  llmProviders,
+  modelCatalog,
   type Db,
   type SessionRecordSlot,
   type SessionStore,
   type SessionUsageStore,
   type SessionUsageReceipt,
 } from '@relavium/db';
+import { and, eq, isNull } from 'drizzle-orm';
+import type { ProviderId } from '@relavium/llm';
 import {
   completedSessionTurns,
   interruptionMatchesTurnCompleted,
@@ -46,7 +50,25 @@ export type ModelCatalogIdResolver = (modelId: string) => string | undefined;
 export function makeCatalogIdResolver(
   db: Db,
   deps: { readonly uuid: () => string; readonly now: () => number },
+  provider?: ProviderId,
 ): ModelCatalogIdResolver {
+  if (provider !== undefined)
+    return (modelId) =>
+      db
+        .select({ id: modelCatalog.id })
+        .from(modelCatalog)
+        .innerJoin(llmProviders, eq(llmProviders.id, modelCatalog.providerId))
+        .where(
+          and(
+            eq(modelCatalog.modelId, modelId),
+            eq(modelCatalog.isActive, true),
+            isNull(modelCatalog.deletedAt),
+            eq(llmProviders.name, provider),
+            eq(llmProviders.isActive, true),
+            isNull(llmProviders.deletedAt),
+          ),
+        )
+        .get()?.id;
   const catalog = createModelCatalogStore(db, deps);
   return (modelId) => catalog.catalogIdByModelId(modelId);
 }

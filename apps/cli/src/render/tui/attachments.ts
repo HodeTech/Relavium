@@ -29,6 +29,8 @@ export type PendingAttachment =
       readonly path: string;
       readonly content: string;
       readonly sizeBytes: number;
+      /** Offset of the occurrence inserted by the picker in the current draft. */
+      readonly markerStart?: number;
       readonly canonicalTouch?: string;
       readonly needsRefresh?: true;
     }
@@ -71,8 +73,55 @@ export function attachmentsOfDraft(
   draft: string,
   list: readonly PendingAttachment[],
 ): readonly PendingAttachment[] {
-  const kept = list.filter((a) => a.kind === 'command' || mentionPresent(draft, a.path));
+  const kept = list.filter(
+    (a) =>
+      a.kind === 'command' ||
+      (a.markerStart === undefined
+        ? mentionPresent(draft, a.path)
+        : markerAt(draft, mentionMarker(a.path), a.markerStart)),
+  );
   return kept.length === list.length ? list : kept;
+}
+
+function markerAt(draft: string, marker: string, start: number): boolean {
+  return (
+    draft.startsWith(marker, start) &&
+    /\s/u.test(draft[start - 1] ?? ' ') &&
+    /\s/u.test(draft[start + marker.length] ?? ' ')
+  );
+}
+
+type DraftPosition = { readonly text: string; readonly cursor: number };
+
+/** Carry selected occurrences through verified editor splices. A replacement cannot inherit a selection. */
+export function attachmentsAfterEdit(
+  before: DraftPosition,
+  after: DraftPosition,
+  previous: readonly PendingAttachment[],
+  next = previous,
+): readonly PendingAttachment[] {
+  if (next.length === 0 || before.text === after.text) return attachmentsOfDraft(after.text, next);
+  const shift = after.text.length - before.text.length;
+  const from = shift > 0 ? before.cursor : after.cursor;
+  const oldEnd = from + Math.max(0, -shift);
+  const newEnd = from + Math.max(0, shift);
+  const splice =
+    shift !== 0 &&
+    (shift > 0 ? after.cursor === newEnd : before.cursor >= from && before.cursor <= oldEnd) &&
+    before.text.slice(0, from) === after.text.slice(0, from) &&
+    before.text.slice(oldEnd) === after.text.slice(newEnd);
+  const rebased = next.flatMap((item): PendingAttachment[] => {
+    if (item.kind !== 'file' || item.markerStart === undefined || !previous.includes(item))
+      return [item];
+    const start = item.markerStart;
+    const end = start + mentionMarker(item.path).length;
+    if (!splice || (from < end && oldEnd > start)) return [];
+    return oldEnd <= start ? [{ ...item, markerStart: start + shift }] : [item];
+  });
+  const kept = attachmentsOfDraft(after.text, rebased);
+  return kept.length === next.length && kept.every((item, index) => item === next[index])
+    ? next
+    : kept;
 }
 
 /**
@@ -164,7 +213,7 @@ export function withSubmittedFileTouches(
  * blocks are appended AFTER the prose (each begins with its own `\n\n` separator).
  */
 export function buildOutbound(line: string, attachments: readonly PendingAttachment[]): Outbound {
-  const consumed = attachments.filter((a) => a.kind === 'command' || mentionPresent(line, a.path));
+  const consumed = attachmentsOfDraft(line, attachments);
   const message = line + consumed.map(expandOne).join('');
   const commands = consumed.filter((a) => a.kind === 'command');
   // The display is what the transcript keeps and what the session stores as `user_display_text`: a command's note is its SCRUBBED line,
@@ -200,7 +249,12 @@ export async function refreshAttachments(
     try {
       const result = await reader.read(item.path);
       if (result.canonicalTouch !== item.canonicalTouch) return undefined;
-      prepared.push({ ...result, kind: 'file', path: item.path });
+      prepared.push({
+        ...result,
+        kind: 'file',
+        path: item.path,
+        ...(item.markerStart === undefined ? {} : { markerStart: item.markerStart }),
+      });
     } catch {
       return undefined;
     }

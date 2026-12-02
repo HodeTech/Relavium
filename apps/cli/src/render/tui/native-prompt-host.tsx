@@ -86,6 +86,7 @@ export function NativePromptHost({
     pressesOnly((input, key) => {
       if (inputEnabled?.() === false) return;
       if (input === '\x1a' || (key.ctrl && !key.meta && input.toLowerCase() === 'z')) {
+        ui.unseenInput(input, key);
         onSuspend?.();
         return;
       }

@@ -23,6 +23,11 @@ import {
 export const QUEUE_FILE_REFUSED =
   'Could not recheck a queued file · take the message back to edit it';
 
+export interface QueuedTurnAdmission {
+  readonly signal: AbortSignal;
+  readonly commit: () => boolean;
+}
+
 export function queueDraft(
   store: ChatStoreController,
   text: string,
@@ -36,6 +41,7 @@ export function queueDraft(
     return false;
   }
   if (next === before) return false;
+  store.noteQueueEnter();
   store.updateQueue(() => next);
   return true;
 }
@@ -75,7 +81,7 @@ export function releaseQueuedDraft(args: {
     message: string,
     display: string,
     source: SubmittedNoteSource | undefined,
-    admit: () => boolean,
+    admit: QueuedTurnAdmission,
   ) => Promise<void> | undefined;
   readonly onError: (cause: unknown) => void;
 }): boolean {
@@ -88,6 +94,10 @@ export function releaseQueuedDraft(args: {
   store.updateQueue(() => claimed);
   const item = release.message;
   const claimedByCaller = (): boolean => store.getSnapshot().queue.release === release;
+  const scope = new AbortController();
+  const stopWatching = store.subscribe(() => {
+    if (!claimedByCaller()) scope.abort();
+  });
 
   const deliver = async (): Promise<void> => {
     const attachments =
@@ -113,17 +123,25 @@ export function releaseQueuedDraft(args: {
           ),
         }
       : undefined;
-    try {
-      await args.submit(message, display, withSubmittedFileTouches(source, consumed), () => {
+    await args.submit(message, display, withSubmittedFileTouches(source, consumed), {
+      signal: scope.signal,
+      commit: () => {
         if (!claimedByCaller() || !args.canCommit()) return false;
+        stopWatching();
         store.updateQueue((queue) => completeQueued(queue, item, true));
         args.recordHistory(item.text);
         return true;
-      });
-    } finally {
-      if (claimedByCaller()) store.updateQueue((queue) => completeQueued(queue, item, false));
-    }
+      },
+    });
   };
-  void deliver().catch(args.onError);
+  void deliver()
+    .finally(() => {
+      stopWatching();
+      scope.abort();
+      if (claimedByCaller()) {
+        store.updateQueue((queue) => completeQueued(queue, item, false));
+      }
+    })
+    .catch(args.onError);
   return true;
 }

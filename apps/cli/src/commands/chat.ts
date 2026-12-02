@@ -20,10 +20,10 @@ import { ownSessionOutput, ownSessionSubscriber } from '../chat/session-presenta
 import { SessionChatTerminal } from '../chat/session-chat-terminal.js';
 import type { SessionInkMount } from '../chat/session-ink-mount.js';
 import { readStartupDefault } from '../chat/startup-default.js';
-import { entryModelCandidates, resolveEntryModel } from './chat-entry-model.js';
+import { entryModelCandidates, entryPricing, resolveEntryModel } from './chat-entry-model.js';
 import { drivePrint, readPrintPrompt } from './chat-print.js';
 import { flowLine } from '../render/tui/flow-text.js';
-import { discardedQueueNotice } from '../render/tui/queue-host.js';
+import { discardedQueueNotice, type QueuedTurnAdmission } from '../render/tui/queue-host.js';
 import { pauseQueue, type QueueState } from '../render/tui/type-ahead-queue.js';
 import type { StartupDefaultOutcome } from '../popups/settings-port.js';
 import { publishModePreference } from '../chat/mode-preference-publication.js';
@@ -63,7 +63,7 @@ import {
 } from '@relavium/core';
 import { createActiveContextStore, createApprovalDecisionStore } from '@relavium/db';
 import { batchApprovalDecisions } from '../chat/approval-decision-log.js';
-import type { ProviderId } from '@relavium/llm';
+import { catalogModel, type ProviderId } from '@relavium/llm';
 import {
   REASONING_EFFORTS,
   type AgentSessionRecord,
@@ -451,7 +451,7 @@ export interface ChatDriveContext {
     line: string,
     display?: string,
     source?: SubmittedNoteSource,
-    admit?: () => boolean,
+    admit?: QueuedTurnAdmission,
   ) => Promise<void>;
   /** `true` once `/exit` or `/cancel` (or `/clear`, or a `/models` reseat) has run — the driver stops reading input. */
   readonly shouldStop: () => boolean;
@@ -1015,10 +1015,20 @@ async function chatCommandBody(
     // The ADR-0065 §2 user-pricing overlay (2.5.G S10) — a transient read of the `model_catalog` `source='user'`
     // rows, so a user-priced model is enforced by `[chat].max_cost_microcents` + tracked in realized cost. NON-FATAL:
     // an unopenable db yields `undefined` here and surfaces cleanly through the session store open below.
-    const resolvePrice =
+    const resolvePrice = entryPricing(
+      selected,
       earlyOpened === undefined
         ? loadUserPricingOverlay(homeDir, deps.io, deps.invocation)
-        : readUserPricingOverlay(earlyOpened.db);
+        : readUserPricingOverlay(earlyOpened.db),
+    );
+    if (selected !== undefined) {
+      const current = catalogModel(selected.modelId);
+      if (current !== undefined && current.provider !== selected.provider)
+        throw new CliError(
+          'invalid_invocation',
+          'chat: the model catalogue changed during startup. Retry your selection.',
+        );
+    }
 
     // An unknown --agent / un-inferrable default model throws a typed CliError here (exit 2), before any session.
     // The build is async (2.R): it connects the agent's inline stdio `mcp_servers` (a connect failure is a
@@ -1048,7 +1058,7 @@ async function chatCommandBody(
             start.loaded.config.skills,
           ),
           onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
-          ...(deps.global.json
+          ...(deps.global.json || (printing && deps.global.verbosity === 'quiet')
             ? {}
             : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
           startingMode: start.startingMode,
@@ -1155,7 +1165,11 @@ async function chatCommandBody(
             uuid,
             // ADR-0059 per-message/session model attribution — resolve a model string → its `model_catalog.id` (the FK
             // target) over the SAME db, degrading to NULL when uncataloged. Shared across every persister site.
-            resolveModelCatalogId: makeCatalogIdResolver(opened.db, { uuid, now }),
+            resolveModelCatalogId: makeCatalogIdResolver(
+              opened.db,
+              { uuid, now },
+              selected?.provider,
+            ),
           },
           built.hostOwner,
         );
@@ -2229,7 +2243,7 @@ export interface ChatLineHandler extends ChatModeControl {
     raw: string,
     display?: string,
     source?: SubmittedNoteSource,
-    admit?: () => boolean,
+    admit?: QueuedTurnAdmission,
   ) => Promise<void>;
   readonly sendLiteral: (message: string) => Promise<void>;
   /** Emit the session's sole terminal (`session:cancelled`, idempotent) — the teardown caller fires it. */
@@ -3073,16 +3087,17 @@ export function createChatLineHandler(
     display?: string,
     source?: SubmittedNoteSource,
     skillName?: string,
-    admit?: () => boolean,
+    admit?: QueuedTurnAdmission,
   ): Promise<void> {
     const refusal = wiring.sendGuard?.();
     if (refusal !== undefined) {
       emitOutput(refusal);
       return;
     }
-    if ((await built.instructions?.ready()) === false || stop) return;
+    const cancelled = (): boolean => stop || admit?.signal.aborted === true;
+    if ((await built.instructions?.ready()) === false || cancelled()) return;
     await built.undo?.journal.openExisting();
-    if (stop) return;
+    if (cancelled()) return;
     built.notes?.ready();
     built.notes?.setMode(store.getSnapshot().mode);
     built.notes?.setNotice((message) => {
@@ -3105,21 +3120,27 @@ export function createChatLineHandler(
         }
       }
       let skippedContext = 0;
+      const pendingNotices: string[] = [];
       for (const path of source?.fileTouches ?? []) {
+        if (cancelled()) return;
         try {
-          const touched = await built.instructions?.touchFile(path, true);
-          for (const { kind, path: name } of touched?.activated ?? [])
-            emitOutput(
-              `${kind} active: ${instructionDisplayPath(name)} · in this request · /context`,
-            );
+          const touched = await built.instructions?.touchFile(path, true, admit?.signal);
+          if (cancelled()) return;
+          for (const { kind, path: name } of touched?.activated ?? []) {
+            const notice = `${kind} active: ${instructionDisplayPath(name)} · in this request · /context`;
+            if (admit === undefined) emitOutput(notice);
+            else pendingNotices.push(notice);
+          }
           skippedContext += touched?.skipped ?? 0;
         } catch {
-          emitOutput(REQUEST_CONTEXT_FAULT_NOTICE);
+          if (cancelled()) return;
+          if (admit === undefined) emitOutput(REQUEST_CONTEXT_FAULT_NOTICE);
+          else pendingNotices.push(REQUEST_CONTEXT_FAULT_NOTICE);
         }
       }
-      if (stop) return;
-      if (admit !== undefined && !admit()) return;
+      if (cancelled() || (admit !== undefined && !admit.commit())) return;
       if (source !== undefined) built.notes?.recordSubmitted(source);
+      for (const notice of pendingNotices) emitOutput(notice);
       if (skippedContext > 0 && built.instructions?.option.mode === 'headless')
         emitOutput(`Workspace sources skipped without approval: ${skippedContext} · /context`);
       store.appendUser(display ?? line);
@@ -3145,7 +3166,7 @@ export function createChatLineHandler(
     raw: string,
     display?: string,
     source?: SubmittedNoteSource,
-    admit?: () => boolean,
+    admit?: QueuedTurnAdmission,
   ): Promise<void> => {
     const line = raw.trim();
     if (line.length === 0) return;
@@ -4182,7 +4203,10 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
   const { built, store, persister, startSession, intro } = wiring;
   const interactive = deps.interactive ?? chatIsInteractive(deps.io, deps.global);
   const runtime = wiring.startingModes;
-  const native = interactive && runtime !== undefined ? createNativePromptChannel() : undefined;
+  const native =
+    interactive && runtime !== undefined
+      ? createNativePromptChannel({ history: store.keyHistory })
+      : undefined;
   // The flush of the host mounted for the card active now (a host exists only while a card does): see `native-flush-port.ts`.
   const nativeFlush = native === undefined ? undefined : createNativeFlushPort(native.ui);
   let modeSettingsActive = true;
@@ -4341,6 +4365,9 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
         io: deps.io,
         global: deps.global,
         ...(built.workOwner === undefined ? {} : { owner: built.workOwner }),
+        ...(deps.chatLifetime === undefined
+          ? {}
+          : { subscribeInterrupt: deps.chatLifetime.subscribeInterrupt }),
       });
       return { kind: 'exit', printExitCode };
     }

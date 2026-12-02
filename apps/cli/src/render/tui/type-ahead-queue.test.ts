@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { refreshAttachments, restoreQueuedAttachments } from './attachments.js';
+import {
+  attachmentsAfterEdit,
+  refreshAttachments,
+  restoreQueuedAttachments,
+} from './attachments.js';
 import { createChatStore } from './chat-store.js';
 import { releaseQueuedDraft } from './queue-host.js';
 import { queueStripRows } from './queue-strip.js';
@@ -118,6 +122,37 @@ describe('type-ahead ownership', () => {
     await expect(refreshAttachments(attachments, reader, () => true)).resolves.toBeUndefined();
   });
 
+  it('removes the original selected occurrence without attaching a typed duplicate or losing its position on take-back', () => {
+    const marker = '@file';
+    const first = `ask ${marker} here`;
+    const duplicate = `${first} ${marker}`;
+    const attachment = {
+      kind: 'file' as const,
+      path: 'file',
+      canonicalTouch: '/work/file',
+      markerStart: 4,
+      content: 'test file',
+      sizeBytes: 9,
+    };
+    const kept = attachmentsAfterEdit(
+      { text: first, cursor: first.length },
+      { text: duplicate, cursor: duplicate.length },
+      [attachment],
+    );
+    expect(kept).toEqual([attachment]);
+    const queue = enqueueDraft(EMPTY_QUEUE, duplicate, kept, true);
+    if (typeof queue === 'string') throw new Error(queue);
+    const revived = restoreQueuedAttachments(takeBackQueued(queue)?.message.attachments ?? []);
+    expect(revived[0]).toMatchObject({ markerStart: 4 });
+    expect(
+      attachmentsAfterEdit(
+        { text: duplicate, cursor: 4 + marker.length },
+        { text: 'ask  here @file', cursor: 4 },
+        revived,
+      ),
+    ).toEqual([]);
+  });
+
   it('does not send or record an item when ownership changes during file preparation', async () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     const seeded = enqueueDraft(
@@ -171,5 +206,9 @@ describe('type-ahead ownership', () => {
     expect(rows[1]).not.toContain('›');
     expect(rows[1]).not.toContain('[Ctrl+Y]');
     expect(rows.slice(2)).toEqual(['… 2 more', '4  four']);
+    expect(queueStripRows(state, 40, true)[0]).toBe('Queued 4 · auto may run unasked');
+    expect(queueStripRows(add(EMPTY_QUEUE, 'x'.repeat(65536)), 80, false)[1]).toBe(
+      '1  Long first line · take back to edit',
+    );
   });
 });

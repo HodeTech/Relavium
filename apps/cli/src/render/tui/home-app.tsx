@@ -411,7 +411,7 @@ function ChatRegion(
  * Returns whether the key was consumed.
  */
 export function routeKeyThroughCards(
-  controller: Pick<HomeController, 'handleKey' | 'interruptAnswered' | 'disarmInterrupt'>,
+  controller: Pick<HomeController, 'stopFromCard' | 'interruptAnswered' | 'disarmInterrupt'>,
   store: Pick<ChatStoreController, 'handleReviewInput'> | undefined,
   input: string,
   key: Parameters<HomeController['handleKey']>[1],
@@ -425,8 +425,7 @@ export function routeKeyThroughCards(
     return true;
   }
   if (action === 'abort') {
-    if (interrupt) controller.handleKey(input, key);
-    else controller.handleKey('\u001b', { escape: true });
+    controller.stopFromCard(interrupt);
     return true;
   }
   return false;
@@ -1033,14 +1032,19 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   };
 
   const readHomeKey = (input: string, key: Key): void => {
-    if (props.inputEnabled?.() === false) return;
+    const chatStore = controller.getSnapshot().session?.store;
+    if (props.inputEnabled?.() === false) {
+      chatStore?.noteForeignInput();
+      return;
+    }
     // Ink raw mode parses Ctrl-Z as Ctrl+`z` (some harnesses surface the literal SUB byte). Consume it BEFORE mouse,
     // overlays, and the Home controller so it can neither type into a prompt nor answer a pending approval.
     if (
       input === '\x1a' ||
       (key.ctrl === true && key.meta !== true && input.toLowerCase() === 'z')
     ) {
-      controller.getSnapshot().session?.store.invalidateToolReview();
+      chatStore?.noteForeignInput();
+      chatStore?.invalidateToolReview();
       homeFrame.invalidate();
       cardFrame.invalidate();
       popupAcknowledgement?.invalidate();
@@ -1067,7 +1071,10 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       props.nativePrompt.input(input, key);
       return;
     }
-    if (controller.getSnapshot().nativeActionBusy) return;
+    if (controller.getSnapshot().nativeActionBusy) {
+      chatStore?.noteForeignInput();
+      return;
+    }
     // An open popup owns every key (ADR-0148 §2): this root is the one reader and routes them to it, as it routes them to a card. A mouse
     // report is consumed first so its bytes can never type into the popup.
     if (props.popups?.getSnapshot().open === true) {
@@ -1076,14 +1083,19 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       return;
     }
     if (consumeMouseReport(input)) return;
-    if (routeKeyThroughCards(controller, controller.getSnapshot().session?.store, input, key))
-      return;
+    if (routeKeyThroughCards(controller, chatStore, input, key)) return;
     if (routeHomeInput(input, key)) return;
     if (altChat) {
       // Esc DISMISSES a live selection. Gated on an IDLE chat: while a turn streams, Esc is the mid-turn ABORT that
       // `controller.handleKey` reduces, and shadowing an abort with a cosmetic clear would be a bad trade. Mirrors
       // ChatApp exactly — a click still clears the highlight mid-turn.
-      const chatRunning = state.session?.store.getSnapshot().state.status === 'running';
+      const chat = chatStore?.getSnapshot();
+      const host = controller.getSnapshot();
+      const chatRunning =
+        chat?.state.status === 'running' ||
+        chat?.queue.release !== undefined ||
+        host.submitBusy ||
+        host.shellBusy;
       if (key.escape === true && !chatRunning && selectionRef.current !== undefined) {
         applySelection(undefined);
         return;
@@ -1103,23 +1115,28 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // one `text` event, so a multi-line block appends verbatim and a pasted approval token never reaches the key
   // reducers (ADR-0068). The controller gates it (drops behind an overlay / pending approval / mid-turn).
   usePaste((text) => {
-    const chat = controller.getSnapshot().session;
-    chat?.store.noteForeignInput();
-    if (props.inputEnabled?.() === false) return;
+    const current = controller.getSnapshot();
+    if (props.inputEnabled?.() === false) {
+      current.session?.store.noteForeignInput();
+      return;
+    }
     if (props.nativePrompt?.getSnapshot().active === true) {
       if (nativeAcknowledgement?.pasteVisible() === true) props.nativePrompt.paste(text);
       else props.nativePrompt.unseenInput();
       return;
     }
-    if (controller.getSnapshot().nativeActionBusy) return;
+    if (current.nativeActionBusy) {
+      current.session?.store.noteForeignInput();
+      return;
+    }
     // A paste goes into a popup's text field or nowhere: never to the composer behind it.
     if (props.popups?.getSnapshot().open === true) {
       props.popups.paste(text);
       return;
     }
     const live = getSizeRef.current();
-    if (controller.getSnapshot().mode !== 'chat' && !homeFitsTerminal(live.cols, live.rows)) return;
-    controller.handlePaste(text, chat !== undefined);
+    if (current.mode !== 'chat' && !homeFitsTerminal(live.cols, live.rows)) return;
+    controller.handlePaste(text);
   });
   const flushVisible = useVisibleRenderFlush(
     props.onRendererError,

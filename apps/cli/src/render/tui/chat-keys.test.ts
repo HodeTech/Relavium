@@ -541,7 +541,7 @@ describe('every key `/help` lists for a chat does what its verb says', () => {
       [
         'send',
         'Enter',
-        'send the draft or run the command when idle. Queue a plain draft during work',
+        'queue a plain draft during work. When idle, send the draft, run the command, or send the first queued message from an empty prompt',
       ],
       ['queueRecall', '↑', 'from an empty draft, take the last queued message back to edit it'],
       ['newline', 'Ctrl+J', 'add a line to what you are typing'],

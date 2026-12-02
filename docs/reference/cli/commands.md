@@ -1676,8 +1676,10 @@ change before sending the conversation to the new provider.
 
 Model selection uses the merged local catalog sources shared with `/models`. Membership is by provider and model id, with a
 case-insensitive model lookup. Locally cached provider discovery can supply models absent from the static catalog. Selection
-performs no refresh or live availability probe. A custom endpoint can back a known provider. These flags require a known provider
-and, when given a model id, a catalog entry for that provider.
+performs no refresh or live availability probe. Admitted refreshed metadata in the local database takes precedence over the
+file cache. When a model has catalog metadata, its provider owns the model's wire capabilities and catalog price. Live-only IDs
+can identify multiple providers. An authored price and history attribution apply to the selected provider's entry. A custom
+endpoint can back a known provider.
 
 Each refusal exits `2` and sends a message to stderr. In `--json` that message is in the error envelope. The fixed semantic
 diagnostics omit supplied values. The parser can reject invalid grammar before semantic validation, using its normal
@@ -1698,6 +1700,7 @@ invocation diagnostic under [ADR-0110](../../decisions/0110-cli-diagnostics-and-
 | `--model` alone matches multiple providers with usable keys | `chat: that model is offered by more than one provider with a usable key. Add --provider.` |
 | `--model` alone matches multiple providers, none with a usable key | `chat: no provider with a usable key offers that model. Connect a provider key or add --provider.` |
 | A selected provider has no usable key | Use the existing [provider key diagnostic](chat-session.md#agent-and-model-selection) for that provider and surface |
+| The catalog changes the selected model's provider during startup | `chat: the model catalogue changed during startup. Retry your selection.` |
 | Neither flag is given | Use ordinary chat agent and default-model selection |
 
 Validate combinations, provider ids and catalog membership before checking key availability. The resolver returns only availability to

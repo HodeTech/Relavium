@@ -370,6 +370,70 @@ describe('chatCommand', () => {
     });
   });
 
+  it('publishes the print terminal before the first SIGINT seals output', async () => {
+    const f = invocationFixture();
+    const { d, out, store, sessionId } = deps([], []);
+    const base = scriptedProvider([]);
+    let interrupt: (() => void) | undefined;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const done = chatCommand(
+      { agent: undefined, print: 'stream a token', noInstructions: true },
+      {
+        ...d,
+        invocation: f.invocation,
+        global: { ...d.global, json: true },
+        lifecycle: {
+          ...INERT_HOIST.lifecycle,
+          onInterrupt: (callback) => {
+            interrupt = callback;
+            return () => {
+              interrupt = undefined;
+            };
+          },
+        },
+        providers: {
+          keyFor: () => 'fixture',
+          resolveProvider: () => ({
+            ...base,
+            async *stream() {
+              yield { type: 'text_delta', text: 'initial token' };
+              await held;
+            },
+          }),
+        },
+      },
+    );
+    try {
+      await vi.waitFor(() => expect(out()).toContain('initial token'));
+      expect(interrupt).toBeDefined();
+      interrupt?.();
+      const types = parseNdjson(out()).map((event) => event['type']);
+      expect(types.at(-1)).toBe('session:cancelled');
+      expect(types.filter((type) => type === 'session:cancelled')).toHaveLength(1);
+      expect(f.registry.observations.exitCode()).toBe(130);
+      expect(store.loadFull(sessionId)?.session.status).toBe('ended');
+    } finally {
+      release();
+      await done;
+    }
+  });
+
+  it('keeps routine context delivery off quiet print stderr', async () => {
+    const { d, out, err } = deps([], [textTurn('done')]);
+    expect(
+      await chatCommand(
+        { agent: undefined, print: 'hello', noInstructions: true },
+        { ...d, global: { ...d.global, verbosity: 'quiet' } },
+      ),
+    ).toBe(EXIT_CODES.success);
+    expect(out()).toBe('done\n');
+    expect(err()).not.toContain('Workspace context sent');
+    expect(err()).not.toContain('cost ');
+  });
+
   it('omits preliminary prose and refuses governed tools even when print was run on a TTY', async () => {
     const requests: LlmRequest[] = [];
     const scripts = [

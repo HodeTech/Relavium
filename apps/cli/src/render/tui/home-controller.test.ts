@@ -427,7 +427,13 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
     await flush(); // read('src/index.ts') resolves
     expect(c.getSnapshot().input.text).toBe('@src/index.ts '); // the marker, not a framed block
     expect(c.getSnapshot().attachments).toEqual([
-      { kind: 'file', path: 'src/index.ts', content: '// src/index.ts', sizeBytes: 5 },
+      {
+        kind: 'file',
+        path: 'src/index.ts',
+        content: '// src/index.ts',
+        sizeBytes: 5,
+        markerStart: 0,
+      },
     ]);
 
     // SUBMIT: the marker's file expands into the nonce-fenced <file> frame sent to the model (a fresh random nonce,

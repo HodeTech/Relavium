@@ -132,6 +132,7 @@ import {
   queueDraft,
   releaseQueuedDraft,
   restoreQueuedDraft,
+  type QueuedTurnAdmission,
 } from './queue-host.js';
 import { pauseQueue, settleQueueHostWork, startQueueWork } from './type-ahead-queue.js';
 import type { TranscriptEntry } from './session-view-model.js';
@@ -159,7 +160,7 @@ import {
 } from './mention.js';
 import {
   appendAttachment,
-  attachmentsOfDraft,
+  attachmentsAfterEdit,
   buildOutbound,
   commandResultPreview,
   createPickEnterLock,
@@ -284,7 +285,7 @@ export interface HomeChatSession {
     line: string,
     display?: string,
     source?: SubmittedNoteSource,
-    admit?: () => boolean,
+    admit?: QueuedTurnAdmission,
   ) => Promise<void>;
   /** `true` once `/exit`, `/cancel`, or `/clear` has run — the chat ends (or swaps). */
   readonly shouldStop: () => boolean;
@@ -1004,10 +1005,11 @@ export interface HomeController {
   /** A `Ctrl+C` a card consumed as its own answer without aborting (a checkpoint's "stop"): the interrupt window starts, or the
    *  chat ends if it was already armed (ADR-0115 §1, ADR-0136 §2). */
   readonly interruptAnswered: () => void;
+  readonly stopFromCard: (interrupt: boolean) => void;
   /** Handle a bracketed paste as ONE native event (ink 7 `usePaste`, a channel separate from `useInput`):
    *  insert it into the prompt buffer, or drop it while a keyboard-owning overlay/submode, a pending approval,
    *  or a mid-turn/build/`!`-shell/submit state is active. Paste never reaches the key reducers. */
-  readonly handlePaste: (text: string, evidenceRecorded?: boolean) => void;
+  readonly handlePaste: (text: string) => void;
   readonly reconsiderQueue: () => void;
   /** The terminal's size, told by the host whenever it changes: the sheets and the popups need it to know whether they can show their
    *  question (ADR-0147 §1, ADR-0148 §2), and the strip's idle tick reads nothing below 80×24 (ADR-0140 §6). Until it is told, both
@@ -1560,12 +1562,23 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // the list, a file whose `@path` marker left the draft is dropped for good (`attachmentsOfDraft`), on the landing, the work page's docked
     // prompt and the chat in front alike, so the chip bar and the next send read the same list and a marker typed later is plain text.
     if (('input' in patch || 'attachments' in patch) && state.attachments.length > 0) {
-      const kept = attachmentsOfDraft(state.input.text, state.attachments);
+      const kept = attachmentsAfterEdit(
+        before.input,
+        state.input,
+        before.attachments,
+        state.attachments,
+      );
       if (kept !== state.attachments) state = { ...state, attachments: kept };
     }
     if (
       state.input.text !== '' &&
-      before.attachments.some((item) => item.kind === 'file' && !state.attachments.includes(item))
+      before.attachments.some(
+        (item) =>
+          item.kind === 'file' &&
+          !state.attachments.some(
+            (candidate) => candidate.kind === 'file' && candidate.path === item.path,
+          ),
+      )
     )
       noteEvidenceIneligible = true;
     if ('snapshot' in patch || 'parkedRuns' in patch) followRows(patch);
@@ -2556,7 +2569,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     line: string,
     display?: string,
     source?: SubmittedNoteSource,
-    admit?: () => boolean,
+    admit?: QueuedTurnAdmission,
   ): Promise<void> | undefined => {
     // Gate input for the WHOLE submit — streaming AND any after-turn auto-compaction (ADR-0062), which runs
     // inside processLine AFTER session:turn_completed flipped the view idle. Without this a message typed then
@@ -4111,14 +4124,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         // Insert the compact `@path` marker (the inline reference) + queue the file as a pending attachment (its
         // bytes are expanded into the UNTRUSTED frame at SUBMIT, only if the marker is still present). The shared
         // `appendAttachment` dedups by path + caps the list; the marker is inserted regardless (a dup is a no-op add).
+        const offset = state.input.cursor;
         const { list, dropped } = appendAttachment(state.attachments, {
           kind: 'file',
           path,
           content,
           sizeBytes,
+          markerStart: offset,
           ...(canonicalTouch === undefined ? {} : { canonicalTouch }),
         });
-        const offset = state.input.cursor;
         const marker = mentionMarker(path);
         set({ input: insertAtCursor(state.input, `${marker} `), attachments: list });
         if (!noteMarkers.add(state.input.text, offset, marker)) noteEvidenceIneligible = true;
@@ -4276,7 +4290,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     } else if (step.kind === 'accept') {
       history = resetHistoryNav(history); // the accepted entry is the live buffer, not a nav result (Down mustn't clobber it)
       noteEvidenceIneligible = true;
-      set({ search: undefined, input: editorFromText(step.text) }); // load the matched entry
+      set({
+        search: undefined,
+        input: editorFromText(step.text),
+        attachments: state.attachments.filter((item) => item.kind === 'command'),
+      });
     } else {
       set({ search: step.state });
     }
@@ -4330,7 +4348,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (recall !== null) {
       history = recall.history;
       noteEvidenceIneligible = true;
-      set({ input: editorFromText(recall.text) });
+      set({
+        input: editorFromText(recall.text),
+        attachments: state.attachments.filter((item) => item.kind === 'command'),
+      });
     }
   };
 
@@ -4607,14 +4628,18 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
   };
   // Returns whether the key was consumed; `false` leaves an open overlay to close itself on `Ctrl+C`, arming nothing.
-  const handleInterrupt = (): boolean => {
+  const handleInterrupt = (cardStopped = false): boolean => {
     if (state.screen !== undefined) {
       handleScreenInterrupt(state.screen);
       return true;
     }
     const active = state.mode === 'chat' ? state.session : undefined;
     if (active !== undefined && tearingDown === active) return true; // a key arriving mid-teardown drives nothing
-    const decision = pressInterrupt(interrupt, interruptContext(active), interruptNow());
+    const decision = pressInterrupt(
+      interrupt,
+      cardStopped ? { kind: 'card' } : interruptContext(active),
+      interruptNow(),
+    );
     interrupt = decision.state;
     switch (decision.action) {
       case 'end-session':
@@ -4675,6 +4700,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         return;
       case 'queue':
         if (queueDraft(active.store, action.line, state.attachments, !noteEvidenceIneligible)) {
+          pickEnter.chosen(interruptNow());
           submitEpoch += 1;
           history = resetHistoryNav(history);
           set({ input: emptyEditor(), attachments: [] });
@@ -5169,6 +5195,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       routeKey(input, key);
     },
     disarmInterrupt,
+    stopFromCard(interruptKey) {
+      const active = state.mode === 'chat' ? state.session : undefined;
+      if (exiting || active === undefined || tearingDown === active) return;
+      if (interruptKey) handleInterrupt(true);
+      else abortActive(active);
+    },
     interruptAnswered() {
       const active = state.mode === 'chat' ? state.session : undefined;
       if (exiting || state.nativeActionBusy || active === undefined || tearingDown === active)
@@ -5211,9 +5243,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     reconsiderQueue() {
       scheduleQueue();
     },
-    handlePaste(text, evidenceRecorded) {
-      if (evidenceRecorded !== true && state.mode === 'chat')
-        state.session?.store.noteForeignInput();
+    handlePaste(text) {
+      if (state.mode === 'chat') state.session?.store.noteForeignInput();
       // While the pages slide the paste waits its turn behind the keys that came before it (MVP-11 unit 7).
       if (exiting || state.nativeActionBusy || queuedForSlide({ kind: 'paste', text })) return;
       pasteText(text);

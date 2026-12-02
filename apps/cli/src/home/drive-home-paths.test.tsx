@@ -11,6 +11,8 @@ import { buildChatSession, type BuiltChatSession } from '../chat/session-host.js
 import { scriptedResolver, textTurn } from '../chat/test-support.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { RootApp, type RootAppProps } from '../render/tui/home-app.js';
+import { queueDraft } from '../render/tui/queue-host.js';
+import { pauseQueue } from '../render/tui/type-ahead-queue.js';
 import { mountInk, type InkMount } from '../render/tui/surface-matrix/mount.js';
 import { captureIo } from '../test-support.js';
 import { driveHome } from './drive-home.js';
@@ -53,6 +55,7 @@ interface Host {
   /** The turn policy the real chat handler pushed to the session the Home built. */
   readonly policy: () => Parameters<BuiltChatSession['session']['setTurnPolicy']>[0] | undefined;
   readonly sessions: ReturnType<typeof createSessionStore>;
+  readonly built: () => BuiltChatSession | undefined;
   /** Mount the props the host built, as the terminal would show them. */
   readonly mount: () => InkMount;
 }
@@ -83,7 +86,7 @@ async function withHome(use: (host: Host) => Promise<void>): Promise<void> {
       configPath: join(cwd, 'absent-global.toml'),
       verbosity: 'normal',
     },
-    providers: scriptedResolver([textTurn('first')]),
+    providers: scriptedResolver([textTurn('first'), textTurn('queued reply')]),
     now: () => Date.parse('2026-11-25T00:00:00.000Z'),
     uuid: () => `home-paths-${++id}`,
     buildSession: async (options) => {
@@ -130,6 +133,7 @@ async function withHome(use: (host: Host) => Promise<void>): Promise<void> {
       homeDir,
       policy: () => policyPushes?.mock.calls.at(-1)?.[0],
       sessions,
+      built: () => built,
       mount: () =>
         mountInk(createElement(RootApp, hostProps), {
           renderer: hostProps.alternateScreen === true ? 'alt' : 'inline',
@@ -159,6 +163,50 @@ async function startChat(host: Host): Promise<void> {
 }
 
 const rowsOf = (mount: InkMount): string[] => mount.frame().map((line) => line.trim());
+
+it.each([false, true])(
+  'forwards the Home queue claim to real session admission (stop during preparation %s)',
+  async (stop) => {
+    await withHome(async (host) => {
+      await startChat(host);
+      const { controller } = host.props;
+      const active = controller.getSnapshot().session;
+      const built = host.built();
+      if (active === undefined || built?.instructions === undefined)
+        throw new Error('Expected chat.');
+      const send = vi.spyOn(built.session, 'sendMessage');
+      expect(queueDraft(active.store, 'queued message', [], true)).toBe(true);
+      active.store.updateQueue(pauseQueue);
+      let release: () => void = () => undefined;
+      if (stop) {
+        const ready = new Promise<boolean>((resolve) => {
+          release = () => resolve(true);
+        });
+        vi.spyOn(built.instructions, 'ready').mockReturnValueOnce(ready);
+      }
+      try {
+        controller.handleKey('', { return: true });
+        if (stop) {
+          expect(active.store.getSnapshot().queue.release).toBeDefined();
+          controller.handleKey('', { escape: true });
+          expect(active.store.getSnapshot().queue.release).toBeUndefined();
+          release();
+        }
+        await vi.waitFor(() => expect(controller.getSnapshot().submitBusy).toBe(false));
+        if (stop) {
+          expect(send).not.toHaveBeenCalled();
+          expect(active.store.getSnapshot().queue.items).toHaveLength(1);
+        } else {
+          expect(send).toHaveBeenCalledExactlyOnceWith('queued message');
+          expect(active.store.getSnapshot().queue.items).toHaveLength(0);
+          expect(controller.getSnapshot().historyEntries).toContain('queued message');
+        }
+      } finally {
+        release();
+      }
+    });
+  },
+);
 
 it('the card of the command a Home-hosted chat asks about names the directory from the project, as the real handler passes the roots', async () => {
   await withHome(async (host) => {
