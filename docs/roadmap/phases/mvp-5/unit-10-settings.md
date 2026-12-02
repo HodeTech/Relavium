@@ -1,6 +1,6 @@
 # MVP-5 Unit 10 — Operator settings
 
-> Status: **Accepted design (2026-12-02).** See [ADR-0172](../../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md).
+> Status: **Passed local acceptance on `development` (2026-12-03).** The [acceptance record](implementation-log.md#u10-maintenance-acceptance) covers Settings and maintenance under [ADR-0172](../../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md) and [ADR-0173](../../../decisions/0173-settings-maintenance-keeps-preferences-and-history-separate.md).
 >
 > Order and size: **L, D64 rigor.** After U7 and before U9 under D102. One integrated review cycle.
 
@@ -32,7 +32,7 @@ on 2026-12-03. The first increment puts the running version and environment
 at the top of This install and adds a guarded reset for the typed registry
 editors. The second increment adds recoverable, project-scoped history
 archiving with the session and run ownership checks that D33 requires.
-Each increment receives the D64 reviews applicable to its write boundary.
+Both increments received two independent review rounds and a separate D64 security sitting.
 
 ## Surface and controls
 
@@ -48,6 +48,7 @@ preferences from the four existing setting command routes.
 | Terminal & display | Editable and invocation context | Editable and invocation context | Same as Home chat |
 | Requests & data | Editable | Editable | Editable |
 | This install | Operator config, home, history file, version, local execution, local layer filenames and diagnostics link | Operator path in header and detail only | Same as Home chat |
+| Maintenance | Guarded editable preference restore, project history archive and archive restoration | Home only | Home only |
 
 Start the root on Models & permissions. Search across the available sections
 from root or a section. A result jumps to its section and highlights the row.

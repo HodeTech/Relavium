@@ -1154,12 +1154,14 @@ that any of it holds today. It comes from the Proposed ADRs
 [0154 (asking in `auto`)](../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md),
 [0155 (undo)](../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md),
 [0156 (OS confinement)](../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md),
-[0157 (the type-ahead queue)](../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) and
-[0158 (the reviewer)](../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md), which are Proposed and not yet accepted by the maintainer, and from the decisions D85 to D101 in
+[0157 (the type-ahead queue)](../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md),
+[0158 (the proposed reviewer)](../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) and
+[0172 (operator settings)](../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md), and from decisions D85 to D102 in
 [current.md](../roadmap/current.md). The choices the drafting pass made that the maintainer has not yet ruled on are listed once, in [Awaiting the maintainer](../roadmap/phases/mvp-5.md#awaiting-the-maintainer). The milestone is [mvp-5.md](../roadmap/phases/mvp-5.md); each row below names the unit that owns it
 ([1](../roadmap/phases/mvp-5/unit-1-request-foundation.md), [2](../roadmap/phases/mvp-5/unit-2-auto-flow.md), [3](../roadmap/phases/mvp-5/unit-3-instruction-files.md),
 [4](../roadmap/phases/mvp-5/unit-4-notes.md), [5](../roadmap/phases/mvp-5/unit-5-skills-and-rules.md), [6](../roadmap/phases/mvp-5/unit-6-undo.md),
-[7](../roadmap/phases/mvp-5/unit-7-input-and-entry.md), [8](../roadmap/phases/mvp-5/unit-8-os-confinement.md), [9](../roadmap/phases/mvp-5/unit-9-reviewer.md)). The reference pages carry the exact behaviour:
+[7](../roadmap/phases/mvp-5/unit-7-input-and-entry.md), [8](../roadmap/phases/mvp-5/unit-8-os-confinement.md), [9](../roadmap/phases/mvp-5/unit-9-reviewer.md),
+[10](../roadmap/phases/mvp-5/unit-10-settings.md)). The reference pages carry the exact behaviour:
 [instruction-files.md](../reference/cli/instruction-files.md), [notes.md](../reference/cli/notes.md), [skills.md](../reference/cli/skills.md) and
 [command-permissions.md](../reference/cli/command-permissions.md).
 
@@ -1187,7 +1189,7 @@ undo, OS confinement, and an optional second model that may approve one class of
 | S15 | **No telemetry.** Measurements are local, contributor-only and content-free | 1 (the offline harness), 2 (the decision record), 9 (the evaluation corpus) | no network write, no export command, no content in any row |
 | S16 | **The reviewer can only reduce a question, for one class of command, and it is not a security boundary (D101).** It may turn the card for a **C2** command in `auto` into a run, **only where nothing else answers that question** (OS confinement unavailable, off or too broad; where confinement is active the command already runs confined with no card and the reviewer is idle, except in `shadow`, which only records); it can never refuse, never grant or remember, never override a floor, and is never consulted for C3, F, an escalation (leaving confinement, including the reactive offer), a protected path, an instruction file, or an egress, OS, MCP or file-write action. Its input excludes text that is untrusted by construction (tool results, assistant prose, repository text, file contents, the code a command would run, the session's system prompt); its output is a closed enum that the parser distrusts; **any failure, timeout or refusal means the person is asked, and a call that is not made (the call cap reached, the breaker tripped, a pause for the turn) is a skip that leaves the ordinary card**. S16 limits what the reviewer can do; it does not limit what an approved command can do: a C2 command that runs project code (git hooks and clean filters through `git commit` or `git add`, `Makefile` recipes, package scripts, interpreter scripts) and is approved **runs that code unconfined and unseen by the reviewer**, an accepted and disclosed risk | 9 (the call, the prompt and the parser), 2 (the class gate and the reason codes), 8 (the confinement state that decides whether there is a question) | a corpus of persuasive and adversarial command text and of C2 commands that run project code; the parser turns every non-enum output into an abstain; the gate sends nothing but an unapproved C2 command in `auto` that confinement does not already answer (and in `shadow`, where only the record is made); an escalation, C3, F, a protected or instruction path is never sent; the verdict creates no grant and no remembered answer (a test on the cache and the ledger); `off` makes no request; the call cap and the timeout fail to the card; usage is attributed to the session; the decision record holds the closed verdict only; the person is told (two notices, the risk sentences of `/permissions`, the `/mode` full view and `/doctor`) |
 
-**Review tier.** **All nine units** carry a rigor pass **and a separate security sitting** (D64): each touches an approval or consent path, a filesystem write, a hostile-content carrier, a new terminal sink for untrusted
+**Review tier.** **All ten units** carry a rigor pass **and a separate security sitting** (D64): each touches an approval or consent path, a filesystem write, a hostile-content carrier, a new terminal sink for untrusted
 content, command policy or the headless path. For **unit 9 (the reviewer)** the sitting covers the reviewer prompt and every input the host puts into it (nothing untrusted by construction), the output parser, the class and floor
 gate that decides what is ever sent (including the rule that the reviewer is idle where confinement is active), the call cap and the cost attribution, and the decision-record column. A change to any of the following is within
 ["When a review is mandatory"](#when-a-review-is-mandatory) from the date its unit lands: the model-bound sanitiser, the consent ledger and baselines, the instruction-path floor, the command classifier or its C3 table,
@@ -1198,6 +1200,17 @@ final permissions, and exclusive creation after the confirmation. Include stale 
 instruction policy checks, no model file-tool access to a live or orphaned stage, and joined
 cancellation. Exercise provider rejections and installed SDKs with ambient debug settings enabled
 when the request carries direct Notes data. [ADR-0159](../decisions/0159-notes-export-publishes-a-private-file-through-a-pinned-directory.md)
+
+For operator settings, verify the selected target against discovered repository layers before
+publication. Confirm the file revision, guarded effect, keyboard ownership, complete disclosure,
+safe path display and preserved startup-mode revocation. Keep opening and filtering local.
+[ADR-0172](../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md)
+
+#### D64 settings maintenance
+
+[ADR-0173](../decisions/0173-settings-maintenance-keeps-preferences-and-history-separate.md) adds two Home maintenance boundaries. Preference restore validates the selected operator configuration and its path, checks private custody before writing the exact recovery copy, and requires the completed preview and guarded answer. On macOS, descriptor checks also reject filesystem ACLs that would grant access to the copy. A stale source or unverified recovery copy prevents replacement. Windows does not expose the bulk operation until private recovery publication can be verified.
+
+History maintenance uses the originally admitted SQLite location, the preview's database revision, an exclusive WAL lock, and a single transactional archive or restore. Pending and conservative usage, unresolved effects, parked or live runs, held receipts, and chat shutdown owners stay outside selection. Preserve the accounting rows and pins through both visibility changes. Keep OS keychain credentials outside the operation. See the [review and verification record](../roadmap/phases/mvp-5/implementation-log.md#u10-maintenance-acceptance).
 
 #### U1 model-bound context
 
