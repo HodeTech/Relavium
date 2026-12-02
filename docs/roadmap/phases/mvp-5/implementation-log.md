@@ -2188,3 +2188,39 @@ the fixed substage, the invocation, exit or guard phase, and a numeric child
 exit code when available. Each child resets those fields before starting.
 This helps distinguish a command failure from a receipt or persisted state
 mismatch. The aggregate CI also failed on the missing Windows receipt.
+
+The [next installed-package run](https://github.com/HodeTech/Relavium/actions/runs/46826652118)
+passed the Windows consumer and the aggregate of all installed-package
+consumers on `3597b8cc`. The original failure did not recur. Its root cause
+remains unverified.
+
+The [same-head advisory run](https://github.com/HodeTech/Relavium/actions/runs/46826651856)
+reported a pre-launch refusal for stock Git on each of the three hosted macOS
+legs. The direct Xcode controls passed. On local `26A434`, 19 of 20 workload
+pairs matched and the single stock Make case refused before launch with a
+working unconfined control. Paired warm dispatch p95 increments on this build
+were 8.52 ms for `true`, 9.45 ms for Node and 6.84 ms for stock Git. The first
+verified stock Git dispatch took 772.60 ms. These local measurements are not
+hosted acceptance.
+
+The second review checked the physical staged-image path for ACLs and
+single-link identity, made source descriptor acquisition nonblocking, and
+returned capacity for a failed preparation after cleanup. A healthy caller
+can retry its own preparation if a shared preparer was cancelled. The
+refreshed runner report includes installation and selection facts and the
+closed stock Git verification outcome.
+
+| Gate | What completes platform acceptance |
+|---|---|
+| G1 | Complete the containment corpus on each required capability profile with valid controls. |
+| G2 | Resolve the hosted stock Git refusals, then run all 20 workload pairs per required profile. Keep the 18-match minimum and record every closed denial. |
+| G3 | Collect the complete overhead record on each required profile. Send a conditional warm result to the maintainer per ADR-0156. |
+| G4 | Record the full lifecycle cohort on each required profile, including cleanup and concurrent dispatch. |
+| G5 | Verify the fixed reasons and timing for required unsupported and induced failure profiles. |
+| G6 | Repeat the complete applicable matrix three times on one pinned tree. |
+
+Stock Ubuntu reports the unavailable behavior agreed in ADR-0162. A Linux
+profile with copy-on-write support still needs full compatibility and
+performance evidence, including the large installed dependency layouts
+identified above. A failed profile keeps the ordinary approval policy. The
+production qualification list stays empty until a profile qualifies.

@@ -78,3 +78,8 @@ target keeps the common launcher usable where its semantics can be proved.
 - A stock Make profile that cannot reproduce its ordinary output needs a
   once-only approval. The mode and status surfaces must reflect the verified
   behavior when the profile is qualified.
+
+> **Implementation clarification 2026-12-02.** The developer-tool refusal
+> occurs before execution. It cannot trigger a retry of a command that has
+> started. The separately requested, human-approved reactive release from
+> ADR-0156 still governs an eligible denial after a verified confined run.

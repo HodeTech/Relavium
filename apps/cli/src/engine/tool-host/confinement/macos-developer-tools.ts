@@ -23,12 +23,13 @@ interface RouteEntry {
 
 interface DeveloperTool {
   readonly executable: string;
+  readonly privatePaths: readonly string[];
   readonly recheck: () => void;
 }
 
-function refusal(): ConfinementToolchainUnavailableError {
+function refusal(reason = 'unverified-profile'): ConfinementToolchainUnavailableError {
   return new ConfinementToolchainUnavailableError(
-    'The macOS developer tool could not be verified.',
+    `The macOS developer tool could not be verified (${reason}).`,
   );
 }
 
@@ -50,7 +51,7 @@ async function captureRoute(executable: string): Promise<readonly RouteEntry[]> 
   const entries: RouteEntry[] = [];
   for (let path = executable; ; path = dirname(path)) {
     const info = await lstat(path, { bigint: true });
-    if (!trustedEntry(path, info, path === executable)) throw refusal();
+    if (!trustedEntry(path, info, path === executable)) throw refusal('source-route');
     entries.push({ path, info });
     if (path === '/') return entries;
   }
@@ -69,6 +70,7 @@ function sameIdentity(before: BigIntStats, after: BigIntStats): boolean {
 function sameFile(before: BigIntStats, after: BigIntStats): boolean {
   return (
     sameIdentity(before, after) &&
+    before.nlink === after.nlink &&
     before.size === after.size &&
     before.mtimeNs === after.mtimeNs &&
     before.ctimeNs === after.ctimeNs
@@ -89,17 +91,22 @@ function recheckRoute(route: readonly RouteEntry[], executable: string): void {
 
 function selectionReceipt(expected: string): string {
   for (let path = dirname(selectionLink); ; path = dirname(path)) {
-    if (!trustedEntry(path, lstatSync(path, { bigint: true }), false)) throw refusal();
+    if (!trustedEntry(path, lstatSync(path, { bigint: true }), false))
+      throw refusal('selection-route');
     if (path === '/') break;
   }
   const info = lstatSync(selectionLink, { bigint: true });
+  const selectedApp = expected.startsWith('/Applications/')
+    ? dirname(dirname(expected))
+    : undefined;
+  const target = info.isSymbolicLink() ? readlinkSync(selectionLink) : undefined;
   if (
     !info.isSymbolicLink() ||
     info.uid !== 0n ||
-    readlinkSync(selectionLink) !== expected ||
+    (target !== expected && target !== selectedApp) ||
     !sameFile(info, lstatSync(selectionLink, { bigint: true }))
   )
-    throw refusal();
+    throw refusal('selection-link');
   return `${info.dev}:${info.ino}:${info.ctimeNs}`;
 }
 
@@ -110,7 +117,10 @@ async function copyCheckedGit(
   signal: AbortSignalLike | undefined,
 ): Promise<void> {
   if (identity.size < 1n || identity.size > maxGitImageSize) throw refusal();
-  const source = await open(executable, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const source = await open(
+    executable,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
   try {
     if (!sameFile(identity, await source.stat({ bigint: true }))) throw refusal();
     const bytes = Buffer.alloc(Number(identity.size));
@@ -131,11 +141,36 @@ interface ToolLookup {
   readonly select: () => Promise<string>;
   readonly findGit: () => Promise<string>;
   readonly verifyGitSignature: (executable: string) => Promise<boolean>;
+  readonly hasNoPrivatePathAcl: (paths: readonly string[]) => Promise<boolean>;
+}
+
+function privateImageRoute(image: string): readonly RouteEntry[] {
+  const uid = BigInt(process.getuid?.() ?? -1);
+  const entries: RouteEntry[] = [];
+  for (let path = image; ; path = dirname(path)) {
+    if (path.includes('\n') || path.includes('\r')) throw refusal('private-route');
+    const info = lstatSync(path, { bigint: true });
+    const safe =
+      path === image
+        ? info.isFile() && info.uid === uid && info.nlink === 1n && (info.mode & 0o777n) === 0o500n
+        : info.isDirectory() &&
+          (info.uid === 0n || info.uid === uid) &&
+          ((info.mode & 0o022n) === 0n || (info.mode & 0o1000n) !== 0n);
+    if (!safe) throw refusal('private-route');
+    entries.push({ path, info });
+    if (path === '/') return entries;
+  }
 }
 
 /** The ordinary release always retains the caller's original executable and environment. */
 export function createMacDeveloperToolVerifier() {
-  let verified: { readonly selected: string; readonly tool: Promise<DeveloperTool> } | undefined;
+  let verified:
+    | {
+        readonly selected: string;
+        readonly tool: Promise<DeveloperTool>;
+        readonly signal: AbortSignalLike | undefined;
+      }
+    | undefined;
   let allocated = 0;
 
   return async (
@@ -168,31 +203,33 @@ export function createMacDeveloperToolVerifier() {
     // An explicit selection receipt is mandatory. Absence can choose a different default Xcode.
     const link = selectionReceipt(selected);
     const stage = async (): Promise<DeveloperTool> => {
-      const executable = join(selected, 'usr', 'bin', 'git');
-      const route = await captureRoute(executable);
-      const source = route[0]?.info;
-      if (source === undefined || (await lookup.findGit()) !== executable) throw refusal();
-      throwIfAborted(signal, 'Confinement check cancelled.');
-      // Other confined commands can write to scratch content, never to this sibling image.
-      const directory = await mkdtemp(join(scratchAnchor, 'apple-git-'));
-      const image = join(directory, 'git');
+      let directory: string | undefined;
       try {
-        const anchorIdentity = await lstat(scratchAnchor, { bigint: true });
-        const directoryIdentity = await lstat(directory, { bigint: true });
+        const executable = join(selected, 'usr', 'bin', 'git');
+        const route = await captureRoute(executable);
+        const source = route[0]?.info;
+        if (source === undefined || (await lookup.findGit()) !== executable)
+          throw refusal('resolver-target');
+        throwIfAborted(signal, 'Confinement check cancelled.');
+        // The private image is a sibling of command scratch, with a checked physical route.
+        directory = await mkdtemp(join(scratchAnchor, 'apple-git-'));
+        const image = join(directory, 'git');
         await copyCheckedGit(executable, source, image, signal);
-        const imageIdentity = await lstat(image, { bigint: true });
-        if (!(await lookup.verifyGitSignature(image))) throw refusal();
+        const privateRoute = privateImageRoute(image);
+        const privatePaths = privateRoute.map(({ path }) => path);
+        if (!(await lookup.hasNoPrivatePathAcl(privatePaths))) throw refusal('private-route-acl');
+        if (!(await lookup.verifyGitSignature(image))) throw refusal('signature');
         const tool = {
           executable: image,
+          privatePaths,
           recheck: () => {
             try {
-              if (
-                selectionReceipt(selected) !== link ||
-                !sameIdentity(anchorIdentity, lstatSync(scratchAnchor, { bigint: true })) ||
-                !sameIdentity(directoryIdentity, lstatSync(directory, { bigint: true })) ||
-                !sameFile(imageIdentity, lstatSync(image, { bigint: true }))
-              )
-                throw refusal();
+              if (selectionReceipt(selected) !== link) throw refusal('selection-changed');
+              for (const { path, info } of privateRoute) {
+                const current = lstatSync(path, { bigint: true });
+                if (!(path === image ? sameFile(info, current) : sameIdentity(info, current)))
+                  throw refusal('private-route-changed');
+              }
               recheckRoute(route, executable);
             } catch (cause) {
               if (cause instanceof ConfinementToolchainUnavailableError) throw cause;
@@ -205,24 +242,37 @@ export function createMacDeveloperToolVerifier() {
         tool.recheck();
         return tool;
       } catch (cause) {
-        await rm(directory, { recursive: true, force: true });
+        if (directory !== undefined) await rm(directory, { recursive: true, force: true });
+        allocated -= 1;
         throw cause;
       }
     };
-    if (verified?.selected !== selected) {
-      // Earlier generations can still have in-flight launches, and session close owns cleanup.
-      if (allocated >= 4) throw refusal();
-      allocated += 1;
-      verified = { selected, tool: stage() };
-    }
-    const current = verified;
-    try {
-      const tool = await current.tool;
-      tool.recheck();
-      return tool;
-    } catch (cause) {
-      if (verified === current) verified = undefined;
-      throw cause;
+    for (let retried = false; ; retried = true) {
+      throwIfAborted(signal, 'Confinement check cancelled.');
+      if (verified?.selected !== selected) {
+        // Earlier successful generations can still have in-flight launches.
+        if (allocated >= 4) throw refusal('image-capacity');
+        allocated += 1;
+        verified = { selected, tool: stage(), signal };
+      }
+      const current = verified;
+      let tool: DeveloperTool;
+      try {
+        tool = await current.tool;
+      } catch (cause) {
+        if (verified === current) verified = undefined;
+        if (retried || current.signal === signal || current.signal?.aborted !== true) throw cause;
+        continue;
+      }
+      if (!(await lookup.hasNoPrivatePathAcl(tool.privatePaths)))
+        throw refusal('private-route-acl');
+      try {
+        tool.recheck();
+        return tool;
+      } catch (cause) {
+        if (verified === current) verified = undefined;
+        throw cause;
+      }
     }
   };
 }

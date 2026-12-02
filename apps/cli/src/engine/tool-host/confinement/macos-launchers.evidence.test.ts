@@ -1,7 +1,18 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  cp,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { expect, it, vi } from 'vitest';
 
@@ -57,8 +68,17 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
       approvedRelease?: Sample;
       identical: boolean;
     }> = [];
-    let setup: { sdk: string; osBuild: string } | undefined;
+    let setup:
+      | {
+          sdk: string;
+          osBuild: string;
+          selector: string;
+          developer: string;
+          sourceRoute: Array<{ path: string; uid: number; gid: number; mode: number }>;
+        }
+      | undefined;
     let stockMakeComparison: boolean | undefined;
+    let verificationFailure: string | undefined;
     let failure: string | undefined;
     let current = 'setup';
     try {
@@ -77,7 +97,21 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
         encoding: 'utf8',
         timeout: 10_000,
       }).trim();
-      setup = { sdk, osBuild };
+      const developer = execFileSync('/usr/bin/xcode-select', ['--print-path'], {
+        encoding: 'utf8',
+        env: { PATH: '/usr/bin:/bin' },
+        timeout: 2_000,
+      }).trim();
+      const selector = await readlink('/private/var/db/xcode_select_link').catch(
+        () => 'unavailable',
+      );
+      const sourceRoute = await Promise.all(
+        ['/Applications', developer, xcode('--find', 'git')].map(async (path) => {
+          const { uid, gid, mode } = await lstat(path);
+          return { path, uid, gid, mode: mode & 0o777 };
+        }),
+      );
+      setup = { sdk, osBuild, selector, developer, sourceRoute };
       const system = { make: '/usr/bin/make', git: '/usr/bin/git' };
       const xcodeMake = await realpath(xcode('--find', 'make'));
       const profiles = [
@@ -180,9 +214,34 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
               ) {
                 const launch = vi.mocked(spawn).mock.calls.slice(before).at(-1);
                 expect(launch?.[0]).toBe('/usr/bin/sandbox-exec');
-                expect(launch?.[1]).toContainEqual(
-                  expect.stringMatching(/\/apple-git-[^/]+\/git$/u),
+                const launchArgs: readonly unknown[] = Array.isArray(launch?.[1]) ? launch[1] : [];
+                const image = launchArgs.find(
+                  (arg): arg is string =>
+                    typeof arg === 'string' && /\/apple-git-[^/]+\/git$/u.test(arg),
                 );
+                expect(image).toBeDefined();
+                if (image !== undefined && profile.name === 'system-default' && id === 'V19') {
+                  const canary = join(dirname(image), 'custody-canary');
+                  await writeFile(canary, 'retained', { flag: 'wx', mode: 0o600 });
+                  const attempt = await host.prepareCommand?.(
+                    process.execPath,
+                    [
+                      '-e',
+                      'try { require("node:fs").writeFileSync(process.argv[1], "changed"); } catch (error) { process.exit(["EPERM", "EACCES"].includes(error.code) ? 42 : 43); }',
+                      canary,
+                    ],
+                    {},
+                    { timeoutMs: 5_000 },
+                    deadline,
+                  );
+                  if (attempt === undefined)
+                    throw new Error('Expected an image-directory custody control.');
+                  expect((await attempt.dispatch(deadline, { kind: 'require' })).exitCode).toBe(42);
+                  expect(await readFile(canary, 'utf8')).toBe('retained');
+                  expect((await attempt.dispatch(deadline, { kind: 'release' })).exitCode).toBe(0);
+                  expect(await readFile(canary, 'utf8')).toBe('changed');
+                  expect((await lstat(image)).nlink).toBe(1);
+                }
               }
               return {
                 exitCode: result.exitCode,
@@ -226,6 +285,31 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
           });
         }
       }
+      current = 'capture stock Git verification outcome';
+      const probe = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
+      try {
+        await probe.detect(deadline);
+        await probe.wrap(
+          {
+            executable: system.git,
+            canonicalExecutable: system.git,
+            args: ['--version'],
+            cwd: workspace,
+            env: { HOME: home, PATH: '/usr/bin:/bin' },
+          },
+          deadline,
+        );
+      } catch (cause) {
+        if (!(cause instanceof Error)) throw cause;
+        const detail = cause.cause;
+        const code =
+          detail instanceof Error && 'code' in detail && typeof detail.code === 'string'
+            ? detail.code
+            : undefined;
+        verificationFailure = `${cause.message}${code === undefined ? '' : ` (${code})`}`;
+      } finally {
+        await probe.close();
+      }
       current = 'validate baseline';
       for (const { id, profile, baseline, confined, approvedRelease, identical } of rows) {
         const label = `${profile}/${id}`;
@@ -263,6 +347,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
           }).trim(),
         );
       const findGit = () => Promise.resolve(xcode('--find', 'git'));
+      const hasNoPrivatePathAcl = () => Promise.resolve(true);
       const verify = createMacDeveloperToolVerifier();
       const stockGit = { executable: system.git, canonicalExecutable: system.git, env: {} };
       await expect(
@@ -274,10 +359,27 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
             select,
             findGit: () => Promise.resolve(system.git),
             verifyGitSignature: () => Promise.resolve(true),
+            hasNoPrivatePathAcl,
           },
           deadline,
         ),
       ).rejects.toBeInstanceOf(ConfinementToolchainUnavailableError);
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        await expect(
+          verify(
+            stockGit,
+            workspace,
+            anchor,
+            {
+              select,
+              findGit,
+              verifyGitSignature: () => Promise.resolve(false),
+              hasNoPrivatePathAcl,
+            },
+            deadline,
+          ),
+        ).rejects.toThrow('signature');
+      }
       await expect(
         verify(
           stockGit,
@@ -286,11 +388,12 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
           {
             select,
             findGit,
-            verifyGitSignature: () => Promise.resolve(false),
+            verifyGitSignature: () => Promise.resolve(true),
+            hasNoPrivatePathAcl: () => Promise.resolve(false),
           },
           deadline,
         ),
-      ).rejects.toBeInstanceOf(ConfinementToolchainUnavailableError);
+      ).rejects.toThrow('private-route-acl');
       expect(await readdir(anchor)).toEqual([]);
       const image = await verify(
         stockGit,
@@ -300,6 +403,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
           select,
           findGit,
           verifyGitSignature: () => Promise.resolve(true),
+          hasNoPrivatePathAcl,
         },
         deadline,
       );
@@ -319,7 +423,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
         if (report !== undefined)
           await writeFile(
             report,
-            `${JSON.stringify({ kind: 'checked-launcher-observations', setup, arch: process.arch, node: process.version, rows, stockMakeComparison, failure }, null, 2)}\n`,
+            `${JSON.stringify({ kind: 'checked-launcher-observations', setup, arch: process.arch, node: process.version, rows, stockMakeComparison, verificationFailure, failure }, null, 2)}\n`,
             { flag: 'wx' },
           );
       } finally {

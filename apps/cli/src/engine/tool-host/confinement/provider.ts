@@ -1661,6 +1661,21 @@ export function createSessionConfinement(
                         ]);
                         return result.code === 0;
                       },
+                      hasNoPrivatePathAcl: async (paths) => {
+                        const result = await run(developerWork, '/bin/ls', [
+                          '-lde',
+                          '--',
+                          ...paths,
+                        ]);
+                        const entries = result.stdout.trimEnd().split('\n');
+                        // Darwin ls lists one additional line per extended ACL entry and marks it '+'.
+                        return (
+                          result.code === 0 &&
+                          result.stderr === '' &&
+                          entries.length === paths.length &&
+                          entries.every((line) => /^[d-][rwxstST-]{9}[ @]/u.test(line))
+                        );
+                      },
                     },
                     signal,
                   );
