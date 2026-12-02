@@ -17,10 +17,12 @@ export async function assertInstalledWorkflows(context) {
   const home = join(root, 'workflow-home');
   mkdirSync(home);
   const invokeCli = async (args, code, input = '', extra = {}, keyringAttempts = 0) => {
+    context.workflowCheckpoint?.(stage, undefined, 'invoke');
     const before = calls().length;
     const result = await invoke(cli(args), { cwd: home, env: environment(home, extra) }, input);
-    context.workflowCheckpoint?.(stage, result.code);
+    context.workflowCheckpoint?.(stage, result.code, 'exit');
     assertExit(result, code);
+    context.workflowCheckpoint?.(stage, result.code, 'guard');
     const observed = calls().slice(before);
     assert.equal(
       observed.filter((call) => call.operation === 'keyring.Entry').length,

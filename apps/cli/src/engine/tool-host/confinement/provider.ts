@@ -89,6 +89,7 @@ import { confinedCompletion } from './status.js';
 
 interface Launch {
   readonly executable: string;
+  readonly canonicalExecutable?: string;
   readonly args: readonly string[];
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
@@ -1142,6 +1143,7 @@ export function createSessionConfinement(
   let inspectLinuxOutput: LinuxOverlayInspection | undefined;
   const linuxRuntimes = new Map<string, Promise<readonly LinuxRuntimeFile[]>>();
   const verifyMacDeveloperTool = createMacDeveloperToolVerifier();
+  const macChecks = new Set<ReturnType<typeof verifyMacDeveloperTool>>();
   let linuxShell: Promise<readonly LinuxRuntimeFile[]> | undefined;
   const linuxPackages = new Map<
     LinuxPackageProfile,
@@ -1608,46 +1610,72 @@ export function createSessionConfinement(
           const seatbelt = backend;
           const home = workspace.home;
           const developerWork = { native, signal, deadline: performance.now() + 2_500, cwd: '/' };
-          const selected = await verifyMacDeveloperTool(command, root, {
-            select: async () => {
-              const result = await run(developerWork, '/usr/bin/xcode-select', ['--print-path']);
-              return result.code === 0 && result.stderr === '' ? result.stdout.trim() : '';
-            },
-            findGit: async () => {
-              const probe = buildLaunch(
-                seatbelt,
-                { root: scratchPath, home },
-                scratchPath,
-                {
-                  executable: '/usr/bin/xcrun',
-                  args: ['--no-cache', '--find', 'git'],
-                  cwd: scratchPath,
-                  env: { HOME: scratchPath, PATH: '/usr/bin:/bin', LANG: 'C' },
-                },
-                PROTECTED_ROOTS,
-                INSTRUCTION_SUFFIXES,
-              );
-              const result = await run(developerWork, probe.executable, probe.args, probe);
-              return result.code === 0 && result.verified ? result.stdout.trim() : '';
-            },
-            verifyGitSignature: async (executable) => {
-              const result = await run(developerWork, '/usr/bin/codesign', [
-                '--verify',
-                '--strict',
-                '--test-requirement',
-                '=anchor apple and identifier "com.apple.git"',
-                executable,
-              ]);
-              return result.code === 0;
-            },
-          }).catch((cause: unknown) => {
-            if (signal?.aborted || cause instanceof ConfinementToolchainUnavailableError)
-              throw cause;
-            throw new ConfinementToolchainUnavailableError(
-              'The macOS developer tool could not be verified.',
-              { cause },
-            );
-          });
+          const canonicalExecutable = command.canonicalExecutable;
+          const selected =
+            canonicalExecutable === undefined
+              ? undefined
+              : await awaitConfinementCheck(() => {
+                  if (closed) throw new Error('Confinement is unavailable.');
+                  const pending = verifyMacDeveloperTool(
+                    { ...command, canonicalExecutable },
+                    root,
+                    ownedScratch.anchor,
+                    {
+                      select: async () => {
+                        const result = await run(developerWork, '/usr/bin/xcode-select', [
+                          '--print-path',
+                        ]);
+                        return result.code === 0 && result.stderr === ''
+                          ? result.stdout.trim()
+                          : '';
+                      },
+                      findGit: async () => {
+                        const probe = buildLaunch(
+                          seatbelt,
+                          { root: scratchPath, home },
+                          scratchPath,
+                          {
+                            executable: '/usr/bin/xcrun',
+                            args: ['--no-cache', '--find', 'git'],
+                            cwd: scratchPath,
+                            env: { HOME: scratchPath, PATH: '/usr/bin:/bin', LANG: 'C' },
+                          },
+                          PROTECTED_ROOTS,
+                          INSTRUCTION_SUFFIXES,
+                        );
+                        const result = await run(
+                          developerWork,
+                          probe.executable,
+                          probe.args,
+                          probe,
+                        );
+                        return result.code === 0 && result.verified ? result.stdout.trim() : '';
+                      },
+                      verifyGitSignature: async (executable) => {
+                        const result = await run(developerWork, '/usr/bin/codesign', [
+                          '--verify',
+                          '--strict',
+                          '--test-requirement',
+                          '=anchor apple and identifier "com.apple.git"',
+                          executable,
+                        ]);
+                        return result.code === 0;
+                      },
+                    },
+                    signal,
+                  );
+                  macChecks.add(pending);
+                  const finished = () => macChecks.delete(pending);
+                  void pending.then(finished, finished);
+                  return pending;
+                }, signal).catch((cause: unknown) => {
+                  if (signal?.aborted || cause instanceof ConfinementToolchainUnavailableError)
+                    throw cause;
+                  throw new ConfinementToolchainUnavailableError(
+                    'The macOS developer tool could not be verified.',
+                    { cause },
+                  );
+                });
           const checkedCommand =
             selected === undefined ? command : { ...command, executable: selected.executable };
           launch = {
@@ -1803,6 +1831,7 @@ export function createSessionConfinement(
       closed = true;
       await inspection;
       await Promise.allSettled([
+        ...macChecks,
         ...linuxRuntimes.values(),
         linuxShell,
         ...[...linuxPackages.values()].map(({ preparation }) => preparation),

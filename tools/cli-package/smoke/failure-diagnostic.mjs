@@ -219,6 +219,9 @@ function workflowEvidence(raw) {
   return {
     stage: WORKFLOW_STAGES.has(value.stage) ? value.stage : 'unavailable',
     exitCode: code(value.exitCode),
+    childPhase: ['invoke', 'exit', 'guard'].includes(value.childPhase)
+      ? value.childPhase
+      : undefined,
   };
 }
 

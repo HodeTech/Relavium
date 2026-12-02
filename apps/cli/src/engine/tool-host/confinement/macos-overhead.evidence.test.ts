@@ -7,11 +7,10 @@ import { expect, it } from 'vitest';
 import { createNodeProcessCapability } from '../process.js';
 import { createSessionConfinement } from './provider.js';
 
-const warmups = 20;
-const pairs = 200;
 const targets = [
-  { name: 'true', executable: '/usr/bin/true', args: [] },
-  { name: 'node', executable: process.execPath, args: ['-e', '0'] },
+  { name: 'true', executable: '/usr/bin/true', args: [], warmups: 20, pairs: 200 },
+  { name: 'node', executable: process.execPath, args: ['-e', '0'], warmups: 20, pairs: 200 },
+  { name: 'stock-git', executable: '/usr/bin/git', args: ['--version'], warmups: 10, pairs: 40 },
 ] as const;
 
 function distribution(values: readonly number[]) {
@@ -33,16 +32,19 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_TIM
     const workspace = join(root, 'workspace');
     const home = join(root, 'home');
     const confinement = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
-    const signal = AbortSignal.timeout(85_000);
+    const signal = AbortSignal.timeout(150_000);
+    const rows = [];
+    let initialDetectionMs: number | undefined;
+    let complete = false;
     try {
       await Promise.all([mkdir(workspace), mkdir(home)]);
       const detectionStart = performance.now();
       const state = await confinement.detect();
-      const initialDetectionMs = performance.now() - detectionStart;
+      initialDetectionMs = performance.now() - detectionStart;
       expect(state).toMatchObject({ kind: 'active', mechanism: 'seatbelt' });
       const host = createNodeProcessCapability({ workspaceDir: workspace, confinement });
-      const rows = [];
       for (const target of targets) {
+        let stdout: string | undefined;
         const sample = async (kind: 'release' | 'require') => {
           signal.throwIfAborted();
           const command = await host.prepareCommand?.(
@@ -58,41 +60,55 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_TIM
           const elapsed = performance.now() - start;
           expect(result, `${target.name}/${kind}`).toMatchObject({
             exitCode: 0,
-            stdout: '',
             stderr: '',
           });
+          if (target.name === 'stock-git') expect(result.stdout).toMatch(/^git version /u);
+          else expect(result.stdout).toBe('');
+          stdout ??= result.stdout;
+          expect(result.stdout).toBe(stdout);
           return elapsed;
         };
         const firstDispatchMs = await sample('require');
         const differences = [];
-        for (let index = 0; index < warmups + pairs; index += 1) {
+        for (let index = 0; index < target.warmups + target.pairs; index += 1) {
           const directFirst = index % 2 === 0;
           const first = await sample(directFirst ? 'release' : 'require');
           const second = await sample(directFirst ? 'require' : 'release');
-          if (index >= warmups) differences.push(directFirst ? second - first : first - second);
+          if (index >= target.warmups)
+            differences.push(directFirst ? second - first : first - second);
         }
-        rows.push({ target: target.name, firstDispatchMs, addedWarm: distribution(differences) });
+        rows.push({
+          target: target.name,
+          warmups: target.warmups,
+          firstDispatchMs,
+          addedWarm: distribution(differences),
+        });
       }
+      complete = true;
+    } finally {
       const report = {
         kind: 'warm-seatbelt-dispatch',
+        interval: 'prepared dispatch through result',
         kernel: release(),
         arch: process.arch,
         node: process.version,
         initialDetectionMs,
-        warmups,
+        complete,
         rows,
       };
       console.info(JSON.stringify(report));
       const path = process.env['RELAVIUM_CONFINEMENT_TIMING_REPORT'];
-      if (path !== undefined)
-        await writeFile(path, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' });
-    } finally {
       try {
-        await confinement.close();
+        if (path !== undefined)
+          await writeFile(path, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' });
       } finally {
-        await rm(root, { recursive: true, force: true });
+        try {
+          await confinement.close();
+        } finally {
+          await rm(root, { recursive: true, force: true });
+        }
       }
     }
   },
-  100_000,
+  165_000,
 );

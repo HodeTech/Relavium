@@ -339,6 +339,7 @@ test('case-specific diagnostics project only fixed enums and never cross case fe
       diagnostic: {
         stage: id === 'workflow-gate-budget-effects' ? 'denied-effect-command' : 'metadata-load',
         exitCode: 1,
+        childPhase: 'exit',
         loaderOutcome: 'refusal',
         assets: { loader: 'multiple', manifest: 'one', notices: secret, extra: secret },
         path: secret,
@@ -361,6 +362,7 @@ test('case-specific diagnostics project only fixed enums and never cross case fe
   assert.deepEqual(output.find((item) => item.id === 'workflow-gate-budget-effects').workflow, {
     stage: 'denied-effect-command',
     exitCode: 1,
+    childPhase: 'exit',
   });
   assert.equal('nativeLoad' in output.find((item) => item.id === 'installed-version'), false);
   assert.equal('workflow' in output.find((item) => item.id === 'native-addon-load-only'), false);

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -8,7 +8,11 @@ import { expect, it, vi } from 'vitest';
 import { ToolPreparationError } from '@relavium/core';
 
 import { createNodeProcessCapability } from '../process.js';
+import { createMacDeveloperToolVerifier } from './macos-developer-tools.js';
 import { createSessionConfinement } from './provider.js';
+import { ConfinementToolchainUnavailableError } from './state.js';
+
+vi.mock('node:child_process', { spy: true });
 
 const workloads = [
   { id: 'V18', program: 'make', args: ['test'] },
@@ -54,6 +58,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
       identical: boolean;
     }> = [];
     let setup: { sdk: string; osBuild: string } | undefined;
+    let stockMakeComparison: boolean | undefined;
     let failure: string | undefined;
     let current = 'setup';
     try {
@@ -77,6 +82,12 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
       const xcodeMake = await realpath(xcode('--find', 'make'));
       const profiles = [
         { name: 'system-default', ...system, declaredEnv: {} },
+        {
+          name: 'system-alternate',
+          make: '/usr/bin/./make',
+          git: '/usr/bin/./git',
+          declaredEnv: {},
+        },
         { name: 'system-explicit-sdk', ...system, declaredEnv: { SDKROOT: sdk } },
         {
           name: 'xcode',
@@ -148,6 +159,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
               );
               if (command === undefined)
                 throw new Error('Expected a prepared verification command.');
+              const before = vi.mocked(spawn).mock.calls.length;
               const result = await command.dispatch(
                 deadline,
                 mode === 'release'
@@ -161,6 +173,17 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
                     },
               );
               expect(offers).toBe(mode === 'approve' ? 1 : 0);
+              if (
+                mode === 'require' &&
+                program === 'git' &&
+                /^(?:system-default|system-alternate)$/u.test(profile.name)
+              ) {
+                const launch = vi.mocked(spawn).mock.calls.slice(before).at(-1);
+                expect(launch?.[0]).toBe('/usr/bin/sandbox-exec');
+                expect(launch?.[1]).toContainEqual(
+                  expect.stringMatching(/\/apple-git-[^/]+\/git$/u),
+                );
+              }
               return {
                 exitCode: result.exitCode,
                 stdout: normalize(result.stdout),
@@ -209,7 +232,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
         expect(baseline.exitCode, label).toBe(0);
         if (id === 'V18') expect(baseline.created).toContain('fixture-program');
         const needsApproval =
-          profile === 'system-explicit-sdk' || (profile === 'system-default' && id === 'V18');
+          profile === 'system-explicit-sdk' ||
+          ((profile === 'system-default' || profile === 'system-alternate') && id === 'V18');
         if (needsApproval) {
           expect(confined.preLaunchRefusal, label).toBe(true);
           expect(confined.created, label).toEqual([]);
@@ -219,6 +243,69 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
           if (profile !== 'xcode-make-default-compiler') expect(identical, label).toBe(true);
         }
       }
+      const stockMake = rows.find(
+        ({ profile, id }) => profile === 'system-default' && id === 'V18',
+      );
+      const directMake = rows.find(({ profile }) => profile === 'xcode-make-default-compiler');
+      if (stockMake === undefined || directMake === undefined)
+        throw new Error('Missing Make comparisons.');
+      stockMakeComparison =
+        JSON.stringify(stockMake.baseline) === JSON.stringify(directMake.confined);
+      current = 'verify target custody';
+      const anchor = join(root, 'checked-images');
+      await mkdir(anchor);
+      const select = () =>
+        Promise.resolve(
+          execFileSync('/usr/bin/xcode-select', ['--print-path'], {
+            encoding: 'utf8',
+            env: { PATH: '/usr/bin:/bin' },
+            timeout: 2_000,
+          }).trim(),
+        );
+      const findGit = () => Promise.resolve(xcode('--find', 'git'));
+      const verify = createMacDeveloperToolVerifier();
+      const stockGit = { executable: system.git, canonicalExecutable: system.git, env: {} };
+      await expect(
+        verify(
+          stockGit,
+          workspace,
+          anchor,
+          {
+            select,
+            findGit: () => Promise.resolve(system.git),
+            verifyGitSignature: () => Promise.resolve(true),
+          },
+          deadline,
+        ),
+      ).rejects.toBeInstanceOf(ConfinementToolchainUnavailableError);
+      await expect(
+        verify(
+          stockGit,
+          workspace,
+          anchor,
+          {
+            select,
+            findGit,
+            verifyGitSignature: () => Promise.resolve(false),
+          },
+          deadline,
+        ),
+      ).rejects.toBeInstanceOf(ConfinementToolchainUnavailableError);
+      expect(await readdir(anchor)).toEqual([]);
+      const image = await verify(
+        stockGit,
+        workspace,
+        anchor,
+        {
+          select,
+          findGit,
+          verifyGitSignature: () => Promise.resolve(true),
+        },
+        deadline,
+      );
+      if (image === undefined) throw new Error('Expected a verified fixture image.');
+      await rm(image.executable);
+      expect(image.recheck).toThrow(ConfinementToolchainUnavailableError);
       const differences = rows
         .filter((row) => !row.identical && !row.confined.preLaunchRefusal)
         .map(({ profile, id }) => `${profile}/${id}`);
@@ -232,7 +319,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
         if (report !== undefined)
           await writeFile(
             report,
-            `${JSON.stringify({ kind: 'checked-launcher-observations', setup, arch: process.arch, node: process.version, rows, failure }, null, 2)}\n`,
+            `${JSON.stringify({ kind: 'checked-launcher-observations', setup, arch: process.arch, node: process.version, rows, stockMakeComparison, failure }, null, 2)}\n`,
             { flag: 'wx' },
           );
       } finally {

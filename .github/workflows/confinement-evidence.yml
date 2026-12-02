@@ -103,7 +103,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Upload the macOS dispatch overhead report
-        if: ${{ !cancelled() && steps.macos-overhead.outcome == 'success' }}
+        if: ${{ !cancelled() && (steps.macos-overhead.outcome == 'success' || steps.macos-overhead.outcome == 'failure') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: confinement-overhead-${{ matrix.runner }}-${{ github.run_attempt }}

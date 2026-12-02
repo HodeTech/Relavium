@@ -2162,16 +2162,29 @@ Make profile on the once-only pre-launch approval path. Local paired tests on
 `26A434` with Node `24.22.3` matched both default Git calls and the direct
 Xcode calls. A declined stock Make or explicit selector refused before the
 command ran. An approved release matched its original ordinary result.
-The full platform gates still apply.
-The advisory workflow collects warm dispatch overhead on the three hosted
-macOS profiles with 200 alternating pairs for each target. The bench records
-the first dispatch and the initial positive detection as individual samples.
-The fresh-process repeats, full workload timings and universal detection
-checks belong to the full gate record.
+The first independent review required a positive developer selection receipt
+and a private signed Git image outside workspace and command scratch writes.
+The verifier copies the opened, checked source version. It rechecks source,
+selection and image identity through dispatch. Stock paths use the prepared
+canonical identity while an approved release preserves the original spelling.
+Typed Git keeps its existing fixed launcher and identity contract. Lookup
+waits observe the command deadline. The local process tests cover a deadline,
+a stale image, a wrong lookup result, a refused signature and equivalent
+launcher spellings.
+
+The advisory workflow measures prepared dispatch through result on the three
+hosted macOS profiles. Its `true` and Node targets use 200 alternating pairs
+each. Stock Git has a separate first-use sample and 40 warm pairs that
+exercise developer-tool verification. The bench records the initial positive
+detection as an individual sample and retains completed rows on failure. The
+full spawn-to-close measurements, fresh-process repeats, workload timings and
+universal detection checks belong to the full gate record.
 
 The [repository CI run](https://github.com/HodeTech/Relavium/actions/runs/46820471456)
 failed its Windows installed consumer during the governed-write denial
 scenario. The aggregate consumer check failed as a consequence. The public
 failure report identifies the case. The source-owned diagnostic now records
-the fixed substage and a numeric child exit code when available so a repeat
-can distinguish a command failure from a receipt or persisted state mismatch.
+the fixed substage, the invocation, exit or guard phase, and a numeric child
+exit code when available. Each child resets those fields before starting.
+This helps distinguish a command failure from a receipt or persisted state
+mismatch. The aggregate CI also failed on the missing Windows receipt.

@@ -309,6 +309,7 @@ export function createNodeProcessCapability(
             capture = await captureChild({
               ...opts,
               executable: invocationPath,
+              canonicalExecutable: executable,
               confinement,
               reportToolchainRefusal: disposition.offerToolchainRelease !== undefined,
             });
@@ -465,6 +466,7 @@ function sameExecutable(before: BigIntStats, after: BigIntStats): boolean {
 
 interface RunChildOptions {
   readonly executable: string;
+  readonly canonicalExecutable?: string;
   readonly beforeSpawn?: (() => void) | undefined;
   readonly recheck?: () => Promise<void>;
   readonly confinement?: SessionConfinement;
@@ -527,8 +529,8 @@ async function runChild(opts: RunChildOptions): Promise<ProcessResult> {
   return (await captureChild(opts)).result;
 }
 
-/** Linux staging must finish or stop admitting work within the attempt's host budget. */
-async function runLinuxConfinementWork<T>(
+/** Confinement preparation and publication share the attempt's host budget. */
+async function runConfinementWork<T>(
   deadline: number,
   signal: AbortSignalLike | undefined,
   run: (signal: AbortSignalLike) => Promise<T>,
@@ -586,10 +588,9 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     const confinement = opts.confinement;
     if (confinement !== undefined) {
       try {
-        const state = confinement.peek();
         const wrapped =
-          state?.kind === 'active' && state.mechanism === 'bubblewrap' && deadline !== undefined
-            ? await runLinuxConfinementWork(deadline, opts.signal, async (signal) => {
+          deadline !== undefined
+            ? await runConfinementWork(deadline, opts.signal, async (signal) => {
                 const pendingLaunch = await confinement.wrap(opts, signal);
                 // Own the resource even if cancellation arrives as preparation returns.
                 preparedLaunch = pendingLaunch;
@@ -813,7 +814,7 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     const publish = preparedLaunch?.publish;
     if (publish !== undefined && deadline !== undefined) {
       try {
-        await runLinuxConfinementWork(deadline, opts.signal, (signal) =>
+        await runConfinementWork(deadline, opts.signal, (signal) =>
           publish(signal, opts.readDeadline === undefined ? 'publish' : 'require-empty'),
         );
       } catch {
