@@ -599,12 +599,12 @@ it.each(paths)('ignores a Gemini %s reply returned after the attempt expired', a
   const settled =
     path === 'generate'
       ? expect(chain.generate(request)).rejects.toThrow()
-      : expect(collect(chain.stream(request))).resolves.toEqual([
-          expect.objectContaining({
-            type: 'error',
-            error: expect.objectContaining({ kind: 'timeout' }),
-          }),
-        ]);
+      : collect(chain.stream(request)).then((chunks) => {
+          expect(chunks).toHaveLength(1);
+          const terminal = chunks[0];
+          if (terminal?.type !== 'error') throw new Error('Expected the timeout terminal');
+          expect(terminal.error.kind).toBe('timeout');
+        });
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
   expire();
   await settled;
