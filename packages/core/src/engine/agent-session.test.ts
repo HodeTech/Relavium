@@ -253,6 +253,36 @@ describe('ADR-0086 §6 — the session checks the SAME agent ceilings the compil
     ).not.toThrow();
   });
 
+  it('reopens a history that exceeds the host argument limit and records a new turn', async () => {
+    const turnCount = 70_000;
+    const user: LlmMessage = { role: 'user', content: [{ type: 'text', text: 'past' }] };
+    const assistant: LlmMessage = { role: 'assistant', content: [{ type: 'text', text: 'ok' }] };
+    const messages = Array.from({ length: turnCount * 2 }, (_, index) =>
+      index % 2 === 0 ? user : assistant,
+    );
+    const completedTurnSpans = Array.from({ length: turnCount }, (_, index) => ({
+      start: index * 2,
+      end: index * 2 + 2,
+      receipts: KNOWN_EMPTY_RECEIPTS,
+    }));
+    const agent = AgentSchema.parse({ ...AGENT, memory: { type: 'none' } });
+    const { deps } = harness([textTurn('continued')]);
+    const restored = AgentSession.resume(
+      { sessionId: 'long-history', agentRef: agent.id, agent, context: CONTEXT, deps },
+      {
+        messages,
+        completedTurnSpans,
+        turnCount,
+        cumulativeCostMicrocents: 0,
+        conservativeCostMicrocents: 0,
+      },
+    );
+    await restored.sendMessage('continue');
+    expect(restored.completedTurnCount).toBe(turnCount + 1);
+    expect(messages).toHaveLength(turnCount * 2);
+    expect(completedTurnSpans).toHaveLength(turnCount);
+  });
+
   it('admits an agent AT the ceiling — the negative control', () => {
     const atLimit = AgentSchema.parse({
       id: 'at-limit',

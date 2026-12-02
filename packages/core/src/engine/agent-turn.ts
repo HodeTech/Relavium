@@ -1935,6 +1935,15 @@ export async function captureAgentTurnOutcome(
     acc.observerFailure = { error };
     throw error;
   };
+  const yieldToHost = async (): Promise<void> => {
+    try {
+      await suppliedCapabilities.sleep(0, supplied.signal);
+    } catch (error) {
+      // Some host schedulers reject when the signal aborts during the delay.
+      throwIfAborted(supplied.signal);
+      noteObserverFailure(error);
+    }
+  };
   const observed: AgentTurnParams = {
     ...supplied,
     dispatchContext: { ...supplied.dispatchContext, readScope },
@@ -2019,7 +2028,7 @@ export async function captureAgentTurnOutcome(
         false,
       );
     coverageAttached = attached === capabilities.length;
-    const result = await driveAgentTurn(params, acc);
+    const result = await driveAgentTurn(params, acc, yieldToHost);
     if (coverageAttached) await params.money?.join();
     return { kind: 'succeeded', result };
   } catch (error) {
@@ -2158,6 +2167,7 @@ interface TurnUsageAccumulator {
 async function driveAgentTurn(
   params: AgentTurnParams,
   usage: TurnUsageAccumulator,
+  yieldToHost: () => Promise<void>,
 ): Promise<AgentTurnResult> {
   const primaryModel = params.planEntries[0]?.model;
   if (primaryModel === undefined) {
@@ -2722,7 +2732,7 @@ async function driveAgentTurn(
       if (toolTurn > 0 && toolTurn % TOOL_ROUNDS_PER_HOST_YIELD === 0) {
         // In-process tools can settle through microtasks alone. Let the host deliver cancellation,
         // deadlines and terminal input before owning or sending more of the turn.
-        await params.chainCapabilities.sleep(0, params.signal);
+        await yieldToHost();
         throwIfAborted(params.signal);
       }
       if (toolTurn > 0) {

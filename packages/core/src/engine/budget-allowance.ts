@@ -89,7 +89,7 @@ export function quoteBudgetAllowance(input: AllowanceQuoteInput): AllowanceQuote
   if (input.route === 'text') {
     // ADR-0171 preserves the old 17-request quote sizing for uncapped work.
     // The resulting allowance governs money for this dispatch.
-    const quoteToolRounds = input.maxToolTurns ?? 16;
+    const quoteToolRounds = input.maxToolTurns === undefined ? 16 : input.maxToolTurns;
     assertCount(quoteToolRounds, false);
     if (!inline && (shape?.tools?.length ?? 0) > 0) {
       calls = quoteToolRounds + 1;

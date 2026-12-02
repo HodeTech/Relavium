@@ -1956,6 +1956,36 @@ describe('runAgentTurn — the tool-round limit and its checkpoint (ADR-0136)', 
       }
     });
 
+    it('classifies a host yield rejecting during abort and keeps the dispatched tool history', async () => {
+      const controller = new AbortController();
+      const { provider } = counted(toolRounds(9));
+      const { registry, dispatched } = counting();
+      const params = baseParams(provider, {
+        registry,
+        signal: controller.signal,
+        limits: DEFAULT_AGENT_TURN_LIMITS,
+      });
+      const outcome = await captureAgentTurnOutcome({
+        ...params,
+        sessionToolCallId: (slot) => `session-tool:42:${String(slot)}`,
+        chainCapabilities: {
+          ...params.chainCapabilities,
+          sleep: () => {
+            controller.abort();
+            return Promise.reject(new Error('Host delay aborted'));
+          },
+        },
+      });
+      expect(outcome).toMatchObject({
+        kind: 'failed',
+        engaged: true,
+        error: { code: 'cancelled' },
+      });
+      expect(outcome).toHaveProperty('failureOrigin', 'turn');
+      expect(outcome).toHaveProperty('toolHistory.length', 8);
+      expect(dispatched()).toBe(8);
+    });
+
     it('treats anything but the literal "continue" as a stop (a buggy host fails closed)', async () => {
       const answers: readonly unknown[] = [undefined, null, 'Continue', 'yes', 1, true, {}];
       for (const [index, answer] of answers.entries()) {

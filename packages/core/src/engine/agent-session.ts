@@ -646,8 +646,8 @@ export class AgentSession {
   readonly #limits: AgentTurnLimits;
 
   /** The in-memory conversation (in-flight `ContentPart` form); the turn core copies it, never mutates it. */
-  readonly #messages: LlmMessage[] = [];
-  readonly #completedTurnSpans: CompletedTurnSpan[] = [];
+  #messages: LlmMessage[] = [];
+  #completedTurnSpans: CompletedTurnSpan[] = [];
   #pendingUser: LlmMessage | undefined;
   #requestContext: RequestContextCapture | undefined;
   #requestSuffix: readonly string[] = [];
@@ -813,13 +813,11 @@ export class AgentSession {
     // frozen snapshot its user cannot edit; re-admitting it would strand their transcript.
     const session = new AgentSession(params, { admit: false });
     const spans = validateCompletedTurnSpans(state);
-    session.#messages.push(
-      ...state.messages.map((message) => ({
-        ...message,
-        content: message.content.map((part) => ({ ...part })),
-      })),
-    );
-    session.#completedTurnSpans.push(...spans);
+    session.#messages = state.messages.map((message) => ({
+      ...message,
+      content: message.content.map((part) => ({ ...part })),
+    }));
+    session.#completedTurnSpans = spans;
     session.#turnCount = state.turnCount;
     // Commands restart negative slots under a NEW durable turn key on resume/reseat.
     session.#cumulativeCostMicrocents = state.cumulativeCostMicrocents;
@@ -1114,11 +1112,7 @@ export class AgentSession {
           end: this.#messages.length,
           receipts: receiptsFromToolHistory(result.toolHistory),
         });
-        this.#completedTurnSpans.splice(
-          0,
-          this.#completedTurnSpans.length,
-          ...retainTurnReceipts(this.#completedTurnSpans),
-        );
+        this.#completedTurnSpans = retainTurnReceipts(this.#completedTurnSpans);
       }
       // ADR-0062: arm the after-turn auto-compaction check for AFTER this turn fully settles (status back to
       // idle in the `finally`). Set ONLY on this clean-success path — never on an error/abort/cancel/cap exit
@@ -1377,11 +1371,7 @@ export class AgentSession {
       receipts: receiptsFromToolHistory(toolHistory),
       interruption: kept,
     });
-    this.#completedTurnSpans.splice(
-      0,
-      this.#completedTurnSpans.length,
-      ...retainTurnReceipts(this.#completedTurnSpans),
-    );
+    this.#completedTurnSpans = retainTurnReceipts(this.#completedTurnSpans);
   }
 
   /** Read through a method: a called/awaited turn mutates this private field outside TS narrowing. */
@@ -1777,11 +1767,8 @@ export class AgentSession {
   }
 
   #replaceHistory(kept: readonly LlmMessage[]): void {
-    const spans = this.#rebasedHistorySpans(kept.length);
-    this.#messages.length = 0;
-    this.#messages.push(...kept);
-    this.#completedTurnSpans.length = 0;
-    this.#completedTurnSpans.push(...spans);
+    this.#completedTurnSpans = this.#rebasedHistorySpans(kept.length);
+    this.#messages = [...kept];
   }
 
   /** Idle manual/after-turn entry; active turn paths use the same bounded primitive and signal. */
@@ -1992,8 +1979,8 @@ export class AgentSession {
       );
       checkCancelled();
       const priorSummary = this.#compactionSummary;
-      const priorMessages = [...this.#messages];
-      const priorSpans = [...this.#completedTurnSpans];
+      const priorMessages = this.#messages;
+      const priorSpans = this.#completedTurnSpans;
       this.#compactionSummary = running;
       this.#replaceHistory(split.kept);
       try {
@@ -2018,10 +2005,8 @@ export class AgentSession {
         // The synchronous sink must accept the boundary before the replacement is committed.
         // Restore only the projection: reentrant cancellation and already-billed usage remain real.
         this.#compactionSummary = priorSummary;
-        this.#messages.length = 0;
-        this.#messages.push(...priorMessages);
-        this.#completedTurnSpans.length = 0;
-        this.#completedTurnSpans.push(...priorSpans);
+        this.#messages = priorMessages;
+        this.#completedTurnSpans = priorSpans;
         throw error;
       }
       return {

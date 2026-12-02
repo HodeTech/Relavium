@@ -313,8 +313,8 @@ export type AskUserDelegate = (
  * session and carried by reference on the dispatch context, so every surface behaves alike and nothing is held in a module
  * (which would leak across sessions).
  *
- * There is deliberately NO count of cards per turn. A turn is already bounded by the engine (16 tool rounds, 16 calls per
- * response), a call carries up to four questions, and the person holds an instant, turn-wide circuit breaker: a skip closes
+ * There is deliberately NO count of cards per turn. The engine accepts up to 16 tool calls per response, a call carries
+ * up to four questions, and the person holds an instant, turn-wide circuit breaker: a skip closes
  * every further question this turn. A fixed ceiling would only stop a task that genuinely needs more answers.
  */
 export interface AskUserTurnState {
