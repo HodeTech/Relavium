@@ -135,6 +135,7 @@ describe('the report port a chat driver is handed', () => {
       expect(reports?.help?.keys.map((key) => key.keys)).toEqual([
         'Enter',
         '↑',
+        'Ctrl+X then q',
         'Ctrl+J',
         '↑/↓',
         'Ctrl+A/Ctrl+E',

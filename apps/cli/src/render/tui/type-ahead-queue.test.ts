@@ -227,5 +227,12 @@ describe('type-ahead ownership', () => {
     expect(queueStripRows(add(EMPTY_QUEUE, '\n'.repeat(513) + 'follow-up'), 80, false)[1]).toBe(
       'Preview unavailable · take back to edit',
     );
+    expect(queueStripRows(add(EMPTY_QUEUE, '─'.repeat(80) + 'follow-up'), 68, false)[1]).toBe(
+      'follow-up',
+    );
+    for (const blank of ['\u2800', '\u{1d159}'])
+      expect(queueStripRows(add(EMPTY_QUEUE, blank), 68, false)[1]).toBe(
+        'Preview unavailable · take back to edit',
+      );
   });
 });

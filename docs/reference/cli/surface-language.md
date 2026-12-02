@@ -482,14 +482,13 @@ The canonical queue key table also gives the `CHAT_KEYS` entries for `/help`. Th
 | Take back the last queue item (`queueRecall`) | `↑` | With the composer active and empty, restore the newest waiting message and its attachments. With no queued message to restore, the usual arrow action applies. |
 | Send the first paused item | Plain `Enter` | At an idle, unobstructed empty prompt it sends the first paused item and un-pauses after successful submit. With a draft it sends the draft and leaves the queue paused. |
 | Stop and continue (`stop`) | `Esc` | From the composer during a model turn, stop the answer and continue waiting messages after it settles. A shell or card stop pauses. Overlay navigation retains its own actions. |
-| Manage waiting messages (`queueManage`) | `[Ctrl+X] [q]` | Open the next message preview. `[d] Remove next` removes that message. `Esc` returns to the composer. |
+| Manage waiting messages (`queueManage`) | `Ctrl+X` then `q` | Open the next message preview. `[d] Remove next` removes that message. `Esc` returns to the composer. |
 | Interrupt, clear a layer or exit (`interrupt`) | `Ctrl+C` | An armed second press inside two seconds ends the session. While a turn or shell command runs, the first press pauses, interrupts and arms. When unarmed and idle, one press clears the draft, or with an empty draft discards a paused queue. Each action leaves exit unarmed. A subsequent press with neither present arms exit. |
 
 The busy legend offers `Enter queue`. When messages are waiting and the model runs, it also shows `Esc stop & continue` and `[Ctrl+C] pause` where they fit. The queue shortcut is shown beside the waiting previews when its controls fit. The idle legend offers `Enter send next` with an empty draft or `Enter send draft` while typing.
 The armed exit hint has priority and gives the pending count before the exit words.
 
-Unit 7 uses a separate `Esc` and idle `Enter` for immediate correction or sending the waiting head. A combined meta-Return
-does not submit or confirm a card. The optional single-chord steer is outside the implemented cut line. [Terminal evidence](../../roadmap/phases/mvp-5/implementation-log.md#u7-terminal-key-evidence)
+A plain composer `Esc` advances waiting messages after the turn stops. An empty idle `Enter` resumes a paused queue. A combined meta-Return does not submit or confirm a card. [ADR-0169](../../decisions/0169-queued-messages-have-deliberate-next-actions.md) · [Terminal evidence](../../roadmap/phases/mvp-5/implementation-log.md#u7-terminal-key-evidence)
 
 - **The legend golden** (`UPDATE_LEGEND_GOLDEN=1`) is regenerated once the new legends are final: the approval rule label, the consent sheet's two legend lines, the queue hint, `/context`'s legend and the new rows of `/permissions` and `/undo`.
 

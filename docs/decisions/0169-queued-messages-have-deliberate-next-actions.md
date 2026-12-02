@@ -77,7 +77,10 @@ remove a message or submit a draft. Keep the view bounded in both renderers.
 The macOS tmux probe delivered `Ctrl+X`, `q`, `d`, and `Esc` as `18`, `71`,
 `64`, and `1b`. Ink 7 reports coalesced ordinary bytes as an unclassified chunk.
 The existing `Alt+Enter` ambiguity makes the plain `Esc` route preferable.
-An additional stop-and-send action in the management view would duplicate it.
+Legacy terminals encode a coalesced double Escape as `Alt+Esc`. That ambiguous
+input retains the existing stop-and-pause behavior. A reported key repeat
+from a queue action stays with that action across other keystrokes. An
+additional stop-and-send action in the management view would duplicate it.
 
 ## Consequences
 

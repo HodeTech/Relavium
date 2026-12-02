@@ -259,7 +259,15 @@ import {
   type ReasoningPanel,
 } from './chat-projection.js';
 import { sheetTranscriptRows } from './tool-review-card.js';
-import { exitKey, fitLegend, legend, type LegendExit, type OptionalItem } from './legend.js';
+import {
+  exitKey,
+  fitLegend,
+  inertLegendText,
+  legend,
+  LEGEND_SEPARATOR,
+  type LegendExit,
+  type OptionalItem,
+} from './legend.js';
 import { TranscriptViewport } from './transcript-viewport.js';
 import { clipLine } from './sheet-frame.js';
 import { displayWidth, wrapText, wrapWords } from './viewport.js';
@@ -933,8 +941,8 @@ function hintFor(props: PromptBlockProps): string {
   if (props.queueControls?.kind === 'prefix') return QUEUE_PREFIX_HINT;
   if (props.queueControls?.kind === 'remove')
     return props.queueRemovalVisible ? QUEUE_REMOVE_HINT : QUEUE_BACK_HINT;
-  if (props.notification !== undefined) return props.notification;
   const hasQueue = props.queueCount > 0;
+  if (props.notification !== undefined && !(props.running && hasQueue)) return props.notification;
   if (props.interruptArmed) {
     if (!hasQueue) return runningHint(true, props.host);
     const warning = {
@@ -959,9 +967,17 @@ function hintFor(props: PromptBlockProps): string {
         : props.queuePaused
           ? exitKey.close('Ctrl+C', 'discards the queue')
           : leavesTwice(props.host);
+    if (props.notification !== undefined) {
+      const exitHint = legend([], exit);
+      const space = props.grid.text - displayWidth(exitHint) - displayWidth(LEGEND_SEPARATOR);
+      return space > 0
+        ? legend([{ text: clipLine(inertLegendText(props.notification), space) }], exit)
+        : exitHint;
+    }
     const required = [
       { keys: 'Enter', verb: props.running ? 'queue' : empty ? 'send next' : 'send draft' },
     ];
+    if (displayWidth(legend(required, exit)) > props.grid.text) return legend([], exit);
     const optional: OptionalItem[] =
       empty && props.canTakeBack ? [{ item: { keys: '↑', verb: 'take back' }, priority: 1 }] : [];
     if (props.queueActions)
@@ -1149,7 +1165,8 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
       ? props.queueControls
       : undefined;
   const queueRemovalVisible =
-    queueControls?.kind === 'remove' && queuePreview(queueControls.head).canRemove;
+    queueControls?.kind === 'remove' &&
+    queuePreview(queueControls.head, chromeGrid.content).canRemove;
   const hideLiveStopHint = queueShown && queue.items.length > 0;
   const queueRows = useMemo(
     () =>

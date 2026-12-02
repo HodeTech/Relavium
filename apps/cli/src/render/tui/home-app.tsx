@@ -1100,7 +1100,12 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         (chat !== undefined && isQueueReleasing(chat.queue)) ||
         host.submitBusy ||
         host.shellBusy;
-      if (key.escape === true && !chatRunning && selectionRef.current !== undefined) {
+      if (
+        key.escape === true &&
+        chat?.queueControls === undefined &&
+        !chatRunning &&
+        selectionRef.current !== undefined
+      ) {
         applySelection(undefined);
         return;
       }

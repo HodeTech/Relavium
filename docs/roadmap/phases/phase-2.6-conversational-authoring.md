@@ -417,9 +417,7 @@ The competitor-parity chat ergonomics (the theme system moved to 2.6.L; tool-cal
   spawned children: does the fork include the child lineage or start clean? The answer affects the
   `reconstructSessionState` machinery and the parent-child DB model; a dedicated design spike during
   2.6.E implementation will resolve both cases before the feature lands.
-- **Type-ahead message queue**: messages typed while a turn runs are queued (navigate/edit the queue), sent
-  on turn end — with a steer-now affordance considered (send-as-interrupt).
-  *(Planned 2026-11-29, D95: MVP-5 unit 7, [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md); a queue of up to eight plus a send-now key, and typed text never answers an approval.)*
+- **Type-ahead message queue**: while the chat works, up to eight messages can wait. They advance after an ordinary completion or a plain composer `Esc` once the turn settles. Typed text never answers an approval. [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) · [ADR-0169](../../decisions/0169-queued-messages-have-deliberate-next-actions.md)
 - **Input history search**: `Ctrl+R` reverse search over per-project prompt history.
 - **`$EDITOR` compose** (`Ctrl+G`): edit the pending prompt in the external editor.
 - **`/copy`**: copy the last assistant reply to the system clipboard. Additionally,

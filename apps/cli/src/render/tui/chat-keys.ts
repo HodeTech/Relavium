@@ -15,7 +15,6 @@
 
 import { CHAT_HEADER_ROWS } from './chat-layout.js';
 import type { HelpKey, HelpKeyEvent, HelpKeyPress } from './help-sheet.js';
-import { QUEUE_KEYS } from './queue-controls.js';
 
 /**
  * The press of a key of the chat: the landing's own flags and the ones the chat's editor reads besides (`↑` for the history, the horizontal arrows,
@@ -67,7 +66,7 @@ export const CHAT_KEYS = {
     presses: [{ input: '', key: { upArrow: true } }],
   },
   queueManage: {
-    keys: QUEUE_KEYS,
+    keys: 'Ctrl+X then q',
     verb: 'open the waiting message controls to remove the next one',
     presses: [
       { input: 'x', key: { ctrl: true } },

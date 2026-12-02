@@ -30,6 +30,11 @@ export interface NotALegend {
 
 export const NOT_A_LEGEND: readonly NotALegend[] = [
   {
+    file: 'render/tui/chat-keys.ts',
+    contains: 'Ctrl+X then q',
+    reason: 'the key sequence label in the /help table, with its description in the next column',
+  },
+  {
     file: 'render/tui/legend-golden/',
     reason:
       'this directory: the recorders drive the producers and quote what they say, and the guard’s own tables and tests name keys; none of it is shown to a person',

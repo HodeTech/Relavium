@@ -1,7 +1,7 @@
 import { secretShapedRanges, type ToolPreview } from '@relavium/core';
 import { untrustedSecretMaskRanges } from '../sanitize.js';
 import { isNarrowEmojiBase, isWidthRiskCodePoint } from './screen-text.js';
-import { displayWidth, isPrepend } from './viewport.js';
+import { BLANK_DISPLAY_CODE_POINTS, displayWidth, isPrepend } from './viewport.js';
 
 export interface SourceRange {
   readonly field: number;
@@ -392,7 +392,7 @@ function buildReviewDocument(
 }
 
 const INVISIBLE = /[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/u;
-const BLANKS = new Set([0x2800, 0x16fe4, 0x1d159]);
+const BLANKS = new Set<number>(BLANK_DISPLAY_CODE_POINTS);
 const COMBINING = /\p{M}/u;
 /** The halfwidth voiced and semi-voiced sound marks: they extend the cluster before them, so after an emoji they join it (review round 5). */
 const HALFWIDTH_VOICED = /^[\uFF9E\uFF9F]$/u;
