@@ -15,7 +15,7 @@ describe('extractGlobalOptions', () => {
     const { raw, rest } = extractGlobalOptions(argv('chat', '-p', '--json', '-q'));
     expect(raw.json).toBeUndefined();
     expect(raw.quiet).toBe(true);
-    expect(rest).toEqual(argv('chat', '-p', '--json'));
+    expect(rest).toEqual(argv('chat', '--print=--json'));
   });
 
   it('extracts globals from after the subcommand and leaves command tokens intact', () => {

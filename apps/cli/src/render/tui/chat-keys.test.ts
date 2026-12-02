@@ -65,6 +65,53 @@ const MENTION_READER = {
 };
 
 describe.each(['home', 'standalone'] as const)('%s claimed Enter', (host) => {
+  it('does not release a paused head on a repeat of Enter pressed before the stop settled', async () => {
+    const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
+    const onAbort = vi.fn();
+    const mounted =
+      host === 'home'
+        ? await mountHostedChat(variant, { hosted: { session: { onAbort } } })
+        : mountStandaloneChat(variant, { standalone: { onAbort } });
+    const event = { sessionId: 'matrix-session', timestamp: '2026-12-02T00:00:00.000Z' };
+    const clock = vi.spyOn(performance, 'now');
+    const start = performance.now();
+    try {
+      await mounted.settle();
+      clock.mockReturnValue(start);
+      mounted.store.apply({ ...event, type: 'session:turn_started', sequenceNumber: 10 });
+      await mounted.typeLine('queued message');
+      expect(mounted.store.getSnapshot().queue.items).toHaveLength(1);
+      clock.mockReturnValue(start + 2100);
+      mounted.key('\u001b');
+      await vi.waitFor(() => expect(onAbort).toHaveBeenCalledOnce());
+      expect(mounted.store.getSnapshot().queue.paused).toBe(true);
+      expect(mounted.store.getSnapshot().state.status).toBe('running');
+      clock.mockReturnValue(start + 2200);
+      mounted.key('\r');
+      await mounted.settle();
+      mounted.store.apply({
+        ...event,
+        type: 'session:turn_completed',
+        sequenceNumber: 11,
+        stopReason: 'aborted',
+        tokensUsed: { input: 0, output: 0 },
+      });
+      await mounted.settle();
+      clock.mockReturnValue(start + 4000);
+      mounted.key('\r');
+      await mounted.settle();
+      expect(mounted.submitted).toEqual([]);
+      expect(mounted.store.getSnapshot().queue.items).toHaveLength(1);
+      clock.mockReturnValue(start + 6101);
+      mounted.key('\r');
+      await mounted.settle();
+      expect(mounted.submitted).toEqual(['queued message']);
+    } finally {
+      clock.mockRestore();
+      mounted.unmount();
+    }
+  });
+
   it.each(['release', 'picker'] as const)(
     'does not repeat from %s into a later question',
     async (action) => {

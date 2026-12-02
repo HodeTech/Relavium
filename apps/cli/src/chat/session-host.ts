@@ -505,7 +505,7 @@ type SessionRuntimeOptions = Pick<
  */
 function buildSessionRuntime(
   opts: SessionRuntimeOptions & {
-    readonly binding: Pick<AgentDefinition, 'model' | 'provider'>;
+    readonly binding: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain'>;
     readonly requestContextState?: ChatRequestContext;
     readonly retainedUndo?: ChatUndo;
     readonly openingFromDisk?: boolean;

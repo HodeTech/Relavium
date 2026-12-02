@@ -34,6 +34,7 @@ export function queueDraft(
   attachments: readonly PendingAttachment[],
   noteEligible: boolean,
 ): boolean {
+  store.noteClaimedEnter();
   const before = store.getSnapshot().queue;
   const next = enqueueDraft(before, text, attachments, noteEligible);
   if (typeof next === 'string') {
@@ -41,7 +42,6 @@ export function queueDraft(
     return false;
   }
   if (next === before) return false;
-  store.noteClaimedEnter();
   store.updateQueue(() => next);
   return true;
 }

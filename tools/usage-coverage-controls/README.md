@@ -70,7 +70,7 @@ shared 100,000-case scale files run separately from repeated small mutation coho
 crash, lock, receipt and scale tests remain part of ordinary package CI.
 
 Each ordinary phase retains its five-minute outer watchdog. The one complete permanent
-cohort pins 584 cases and 71 joined native children, including Wave 2's two DB readiness
+cohort pins 596 cases and 71 joined native children, including Wave 2's two DB readiness
 controls. The cohort includes six CLI chat cases for live export notices, refusals
 and transcript rendering, two `logs` cases for its header's one-line floor and
 one for its skipped-row note (PR #97 review), and one `chat/repl-info` case for the `/models` notice's
@@ -78,6 +78,7 @@ question-tool disclosure (ADR-0133); these add no native children. MVP-8 step 1 
 
 The turn cache-share regression in `d00a12d9` adds one case to `render/tui/session-view-model`.
 The isolated macOS cohort collected 584 cases and retained all 71 joined native children.
+The MVP-5 Unit 7 chat and session-view regressions add twelve collected cases and no native children.
 Its outer watchdog is calculated from the existing five-minute setup/general
 allowance, 71 existing 20-second native-case bounds and the existing ten-minute DB scale
 bound (38 minutes 40 seconds total). Individual test/readiness

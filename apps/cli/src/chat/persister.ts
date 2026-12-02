@@ -31,6 +31,7 @@ import {
 } from '@relavium/shared';
 
 import type { ChatSkills } from '../skills/session.js';
+import { providerForBoundModel } from '../engine/pricing-overlay.js';
 
 import type { GovernorWiring, SessionUsageWriter } from './session-host.js';
 import type { SessionHostOwner } from './session-host-owner.js';
@@ -49,11 +50,12 @@ export type ModelCatalogIdResolver = (modelId: string) => string | undefined;
 export function makeCatalogIdResolver(
   db: Db,
   deps: { readonly uuid: () => string; readonly now: () => number },
-  binding?: Pick<AgentDefinition, 'model' | 'provider'>,
+  binding?: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain'>,
 ): ModelCatalogIdResolver {
   const catalog = createModelCatalogStore(db, deps);
+  const provider = binding === undefined ? undefined : providerForBoundModel(binding);
   return (modelId) => {
-    if (binding === undefined || binding.model !== modelId)
+    if (provider === undefined || binding?.model !== modelId)
       return catalog.catalogIdByModelId(modelId);
     return db
       .select({ id: modelCatalog.id })
@@ -64,7 +66,7 @@ export function makeCatalogIdResolver(
           eq(modelCatalog.modelId, modelId),
           eq(modelCatalog.isActive, true),
           isNull(modelCatalog.deletedAt),
-          eq(llmProviders.name, binding.provider),
+          eq(llmProviders.name, provider),
           eq(llmProviders.isActive, true),
           isNull(llmProviders.deletedAt),
         ),

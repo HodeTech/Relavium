@@ -3085,6 +3085,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       }
       case 'queue':
         if (pickEnter.holds(performance.now())) return;
+        pickEnter.chosen(performance.now());
         if (
           queueDraft(
             props.store,
@@ -3093,7 +3094,6 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             !noteEvidenceIneligible.current,
           )
         ) {
-          pickEnter.chosen(performance.now());
           submitGenRef.current += 1;
           historyRef.current = resetHistoryNav(historyRef.current);
           applyAttachments([]);

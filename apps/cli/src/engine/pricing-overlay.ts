@@ -11,7 +11,7 @@ import {
   createProviderStore,
   type Db,
 } from '@relavium/db';
-import type { PricingOverlay } from '@relavium/llm';
+import type { PricingOverlay, ProviderId } from '@relavium/llm';
 import type { AgentDefinition } from '@relavium/core';
 
 import { openLocalDb } from '../db/open.js';
@@ -34,14 +34,26 @@ import { buildUserPricing } from './model-catalog-view.js';
 /** Fresh store deps for a transient read — a self-generated UUID source + wall clock (no row is written here). */
 const readStoreDeps = { uuid: () => randomUUID(), now: () => Date.now() } as const;
 
+type SessionPricingBinding = Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain'>;
+
+/** A model-keyed accounting event identifies a provider only when the bound ID has one route. */
+export function providerForBoundModel(binding: SessionPricingBinding): ProviderId | undefined {
+  return binding.fallback_chain?.some(
+    (fallback) => fallback.model === binding.model && fallback.provider !== binding.provider,
+  ) === true
+    ? undefined
+    : binding.provider;
+}
+
 /** A live model id can belong to several providers. Keep an authored price on its original route. */
 export function sessionAgentPricing(
-  binding: Pick<AgentDefinition, 'model' | 'provider'>,
+  binding: SessionPricingBinding,
   prices: PricingOverlay | undefined,
 ): PricingOverlay | undefined {
   if (prices === undefined) return undefined;
+  const provider = providerForBoundModel(binding);
   const price = prices.get(binding.model);
-  if (price === undefined || price.provider === binding.provider) return prices;
+  if (provider === undefined || price === undefined || price.provider === provider) return prices;
   const scoped = new Map(prices);
   scoped.delete(binding.model);
   return scoped;

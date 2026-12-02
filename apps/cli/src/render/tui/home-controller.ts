@@ -4704,8 +4704,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         applySubmitAction(active, action.line);
         return;
       case 'queue':
+        pickEnter.chosen(interruptNow());
         if (queueDraft(active.store, action.line, state.attachments, !noteEvidenceIneligible)) {
-          pickEnter.chosen(interruptNow());
           submitEpoch += 1;
           history = resetHistoryNav(history);
           set({ input: emptyEditor(), attachments: [] });

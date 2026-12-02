@@ -2370,3 +2370,19 @@ Paired first-paint probes used the minified standalone CLI, an offline provider,
 and identical timing markers at chat command entry. Against the pre-unit baseline, 20 warm
 pairs measured 3.34 ms added p95 and 20 cold pairs measured 2.54 ms added p95. Both meet
 the 10 ms target.
+
+At the production render cadence, the 250-token event stream with repeated draft edits
+changed the paired median by 7.06 ms in Home and −2.05 ms in standalone. No-edit paired
+variation reached 28.92 ms and 22.52 ms at p95. The most loaded synthetic sample, with
+an edit every fourth token, took 26.04 ms and 23.62 ms longer at the median. These measure
+rendering and input with scripted events on the local host.
+
+### U7 cumulative and security corrections
+
+Both mounted hosts now claim Enter while a turn is still stopping, including an empty
+composer. The repeat cannot manually release a waiting message after the idle transition.
+The cumulative recheck also verified a real authored fallback with one model string on
+two providers. Existing model-keyed attribution remains in force for that ambiguous
+authored chain. Explicit selection continues to use the bound provider across a resume
+or rebuild. The permanent test inventory was updated after the installed collector
+counted twelve additional tests and no new native process fixture.

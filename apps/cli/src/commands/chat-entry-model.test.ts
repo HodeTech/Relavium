@@ -148,6 +148,15 @@ describe('chat entry model selection', () => {
       expect(
         makeCatalogIdResolver(client.db, deps, { model: modelId, provider: 'anthropic' })(modelId),
       ).toBeUndefined();
+      const authored = {
+        model: modelId,
+        provider: 'deepseek',
+        fallback_chain: [{ model: modelId, provider: 'openai', max_attempts: 1 }],
+      } satisfies Parameters<typeof sessionAgentPricing>[0];
+      expect(sessionAgentPricing(authored, overlay)).toBe(overlay);
+      expect(makeCatalogIdResolver(client.db, deps, authored)(modelId)).toBe(
+        catalog.catalogIdByModelId(modelId),
+      );
     } finally {
       client.sqlite.close();
     }
