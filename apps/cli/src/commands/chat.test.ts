@@ -4706,6 +4706,55 @@ describe('chatResumeCommand (2.N)', () => {
     ).toHaveLength(51);
   });
 
+  it('reopens a durable transcript after 257 tool rounds with bounded receipts', async () => {
+    const store = createSessionStore(client.db);
+    const sentinel = 'synthetic-round-content-not-replayed';
+    writeFileSync(join(cwd, 'round-fixture.txt'), sentinel);
+    const rounds = Array.from({ length: 257 }, (_, index): StreamChunk[] => {
+      const id = `read-${index}`;
+      return [
+        { type: 'tool_call_start', id, name: 'read_file' },
+        { type: 'tool_call_delta', id, argsJsonDelta: '{"path":"round-fixture.txt"}' },
+        { type: 'tool_call_end', id },
+        {
+          type: 'stop',
+          stopReason: 'tool_use',
+          usage: { kind: 'complete', usage: { inputTokens: 1, outputTokens: 1 } },
+        },
+      ];
+    });
+    const fresh = freshDeps(
+      ['repeat the local check', '/exit'],
+      [...rounds, textTurn('checks finished')],
+      store,
+    );
+    expect(await chatCommand({ agent: undefined }, fresh)).toBe(EXIT_CODES.chatEnded);
+    const saved = store.loadFull('id-0')?.messages;
+    expect(saved?.filter((item) => item.role === 'assistant').at(-1)?.content).toEqual([
+      { type: 'text', text: 'checks finished' },
+    ]);
+    expect(JSON.stringify(saved)).not.toContain(sentinel);
+
+    const wire = captureAnthropicTextTurns(['continued']);
+    vi.stubGlobal('fetch', wire.fetch);
+    try {
+      const { d } = resumeDeps(['continue', '/exit'], [], store);
+      expect(
+        await chatResumeCommand({ sessionId: 'id-0' }, { ...d, providers: wire.resolver() }),
+      ).toBe(EXIT_CODES.chatEnded);
+      const replay = wire.bodies[0] ?? '';
+      expect(replay).toContain('Earlier calls in this turn not listed');
+      expect(replay.match(/read_file — ok/gu)?.length ?? 0).toBeGreaterThan(0);
+      expect(replay.match(/read_file — ok/gu)?.length ?? 0).toBeLessThanOrEqual(32);
+      expect(replay).not.toContain(sentinel);
+      expect(store.loadFull('id-0')?.messages.filter((item) => item.role === 'user')).toHaveLength(
+        2,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }, 60_000);
+
   it('seeds the view header (model · cost · prior turns) and the resume intro from the reconstructed state', async () => {
     const store = createSessionStore(client.db);
     await chatCommand({ agent: undefined }, freshDeps(['hello', '/exit'], [textTurn('hi')], store));

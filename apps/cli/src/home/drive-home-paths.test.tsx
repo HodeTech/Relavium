@@ -13,6 +13,7 @@ import {
   type BuiltChatSession,
 } from '../chat/session-host.js';
 import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import { prepareTurnLimitPreferences } from '../config/write.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { RootApp, type RootAppProps } from '../render/tui/home-app.js';
 import { queueDraft } from '../render/tui/queue-host.js';
@@ -171,6 +172,34 @@ async function startChat(host: Host): Promise<void> {
 }
 
 const rowsOf = (mount: InkMount): string[] => mount.frame().map((line) => line.trim());
+
+it('takes a saved operator preference on the next Home chat build', async () => {
+  await withHome(async (host) => {
+    const options = {
+      cwd: host.cwd,
+      home: host.homeDir,
+      configPath: join(host.cwd, 'absent-global.toml'),
+    };
+    prepareTurnLimitPreferences({ max_turns: 5, max_tool_turns: 12 }, options).publish();
+    await startChat(host);
+    const prior = host.built();
+    expect(prior?.session.turnLimits).toMatchObject({ max_turns: 5, max_tool_turns: 12 });
+    prepareTurnLimitPreferences({ max_turns: null, max_tool_turns: 24 }, options).publish();
+    expect(prior?.session.turnLimits).toMatchObject({ max_turns: 5, max_tool_turns: 12 });
+    const { controller } = host.props;
+    for (const char of '/clear') controller.handleKey(char, {});
+    controller.handleKey('', { return: true });
+    await vi.waitFor(() => {
+      expect(controller.getSnapshot().submitBusy).toBe(false);
+      const current = host.built();
+      expect(current?.sessionId).not.toBe(prior?.sessionId);
+      expect(current?.session.turnLimits).toMatchObject({
+        max_turns: undefined,
+        max_tool_turns: 24,
+      });
+    });
+  });
+});
 
 it.each([false, true])(
   'forwards the Home queue claim to real session admission (stop during preparation %s)',

@@ -273,7 +273,12 @@ export type TurnLimitPreferencePatch = Readonly<
 /** Prepare one atomic save for the changed rows in the operator's turn-limit settings. */
 export function prepareTurnLimitPreferences(
   patch: TurnLimitPreferencePatch,
-  options: { readonly cwd: string; readonly home?: string; readonly configPath?: string },
+  options: {
+    readonly cwd: string;
+    readonly home?: string;
+    readonly configPath?: string;
+    readonly observer?: ConfigReadObserver;
+  },
 ): PreparedConfigWrite {
   const keys = OPTIONAL_TURN_LIMIT_KEYS.filter((key) => Object.hasOwn(patch, key));
   if (keys.length !== Object.keys(patch).length)
@@ -303,6 +308,7 @@ export function prepareTurnLimitPreferences(
     },
     home,
     options.configPath,
+    options.observer,
   );
 }
 

@@ -94,6 +94,7 @@ import {
   type SessionPersister,
 } from '../chat/persister.js';
 import { loadResolvedConfig } from '../config/load.js';
+import { chatTurnLimitFields } from '../config/resolve.js';
 import { createStartingModeRuntime, startingModeConfigObserver } from '../chat/starting-mode.js';
 import { readStartupDefault } from '../chat/startup-default.js';
 import { activateStartingModeHint } from '../chat/starting-mode-hint.js';
@@ -1509,6 +1510,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             fsPolicy: bound?.fsPolicy ?? fsPolicy,
             chat: {
               ...config.chat,
+              ...chatTurnLimitFields(start.loaded.config.chat),
               defaultMode: start.loaded.config.chat.defaultMode,
               defaultModeSource: start.loaded.config.chat.defaultModeSource,
               promptCache: start.loaded.config.chat.promptCache,
@@ -1674,6 +1676,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
             chat: {
               ...config.chat,
+              ...chatTurnLimitFields(start.loaded.config.chat),
               defaultMode: start.loaded.config.chat.defaultMode,
               defaultModeSource: start.loaded.config.chat.defaultModeSource,
               promptCache: start.loaded.config.chat.promptCache,

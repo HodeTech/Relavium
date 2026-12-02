@@ -1930,6 +1930,32 @@ describe('runAgentTurn — the tool-round limit and its checkpoint (ADR-0136)', 
       expect(dispatched()).toBe(3);
     });
 
+    it('delivers timer cancellation during sustained in-process rounds', async () => {
+      const controller = new AbortController();
+      const { provider } = counted(toolRounds(40));
+      const { registry, dispatched } = counting();
+      const params = baseParams(provider, {
+        registry,
+        signal: controller.signal,
+        limits: DEFAULT_AGENT_TURN_LIMITS,
+      });
+      const scheduledAbort = setTimeout(() => controller.abort(), 0);
+      try {
+        await expect(
+          runAgentTurn({
+            ...params,
+            chainCapabilities: {
+              ...params.chainCapabilities,
+              sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+            },
+          }),
+        ).rejects.toMatchObject({ code: 'cancelled' });
+        expect(dispatched()).toBeLessThanOrEqual(8);
+      } finally {
+        clearTimeout(scheduledAbort);
+      }
+    });
+
     it('treats anything but the literal "continue" as a stop (a buggy host fails closed)', async () => {
       const answers: readonly unknown[] = [undefined, null, 'Continue', 'yes', 1, true, {}];
       for (const [index, answer] of answers.entries()) {

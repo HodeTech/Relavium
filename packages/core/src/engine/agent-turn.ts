@@ -111,7 +111,7 @@ import { sessionJsonBytes } from './session-json-bytes.js';
 
 /**
  * What the checkpoint hook is told: the tool rounds dispatched so far and the rounds a "continue" will grant — the
- * interval, except at the last checkpoint before the absolute backstop, where it is what is left of it.
+ * interval, limited by the rounds remaining under a configured hard cap.
  */
 export interface ToolRoundCheckpoint {
   readonly rounds: number;
@@ -168,6 +168,7 @@ export interface AgentTurnLimits {
 export const DEFAULT_AGENT_TURN_LIMITS: AgentTurnLimits = {
   maxToolCorrections: CHAT_LIMITS.max_tool_corrections.default,
 };
+const TOOL_ROUNDS_PER_HOST_YIELD = 8;
 
 /** An authored agent may add a count limit or tighten a configured host limit. */
 export function withAgentTurnLimits(
@@ -1751,7 +1752,7 @@ async function resolveRoundLimit(
       false,
     );
   }
-  // What a "continue" will actually grant: the interval, or what is left of the backstop.
+  // What a continue will grant: the interval up to the remaining hard cap.
   const grant = hardLimit === undefined ? interval : Math.min(interval, hardLimit - rounds);
   const decision = await askToContinue(hook, { rounds, interval: grant }, params.signal);
   if (decision !== 'continue') {
@@ -1819,7 +1820,7 @@ async function dispatchToolUseTurn(
   );
   // The budget counts CONSECUTIVE rounds in which nothing ran to a result (ADR-0131). A round where at least
   // one call succeeded made progress, so it resets the count; a long, productive turn is no longer ended by
-  // its fourth unrelated slip. The total stays bounded by `maxToolTurns`, so this can only shorten a turn.
+  // its fourth unrelated slip. This budget remains independent of the total round limit.
   let next = corrections;
   if (!dispatched.correctable || dispatched.succeeded > 0) {
     next = 0;
@@ -2718,6 +2719,12 @@ async function driveAgentTurn(
       coverageRound = toolTurn;
       coverageAttempt = 0;
       throwIfAborted(params.signal);
+      if (toolTurn > 0 && toolTurn % TOOL_ROUNDS_PER_HOST_YIELD === 0) {
+        // In-process tools can settle through microtasks alone. Let the host deliver cancellation,
+        // deadlines and terminal input before owning or sending more of the turn.
+        await params.chainCapabilities.sleep(0, params.signal);
+        throwIfAborted(params.signal);
+      }
       if (toolTurn > 0) {
         // Only real tool results create a new round. The static fields and earlier messages
         // belong to the first owned construction, never to mutable caller containers.
@@ -2805,9 +2812,7 @@ async function driveAgentTurn(
 
       // The model asked for another round of tools and `toolTurn` rounds have been dispatched. At the limit the round is
       // HELD, not run: with nobody to ask the turn ends here, and with a person the answer decides (ADR-0136 §2–§3).
-      // `!(a < b)`, not `a >= b`, as belt and braces: whatever `allowedRounds` ever holds, a comparison that is not true
-      // means "the limit is reached" and fails closed, instead of a NaN making the check never fire. A held response the
-      // dispatch below would refuse anyway (no call, or too many) is refused by it, not asked about.
+      // The resolved gate is a number or absent. Let ordinary dispatch reject malformed tool responses.
       if (
         allowedRounds !== undefined &&
         toolTurn >= allowedRounds &&

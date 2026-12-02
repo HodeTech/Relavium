@@ -62,6 +62,7 @@ function startRun(
     readonly cap?: number;
     readonly inputRate?: number;
     readonly toolOutput?: string;
+    readonly uncappedToolRounds?: boolean;
     readonly failProvider?: boolean;
     readonly onEvent?: (event: RunEvent) => void;
     readonly onTimer?: (ms: number, kind: TimerKind) => void;
@@ -201,7 +202,10 @@ function startRun(
     },
     sleep: () => Promise.resolve(),
     tools,
-    limits: { ...DEFAULT_AGENT_TURN_LIMITS, maxToolTurns: 1 },
+    limits: {
+      ...DEFAULT_AGENT_TURN_LIMITS,
+      ...(options.uncappedToolRounds ? {} : { maxToolTurns: 1 }),
+    },
     resolvePrice,
     ...(options.mediaJob ? { resolveMediaSurface: () => 'generative' as const } : {}),
     registry: {
@@ -1269,6 +1273,40 @@ describe('durable budget authorization through the actual runner', () => {
       await expect.poll(() => run.host.livenessCount()).toBe(0);
     },
   );
+  it('resumes an uncapped tool task under the exact finite allowance and stops on exhaustion', async () => {
+    const run = await parkedRun({
+      uncappedToolRounds: true,
+      toolOutput: 'x'.repeat(100_000),
+    });
+    expect(run.quote.provenance.calls).toBe(17);
+    expect(Number.isSafeInteger(run.amount)).toBe(true);
+    const { host, store } = await hostFromLog(run.store.eventsFor(run.handle.runId));
+    run.handle.cancel();
+    await run.drained;
+    const engine = new WorkflowEngine({
+      host,
+      executor: run.executor,
+      resolvePrice: new Map([[MODEL, run.price]]),
+    });
+    const handle = await engine.resumeFromCheckpoint({
+      runId: run.handle.runId,
+      workflow: run.workflow,
+      gateId: run.authority.gateId,
+      decision: {
+        decision: 'approved',
+        decidedBy: 'offline',
+        approvedAmountMicrocents: run.amount,
+      },
+    });
+    const events: RunEvent[] = [];
+    for await (const event of handle.events) events.push(event);
+    expect(events.at(-1)).toMatchObject({ type: 'run:failed', error: { code: 'budget_exceeded' } });
+    expect(run.toolCalls()).toBe(1);
+    expect(run.requests).toHaveLength(1);
+    const replay = store.eventsFor(run.handle.runId);
+    expect(replay.filter((event) => event.type === 'budget:authorization')).toHaveLength(2);
+  });
+
   it('an existing authored cap above the safe-grant range does not prevent an unrepresentable quote from pausing for rejection', async () => {
     const run = startRun({ cap: Number.MAX_SAFE_INTEGER + 1, inputRate: 1e24 });
     await Promise.race([run.atPause, run.drained]);

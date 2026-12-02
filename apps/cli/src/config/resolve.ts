@@ -291,6 +291,15 @@ export function resolveChatLimit(
   return project?.[key] ?? workspace?.[key] ?? operator;
 }
 
+/** The optional settings reloaded when the host constructs a new chat driver. */
+export function chatTurnLimitFields(chat: ResolvedChatConfig) {
+  return {
+    maxTurns: chat.maxTurns,
+    maxToolTurns: chat.maxToolTurns,
+    checkpointToolTurns: chat.checkpointToolTurns,
+  };
+}
+
 /**
  * Resolve the `[chat]` block (last-writer-wins: project → workspace). Most fields are project/workspace-scoped
  * only; `default_model` AND `reasoning_effort` additionally fall back to their GLOBAL `[preferences]` counterparts

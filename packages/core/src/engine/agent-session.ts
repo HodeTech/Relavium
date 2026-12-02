@@ -30,6 +30,7 @@ import type {
   AgentApprovalRequestedEvent,
   ErrorCode,
   ReasoningEffort,
+  OptionalTurnLimitKey,
   SessionContext,
   SessionInterruption,
   SessionEvent,
@@ -850,8 +851,14 @@ export class AgentSession {
     return this.#turnCount;
   }
 
-  get maxTurns(): number | undefined {
-    return this.#maxTurns;
+  /** Effective limits snapshotted for this session, displayed separately from operator preferences. */
+  get turnLimits(): Readonly<Record<OptionalTurnLimitKey, number | undefined>> {
+    return {
+      max_turns: this.#maxTurns,
+      max_tool_turns: this.#limits.maxToolTurns,
+      checkpoint_tool_turns:
+        this.#limits.onToolRoundLimit === undefined ? undefined : this.#limits.checkpointToolTurns,
+    };
   }
 
   /** The one permission gate consumed by every automatic compaction entry point. */

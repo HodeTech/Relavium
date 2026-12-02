@@ -1710,7 +1710,7 @@ connects no MCP server and sends no provider request. The chat status line and `
 ### One-shot: `-p`, `--print`
 
 `relavium chat -p "<prompt>"` and `relavium chat -p -` run **one turn** of a fresh chat and exit. They use the chat agent (built-in or
-selected by `--agent`), the chat's cost cap, turn cap and `[chat].max_tool_turns`, and the normal chat persistence and teardown. The
+selected by `--agent`), the chat's cost cap, the effective [optional turn limits](../contracts/config-spec.md#chat-limits), and the normal chat persistence and teardown. The
 session appears in `relavium chat-list` and can be resumed. A stopped turn retains its interruption marker under the chat's usual
 persistence rules. Reaching the within-turn tool limit ends the turn with `turn_limit`.
 

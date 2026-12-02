@@ -424,6 +424,7 @@ enabling a setting. Settings take effect after config reload for a new or
 reopened session. An invocation's `--config` selects the operator file for both
 reading and writing. Settings use the existing atomic global-config
 publication and visible rewrite disclosure.
+A model switch also rebuilds the driver with reloaded settings.
 
 ### Chat filesystem root selectors
 

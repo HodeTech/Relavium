@@ -416,11 +416,7 @@ describe('the chat turn limits (ADR-0136)', () => {
 
   it('refuses a REQUIRED limit that is absent (an untyped caller), while an optional one may be', () => {
     const issues: GraphIssue[] = [];
-    collectTurnLimitIssues(
-      { maxToolTurns: undefined as never, maxToolCorrections: 3 },
-      undefined,
-      issues,
-    );
+    collectTurnLimitIssues({ maxToolCorrections: 3 }, undefined, issues);
     collectTurnLimitIssues(
       { maxToolTurns: 16, maxToolCorrections: undefined as never },
       undefined,

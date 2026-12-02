@@ -635,6 +635,8 @@ independent controls for a task's total tool rounds and its continue interval.
   The [CLI card](../cli/chat-session.md#the-continue-checkpoint--mvp-4-adr-0136)
   owns live presentation. The checkpoint decision has no separate history field.
 - A tool-round grant carries no money. The budget checks each provider attempt.
+- The engine periodically yields through the host scheduler so cancellation can
+  reach long in-process tool loops.
 
 - **The correction budget** (`maxToolCorrections`, default 3) counts consecutive rounds in which no call ran to a result ([ADR-0131](../../decisions/0131-a-round-that-made-progress-resets-the-correction-budget.md)); the turn ends with `tool_failed` in the round that would be the *(N+1)*th, so with 3 a model gets three corrections. A checkpoint does not reset it.
 - **Admission.** The session refuses a host-supplied limit outside its published bound (`CHAT_LIMITS` in `@relavium/shared`) when it is constructed.

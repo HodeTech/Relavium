@@ -172,6 +172,7 @@ import {
 import type { ChatUndo } from '../undo/session.js';
 import { faultForTranscript } from '../config/config-error-text.js';
 import { loadResolvedConfig, resolveHomeDir, type LoadedConfig } from '../config/load.js';
+import { chatTurnLimitFields } from '../config/resolve.js';
 import { findProjectConfigDir } from '../config/paths.js';
 import {
   createStartingModeRuntime,
@@ -1064,6 +1065,7 @@ async function chatCommandBody(
           ...(workOwner === undefined ? {} : { workOwner }),
           chat: {
             ...config.chat,
+            ...chatTurnLimitFields(start.loaded.config.chat),
             ...(selected === undefined
               ? {}
               : { defaultModel: selected.modelId, defaultProvider: selected.provider }),
@@ -1614,6 +1616,7 @@ async function chatResumeCommandBody(
           ...(workOwner === undefined ? {} : { workOwner }),
           chat: {
             ...config.chat,
+            ...chatTurnLimitFields(start.loaded.config.chat),
             defaultMode: start.loaded.config.chat.defaultMode,
             defaultModeSource: start.loaded.config.chat.defaultModeSource,
             promptCache: start.loaded.config.chat.promptCache,
@@ -1692,7 +1695,7 @@ async function chatResumeCommandBody(
       // its prior turn count would have EVERY new turn blocked loudly as `turn_limit` (the engine cap counts the
       // carried turns) with no way forward but /exit. Warn up front (stderr, non-blocking) so the user isn't
       // silently trapped. The session owns the merged host and agent limit.
-      const cap = resumed.session.maxTurns;
+      const cap = resumed.session.turnLimits.max_turns;
       if (cap !== undefined && turns >= cap) {
         deps.io.writeErr(
           `note: this session has ${turns} turns, at or over its ${cap}-turn cap. New turns will be refused. Check max_turns in your settings, project and saved agent before reopening it.\n`,
@@ -3552,6 +3555,7 @@ async function buildFreshChatWiring(
       ...(workOwner === undefined ? {} : { workOwner }),
       chat: {
         ...deps.chat,
+        ...chatTurnLimitFields(start.loaded.config.chat),
         defaultMode: start.loaded.config.chat.defaultMode,
         defaultModeSource: start.loaded.config.chat.defaultModeSource,
         promptCache: start.loaded.config.chat.promptCache,
@@ -3948,6 +3952,7 @@ async function buildReseatWiring(
       ...(workOwner === undefined ? {} : { workOwner }),
       chat: {
         ...deps.chat,
+        ...chatTurnLimitFields(start.loaded.config.chat),
         defaultMode: start.loaded.config.chat.defaultMode,
         defaultModeSource: start.loaded.config.chat.defaultModeSource,
         promptCache: start.loaded.config.chat.promptCache,

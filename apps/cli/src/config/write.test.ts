@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { GlobalConfigSchema, type GlobalConfig } from '@relavium/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigError } from './errors.js';
 import { loadConfigFile } from './load.js';
@@ -40,13 +40,15 @@ describe('writeGlobalDefaultModel', () => {
 
   it('sets and clears individual limit preferences atomically in --config', () => {
     const configPath = join(home, 'operator.toml');
-    const options = { cwd: home, home, configPath };
+    const observer = { observed: vi.fn(), failed: vi.fn() };
+    const options = { cwd: home, home, configPath, observer };
     writeFileSync(configPath, '[preferences]\ntheme = "dark"\nmax_turns = 75\n');
     const prepared = prepareTurnLimitPreferences(
       { max_turns: null, max_tool_turns: 24, checkpoint_tool_turns: 8 },
       options,
     );
     expect(prepared.rewriteNeeded).toBe(true);
+    expect(observer.observed).toHaveBeenCalledExactlyOnceWith('ask');
     expect(readFileSync(configPath, 'utf8')).toContain('max_turns = 75');
     prepared.publish();
     expect(loadConfigFile(configPath, GlobalConfigSchema)?.preferences).toEqual({
@@ -55,6 +57,9 @@ describe('writeGlobalDefaultModel', () => {
       checkpoint_tool_turns: 8,
     });
     expect(existsSync(globalConfigPath(home))).toBe(false);
+    writeFileSync(configPath, '[preferences\n');
+    expect(() => prepareTurnLimitPreferences({ max_turns: 20 }, options)).toThrow(ConfigError);
+    expect(observer.failed).toHaveBeenCalledOnce();
   });
 
   it('refuses a limit save that would invalidate the current repository', () => {

@@ -169,8 +169,8 @@ export interface BuildChatSessionOptions {
   readonly askUser?: AskUserDelegate;
   /**
    * The continue checkpoint ([ADR-0136](../../../../docs/decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md)):
-   * present only on a surface with a person who can answer, from the same boolean as {@link askUser}. With it a turn pauses every
-   * `checkpoint_tool_turns` rounds and asks; without it `max_tool_turns` is a hard stop.
+   * present only on a surface with a person who can answer. The configured continue interval
+   * enables the hook. A configured hard cap applies independently (ADR-0171).
    */
   readonly checkpoint?: ToolRoundLimitHook;
   /** Resolved operator home, explicitly supplied by production surfaces. */
