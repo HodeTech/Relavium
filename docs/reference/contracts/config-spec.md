@@ -417,7 +417,7 @@ configured hard cap takes priority. One-shot `agent run` and workflow agent
 nodes use the authored tool-round limit and retain the engine's correction
 policy.
 
-The `/settings` integration edits global operator preferences. Off removes
+The preference writer for `/settings` edits global operator preferences. Off removes
 the selected preference, allowing any repository or agent value to apply.
 The editor shows each allowed range and can display a recommended value when
 enabling a setting. Settings take effect after config reload for a new or
