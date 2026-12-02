@@ -238,7 +238,8 @@ try {
   for (const line of mounts.trim().split('\n')) {
     const fields = line.split(' ');
     const path = fromMountInfo(fields[4] ?? '');
-    if (dependencies.some(receipt => path.startsWith(receipt.path + '/'))) {
+    if (dependencies.some(receipt => path.startsWith(receipt.path + '/') ||
+        (path === receipt.path && table.has(path)))) {
       refusal = 'workspace';
       refuse();
     }

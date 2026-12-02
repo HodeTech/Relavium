@@ -2130,3 +2130,12 @@ ms. The complete Vitest and TypeScript installation exceeded the existing
 files. Those confined attempts refused before launch in 824–1,032 ms. The
 ordinary commands passed. These timings and refusals leave the full verify
 corpus and performance qualification open.
+
+The second review checked alias resolution in the completed private tree,
+added the verified `/bin` helper route and retained dependency source checks
+between output effects. The checked writer renews only the completed output
+and its parent receipt. The next effect waits for a new source check. The
+independent security sitting and the focused recheck of these corrections
+reported no blocker or medium finding. The Debian ARM64 worktree and provider
+suites passed 46 tests with 2 profile-gated skips, including the opt-in default
+pnpm fixture.

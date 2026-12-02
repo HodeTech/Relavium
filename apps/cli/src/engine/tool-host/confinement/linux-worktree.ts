@@ -285,7 +285,7 @@ function dependencyTarget(
 ): string {
   const base = path.split('/').slice(0, -1);
   let parts = spelling.split('/');
-  let hops = 0;
+  let hops = 1;
   let components = 0;
   if (posix.isAbsolute(spelling)) throw unverified();
   while (parts.length !== 0) {
@@ -459,6 +459,16 @@ export async function prepareLinuxLowerTree(
         resolved,
         visible: visibleLinuxEntry('l', stat, Buffer.from(JSON.stringify([spelling, resolved]))),
       });
+    }
+    for (const path of aliases.keys()) {
+      throwIfAborted(signal, 'Confinement workspace verification cancelled.');
+      const entry = entries.get(path);
+      if (
+        entry?.type !== 'link' ||
+        (await realpath(join(directory, path)).catch(() => undefined)) !==
+          join(directory, entry.resolved)
+      )
+        throw unverified();
     }
     throwIfAborted(signal, 'Confinement workspace verification cancelled.');
     return { source, directory, entries, excluded, dependencyRoots: dependencies, sourceMount };

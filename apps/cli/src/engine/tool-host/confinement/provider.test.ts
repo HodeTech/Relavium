@@ -102,7 +102,7 @@ describe('session confinement admission', () => {
       fs.writeFileSync('result.txt', require('fixture-dependency'));
     `,
       );
-      vi.stubEnv('PATH', '/usr/local/bin:/usr/bin');
+      vi.stubEnv('PATH', '/usr/local/bin:/bin');
       try {
         execFileSync(
           '/usr/local/bin/pnpm',

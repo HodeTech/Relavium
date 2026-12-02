@@ -17,7 +17,16 @@ import {
 } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { homedir, release, tmpdir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, parse, relative, resolve } from 'node:path';
+import {
+  basename,
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  parse,
+  relative,
+  resolve,
+} from 'node:path';
 import { Readable } from 'node:stream';
 
 import type { FsCapability } from '@relavium/core';
@@ -1227,6 +1236,7 @@ export function createSessionConfinement(
     let envRuntime: Promise<readonly LinuxRuntimeFile[]> | undefined;
     let verifierRuntime: Promise<readonly LinuxRuntimeFile[]> | undefined;
     const helperRuntimes = new Map<string, Promise<readonly LinuxRuntimeFile[]>>();
+    const helperAliases: string[] = [];
     let verifyingFiles = false;
     try {
       if (
@@ -1276,6 +1286,17 @@ export function createSessionConfinement(
       }
       if (profile?.name === 'pnpm') {
         for (const helper of LINUX_PNPM_HELPERS) {
+          const name = basename(helper);
+          const selectedHelper = await awaitConfinementCheck(
+            () => linuxSelectedOnPath(command.env['PATH'], name, signal),
+            signal,
+          );
+          const alias = `/bin/${name}`;
+          if (
+            selectedHelper !== helper &&
+            (selectedHelper !== alias || (await realpath(alias)) !== helper)
+          )
+            throw new Error('A pnpm helper executable could not be verified.');
           const files = await awaitConfinementCheck(() => {
             if (closed) throw new Error('Confinement is unavailable.');
             const pending = linuxRuntime(runtimeWork, helper);
@@ -1283,6 +1304,12 @@ export function createSessionConfinement(
             return pending;
           }, signal);
           additionalFiles = [...additionalFiles, ...files];
+          if (selectedHelper === alias) {
+            const source = files.find(({ path }) => path === helper);
+            if (source === undefined) throw new Error('The pnpm helper identity is missing.');
+            helperAliases.push(alias);
+            additionalFiles = [...additionalFiles, { ...source, path: alias }];
+          }
         }
       }
       if (verifyRuntime && primaryExecutable !== node) {
@@ -1319,7 +1346,7 @@ export function createSessionConfinement(
         };
       let tree: Awaited<ReturnType<typeof pinPackageTree>> | undefined;
       try {
-        const interpreters = new Set([node, ...LINUX_DASH_ALIASES]);
+        const interpreters = new Set([node, ...LINUX_DASH_ALIASES, ...helperAliases]);
         if (profile !== undefined) interpreters.add(LINUX_NPM_ENV);
         if (profile?.name === 'pnpm') for (const path of LINUX_PNPM_HELPERS) interpreters.add(path);
         const receipts = pinned.receipts.filter(({ path }) => interpreters.has(path));

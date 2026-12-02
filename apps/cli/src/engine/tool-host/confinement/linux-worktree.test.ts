@@ -136,6 +136,21 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     await expect(prepare()).rejects.toThrow('could not be verified');
   });
 
+  it('checks the kernel resolution bound for a complete dependency alias chain', async () => {
+    const modules = join(source, 'node_modules');
+    await mkdir(modules);
+    for (let index = 40; index >= 0; index--)
+      await symlink(
+        index === 40 ? '../source.txt' : `alias-${index + 1}`,
+        join(modules, `alias-${index}`),
+      );
+    await expect(
+      prepareLinuxLowerTree(source, lower, undefined, undefined, undefined, {
+        protects: () => false,
+      }),
+    ).rejects.toThrow('could not be verified');
+  });
+
   it('refuses output to a protected file before constructing a publishable plan', async () => {
     const tree = await prepareLinuxLowerTree(source, lower);
     await writeFile(join(upper, 'AGENTS.md'), 'fixture instruction');
@@ -500,6 +515,48 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
       }),
     ).rejects.toThrow('could not be verified');
   });
+
+  it.each([false, true])(
+    'rechecks dependencies between checked output effects (change=%s)',
+    async (changed) => {
+      const modules = join(source, 'node_modules');
+      await mkdir(modules);
+      await writeFile(join(modules, 'input.txt'), 'baseline');
+      const tree = await prepareLinuxLowerTree(source, lower, undefined, undefined, undefined, {
+        protects: () => false,
+      });
+      const first = { path: 'first.txt', action: 'create', bytes: Buffer.from('first') } as const;
+      const second = {
+        path: 'second.txt',
+        action: 'create',
+        bytes: Buffer.from('second'),
+      } as const;
+      const prepareWrite: NonNullable<FsCapability['prepareWrite']> = (request) => {
+        if (request.kind !== 'write') throw new Error('Expected an ordinary write');
+        return Promise.resolve({
+          path: request.path,
+          before: null,
+          after: request.content,
+          release: () => {},
+          execute: async () => {
+            await writeFile(join(source, request.path), request.content);
+            if (changed && request.path === first.path)
+              await writeFile(join(modules, 'input.txt'), 'operator change');
+            return { path: request.path, bytesWritten: Buffer.byteLength(request.content) };
+          },
+        });
+      };
+      const publishing = publishLinuxChanges({ prepareWrite }, tree, [first, second]);
+      if (changed) {
+        await expect(publishing).rejects.toThrow('workspace changed');
+        await expect(readFile(join(source, second.path))).rejects.toMatchObject({ code: 'ENOENT' });
+      } else {
+        await publishing;
+        await expect(readFile(join(source, second.path), 'utf8')).resolves.toBe('second');
+      }
+      await expect(readFile(join(source, first.path), 'utf8')).resolves.toBe('first');
+    },
+  );
 
   it('rejects unsupported bytes throughout the plan before preparing a write', async () => {
     const tree = await prepareLinuxLowerTree(source, lower);
