@@ -2406,7 +2406,9 @@ diagnostic in 123.33 ms and failed the 100 ms G5 limit. The workload
 prerequisite probe found Go absent from the runner's path on all three
 jobs. The workflow now selects Go 1.26.7 explicitly. Warm child p95 added
 was 27.55 ms on macOS 15 ARM64, 37.90 ms on macOS 26 ARM64, and
-60.33 ms on macOS 15 Intel.
+60.33 ms on macOS 15 Intel. The macOS 26 sample requires a conditional
+performance ruling. The Intel sample exceeds the G3 maximum for
+default-on activation.
 
 The provider now reads the macOS version and build in one trusted
 `sw_vers` call. On the local macOS build, five fresh negative runs

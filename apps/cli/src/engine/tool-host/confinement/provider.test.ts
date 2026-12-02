@@ -31,7 +31,11 @@ import {
 } from '../fs-policy.js';
 import { createNodeGitReadCapability } from '../git-read.js';
 import { LINUX_NPM_LAUNCHER } from './linux-package-runtime.js';
-import { createSessionConfinement, type SessionConfinement } from './provider.js';
+import {
+  createSessionConfinement,
+  parseMacBuildFacts,
+  type SessionConfinement,
+} from './provider.js';
 import { LinuxToolchainUnavailableError } from './state.js';
 
 let root: string;
@@ -57,6 +61,26 @@ afterEach(async () => {
 });
 
 describe('session confinement admission', () => {
+  it('reads exact macOS build facts and rejects ambiguous or malformed values', () => {
+    const facts = 'ProductName:\tmacOS\nProductVersion:\t15.7.1\nBuildVersion:\t24G830\n';
+    expect(parseMacBuildFacts(facts)).toEqual({ major: 15, build: '24G830' });
+    expect(parseMacBuildFacts(facts + 'ProductVersionExtra:\t(a)\n')).toEqual({
+      major: 15,
+      build: '24G830',
+    });
+    expect(parseMacBuildFacts(facts + ' ProductVersion 15.7.2\n').major).toBeUndefined();
+    expect(parseMacBuildFacts(facts + 'BuildVersion : 24G831\n').build).toBeUndefined();
+    expect(parseMacBuildFacts(facts + 'BuildVersion:\t24G830\n').build).toBeUndefined();
+    expect(parseMacBuildFacts('ProductName:\tmacOS\n')).toEqual({
+      major: undefined,
+      build: undefined,
+    });
+    expect(
+      parseMacBuildFacts(facts.replace('15.7.1', '99999999999999999999.1')).major,
+    ).toBeUndefined();
+    expect(parseMacBuildFacts(facts.replace('24G830', '24K830')).build).toBeUndefined();
+  });
+
   it.skipIf(
     process.platform !== 'linux' || process.env['RELAVIUM_CONFINEMENT_PNPM_EVIDENCE'] !== '1',
   )(

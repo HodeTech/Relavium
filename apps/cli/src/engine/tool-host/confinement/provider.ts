@@ -282,6 +282,27 @@ interface ProbeWork {
   readonly cwd?: string;
 }
 
+export function parseMacBuildFacts(stdout: string): {
+  readonly major: number | undefined;
+  readonly build: string | undefined;
+} {
+  const fields = stdout.split('\n');
+  const products = fields.filter((line) => /^[\t ]*ProductVersion(?:[:\t ]|$)/u.test(line));
+  const versions = fields.filter((line) => /^[\t ]*BuildVersion(?:[:\t ]|$)/u.test(line));
+  const major = Number(
+    products.length === 1
+      ? /^ProductVersion:[\t ]+(\d+)(?:\.\d+)+[\t ]*$/u.exec(products[0] ?? '')?.[1]
+      : undefined,
+  );
+  return {
+    major: Number.isSafeInteger(major) ? major : undefined,
+    build:
+      versions.length === 1
+        ? /^BuildVersion:[\t ]+([A-Za-z0-9]+)[\t ]*$/u.exec(versions[0] ?? '')?.[1]
+        : undefined,
+  };
+}
+
 async function platformBackend(
   workspace: Workspace,
   work: ProbeWork,
@@ -291,22 +312,11 @@ async function platformBackend(
   if (host !== 'darwin' && host !== 'linux') return 'platform';
   if (host === 'darwin') {
     const version = await run(work, '/usr/bin/sw_vers', []);
-    const fields = version.stdout.split('\n');
-    const products = fields.filter((line) => /^[\t ]*ProductVersion[\t ]*:/u.test(line));
-    const major =
-      products.length === 1
-        ? /^ProductVersion:[\t ]+(\d+)(?:\.\d+)+[\t ]*$/u.exec(products[0] ?? '')?.[1]
-        : undefined;
-    const osMajor = Number(major);
-    if (version.code !== 0 || !Number.isSafeInteger(osMajor)) return 'macos-version-unknown';
-    if (osMajor < 15) return 'macos-version';
+    const { major, build } = parseMacBuildFacts(version.stdout);
+    if (version.code !== 0 || major === undefined) return 'macos-version-unknown';
+    if (major < 15) return 'macos-version';
     const executable = '/usr/bin/sandbox-exec';
     if ((await existing(executable)) === undefined) return 'seatbelt-missing';
-    const builds = fields.filter((line) => /^[\t ]*BuildVersion[\t ]*:/u.test(line));
-    const build =
-      builds.length === 1
-        ? /^BuildVersion:[\t ]+([A-Za-z0-9]+)[\t ]*$/u.exec(builds[0] ?? '')?.[1]
-        : undefined;
     if (build === undefined) return 'probe-failed';
     return { executable, mechanism: 'seatbelt', version: build };
   }
