@@ -88,9 +88,19 @@ import {
   pauseQueue,
   settleQueueHostWork,
   startQueueWork,
+  type QueueControls,
   type QueueState,
 } from './type-ahead-queue.js';
 import { queueStripRows } from './queue-strip.js';
+import {
+  plainQueueKey,
+  QUEUE_ACTIONS_MIN_COLUMNS,
+  QUEUE_KEYS,
+  QUEUE_PREFIX_HINT,
+  QUEUE_REMOVE_HINT,
+  QUEUE_REMOVED_NOTICE,
+} from './queue-controls.js';
+import { QueueFrame } from './queue-frame.js';
 import {
   attachmentsAfterEdit,
   refreshAttachments,
@@ -247,7 +257,7 @@ import {
   type ReasoningPanel,
 } from './chat-projection.js';
 import { sheetTranscriptRows } from './tool-review-card.js';
-import { exitKey, fitLegend, legend, type LegendExit } from './legend.js';
+import { exitKey, fitLegend, legend, type LegendExit, type OptionalItem } from './legend.js';
 import { TranscriptViewport } from './transcript-viewport.js';
 import { clipLine } from './sheet-frame.js';
 import { displayWidth, wrapText, wrapWords } from './viewport.js';
@@ -502,6 +512,8 @@ interface ChatViewProps {
   /** Pending `@`/`!` attachments (2.5.D chip redesign) — rendered as a compact chip bar above the idle prompt. */
   readonly attachments?: readonly PendingAttachment[];
   readonly queue?: QueueState;
+  readonly queueControls?: QueueControls | undefined;
+  readonly queueStore?: ChatStoreController | undefined;
   /** The in-flight `!`-shell command line (2.5.D) — when set, the busy indicator labels WHAT is running (a `!`-
    *  command emits no session tokens, so without this the spinner would be bare) + how to cancel (Esc). */
   readonly busyCommand?: string | undefined;
@@ -897,6 +909,9 @@ interface PromptBlockProps {
   readonly queueCount: number;
   readonly queuePaused: boolean;
   readonly queuePreparing: boolean;
+  readonly queueActions: boolean;
+  readonly queueControls: QueueControls | undefined;
+  readonly queueContinuesOnStop: boolean;
   readonly canTakeBack: boolean;
   readonly queueRows: readonly string[];
   /** The idle prompt is drawn: nothing is running and no submode owns the bottom of the view. */
@@ -912,6 +927,8 @@ interface PromptBlockProps {
 
 /** The hint row's words: a notification in place of the hint, else the hint of the state (running or idle); the open palette's block draws its own legend there. */
 function hintFor(props: PromptBlockProps): string {
+  if (props.queueControls !== undefined)
+    return props.queueControls.kind === 'prefix' ? QUEUE_PREFIX_HINT : QUEUE_REMOVE_HINT;
   if (props.notification !== undefined) return props.notification;
   const hasQueue = props.queueCount > 0;
   if (props.interruptArmed) {
@@ -926,19 +943,27 @@ function hintFor(props: PromptBlockProps): string {
   }
   if (props.running && !hasQueue) return runningHint(false, props.host);
   const empty = props.editor.text === '' && props.attachments.length === 0;
-  if (props.running || (empty && hasQueue)) {
+  if (props.running || (hasQueue && (empty || props.queueActions))) {
     const exit = props.running
       ? props.queuePreparing
         ? exitKey.close('Esc', 'pauses the queue')
-        : STOP_THE_TURN
-      : props.queuePaused
-        ? exitKey.close('Ctrl+C', 'discards the queue')
-        : leavesTwice(props.host);
+        : props.queueContinuesOnStop
+          ? exitKey.close('Esc', 'stop & continue')
+          : STOP_THE_TURN
+      : !empty
+        ? exitKey.close('Ctrl+C', 'clear the draft')
+        : props.queuePaused
+          ? exitKey.close('Ctrl+C', 'discards the queue')
+          : leavesTwice(props.host);
     const required = [
-      { keys: 'Enter', verb: props.running ? 'queues the draft' : 'sends the first' },
+      { keys: 'Enter', verb: props.running ? 'queue' : empty ? 'send next' : 'send draft' },
     ];
-    const optional =
+    const optional: OptionalItem[] =
       empty && props.canTakeBack ? [{ item: { keys: '↑', verb: 'take back' }, priority: 1 }] : [];
+    if (props.queueActions)
+      optional.unshift({ item: { keys: QUEUE_KEYS, verb: 'Queue' }, priority: 2 });
+    if (props.queueContinuesOnStop)
+      optional.push({ item: { keys: 'Ctrl+C', verb: 'pause' }, priority: 3 });
     return legend(fitLegend(required, optional, exit, props.grid.text, displayWidth), exit);
   }
   return idleHint(props.interruptArmed, empty, props.host);
@@ -1102,12 +1127,34 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   const queue = props.queue ?? EMPTY_QUEUE;
   const queuePreparing = queue.release !== undefined && state.status !== 'running';
   const running = workRunning || queuePreparing;
+  const queueShown =
+    showPrompt &&
+    props.cardDocked !== true &&
+    props.composerCursor !== false &&
+    props.hidden !== true &&
+    props.displaySuspended !== true;
+  const queueActions =
+    queueShown &&
+    props.queueStore !== undefined &&
+    queue.release === undefined &&
+    chromeGrid.text >= QUEUE_ACTIONS_MIN_COLUMNS &&
+    (props.terminalRows ?? 24) >= 24;
+  const queueHead = queueActions ? queue.items[0] : undefined;
+  const queueControls =
+    queueHead !== undefined && props.queueControls?.head === queueHead
+      ? props.queueControls
+      : undefined;
   const queueRows = useMemo(
     () =>
-      showPrompt && props.cardDocked !== true && props.composerCursor !== false
-        ? queueStripRows(queue, chromeGrid.content, mode === 'auto')
+      queueShown
+        ? queueStripRows(
+            queue,
+            chromeGrid.content,
+            mode === 'auto',
+            queueControls?.kind === 'remove',
+          )
         : [],
-    [showPrompt, props.cardDocked, props.composerCursor, queue, chromeGrid.content, mode],
+    [queueShown, queue, chromeGrid.content, mode, queueControls],
   );
   const baseEditorRows = chatEditorRows(props.viewport?.rows, props.terminalRows);
   const promptExtra = queueRows.length + (attachments.length === 0 ? 0 : 1);
@@ -1439,11 +1486,19 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           running={running}
           interruptArmed={props.interruptArmed === true}
           editor={editor}
-          cursor={props.composerCursor !== false}
+          cursor={props.composerCursor !== false && queueControls === undefined}
           attachments={attachments}
           queueCount={queue.items.length}
           queuePaused={queue.paused}
           queuePreparing={queuePreparing}
+          queueActions={queueHead !== undefined}
+          queueControls={queueControls}
+          queueContinuesOnStop={
+            state.status === 'running' &&
+            !state.compacting &&
+            props.busyCommand === undefined &&
+            queue.items.length > 0
+          }
           canTakeBack={queue.items.some((item) => item !== queue.release?.message)}
           queueRows={queueRows}
           promptShown={showPrompt}
@@ -1454,6 +1509,17 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           live={liveTurn}
         />
       )}
+      {queueHead !== undefined &&
+        props.queueStore !== undefined &&
+        (queueControls !== undefined || props.interruptArmed !== true) && (
+          <QueueFrame
+            store={props.queueStore}
+            head={queueHead}
+            controls={queueControls}
+            columns={chromeGrid.text}
+            rows={props.terminalRows}
+          />
+        )}
     </Box>
   );
 }
@@ -1883,6 +1949,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   const {
     state,
     queue,
+    queueControls,
     tick,
     color,
     mode,
@@ -2449,6 +2516,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     !props.shouldStop() &&
     !overlayOwnsKeyboard(liveOverlays()) &&
     props.store.getSnapshot().state.status === 'idle' &&
+    props.store.getSnapshot().queueControls?.kind !== 'remove' &&
     !shellBusyRef.current;
   const pumpQueue = (manual: boolean): boolean =>
     releaseQueuedDraft({
@@ -2523,6 +2591,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       props.store.pasteIntoQuestion(pasted, ineligible);
       return;
     }
+    if (snap.queueControls !== undefined) return;
     const editable = pasteIsEditable({
       running: snap.state.status === 'running',
       shellBusy: shellBusyRef.current,
@@ -2630,9 +2699,17 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   };
   // What `Esc` does mid-turn: abort the turn and keep the session. A host wired without `onAbort` still must not leave a
   // pending approval hanging, so it rejects it directly: the stop key is never dead at a decision.
-  const abortTurn = (): void => {
+  const abortTurn = (composerKey?: Key): void => {
+    if (composerKey !== undefined) {
+      if (
+        !props.store.beginComposerStop(
+          props.onAbort !== undefined && !shellBusyRef.current && plainQueueKey(composerKey),
+          composerKey.eventType === 'repeat',
+        )
+      )
+        return;
+    } else props.store.pauseQueueForStop();
     submitGenRef.current += 1;
-    props.store.updateQueue(pauseQueue);
     if (props.onAbort !== undefined) props.onAbort();
     else if (props.store.getSnapshot().approval !== undefined)
       props.store.answerApproval({ outcome: 'reject' });
@@ -2771,6 +2848,18 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (!key.return) pickEnter.typed();
     const reviewAction = props.store.handleReviewInput(char, key);
     if (reviewAction === 'handled') return;
+    if (
+      reviewAction === undefined &&
+      props.store.handleQueueInput(
+        char,
+        key,
+        () => !overlayOwnsKeyboard(liveOverlays()),
+        () => notifications?.notify(QUEUE_REMOVED_NOTICE),
+      )
+    ) {
+      if (key.return === true) pickEnter.chosen(performance.now());
+      return;
+    }
     if (interrupt) {
       // A card that stopped on this key has already been settled: an approval as a REJECTION, before the abort (ADR-0115 §2), and
       // a checkpoint as the answer "stop", which ends the turn itself (ADR-0136 §2), so nothing is aborted for it.
@@ -3110,7 +3199,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         return;
       case 'abort':
         // Esc — the mid-turn abort: it stops the turn and keeps the session, and never arms (ADR-0115 §2).
-        abortTurn();
+        abortTurn(key);
         return;
       case 'none':
         return;
@@ -3267,6 +3356,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             reasoningVisible={reasoningVisible}
             attachments={attachments}
             queue={queue}
+            queueControls={queueControls}
+            queueStore={props.store}
             busyCommand={busyCommand}
             // Live terminal width for the reasoning-panel row bound (2.5.H) — resize-tracked via `useWindowSize` above.
             columns={windowSize.columns}

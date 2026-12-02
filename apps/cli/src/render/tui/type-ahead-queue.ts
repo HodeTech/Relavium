@@ -21,6 +21,10 @@ export interface QueuedDraft {
 export interface QueuedMessage extends QueuedDraft {
   readonly bytes: number;
 }
+export interface QueueControls {
+  readonly kind: 'prefix' | 'remove';
+  readonly head: QueuedMessage;
+}
 interface Release {
   readonly message: QueuedMessage;
   readonly manual: boolean;
@@ -29,6 +33,7 @@ export interface QueueState {
   readonly items: readonly QueuedMessage[];
   readonly paused: boolean;
   readonly eligible: boolean;
+  readonly continueAfterStop?: true;
   readonly release?: Release;
 }
 
@@ -97,15 +102,28 @@ export function enqueueDraft(
 }
 
 export function pauseQueue(state: QueueState): QueueState {
-  if (state.paused && !state.eligible && state.release === undefined) return state;
+  if (state.items.length === 0) return EMPTY_QUEUE;
+  if (state.paused && !state.eligible && !state.continueAfterStop && state.release === undefined)
+    return state;
   return { items: state.items, eligible: false, paused: true };
 }
 
+export function stopAndContinueQueue(state: QueueState): QueueState {
+  if (state.continueAfterStop || state.items.length === 0 || state.release !== undefined)
+    return state;
+  return { ...state, eligible: false, continueAfterStop: true };
+}
+
 export function startQueueWork(state: QueueState): QueueState {
+  if (state.continueAfterStop) return pauseQueue(state);
   return state.eligible ? { ...state, eligible: false } : state;
 }
 
-export function settleQueueTurn(state: QueueState, clean: boolean): QueueState {
+export function settleQueueTurn(state: QueueState, clean: boolean, stopped = false): QueueState {
+  if (state.continueAfterStop && (clean || stopped))
+    return state.items.length === 0
+      ? EMPTY_QUEUE
+      : { items: state.items, paused: false, eligible: true };
   if (!clean) return pauseQueue(state);
   return state.paused || state.items.length === 0 ? state : { ...state, eligible: true };
 }
@@ -137,7 +155,13 @@ export function takeBackQueued(
   const message = state.items.at(-1);
   if (message === undefined || state.release?.message === message) return undefined;
   const items = state.items.slice(0, -1);
-  return { state: { ...state, items, eligible: state.eligible && items.length > 0 }, message };
+  return { state: items.length === 0 ? EMPTY_QUEUE : { ...state, items }, message };
+}
+
+export function removeQueuedHead(state: QueueState, expected: QueuedMessage): QueueState {
+  if (state.release !== undefined || state.items[0] !== expected) return state;
+  const items = state.items.slice(1);
+  return items.length === 0 ? EMPTY_QUEUE : { ...state, items };
 }
 
 /** A shell or compaction alone owns no turn-completion evidence. */

@@ -42,6 +42,8 @@ export interface ChatSetup {
   readonly seed?: SessionViewSeed | undefined;
   /** The store's own state before the surface opens (a transcript line, a mode). Called once, on the freshly built store. */
   readonly prepare?: ((store: ChatStoreController) => void) | undefined;
+  /** Optional model-turn lifetime following a successful mock admission. */
+  readonly afterSubmit?: (message: string) => Promise<void>;
   /** Ports of the stand-alone chat (`ChatApp`'s own props). */
   readonly standalone?: Partial<Omit<ChatAppProps, 'store' | 'alternateScreen'>> | undefined;
   /** The Home-hosted chat's session ports, and the Home's own model catalog port (the Home's `/models` reads it). */
@@ -126,8 +128,9 @@ export function mountStandaloneChat(
     <ChatApp
       store={store}
       onSubmit={(message, _display, _source, admit) => {
-        if (admit?.commit() !== false) submitted.push(message);
-        return Promise.resolve();
+        if (admit?.commit() === false) return Promise.resolve();
+        submitted.push(message);
+        return setup.afterSubmit?.(message) ?? Promise.resolve();
       }}
       shouldStop={() => false}
       onExit={() => {}}
@@ -214,8 +217,9 @@ export async function mountHostedChat(
           store,
           sessionId: 'matrix-session',
           processLine: (line, _display, _source, admit) => {
-            if (admit?.commit() !== false) submitted.push(line);
-            return Promise.resolve();
+            if (admit?.commit() === false) return Promise.resolve();
+            submitted.push(line);
+            return setup.afterSubmit?.(line) ?? Promise.resolve();
           },
           shouldStop: () => false,
           stopReason: () => 'exit',

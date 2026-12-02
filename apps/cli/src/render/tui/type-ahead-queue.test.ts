@@ -17,6 +17,7 @@ import {
   settleQueueHostWork,
   settleQueueTurn,
   startQueueWork,
+  stopAndContinueQueue,
   takeBackQueued,
   type QueueState,
 } from './type-ahead-queue.js';
@@ -28,6 +29,17 @@ function add(state: QueueState, text: string): QueueState {
 }
 
 describe('type-ahead ownership', () => {
+  it('waits for the exact composer stop and keeps a failed or superseded stop paused', () => {
+    const waiting = add(add(EMPTY_QUEUE, 'first'), 'second');
+    const stopping = stopAndContinueQueue(waiting);
+    expect(claimQueued(stopping, false)).toBe(stopping);
+    expect(settleQueueTurn(stopping, false, true)).toEqual({ ...waiting, eligible: true });
+    expect(settleQueueTurn(stopping, true)).toEqual({ ...waiting, eligible: true });
+    expect(settleQueueTurn(stopping, false)).toEqual(pauseQueue(waiting));
+    expect(settleQueueTurn(pauseQueue(stopping), false, true)).toEqual(pauseQueue(waiting));
+    expect(settleQueueTurn(startQueueWork(stopping), false, true)).toEqual(pauseQueue(waiting));
+    expect(stopAndContinueQueue(EMPTY_QUEUE)).toBe(EMPTY_QUEUE);
+  });
   it('requires clean-turn evidence and consumes it before starting the next message', () => {
     const initial = add(add(EMPTY_QUEUE, 'first'), 'second');
     expect(claimQueued(initial, false)).toBe(initial);
@@ -205,11 +217,11 @@ describe('type-ahead ownership', () => {
     expect(rows[0]).toContain('auto can continue without asking');
     expect(rows[1]).not.toContain('›');
     expect(rows[1]).not.toContain('[Ctrl+Y]');
-    expect(rows.slice(2)).toEqual(['… 2 more', '4  four']);
-    expect(queueStripRows(state, 28, true)[0]).toBe('Queued 4 · auto unasked');
+    expect(rows.slice(2)).toEqual(['… 2 more', 'four']);
+    expect(queueStripRows(state, 28, true)[0]).toBe('4 waiting · auto unasked');
     expect(queueStripRows(pauseQueue(state), 28, true)[0]).toBe('4 paused · resume unasked');
     expect(queueStripRows(add(EMPTY_QUEUE, 'x'.repeat(65536)), 80, false)[1]).toBe(
-      '1  Long first line · take back to edit',
+      'Long first line · take back to edit',
     );
   });
 });

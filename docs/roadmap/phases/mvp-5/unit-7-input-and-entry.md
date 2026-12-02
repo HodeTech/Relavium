@@ -8,6 +8,8 @@ Unit 7 delivers type-ahead in both interactive chat hosts, invocation-only model
 - [Commands](../../../reference/cli/commands.md#relavium-chat) owns option grammar, messages, output and exit codes under [ADR-0110](../../../decisions/0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md).
 - D64 rigor applies. Run two fresh cumulative reviews and a separate security sitting, with confirmed fixes committed before close-out.
 
+[ADR-0169](../../../decisions/0169-queued-messages-have-deliberate-next-actions.md) amends the initial release rule and adds focused removal. The [current session contract](../../../reference/cli/chat-session.md#7-type-ahead-queue-messages-while-a-turn-runs) owns the behavior after that follow-up.
+
 ## 1. Goal and scope
 
 While the agent works, a person can compose and deliberately queue the next message. Pending content is visible, recoverable into the editor and kept in memory. An owned sheet or popup retains its existing keyboard priority. The Home landing has no queue. The Home-hosted conversation uses the same queue as standalone chat.

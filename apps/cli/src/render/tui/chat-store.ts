@@ -35,6 +35,7 @@ import {
   createChordHistory,
   createLockDisplay,
   type ChordHistory,
+  type ChordKey,
   type LockDisplay,
 } from './chord-guard.js';
 import type { ToolDisplay } from './tool-display.js';
@@ -57,11 +58,21 @@ import {
 import type { CommandCardFacts } from '../../chat/command-facts.js';
 import type { ChatKey } from './chat-input.js';
 import {
+  COALESCED_QUEUE_OPEN,
+  coalescedQueueAction,
+  plainQueueKey,
+  queuePrefixKey,
+} from './queue-controls.js';
+import {
   EMPTY_QUEUE,
   pauseQueue,
+  removeQueuedHead,
   settleQueueTurn,
   startQueueWork,
+  stopAndContinueQueue,
+  type QueueControls,
   type QueueState,
+  type QueuedMessage,
 } from './type-ahead-queue.js';
 import { sanitizeUntrustedInline } from '../sanitize.js';
 import type { AbortSignalLike, Memory, ReasoningEffort } from '@relavium/shared';
@@ -146,6 +157,7 @@ export interface PendingApproval {
 /** The immutable snapshot the ink component reads each frame (a stable reference between flushes). */
 export interface ChatStoreSnapshot {
   readonly queue: QueueState;
+  readonly queueControls: QueueControls | undefined;
   readonly markdown: Pick<MarkdownStream, 'tail' | 'plainTail' | 'sourceTail' | 'elided'>;
   readonly displaySuspended: boolean;
   readonly state: SessionViewState;
@@ -208,6 +220,19 @@ export interface ChatStore {
 /** The store plus the control surface the renderer's frame loop + REPL drive. */
 export interface ChatStoreController extends ChatStore {
   updateQueue: (update: (queue: QueueState) => QueueState) => void;
+  beginComposerStop: (canContinue: boolean, repeat: boolean) => boolean;
+  pauseQueueForStop: () => void;
+  handleQueueInput: (
+    input: string,
+    key: ChordKey,
+    composerOwnsInput: () => boolean,
+    onRemoved: () => void,
+  ) => boolean;
+  bindQueueFrame: (
+    head: QueuedMessage,
+    controls: QueueControls | undefined,
+    visible: () => boolean,
+  ) => () => void;
   approvalConfirmationUntil: () => number | undefined;
   setAttentionBell: (enabled: boolean) => void;
   attentionBellEnabled: () => boolean;
@@ -392,6 +417,17 @@ export function createChatStore(
   const screen = new ScreenStream();
   let state = initialSessionViewState(seed, transcriptBound);
   let queue = EMPTY_QUEUE;
+  let turnStopRequested = false;
+  let queueControls: QueueControls | undefined;
+  let queueFrame:
+    | {
+        readonly head: QueuedMessage;
+        readonly controls: QueueControls | undefined;
+        readonly visible: () => boolean;
+      }
+    | undefined;
+  const claimedQueueEscape = createPickEnterLock();
+  const claimedQueueRemoval = createPickEnterLock();
   const claimedEnter = createPickEnterLock();
   let mode: ChatMode = DEFAULT_CHAT_MODE;
   let reasoningEffort: ReasoningEffort | undefined;
@@ -517,6 +553,7 @@ export function createChatStore(
   let dirty = false;
   let snapshot: ChatStoreSnapshot = {
     queue,
+    queueControls,
     markdown,
     displaySuspended: false,
     state,
@@ -549,8 +586,20 @@ export function createChatStore(
 
   const flush = (): void => {
     answerLock.sync(); // a card opened or closed: the lock is read again (a listener hears only a change)
+    if (queue.continueAfterStop && waitingOnPerson()) queue = pauseQueue(queue);
+    if (
+      queueControls !== undefined &&
+      (queueControls.head !== queue.items[0] ||
+        queue.release !== undefined ||
+        waitingOnPerson() ||
+        review !== undefined)
+    ) {
+      if (queueControls.kind === 'remove') claimedQueueRemoval.chosen(performance.now());
+      queueControls = undefined;
+    }
     snapshot = {
       queue,
+      queueControls,
       state,
       mode,
       reasoningEffort,
@@ -723,6 +772,88 @@ export function createChatStore(
       queue = next;
       flush();
     },
+    beginComposerStop: (canContinue, repeat) => {
+      const now = performance.now();
+      if (repeat || claimedQueueEscape.holds(now) || turnStopRequested) return false;
+      turnStopRequested = state.status === 'running';
+      const next =
+        canContinue &&
+        state.status === 'running' &&
+        !state.compacting &&
+        !waitingOnPerson() &&
+        review === undefined
+          ? stopAndContinueQueue(queue)
+          : pauseQueue(queue);
+      if (next !== queue) {
+        if (next.continueAfterStop) claimedQueueEscape.chosen(now);
+        queue = next;
+        flush();
+      }
+      return true;
+    },
+    pauseQueueForStop: () => {
+      turnStopRequested = state.status === 'running';
+      const paused = pauseQueue(queue);
+      if (paused !== queue) {
+        queue = paused;
+        flush();
+      }
+    },
+    handleQueueInput: (input, key, composerOwnsInput, onRemoved) => {
+      const controls = queueControls;
+      const open = input === COALESCED_QUEUE_OPEN;
+      const bundled = coalescedQueueAction(input);
+      if (controls === undefined && !open && !bundled && !queuePrefixKey(input, key)) return false;
+      if (!composerOwnsInput() || waitingOnPerson() || review !== undefined) return false;
+      if (bundled) return true;
+      const head = queue.release === undefined ? queue.items[0] : undefined;
+      const frameMatches =
+        head !== undefined && queueFrame?.head === head && queueFrame.controls === controls;
+      const plain = plainQueueKey(key);
+      const press = key.eventType !== 'repeat' && key.eventType !== 'release';
+      if (controls === undefined) {
+        if (press && frameMatches) {
+          queueControls = { kind: open && plain ? 'remove' : 'prefix', head };
+          flush();
+        }
+        return true;
+      }
+      if (key.escape === true || key.return === true || (key.ctrl === true && input === 'c')) {
+        if (key.return === true) claimedEnter.chosen(performance.now());
+        queueControls = undefined;
+        flush();
+      } else if (plain && press && controls.kind === 'prefix' && input === 'q') {
+        queueControls = { kind: 'remove', head: controls.head };
+        flush();
+      } else if (
+        plain &&
+        press &&
+        controls.kind === 'remove' &&
+        input === 'd' &&
+        frameMatches &&
+        queueFrame?.visible() === true
+      ) {
+        queueControls = undefined;
+        claimedQueueRemoval.chosen(performance.now());
+        queue = removeQueuedHead(queue, controls.head);
+        flush();
+        onRemoved();
+      }
+      return true;
+    },
+    bindQueueFrame: (head, controls, visible) => {
+      const frame = { head, controls, visible };
+      queueFrame = frame;
+      return () => {
+        if (queueFrame !== frame) return;
+        queueFrame = undefined;
+        if (controls !== undefined && queueControls === controls) {
+          if (controls.kind === 'remove') claimedQueueRemoval.chosen(performance.now());
+          queueControls = undefined;
+          flush();
+        }
+      };
+    },
     keyHistory,
     answerLock,
     applyToolLiveEvent: (event) => {
@@ -792,6 +923,12 @@ export function createChatStore(
       }
     },
     invalidateToolReview: () => {
+      if (queueControls !== undefined) {
+        if (queueControls.kind === 'remove') claimedQueueRemoval.chosen(performance.now());
+        queueControls = undefined;
+        queueFrame = undefined;
+        flush();
+      }
       // A resize or a resume from suspend: the open question's frame must be measured and flushed again.
       if (question !== undefined) {
         mintQuestionFrame();
@@ -844,10 +981,17 @@ export function createChatStore(
     handleReviewInput: (input, key) => {
       // The input route includes keys the composer takes or drops and keys a card swallows.
       const now = performance.now();
+      if (key.escape !== true) claimedQueueEscape.typed();
+      const removing = input === 'd' && plainQueueKey(key);
+      if (!removing) claimedQueueRemoval.typed();
       const heldEnter = key.return === true && claimedEnter.holds(now);
       if (key.return !== true) claimedEnter.typed();
       const previousKeyAt = keyHistory.previousKeyAt;
       keyHistory.previousKeyAt = now;
+      if (removing && claimedQueueRemoval.holds(now)) {
+        keyHistory.lastForeignKeyAt = now;
+        return 'handled';
+      }
       if (instructionConsent !== undefined) {
         const action = reduceInstructionKey(
           instructionConsent,
@@ -1221,14 +1365,23 @@ export function createChatStore(
       const fresh =
         state.lastSequenceNumber === undefined || event.sequenceNumber > state.lastSequenceNumber;
       if (fresh) {
-        if (event.type === 'session:turn_started') queue = startQueueWork(queue);
-        if (event.type === 'session:turn_completed')
+        if (event.type === 'session:turn_started') {
+          turnStopRequested = false;
+          queue = startQueueWork(queue);
+        }
+        if (event.type === 'session:turn_completed') {
+          turnStopRequested = false;
           queue = settleQueueTurn(
             queue,
             event.stopReason === 'stop' &&
               event.error === undefined &&
               event.interruption === undefined,
+            state.status === 'running' &&
+              event.stopReason === 'aborted' &&
+              event.error === undefined &&
+              (event.interruption === undefined || event.interruption.reason === 'aborted'),
           );
+        }
         if (
           event.type === 'session:compaction_failed' ||
           event.type === 'session:compaction_budget_refused'
@@ -1455,6 +1608,8 @@ export function createChatStore(
       }),
     noteForeignInput: () => {
       const now = performance.now();
+      claimedQueueEscape.typed();
+      claimedQueueRemoval.typed();
       keyHistory.previousKeyAt = now;
       keyHistory.lastForeignKeyAt = now;
       if (alwaysAsk !== undefined) {

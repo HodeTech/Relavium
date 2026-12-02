@@ -23,29 +23,34 @@ export function queueStripRows(
   queue: QueueState,
   columns: number,
   auto: boolean,
+  removing = false,
 ): readonly string[] {
   const count = queue.items.length;
   if (count === 0) return [];
   const status =
     queue.release !== undefined
-      ? 'preparing next message'
-      : queue.paused
-        ? 'paused'
-        : 'next after a clean turn';
-  const base = `Queued ${count} · ${status}`;
-  const autoState = `Queued ${count} · ${queue.release === undefined ? 'after clean turn' : 'preparing'} · auto can continue without asking`;
+      ? 'preparing next'
+      : queue.continueAfterStop
+        ? 'continuing after stop'
+        : queue.paused
+          ? 'paused'
+          : undefined;
+  const waiting = `${count} message${count === 1 ? '' : 's'} waiting`;
+  const base = status === undefined ? waiting : `${waiting} · ${status}`;
   let title = base;
-  if (auto && !queue.paused)
-    title = displayWidth(autoState) <= columns ? autoState : `Queued ${count} · auto unasked`;
-  else if (auto && queue.paused && count > 1) {
+  if (auto && (!queue.paused || queue.continueAfterStop)) {
+    const autoState = `${base} · auto can continue without asking`;
+    title = displayWidth(autoState) <= columns ? autoState : `${count} waiting · auto unasked`;
+  } else if (auto && queue.paused && count > 1) {
     const resumed = `${base} · resume can run unasked`;
     title = displayWidth(resumed) <= columns ? resumed : `${count} paused · resume unasked`;
   }
   const rows = [clipLine(title, columns)];
   const preview = (index: number): string => {
     const message = queue.items[index];
-    return clipLine(`${index + 1}  ${message === undefined ? '' : previewText(message)}`, columns);
+    return message === undefined ? '' : clipLine(previewText(message), columns);
   };
+  if (removing) return [...rows, preview(0)];
   if (count <= 3) return [...rows, ...queue.items.map((_, index) => preview(index))];
   return [...rows, preview(0), clipLine(`… ${count - 2} more`, columns), preview(count - 1)];
 }

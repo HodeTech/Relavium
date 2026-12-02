@@ -15,6 +15,7 @@
 
 import { CHAT_HEADER_ROWS } from './chat-layout.js';
 import type { HelpKey, HelpKeyEvent, HelpKeyPress } from './help-sheet.js';
+import { QUEUE_KEYS } from './queue-controls.js';
 
 /**
  * The press of a key of the chat: the landing's own flags and the ones the chat's editor reads besides (`↑` for the history, the horizontal arrows,
@@ -64,6 +65,14 @@ export const CHAT_KEYS = {
     keys: '↑',
     verb: 'from an empty draft, take the last queued message back to edit it',
     presses: [{ input: '', key: { upArrow: true } }],
+  },
+  queueManage: {
+    keys: QUEUE_KEYS,
+    verb: 'open the waiting message controls to remove the next one',
+    presses: [
+      { input: 'x', key: { ctrl: true } },
+      { input: 'q', key: {} },
+    ],
   },
   newline: {
     keys: 'Ctrl+J',
@@ -152,7 +161,7 @@ export const CHAT_KEYS = {
   },
   stop: {
     keys: 'Esc',
-    verb: 'stop the running turn and pause queued messages',
+    verb: 'stop the running turn from the composer and continue with waiting messages',
     presses: [{ input: '', key: { escape: true } }],
   },
   scroll: {
@@ -187,7 +196,7 @@ export const CHAT_KEYS = {
   },
   interrupt: {
     keys: 'Ctrl+C',
-    verb: 'clear the draft, then a paused queue. Press twice when empty to end the chat or go back to the Home',
+    verb: 'stop the turn and pause waiting messages. When idle, clear the draft, then a paused queue. Press twice when empty to leave',
     presses: [{ input: 'c', key: { ctrl: true } }],
   },
 } as const satisfies Readonly<Record<string, ChatKeyDefinition>>;

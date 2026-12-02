@@ -253,6 +253,7 @@ function ChatRegion(
   const {
     state,
     queue,
+    queueControls,
     tick,
     color,
     mode,
@@ -320,6 +321,8 @@ function ChatRegion(
         reasoningVisible={reasoningVisible}
         attachments={props.attachments}
         queue={queue}
+        queueControls={queueControls}
+        queueStore={props.store}
         busyCommand={props.shellCommand}
         columns={props.cols}
         viewport={viewport}

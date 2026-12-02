@@ -461,7 +461,7 @@ clock's text is unchanged when it rings; and a surface that cannot ring (the inl
 | **the verify kind**, **kind** | the one session grant for a class of command (`Allow this kind this session`); not "family" in any string the person reads |
 | **`Asked because: …`** and **`Kind: …`** | the card's reason row and scope row: lower-case clause after the colon, at most 77 columns with the label |
 | **` · /context`**, **` · /notes`** | a notice line that has more to see ends with ` · ` and the command that shows it |
-| **`Queued <n>`**, **`paused`** | The strip shows the count and whether the queue is waiting for a clean turn, preparing the next message or paused. In `auto` the same row discloses when queued work can continue without asking, including before resuming multiple paused messages. Actions belong to the legend for the current state. [Queue behavior](chat-session.md#7-type-ahead-queue-messages-while-a-turn-runs) |
+| **`<n> messages waiting`**, **`paused`** | The strip shows the count and whether the chat is continuing after a stop, preparing the next message or paused. In `auto` the same row discloses when queued work can continue without asking, including before resuming multiple paused messages. Actions belong to the legend for the current state. [Queue behavior](chat-session.md#7-type-ahead-queue-messages-while-a-turn-runs) |
 | **`kept`** | an undo row that was not changed because the file changed since; never "skipped" or "failed" for that case |
 | **`· reviewed`**, **`Reviewer: …`** | the reviewer ([ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)): the tool-line suffix on a command it let run without a card (`· reviewing` while it is in flight, *proposed — OD-U9-11*); the `/permissions` line (`off`, `shadow`, `on · <model>`); the card's reason `Asked because: the reviewer was not sure` (code `reviewer_abstained`). Words only, no glyph and no colour, and never a status segment |
 | **`Risk: …`** | a row under the highlighted `auto` option in `/mode`, one per applicable exposure, visible before selection. The `Risk:` prefix carries the warning in every renderer. [chat-session.md](chat-session.md#4-the-mode-text-when-os-confinement-is-active) owns the strings and their conditions |
@@ -474,18 +474,18 @@ The copy rules of §2 apply unchanged: English, lower-case imperative verbs in a
 
 - **No role is added to the glyph table** (it stays 30 roles). The status segment uses `warning`; the queue strip uses a number and a word; the bell is not drawn. `glyph-table-only.test.ts` therefore needs no new allow-list entry.
 
-The canonical queue key table also gives the `CHAT_KEYS` entries for `/help`. The help verbs stay independent of the key names and the interrupt entry includes the return to Home for a hosted chat. [CHAT_KEYS](../../../apps/cli/src/render/tui/chat-keys.ts)
+The canonical queue key table also gives the `CHAT_KEYS` entries for `/help`. The help verbs stay independent of the key names. The live interrupt hint names the exit or return to Home. [CHAT_KEYS](../../../apps/cli/src/render/tui/chat-keys.ts)
 
 | Operation | Key | Behavior |
 |---|---|---|
 | Queue the draft (`send`) | Plain `Enter` | During work with the composer active, admit a non-blank plain draft. |
 | Take back the last queue item (`queueRecall`) | `↑` | With the composer active and empty, restore the newest waiting message and its attachments. With no queued message to restore, the usual arrow action applies. |
-| Send the first paused item | Plain `Enter` | At an idle, unobstructed empty prompt it sends the first paused item and un-pauses after successful submit. With a draft it sends the draft and leaves the queue paused. To use either route while work runs, press `Esc` and wait for the idle prompt before pressing `Enter`. |
-| Stop and pause (`stop`) | `Esc` | When this key stops a model turn or shell command, pause the queue before settlement. Card and overlay navigation retain their own actions. |
+| Send the first paused item | Plain `Enter` | At an idle, unobstructed empty prompt it sends the first paused item and un-pauses after successful submit. With a draft it sends the draft and leaves the queue paused. |
+| Stop and continue (`stop`) | `Esc` | From the composer during a model turn, stop the answer and continue waiting messages after it settles. A shell or card stop pauses. Overlay navigation retains its own actions. |
+| Manage waiting messages (`queueManage`) | `[Ctrl+X] [q]` | Open the next message preview. `[d] Remove next` removes that message. `Esc` returns to the composer. |
 | Interrupt, clear a layer or exit (`interrupt`) | `Ctrl+C` | An armed second press inside two seconds ends the session. While a turn or shell command runs, the first press pauses, interrupts and arms. When unarmed and idle, one press clears the draft, or with an empty draft discards a paused queue. Each action leaves exit unarmed. A subsequent press with neither present arms exit. |
 
-The busy legend offers `Enter queues the draft` and the stop action. An idle paused queue offers
-`Enter sends the first` and the discard action on an empty prompt. With a draft, the legend offers its own send and clear actions.
+The busy legend offers `Enter queue`. When messages are waiting and the model runs, it also shows `Esc stop & continue` and `[Ctrl+C] pause` where they fit. The queue shortcut is shown beside the waiting previews when its controls fit. The idle legend offers `Enter send next` with an empty draft or `Enter send draft` while typing.
 The armed exit hint has priority and gives the pending count before the exit words.
 
 Unit 7 uses a separate `Esc` and idle `Enter` for immediate correction or sending the waiting head. A combined meta-Return

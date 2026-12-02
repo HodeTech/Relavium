@@ -135,6 +135,7 @@ import {
   type QueuedTurnAdmission,
 } from './queue-host.js';
 import { pauseQueue, settleQueueHostWork, startQueueWork } from './type-ahead-queue.js';
+import { plainQueueKey, QUEUE_REMOVED_NOTICE } from './queue-controls.js';
 import type { TranscriptEntry } from './session-view-model.js';
 import {
   DISARMED,
@@ -249,6 +250,7 @@ import {
   createChordHistory,
   createLockDisplay,
   type ChordHistory,
+  type ChordKey,
   type LockDisplay,
 } from './chord-guard.js';
 import { keyHint, keyToken } from './legend.js';
@@ -985,7 +987,7 @@ export interface HomeControllerDeps {
 }
 
 /** A key as the Home's one input owner forwards it: the landing's, the chat's and the palette's flags together. */
-export type HomeKeyEvent = HomeKey & ChatKey & PaletteKey;
+export type HomeKeyEvent = HomeKey & ChordKey & PaletteKey;
 
 /** A key or a paste that arrived while the Home's pages slid (MVP-11 unit 7): applied, in order, once the arrival is on screen. */
 type QueuedInput =
@@ -2623,6 +2625,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       !flags.nativeActionBusy &&
       deps.queueInputOwned?.() !== true &&
       !Object.values(flags).some(Boolean) &&
+      active.store.getSnapshot().queueControls?.kind !== 'remove' &&
       active.store.getSnapshot().state.status === 'idle'
     );
   };
@@ -4559,9 +4562,17 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   };
   // What `Esc` does mid-turn: abort the turn and keep the session. A session wired without `onAbort` still must not leave a pending
   // approval hanging, so it is rejected directly: the stop key is never dead at a decision.
-  const abortActive = (active: HomeChatSession): void => {
+  const abortActive = (active: HomeChatSession, composerKey?: ChordKey): void => {
+    if (composerKey !== undefined) {
+      if (
+        !active.store.beginComposerStop(
+          active.onAbort !== undefined && !state.shellBusy && plainQueueKey(composerKey),
+          composerKey.eventType === 'repeat',
+        )
+      )
+        return;
+    } else active.store.pauseQueueForStop();
     submitEpoch += 1;
-    active.store.updateQueue(pauseQueue);
     if (active.onAbort !== undefined) {
       active.onAbort();
     } else if (active.store.getSnapshot().approval !== undefined) {
@@ -4683,7 +4694,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
 
   // Apply one reduced chat-key action: edits/motions fold the buffer, submit runs a `!`-command or sends a message,
   // and the surface actions (cycle-mode / abort / toggle-reasoning) drive the session.
-  const applyChatAction = (active: HomeChatSession, action: ChatKeyAction, raw: string): void => {
+  const applyChatAction = (
+    active: HomeChatSession,
+    action: ChatKeyAction,
+    raw: string,
+    key: ChordKey,
+  ): void => {
     switch (action.kind) {
       case 'append':
       case 'backspace':
@@ -4726,14 +4742,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         return;
       case 'abort':
         // Esc — the mid-turn abort: it stops the turn and keeps the session, and never arms (ADR-0115 §2).
-        abortActive(active);
+        abortActive(active, key);
         return;
       case 'none':
         return;
     }
   };
 
-  const handleChatKey = (active: HomeChatSession, input: string, key: ChatKey): void => {
+  const handleChatKey = (active: HomeChatSession, input: string, key: ChordKey): void => {
     if (tearingDown === active) return; // a key arriving mid-teardown must not drive sendMessage on a cancelled session
     // Busy = a streaming turn OR a `!`-shell command in flight (`state.shellBusy` — the session has no store status
     // for it). A gated keystroke can't reach `sendMessage` → no `SessionStateError` crash.
@@ -4778,7 +4794,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // A repeat of the `Enter` that chose a file sends nothing.
     if ((action.kind === 'submit' || action.kind === 'queue') && pickEnter.holds(interruptNow()))
       return;
-    applyChatAction(active, action, input);
+    applyChatAction(active, action, input, key);
   };
 
   /**
@@ -4977,6 +4993,18 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       routeExitGuardKey(state.exitGuard, input, key);
       return;
     }
+    const chat = state.mode === 'chat' && tearingDown !== state.session ? state.session : undefined;
+    if (
+      chat?.store.handleQueueInput(
+        input,
+        key,
+        () => !Object.values(overlayFlags()).some(Boolean) && deps.queueInputOwned?.() !== true,
+        () => deps.announce?.(QUEUE_REMOVED_NOTICE),
+      ) === true
+    ) {
+      if (key.return === true) pickEnter.chosen(interruptNow());
+      return;
+    }
     // `Ctrl+C` is the interrupt keymap's before anything else (ADR-0115 §1); any other key ends the armed state.
     if (isInterruptKey(input, key)) {
       if (handleInterrupt()) return;
@@ -5031,6 +5059,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // An open `ask_user` card owns a paste (ADR-0132): it goes into the card's own-answer field or is dropped.
     if (pasted.length > 0 && state.session?.store.pasteIntoQuestion(pasted, ineligible) === true)
       return;
+    if (state.session?.store.getSnapshot().queueControls !== undefined) return;
     if (pasted.length === 0 || !pasteEditable()) return;
     if (ineligible) noteEvidenceIneligible = true;
     // An append clears a stale notice, like a typed edit.
