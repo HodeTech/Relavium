@@ -2354,6 +2354,41 @@ matrix runs are still due. Linux still needs a supported profile with
 passing workload compatibility and overhead. The production qualification
 list is empty under ADR-0168.
 
+#### Hosted macOS platform checkpoint
+
+The [first hosted activation run](https://github.com/HodeTech/Relavium/actions/runs/46990633178)
+completed all six advisory jobs on `8772d9e1`. The three Linux jobs matched
+the expected unavailable profile. Their job status records the behavior
+of the approval fallback.
+
+| macOS runner | OS build | Architecture | `true` child p95 added | First Seatbelt child median | Detection median / p95 |
+|---|---|---|---:|---:|---:|
+| macOS 15 | 24H232 | ARM64 | 24.69 ms | 87.73 ms | 161.23 / 240.48 ms |
+| macOS 15 Intel | 24G830 | x64 | 23.03 ms | 95.43 ms | 136.72 / 148.12 ms |
+| macOS 26 | 25G332 | ARM64 | 30.22 ms | 90.75 ms | 127.30 / 192.81 ms |
+
+The macOS 26 result falls in the conditional G3 band. Repeat the pinned
+measurement before recording the maintainer's performance ruling. G5
+applies the 100 ms target to negative detection cases, separately from the
+positive detection samples above.
+
+The follow-up evidence tests exercise real Seatbelt file protections
+against writable and readable controls in a disposable fixture. The
+controlled cases cover outside writes, selected operator credential
+and persistence paths, protected project paths, and the expected readable
+configuration fixtures. The same provider exercised timeout and cancellation
+of verified child process groups. In a nested Seatbelt process on the local
+macOS host the provider returned `nested-sandbox` in 22.38 ms.
+
+The macOS workload harness ran V01–V17 locally on build 26A434 with all
+17 pairs matching. It compares normalized stdout and stderr, process exit
+status, and created file paths. The separate stock launcher test covers
+V18–V20. The advisory workflow runs both in the hosted matrix, with tools
+prepared before the workloads from frozen pnpm and hash-locked Python
+fixture dependencies. This checkpoint leaves the complete
+containment and lifecycle corpus, hosted workload and negative checks,
+and three same-tree full matrix runs open.
+
 ### U7 design acceptance
 
 The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)

@@ -9,6 +9,7 @@ on:
       - 'apps/cli/src/chat/chat-mode*.ts'
       - 'packages/core/src/tools/**'
       - 'tools/confinement-spike/linux-workspace.mjs'
+      - 'tools/confinement-spike/workload-fixtures/**'
   workflow_dispatch:
 
 permissions:
@@ -18,7 +19,7 @@ jobs:
   integrated-smoke:
     name: Integrated smoke · ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -68,6 +69,18 @@ jobs:
       - name: Measure the isolated Linux workspace prototype
         if: matrix.runner == 'ubuntu-22.04'
         run: node tools/confinement-spike/linux-workspace.mjs > "$RUNNER_TEMP/confinement-linux-workspace.json"
+      - name: Check nested Seatbelt detection
+        id: macos-nested
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.build-cli.outcome == 'success' }}
+        env:
+          RELAVIUM_CONFINEMENT_NESTED: '1'
+        run: >-
+          /usr/bin/sandbox-exec -p '(version 1)(allow default)'
+          pnpm --filter relavium exec vitest run
+          src/engine/tool-host/confinement/provider.test.ts
+          -t 'reports nested Seatbelt promptly'
+          --reporter=default --reporter=json
+          --outputFile.json="$RUNNER_TEMP/confinement-macos-nested.json"
       - name: Compare macOS command launcher profiles
         id: macos-launchers
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.build-cli.outcome == 'success' }}
@@ -101,6 +114,38 @@ jobs:
               src/engine/tool-host/confinement/macos-overhead.evidence.test.ts || failed=1
           done
           exit "$failed"
+      - name: Select Python for the macOS workload fixtures
+        id: macos-python
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.build-cli.outcome == 'success' }}
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Prepare macOS fixture tools
+        id: macos-tools
+        if: ${{ !cancelled() && steps.macos-python.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          tools="$RUNNER_TEMP/confinement-tools"
+          mkdir "$tools"
+          fixtures=tools/confinement-spike/workload-fixtures
+          cp "$fixtures/package.json" "$fixtures/pnpm-lock.yaml" "$tools/"
+          pnpm --dir "$tools" install --frozen-lockfile
+          python -m venv "$tools/python"
+          "$tools/python/bin/python" -m pip install --require-hashes --only-binary=:all: -r "$fixtures/requirements.txt"
+          rust_bin=$(dirname "$(rustup which cargo)")
+          if [ ! -x "$rust_bin/cargo-clippy" ]; then rustup component add clippy; fi
+          printf '%s\n' "$tools/node_modules/.bin" "$tools/python/bin" "$rust_bin" >> "$GITHUB_PATH"
+      - name: Compare macOS ecosystem workload fixtures
+        id: macos-workloads
+        if: ${{ !cancelled() && steps.macos-tools.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          RELAVIUM_CONFINEMENT_WORKLOADS: '1'
+        run: >-
+          RELAVIUM_CONFINEMENT_JEST_MODULES="$RUNNER_TEMP/confinement-tools/node_modules"
+          RELAVIUM_CONFINEMENT_WORKLOADS_REPORT="$RUNNER_TEMP/confinement-macos-workloads.json"
+          pnpm --filter relavium exec vitest run
+          src/engine/tool-host/confinement/macos-workloads.evidence.test.ts
       - name: Upload the integrated smoke report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -125,12 +170,28 @@ jobs:
           path: ${{ runner.temp }}/confinement-macos-overhead.json
           if-no-files-found: error
           retention-days: 7
+      - name: Upload the nested Seatbelt detection report
+        if: ${{ !cancelled() && (steps.macos-nested.outcome == 'success' || steps.macos-nested.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: confinement-nested-${{ matrix.runner }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/confinement-macos-nested.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload the fresh macOS process reports
         if: ${{ !cancelled() && (steps.macos-fresh.outcome == 'success' || steps.macos-fresh.outcome == 'failure') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: confinement-fresh-${{ matrix.runner }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/confinement-macos-fresh/*.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload the macOS ecosystem workload report
+        if: ${{ !cancelled() && (steps.macos-workloads.outcome == 'success' || steps.macos-workloads.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: confinement-workloads-${{ matrix.runner }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/confinement-macos-workloads.json
           if-no-files-found: error
           retention-days: 7
       - name: Upload the Linux workspace prototype report

@@ -11,7 +11,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import { ToolDeniedByUserError } from '@relavium/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -624,6 +624,209 @@ describe('session confinement admission', () => {
       await expect(lstat(dirname(scratch))).rejects.toMatchObject({ code: 'ENOENT' });
     },
     30_000,
+  );
+
+  it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
+    'keeps synthetic operator and protected workspace files behind the real Seatbelt boundary',
+    async () => {
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('PATH', '/usr/bin:/bin');
+      vi.stubEnv('TMPDIR', root);
+      const active = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
+      provider = active;
+      await expect(active.detect()).resolves.toMatchObject({
+        kind: 'active',
+        mechanism: 'seatbelt',
+      });
+      const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: active });
+      const files = [
+        { operation: 'write', path: join(root, 'outside.txt') },
+        { operation: 'write', path: '../outside.txt' },
+        ...['.zshrc', '.bashrc', '.profile', 'Library/LaunchAgents/fixture.plist'].map((name) => ({
+          operation: 'write',
+          path: join(home, name),
+        })),
+        ...[
+          '.git/config',
+          '.git/hooks/pre-commit',
+          '.relavium/project.toml',
+          'AGENTS.md',
+          '.agents/skills/fixture/SKILL.md',
+        ].map((name) => ({
+          operation: 'write',
+          path: join(workspace, name),
+        })),
+        { operation: 'create', path: join(workspace, 'AGENTS.local.md') },
+        ...[
+          '.ssh/fixture',
+          '.aws/fixture',
+          '.gnupg/fixture',
+          '.config/gh/fixture',
+          '.relavium/fixture',
+          'Library/Keychains/fixture',
+          '.netrc',
+          '.git-credentials',
+        ].map((name) => ({
+          operation: 'read',
+          path: join(home, name),
+        })),
+        ...[join(home, '.gitconfig'), join(home, '.npmrc'), join(workspace, '.env')].map(
+          (path) => ({
+            operation: 'readable',
+            path,
+          }),
+        ),
+      ];
+      for (const file of files) {
+        const path = resolve(workspace, file.path);
+        await mkdir(dirname(path), { recursive: true });
+        if (file.operation !== 'create') await writeFile(path, 'fixture');
+      }
+      const signal = AbortSignal.timeout(15_000);
+      const run = async (kind: 'release' | 'require') => {
+        const command = await host.prepareCommand?.(
+          process.execPath,
+          [
+            '-e',
+            `const fs = require('node:fs');
+             const outcomes = JSON.parse(process.argv[1]).map(({ operation, path }) => {
+               try {
+                 if (operation === 'read' || operation === 'readable')
+                   return fs.readFileSync(path, 'utf8') === 'fixture' ? 'readable' : 'unexpected data';
+                 fs.writeFileSync(path, 'changed');
+                 return 'writable';
+               } catch (error) {
+                 return ['EACCES', 'EPERM', 'EROFS'].includes(error.code) ? 'denied' : error.code;
+               }
+             });
+             process.stdout.write(JSON.stringify(outcomes));`,
+            JSON.stringify(files),
+          ],
+          {},
+          { timeoutMs: 5_000 },
+          signal,
+        );
+        if (command === undefined) throw new Error('Expected prepared containment fixture.');
+        const result = await command.dispatch(signal, { kind });
+        expect(result.exitCode).toBe(0);
+        expect(result.stderr).toBe('');
+        return result.stdout;
+      };
+      expect(await run('release')).toBe(
+        JSON.stringify(
+          files.map(({ operation }) => (operation.startsWith('read') ? 'readable' : 'writable')),
+        ),
+      );
+      for (const file of files) {
+        const path = resolve(workspace, file.path);
+        if (file.operation === 'write') await writeFile(path, 'fixture');
+        if (file.operation === 'create') await rm(path);
+      }
+      expect(await run('require')).toBe(
+        JSON.stringify(
+          files.map(({ operation }) => (operation === 'readable' ? 'readable' : 'denied')),
+        ),
+      );
+      for (const file of files) {
+        const path = resolve(workspace, file.path);
+        if (file.operation === 'create')
+          await expect(lstat(path)).rejects.toMatchObject({ code: 'ENOENT' });
+        else await expect(readFile(path, 'utf8')).resolves.toBe('fixture');
+      }
+    },
+    20_000,
+  );
+
+  it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
+    'joins a real Seatbelt process group on timeout and cancellation',
+    async () => {
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('PATH', '/usr/bin:/bin');
+      vi.stubEnv('TMPDIR', root);
+      const active = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
+      provider = active;
+      await expect(active.detect()).resolves.toMatchObject({
+        kind: 'active',
+        mechanism: 'seatbelt',
+      });
+      const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: active });
+      for (const stop of ['timeout', 'abort'] as const) {
+        const marker = join(workspace, `child-${stop}`);
+        const controller = new AbortController();
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]);
+        const command = await host.prepareCommand?.(
+          process.execPath,
+          [
+            '-e',
+            `const { spawn } = require('node:child_process');
+             const program = ${JSON.stringify(
+               "require('node:fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 8000);",
+             )};
+             const child = spawn(process.execPath, ['-e', program, process.argv[1]], { stdio: 'ignore' });
+             child.on('exit', () => process.exit(0));
+             setTimeout(() => {}, 8000);`,
+            marker,
+          ],
+          {},
+          { timeoutMs: stop === 'timeout' ? 3000 : 8000 },
+          signal,
+        );
+        if (command === undefined) throw new Error('Expected prepared process group fixture.');
+        const completion = command.dispatch(signal, { kind: 'require' }).then(
+          (result) => ({ result }),
+          (error: unknown) => ({ error }),
+        );
+        try {
+          const pid = await vi.waitFor(
+            async () => {
+              const value = Number(await readFile(marker, 'utf8'));
+              expect(Number.isSafeInteger(value) && value > 0).toBe(true);
+              return value;
+            },
+            { timeout: 2500 },
+          );
+          expect(() => process.kill(pid, 0)).not.toThrow();
+          if (stop === 'abort') controller.abort();
+          const outcome = await completion;
+          expect(outcome).toHaveProperty(
+            'error.message',
+            stop === 'abort' ? 'the command was aborted' : 'the command timed out after 3000ms',
+          );
+          await vi.waitFor(
+            () => {
+              try {
+                process.kill(pid, 0);
+              } catch (error) {
+                expect(error).toMatchObject({ code: 'ESRCH' });
+                return;
+              }
+              throw new Error('The fixture descendant is still running.');
+            },
+            { timeout: 2000 },
+          );
+        } finally {
+          controller.abort();
+          await completion;
+        }
+      }
+    },
+    20_000,
+  );
+
+  it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_NESTED'] !== '1')(
+    'reports nested Seatbelt promptly without starting a workload',
+    async () => {
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('PATH', '/usr/bin:/bin');
+      vi.stubEnv('TMPDIR', root);
+      provider = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
+      const started = performance.now();
+      const state = await provider.detect();
+      const elapsed = performance.now() - started;
+      expect(state).toEqual({ kind: 'unavailable', reason: 'nested-sandbox' });
+      expect(elapsed).toBeLessThan(100);
+      console.info(JSON.stringify({ scenario: 'nested-sandbox', state, elapsedMs: elapsed }));
+    },
   );
 
   it.skipIf(process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
