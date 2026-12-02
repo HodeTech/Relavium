@@ -105,13 +105,15 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
       const selector = await readlink('/private/var/db/xcode_select_link').catch(
         () => 'unavailable',
       );
+      const developerGit = xcode('--find', 'git');
       const sourceRoute = await Promise.all(
-        ['/Applications', developer, xcode('--find', 'git')].map(async (path) => {
+        ['/Applications', developer, developerGit].map(async (path) => {
           const { uid, gid, mode } = await lstat(path);
           return { path, uid, gid, mode: mode & 0o777 };
         }),
       );
       setup = { sdk, osBuild, selector, developer, sourceRoute };
+      expect(developerGit).toBe(join(developer, 'usr', 'bin', 'git'));
       const system = { make: '/usr/bin/make', git: '/usr/bin/git' };
       const xcodeMake = await realpath(xcode('--find', 'make'));
       const profiles = [
@@ -126,7 +128,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
         {
           name: 'xcode',
           make: xcodeMake,
-          git: await realpath(xcode('--find', 'git')),
+          git: await realpath(developerGit),
           declaredEnv: { SDKROOT: sdk, CC: await realpath(xcode('--find', 'clang')) },
         },
         { name: 'xcode-make-default-compiler', ...system, make: xcodeMake, declaredEnv: {} },
@@ -346,7 +348,6 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
             timeout: 2_000,
           }).trim(),
         );
-      const findGit = () => Promise.resolve(xcode('--find', 'git'));
       const hasNoPrivatePathAcl = () => Promise.resolve(true);
       const verify = createMacDeveloperToolVerifier();
       const stockGit = { executable: system.git, canonicalExecutable: system.git, env: {} };
@@ -356,8 +357,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
           workspace,
           anchor,
           {
-            select,
-            findGit: () => Promise.resolve(system.git),
+            select: () => Promise.resolve(workspace),
             verifyGitSignature: () => Promise.resolve(true),
             hasNoPrivatePathAcl,
           },
@@ -372,7 +372,6 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
             anchor,
             {
               select,
-              findGit,
               verifyGitSignature: () => Promise.resolve(false),
               hasNoPrivatePathAcl,
             },
@@ -387,7 +386,6 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
           anchor,
           {
             select,
-            findGit,
             verifyGitSignature: () => Promise.resolve(true),
             hasNoPrivatePathAcl: () => Promise.resolve(false),
           },
@@ -401,7 +399,6 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
         anchor,
         {
           select,
-          findGit,
           verifyGitSignature: () => Promise.resolve(true),
           hasNoPrivatePathAcl,
         },

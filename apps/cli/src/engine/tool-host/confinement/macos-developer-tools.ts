@@ -157,7 +157,6 @@ async function copyCheckedGit(
 
 interface ToolLookup {
   readonly select: () => Promise<string>;
-  readonly findGit: () => Promise<string>;
   readonly verifyGitSignature: (executable: string) => Promise<boolean>;
   readonly hasNoPrivatePathAcl: (paths: readonly string[]) => Promise<boolean>;
 }
@@ -229,8 +228,7 @@ export function createMacDeveloperToolVerifier() {
         // checked through the descriptor, and only the Apple-signed private image can run.
         const route = await captureRoute(executable, selectedApp);
         const source = route[0]?.info;
-        if (source === undefined || (await lookup.findGit()) !== executable)
-          throw refusal('resolver-target');
+        if (source === undefined) throw refusal('source-route');
         throwIfAborted(signal, 'Confinement check cancelled.');
         // The private image is a sibling of command scratch, with a checked physical route.
         directory = await mkdtemp(join(scratchAnchor, 'apple-git-'));

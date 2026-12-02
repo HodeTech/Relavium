@@ -1607,8 +1607,6 @@ export function createSessionConfinement(
         const ownedScratch = await scratch;
         const scratchPath = await verifyScratch(ownedScratch);
         if (backend.mechanism === 'seatbelt') {
-          const seatbelt = backend;
-          const home = workspace.home;
           const developerWork = { native, signal, deadline: performance.now() + 2_500, cwd: '/' };
           const canonicalExecutable = command.canonicalExecutable;
           const selected =
@@ -1628,28 +1626,6 @@ export function createSessionConfinement(
                         return result.code === 0 && result.stderr === ''
                           ? result.stdout.trim()
                           : '';
-                      },
-                      findGit: async () => {
-                        const probe = buildLaunch(
-                          seatbelt,
-                          { root: scratchPath, home },
-                          scratchPath,
-                          {
-                            executable: '/usr/bin/xcrun',
-                            args: ['--no-cache', '--find', 'git'],
-                            cwd: scratchPath,
-                            env: { HOME: scratchPath, PATH: '/usr/bin:/bin', LANG: 'C' },
-                          },
-                          PROTECTED_ROOTS,
-                          INSTRUCTION_SUFFIXES,
-                        );
-                        const result = await run(
-                          developerWork,
-                          probe.executable,
-                          probe.args,
-                          probe,
-                        );
-                        return result.code === 0 && result.verified ? result.stdout.trim() : '';
                       },
                       verifyGitSignature: async (executable) => {
                         const result = await run(developerWork, '/usr/bin/codesign', [

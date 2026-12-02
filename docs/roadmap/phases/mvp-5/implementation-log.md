@@ -2218,6 +2218,15 @@ while the local Xcode is owned by root. A system-selected application under
 descriptor proof, checked private copy and Apple signature requirement. The
 selection and the rest of the system route retain their existing proof.
 
+The [rerun with that source route](https://github.com/HodeTech/Relavium/actions/runs/46829039595)
+resolved the same `usr/bin/git` entry from the root-owned system selection but
+reported an intermittent false refusal from the second, separately confined
+`xcrun` lookup. The candidate uses the fixed Apple `xcode-select` lookup and
+the signed Git entry of that checked installation. The hosted evidence
+independently compares the expected entry with the ordinary `xcrun` result
+before measuring output parity. Runtime verification uses one Apple selection
+lookup.
+
 The same diagnostic run retained 200 warm `true` pairs on each hosted macOS
 leg. Added dispatch p95 was 32.27 ms on macOS 15 ARM64, 68.41 ms on macOS 15
 Intel and 39.57 ms on macOS 26 ARM64. These are dispatch measurements with
