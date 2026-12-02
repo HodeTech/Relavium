@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import {
   CHAT_LIMITS,
@@ -32,6 +32,7 @@ import { ConfigError } from './errors.js';
 import {
   formatZodError,
   loadRepositoryConfig,
+  MAX_CONFIG_BYTES,
   parseConfigRevision,
   readConfigRevision,
   type ConfigRevision,
@@ -43,7 +44,12 @@ import {
   settingValueFits,
   type SettingValue,
 } from './operator-settings.js';
-import { canonicalProjectPath, ensureGlobalConfigDir, globalConfigDir } from './paths.js';
+import {
+  canonicalProjectPath,
+  ensureGlobalConfigDir,
+  findProjectConfigDir,
+  globalConfigDir,
+} from './paths.js';
 import { resolveChatLimit, resolveChatStartingMode } from './resolve.js';
 
 /**
@@ -166,6 +172,7 @@ export function prepareGlobalPreferences(
   home: string = homedir(),
   targetPath?: string,
   observer?: ConfigReadObserver,
+  cwd?: string,
 ): PreparedConfigWrite {
   // An empty model request performs no I/O; confirmed describes the absence of a pending publication.
   if (
@@ -191,6 +198,7 @@ export function prepareGlobalPreferences(
     home,
     targetPath,
     observer,
+    cwd,
   );
 }
 
@@ -263,12 +271,14 @@ export function prepareDefaultChatMode(
   home: string = homedir(),
   targetPath?: string,
   observer?: ConfigReadObserver,
+  cwd?: string,
 ): PreparedConfigWrite {
   return preparePreferenceWrite(
     (existing) => ({ ...existing.preferences, default_mode: mode }),
     home,
     targetPath,
     observer,
+    cwd,
   );
 }
 
@@ -387,21 +397,34 @@ function validateSettingContext(
     throw cause;
   }
   const { project, workspace, projectConfigDir } = repository;
-  if (options.configPath !== undefined && projectConfigDir !== undefined) {
-    const target = canonicalProjectPath(options.configPath);
-    const layers = ['project.toml', 'workspace.toml'].map((name) =>
-      canonicalProjectPath(join(projectConfigDir, name)),
-    );
-    if (target === undefined || layers.includes(target)) {
-      throw new CliError(
-        'invalid_invocation',
-        'Choose a separate operator config file. Discovered repository layers are read-only.',
-      );
-    }
-  }
+  assertSeparateOperatorTarget(options.configPath, projectConfigDir);
   const mode = resolveChatStartingMode(project?.chat, workspace?.chat, existing);
   if (mode !== (existing.preferences?.default_mode ?? 'ask')) options.observer?.observed(mode);
   for (const key of keys) resolveChatLimit(key, project?.chat, workspace?.chat, candidate);
+}
+
+function assertSeparateOperatorTarget(targetPath?: string, projectConfigDir?: string): void {
+  if (targetPath === undefined || projectConfigDir === undefined) return;
+  const target = canonicalProjectPath(targetPath);
+  const directory = canonicalProjectPath(projectConfigDir);
+  const layerNames = ['project.toml', 'workspace.toml'];
+  const layers = layerNames.map((name) => canonicalProjectPath(join(projectConfigDir, name)));
+  // A nonexistent basename retains its spelling when its parents are
+  // canonicalized. Reserve aliases accepted by case-insensitive and Win32 paths.
+  const reservedName =
+    target !== undefined &&
+    dirname(target) === directory &&
+    layerNames.includes(
+      basename(target)
+        .replace(/[. ]+$/u, '')
+        .toLowerCase(),
+    );
+  if (target === undefined || directory === undefined || layers.includes(target) || reservedName) {
+    throw new CliError(
+      'invalid_invocation',
+      'Choose a separate operator config file. Discovered repository layers are read-only.',
+    );
+  }
 }
 
 function readWriteTarget(target: string): ConfigRevision | undefined {
@@ -434,12 +457,16 @@ function preparePreferenceWrite(
   home: string,
   targetPath?: string,
   observer?: ConfigReadObserver,
+  cwd?: string,
 ): PreparedConfigWrite {
   return prepareWrite(
     (existing) => ({ ...existing, preferences: update(existing) }),
     home,
     targetPath,
     observer,
+    targetPath === undefined || cwd === undefined
+      ? undefined
+      : () => assertSeparateOperatorTarget(targetPath, findProjectConfigDir(cwd, home)),
   );
 }
 
@@ -471,8 +498,27 @@ function prepareWrite(
   const text = stringifyToml(validated);
   verifyRoundTrips(text, target);
   const assertRevision = () => {
-    if (!sameRevision(revision, readWriteTarget(target)))
-      throw new ConfigRevisionChangedError(target);
+    let current: ConfigRevision | undefined;
+    try {
+      current = readWriteTarget(target);
+    } catch (cause) {
+      if (!(cause instanceof ConfigWriteRefusedError)) observer?.failed();
+      throw cause;
+    }
+    if (sameRevision(revision, current)) return;
+    if (observer !== undefined) {
+      try {
+        const mode =
+          current === undefined
+            ? 'ask'
+            : (parseConfigRevision(target, GlobalConfigSchema, current).preferences?.default_mode ??
+              'ask');
+        observer.observed(mode);
+      } catch {
+        observer.failed();
+      }
+    }
+    throw new ConfigRevisionChangedError(target);
   };
   let published = false;
   return {
@@ -527,6 +573,8 @@ function validateForWrite(value: unknown, target: string): GlobalConfig {
 
 /** Prove the serialized TOML re-parses through the schema (ADR-0063 §3) — else refuse to write. */
 function verifyRoundTrips(text: string, target: string): void {
+  if (Buffer.byteLength(text, 'utf8') > MAX_CONFIG_BYTES)
+    throw new ConfigError(target, `would exceed the ${MAX_CONFIG_BYTES}-byte config size limit.`);
   let reparsed: unknown;
   try {
     reparsed = parseToml(text);

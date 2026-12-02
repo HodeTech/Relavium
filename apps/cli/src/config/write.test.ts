@@ -4,8 +4,10 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +17,7 @@ import { GlobalConfigSchema, type GlobalConfig } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigError } from './errors.js';
-import { loadConfigFile } from './load.js';
+import { loadConfigFile, MAX_CONFIG_BYTES } from './load.js';
 import {
   globalConfigPath,
   prepareDefaultChatMode,
@@ -62,6 +64,85 @@ describe('writeGlobalDefaultModel', () => {
       }),
     ).toThrow('changed before writing');
     expect(readBack(home)?.preferences).toEqual({ default_model: 'other' });
+  });
+
+  it('refuses a file created after preparation admitted an absent target', () => {
+    const target = join(home, 'operator.toml');
+    const pending = prepareGlobalPreferences({ reasoningEffort: 'high' }, home, target);
+    const winner = '[preferences]\nmouse = false\n';
+    writeFileSync(target, winner);
+    expect(() => pending.publish()).toThrow('changed before writing');
+    expect(readFileSync(target, 'utf8')).toBe(winner);
+  });
+
+  it.each(['removed', 'replaced'] as const)('refuses when the admitted target was %s', (action) => {
+    const target = join(home, 'operator.toml');
+    const text = '[preferences]\nmouse = false\n';
+    writeFileSync(target, text);
+    const pending = prepareGlobalPreferences({ reasoningEffort: 'high' }, home, target);
+    if (action === 'removed') rmSync(target);
+    else {
+      const replacement = join(home, 'replacement.toml');
+      writeFileSync(replacement, text);
+      renameSync(replacement, target);
+    }
+    expect(() => pending.publish()).toThrow('changed before writing');
+    if (action === 'removed') expect(existsSync(target)).toBe(false);
+    else expect(readFileSync(target, 'utf8')).toBe(text);
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses a target replaced by a symlink', () => {
+    const target = join(home, 'operator.toml');
+    const other = join(home, 'other.toml');
+    const text = '[preferences]\nmouse = false\n';
+    writeFileSync(target, text);
+    writeFileSync(other, text);
+    const pending = prepareGlobalPreferences({ reasoningEffort: 'high' }, home, target);
+    rmSync(target);
+    symlinkSync(other, target);
+    expect(() => pending.publish()).toThrow('symbolic link');
+    expect(readFileSync(other, 'utf8')).toBe(text);
+  });
+
+  it.each(['ask', 'malformed'] as const)(
+    'observes %s when a retained writer detects a conflict before rename',
+    (replacement) => {
+      const target = join(home, 'operator.toml');
+      const observer = { observed: vi.fn(), failed: vi.fn() };
+      writeFileSync(target, '[preferences]\ndefault_mode = "auto"\n');
+      const pending = prepareGlobalPreferences({ reasoningEffort: 'high' }, home, target, observer);
+      let admissions = 0;
+      expect(() =>
+        pending.publish(() => {
+          if (++admissions === 2)
+            writeFileSync(
+              target,
+              replacement === 'ask' ? '[preferences]\ndefault_mode = "ask"\n' : '[invalid',
+            );
+        }),
+      ).toThrow('changed before writing');
+      if (replacement === 'ask') {
+        expect(observer.observed.mock.calls).toEqual([['auto'], ['ask']]);
+        expect(observer.failed).not.toHaveBeenCalled();
+      } else expect(observer.failed).toHaveBeenCalledOnce();
+      expect(readdirSync(home)).toEqual(['operator.toml']);
+    },
+  );
+
+  it('refuses to publish a config whose UTF-8 bytes would exceed the loader limit', () => {
+    const configPath = join(home, 'operator.toml');
+    const skeleton = '[preferences]\ndefault_model = ""\n';
+    const remaining = MAX_CONFIG_BYTES - Buffer.byteLength(skeleton);
+    const model = 'é'.repeat(Math.floor(remaining / 2)) + 'a'.repeat(remaining % 2);
+    const original = skeleton.replace('""', `"${model}"`);
+    writeFileSync(configPath, original, { mode: 0o600 });
+    expect(Buffer.byteLength(original)).toBe(MAX_CONFIG_BYTES);
+    expect(loadConfigFile(configPath, GlobalConfigSchema)?.preferences?.default_model).toBe(model);
+    expect(() =>
+      prepareOperatorSetting('preferences.mouse', false, { cwd: home, home, configPath }),
+    ).toThrow('would exceed the');
+    expect(readFileSync(configPath, 'utf8')).toBe(original);
+    expect(readdirSync(home)).toEqual(['operator.toml']);
   });
 
   it('sets and clears individual limit preferences atomically in --config', () => {
@@ -112,8 +193,28 @@ describe('writeGlobalDefaultModel', () => {
     expect(() =>
       prepareOperatorSetting('preferences.mouse', false, { cwd, home, configPath }),
     ).toThrow('Discovered repository layers are read-only.');
+    expect(() =>
+      prepareGlobalPreferences({ defaultModel: 'operator' }, home, configPath, undefined, cwd),
+    ).toThrow('Discovered repository layers are read-only.');
+    expect(() => prepareDefaultChatMode('plan', home, configPath, undefined, cwd)).toThrow(
+      'Discovered repository layers are read-only.',
+    );
     expect(readFileSync(configPath, 'utf8')).toBe('# valid for both schemas\n');
   });
+
+  it.each(['PROJECT.toml', 'Workspace.toml.'])(
+    'reserves missing repository layer alias %s',
+    (name) => {
+      const cwd = join(home, 'project');
+      const dir = join(cwd, '.relavium');
+      mkdirSync(dir, { recursive: true });
+      const configPath = join(dir, name);
+      expect(() =>
+        prepareOperatorSetting('preferences.mouse', false, { cwd, home, configPath }),
+      ).toThrow('Discovered repository layers are read-only.');
+      expect(readdirSync(dir)).toEqual([]);
+    },
+  );
 
   it('rechecks the repository constraints after a preference was prepared', () => {
     const cwd = join(home, 'project');

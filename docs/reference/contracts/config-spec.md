@@ -274,8 +274,9 @@ consent on the machine that runs it, per-machine and per-declaration
 A config file is committed to a repository; a grant is not.
 
 > **Writing the global config** ([ADR-0063](../../decisions/0063-cli-config-write-contract.md)). Config is
-> almost entirely **read-only** (hand-edited, git-committed). The one write path is the CLI persisting a chosen
-> default: `/models` and the 2.5.G onboarding wizard set **`[preferences].default_model`** and (ADR-0059) its
+> hand-edited and git-committable. The CLI can persist selected operator defaults. The
+> [`/settings` popup](../cli/settings.md) edits its supported operator preferences one row at a time.
+> `/models` and the 2.5.G onboarding wizard set **`[preferences].default_model`** and (ADR-0059) its
 > **`default_provider`** in one atomic write, and (ADR-0066 §6) the `/models` picker's **effort sub-step**
 > additionally sets **`[preferences].reasoning_effort`** for a reasoning model — **only** those three `[preferences]`
 > keys for model/effort selection. MVP-2's operator-state writers are implemented
@@ -295,8 +296,8 @@ A config file is committed to a repository; a grant is not.
 > does not undo the visible file, and crash persistence is not guaranteed.
 > The writer both
 > re-validates the merged object against the strict `GlobalConfigSchema` AND re-parses the emitted TOML back
-> through the schema before the rename — so "the file always re-parses on the next load" is a **verified**
-> guarantee for the bytes published. A pre-publication failure leaves the target
+> through the schema before the rename. It also enforces the loader's byte limit on emitted text.
+> A pre-publication failure leaves the target
 > unchanged; no post-rename failure is described as rollback. Two documented tradeoffs: re-serialization
 > **drops comments and key ordering** in `config.toml` (the global file is a preference store, not a
 > hand-curated artifact — project/workspace files are never written by the tool); [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md) checks the exact source revision before staging and again immediately before rename. Observed conflicts refuse the write. An independent writer can still change the file between the comparison and rename.

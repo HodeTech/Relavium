@@ -402,6 +402,7 @@ function chatModelsSettings(
  */
 function withDefaultModelWriter<W extends Pick<ReplWiring, 'modelCatalog' | 'startingModes'>>(
   wiring: W,
+  cwd: string,
   native: { readonly flow: NativePromptFlow; readonly ui: NativePromptUi } | undefined,
   mounted: (signal: AbortSignal) => Promise<NoticeFlush>,
   assertAdmitting: () => void,
@@ -415,6 +416,7 @@ function withDefaultModelWriter<W extends Pick<ReplWiring, 'modelCatalog' | 'sta
       ...picker,
       writeDefault: createChatDefaultModelWriter({
         runtime,
+        cwd,
         flow: native.flow,
         ui: native.ui,
         mounted,
@@ -4327,6 +4329,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
     // The `/models` popup's "New chats" (ADR-0148 §3, §6): the default's writer, on this chat's native card as the startup default's is.
     withDefaultModelWriter(
       wiring,
+      deps.global.cwd,
       native,
       (signal) =>
         nativeFlush === undefined

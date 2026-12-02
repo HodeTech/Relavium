@@ -2,6 +2,7 @@ import { basename, join } from 'node:path';
 
 import type { GlobalConfig } from '@relavium/shared';
 
+import { ConfigError } from '../config/errors.js';
 import type { LoadedConfig } from '../config/load.js';
 import {
   OPERATOR_SETTINGS,
@@ -25,10 +26,12 @@ import { displayPath } from '../render/notation.js';
 import { displayRoots } from '../render/display-roots.js';
 import { resolveMouseMode, resolveRenderMode } from '../render/render-mode.js';
 import { flowLine } from '../render/tui/flow-text.js';
+import { clipLine } from '../render/tui/sheet-frame.js';
 import { displayWidth } from '../render/tui/viewport.js';
 import { CLI_VERSION } from '../version.js';
 
 import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
+import { INLINE_LIST_MAX_ROWS } from './geometry.js';
 import type { OperatorSettingsPort, SettingsSection } from './operator-settings-port.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import type { PopupStep } from './popup-reducer.js';
@@ -45,6 +48,11 @@ const RESET = { key: 'd', verb: 'reset' };
 const REFRESH = { key: 'r', verb: 'retry' };
 const LOW_LIMIT =
   'Lower limits apply across repositories and can conflict with a repository setting.';
+const LOAD_ERROR: PopupContent = {
+  kind: 'error',
+  what: 'Configuration could not be read.',
+  next: 'Correct the configuration and retry.',
+};
 const LOCK_DISPLAY_WIDTH = 58;
 
 const LINKS = [
@@ -72,6 +80,7 @@ interface Draft {
 interface PendingSave {
   readonly draft: Draft;
   readonly prepared: PreparedOperatorSetting;
+  readonly summary: PopupContent;
 }
 
 function valueLabel(row: OperatorSetting, value: SettingValue | undefined): string {
@@ -92,7 +101,7 @@ function pathLines(path: string): string[] {
   return wrapRows(flowLine(path), LOCK_DISPLAY_WIDTH).slice();
 }
 
-function report(lines: readonly string[]): PopupContent {
+function report(lines: readonly string[]): Extract<PopupContent, { kind: 'report' }> {
   return { kind: 'report', lines: lines.flatMap((line) => wrapRows(line, LOCK_DISPLAY_WIDTH)) };
 }
 
@@ -101,7 +110,10 @@ function saveError(cause: unknown): string {
     return 'File changed. Review the current value and retry.';
   if (cause instanceof ConfigWriteRefusedError)
     return 'The selected config is a symbolic link. Choose a regular config file.';
-  if (cause instanceof CliError && cause.code === 'invalid_invocation')
+  if (
+    cause instanceof ConfigError ||
+    (cause instanceof CliError && cause.code === 'invalid_invocation')
+  )
     return flowLine(cause.message);
   return 'Could not save. Check the selected config and try again.';
 }
@@ -115,7 +127,7 @@ export function openOperatorSettings(
   const sections = SETTINGS_SECTIONS.filter(({ id }) => atHome || id !== 'install');
   const target = flowLine(displayPath(port.target, displayRoots(undefined, port.home)));
   const fileLabel = flowLine(basename(port.target));
-  const targetSummary = displayWidth(target) <= 42 ? target : `…/${fileLabel}`;
+  const targetSummary = displayWidth(target) <= 42 ? target : clipLine(`…/${fileLabel}`, 42);
   const header = `Editing ${targetSummary}${port.explicit ? ' (--config)' : ''}`;
   const pathStep: PopupContent = {
     kind: 'report',
@@ -137,6 +149,8 @@ export function openOperatorSettings(
       content: { kind: 'list', rows: [] },
       filter: true,
       enter: 'go to setting',
+      legendKeep: ['Enter'],
+      closeGivesWay: true,
     },
     { name: 'Config file', back: 0, content: pathStep },
   ];
@@ -173,7 +187,14 @@ export function openOperatorSettings(
         closeGivesWay: true,
       },
       { name: 'Choose value', back: list, content: { kind: 'form' }, enter: 'apply' },
-      { name: 'Confirm', back: list, content: report([]), holds: 'chord', chord: { verb: 'save' } },
+      {
+        name: 'Confirm',
+        back: list,
+        content: report([]),
+        holds: 'chord',
+        chordOnDemand: true,
+        chord: { verb: 'save' },
+      },
       { name: 'Config file', back: list, content: pathStep },
     );
   }
@@ -215,18 +236,32 @@ export function openOperatorSettings(
     if (row.name === 'mouse' && (port.noMouse || mode !== 'alt'))
       return port.noMouse
         ? 'This invocation uses --no-mouse.'
-        : 'Mouse reporting needs the alternate screen.';
-    if (row.name === 'copy_on_select' && !mouse) return 'Copy on select needs mouse reporting.';
+        : 'On next start, mouse reporting needs the alternate screen.';
+    if (row.name === 'copy_on_select' && !mouse)
+      return 'On next start, copy on select needs mouse reporting.';
     return undefined;
   };
 
   const rowView = (row: OperatorSetting, search = false): PopupListRow => {
     const configured = configuredSetting(config(), row);
-    const resolved = activeLimit(row);
-    const special = row.section === 'terminal' ? terminalHint(row) : undefined;
     const tail = configured === undefined ? '' : ' · saved';
     const on =
       row.kind === 'count' && row.default === undefined && configured !== undefined ? 'On · ' : '';
+    const common = {
+      id: settingId(row),
+      detail: `${on}${valueLabel(row, configured ?? row.default)}${tail}`,
+      match: `${row.detail} ${row.name.replaceAll('_', ' ')}`,
+    };
+    if (search) {
+      const section = sections.find(({ id }) => row.section === id);
+      return {
+        ...common,
+        label: `${section?.label ?? ''} / ${row.label}`,
+        enterVerb: 'go to setting',
+      };
+    }
+    const resolved = activeLimit(row);
+    const special = row.section === 'terminal' ? terminalHint(row) : undefined;
     const extra = [
       resolved,
       special,
@@ -242,28 +277,22 @@ export function openOperatorSettings(
         : undefined,
     ].filter((item) => item !== undefined);
     return {
-      id: settingId(row),
-      label: search
-        ? `${sections.find(({ id }) => row.section === id)?.label ?? ''} / ${row.label}`
-        : row.label,
-      detail: `${on}${valueLabel(row, configured ?? row.default)}${tail}`,
-      match: `${row.detail} ${row.name.replaceAll('_', ' ')}`,
+      ...common,
+      label: row.label,
       effect: `${row.detail} ${timing(row)}`,
       effectDetails: extra,
-      enterVerb: search ? 'go to setting' : row.kind === 'toggle' ? 'toggle' : 'edit',
-      controls: search
-        ? []
-        : [
-            SEARCH,
-            PATH,
-            ...(configured === undefined
-              ? []
-              : [
-                  row.kind === 'count' && row.default === undefined
-                    ? { ...RESET, verb: 'turn off' }
-                    : RESET,
-                ]),
-          ],
+      enterVerb: row.kind === 'toggle' ? 'toggle' : 'edit',
+      controls: [
+        SEARCH,
+        PATH,
+        ...(configured === undefined
+          ? []
+          : [
+              row.kind === 'count' && row.default === undefined
+                ? { ...RESET, verb: 'turn off' }
+                : RESET,
+            ]),
+      ],
     };
   };
 
@@ -313,7 +342,7 @@ export function openOperatorSettings(
                 ? []
                 : pathLines(join(dir, 'workspace.toml'))),
             ]),
-        'For diagnostics, open /doctor.',
+        ...(request.openDoctor === undefined ? ['For diagnostics, open /doctor.'] : []),
       ],
     };
   };
@@ -331,16 +360,19 @@ export function openOperatorSettings(
     };
   };
 
-  const read = (context: PopupContext): boolean => {
+  const read = (context: PopupContext, publishedResult?: string): boolean => {
     try {
       loaded = port.load();
     } catch {
       loaded = undefined;
-      const error: PopupContent = {
-        kind: 'error',
-        what: 'Configuration could not be read.',
-        next: 'Check the selected configuration and reopen Settings.',
-      };
+      const error =
+        publishedResult === undefined
+          ? LOAD_ERROR
+          : {
+              ...LOAD_ERROR,
+              what: publishedResult,
+              next: 'The configuration could not be reloaded. Correct it and retry.',
+            };
       context.setContent(0, error, [REFRESH, PATH], false);
       for (const steps of sectionSteps.values())
         context.setContent(steps.list, error, [REFRESH, PATH]);
@@ -367,7 +399,14 @@ export function openOperatorSettings(
       ],
     });
     for (const steps of sectionSteps.values()) {
-      context.setContent(steps.list, sectionView(steps.section), [SEARCH, PATH]);
+      context.setContent(
+        steps.list,
+        sectionView(steps.section),
+        [SEARCH, PATH],
+        steps.section === 'install' && request.openDoctor !== undefined
+          ? 'open diagnostics'
+          : undefined,
+      );
     }
     return true;
   };
@@ -392,15 +431,19 @@ export function openOperatorSettings(
 
   const fail = (context: PopupContext, current: Draft, message: string): void => {
     result = message;
-    read(context);
+    const reloaded = read(context);
     if (current.row.kind === 'count' && current.entry !== undefined) {
-      context.setContent(current.steps.number, numberBody(current.row, message));
+      if (reloaded) context.setContent(current.steps.number, numberBody(current.row, message));
+      else context.setContent(current.steps.number, LOAD_ERROR, [REFRESH], false);
       context.goToStep(current.steps.number);
     } else context.goToStep(current.steps.list);
   };
 
-  const publish = (context: PopupContext, save: PendingSave): void => {
-    const { draft: current, prepared } = save;
+  const publish = (
+    context: PopupContext,
+    current: Draft,
+    prepared: PreparedOperatorSetting,
+  ): void => {
     const assertAdmitting = () => {
       context.signal.throwIfAborted();
       port.assertAdmitting();
@@ -415,7 +458,7 @@ export function openOperatorSettings(
       fail(context, current, saveError(cause));
       return;
     }
-    read(context);
+    read(context, result);
     context.goToStep(current.steps.list);
   };
 
@@ -444,21 +487,27 @@ export function openOperatorSettings(
     const next = value === null ? current.row.default : value;
     const effect = settingEffect(settingId(current.row), prepared.previous, next);
     if (effect !== undefined || prepared.reformats === true) {
-      pending = { draft: current, prepared };
-      context.setContent(
-        current.steps.confirm,
-        report([
-          `Save ${current.row.label} as ${valueLabel(current.row, next)}?`,
-          ...(effect === undefined ? [] : [effect]),
-          ...(prepared.reformats === true
-            ? ['Saving reformats this file and can remove comments and key order.']
-            : []),
-          'Operator config',
-          ...pathLines(port.target),
-        ]),
-      );
+      const disclosure = [
+        `Save ${current.row.label} as ${valueLabel(current.row, next)}?`,
+        ...(effect === undefined ? [] : [effect]),
+        ...(prepared.reformats === true
+          ? ['Saving reformats this file and can remove comments and key order.']
+          : []),
+        'Operator config',
+      ];
+      const path = pathLines(port.target);
+      const full = report([...disclosure, ...path]);
+      const needsReview = full.lines.length > INLINE_LIST_MAX_ROWS;
+      const summary = needsReview
+        ? report([...disclosure, `${targetSummary} (path reviewed)`])
+        : full;
+      pending = { draft: current, prepared, summary };
+      if (needsReview)
+        context.setContent(current.steps.confirm, { ...full, page: true }, [], 'review save');
+      else context.setContent(current.steps.confirm, summary, [], false);
       context.goToStep(current.steps.confirm);
-    } else publish(context, { draft: current, prepared });
+      if (!needsReview) context.armReviewedChord();
+    } else publish(context, current, prepared);
   };
 
   const openRow = (context: PopupContext, steps: SectionSteps, row: OperatorSetting): void => {
@@ -509,7 +558,14 @@ export function openOperatorSettings(
     {
       enter: (context, selected, entry) => {
         const step = context.stepIndex();
-        if (step === 0 && selected !== undefined) openSection(context, selected.id);
+        if (pending !== undefined && step === pending.draft.steps.confirm) {
+          if (!context.reportRead()) {
+            context.notify('Read the full config path before confirming.');
+            return;
+          }
+          context.setContent(step, pending.summary, [], false);
+          context.armReviewedChord();
+        } else if (step === 0 && selected !== undefined) openSection(context, selected.id);
         else if (step === 1) {
           const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === selected?.id);
           if (row !== undefined) openSection(context, row.section, settingId(row));
@@ -531,6 +587,13 @@ export function openOperatorSettings(
         } else {
           const steps = [...sectionSteps.values()].find(({ list }) => list === step);
           if (steps === undefined) return;
+          if (steps.section === 'install' && request.openDoctor !== undefined) {
+            context.close();
+            void request.openDoctor().catch(() => {
+              request.port.announce('Diagnostics could not open.');
+            });
+            return;
+          }
           const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === selected?.id);
           if (row !== undefined) openRow(context, steps, row);
           const link = LINKS.find(({ id }) => `link:${id}` === selected?.id);
@@ -556,8 +619,14 @@ export function openOperatorSettings(
           searchedFrom = context.stepIndex() ?? 0;
           context.goToStep(1);
         } else if (key === PATH.key) context.goToStep(steps?.path ?? 2);
-        else if (key === REFRESH.key) read(context);
-        else if (key === RESET.key && steps !== undefined) {
+        else if (key === REFRESH.key) {
+          if (
+            read(context) &&
+            draft?.row.kind === 'count' &&
+            context.stepIndex() === draft.steps.number
+          )
+            context.setContent(draft.steps.number, numberBody(draft.row), [], 'save');
+        } else if (key === RESET.key && steps !== undefined) {
           const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === selected?.id);
           if (row !== undefined) commit(context, { row, steps }, null);
         }
@@ -566,7 +635,7 @@ export function openOperatorSettings(
         const save = pending;
         pending = undefined;
         if (save !== undefined && context.stepIndex() === save.draft.steps.confirm)
-          publish(context, save);
+          publish(context, save.draft, save.prepared);
       },
       stepChanged: (context, from) => {
         if (pending?.draft.steps.confirm === from) pending = undefined;

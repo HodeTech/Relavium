@@ -28,7 +28,7 @@ import { resolveConfig, type ResolvedConfig } from './resolve.js';
 import { assertProjectArtifactPath } from './project-directory.js';
 
 /** Pre-parse source cap (ADR-0048 hardened loader) — a committed config file is small. */
-const MAX_CONFIG_BYTES = 256 * 1024;
+export const MAX_CONFIG_BYTES = 256 * 1024;
 
 /**
  * How one layer is read. A PROJECT layer is admitted against the operator home (it must not read global state through a child alias),

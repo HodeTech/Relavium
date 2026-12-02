@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { GlobalConfigSchema } from '@relavium/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
@@ -14,10 +14,12 @@ import {
   settingId,
 } from '../config/operator-settings.js';
 import { globalConfigPath } from '../config/write.js';
+import { fittedLegendItems } from './frame-model.js';
+import { popupInnerWidth } from './geometry.js';
 import { createOperatorSettingsPort, type SettingsSection } from './operator-settings-port.js';
 import { openOperatorSettings } from './operator-settings-session.js';
 import { routePopupLine } from './popup-route.js';
-import { currentStep } from './popup-reducer.js';
+import { currentStep, popupLegend } from './popup-reducer.js';
 import { DOWN, ENTER, ESC, settingsRig } from './settings.test-support.js';
 import type { SettingsPort } from './settings-port.js';
 
@@ -33,7 +35,11 @@ describe('operator Settings', () => {
 
   const rig = (
     section?: SettingsSection,
-    options: { configPath?: string; surface?: SettingsPort['surface'] } = {},
+    options: {
+      configPath?: string;
+      surface?: SettingsPort['surface'];
+      openDoctor?: () => Promise<void>;
+    } = {},
   ) => {
     const state = settingsRig();
     const runtime = createStartingModeRuntime(
@@ -53,6 +59,7 @@ describe('operator Settings', () => {
         command: 'operator',
         section,
         origin: options.surface === undefined ? 'home' : 'chat',
+        openDoctor: options.openDoctor,
       },
       port,
     );
@@ -129,6 +136,57 @@ describe('operator Settings', () => {
     expect(test.rows().all[0]).toBe('Session turns Off');
   });
 
+  it('retains a numeric draft and offers retry when the config becomes unreadable', () => {
+    const configPath = join(home, 'operator.toml');
+    const original = '[preferences]\nmax_turns = 40\n';
+    writeFileSync(configPath, original);
+    const test = rig('limits', { configPath });
+    test.key('', ENTER);
+    test.key('5');
+    test.key('5');
+    writeFileSync(configPath, '[invalid');
+    test.key('', ENTER);
+    expect(test.step().state.content.kind).toBe('error');
+    expect(test.step().spec.enter).toBeUndefined();
+    expect(test.step().spec.controls?.map(({ key }) => key)).toEqual(['r']);
+    writeFileSync(configPath, original);
+    test.key('r');
+    expect(test.step().state.filter).toBe('55');
+    expect(test.step().spec.enter).toBe('save');
+    test.key('', ENTER);
+    expect(test.stored()?.preferences?.max_turns).toBe(55);
+  });
+
+  it.each([9, 17])(
+    'requires a complete readable path before arming save (%i body rows)',
+    (rows) => {
+      const dir = join(home, ...Array.from({ length: 5 }, () => 'a'.repeat(115)));
+      mkdirSync(dir, { recursive: true });
+      const configPath = join(dir, 'operator.toml');
+      const original = '# keep\n[preferences]\nmax_turns = 40\n';
+      writeFileSync(configPath, original);
+      const test = rig('limits', { configPath });
+      test.host.bindPageRows(() => rows);
+      test.key('', ENTER);
+      test.key('5');
+      test.key('5');
+      test.key('', ENTER);
+      expect(test.step().spec.chord).toBeUndefined();
+      if (rows === 9) {
+        test.key('', ENTER);
+        expect(test.step().spec.chord).toBeUndefined();
+      }
+      expect(test.bytes()).toBe(original);
+      test.key('', { pageDown: true });
+      test.key('', { pageDown: true });
+      test.key('', ENTER);
+      expect(test.step().spec.chord).toBeDefined();
+      expect(test.bytes()).toBe(original);
+      test.answer();
+      expect(test.stored()?.preferences?.max_turns).toBe(55);
+    },
+  );
+
   it('preserves comments on a no-op and rejects a stale guarded write to the explicit operator path', () => {
     const file = join(cwd, 'operator.toml');
     const original = '# keep this comment\n[preferences]\nmax_turns = 40\n';
@@ -171,6 +229,60 @@ describe('operator Settings', () => {
     expect(existsSync(globalConfigPath(home))).toBe(false);
   });
 
+  it('guards restoring prompt caching through reset', () => {
+    const configPath = join(home, 'operator.toml');
+    const original = '[preferences]\nprompt_cache = "off"\n';
+    writeFileSync(configPath, original);
+    const test = rig('requests', { configPath });
+    test.key('d');
+    expect(test.step().spec.chord).toBeDefined();
+    const disclosure = test.step().state.content;
+    expect(disclosure.kind === 'report' ? disclosure.lines.join(' ') : '').toContain('provider');
+    expect(test.bytes()).toBe(original);
+    test.key('', ESC);
+    expect(test.bytes()).toBe(original);
+    test.key('d');
+    test.answer();
+    expect(test.stored()?.preferences?.prompt_cache).toBeUndefined();
+  });
+
+  it('keeps the result and durability warning visible if a published edit cannot reload', () => {
+    const test = rig('limits');
+    const prepare = test.port.prepare;
+    vi.spyOn(test.port, 'prepare').mockImplementationOnce((id, value) => {
+      const candidate = prepare(id, value);
+      return {
+        ...candidate,
+        publish(admit) {
+          candidate.publish(admit);
+          return { durability: 'unconfirmed' };
+        },
+      };
+    });
+    vi.spyOn(test.port, 'load').mockImplementationOnce(() => {
+      throw new Error('Fixture reload failed.');
+    });
+    test.key('', ENTER);
+    test.key('', ENTER);
+    const result = test.step().state.content;
+    expect(result.kind === 'error' ? result.what : '').toContain('Saved Session turns');
+    expect(result.kind === 'error' ? result.what : '').toContain('Directory sync');
+    expect(result.kind === 'error' ? result.next : '').toContain('could not be reloaded');
+    expect(test.stored()?.preferences?.max_turns).toBe(50);
+  });
+
+  it('hands This install diagnostics to the Home after closing Settings', () => {
+    const openDoctor = vi.fn(() => {
+      expect(test.host.getSnapshot().open).toBe(false);
+      return Promise.resolve();
+    });
+    const test = rig('install', { openDoctor });
+    expect(openDoctor).not.toHaveBeenCalled();
+    expect(test.step().spec.enter).toBe('open diagnostics');
+    test.key('', ENTER);
+    expect(openDoctor).toHaveBeenCalledOnce();
+  });
+
   it('guards shortening Undo retention and retains the unrelated operator values', () => {
     const test = rig('context');
     for (let i = 0; i < 5; i++) test.key('', DOWN);
@@ -196,5 +308,26 @@ describe('operator Settings', () => {
         surface === 'home',
       );
     }
+  });
+
+  it('keeps the filtered search action visible at the terminal floor and opens the matched row', () => {
+    const test = rig('limits');
+    test.key('/');
+    test.settle();
+    test.host.paste('undo');
+    const frame = test.host.getSnapshot().frame;
+    if (frame === undefined) throw new Error('No Settings search frame.');
+    const width = popupInnerWidth(80, 'standard');
+    expect(fittedLegendItems(popupLegend(frame, 10, width), width)).toContainEqual({
+      keys: 'Enter',
+      verb: 'go to setting',
+    });
+    test.key('', ESC);
+    test.host.paste('undo retention');
+    expect(test.rows().all).toEqual(['Context & memory / Undo retention 14']);
+    test.key('', ENTER);
+    expect(test.step().spec.name).toBe('Context & memory');
+    expect(test.rows().highlighted).toBe('undo.retention_days');
+    expect(existsSync(globalConfigPath(home))).toBe(false);
   });
 });

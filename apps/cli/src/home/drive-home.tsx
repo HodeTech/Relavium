@@ -971,6 +971,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             homeDir,
             deps.global.configPath === undefined ? undefined : globalConfigPath,
             configReadObserver,
+            deps.global.cwd,
           );
           // A plain Home picker write needs the same real disclosure evidence as setup, without adding another confirmation or terminal
           // owner: a rewrite is published behind the card the stand-alone chat's writer uses (`withDefaultModelCard`), a new file with none.
@@ -2311,6 +2312,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               command,
               section,
               origin: chat.surface === 'home' ? 'home' : 'chat',
+              ...(chat.surface === 'home' && command === 'operator'
+                ? {
+                    openDoctor: () =>
+                      openDoctor({ host, port: homeDoctor, deep: false, origin: 'home' }),
+                  }
+                : {}),
               ...(closed === undefined ? {} : { closed }),
             }),
           );

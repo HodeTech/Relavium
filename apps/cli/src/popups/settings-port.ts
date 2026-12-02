@@ -352,6 +352,8 @@ export interface SettingsOpenRequest {
   readonly command: SettingsKind | 'operator';
   readonly section?: SettingsSection | undefined;
   readonly origin: PopupOrigin;
+  /** Reuses the Home's local diagnostics after the settings frame has closed. */
+  readonly openDoctor?: (() => Promise<void>) | undefined;
   /**
    * Told when the popup closes, however it closed (never an answer): only the `/permissions` popup reads it, for a bare `relavium permissions`,
    * whose run ends when its popup does (MVP-11 unit 8).

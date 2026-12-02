@@ -12,7 +12,7 @@ opens that section directly, for example `/settings limits`.
 | `context` | Choose instruction and rule loading, Skills, Notes capture, and Undo coverage and retention. |
 | `terminal` | Set the alternate screen, mouse reporting, copy on select, the Home banner and the attention bell. |
 | `requests` | Set prompt caching and automatic catalog refresh when listing models from the shell. |
-| `install` | On the Home, inspect the selected config, installation and discovered repository files. |
+| `install` | On the Home, inspect the selected config, installation and discovered repository files. Open the local diagnostics with `Enter`. |
 
 Use the arrows and `Enter` to open a section. Press `/` for search or
 `f` for the full operator config path. `Enter` changes a switch or
@@ -22,7 +22,9 @@ Use `d` to reset a saved value. A switch or accepted value is saved to the
 selected config one setting at a time. The popup stays open and shows the
 result. Where a change needs confirmation, read the effect and press
 `Ctrl+Y`. This covers the consent-sensitive settings and writes that
-would reformat a manually edited file.
+would reformat a manually edited file. If the full config path spans
+several pages, scroll through it and press `Enter` to reach the save
+confirmation.
 
 The three optional turn limits are Off by default. Setting one to Off
 removes the operator value. A repository or agent can still provide a
