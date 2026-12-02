@@ -15,10 +15,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { makeCatalogIdResolver } from '../chat/persister.js';
 import { globalConfigDir } from '../config/paths.js';
 import { catalogModelToRow } from '../engine/catalog-metadata.js';
+import { sessionAgentPricing } from '../engine/pricing-overlay.js';
 import { KNOWN_PROVIDERS } from '../engine/providers.js';
 import {
   entryModelCandidates,
-  entryPricing,
   entryProvider,
   modelMembership,
   resolveEntryModel,
@@ -133,17 +133,21 @@ describe('chat entry model selection', () => {
       };
       const overlay = new Map([[modelId, price]]);
       expect(
-        entryPricing({ modelId, provider: 'deepseek' }, overlay)?.get(modelId),
+        sessionAgentPricing({ model: modelId, provider: 'deepseek' }, overlay)?.get(modelId),
       ).toBeUndefined();
-      expect(entryPricing({ modelId, provider: 'openai' }, overlay)).toBe(overlay);
-      expect(makeCatalogIdResolver(client.db, deps, 'deepseek')(modelId)).toBe(
+      expect(sessionAgentPricing({ model: modelId, provider: 'openai' }, overlay)).toBe(overlay);
+      expect(
+        makeCatalogIdResolver(client.db, deps, { model: modelId, provider: 'deepseek' })(modelId),
+      ).toBe(
         client.db
           .select({ id: modelCatalog.id })
           .from(modelCatalog)
           .where(eq(modelCatalog.providerId, second.id))
           .get()?.id,
       );
-      expect(makeCatalogIdResolver(client.db, deps, 'anthropic')(modelId)).toBeUndefined();
+      expect(
+        makeCatalogIdResolver(client.db, deps, { model: modelId, provider: 'anthropic' })(modelId),
+      ).toBeUndefined();
     } finally {
       client.sqlite.close();
     }

@@ -161,6 +161,7 @@ import {
 import {
   appendAttachment,
   attachmentsAfterEdit,
+  attachmentsOfDraft,
   buildOutbound,
   commandResultPreview,
   createPickEnterLock,
@@ -1562,12 +1563,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // the list, a file whose `@path` marker left the draft is dropped for good (`attachmentsOfDraft`), on the landing, the work page's docked
     // prompt and the chat in front alike, so the chip bar and the next send read the same list and a marker typed later is plain text.
     if (('input' in patch || 'attachments' in patch) && state.attachments.length > 0) {
-      const kept = attachmentsAfterEdit(
-        before.input,
-        state.input,
-        before.attachments,
-        state.attachments,
-      );
+      const kept =
+        patch.attachments === undefined
+          ? attachmentsAfterEdit(before.input, state.input, before.attachments)
+          : attachmentsOfDraft(state.input.text, state.attachments);
       if (kept !== state.attachments) state = { ...state, attachments: kept };
     }
     if (
@@ -3641,7 +3640,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    */
   const startChatWith = (trimmed: string, draft: string): void => {
     const taken = state.attachments;
-    const { message, display, consumed } = outboundOf(trimmed);
+    const { message, display, consumed } = outboundOf(trimmed, draft);
     const source = withSubmittedFileTouches(notesSource(draft), consumed);
     submitEpoch += 1; // the draft is consumed: a `@` read still on its way must not splice its marker into the empty prompt
     // The message that starts the chat is recallable via Up in it (the input history is in memory only).
@@ -4123,18 +4122,20 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         history = resetHistoryNav(history); // a real edit ends history navigation
         // Insert the compact `@path` marker (the inline reference) + queue the file as a pending attachment (its
         // bytes are expanded into the UNTRUSTED frame at SUBMIT, only if the marker is still present). The shared
-        // `appendAttachment` dedups by path + caps the list; the marker is inserted regardless (a dup is a no-op add).
+        // A repeated selection authorizes both occurrences and still sends only one file block.
         const offset = state.input.cursor;
-        const { list, dropped } = appendAttachment(state.attachments, {
+        const marker = mentionMarker(path);
+        const input = insertAtCursor(state.input, `${marker} `);
+        const pending = attachmentsAfterEdit(state.input, input, state.attachments);
+        const { list, dropped } = appendAttachment(pending, {
           kind: 'file',
           path,
           content,
           sizeBytes,
-          markerStart: offset,
+          markerStarts: [offset],
           ...(canonicalTouch === undefined ? {} : { canonicalTouch }),
         });
-        const marker = mentionMarker(path);
-        set({ input: insertAtCursor(state.input, `${marker} `), attachments: list });
+        set({ input, attachments: list });
         if (!noteMarkers.add(state.input.text, offset, marker)) noteEvidenceIneligible = true;
         if (dropped > 0) {
           owner.note(
@@ -4271,7 +4272,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     } else if (step.kind === 'accept') {
       set({ mention: undefined });
       // The `Enter` that chose: its auto-repeats must not send the draft the file lands in.
-      if (key.return === true) pickEnter.chosen(interruptNow());
+      if (key.return === true) {
+        pickEnter.chosen(interruptNow());
+        state.session?.store.noteClaimedEnter();
+      }
       acceptMention(owner, step.path);
     } else {
       set({ mention: step.state });
@@ -4505,13 +4509,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    */
   const outboundOf = (
     line: string,
+    draft = line,
   ): {
     readonly message: string;
     readonly display: string;
     readonly remaining: readonly PendingAttachment[];
     readonly consumed: readonly PendingAttachment[];
   } => {
-    const { message, display, consumed } = buildOutbound(line, state.attachments);
+    const { message, display, consumed } = buildOutbound(line, state.attachments, draft);
     return {
       message,
       display,

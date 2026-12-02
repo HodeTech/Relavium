@@ -13,6 +13,8 @@ import { nextMode } from '../../chat/chat-mode.js';
 import { CHAT_KEYS, type ChatKeyPress } from './chat-keys.js';
 import { CHAT_HEADER_ROWS } from './chat-layout.js';
 import { chatGrid } from './chat-grid.js';
+import { queueDraft } from './queue-host.js';
+import { pauseQueue } from './type-ahead-queue.js';
 import {
   mountHostedChat,
   mountStandaloneChat,
@@ -61,6 +63,87 @@ const MENTION_READER = {
     ]),
   read: () => Promise.resolve({ content: 'x', sizeBytes: 1 }),
 };
+
+describe.each(['home', 'standalone'] as const)('%s claimed Enter', (host) => {
+  it.each(['release', 'picker'] as const)(
+    'does not repeat from %s into a later question',
+    async (action) => {
+      const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
+      const reader = {
+        ...MENTION_READER,
+        list: () =>
+          Promise.resolve([{ name: 'README.md', type: 'file' as const, path: 'README.md' }]),
+      };
+      const mounted =
+        host === 'home'
+          ? await mountHostedChat(variant, { hosted: { session: { mentionReader: reader } } })
+          : mountStandaloneChat(variant, { standalone: { mentionReader: reader } });
+      let restoreClock = (): void => {};
+      const turnStarted = {
+        type: 'session:turn_started',
+        sessionId: 'matrix-session',
+        sequenceNumber: 10,
+        timestamp: '2026-12-02T00:00:00.000Z',
+      } as const;
+      try {
+        await mounted.settle();
+        if (action === 'release') {
+          queueDraft(mounted.store, 'queued message', [], true);
+          mounted.store.updateQueue(pauseQueue);
+        } else {
+          mounted.store.apply(turnStarted);
+          mounted.key('@');
+          expect(await mounted.until(() => mounted.text().includes('README.md'))).toBe(true);
+        }
+        const started = performance.now();
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(started);
+        restoreClock = () => {
+          clock.mockRestore();
+        };
+        mounted.key('\r');
+        await mounted.settle();
+        if (action === 'release') {
+          expect(mounted.submitted).toEqual(['queued message']);
+          mounted.store.apply(turnStarted);
+        }
+        clock.mockReturnValue(started + 100);
+        let answer: unknown;
+        const question = mounted.store.requestQuestion({
+          questions: [
+            {
+              header: 'Pick',
+              question: 'Select an answer?',
+              multiSelect: false,
+              options: [
+                { label: 'First', description: 'Default' },
+                { label: 'Second', description: 'Explicit' },
+              ],
+            },
+          ],
+        });
+        void question.then(
+          (value) => {
+            answer = value;
+          },
+          () => {},
+        );
+        expect(await mounted.until(() => mounted.text().includes('Select an answer?'))).toBe(true);
+        await mounted.settle();
+        clock.mockReturnValue(started + 1800);
+        mounted.key('\r');
+        await mounted.settle();
+        expect(mounted.store.getSnapshot().question).toBeDefined();
+        mounted.key('2');
+        await mounted.settle();
+        expect(answer).toMatchObject({ answers: [{ selected: ['Second'] }] });
+      } finally {
+        restoreClock();
+        mounted.store.sealToolPreviews();
+        mounted.unmount();
+      }
+    },
+  );
+});
 
 /** A conversation long enough to scroll in the full-screen view. */
 const LONG: SessionViewSeed = {

@@ -98,10 +98,8 @@ export async function drivePrint(args: {
     }),
   );
   let removeInterrupt: (() => void) | undefined;
-  let interrupted = false;
   try {
     removeInterrupt = args.subscribeInterrupt?.(() => {
-      interrupted = true;
       try {
         args.finalize();
       } finally {
@@ -131,7 +129,7 @@ export async function drivePrint(args: {
     }
     return failure === undefined ? EXIT_CODES.success : EXIT_CODES.workflowFailed;
   } catch (cause) {
-    if (interrupted && args.owner?.isStoppedFailure(cause) === true) return EXIT_CODES.chatEnded;
+    if (args.owner?.isStoppedFailure(cause) === true) return EXIT_CODES.chatEnded;
     throw cause;
   } finally {
     try {

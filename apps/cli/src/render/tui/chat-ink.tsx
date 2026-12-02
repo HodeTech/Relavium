@@ -914,17 +914,16 @@ interface PromptBlockProps {
 function hintFor(props: PromptBlockProps): string {
   if (props.notification !== undefined) return props.notification;
   const hasQueue = props.queueCount > 0;
-  if (props.interruptArmed)
-    return hasQueue
-      ? legend(
-          [
-            {
-              text: `${props.queueCount} queued message${props.queueCount === 1 ? '' : 's'} will be discarded`,
-            },
-          ],
-          leavesAgain(props.host),
-        )
-      : runningHint(true, props.host);
+  if (props.interruptArmed) {
+    if (!hasQueue) return runningHint(true, props.host);
+    const warning = {
+      text: `${props.queueCount} queued message${props.queueCount === 1 ? '' : 's'} will be discarded`,
+    };
+    const full = legend([warning], leavesAgain(props.host));
+    if (displayWidth(full) <= props.grid.text) return full;
+    const destination = props.host === 'home-chat' ? 'Home' : 'end';
+    return legend([], exitKey.leave(`${destination} · drop ${props.queueCount} queued`, 'Ctrl+C'));
+  }
   if (props.running && !hasQueue) return runningHint(false, props.host);
   const empty = props.editor.text === '' && props.attachments.length === 0;
   if (props.running || (empty && hasQueue)) {
@@ -979,13 +978,17 @@ function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
     );
   }
   // The status line is fitted to what the terminal leaves right of the margin (the Home's budget: `W` would drop `used` and the turns at 80 columns).
-  const status = withGlyphForm(!color, () =>
-    chatStatusLine(
-      props.state,
-      { mode: props.mode, reasoningEffort: props.reasoningEffort, provider: props.provider },
-      grid.columns,
-      grid.margin,
-    ),
+  const status = useMemo(
+    () =>
+      withGlyphForm(!color, () =>
+        chatStatusLine(
+          props.state,
+          { mode: props.mode, reasoningEffort: props.reasoningEffort, provider: props.provider },
+          grid.columns,
+          grid.margin,
+        ),
+      ),
+    [color, grid, props.state, props.mode, props.reasoningEffort, props.provider],
   );
   const showsHint = props.promptShown || props.running;
   return (
@@ -1071,21 +1074,25 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   // `grid` is the width as the host reports it (a suspended terminal, whose width is not a number, has no grid and so no transcript rows); `chromeGrid`
   // is the same grid with the 80-column fallback a width that is not usable gets ({@link chromeGridFor}), so the chrome is never asked for a width it cannot draw.
   const hostColumns = props.viewport?.cols ?? props.columns ?? 80;
-  const grid = chatGrid(hostColumns);
-  const chromeGrid = chromeGridFor(hostColumns);
+  const grid = useMemo(() => chatGrid(hostColumns), [hostColumns]);
+  const chromeGrid = useMemo(() => chromeGridFor(hostColumns), [hostColumns]);
   // The form of the margin a row of the live region is drawn with: the glyph (ASCII without colour) full-screen, the role word inline.
   const marginForm = marginFormFor(props.viewport !== undefined, color);
   // The turn streamed reasoning ⇒ render the collapsible "thinking" panel (2.5.H). Its body is the model's words in the content column, so its row
   // tail is estimated at the content column's width.
   const hasReasoning = state.liveReasoning.length > 0;
-  const reasoningPanel = hasReasoning
-    ? formatReasoningPanel({
-        liveReasoning: state.liveReasoning,
-        liveReasoningTruncated: state.liveReasoningTruncated,
-        visible: reasoningVisible,
-        columns: chromeGrid.content,
-      })
-    : undefined;
+  const reasoningPanel = useMemo(
+    () =>
+      hasReasoning
+        ? formatReasoningPanel({
+            liveReasoning: state.liveReasoning,
+            liveReasoningTruncated: state.liveReasoningTruncated,
+            visible: reasoningVisible,
+            columns: chromeGrid.content,
+          })
+        : undefined,
+    [hasReasoning, state.liveReasoning, state.liveReasoningTruncated, reasoningVisible, chromeGrid],
+  );
   // The pre-token busy line reads "Thinking…" ONLY while the model is plausibly reasoning (reasoning streamed AND no
   // tool call is currently executing) — the derivation is the pure, unit-tested {@link reasoningLabelActive}.
   const reasoningActive = reasoningLabelActive(hasReasoning, state.liveToolCalls);
@@ -1107,7 +1114,12 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   const editorRows =
     baseEditorRows === undefined ? undefined : Math.max(1, baseEditorRows - promptExtra);
   const frameRows = liveRegionRows(props.viewport?.rows);
-  const draftRows = editor.text === '' ? 1 : (editorRows ?? 1);
+  const draftRows =
+    editor.text.length < chromeGrid.content - 2 &&
+    !editor.text.includes('\n') &&
+    displayWidth(editor.text) < chromeGrid.content - 2
+      ? 1
+      : (editorRows ?? 1);
   const frameBudget =
     frameRows === undefined
       ? undefined
@@ -1122,17 +1134,22 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   const elapsedMs =
     state.turnStartedAtMs === undefined
       ? undefined
-      : Math.max(
-          0,
-          props.nowMs - state.turnStartedAtMs - state.approvalWaitMs - (awaitingApprovalMs ?? 0),
-        );
+      : Math.floor(
+          Math.max(
+            0,
+            props.nowMs - state.turnStartedAtMs - state.approvalWaitMs - (awaitingApprovalMs ?? 0),
+          ) / 1000,
+        ) * 1000;
   // The in-flight busy line — the labeled compaction moment (ADR-0062 §7), the `!`-shell command line, the
   // pre-token live-turn status ("Working… {elapsed} · Esc stops the turn"), or the streaming token line (with the
   // elision marker). The branch matrix lives in the pure, unit-tested {@link formatBusyLine}; here we only map
   // its `dim` flag to `<Text>`. Only rendered while `running`.
   // The element AND the rows it takes: the live region is bounded as a whole (`liveRegionRows`), and what the busy line takes is what the tool calls
   // and the reasoning panel above it have left.
-  const renderBusyLine = (): { readonly node: ReactElement; readonly rows: number } => {
+  const waitingForApproval = awaitingApprovalMs !== undefined;
+  const viewportRows = props.viewport?.rows;
+  const busy = useMemo((): { readonly node: ReactElement; readonly rows: number } | undefined => {
+    if (!running) return undefined;
     if (props.displaySuspended)
       return {
         rows: 1,
@@ -1151,13 +1168,13 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
       props.markdown !== undefined &&
       !state.compacting &&
       props.busyCommand === undefined &&
-      awaitingApprovalMs === undefined &&
+      !waitingForApproval &&
       state.liveTokens.length > 0
     ) {
       const maxRows =
-        props.viewport === undefined
+        viewportRows === undefined
           ? 24
-          : Math.min(liveAnswerRowBudget(props.viewport.rows), frameBudget ?? 24);
+          : Math.min(liveAnswerRowBudget(viewportRows), frameBudget ?? 24);
       const answerRows = Math.max(0, maxRows - 1);
       // The live tail is the model's words, laid out in the content column at its width: the finished reply is laid out at the same width
       // (`transcriptRows`), so the stream never reflows when the turn completes. The stream went through the screen's filter before this layout
@@ -1215,11 +1232,11 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
       // `props.viewport` is present exactly on the ALT screen, and it carries the terminal's size. Only that surface
       // has a FIXED-HEIGHT frame to overflow; the inline renderer's live region grows and the terminal scrolls it, so
       // it passes no bound and its output stays byte-identical.
-      ...(props.viewport === undefined
+      ...(viewportRows === undefined
         ? {}
         : {
             columns: chromeGrid.content,
-            maxRows: Math.min(liveAnswerRowBudget(props.viewport.rows), frameBudget ?? 24),
+            maxRows: Math.min(liveAnswerRowBudget(viewportRows), frameBudget ?? 24),
           }),
     });
     // A STATUS line (compaction / shell / pre-token) already carries its inline "· Esc …" hint; a streaming
@@ -1253,7 +1270,24 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
         </ContentColumn>
       ),
     };
-  };
+  }, [
+    running,
+    props.displaySuspended,
+    props.markdown,
+    props.busyCommand,
+    chromeGrid,
+    color,
+    state.compacting,
+    state.liveTokens,
+    state.liveTokensTruncated,
+    viewportRows,
+    frameBudget,
+    waitingForApproval,
+    marginForm,
+    tick,
+    elapsedMs,
+    reasoningActive,
+  ]);
   // The full-screen alt-screen renderer (ADR-0068 §c, 2.6.F Step 4b) renders the transcript through the scroll
   // VIEWPORT (the alt buffer has no scrollback for `<Static>` to use); the inline renderer (default) keeps `<Static>`
   // + native scrollback. In alt mode this Box FLEX-GROWS to fill the leftover height its OWNER (ChatApp / the Home's
@@ -1297,26 +1331,39 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   // row of the turn is the content column's, and the margin beside it is blank, so nothing the model wrote can stand where a mark does.
   // Full-screen the live region is ONE budget (`liveRegionRows`): the busy line or the answer and the interrupt note keep their rows, and the tool calls
   // and the reasoning panel above them are cut to what is left (`maxTopRows`), so the rule, the status line and the hint stay on the frame.
-  const busy = running ? renderBusyLine() : undefined;
   const maxTopRows =
     frameBudget === undefined || busy === undefined
       ? undefined
       : Math.max(0, frameBudget - busy.rows - (props.interruptArmed === true ? 1 : 0));
-  const liveTurn =
-    busy === undefined ? undefined : (
-      <LiveTurn
-        state={state}
-        color={color}
-        grid={chromeGrid}
-        marginForm={marginForm}
-        toolDisplays={props.toolDisplays}
-        reasoning={reasoningPanel}
-        busyLine={busy.node}
-        maxTopRows={maxTopRows}
-        interruptArmed={props.interruptArmed === true}
-        host={host}
-      />
-    );
+  const liveTurn = useMemo(
+    () =>
+      busy === undefined ? undefined : (
+        <LiveTurn
+          state={state}
+          color={color}
+          grid={chromeGrid}
+          marginForm={marginForm}
+          toolDisplays={props.toolDisplays}
+          reasoning={reasoningPanel}
+          busyLine={busy.node}
+          maxTopRows={maxTopRows}
+          interruptArmed={props.interruptArmed === true}
+          host={host}
+        />
+      ),
+    [
+      busy,
+      state,
+      color,
+      chromeGrid,
+      marginForm,
+      props.toolDisplays,
+      reasoningPanel,
+      maxTopRows,
+      props.interruptArmed,
+      host,
+    ],
+  );
   return (
     <Box
       display={props.hidden === true ? 'none' : 'flex'}
@@ -2191,7 +2238,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           path,
           content,
           sizeBytes,
-          markerStart: offset,
+          markerStarts: [offset],
           ...(canonicalTouch === undefined ? {} : { canonicalTouch }),
         });
         const warn = fileAttachmentWarning(path, content, sizeBytes);
@@ -2769,7 +2816,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       if (step.kind === 'accept') {
         applyMention(undefined);
         // The `Enter` that chose: its auto-repeats must not send the message the file lands in.
-        if (key.return) pickEnter.chosen(performance.now());
+        if (key.return) {
+          pickEnter.chosen(performance.now());
+          props.store.noteClaimedEnter();
+        }
         acceptMention(step.path);
         return;
       }

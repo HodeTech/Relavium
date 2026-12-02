@@ -16,7 +16,6 @@ import {
   type SessionUsageReceipt,
 } from '@relavium/db';
 import { and, eq, isNull } from 'drizzle-orm';
-import type { ProviderId } from '@relavium/llm';
 import {
   completedSessionTurns,
   interruptionMatchesTurnCompleted,
@@ -50,27 +49,28 @@ export type ModelCatalogIdResolver = (modelId: string) => string | undefined;
 export function makeCatalogIdResolver(
   db: Db,
   deps: { readonly uuid: () => string; readonly now: () => number },
-  provider?: ProviderId,
+  binding?: Pick<AgentDefinition, 'model' | 'provider'>,
 ): ModelCatalogIdResolver {
-  if (provider !== undefined)
-    return (modelId) =>
-      db
-        .select({ id: modelCatalog.id })
-        .from(modelCatalog)
-        .innerJoin(llmProviders, eq(llmProviders.id, modelCatalog.providerId))
-        .where(
-          and(
-            eq(modelCatalog.modelId, modelId),
-            eq(modelCatalog.isActive, true),
-            isNull(modelCatalog.deletedAt),
-            eq(llmProviders.name, provider),
-            eq(llmProviders.isActive, true),
-            isNull(llmProviders.deletedAt),
-          ),
-        )
-        .get()?.id;
   const catalog = createModelCatalogStore(db, deps);
-  return (modelId) => catalog.catalogIdByModelId(modelId);
+  return (modelId) => {
+    if (binding === undefined || binding.model !== modelId)
+      return catalog.catalogIdByModelId(modelId);
+    return db
+      .select({ id: modelCatalog.id })
+      .from(modelCatalog)
+      .innerJoin(llmProviders, eq(llmProviders.id, modelCatalog.providerId))
+      .where(
+        and(
+          eq(modelCatalog.modelId, modelId),
+          eq(modelCatalog.isActive, true),
+          isNull(modelCatalog.deletedAt),
+          eq(llmProviders.name, binding.provider),
+          eq(llmProviders.isActive, true),
+          isNull(llmProviders.deletedAt),
+        ),
+      )
+      .get()?.id;
+  };
 }
 
 /**

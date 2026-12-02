@@ -61,6 +61,7 @@ import {
 } from '@relavium/shared';
 
 import type { ResolvedChatConfig } from '../config/resolve.js';
+import { sessionAgentPricing } from '../engine/pricing-overlay.js';
 import { governedToolIds } from './chat-mode.js';
 import { assertStartingModeDispatch, type ChatModeSelection } from './starting-mode.js';
 import {
@@ -504,6 +505,7 @@ type SessionRuntimeOptions = Pick<
  */
 function buildSessionRuntime(
   opts: SessionRuntimeOptions & {
+    readonly binding: Pick<AgentDefinition, 'model' | 'provider'>;
     readonly requestContextState?: ChatRequestContext;
     readonly retainedUndo?: ChatUndo;
     readonly openingFromDisk?: boolean;
@@ -853,10 +855,11 @@ function buildSessionRuntime(
       ? {}
       : { allowedCommandGlobs: opts.chat.allowedCommandGlobs }),
   };
+  const resolvePrice = sessionAgentPricing(opts.binding, opts.resolvePrice);
   const governor = buildGovernorWiring(
     opts.chat,
     onBudgetWarning,
-    opts.resolvePrice,
+    resolvePrice,
     providers.endpointKind,
     onUnpriced,
     opts.maxTokensEstimate,
@@ -995,7 +998,14 @@ function buildSessionRuntime(
         tokens,
     });
     for (const fact of instructions?.claimNotices() ?? []) {
-      if (opts.quietInstructionNotices === true && fact.kind !== 'headless_skip') continue;
+      if (
+        opts.quietInstructionNotices === true &&
+        (fact.kind === 'no_project' ||
+          fact.kind === 'global_changed' ||
+          fact.kind === 'global_skills_changed' ||
+          fact.kind === 'auto_accepted')
+      )
+        continue;
       for (const line of instructionNotices(fact, noticeSurface === 'tui'))
         ownedContextFault?.(line);
     }
@@ -1455,7 +1465,7 @@ function buildSessionRuntime(
     // The realized-cost overlay (2.5.G S10, ADR-0065 §2) — so the CostTracker prices a user-priced (otherwise
     // unknown) model instead of throwing UnknownModelError. Same map the governor uses; both fill an UNKNOWN id
     // only (static MODEL_PRICING wins). Absent ⇒ unchanged (an unknown model's realized cost degrades loudly).
-    ...(opts.resolvePrice === undefined ? {} : { resolvePrice: opts.resolvePrice }),
+    ...(resolvePrice === undefined ? {} : { resolvePrice }),
   };
   // `governor` rides out so the CALLER can attach the durable conservative-commitment writer once the persister
   // exists (ADR-0074 §4) and expose §1's release. Undefined when the chat declares no cap.
@@ -1750,7 +1760,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       announceContextLoaded,
       publishContextLoaded,
     } = buildSessionRuntime(
-      { ...opts, providers },
+      { ...opts, providers, binding: agent },
       sessionId,
       mcp,
       context,
@@ -2192,7 +2202,7 @@ export async function buildResumedChatSession(
       announceContextLoaded,
       publishContextLoaded,
     } = buildSessionRuntime(
-      { ...opts, providers, openingFromDisk: true },
+      { ...opts, providers, binding: agent, openingFromDisk: true },
       record.id,
       mcp,
       context,

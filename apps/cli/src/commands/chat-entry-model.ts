@@ -4,7 +4,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { createModelMetadataStore, llmProviders, modelCatalog } from '@relavium/db';
-import { catalogModel, catalogModelIds, type PricingOverlay, type ProviderId } from '@relavium/llm';
+import { catalogModel, catalogModelIds, type ProviderId } from '@relavium/llm';
 
 import { globalConfigDir } from '../config/paths.js';
 import { installCatalogFromDb } from '../engine/catalog-metadata.js';
@@ -205,17 +205,4 @@ export function resolveEntryModel(
       ? 'chat: that model is offered by more than one provider with a usable key. Add --provider.'
       : 'chat: no provider with a usable key offers that model. Connect a provider key or add --provider.',
   );
-}
-
-/** Live IDs can collide across providers. An authored price belongs to its original endpoint. */
-export function entryPricing(
-  selection: EntryModelSelection | undefined,
-  prices: PricingOverlay | undefined,
-): PricingOverlay | undefined {
-  if (selection === undefined || prices === undefined) return prices;
-  const price = prices.get(selection.modelId);
-  if (price === undefined || price.provider === selection.provider) return prices;
-  const scoped = new Map(prices);
-  scoped.delete(selection.modelId);
-  return scoped;
 }

@@ -303,8 +303,8 @@ export interface ChatStoreController extends ChatStore {
    * not an answer), exactly as a typed key is when no card owns it. The paste itself goes wherever the host sends it.
    */
   noteForeignInput: () => void;
-  /** An Enter used to queue a message cannot repeat into a question that opens next. */
-  noteQueueEnter: () => void;
+  /** An Enter spent on the composer or picker cannot repeat into a question that opens next. */
+  noteClaimedEnter: () => void;
   /** Bind whether the question card's exact frame has been acknowledged visible (the host component owns the measurement). */
   bindQuestionVisibility: (visible: (() => boolean) | undefined) => void;
   /**
@@ -392,7 +392,7 @@ export function createChatStore(
   const screen = new ScreenStream();
   let state = initialSessionViewState(seed, transcriptBound);
   let queue = EMPTY_QUEUE;
-  const queueEnter = createPickEnterLock();
+  const claimedEnter = createPickEnterLock();
   let mode: ChatMode = DEFAULT_CHAT_MODE;
   let reasoningEffort: ReasoningEffort | undefined;
   let reasoningVisible = false; // the "thinking" panel is collapsed by default (2.5.H); `/thinking` / Ctrl+T flips it
@@ -844,8 +844,8 @@ export function createChatStore(
     handleReviewInput: (input, key) => {
       // The input route includes keys the composer takes or drops and keys a card swallows.
       const now = performance.now();
-      const heldQueueEnter = key.return === true && queueEnter.holds(now);
-      if (key.return !== true) queueEnter.typed();
+      const heldEnter = key.return === true && claimedEnter.holds(now);
+      if (key.return !== true) claimedEnter.typed();
       const previousKeyAt = keyHistory.previousKeyAt;
       keyHistory.previousKeyAt = now;
       if (instructionConsent !== undefined) {
@@ -913,7 +913,7 @@ export function createChatStore(
           question,
           input,
           key,
-          !heldQueueEnter && !waiting && questionAcceptsKeys(),
+          !heldEnter && !waiting && questionAcceptsKeys(),
         );
         // Everything the question card takes — the characters of an own answer, the Enter that submits it, a choosing key, a
         // key typed before its frame settled — is a person at the keyboard, and the governed call the model made right after
@@ -1465,9 +1465,9 @@ export function createChatStore(
         questionTypingUntil = now + approvalGuard.typeaheadMs;
       }
     },
-    noteQueueEnter: () => queueEnter.chosen(performance.now()),
+    noteClaimedEnter: () => claimedEnter.chosen(performance.now()),
     pasteIntoQuestion: (text, ineligible) => {
-      queueEnter.typed();
+      claimedEnter.typed();
       if (question === undefined) return false;
       const next = pasteIntoQuestion(
         question,

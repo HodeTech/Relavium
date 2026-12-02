@@ -299,7 +299,7 @@ describe('the words of the confirmation: one set for both surfaces', () => {
     });
     expect(auto.message).toBe(MODE_EFFECT.auto.full);
     expect(auto.details.slice(0, 2)).toEqual([
-      'Risk: granted network, MCP and OS tools can run without asking',
+      'Risk: network, MCP and OS grants run unasked, even on queued turns',
       'Risk: approved commands may run changed code outside confinement',
     ]);
     expect(auto.details.slice(2, 5)).toEqual([

@@ -34,12 +34,13 @@ export function queueStripRows(
         : 'next after a clean turn';
   const base = `Queued ${count} · ${status}`;
   const autoState = `Queued ${count} · ${queue.release === undefined ? 'after clean turn' : 'preparing'} · auto can continue without asking`;
-  const title =
-    auto && !queue.paused
-      ? displayWidth(autoState) <= columns
-        ? autoState
-        : `Queued ${count} · auto may run unasked`
-      : base;
+  let title = base;
+  if (auto && !queue.paused)
+    title = displayWidth(autoState) <= columns ? autoState : `Queued ${count} · auto unasked`;
+  else if (auto && queue.paused && count > 1) {
+    const resumed = `${base} · resume can run unasked`;
+    title = displayWidth(resumed) <= columns ? resumed : `${count} paused · resume unasked`;
+  }
   const rows = [clipLine(title, columns)];
   const preview = (index: number): string => {
     const message = queue.items[index];

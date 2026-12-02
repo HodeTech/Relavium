@@ -32,12 +32,14 @@ import {
   createEffectJournalStore,
   createModelCatalogStore,
   createProviderStore,
+  modelCatalog,
   createSessionStore,
   createSessionUsageStore,
   runMigrations,
   type Db,
   type DbClient,
 } from '@relavium/db';
+import { eq } from 'drizzle-orm';
 import { startMcpClient as realStartMcpClient, type McpConnection } from '@relavium/mcp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'ink';
@@ -63,6 +65,7 @@ import {
   unresolvedResolver,
 } from '../chat/test-support.js';
 import type { ResolvedChatConfig } from '../config/resolve.js';
+import { globalConfigDir } from '../config/paths.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
 import type { GlobalOptions } from '../process/options.js';
 import { ChatApp, selectChatDriver } from '../render/tui/chat-ink.js';
@@ -370,56 +373,74 @@ describe('chatCommand', () => {
     });
   });
 
-  it('publishes the print terminal before the first SIGINT seals output', async () => {
-    const f = invocationFixture();
-    const { d, out, store, sessionId } = deps([], []);
-    const base = scriptedProvider([]);
-    let interrupt: (() => void) | undefined;
-    let release: () => void = () => undefined;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const done = chatCommand(
-      { agent: undefined, print: 'stream a token', noInstructions: true },
-      {
-        ...d,
-        invocation: f.invocation,
-        global: { ...d.global, json: true },
-        lifecycle: {
-          ...INERT_HOIST.lifecycle,
-          onInterrupt: (callback) => {
-            interrupt = callback;
-            return () => {
-              interrupt = undefined;
-            };
+  it.each([2, 15, 1])(
+    'keeps signal %i classification while a print turn streams',
+    async (signo) => {
+      const f = invocationFixture();
+      const { d, out, store, sessionId } = deps([], []);
+      const base = scriptedProvider([]);
+      let interrupt: (() => void) | undefined;
+      let terminate: ((signo: number) => void) | undefined;
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const done = chatCommand(
+        { agent: undefined, print: 'stream a token', noInstructions: true },
+        {
+          ...d,
+          invocation: f.invocation,
+          global: { ...d.global, json: true },
+          lifecycle: {
+            ...INERT_HOIST.lifecycle,
+            onInterrupt: (callback) => {
+              interrupt = callback;
+              return () => {
+                interrupt = undefined;
+              };
+            },
+            onTerminationSignal: (callback) => {
+              terminate = callback;
+              return () => {
+                terminate = undefined;
+              };
+            },
+          },
+          providers: {
+            keyFor: () => 'fixture',
+            resolveProvider: () => ({
+              ...base,
+              async *stream() {
+                yield { type: 'text_delta', text: 'initial token' };
+                await held;
+              },
+            }),
           },
         },
-        providers: {
-          keyFor: () => 'fixture',
-          resolveProvider: () => ({
-            ...base,
-            async *stream() {
-              yield { type: 'text_delta', text: 'initial token' };
-              await held;
-            },
-          }),
-        },
-      },
-    );
-    try {
-      await vi.waitFor(() => expect(out()).toContain('initial token'));
-      expect(interrupt).toBeDefined();
-      interrupt?.();
-      const types = parseNdjson(out()).map((event) => event['type']);
-      expect(types.at(-1)).toBe('session:cancelled');
-      expect(types.filter((type) => type === 'session:cancelled')).toHaveLength(1);
-      expect(f.registry.observations.exitCode()).toBe(130);
-      expect(store.loadFull(sessionId)?.session.status).toBe('ended');
-    } finally {
-      release();
-      await done;
-    }
-  });
+      );
+      try {
+        await vi.waitFor(() => expect(out()).toContain('initial token'));
+        if (signo === 2) {
+          expect(interrupt).toBeDefined();
+          interrupt?.();
+        } else {
+          expect(terminate).toBeDefined();
+          terminate?.(signo);
+        }
+        const types = parseNdjson(out()).map((event) => event['type']);
+        if (signo === 2) expect(types.at(-1)).toBe('session:cancelled');
+        expect(types.filter((type) => type === 'session:cancelled')).toHaveLength(
+          signo === 2 ? 1 : 0,
+        );
+        expect(f.registry.observations.exitCode()).toBe(128 + signo);
+        expect(store.loadFull(sessionId)?.session.status).toBe('ended');
+      } finally {
+        release();
+        await done;
+      }
+      expect(f.registry.observations.exitCode()).toBe(128 + signo);
+    },
+  );
 
   it('keeps routine context delivery off quiet print stderr', async () => {
     const { d, out, err } = deps([], [textTurn('done')]);
@@ -432,6 +453,98 @@ describe('chatCommand', () => {
     expect(out()).toBe('done\n');
     expect(err()).not.toContain('Workspace context sent');
     expect(err()).not.toContain('cost ');
+  });
+
+  it('keeps the explicit instruction-trust disclosure in quiet print', async () => {
+    mkdirSync(join(cwd, '.git'));
+    writeFileSync(join(cwd, 'AGENTS.md'), 'A public instruction fixture.');
+    const { d, out, err } = deps([], [textTurn('done')]);
+    expect(
+      await chatCommand(
+        { agent: undefined, print: 'hello', trustInstructions: true },
+        { ...d, global: { ...d.global, verbosity: 'quiet' } },
+      ),
+    ).toBe(EXIT_CODES.success);
+    expect(out()).toBe('done\n');
+    expect(err()).toContain('Instructions loaded without asking (--trust-instructions).');
+    expect(err()).not.toContain('Workspace context sent');
+  });
+
+  it('preserves an unpriced live provider and its history attribution when a flagged print session resumes', async () => {
+    const config = globalConfigDir(home);
+    mkdirSync(config, { recursive: true });
+    const file = createClient(join(config, 'history.db'));
+    const modelId = 'provider-collision-fixture';
+    try {
+      runMigrations(file.db);
+      const seed = { now: () => 0, uuid: randomUUID };
+      const endpoints = createProviderStore(file.db, seed);
+      const openai = endpoints.upsert({
+        name: 'openai',
+        displayName: 'OpenAI',
+        baseUrl: 'https://api.openai.com',
+      });
+      const deepseek = endpoints.upsert({
+        name: 'deepseek',
+        displayName: 'DeepSeek',
+        baseUrl: 'https://api.deepseek.com',
+      });
+      const catalog = createModelCatalogStore(file.db, seed);
+      catalog.upsert({
+        providerId: openai.id,
+        modelId,
+        displayName: modelId,
+        contextWindowTokens: 100_000,
+        maxOutputTokens: 10_000,
+        source: 'user',
+        inputCostPerMtokMicrocents: 100_000_000,
+        outputCostPerMtokMicrocents: 200_000_000,
+      });
+      catalog.replaceProviderModels(deepseek.id, [{ modelId, displayName: modelId }], 0);
+      const deepseekRow = file.db
+        .select({ id: modelCatalog.id })
+        .from(modelCatalog)
+        .where(eq(modelCatalog.providerId, deepseek.id))
+        .get();
+      if (deepseekRow === undefined) throw new Error('Missing DeepSeek fixture');
+      const store = createSessionStore(file.db);
+      const openSessionStore = () => ({ store, db: file.db, close: () => undefined });
+      const providers = scriptedResolver([textTurn('first'), textTurn('next')], 'deepseek');
+      const { d, out, sessionId } = deps([], [], { openSessionStore, providers });
+      const global = { ...d.global, json: true };
+      expect(
+        await chatCommand(
+          {
+            agent: undefined,
+            model: modelId,
+            provider: 'deepseek',
+            print: 'one',
+            noInstructions: true,
+          },
+          { ...d, global },
+        ),
+      ).toBe(EXIT_CODES.success);
+      expect(
+        await chatResumeCommand(
+          { sessionId, noInstructions: true },
+          {
+            ...d,
+            global,
+            drive: linesDriver(['two', '/exit']),
+          },
+        ),
+      ).toBe(EXIT_CODES.chatEnded);
+      const usage = parseNdjson(out()).filter((event) => event['type'] === 'cost:updated');
+      expect(usage).toHaveLength(1);
+      expect(usage[0]).toMatchObject({ priced: false, costMicrocents: 0 });
+      const saved = store.loadFull(sessionId);
+      expect(saved?.session).toMatchObject({ totalCostMicrocents: 0, modelId: deepseekRow.id });
+      expect(
+        saved?.messages.filter((entry) => entry.role === 'assistant').map((entry) => entry.modelId),
+      ).toEqual([deepseekRow.id, deepseekRow.id]);
+    } finally {
+      file.sqlite.close();
+    }
   });
 
   it('omits preliminary prose and refuses governed tools even when print was run on a TTY', async () => {

@@ -130,7 +130,7 @@ describe('type-ahead ownership', () => {
       kind: 'file' as const,
       path: 'file',
       canonicalTouch: '/work/file',
-      markerStart: 4,
+      markerStarts: [4],
       content: 'test file',
       sizeBytes: 9,
     };
@@ -143,7 +143,7 @@ describe('type-ahead ownership', () => {
     const queue = enqueueDraft(EMPTY_QUEUE, duplicate, kept, true);
     if (typeof queue === 'string') throw new Error(queue);
     const revived = restoreQueuedAttachments(takeBackQueued(queue)?.message.attachments ?? []);
-    expect(revived[0]).toMatchObject({ markerStart: 4 });
+    expect(revived[0]).toMatchObject({ markerStarts: [4] });
     expect(
       attachmentsAfterEdit(
         { text: duplicate, cursor: 4 + marker.length },
@@ -206,7 +206,8 @@ describe('type-ahead ownership', () => {
     expect(rows[1]).not.toContain('›');
     expect(rows[1]).not.toContain('[Ctrl+Y]');
     expect(rows.slice(2)).toEqual(['… 2 more', '4  four']);
-    expect(queueStripRows(state, 40, true)[0]).toBe('Queued 4 · auto may run unasked');
+    expect(queueStripRows(state, 28, true)[0]).toBe('Queued 4 · auto unasked');
+    expect(queueStripRows(pauseQueue(state), 28, true)[0]).toBe('4 paused · resume unasked');
     expect(queueStripRows(add(EMPTY_QUEUE, 'x'.repeat(65536)), 80, false)[1]).toBe(
       '1  Long first line · take back to edit',
     );

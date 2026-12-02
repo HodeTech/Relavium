@@ -111,7 +111,10 @@ function rig(options: RigOptions = {}) {
     options.read ??
       (() => {
         if (options.manualReads !== true)
-          return Promise.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+          return Promise.resolve({
+            content: CONTENT,
+            sizeBytes: CONTENT.length,
+          });
         const next = deferred<MentionReadResult>();
         pending.push(next);
         return next.promise;
@@ -316,7 +319,7 @@ describe('a chosen file is queued exactly as in a chat', () => {
     },
   );
 
-  it('uses the real edit position when a paste reconstructs a unique picked marker', async () => {
+  it('drops a picked attachment when a paste replaces its original occurrence', async () => {
     const r = rig();
     const name = 'project preferences-policy.md';
     r.list.mockImplementation(() => Promise.resolve([{ name, type: 'file', path: name }]));
@@ -332,7 +335,7 @@ describe('a chosen file is queued exactly as in a chat', () => {
     for (let i = 0; i < '@project '.length; i += 1) r.c.handleKey('', { rightArrow: true });
     r.c.handlePaste('preferences-policy.md continuation ');
     expect(r.c.getSnapshot().input.text).toBe(`@${name} continuation preferences-policy.md `);
-    expect(r.c.getSnapshot().attachments).toHaveLength(1);
+    expect(r.c.getSnapshot().attachments).toHaveLength(0);
     r.advance(PICK_ENTER_LOCKOUT_MS + 1);
     r.c.handleKey('', ENTER);
     await settle();
@@ -347,7 +350,13 @@ describe('a chosen file is queued exactly as in a chat', () => {
     expect(r.read).toHaveBeenCalledExactlyOnceWith('notes.md');
     expect(state.input.text).toBe('@notes.md ');
     expect(state.attachments).toEqual([
-      { kind: 'file', path: 'notes.md', content: CONTENT, sizeBytes: CONTENT.length },
+      {
+        kind: 'file',
+        path: 'notes.md',
+        content: CONTENT,
+        sizeBytes: CONTENT.length,
+        markerStarts: [0],
+      },
     ]);
     expect(state.notice).toBeUndefined();
     expect(r.announce).not.toHaveBeenCalled();

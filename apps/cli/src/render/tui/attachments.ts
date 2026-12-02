@@ -29,8 +29,8 @@ export type PendingAttachment =
       readonly path: string;
       readonly content: string;
       readonly sizeBytes: number;
-      /** Offset of the occurrence inserted by the picker in the current draft. */
-      readonly markerStart?: number;
+      /** Offsets of the occurrences inserted by the picker in the current draft. */
+      readonly markerStarts?: readonly number[];
       readonly canonicalTouch?: string;
       readonly needsRefresh?: true;
     }
@@ -73,14 +73,17 @@ export function attachmentsOfDraft(
   draft: string,
   list: readonly PendingAttachment[],
 ): readonly PendingAttachment[] {
-  const kept = list.filter(
-    (a) =>
-      a.kind === 'command' ||
-      (a.markerStart === undefined
-        ? mentionPresent(draft, a.path)
-        : markerAt(draft, mentionMarker(a.path), a.markerStart)),
-  );
-  return kept.length === list.length ? list : kept;
+  const kept = list.flatMap((item): PendingAttachment[] => {
+    if (item.kind === 'command') return [item];
+    if (item.markerStarts === undefined) return mentionPresent(draft, item.path) ? [item] : [];
+    const marker = mentionMarker(item.path);
+    const markerStarts = item.markerStarts.filter((start) => markerAt(draft, marker, start));
+    if (markerStarts.length === 0) return [];
+    return [markerStarts.length === item.markerStarts.length ? item : { ...item, markerStarts }];
+  });
+  return kept.length === list.length && kept.every((item, index) => item === list[index])
+    ? list
+    : kept;
 }
 
 function markerAt(draft: string, marker: string, start: number): boolean {
@@ -97,10 +100,9 @@ type DraftPosition = { readonly text: string; readonly cursor: number };
 export function attachmentsAfterEdit(
   before: DraftPosition,
   after: DraftPosition,
-  previous: readonly PendingAttachment[],
-  next = previous,
+  current: readonly PendingAttachment[],
 ): readonly PendingAttachment[] {
-  if (next.length === 0 || before.text === after.text) return attachmentsOfDraft(after.text, next);
+  if (current.length === 0 || before.text === after.text) return current;
   const shift = after.text.length - before.text.length;
   const from = shift > 0 ? before.cursor : after.cursor;
   const oldEnd = from + Math.max(0, -shift);
@@ -110,17 +112,24 @@ export function attachmentsAfterEdit(
     (shift > 0 ? after.cursor === newEnd : before.cursor >= from && before.cursor <= oldEnd) &&
     before.text.slice(0, from) === after.text.slice(0, from) &&
     before.text.slice(oldEnd) === after.text.slice(newEnd);
-  const rebased = next.flatMap((item): PendingAttachment[] => {
-    if (item.kind !== 'file' || item.markerStart === undefined || !previous.includes(item))
-      return [item];
-    const start = item.markerStart;
-    const end = start + mentionMarker(item.path).length;
-    if (!splice || (from < end && oldEnd > start)) return [];
-    return oldEnd <= start ? [{ ...item, markerStart: start + shift }] : [item];
+  const rebased = current.flatMap((item): PendingAttachment[] => {
+    if (item.kind !== 'file' || item.markerStarts === undefined) return [item];
+    if (!splice) return [];
+    const length = mentionMarker(item.path).length;
+    const markerStarts = item.markerStarts.flatMap((start) =>
+      from < start + length && oldEnd > start ? [] : [oldEnd <= start ? start + shift : start],
+    );
+    if (markerStarts.length === 0) return [];
+    return [
+      markerStarts.length === item.markerStarts.length &&
+      markerStarts.every((start, index) => start === item.markerStarts?.[index])
+        ? item
+        : { ...item, markerStarts },
+    ];
   });
   const kept = attachmentsOfDraft(after.text, rebased);
-  return kept.length === next.length && kept.every((item, index) => item === next[index])
-    ? next
+  return kept.length === current.length && kept.every((item, index) => item === current[index])
+    ? current
     : kept;
 }
 
@@ -212,8 +221,12 @@ export function withSubmittedFileTouches(
  * `@path` marker is still present in `line`; a COMMAND attachment is always included (carried context). The framed
  * blocks are appended AFTER the prose (each begins with its own `\n\n` separator).
  */
-export function buildOutbound(line: string, attachments: readonly PendingAttachment[]): Outbound {
-  const consumed = attachmentsOfDraft(line, attachments);
+export function buildOutbound(
+  line: string,
+  attachments: readonly PendingAttachment[],
+  draft = line,
+): Outbound {
+  const consumed = attachmentsOfDraft(draft, attachments);
   const message = line + consumed.map(expandOne).join('');
   const commands = consumed.filter((a) => a.kind === 'command');
   // The display is what the transcript keeps and what the session stores as `user_display_text`: a command's note is its SCRUBBED line,
@@ -253,7 +266,7 @@ export async function refreshAttachments(
         ...result,
         kind: 'file',
         path: item.path,
-        ...(item.markerStart === undefined ? {} : { markerStart: item.markerStart }),
+        ...(item.markerStarts === undefined ? {} : { markerStarts: item.markerStarts }),
       });
     } catch {
       return undefined;
@@ -324,8 +337,17 @@ export function appendAttachment(
   list: readonly PendingAttachment[],
   a: PendingAttachment,
 ): { readonly list: readonly PendingAttachment[]; readonly dropped: number } {
-  if (a.kind === 'file' && list.some((x) => x.kind === 'file' && x.path === a.path)) {
-    return { list, dropped: 0 }; // dedup — one entry per file path
+  if (a.kind === 'file') {
+    const at = list.findIndex((item) => item.kind === 'file' && item.path === a.path);
+    const previous = list[at];
+    if (previous?.kind === 'file') {
+      if (a.markerStarts === undefined) return { list, dropped: 0 };
+      const markerStarts =
+        previous.canonicalTouch === a.canonicalTouch
+          ? [...(previous.markerStarts ?? []), ...a.markerStarts].slice(-64)
+          : a.markerStarts;
+      return { list: list.with(at, { ...a, markerStarts }), dropped: 0 };
+    }
   }
   const grown = [...list, a];
   const dropped = Math.max(0, grown.length - MAX_PENDING_ATTACHMENTS);

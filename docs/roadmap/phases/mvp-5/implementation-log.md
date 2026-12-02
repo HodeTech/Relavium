@@ -2344,3 +2344,29 @@ Offline selection now uses admitted database metadata and reads live rows from l
 with the same case fold as the model catalog. Pricing and history keep the selected provider
 when live IDs collide. Print publishes its existing JSON terminal event before first SIGINT
 closes the output owner. Quiet print omits the routine context-sent notice.
+
+### U7 implementation review round 2
+
+Three fresh reviewers exercised both mounted keyboard owners and the compiled entry path.
+Manual release and the busy file picker now pass their Enter claim to the question guard,
+and a queued turn keeps its head and stays out of history when persistence is already
+unavailable. Repeated picker selections keep separate positions and send one file frame.
+A typed occurrence cannot inherit a selection. The narrow queue layout retains the
+discard count and Ctrl+C, and identifies the effect of resuming multiple messages in auto.
+
+Fresh, resumed, cleared and reseated chats now take authored pricing from the bound agent's
+provider and use that provider's primary catalog row for history. Split print operands are
+opaque to the root version parser. Registry-owned stops keep their signal exit status,
+and quiet print preserves the explicit instruction trust notice.
+
+The performance correction keeps live-turn layout and status work out of draft-only edits.
+An isolated alternate-screen harness used 5,000 keys per host while injecting scripted
+stream events. CPU p95, including input reduction, React reconciliation and Ink's draw,
+was 0.81 ms in Home and 0.85 ms in standalone. Wall p95 with the harness's render flush
+was 0.94 ms and 1.00 ms respectively. The production render cadence is a separate part of
+wall latency.
+
+Paired first-paint probes used the minified standalone CLI, an offline provider, real PTYs
+and identical timing markers at chat command entry. Against the pre-unit baseline, 20 warm
+pairs measured 3.34 ms added p95 and 20 cold pairs measured 2.54 ms added p95. Both meet
+the 10 ms target.

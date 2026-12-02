@@ -1108,7 +1108,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             uuid,
             // ADR-0059 per-message/session model attribution — resolve a model string → its `model_catalog.id` over
             // the SAME db (the Home's catalog is the one the picker refreshes), degrading to NULL when uncataloged.
-            resolveModelCatalogId: makeCatalogIdResolver(opened.db, { uuid, now }),
+            resolveModelCatalogId: makeCatalogIdResolver(opened.db, { uuid, now }, built.agent),
             // A RESUMED session continues the durable transcript past its last sequence number; a fresh one starts at 0.
             ...(opts.initialSequenceNumber === undefined
               ? {}

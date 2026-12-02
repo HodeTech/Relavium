@@ -432,7 +432,7 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
         path: 'src/index.ts',
         content: '// src/index.ts',
         sizeBytes: 5,
-        markerStart: 0,
+        markerStarts: [0],
       },
     ]);
 

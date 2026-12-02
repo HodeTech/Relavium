@@ -20,7 +20,7 @@ import { ownSessionOutput, ownSessionSubscriber } from '../chat/session-presenta
 import { SessionChatTerminal } from '../chat/session-chat-terminal.js';
 import type { SessionInkMount } from '../chat/session-ink-mount.js';
 import { readStartupDefault } from '../chat/startup-default.js';
-import { entryModelCandidates, entryPricing, resolveEntryModel } from './chat-entry-model.js';
+import { entryModelCandidates, resolveEntryModel } from './chat-entry-model.js';
 import { drivePrint, readPrintPrompt } from './chat-print.js';
 import { flowLine } from '../render/tui/flow-text.js';
 import { discardedQueueNotice, type QueuedTurnAdmission } from '../render/tui/queue-host.js';
@@ -1015,12 +1015,10 @@ async function chatCommandBody(
     // The ADR-0065 §2 user-pricing overlay (2.5.G S10) — a transient read of the `model_catalog` `source='user'`
     // rows, so a user-priced model is enforced by `[chat].max_cost_microcents` + tracked in realized cost. NON-FATAL:
     // an unopenable db yields `undefined` here and surfaces cleanly through the session store open below.
-    const resolvePrice = entryPricing(
-      selected,
+    const resolvePrice =
       earlyOpened === undefined
         ? loadUserPricingOverlay(homeDir, deps.io, deps.invocation)
-        : readUserPricingOverlay(earlyOpened.db),
-    );
+        : readUserPricingOverlay(earlyOpened.db);
     if (selected !== undefined) {
       const current = catalogModel(selected.modelId);
       if (current !== undefined && current.provider !== selected.provider)
@@ -1165,11 +1163,7 @@ async function chatCommandBody(
             uuid,
             // ADR-0059 per-message/session model attribution — resolve a model string → its `model_catalog.id` (the FK
             // target) over the SAME db, degrading to NULL when uncataloged. Shared across every persister site.
-            resolveModelCatalogId: makeCatalogIdResolver(
-              opened.db,
-              { uuid, now },
-              selected?.provider,
-            ),
+            resolveModelCatalogId: makeCatalogIdResolver(opened.db, { uuid, now }, built.agent),
           },
           built.hostOwner,
         );
@@ -3094,8 +3088,11 @@ export function createChatLineHandler(
       emitOutput(refusal);
       return;
     }
-    const cancelled = (): boolean => stop || admit?.signal.aborted === true;
-    if ((await built.instructions?.ready()) === false || cancelled()) return;
+    const cancelled = (): boolean =>
+      stop ||
+      admit?.signal.aborted === true ||
+      (admit !== undefined && persister.durabilityFailure !== undefined);
+    if (cancelled() || (await built.instructions?.ready()) === false || cancelled()) return;
     await built.undo?.journal.openExisting();
     if (cancelled()) return;
     built.notes?.ready();
@@ -3602,10 +3599,11 @@ async function buildFreshChatWiring(
         now: deps.now,
         uuid: deps.uuid,
         // ADR-0059 attribution — resolved over the SAME shared db (a `/clear` rebuild re-reads it fresh).
-        resolveModelCatalogId: makeCatalogIdResolver(deps.opened.db, {
-          uuid: deps.uuid,
-          now: deps.now,
-        }),
+        resolveModelCatalogId: makeCatalogIdResolver(
+          deps.opened.db,
+          { uuid: deps.uuid, now: deps.now },
+          built.agent,
+        ),
       },
       built.hostOwner,
     );
@@ -3802,7 +3800,7 @@ function seedResumedWiring(
       // Continue the durable transcript past its last sequence number (start() adopts the row + its totals).
       initialSequenceNumber: resumed.nextSequenceNumber,
       // ADR-0059 attribution — resolved over the SAME db; a reseat's new persister records the switched model.
-      resolveModelCatalogId: makeCatalogIdResolver(opened.db, { uuid, now }),
+      resolveModelCatalogId: makeCatalogIdResolver(opened.db, { uuid, now }, resumed.agent),
     },
     resumed.hostOwner,
   );

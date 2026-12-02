@@ -131,10 +131,11 @@ export function extractGlobalOptions(argv: readonly string[]): ExtractedArgv {
       break;
     }
     if (rest[0] === 'chat' && (token === '-p' || token === '--print')) {
-      rest.push(token);
       const operand = tokens[i + 1];
-      if (operand !== undefined) {
-        rest.push(operand);
+      if (operand === undefined) rest.push(token);
+      else {
+        // Keep the operand opaque to Commander's parent-level version handling, including -V.
+        rest.push(`--print=${operand}`);
         i += 1;
       }
       continue;

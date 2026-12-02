@@ -41,7 +41,7 @@ export function queueDraft(
     return false;
   }
   if (next === before) return false;
-  store.noteQueueEnter();
+  store.noteClaimedEnter();
   store.updateQueue(() => next);
   return true;
 }
@@ -91,6 +91,7 @@ export function releaseQueuedDraft(args: {
   const claimed = claimQueued(before, args.manual);
   const release = claimed.release;
   if (claimed === before || release === undefined) return false;
+  if (args.manual) store.noteClaimedEnter();
   store.updateQueue(() => claimed);
   const item = release.message;
   const claimedByCaller = (): boolean => store.getSnapshot().queue.release === release;
