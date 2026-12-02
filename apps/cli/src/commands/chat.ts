@@ -3136,7 +3136,9 @@ export function createChatLineHandler(
         }
       }
       if (cancelled() || (admit !== undefined && !admit.commit())) return;
-      if (source !== undefined) built.notes?.recordSubmitted(source);
+      for (const noteSource of admit?.noteSources ?? (source === undefined ? [] : [source])) {
+        built.notes?.recordSubmitted(noteSource);
+      }
       for (const notice of pendingNotices) emitOutput(notice);
       if (skippedContext > 0 && built.instructions?.option.mode === 'headless')
         emitOutput(`Workspace sources skipped without approval: ${skippedContext} · /context`);

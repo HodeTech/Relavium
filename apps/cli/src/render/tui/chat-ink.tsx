@@ -79,12 +79,13 @@ import {
   discardedQueueNotice,
   QUEUE_FILE_REFUSED,
   queueDraft,
-  releaseQueuedDraft,
+  releaseQueuedDrafts,
   restoreQueuedDraft,
   type QueuedTurnAdmission,
 } from './queue-host.js';
 import {
   EMPTY_QUEUE,
+  hasUnclaimedQueuedDraft,
   isQueueReleasing,
   pauseQueue,
   settleQueueHostWork,
@@ -975,7 +976,7 @@ function hintFor(props: PromptBlockProps): string {
         : exitHint;
     }
     const required = [
-      { keys: 'Enter', verb: props.running ? 'queue' : empty ? 'send next' : 'send draft' },
+      { keys: 'Enter', verb: props.running ? 'queue' : empty ? 'send waiting' : 'send draft' },
     ];
     if (displayWidth(legend(required, exit)) > props.grid.text) return legend([], exit);
     const optional: OptionalItem[] =
@@ -1529,7 +1530,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
             props.busyCommand === undefined &&
             queue.items.length > 0
           }
-          canTakeBack={queue.items.some((item) => item !== queue.release?.message)}
+          canTakeBack={hasUnclaimedQueuedDraft(queue)}
           queueRows={queueRows}
           promptShown={showPrompt}
           palette={props.palette}
@@ -2550,7 +2551,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     props.store.getSnapshot().queueControls?.kind !== 'remove' &&
     !shellBusyRef.current;
   const pumpQueue = (manual: boolean): boolean =>
-    releaseQueuedDraft({
+    releaseQueuedDrafts({
       store: props.store,
       reader: props.mentionReader,
       manual,

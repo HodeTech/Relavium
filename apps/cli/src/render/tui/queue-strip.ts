@@ -51,7 +51,7 @@ export function queueStripRows(
   if (count === 0) return [];
   const status =
     queue.release !== undefined
-      ? 'preparing next'
+      ? 'preparing to send'
       : queue.continueAfterStop
         ? 'continuing after stop'
         : queue.paused
@@ -63,7 +63,7 @@ export function queueStripRows(
   if (auto && (!queue.paused || queue.continueAfterStop)) {
     const autoState = `${base} · auto can continue without asking`;
     title = displayWidth(autoState) <= columns ? autoState : `${count} waiting · auto unasked`;
-  } else if (auto && queue.paused && count > 1) {
+  } else if (auto && queue.paused) {
     const resumed = `${base} · resume can run unasked`;
     title = displayWidth(resumed) <= columns ? resumed : `${count} paused · resume unasked`;
   }

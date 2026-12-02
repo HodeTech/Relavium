@@ -1,3 +1,4 @@
+import { MAX_PENDING_ATTACHMENTS } from './attachment-limits.js';
 import type { PendingAttachment } from './attachments.js';
 
 export const QUEUE_MAX_MESSAGES = 8;
@@ -26,8 +27,7 @@ export interface QueueControls {
   readonly head: QueuedMessage;
 }
 interface Release {
-  readonly message: QueuedMessage;
-  readonly manual: boolean;
+  readonly messages: readonly QueuedMessage[];
 }
 export interface QueueState {
   readonly items: readonly QueuedMessage[];
@@ -47,13 +47,20 @@ export function isQueueReleasing(state: QueueState): boolean {
   return state.eligible || state.release !== undefined;
 }
 
-export type QueueRefusal = 'not-plain' | 'full' | 'too-long' | 'total-limit' | 'file-reference';
+export type QueueRefusal =
+  | 'not-plain'
+  | 'full'
+  | 'too-long'
+  | 'total-limit'
+  | 'attachment-limit'
+  | 'file-reference';
 
 export const QUEUE_NOTICE: Readonly<Record<QueueRefusal, string>> = {
   'not-plain': 'Commands and ! lines run when the chat is idle',
   full: 'Queue is full (8) · take one back first',
   'too-long': 'That message is too long to queue · 64 KiB at most',
   'total-limit': 'The queue is at its size limit · take one back first',
+  'attachment-limit': `Waiting messages can carry up to ${MAX_PENDING_ATTACHMENTS} attachments · take one back first`,
   'file-reference': 'Could not verify a file attachment · select it again before queuing',
 };
 
@@ -84,6 +91,11 @@ export function enqueueDraft(
   if (line.length === 0) return state;
   if (line.startsWith('/') || line.startsWith('!')) return 'not-plain';
   if (state.items.length >= QUEUE_MAX_MESSAGES) return 'full';
+  const attachmentCount = state.items.reduce(
+    (count, item) => count + item.attachments.length,
+    attachments.length,
+  );
+  if (attachmentCount > MAX_PENDING_ATTACHMENTS) return 'attachment-limit';
   const refs: QueuedAttachment[] = [];
   for (const attachment of attachments) {
     if (attachment.kind === 'command') {
@@ -133,31 +145,31 @@ export function settleQueueTurn(state: QueueState, clean: boolean, stopped = fal
 }
 
 export function claimQueued(state: QueueState, manual: boolean): QueueState {
-  const [message] = state.items;
   if (
-    message === undefined ||
+    state.items.length === 0 ||
     state.release !== undefined ||
     (!manual && (state.paused || !state.eligible))
   )
     return state;
-  return { ...state, eligible: false, release: { message, manual } };
+  return { ...state, eligible: false, release: { messages: state.items } };
 }
 
-export function completeQueued(
-  state: QueueState,
-  message: QueuedMessage,
-  accepted: boolean,
-): QueueState {
-  if (state.release?.message !== message) return state;
+export function completeQueued(state: QueueState, release: Release, accepted: boolean): QueueState {
+  if (state.release !== release) return state;
   if (!accepted) return pauseQueue(state);
-  return { items: state.items.slice(1), eligible: false, paused: false };
+  const items = state.items.slice(release.messages.length);
+  return items.length === 0 ? EMPTY_QUEUE : { items, eligible: false, paused: false };
+}
+
+export function hasUnclaimedQueuedDraft(state: QueueState): boolean {
+  return state.items.length > (state.release?.messages.length ?? 0);
 }
 
 export function takeBackQueued(
   state: QueueState,
 ): { readonly state: QueueState; readonly message: QueuedMessage } | undefined {
   const message = state.items.at(-1);
-  if (message === undefined || state.release?.message === message) return undefined;
+  if (message === undefined || !hasUnclaimedQueuedDraft(state)) return undefined;
   const items = state.items.slice(0, -1);
   return { state: items.length === 0 ? EMPTY_QUEUE : { ...state, items }, message };
 }
@@ -170,5 +182,8 @@ export function removeQueuedHead(state: QueueState, expected: QueuedMessage): Qu
 
 /** A shell or compaction alone owns no turn-completion evidence. */
 export function settleQueueHostWork(state: QueueState): QueueState {
-  return state.items.length > 0 && !state.eligible ? pauseQueue(state) : state;
+  // An in-flight release owns its own failure settlement and notice.
+  return state.items.length > 0 && !state.eligible && state.release === undefined
+    ? pauseQueue(state)
+    : state;
 }

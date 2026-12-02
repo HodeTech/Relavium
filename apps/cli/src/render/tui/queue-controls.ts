@@ -3,13 +3,13 @@ import { legend, exitKey, keyToken } from './legend.js';
 
 export const QUEUE_KEYS = `${keyToken('Ctrl+X')} ${keyToken('q')}`;
 export const QUEUE_ACTIONS_MIN_COLUMNS = 72;
-export const QUEUE_REMOVED_NOTICE = 'Removed the next waiting message';
+export const QUEUE_REMOVED_NOTICE = 'Removed the waiting message';
 export const QUEUE_PREFIX_HINT = legend(
   [{ keys: 'q', verb: 'Queue' }],
   exitKey.close('Esc', 'back'),
 );
 export const QUEUE_REMOVE_HINT = legend(
-  [{ keys: 'd', verb: 'Remove next' }],
+  [{ keys: 'd', verb: 'Remove message' }],
   exitKey.close('Esc', 'back'),
 );
 export const QUEUE_BACK_HINT = legend([], exitKey.close('Esc', 'back'));

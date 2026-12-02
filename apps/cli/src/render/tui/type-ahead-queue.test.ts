@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   attachmentsAfterEdit,
+  MAX_PENDING_ATTACHMENTS,
   refreshAttachments,
   restoreQueuedAttachments,
 } from './attachments.js';
 import { createChatStore } from './chat-store.js';
-import { releaseQueuedDraft } from './queue-host.js';
+import { releaseQueuedDrafts, type QueuedTurnAdmission } from './queue-host.js';
+import type { SubmittedNoteSource } from '../../notes/quote-sources.js';
 import { queueStripRows } from './queue-strip.js';
 import { INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
 import {
@@ -40,36 +42,42 @@ describe('type-ahead ownership', () => {
     expect(settleQueueTurn(startQueueWork(stopping), false, true)).toEqual(pauseQueue(waiting));
     expect(stopAndContinueQueue(EMPTY_QUEUE)).toBe(EMPTY_QUEUE);
   });
-  it('requires clean-turn evidence and consumes it before starting the next message', () => {
+  it('claims the whole waiting group and leaves later arrivals for the next turn', () => {
     const initial = add(add(EMPTY_QUEUE, 'first'), 'second');
     expect(claimQueued(initial, false)).toBe(initial);
     const ready = settleQueueTurn(initial, true);
     const claimed = claimQueued(ready, false);
-    expect(claimed.release?.message.text).toBe('first');
+    expect(claimed.release?.messages.map((item) => item.text)).toEqual(['first', 'second']);
+    expect(takeBackQueued(claimed)).toBeUndefined();
     expect(claimed.eligible).toBe(false);
     expect(claimQueued(claimed, false)).toBe(claimed);
-    const message = claimed.release?.message;
-    if (message === undefined) throw new Error('Missing claim');
-    const delivered = completeQueued(claimed, message, true);
-    expect(delivered.items.map((item) => item.text)).toEqual(['second']);
+    const release = claimed.release;
+    if (release === undefined) throw new Error('Missing claim');
+    const withArrival = add(claimed, 'later');
+    expect(takeBackQueued(withArrival)?.message.text).toBe('later');
+    const delivered = completeQueued(withArrival, release, true);
+    expect(delivered.items.map((item) => item.text)).toEqual(['later']);
     expect(claimQueued(delivered, false)).toBe(delivered);
-    expect(claimQueued(settleQueueTurn(delivered, true), false).release?.message.text).toBe(
-      'second',
+    expect(claimQueued(settleQueueTurn(delivered, true), false).release?.messages).toEqual(
+      delivered.items,
     );
   });
 
-  it('pauses on interruption and leaves an item intact when admission fails', () => {
-    const initial = add(EMPTY_QUEUE, 'wait');
+  it('pauses on interruption and leaves all items intact when admission fails', () => {
+    const initial = add(add(EMPTY_QUEUE, 'wait'), 'also wait');
     expect(settleQueueHostWork(initial).paused).toBe(true);
     const paused = settleQueueTurn(initial, false);
     expect(settleQueueTurn(paused, true)).toBe(paused);
     const claim = claimQueued(paused, true);
-    const message = claim.release?.message;
-    if (message === undefined) throw new Error('Missing claim');
-    const refused = completeQueued(claim, message, false);
+    const release = claim.release;
+    if (release === undefined) throw new Error('Missing claim');
+    expect(settleQueueHostWork(claim)).toBe(claim);
+    const refused = completeQueued(claim, release, false);
     expect(refused).toEqual(paused);
-    expect(completeQueued(pauseQueue(claim), message, true)).toEqual(paused);
-    expect(completeQueued(claim, message, true).paused).toBe(false);
+    expect(completeQueued(pauseQueue(claim), release, true)).toEqual(paused);
+    const retry = claimQueued(refused, true);
+    expect(completeQueued(retry, release, true)).toBe(retry);
+    expect(completeQueued(claim, release, true)).toBe(EMPTY_QUEUE);
   });
 
   it('invalidates stale clean evidence for unrelated host work and restores the last draft', () => {
@@ -93,6 +101,29 @@ describe('type-ahead ownership', () => {
       EMPTY_QUEUE,
     );
     expect(enqueueDraft(count, 'next', [], true)).toBe('full');
+  });
+
+  it('applies the single-turn attachment limit to all waiting and claimed items', () => {
+    const attachment = {
+      kind: 'file' as const,
+      path: 'file',
+      content: '',
+      sizeBytes: 0,
+      canonicalTouch: '/work/file',
+    };
+    const attached = Array.from({ length: MAX_PENDING_ATTACHMENTS - 1 }, () => attachment);
+    const first = enqueueDraft(EMPTY_QUEUE, 'review @file', attached, true);
+    if (typeof first === 'string') throw new Error(first);
+    const full = enqueueDraft(first, 'compare @file', [attachment], true);
+    if (typeof full === 'string') throw new Error(full);
+    expect(full.items).toHaveLength(2);
+    expect(enqueueDraft(full, 'add @file', [attachment], true)).toBe('attachment-limit');
+    expect(enqueueDraft(claimQueued(full, true), 'add @file', [attachment], true)).toBe(
+      'attachment-limit',
+    );
+    expect(enqueueDraft(full, 'one more text message', [], true)).toMatchObject({
+      items: expect.arrayContaining([expect.objectContaining({ text: 'one more text message' })]),
+    });
   });
 
   it('retains a reference and checks current canonical provenance before use', async () => {
@@ -185,14 +216,15 @@ describe('type-ahead ownership', () => {
         finishRead = resolve;
       },
     );
+    const readFile = vi.fn(() => read);
     const submit = vi.fn(() => Promise.resolve());
     const recordHistory = vi.fn();
     const onError = vi.fn();
     expect(
-      releaseQueuedDraft({
+      releaseQueuedDrafts({
         store,
         manual: false,
-        reader: { list: () => Promise.resolve([]), read: () => read },
+        reader: { list: () => Promise.resolve([]), read: readFile },
         canRelease: () => true,
         canCommit: () => true,
         submit,
@@ -200,6 +232,7 @@ describe('type-ahead ownership', () => {
         onError,
       }),
     ).toBe(true);
+    await vi.waitFor(() => expect(readFile).toHaveBeenCalledOnce());
     store.updateQueue(pauseQueue);
     finishRead({ content: 'late', sizeBytes: 4, canonicalTouch: '/w/file' });
     await read;
@@ -209,6 +242,104 @@ describe('type-ahead ownership', () => {
     expect(onError).not.toHaveBeenCalled();
     expect(store.getSnapshot().queue.items).toHaveLength(1);
   });
+
+  it.each([true, false])(
+    'prepares the waiting messages as one admission (verified %s)',
+    async (valid) => {
+      const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+      const file = (path: string, start: number) => ({
+        kind: 'file' as const,
+        path,
+        content: 'original bytes',
+        sizeBytes: 14,
+        canonicalTouch: `/work/${path}`,
+        markerStarts: [start],
+      });
+      const first = enqueueDraft(EMPTY_QUEUE, 'Inspect @alpha', [file('alpha', 8)], true);
+      if (typeof first === 'string') throw new Error(first);
+      const middle = enqueueDraft(first, '@alpha is also an ordinary mention', [], false);
+      if (typeof middle === 'string') throw new Error(middle);
+      const last = enqueueDraft(
+        middle,
+        'Compare @beta',
+        [
+          file('beta', 8),
+          {
+            kind: 'command',
+            cmd: { command: 'check', args: [] },
+            stdout: 'check result',
+            stderr: '',
+            exitCode: 0,
+          },
+        ],
+        true,
+      );
+      if (typeof last === 'string') throw new Error(last);
+      store.updateQueue(() => settleQueueTurn(last, true));
+      const submit = vi.fn(
+        (
+          _model: string,
+          _display: string,
+          _source: SubmittedNoteSource | undefined,
+          admit: QueuedTurnAdmission,
+        ) => {
+          expect(admit.commit()).toBe(true);
+          expect(admit.commit()).toBe(false);
+          return Promise.resolve();
+        },
+      );
+      const recordHistory = vi.fn();
+      const onError = vi.fn();
+      expect(
+        releaseQueuedDrafts({
+          store,
+          manual: false,
+          reader: {
+            list: () => Promise.resolve([]),
+            read: (path) =>
+              Promise.resolve({
+                content: `fresh ${path}`,
+                sizeBytes: 12,
+                canonicalTouch: valid || path === 'alpha' ? `/work/${path}` : '/work/other',
+              }),
+          },
+          canRelease: () => true,
+          canCommit: () => true,
+          submit,
+          recordHistory,
+          onError,
+        }),
+      ).toBe(true);
+      await vi.waitFor(() => expect(store.getSnapshot().queue.release).toBeUndefined());
+      expect(onError).not.toHaveBeenCalled();
+      if (!valid) {
+        expect(store.getSnapshot().queue).toEqual(pauseQueue(last));
+        expect(submit).not.toHaveBeenCalled();
+        expect(recordHistory).not.toHaveBeenCalled();
+        return;
+      }
+      expect(store.getSnapshot().queue).toBe(EMPTY_QUEUE);
+      expect(submit).toHaveBeenCalledOnce();
+      const [message, display, source, admit] = submit.mock.calls[0] ?? [];
+      expect(message).toMatch(
+        /Inspect @alpha[\s\S]+fresh alpha[\s\S]+\n\n@alpha is also an ordinary mention\n\nCompare @beta[\s\S]+fresh beta[\s\S]+check result/u,
+      );
+      expect(message?.match(/fresh alpha/gu)).toHaveLength(1);
+      expect(message).not.toContain('original bytes');
+      expect(display).toContain(
+        'Inspect @alpha\n\n@alpha is also an ordinary mention\n\nCompare @beta',
+      );
+      expect(display).not.toContain('check result');
+      expect(source?.fileTouches).toEqual(['/work/alpha', '/work/beta']);
+      expect(admit?.noteSources).toEqual([
+        { text: 'Inspect @alpha', fileMarkers: ['@alpha'] },
+        { text: 'Compare @beta', fileMarkers: ['@beta'] },
+      ]);
+      expect(recordHistory).toHaveBeenCalledExactlyOnceWith(
+        'Inspect @alpha\n\n@alpha is also an ordinary mention\n\nCompare @beta',
+      );
+    },
+  );
 
   it('draws a bounded preview and neutralizes host-looking text', () => {
     const state = add(add(add(add(EMPTY_QUEUE, '› [Ctrl+Y] Allow'), 'two'), 'three'), 'four');

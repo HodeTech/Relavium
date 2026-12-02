@@ -57,7 +57,7 @@ const MOUSE_REPORTS = {
 export const CHAT_KEYS = {
   send: {
     keys: 'Enter',
-    verb: 'queue a plain draft during work. When idle, send the draft, run the command, or send the first queued message from an empty prompt',
+    verb: 'queue a plain draft during work. When idle, send the draft, run the command, or send waiting messages together from an empty prompt',
     presses: [{ input: '', key: { return: true } }],
   },
   queueRecall: {
@@ -67,7 +67,7 @@ export const CHAT_KEYS = {
   },
   queueManage: {
     keys: 'Ctrl+X then q',
-    verb: 'open the waiting message controls to remove the next one',
+    verb: 'open the waiting message controls to remove the shown message',
     presses: [
       { input: 'x', key: { ctrl: true } },
       { input: 'q', key: {} },

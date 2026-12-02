@@ -255,8 +255,9 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
     });
 
   it.each(['alt', 'inline'] as const)(
-    'continues every waiting message after the composer stop in %s',
+    'sends one turn with all waiting messages after the composer stop in %s',
     async (renderer) => {
+      const batch = 'first follow-up\n\nsecond follow-up';
       const stop = renderer === 'inline' ? '\x1b[27;1:1u' : '\x1b';
       const repeat = renderer === 'inline' ? '\x1b[27;1:2u' : '\x1b';
       let finishFirstTurn = (): void => {};
@@ -269,7 +270,7 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
         { renderer, color: false, size: { cols: 80, rows: 24 } },
         undefined,
         {},
-        (message) => (message === 'first follow-up' ? firstTurn : Promise.resolve()),
+        (message) => (message === batch ? firstTurn : Promise.resolve()),
       );
       try {
         startTurn(m, 10);
@@ -293,7 +294,7 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
         await vi.waitFor(() => expect(onAbort).toHaveBeenCalledOnce());
         expect(m.submitted).toEqual([]);
         finishTurn(m, 11, 'aborted');
-        await vi.waitFor(() => expect(m.submitted).toEqual(['first follow-up']));
+        await vi.waitFor(() => expect(m.submitted).toEqual([batch]));
         startTurn(m, 12);
         const question = m.store.requestQuestion(
           {
@@ -325,16 +326,45 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
         await questionRejected;
         finishTurn(m, 13, 'stop');
         finishFirstTurn();
-        await vi.waitFor(() =>
-          expect(m.submitted).toEqual(['first follow-up', 'second follow-up']),
-        );
         m.key(repeat);
         await m.settle();
+        expect(m.submitted).toEqual([batch]);
         expect(m.text()).toContain('unsent draft @README.md');
         expect(m.store.getSnapshot().queue.items).toHaveLength(0);
       } finally {
         questionStop.abort();
         finishFirstTurn();
+        m.unmount();
+      }
+    },
+  );
+
+  it.each(['normal completion', 'manual resume'] as const)(
+    'sends one waiting turn on %s',
+    async (trigger) => {
+      const { m, onAbort } = await mount(host, ALT);
+      try {
+        startTurn(m, 10);
+        await m.typeLine('prepare the report');
+        await m.typeLine('show only totals');
+        if (trigger === 'manual resume') {
+          m.key('\x03');
+          await vi.waitFor(() => expect(onAbort).toHaveBeenCalledOnce());
+          finishTurn(m, 11, 'aborted');
+          await m.settle();
+          expect(m.submitted).toEqual([]);
+          expect(m.store.getSnapshot().queue.items).toHaveLength(2);
+          m.key('\x1b[D');
+          await vi.waitFor(() => expect(m.text()).toContain('Enter send waiting'));
+          m.key('\r');
+        } else {
+          finishTurn(m, 11, 'stop');
+        }
+        await vi.waitFor(() =>
+          expect(m.submitted).toEqual(['prepare the report\n\nshow only totals']),
+        );
+        expect(m.store.getSnapshot().queue.items).toHaveLength(0);
+      } finally {
         m.unmount();
       }
     },
@@ -397,7 +427,7 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
         m.key(kind === 'prefix' ? '\x18' : '\x18q');
         await vi.waitFor(() =>
           expect(m.text()).toContain(
-            kind === 'prefix' ? '[q] Queue · Esc back' : '[d] Remove next',
+            kind === 'prefix' ? '[q] Queue · Esc back' : '[d] Remove message',
           ),
         );
         const head = m.store.getSnapshot().queue.items[0];
@@ -448,7 +478,7 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
       m.key('\x18q');
       await vi.waitFor(() => {
         expect(m.text()).toContain('first pending');
-        expect(m.text()).toContain('[d] Remove next');
+        expect(m.text()).toContain('[d] Remove message');
       });
       await m.settle();
       m.key('d');
@@ -457,7 +487,7 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
       await vi.waitFor(() => {
         expect(m.text()).toContain('Preview unavailable');
         expect(m.text()).toContain('Esc back');
-        expect(m.text()).not.toContain('[d] Remove next');
+        expect(m.text()).not.toContain('[d] Remove message');
       });
       await m.settle();
       m.key('\x1b[100;1:1u');
@@ -481,7 +511,7 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
       await m.typeLine('first pending');
       await m.typeLine('second pending');
       m.key('\x18q');
-      await vi.waitFor(() => expect(m.text()).toContain('[d] Remove next'));
+      await vi.waitFor(() => expect(m.text()).toContain('[d] Remove message'));
       await m.settle();
       m.key('\x1b[100;1:1u');
       await vi.waitFor(() => expect(m.store.getSnapshot().queue.items).toHaveLength(1));
@@ -539,7 +569,7 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
       m.store.updateQueue(pauseQueue);
       await vi.waitFor(() => expect(m.text()).toContain('[Ctrl+X] [q] Queue'));
       m.key('\x18q');
-      await vi.waitFor(() => expect(m.text()).toContain('[d] Remove next'));
+      await vi.waitFor(() => expect(m.text()).toContain('[d] Remove message'));
       m.key('\x1b[27;1:1u');
       await vi.waitFor(() => expect(m.store.getSnapshot().queueControls).toBeUndefined());
       expect(m.popups.openForUser(testReportPopup('chat')).opened).toBe(true);
@@ -560,7 +590,7 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
       startTurn(m, 10);
       await m.typeLine('waiting message');
       m.key('\x18q');
-      await vi.waitFor(() => expect(m.text()).toContain('[d] Remove next'));
+      await vi.waitFor(() => expect(m.text()).toContain('[d] Remove message'));
       m.key('\x1b[99;5:1u');
       await vi.waitFor(() => expect(m.store.getSnapshot().queueControls).toBeUndefined());
       m.key('\x1b[99;5:2u');
@@ -588,7 +618,7 @@ it('gives the Home queue controls the first Escape during a transcript selection
     m.key(`\x1b[<0;1;${row}M`);
     await m.settle();
     m.key('\x18q');
-    await vi.waitFor(() => expect(m.text()).toContain('[d] Remove next'));
+    await vi.waitFor(() => expect(m.text()).toContain('[d] Remove message'));
     m.key('\x1b');
     await vi.waitFor(() => expect(m.store.getSnapshot().queueControls).toBeUndefined());
     expect(m.store.getSnapshot().queue.items).toHaveLength(1);
@@ -616,7 +646,7 @@ it.each(['alt', 'inline'] as const)(
       await m.typeLine('first pending');
       await m.typeLine('second pending');
       m.key('\x18q');
-      await vi.waitFor(() => expect(m.text()).toContain('[d] Remove next'));
+      await vi.waitFor(() => expect(m.text()).toContain('[d] Remove message'));
       await m.settle();
       m.resize(80, 23);
       m.key('d');
@@ -730,7 +760,7 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
       await vi.waitFor(() => expect(m.text()).toContain('[q] Queue · Esc back'));
       pressAll(m, 'queueManage', 1);
       await vi.waitFor(() => {
-        expect(m.text()).toContain('[d] Remove next · Esc back');
+        expect(m.text()).toContain('[d] Remove message · Esc back');
         expect(m.text()).toContain('remove this');
         expect(m.text()).not.toContain('Esc stops the turn');
       });
@@ -738,7 +768,7 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
       m.key('d');
       await vi.waitFor(() => {
         expect(m.store.getSnapshot().queue.items.map((item) => item.text)).toEqual(['keep this']);
-        expect(m.text()).toContain('Removed the next waiting message · Esc stop & continue');
+        expect(m.text()).toContain('Removed the waiting message · Esc stop & continue');
       });
       m.key('dd');
       await m.settle();
@@ -1103,10 +1133,14 @@ describe('every key `/help` lists for a chat does what its verb says', () => {
       [
         'send',
         'Enter',
-        'queue a plain draft during work. When idle, send the draft, run the command, or send the first queued message from an empty prompt',
+        'queue a plain draft during work. When idle, send the draft, run the command, or send waiting messages together from an empty prompt',
       ],
       ['queueRecall', '↑', 'from an empty draft, take the last queued message back to edit it'],
-      ['queueManage', 'Ctrl+X then q', 'open the waiting message controls to remove the next one'],
+      [
+        'queueManage',
+        'Ctrl+X then q',
+        'open the waiting message controls to remove the shown message',
+      ],
       ['newline', 'Ctrl+J', 'add a line to what you are typing'],
       [
         'history',

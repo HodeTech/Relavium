@@ -2,6 +2,7 @@ import { scrubbedCommandDisplay } from '@relavium/core';
 
 import type { SubmittedNoteSource } from '../../notes/quote-sources.js';
 
+import { MAX_PENDING_ATTACHMENTS } from './attachment-limits.js';
 import { boundInjection, injectionNonce, INJECT_MAX_CHARS } from './injection.js';
 import {
   estimateTokens,
@@ -210,9 +211,13 @@ export function withSubmittedFileTouches(
   source: SubmittedNoteSource | undefined,
   consumed: readonly PendingAttachment[],
 ): SubmittedNoteSource | undefined {
-  const fileTouches = consumed.flatMap((item) =>
-    item.kind === 'file' && item.canonicalTouch !== undefined ? [item.canonicalTouch] : [],
-  );
+  const fileTouches = [
+    ...new Set(
+      consumed.flatMap((item) =>
+        item.kind === 'file' && item.canonicalTouch !== undefined ? [item.canonicalTouch] : [],
+      ),
+    ),
+  ];
   return fileTouches.length === 0 ? source : { ...source, text: source?.text ?? '', fileTouches };
 }
 
@@ -324,8 +329,7 @@ export function commandResultPreview(
   return [header, ...shown].join('\n');
 }
 
-/** Bound the number of pending attachments (defensive — the chip bar + expansion should never grow unbounded). */
-export const MAX_PENDING_ATTACHMENTS = 20;
+export { MAX_PENDING_ATTACHMENTS } from './attachment-limits.js';
 
 /**
  * Append `a` to `list`, deduping a FILE by path (a repeat `@path` is a no-op) and evicting the OLDEST to keep the

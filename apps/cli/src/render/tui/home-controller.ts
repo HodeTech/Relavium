@@ -130,7 +130,7 @@ import {
   discardedQueueNotice,
   QUEUE_FILE_REFUSED,
   queueDraft,
-  releaseQueuedDraft,
+  releaseQueuedDrafts,
   restoreQueuedDraft,
   type QueuedTurnAdmission,
 } from './queue-host.js';
@@ -2635,7 +2635,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     );
   };
   const pumpQueue = (active: HomeChatSession, manual: boolean): boolean =>
-    releaseQueuedDraft({
+    releaseQueuedDrafts({
       store: active.store,
       reader: active.mentionReader ?? deps.mentionReader,
       manual,

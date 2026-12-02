@@ -176,30 +176,37 @@ it.each([false, true])(
         throw new Error('Expected chat.');
       const send = vi.spyOn(built.session, 'sendMessage');
       expect(queueDraft(active.store, 'queued message', [], true)).toBe(true);
+      expect(queueDraft(active.store, 'with this clarification', [], true)).toBe(true);
       active.store.updateQueue(pauseQueue);
       let release: () => void = () => undefined;
+      const readiness = vi.spyOn(built.instructions, 'ready');
       if (stop) {
         const ready = new Promise<boolean>((resolve) => {
           release = () => resolve(true);
         });
-        vi.spyOn(built.instructions, 'ready').mockReturnValueOnce(ready);
+        readiness.mockReturnValueOnce(ready);
       }
       try {
         controller.handleKey('', { return: true });
         if (stop) {
+          await vi.waitFor(() => expect(readiness).toHaveBeenCalled());
           expect(active.store.getSnapshot().queue.release).toBeDefined();
           controller.handleKey('', { escape: true });
           expect(active.store.getSnapshot().queue.release).toBeUndefined();
           release();
         }
-        await vi.waitFor(() => expect(controller.getSnapshot().submitBusy).toBe(false));
+        await vi.waitFor(() => {
+          expect(active.store.getSnapshot().queue.release).toBeUndefined();
+          expect(controller.getSnapshot().submitBusy).toBe(false);
+        });
         if (stop) {
           expect(send).not.toHaveBeenCalled();
-          expect(active.store.getSnapshot().queue.items).toHaveLength(1);
+          expect(active.store.getSnapshot().queue.items).toHaveLength(2);
         } else {
-          expect(send).toHaveBeenCalledExactlyOnceWith('queued message');
+          const batch = 'queued message\n\nwith this clarification';
+          expect(send).toHaveBeenCalledExactlyOnceWith(batch);
           expect(active.store.getSnapshot().queue.items).toHaveLength(0);
-          expect(controller.getSnapshot().historyEntries).toContain('queued message');
+          expect(controller.getSnapshot().historyEntries).toContain(batch);
         }
       } finally {
         release();
