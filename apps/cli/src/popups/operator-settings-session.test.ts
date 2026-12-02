@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { GlobalConfigSchema } from '@relavium/shared';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
@@ -23,6 +23,7 @@ import {
   settingId,
 } from '../config/operator-settings.js';
 import { globalConfigPath } from '../config/write.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { fittedLegendItems } from './frame-model.js';
 import { popupInnerWidth } from './geometry.js';
 import { createOperatorSettingsPort, type SettingsSection } from './operator-settings-port.js';
@@ -35,6 +36,7 @@ import type { SettingsPort } from './settings-port.js';
 describe('operator Settings', () => {
   let home: string;
   let cwd: string;
+  beforeAll(preparePermissionState);
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'relavium-operator-settings-'));
     cwd = join(home, 'project');
@@ -341,40 +343,44 @@ describe('operator Settings', () => {
     expect(test.lines()).toContain('Repository configuration: could not be read');
   });
 
-  it('requires a fully read preview and a guarded answer before restoring preferences', () => {
-    const configPath = join(home, 'operator.toml');
-    const original =
-      '# My defaults\n[preferences]\nmouse = false\nmax_turns = 50\n' +
-      '[notes]\ncapture = "off"\n[undo]\nenabled = false\n';
-    writeFileSync(configPath, original);
-    const test = rig('maintenance', { configPath });
-    test.host.bindPageRows(() => 4);
-    test.key('', ENTER);
-    expect(test.lines()).toContain('Session turns: 50 → Off (Default)');
-    expect(test.lines()).toContain('Operator config');
-    test.answer();
-    test.key('', ENTER);
-    test.answer();
-    expect(test.bytes()).toBe(original);
-    test.key('', ESC);
-    expect(test.step().spec.name).toBe('Maintenance');
-    test.key('', ENTER);
-    for (let i = 0; i < 15; i++) test.key('', { pageDown: true });
-    test.key('', ENTER);
-    expect(test.step().state.chordArmed).toBe(true);
-    test.answer();
-    const directory = join(home, '.relavium', 'settings-recovery');
-    const copies = readdirSync(directory);
-    expect(copies).toHaveLength(1);
-    expect(readFileSync(join(directory, copies[0] ?? ''), 'utf8')).toBe(original);
-    expect(test.stored()?.preferences?.max_turns).toBeUndefined();
-    expect(test.lines()).toContain('Restored 4 editable preferences.');
-    expect(test.lines()).toContain('Original file · recovery copy');
-    test.key('', ESC);
-    test.key('', ENTER);
-    expect(test.step().spec.name).toBe('Result');
-    expect(readdirSync(directory)).toEqual(copies);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'requires a fully read preview and a guarded answer before restoring preferences',
+    () => {
+      const configPath = join(home, 'operator[a].toml');
+      const original =
+        '# My defaults\n[preferences]\nmouse = false\nmax_turns = 50\n' +
+        '[notes]\ncapture = "off"\n[undo]\nenabled = false\n';
+      writeFileSync(configPath, original);
+      const test = rig('maintenance', { configPath });
+      test.host.bindPageRows(() => 4);
+      test.key('', ENTER);
+      expect(test.lines()).toContain('Session turns: 50 → Off (Default)');
+      expect(test.lines()).toContain('Operator config');
+      expect(test.lines().join('')).toContain('operator<U+005B>a<U+005D>.toml');
+      test.answer();
+      test.key('', ENTER);
+      test.answer();
+      expect(test.bytes()).toBe(original);
+      test.key('', ESC);
+      expect(test.step().spec.name).toBe('Maintenance');
+      test.key('', ENTER);
+      for (let i = 0; i < 15; i++) test.key('', { pageDown: true });
+      test.key('', ENTER);
+      expect(test.step().state.chordArmed).toBe(true);
+      test.answer();
+      const directory = join(home, '.relavium', 'settings-recovery');
+      const copies = readdirSync(directory);
+      expect(copies).toHaveLength(1);
+      expect(readFileSync(join(directory, copies[0] ?? ''), 'utf8')).toBe(original);
+      expect(test.stored()?.preferences?.max_turns).toBeUndefined();
+      expect(test.lines()).toContain('Restored 4 editable preferences.');
+      expect(test.lines()).toContain('Original file · recovery copy');
+      test.key('', ESC);
+      test.key('', ENTER);
+      expect(test.step().spec.name).toBe('Result');
+      expect(readdirSync(directory)).toEqual(copies);
+    },
+  );
 
   it('finds installation diagnostics through search on the Home', () => {
     const test = rig();

@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   fchmodSync,
+  fstatSync,
   fsyncSync,
   lstatSync,
   openSync,
   renameSync,
   unlinkSync,
   writeFileSync,
+  type BigIntStats,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -53,7 +55,8 @@ import {
 } from './paths.js';
 import { describeChatLimit, resolveChatLimit, resolveChatStartingMode } from './resolve.js';
 import {
-  assertDefaultRecoveryTarget,
+  guardPreferenceRestore,
+  RetainedConfigRecoveryError,
   saveConfigRecovery,
   type ConfigRecovery,
 } from './recovery.js';
@@ -133,6 +136,8 @@ export interface PreparedConfigWrite {
    * have replaced (MVP-11 unit 6, SE-L2). Preferences only: a config never holds a key.
    */
   readonly text?: string;
+  /** Canonical write target used by the preference restore, when there is something to publish. */
+  readonly target?: string;
   /** Publish once admitted. The assertion may throw before mutation and immediately before rename. */
   publish(assertAdmitting?: () => void): ConfigWriteResult;
 }
@@ -642,17 +647,20 @@ function prepareWrite(
   };
   let published = false;
   let recovery: ConfigRecovery | undefined;
-  const original = recoverOriginal ? revision?.bytes : undefined;
+  const original = recoverOriginal ? revision : undefined;
+  const restoreTarget =
+    original === undefined ? undefined : guardPreferenceRestore(target, original.stat);
   return {
     rewriteNeeded: revision !== undefined,
     reformats:
       revision !== undefined && !revision.bytes.equals(Buffer.from(stringifyToml(existing))),
     text,
+    ...(restoreTarget === undefined ? {} : { target: restoreTarget.target }),
     publish(assertAdmitting = () => {}) {
       if (published) throw new Error('Config write was already published.');
       assertAdmitting();
       assertRevision();
-      if (recoverOriginal && targetPath === undefined) assertDefaultRecoveryTarget(home);
+      if (restoreTarget !== undefined) restoreTarget.verify();
       else if (targetPath === undefined) {
         try {
           ensureGlobalConfigDir(home);
@@ -664,18 +672,34 @@ function prepareWrite(
           );
         }
       }
-      const result = writeFileAtomic(dir, target, text, () => {
+      const admit = () => {
         assertAdmitting();
         validateAtPublication?.(existing, validated);
         assertRevision();
-        if (original !== undefined) {
-          recovery ??= saveConfigRecovery(home, original);
-          validateAtPublication?.(existing, validated);
-          assertAdmitting();
+      };
+      let result: ConfigWriteResult;
+      if (original === undefined || restoreTarget === undefined) {
+        result = writeFileAtomic(dir, target, text, admit);
+      } else {
+        try {
+          result = writeFileAtomic(
+            dirname(restoreTarget.target),
+            restoreTarget.target,
+            text,
+            () => {
+              admit();
+              recovery ??= saveConfigRecovery(home, original.bytes);
+              recovery.verify();
+              admit();
+              restoreTarget.verify();
+            },
+          );
+        } catch (cause) {
+          if (recovery === undefined) throw cause;
           recovery.verify();
-          assertRevision();
+          throw new RetainedConfigRecoveryError(recovery.path, cause);
         }
-      });
+      }
       published = true;
       return recovery === undefined ? result : { ...result, recoveryPath: recovery.path };
     },
@@ -747,9 +771,11 @@ export function writeFileAtomic(
 ): ConfigWriteResult {
   const tmp = join(dir, `config.toml.${randomUUID()}.tmp`);
   let fd: number | undefined;
+  let temporary: BigIntStats | undefined;
   let admissionFailed = false;
   try {
     fd = openSync(tmp, 'wx', 0o600); // `wx`: fail if it exists (the uuid makes a collision impossible); O_EXCL refuses a symlink
+    temporary = fstatSync(fd, { bigint: true });
     writeFileSync(fd, text, 'utf8');
     fchmodSync(fd, 0o600); // owner-only, independent of umask
     fsyncSync(fd); // the temp is durably on disk before the rename
@@ -761,6 +787,14 @@ export function writeFileAtomic(
       admissionFailed = true;
       throw err;
     }
+    const staged = lstatSync(tmp, { bigint: true });
+    if (
+      !staged.isFile() ||
+      staged.nlink !== 1n ||
+      staged.dev !== temporary.dev ||
+      staged.ino !== temporary.ino
+    )
+      throw new ConfigRevisionChangedError(target);
     renameSync(tmp, target); // replaces the directory entry — never writes THROUGH a symlink at `target`
     return { durability: fsyncDir(dir) ? 'confirmed' : 'unconfirmed' };
   } catch (err) {
@@ -772,7 +806,9 @@ export function writeFileAtomic(
       }
     }
     try {
-      unlinkSync(tmp);
+      const staged = lstatSync(tmp, { bigint: true, throwIfNoEntry: false });
+      if (temporary !== undefined && staged?.dev === temporary.dev && staged.ino === temporary.ino)
+        unlinkSync(tmp);
     } catch {
       /* best-effort temp cleanup (it may never have been created) */
     }

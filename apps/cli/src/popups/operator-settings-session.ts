@@ -14,7 +14,7 @@ import {
   type OperatorSetting,
   type SettingValue,
 } from '../config/operator-settings.js';
-import { ConfigRecoveryError } from '../config/recovery.js';
+import { ConfigRecoveryError, RetainedConfigRecoveryError } from '../config/recovery.js';
 import { describeChatLimit } from '../config/resolve.js';
 import {
   ConfigRevisionChangedError,
@@ -25,6 +25,7 @@ import {
   type PreparedPreferenceRestore,
 } from '../config/write.js';
 import { confinementDetail } from '../engine/tool-host/confinement/state.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { CliError } from '../process/cli-error.js';
 import { displayPath } from '../render/notation.js';
 import { displayRoots } from '../render/display-roots.js';
@@ -40,6 +41,7 @@ import { INLINE_LIST_MAX_ROWS } from './geometry.js';
 import type { OperatorSettingsPort, SettingsSection } from './operator-settings-port.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import type { PopupStep } from './popup-reducer.js';
+import { startPopupWork } from './popup-work.js';
 import {
   openSettings,
   settingsAvailable,
@@ -60,6 +62,7 @@ const LOAD_ERROR: Extract<PopupContent, { kind: 'error' }> = {
 };
 const LOCK_DISPLAY_WIDTH = 58;
 const RESTORE = 'Restore editable preferences';
+const RESTORE_UNAVAILABLE = 'Private recovery publication is unavailable on this platform.';
 
 const LINKS = [
   { id: 'models', label: 'Models', detail: 'Open /models' },
@@ -113,15 +116,13 @@ function reviewedPath(path: string): string {
   const numeric = path !== path.normalize('NFKC');
   return flowLine(
     chars
-      .map((char, index) =>
-        escapeReviewCharacter(
-          char,
-          char === ' ' && (index === chars.length - 1 || chars[index + 1] === '/'),
-          numeric,
-          chars[index - 1],
-          chars[index + 1],
-        ),
-      )
+      .map((char, index) => {
+        // Encode key brackets, separators and spaces before the renderer normalizes them.
+        const point = char.codePointAt(0);
+        if (point !== undefined && '[]<> ·'.includes(char))
+          return `<U+${point.toString(16).toUpperCase().padStart(4, '0')}>`;
+        return escapeReviewCharacter(char, false, numeric, chars[index - 1], chars[index + 1]);
+      })
       .join(''),
   );
 }
@@ -244,6 +245,7 @@ export function openOperatorSettings(
   let draft: Draft | undefined;
   let pending: PendingSave | undefined;
   let pendingRestore: PreparedPreferenceRestore | undefined;
+  let restorePreparation: symbol | undefined;
   let searchedFrom = 0;
   const config = (): GlobalConfig => loaded?.globalConfig ?? {};
 
@@ -413,9 +415,14 @@ export function openOperatorSettings(
           {
             id: 'restore',
             label: RESTORE,
-            detail:
-              loaded === undefined ? 'Repair the operator config first.' : 'Review saved settings',
-            enabled: loaded !== undefined,
+            detail: process.platform === 'win32' ? 'Unavailable' : 'Review saved settings',
+            enabled: loaded !== undefined && process.platform !== 'win32',
+            reason:
+              process.platform === 'win32'
+                ? RESTORE_UNAVAILABLE
+                : loaded === undefined
+                  ? 'Repair the operator config first.'
+                  : undefined,
             effect: 'Remove saved values for editable settings and keep a recovery copy.',
             enterVerb: 'review',
           },
@@ -541,13 +548,13 @@ export function openOperatorSettings(
   };
 
   const openRestore = (context: PopupContext): void => {
-    if (maintenance === undefined || loaded === undefined) return;
-    try {
+    if (maintenance === undefined || loaded === undefined || process.platform === 'win32') return;
+    const showPreview = () => {
       assertAdmitting(context);
       const prepared = port.prepareRestore();
       if (prepared.removals.length === 0) {
         showReceipt(context, [
-          'Editable preferences already use their defaults.',
+          'No saved editable preferences to restore.',
           ...pathLines(port.target),
         ]);
         return;
@@ -556,11 +563,21 @@ export function openOperatorSettings(
       const lines = prepared.removals.flatMap(({ row, previous, effective, source }) => {
         const after = source === 'Default' ? effective : row.default;
         const effect = settingEffect(settingId(row), previous, after);
+        const limitWarning =
+          row.kind !== 'count' || row.chatLimit === undefined
+            ? undefined
+            : row.default === undefined &&
+                (port.activeMode?.() ?? loaded?.config.chat.defaultMode) === 'auto'
+              ? 'In Auto, this removes the operator stop wherever a repository or agent does not set a limit.'
+              : typeof after === 'number' && typeof previous === 'number' && after < previous
+                ? LOW_LIMIT
+                : undefined;
         return [
           `${row.label}: ${valueLabel(row, previous)} → ${valueLabel(row, effective)} (${source})`,
           timing(row),
           ...(source === 'Default' ? [] : [`Operator fallback: ${valueLabel(row, row.default)}.`]),
           ...(effect === undefined ? [] : [effect]),
+          ...(limitWarning === undefined ? [] : [limitWarning]),
         ];
       });
       context.setContent(
@@ -569,8 +586,9 @@ export function openOperatorSettings(
           ...report([
             'Restore saved values to their defaults?',
             'Operator config',
-            ...pathLines(port.target),
-            'A private recovery copy keeps the original file.',
+            ...pathLines(prepared.target ?? port.target),
+            'The updated file is owner-only.',
+            'A private recovery copy keeps the original file on disk.',
             ...(prepared.reformats === true
               ? ['Comments and ordering can change in the updated file.']
               : []),
@@ -582,6 +600,33 @@ export function openOperatorSettings(
         'review reset',
       );
       context.goToStep(restore);
+    };
+    try {
+      const ready = preparePermissionState();
+      if (ready === undefined) {
+        showPreview();
+        return;
+      }
+      const ticket = Symbol();
+      restorePreparation = ticket;
+      context.setContent(
+        restore,
+        { kind: 'loading', what: 'Checking private recovery support' },
+        [],
+        false,
+      );
+      context.goToStep(restore);
+      startPopupWork(
+        request.port.workOwner,
+        async () => {
+          await ready;
+          if (restorePreparation === ticket && !context.signal.aborted) showPreview();
+        },
+        (cause) => {
+          if (restorePreparation === ticket && !context.signal.aborted)
+            showReceipt(context, [saveError(cause)]);
+        },
+      );
     } catch (cause) {
       showReceipt(context, [saveError(cause)]);
     }
@@ -599,7 +644,7 @@ export function openOperatorSettings(
         label,
         `Applied ${new Date().toISOString()}`,
         'Operator config',
-        ...pathLines(port.target),
+        ...pathLines(prepared.target ?? port.target),
         ...(recoveryPath === undefined
           ? []
           : ['Original file · recovery copy', ...pathLines(recoveryPath)]),
@@ -608,7 +653,16 @@ export function openOperatorSettings(
       ]);
     } catch (cause) {
       read(context);
-      showReceipt(context, [saveError(cause)]);
+      showReceipt(
+        context,
+        cause instanceof RetainedConfigRecoveryError
+          ? [
+              saveError(cause.failure),
+              'Original file · recovery copy',
+              ...pathLines(cause.recoveryPath),
+            ]
+          : [saveError(cause)],
+      );
     }
   };
 
@@ -848,7 +902,10 @@ export function openOperatorSettings(
           publish(context, save.draft, save.prepared);
       },
       stepChanged: (context, from) => {
-        if (from === restore) pendingRestore = undefined;
+        if (from === restore) {
+          restorePreparation = undefined;
+          pendingRestore = undefined;
+        }
         if (pending?.draft.steps.confirm === from) pending = undefined;
         if (from === 1 && searchedFrom !== 0) context.goToStep(searchedFrom);
       },

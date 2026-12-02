@@ -56,6 +56,9 @@ preferences**. Scroll through all changes, press `Enter`, then confirm with `Ctr
 The preview shows what the next chat uses in the current project, including any repository turn
 limit that still applies. Startup model and mode choices, credential and permission data,
 file-only preferences, and repository files are outside this action's scope.
+The reset publishes an owner-only config and requires an operator-owned, writable file in a
+trusted directory. The bulk action is unavailable on Windows, where this writer cannot verify
+durable private recovery publication. Individual editors remain available.
 
 The result shows where Relavium kept the original configuration bytes under
 `~/.relavium/settings-recovery/`. To recover those settings, use the copy identified in the result,

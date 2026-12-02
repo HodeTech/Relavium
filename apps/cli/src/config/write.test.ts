@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,10 +16,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { GlobalConfigSchema, type GlobalConfig } from '@relavium/shared';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 
 import { ConfigError } from './errors.js';
 import { loadConfigFile, MAX_CONFIG_BYTES } from './load.js';
+import { RetainedConfigRecoveryError } from './recovery.js';
 import {
   globalConfigPath,
   prepareDefaultChatMode,
@@ -41,6 +46,7 @@ function readBack(home: string): GlobalConfig | undefined {
 
 describe('writeGlobalDefaultModel', () => {
   let home: string;
+  beforeAll(preparePermissionState);
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'relavium-write-'));
   });
@@ -262,76 +268,129 @@ describe('writeGlobalDefaultModel', () => {
     expect(readBack(home)).toBeUndefined();
   });
 
-  it('restores only editable preferences and preserves the exact input in protected operator storage', () => {
-    const configPath = join(home, 'operator.toml');
-    const original =
-      '# Keep my comment\r\n[preferences]\r\nmax_turns = 40\r\nmouse = false\r\ndefault_mode = "ask"\r\n' +
-      'default_model = "keep-me"\r\n[instructions]\r\nenabled = false\r\nextra_files = ["guide.md"]\r\n';
-    writeFileSync(configPath, original);
-    const prepared = preparePreferenceRestore({ cwd: home, home, configPath });
-    expect(prepared.removals.map(({ row }) => row.name)).toEqual(['max_turns', 'mouse', 'enabled']);
-    expect(readdirSync(home)).toEqual(['operator.toml']);
-    const { recoveryPath } = prepared.publish();
-    expect(recoveryPath).toBeDefined();
-    if (recoveryPath === undefined) throw new Error('Expected a recovery copy');
-    expect(readFileSync(recoveryPath, 'utf8')).toBe(original);
-    if (process.platform !== 'win32') expect(statSync(recoveryPath).mode & 0o777).toBe(0o600);
-    expect(loadConfigFile(configPath, GlobalConfigSchema)).toEqual({
-      preferences: { default_mode: 'ask', default_model: 'keep-me' },
-      instructions: { extra_files: ['guide.md'] },
-    });
-    const noChange = preparePreferenceRestore({ cwd: home, home, configPath });
-    expect(noChange.removals).toEqual([]);
-    expect(noChange.publish().recoveryPath).toBeUndefined();
-    expect(readdirSync(join(home, '.relavium', 'settings-recovery'))).toHaveLength(1);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'restores only editable preferences and preserves the exact input in protected operator storage',
+    () => {
+      const configPath = join(home, 'operator.toml');
+      const original =
+        '# Keep my comment\r\n[preferences]\r\nmax_turns = 40\r\nmouse = false\r\ndefault_mode = "ask"\r\n' +
+        'default_model = "keep-me"\r\n[instructions]\r\nenabled = false\r\nextra_files = ["guide.md"]\r\n';
+      writeFileSync(configPath, original);
+      const prepared = preparePreferenceRestore({ cwd: home, home, configPath });
+      expect(prepared.removals.map(({ row }) => row.name)).toEqual([
+        'max_turns',
+        'mouse',
+        'enabled',
+      ]);
+      expect(readdirSync(home)).toEqual(['operator.toml']);
+      const { recoveryPath } = prepared.publish();
+      expect(recoveryPath).toBeDefined();
+      if (recoveryPath === undefined) throw new Error('Expected a recovery copy');
+      expect(readFileSync(recoveryPath, 'utf8')).toBe(original);
+      if (process.platform !== 'win32') expect(statSync(recoveryPath).mode & 0o777).toBe(0o600);
+      expect(loadConfigFile(configPath, GlobalConfigSchema)).toEqual({
+        preferences: { default_mode: 'ask', default_model: 'keep-me' },
+        instructions: { extra_files: ['guide.md'] },
+      });
+      const noChange = preparePreferenceRestore({ cwd: home, home, configPath });
+      expect(noChange.removals).toEqual([]);
+      expect(noChange.publish().recoveryPath).toBeUndefined();
+      expect(readdirSync(join(home, '.relavium', 'settings-recovery'))).toHaveLength(1);
+    },
+  );
 
-  it('rechecks the file after creating the recovery copy and retains the original bytes', () => {
-    const target = join(home, 'operator.toml');
-    const original = '[preferences]\nmax_turns = 40\n';
-    const edited = '[preferences]\nmax_turns = 50\n';
-    writeFileSync(target, original);
-    const prepared = preparePreferenceRestore({ cwd: home, home, configPath: target });
-    const recovery = join(home, '.relavium', 'settings-recovery');
-    expect(() =>
-      prepared.publish(() => {
-        if (existsSync(recovery)) writeFileSync(target, edited);
-      }),
-    ).toThrow('changed before writing');
-    expect(readFileSync(target, 'utf8')).toBe(edited);
-    const copies = readdirSync(recovery);
-    expect(copies).toHaveLength(1);
-    expect(readFileSync(join(recovery, copies[0] ?? ''), 'utf8')).toBe(original);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'rechecks the file after creating the recovery copy and retains the original bytes',
+    () => {
+      const target = join(home, 'operator.toml');
+      const original = '[preferences]\nmax_turns = 40\n';
+      const edited = '[preferences]\nmax_turns = 50\n';
+      writeFileSync(target, original);
+      const prepared = preparePreferenceRestore({ cwd: home, home, configPath: target });
+      const recovery = join(home, '.relavium', 'settings-recovery');
+      expect(() =>
+        prepared.publish(() => {
+          if (existsSync(recovery)) writeFileSync(target, edited);
+        }),
+      ).toThrow(RetainedConfigRecoveryError);
+      expect(readFileSync(target, 'utf8')).toBe(edited);
+      const copies = readdirSync(recovery);
+      expect(copies).toHaveLength(1);
+      expect(readFileSync(join(recovery, copies[0] ?? ''), 'utf8')).toBe(original);
+    },
+  );
 
-  it('refuses the reset when the private recovery directory is unusable', () => {
-    const target = join(home, 'operator.toml');
-    mkdirSync(join(home, '.relavium'));
-    const blocker = join(home, '.relavium', 'settings-recovery');
-    writeFileSync(blocker, 'keep');
-    const original = '[preferences]\nmouse = false\n';
-    writeFileSync(target, original);
-    const prepared = preparePreferenceRestore({ cwd: home, home, configPath: target });
-    expect(() => prepared.publish()).toThrow('Could not verify a private recovery copy');
-    expect(readFileSync(target, 'utf8')).toBe(original);
-    expect(readFileSync(blocker, 'utf8')).toBe('keep');
-    expect(readdirSync(home).sort()).toEqual(['.relavium', 'operator.toml']);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'refuses the reset when the private recovery directory is unusable',
+    () => {
+      const target = join(home, 'operator.toml');
+      mkdirSync(join(home, '.relavium'));
+      const blocker = join(home, '.relavium', 'settings-recovery');
+      writeFileSync(blocker, 'keep');
+      const original = '[preferences]\nmouse = false\n';
+      writeFileSync(target, original);
+      const prepared = preparePreferenceRestore({ cwd: home, home, configPath: target });
+      expect(() => prepared.publish()).toThrow('Could not verify a private recovery copy');
+      expect(readFileSync(target, 'utf8')).toBe(original);
+      expect(readFileSync(blocker, 'utf8')).toBe('keep');
+      expect(readdirSync(home).sort()).toEqual(['.relavium', 'operator.toml']);
+    },
+  );
 
-  it('binds the effective repository cap to the reviewed result', () => {
-    const cwd = join(home, 'project');
-    const configPath = join(home, 'operator.toml');
-    mkdirSync(join(cwd, '.relavium'), { recursive: true });
-    const workspace = join(cwd, '.relavium', 'workspace.toml');
-    writeFileSync(workspace, '[chat]\nmax_turns = 10\n');
-    writeFileSync(configPath, '[preferences]\nmax_turns = 20\n');
-    const prepared = preparePreferenceRestore({ cwd, home, configPath });
-    expect(prepared.removals).toMatchObject([{ previous: 20, effective: 10, source: 'Workspace' }]);
-    writeFileSync(workspace, '[chat]\nmax_turns = 11\n');
-    expect(() => prepared.publish()).toThrow('Repository settings changed');
-    expect(readFileSync(configPath, 'utf8')).toContain('max_turns = 20');
-    expect(existsSync(join(home, '.relavium', 'settings-recovery'))).toBe(false);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'binds the effective repository cap to the reviewed result',
+    () => {
+      const cwd = join(home, 'project');
+      const configPath = join(home, 'operator.toml');
+      mkdirSync(join(cwd, '.relavium'), { recursive: true });
+      const workspace = join(cwd, '.relavium', 'workspace.toml');
+      writeFileSync(workspace, '[chat]\nmax_turns = 10\n');
+      writeFileSync(configPath, '[preferences]\nmax_turns = 20\n');
+      const prepared = preparePreferenceRestore({ cwd, home, configPath });
+      expect(prepared.removals).toMatchObject([
+        { previous: 20, effective: 10, source: 'Workspace' },
+      ]);
+      writeFileSync(workspace, '[chat]\nmax_turns = 11\n');
+      expect(() => prepared.publish()).toThrow('Repository settings changed');
+      expect(readFileSync(configPath, 'utf8')).toContain('max_turns = 20');
+      expect(existsSync(join(home, '.relavium', 'settings-recovery'))).toBe(false);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'refuses a read-only file even when its directory is writable',
+    () => {
+      const configPath = join(home, 'operator.toml');
+      const original = '[preferences]\nmouse = false\n';
+      writeFileSync(configPath, original);
+      chmodSync(configPath, 0o400);
+      expect(() => preparePreferenceRestore({ cwd: home, home, configPath })).toThrow(
+        'No preferences were reset',
+      );
+      expect(readFileSync(configPath, 'utf8')).toBe(original);
+      expect(readdirSync(home)).toEqual(['operator.toml']);
+    },
+  );
+
+  it.skipIf(process.platform !== 'darwin')(
+    'refuses recovery storage that could grant access through an inherited ACL',
+    () => {
+      const configPath = join(home, 'operator.toml');
+      const original = '[preferences]\nmouse = false\n';
+      writeFileSync(configPath, original);
+      const directory = join(home, '.relavium', 'settings-recovery');
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+      execFileSync('/bin/chmod', [
+        '+a',
+        'everyone allow read,execute,file_inherit,directory_inherit',
+        directory,
+      ]);
+      const prepared = preparePreferenceRestore({ cwd: home, home, configPath });
+      expect(() => prepared.publish()).toThrow('Could not verify a private recovery copy');
+      expect(readFileSync(configPath, 'utf8')).toBe(original);
+      expect(readdirSync(directory)).toEqual([]);
+    },
+  );
 
   it('reports repository observations without treating a refused proposal as a read fault', () => {
     const cwd = join(home, 'project');
