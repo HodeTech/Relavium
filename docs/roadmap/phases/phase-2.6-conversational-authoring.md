@@ -857,6 +857,8 @@ the security review is the gate.
 
 ### 2.6.L — `/settings`, the theme system, and localization
 
+> **D102 (2026-12-02).** The [Unit 10 popup](mvp-5/unit-10-settings.md) owns the single `/settings` entry point under [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md). This workstream extends that popup for its later preferences.
+
 The personalization arm: a settings surface over an extended config-write contract, a real theme system,
 and the first localized agentic CLI (a genuine differentiator — competitor i18n is white space).
 

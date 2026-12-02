@@ -120,3 +120,5 @@ The settings integration exercises all three rows, toggling and value validation
 an inherited effective limit, the invocation's `--config` target, and a failed
 write. It uses the host's existing configuration-write disclosure and terminal
 input rules.
+
+> Amended 2026-12-02 by [ADR-0172](0172-settings-edits-operator-preferences-one-row-at-a-time.md). Unit 10 owns the common settings popup and supplies an editor for the separate no-progress correction count. The three optional counts keep this decision’s defaults and precedence.

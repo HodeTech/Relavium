@@ -191,3 +191,5 @@ future feature, deferral or claim of merge-commit execution.
 > Note 2026-11-19 (decided; the store is built in MVP-4 step 3) ([ADR-0118](0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §2): remembered command grants are **not** a write target of this primitive. A last-writer-wins read-modify-write could resurrect a revoked grant and a malformed section would break every command's config load, so they use the append-only protocol of ADR-0084 in `~/.relavium/command-grants.ndjson`.
 
 > Implemented 2026-11-19 (MVP-4 steps 3 and 4): the store is `apps/cli/src/permissions/command-grants.ts`, and Remember writes to it from the command card. See [command-permissions.md](../reference/cli/command-permissions.md).
+
+> Amended 2026-12-02 by [ADR-0172](0172-settings-edits-operator-preferences-one-row-at-a-time.md). Unit 10 extends closed setters to the selected operator fields and adds conditional publication to the shared writer. The write contract retains strict round-trip validation, final symlink refusal and qualified durability.

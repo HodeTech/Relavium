@@ -99,7 +99,7 @@ MVP-5 is in progress on `development`. Units 1 through 7 passed local acceptance
 [Unit 7 acceptance log](docs/roadmap/phases/mvp-5/implementation-log.md#u7-local-acceptance)
 records the terminal key decision, performance and independent reviews. Unit 8 implementation
 closed under [ADR-0168](docs/decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md).
-Platform qualification governs automatic confinement activation. The
+Platform qualification governs automatic confinement activation. D102 adds [Unit 10 operator settings](docs/roadmap/phases/mvp-5/unit-10-settings.md) before Unit 9. The
 [MVP-5 plan](docs/roadmap/phases/mvp-5.md) owns the Unit 9 design and acceptance gates.
 
 Two rules shape every MVP increment. Step 9a.1's interim release guard (on `main` since PR #96) refuses any npm

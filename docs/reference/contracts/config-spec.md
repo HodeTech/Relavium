@@ -417,7 +417,7 @@ configured hard cap takes priority. One-shot `agent run` and workflow agent
 nodes use the authored tool-round limit and retain the engine's correction
 policy.
 
-The preference writer for `/settings` edits global operator preferences. Off removes
+The accepted preference writer for `/settings` edits the three global operator turn-count preferences ([ADR-0171](../../decisions/0171-agent-turn-limits-are-opt-in.md)). [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md) owns the approved popup integration and its publication checks. Off removes
 the selected preference, allowing any repository or agent value to apply.
 The editor shows each allowed range and can display a recommended value when
 enabling a setting. Settings take effect after config reload for a new or
@@ -904,9 +904,7 @@ chat limits; it gets its own bounds data in `@relavium/shared` and a resolver of
   (an ephemeral model choice that does not write `[preferences].default_model`), `--trust-instructions`, `--no-instructions`
   and `-p`/`--print`. Their grammar, conflicts and exit codes are in the MVP-5 sections of
   [commands.md](../cli/commands.md); no environment variable sets any key on this page.
-- **No typed setter.** MVP-5 adds no closed setter for these keys: they are hand-edited like the four chat limits
-  (`proposed — OD-CFG3`). The existing typed setters rewrite the file through the strict schema, so they keep every key above
-  and still drop comments and key order, as [ADR-0063](../../decisions/0063-cli-config-write-contract.md) states.
+- **Typed setters.** ADR-0171 supplies the writer for the three optional turn counts. The accepted [Unit 10 plan](../../roadmap/phases/mvp-5/unit-10-settings.md) specifies which additional settings receive typed writes and which stay file-only. The shared path preserves other values through the strict schema.
 
 ### Compatibility and rollback
 
@@ -925,7 +923,7 @@ ones that need the maintainer are also in [Awaiting the maintainer](../../roadma
 |---|---|---|
 | `OD-CFG1` | Are the numeric bounds marked **†** right? | They are proposals reconciled with the ADRs and unit plans; the owning unit confirms each, and the *defaults* are decided |
 | `OD-CFG2` | What shape may `verify_scripts` and `extra_files` entries take? | `verify_scripts`: at most 32 names matching `^[A-Za-z0-9][A-Za-z0-9:_.-]{0,63}$`, `[]` valid; `extra_files`: at most 8 relative POSIX names of 1 to 128 characters (the shapes in the tables above) |
-| `OD-CFG3` | Do these keys get a typed setter? | No: they are hand-edited like the four chat limits |
+| `OD-CFG3` | Do these keys get a typed setter? | Settled by [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md) and its Unit 10 registry |
 | `OD-CFG4` | What are the code and the text of the lower-only error? | `invalid_invocation`, exit `2`, mirroring the chat limits |
 | `OD-CFG5` | Do scoped rules get their own switch? | No: `[instructions].enabled = false` also removes the `rules` section, until the unit-5 design review says otherwise |
 | `OD-CFG6` | Do the reviewer's `shadow` value and `max_calls_per_session` stay? | Yes, as drafting-pass additions the maintainer may strike |
