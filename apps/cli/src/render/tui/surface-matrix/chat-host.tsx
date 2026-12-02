@@ -128,7 +128,7 @@ export function mountStandaloneChat(
     <ChatApp
       store={store}
       onSubmit={(message, _display, _source, admit) => {
-        if (admit?.commit() === false) return Promise.resolve();
+        if (admit !== undefined && (!admit.begin() || !admit.commit())) return Promise.resolve();
         submitted.push(message);
         return setup.afterSubmit?.(message) ?? Promise.resolve();
       }}
@@ -217,7 +217,8 @@ export async function mountHostedChat(
           store,
           sessionId: 'matrix-session',
           processLine: (line, _display, _source, admit) => {
-            if (admit?.commit() === false) return Promise.resolve();
+            if (admit !== undefined && (!admit.begin() || !admit.commit()))
+              return Promise.resolve();
             submitted.push(line);
             return setup.afterSubmit?.(line) ?? Promise.resolve();
           },

@@ -14,14 +14,20 @@ import { CHAT_KEYS, type ChatKeyPress } from './chat-keys.js';
 import { CHAT_HEADER_ROWS } from './chat-layout.js';
 import { chatGrid } from './chat-grid.js';
 import { queueDraft } from './queue-host.js';
-import { pauseQueue, removeQueuedHead } from './type-ahead-queue.js';
+import {
+  claimQueued,
+  pauseQueue,
+  removeQueuedHead,
+  settleQueueTurn,
+  stopAndContinueQueue,
+} from './type-ahead-queue.js';
 import {
   mountHostedChat,
   mountStandaloneChat,
   type ChatMount,
 } from './surface-matrix/chat-host.js';
 import { testReportPopup } from './surface-matrix/popup-fixture.js';
-import type { Variant } from './surface-matrix/variants.js';
+import { cellsOf, type Variant } from './surface-matrix/variants.js';
 import type { SessionViewSeed } from './session-view-model.js';
 import type { ClipboardWriter } from '../clipboard.js';
 
@@ -253,6 +259,30 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
       stopReason,
       tokensUsed: { input: 0, output: 0 },
     });
+
+  it.each(cellsOf(({ size }) => size.rows >= 24))(
+    'keeps the waiting status and auto disclosure together in $renderer color=$color $size.cols×$size.rows',
+    async (variant) => {
+      const { m } = await mount(host, variant);
+      try {
+        m.store.setMode('auto');
+        queueDraft(m.store, 'first pending', [], true);
+        queueDraft(m.store, 'second pending', [], true);
+        m.store.updateQueue(stopAndContinueQueue);
+        await vi.waitFor(() => {
+          expect(m.text()).toContain('continuing after stop');
+          expect(m.text()).toMatch(/auto (unasked|can continue without asking)/u);
+        });
+        m.store.updateQueue((queue) => claimQueued(settleQueueTurn(queue, true), false));
+        await vi.waitFor(() => {
+          expect(m.text()).toContain('preparing to send');
+          expect(m.text()).toMatch(/auto (unasked|can continue without asking)/u);
+        });
+      } finally {
+        m.unmount();
+      }
+    },
+  );
 
   it.each(['alt', 'inline'] as const)(
     'sends one turn with all waiting messages after the composer stop in %s',

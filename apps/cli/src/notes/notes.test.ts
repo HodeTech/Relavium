@@ -74,6 +74,24 @@ function propose(notes: ChatNotes, input = proposal) {
 }
 
 describe('Notes storage and session policy', () => {
+  it('uses queued quote sources only after their request dispatches', () => {
+    const notes = fixture().open();
+    notes.setMode('auto');
+    const sources = [{ text: preference }, { text: 'Please keep the release notes brief.' }];
+    const refused = notes.stageSubmitted(sources, () => false);
+    expect(propose(notes)).toBe('no_match');
+    refused();
+    let sent = false;
+    const confirmed = notes.stageSubmitted(sources, () => sent);
+    try {
+      expect(propose(notes)).toBe('no_match');
+      sent = true;
+      expect(propose(notes)).toBe('saved');
+    } finally {
+      confirmed();
+    }
+  });
+
   it('leaves the home untouched on a read and makes a new typed note available to the following request', () => {
     const { home, open } = fixture();
     const notes = open();

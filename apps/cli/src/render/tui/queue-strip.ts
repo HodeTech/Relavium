@@ -59,13 +59,19 @@ export function queueStripRows(
           : undefined;
   const waiting = `${count} message${count === 1 ? '' : 's'} waiting`;
   const base = status === undefined ? waiting : `${waiting} · ${status}`;
+  const compact = status === undefined ? `${count} waiting` : `${count} waiting · ${status}`;
   let title = base;
   if (auto && (!queue.paused || queue.continueAfterStop)) {
     const autoState = `${base} · auto can continue without asking`;
-    title = displayWidth(autoState) <= columns ? autoState : `${count} waiting · auto unasked`;
+    title = displayWidth(autoState) <= columns ? autoState : `${compact} · auto unasked`;
   } else if (auto && queue.paused) {
     const resumed = `${base} · resume can run unasked`;
-    title = displayWidth(resumed) <= columns ? resumed : `${count} paused · resume unasked`;
+    title =
+      displayWidth(resumed) <= columns
+        ? resumed
+        : queue.release === undefined
+          ? `${count} paused · resume unasked`
+          : `${compact} · auto unasked`;
   }
   const rows = [clipLine(title, columns)];
   const preview = (index: number): string => {

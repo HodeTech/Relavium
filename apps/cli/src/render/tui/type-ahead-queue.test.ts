@@ -11,10 +11,11 @@ import type { SubmittedNoteSource } from '../../notes/quote-sources.js';
 import { queueStripRows } from './queue-strip.js';
 import { INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
 import {
+  beginQueuedTurn,
   claimQueued,
-  completeQueued,
   EMPTY_QUEUE,
   enqueueDraft,
+  finishQueuedTurn,
   pauseQueue,
   settleQueueHostWork,
   settleQueueTurn,
@@ -55,7 +56,14 @@ describe('type-ahead ownership', () => {
     if (release === undefined) throw new Error('Missing claim');
     const withArrival = add(claimed, 'later');
     expect(takeBackQueued(withArrival)?.message.text).toBe('later');
-    const delivered = completeQueued(withArrival, release, true);
+    const opening = beginQueuedTurn(withArrival, release);
+    expect(opening.items.map((item) => item.text)).toEqual(['later']);
+    expect(finishQueuedTurn(opening, release, false).items.map((item) => item.text)).toEqual([
+      'first',
+      'second',
+      'later',
+    ]);
+    const delivered = finishQueuedTurn(opening, release, true);
     expect(delivered.items.map((item) => item.text)).toEqual(['later']);
     expect(claimQueued(delivered, false)).toBe(delivered);
     expect(claimQueued(settleQueueTurn(delivered, true), false).release?.messages).toEqual(
@@ -72,12 +80,12 @@ describe('type-ahead ownership', () => {
     const release = claim.release;
     if (release === undefined) throw new Error('Missing claim');
     expect(settleQueueHostWork(claim)).toBe(claim);
-    const refused = completeQueued(claim, release, false);
+    const refused = finishQueuedTurn(claim, release, false);
     expect(refused).toEqual(paused);
-    expect(completeQueued(pauseQueue(claim), release, true)).toEqual(paused);
+    expect(finishQueuedTurn(pauseQueue(claim), release, true)).toEqual(paused);
     const retry = claimQueued(refused, true);
-    expect(completeQueued(retry, release, true)).toBe(retry);
-    expect(completeQueued(claim, release, true)).toBe(EMPTY_QUEUE);
+    expect(finishQueuedTurn(retry, release, true)).toBe(retry);
+    expect(finishQueuedTurn(beginQueuedTurn(claim, release), release, true)).toBe(EMPTY_QUEUE);
   });
 
   it('invalidates stale clean evidence for unrelated host work and restores the last draft', () => {
@@ -121,9 +129,18 @@ describe('type-ahead ownership', () => {
     expect(enqueueDraft(claimQueued(full, true), 'add @file', [attachment], true)).toBe(
       'attachment-limit',
     );
-    expect(enqueueDraft(full, 'one more text message', [], true)).toMatchObject({
-      items: expect.arrayContaining([expect.objectContaining({ text: 'one more text message' })]),
-    });
+    const claimed = claimQueued(full, true);
+    if (claimed.release === undefined) throw new Error('Missing claim');
+    const opening = beginQueuedTurn(claimed, claimed.release);
+    expect(enqueueDraft(opening, 'add @file', [attachment], true)).toBe('opening-turn');
+    expect(finishQueuedTurn(opening, claimed.release, false)).toEqual(pauseQueue(full));
+    const withText = enqueueDraft(full, 'one more text message', [], true);
+    if (typeof withText === 'string') throw new Error(withText);
+    expect(withText.items.map(({ text }) => text)).toEqual([
+      'review @file',
+      'compare @file',
+      'one more text message',
+    ]);
   });
 
   it('retains a reference and checks current canonical provenance before use', async () => {
@@ -283,6 +300,8 @@ describe('type-ahead ownership', () => {
           _source: SubmittedNoteSource | undefined,
           admit: QueuedTurnAdmission,
         ) => {
+          expect(admit.begin()).toBe(true);
+          expect(admit.begin()).toBe(false);
           expect(admit.commit()).toBe(true);
           expect(admit.commit()).toBe(false);
           return Promise.resolve();
@@ -314,6 +333,9 @@ describe('type-ahead ownership', () => {
       expect(onError).not.toHaveBeenCalled();
       if (!valid) {
         expect(store.getSnapshot().queue).toEqual(pauseQueue(last));
+        expect(store.getSnapshot().state.warnings).toContain(
+          'Could not recheck a file in the latest waiting message · take back to edit',
+        );
         expect(submit).not.toHaveBeenCalled();
         expect(recordHistory).not.toHaveBeenCalled();
         return;

@@ -279,6 +279,8 @@ export interface ChatStoreController extends ChatStore {
   apply: (event: SessionStreamHandleEvent) => void;
   /** Add the user's typed text as a transcript entry (REPL submit) — flushes immediately. */
   appendUser: (text: string) => void;
+  /** Observe a queued request before its events are rendered. */
+  observeQueuedTurn: (observe: () => void) => () => void;
   /**
    * Surface a one-line note in the ⚠ warnings channel — sanitized, flushes. By default (`turn`) it answers a gesture the person made (an attachment cut
    * to fit, a refused mention or command) and is consumed when the next message is sent; `session` is for a fact about the session itself that a
@@ -422,6 +424,7 @@ export function createChatStore(
   let state = initialSessionViewState(seed, transcriptBound);
   let queue = EMPTY_QUEUE;
   let turnStopRequested = false;
+  let observeQueuedTurn: (() => void) | undefined;
   let queueControls: QueueControls | undefined;
   let queueFrame:
     | {
@@ -1434,6 +1437,7 @@ export function createChatStore(
     },
     getSnapshot: () => snapshot,
     apply: (event) => {
+      observeQueuedTurn?.();
       const next = reduceSessionEvent(state, event);
       const fresh =
         state.lastSequenceNumber === undefined || event.sequenceNumber > state.lastSequenceNumber;
@@ -1498,6 +1502,12 @@ export function createChatStore(
     appendUser: (text) => {
       state = appendUserMessage(state, text);
       flush();
+    },
+    observeQueuedTurn: (observe) => {
+      observeQueuedTurn = observe;
+      return () => {
+        if (observeQueuedTurn === observe) observeQueuedTurn = undefined;
+      };
     },
     note: (message, lifetime) => {
       // sanitized — a config-derived note can't inject ANSI — and through the screen's filter, as every drawn row of text that is not the host's own

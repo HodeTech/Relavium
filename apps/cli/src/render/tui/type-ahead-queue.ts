@@ -35,6 +35,8 @@ export interface QueueState {
   readonly eligible: boolean;
   readonly continueAfterStop?: true;
   readonly release?: Release;
+  /** The current user turn is opening. Keep its drafts until the provider request starts. */
+  readonly opening?: Release;
 }
 
 export const EMPTY_QUEUE: QueueState = Object.freeze({
@@ -53,6 +55,7 @@ export type QueueRefusal =
   | 'too-long'
   | 'total-limit'
   | 'attachment-limit'
+  | 'opening-turn'
   | 'file-reference';
 
 export const QUEUE_NOTICE: Readonly<Record<QueueRefusal, string>> = {
@@ -61,6 +64,7 @@ export const QUEUE_NOTICE: Readonly<Record<QueueRefusal, string>> = {
   'too-long': 'That message is too long to queue · 64 KiB at most',
   'total-limit': 'The queue is at its size limit · take one back first',
   'attachment-limit': `Waiting messages can carry up to ${MAX_PENDING_ATTACHMENTS} attachments · take one back first`,
+  'opening-turn': 'Waiting for the current turn to send · draft kept',
   'file-reference': 'Could not verify a file attachment · select it again before queuing',
 };
 
@@ -90,12 +94,16 @@ export function enqueueDraft(
   const line = text.trim();
   if (line.length === 0) return state;
   if (line.startsWith('/') || line.startsWith('!')) return 'not-plain';
-  if (state.items.length >= QUEUE_MAX_MESSAGES) return 'full';
-  const attachmentCount = state.items.reduce(
+  const retained =
+    state.opening === undefined ? state.items : [...state.opening.messages, ...state.items];
+  const whileOpening = state.opening !== undefined && state.items.length === 0;
+  if (retained.length >= QUEUE_MAX_MESSAGES) return whileOpening ? 'opening-turn' : 'full';
+  const attachmentCount = retained.reduce(
     (count, item) => count + item.attachments.length,
     attachments.length,
   );
-  if (attachmentCount > MAX_PENDING_ATTACHMENTS) return 'attachment-limit';
+  if (attachmentCount > MAX_PENDING_ATTACHMENTS)
+    return whileOpening ? 'opening-turn' : 'attachment-limit';
   const refs: QueuedAttachment[] = [];
   for (const attachment of attachments) {
     if (attachment.kind === 'command') {
@@ -112,16 +120,27 @@ export function enqueueDraft(
   }
   const bytes = refs.reduce((total, item) => total + attachmentBytes(item), textBytes(text));
   if (bytes > MAX_MESSAGE_BYTES) return 'too-long';
-  if (state.items.reduce((total, item) => total + item.bytes, bytes) > MAX_QUEUE_BYTES)
-    return 'total-limit';
+  if (retained.reduce((total, item) => total + item.bytes, bytes) > MAX_QUEUE_BYTES)
+    return whileOpening ? 'opening-turn' : 'total-limit';
   return { ...state, items: [...state.items, { text, attachments: refs, noteEligible, bytes }] };
 }
 
 export function pauseQueue(state: QueueState): QueueState {
-  if (state.items.length === 0) return EMPTY_QUEUE;
-  if (state.paused && !state.eligible && !state.continueAfterStop && state.release === undefined)
+  if (state.items.length === 0 && state.opening === undefined) return EMPTY_QUEUE;
+  const paused = state.items.length > 0;
+  if (
+    state.paused === paused &&
+    !state.eligible &&
+    !state.continueAfterStop &&
+    state.release === undefined
+  )
     return state;
-  return { items: state.items, eligible: false, paused: true };
+  return {
+    items: state.items,
+    eligible: false,
+    paused,
+    ...(state.opening === undefined ? {} : { opening: state.opening }),
+  };
 }
 
 export function stopAndContinueQueue(state: QueueState): QueueState {
@@ -136,10 +155,10 @@ export function startQueueWork(state: QueueState): QueueState {
 }
 
 export function settleQueueTurn(state: QueueState, clean: boolean, stopped = false): QueueState {
-  if (state.continueAfterStop && (clean || stopped))
-    return state.items.length === 0
-      ? EMPTY_QUEUE
-      : { items: state.items, paused: false, eligible: true };
+  if (state.continueAfterStop && (clean || stopped)) {
+    const { continueAfterStop, ...pending } = state;
+    return { ...pending, paused: false, eligible: pending.items.length > 0 };
+  }
   if (!clean) return pauseQueue(state);
   return state.paused || state.items.length === 0 ? state : { ...state, eligible: true };
 }
@@ -148,17 +167,29 @@ export function claimQueued(state: QueueState, manual: boolean): QueueState {
   if (
     state.items.length === 0 ||
     state.release !== undefined ||
+    state.opening !== undefined ||
     (!manual && (state.paused || !state.eligible))
   )
     return state;
   return { ...state, eligible: false, release: { messages: state.items } };
 }
 
-export function completeQueued(state: QueueState, release: Release, accepted: boolean): QueueState {
+export function beginQueuedTurn(state: QueueState, release: Release): QueueState {
   if (state.release !== release) return state;
-  if (!accepted) return pauseQueue(state);
-  const items = state.items.slice(release.messages.length);
-  return items.length === 0 ? EMPTY_QUEUE : { items, eligible: false, paused: false };
+  return {
+    items: state.items.slice(release.messages.length),
+    eligible: false,
+    paused: false,
+    opening: release,
+  };
+}
+
+export function finishQueuedTurn(state: QueueState, release: Release, sent: boolean): QueueState {
+  if (state.release === release && !sent) return pauseQueue(state);
+  if (state.opening !== release) return state;
+  const { opening, ...pending } = state;
+  if (!sent) return pauseQueue({ ...pending, items: [...release.messages, ...pending.items] });
+  return pending.items.length === 0 ? EMPTY_QUEUE : pending;
 }
 
 export function hasUnclaimedQueuedDraft(state: QueueState): boolean {
@@ -171,13 +202,16 @@ export function takeBackQueued(
   const message = state.items.at(-1);
   if (message === undefined || !hasUnclaimedQueuedDraft(state)) return undefined;
   const items = state.items.slice(0, -1);
-  return { state: items.length === 0 ? EMPTY_QUEUE : { ...state, items }, message };
+  return {
+    state: items.length === 0 ? pauseQueue({ ...state, items }) : { ...state, items },
+    message,
+  };
 }
 
 export function removeQueuedHead(state: QueueState, expected: QueuedMessage): QueueState {
   if (state.release !== undefined || state.items[0] !== expected) return state;
   const items = state.items.slice(1);
-  return items.length === 0 ? EMPTY_QUEUE : { ...state, items };
+  return items.length === 0 ? pauseQueue({ ...state, items }) : { ...state, items };
 }
 
 /** A shell or compaction alone owns no turn-completion evidence. */

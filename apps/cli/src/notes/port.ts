@@ -30,6 +30,9 @@ import { NotesStore, type NotesSnapshot } from './store.js';
 export class ChatNotes implements NotesSessionPort {
   readonly store: NotesStore;
   readonly #quotes = new NoteQuoteSources();
+  #pendingQuotes:
+    | { readonly sources: readonly SubmittedNoteSource[]; readonly sent: () => boolean }
+    | undefined;
   readonly #text = new NotesTextMemo();
   readonly #config: ResolvedNotesConfig;
   readonly #now: () => number;
@@ -129,6 +132,24 @@ export class ChatNotes implements NotesSessionPort {
       this.#quotes.add('typed', source);
   }
 
+  /** A queued quote becomes evidence when the current user request has been dispatched. */
+  stageSubmitted(sources: readonly SubmittedNoteSource[], sent: () => boolean): () => void {
+    const pending = { sources, sent };
+    this.#pendingQuotes = pending;
+    return () => {
+      if (this.#pendingQuotes !== pending) return;
+      this.#recordSentQuotes();
+      this.#pendingQuotes = undefined;
+    };
+  }
+
+  #recordSentQuotes(): void {
+    const pending = this.#pendingQuotes;
+    if (pending === undefined || !pending.sent()) return;
+    this.#pendingQuotes = undefined;
+    for (const source of pending.sources) this.recordSubmitted(source);
+  }
+
   modelDelegates(): ToolDelegateName[] {
     if (this.#config.indexTokens === 0) return [];
     return this.#config.capture === 'off' ? ['noteRecall'] : ['noteRecall', 'noteProposal'];
@@ -199,6 +220,7 @@ export class ChatNotes implements NotesSessionPort {
 
   #propose(input: NoteProposal): NoteProposalStatus {
     if (hasNoteSecret(input.quote)) return 'secret';
+    this.#recordSentQuotes();
     const verified = verifyNoteQuote(input.quote, this.#quotes.recent());
     if (verified.kind !== 'verified') return verified.kind;
     const content = proposalContent(input.summary, input.body, verified.evidence.text);

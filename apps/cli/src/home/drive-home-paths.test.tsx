@@ -7,12 +7,16 @@ import { createClient, createSessionStore, runMigrations } from '@relavium/db';
 import { createElement } from 'react';
 import { expect, it, vi, type MockInstance } from 'vitest';
 
-import { buildChatSession, type BuiltChatSession } from '../chat/session-host.js';
+import {
+  buildChatSession,
+  type BuildChatSessionOptions,
+  type BuiltChatSession,
+} from '../chat/session-host.js';
 import { scriptedResolver, textTurn } from '../chat/test-support.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { RootApp, type RootAppProps } from '../render/tui/home-app.js';
 import { queueDraft } from '../render/tui/queue-host.js';
-import { pauseQueue } from '../render/tui/type-ahead-queue.js';
+import { pauseQueue, settleQueueTurn } from '../render/tui/type-ahead-queue.js';
 import { mountInk, type InkMount } from '../render/tui/surface-matrix/mount.js';
 import { captureIo } from '../test-support.js';
 import { driveHome } from './drive-home.js';
@@ -60,7 +64,10 @@ interface Host {
   readonly mount: () => InkMount;
 }
 
-async function withHome(use: (host: Host) => Promise<void>): Promise<void> {
+async function withHome(
+  use: (host: Host) => Promise<void>,
+  chat: Partial<BuildChatSessionOptions['chat']> = {},
+): Promise<void> {
   const f = invocationFixture();
   const client = createClient(':memory:');
   runMigrations(client.db);
@@ -90,7 +97,7 @@ async function withHome(use: (host: Host) => Promise<void>): Promise<void> {
     now: () => Date.parse('2026-11-25T00:00:00.000Z'),
     uuid: () => `home-paths-${++id}`,
     buildSession: async (options) => {
-      built = await buildChatSession(options);
+      built = await buildChatSession({ ...options, chat: { ...options.chat, ...chat } });
       policyPushes = vi.spyOn(built.session, 'setTurnPolicy');
       return built;
     },
@@ -212,6 +219,53 @@ it.each([false, true])(
         release();
       }
     });
+  },
+);
+
+it.each(['turn_limit', 'budget_exceeded'] as const)(
+  'retains the whole waiting turn if the real session refuses it with %s',
+  async (code) => {
+    const limited = code === 'turn_limit';
+    await withHome(
+      async (host) => {
+        await startChat(host);
+        const { controller } = host.props;
+        const active = controller.getSnapshot().session;
+        const built = host.built();
+        if (active === undefined || built === undefined) throw new Error('Expected an active chat');
+        const completion = vi.fn();
+        const unsubscribe = built.handle.subscribe((event) => {
+          if (event.type === 'session:turn_completed') completion(event.error?.code);
+        });
+        try {
+          const drafts = limited
+            ? ['prepare the report', 'show only totals']
+            : [
+                'prepare the report ' + 'details '.repeat(7000),
+                'show only totals ' + 'counts '.repeat(8000),
+              ];
+          for (const draft of drafts) expect(queueDraft(active.store, draft, [], true)).toBe(true);
+          const priorRequest = built.session.lastRequestComposition();
+          active.store.updateQueue((queue) => settleQueueTurn(queue, true));
+          await vi.waitFor(() => {
+            expect(completion).toHaveBeenCalledExactlyOnceWith(code);
+            const queue = active.store.getSnapshot().queue;
+            expect(queue.opening).toBeUndefined();
+            expect(queue.paused).toBe(true);
+            expect(queue.items.map(({ text }) => text)).toEqual(drafts);
+          });
+          expect(built.session.lastRequestComposition()).toBe(priorRequest);
+          expect(controller.getSnapshot().historyEntries).toEqual(['hello']);
+          const saved = host.sessions.loadFull(built.sessionId);
+          expect(saved?.messages.filter((message) => message.role === 'user')).toHaveLength(1);
+        } finally {
+          unsubscribe();
+        }
+      },
+      limited
+        ? { maxTurns: 1 }
+        : { maxTokens: 32, maxCostMicrocents: 500_000, onExceed: 'fail', strictCostCap: true },
+    );
   },
 );
 

@@ -3135,20 +3135,44 @@ export function createChatLineHandler(
           else pendingNotices.push(REQUEST_CONTEXT_FAULT_NOTICE);
         }
       }
-      if (cancelled() || (admit !== undefined && !admit.commit())) return;
-      for (const noteSource of admit?.noteSources ?? (source === undefined ? [] : [source])) {
-        built.notes?.recordSubmitted(noteSource);
-      }
-      for (const notice of pendingNotices) emitOutput(notice);
-      if (skippedContext > 0 && built.instructions?.option.mode === 'headless')
-        emitOutput(`Workspace sources skipped without approval: ${skippedContext} · /context`);
-      store.appendUser(display ?? line);
-      persister.beginUserTurn(line, display);
+      if (cancelled() || (admit !== undefined && !admit.begin())) return;
+      const showUser = (): void => {
+        for (const notice of pendingNotices) emitOutput(notice);
+        if (skippedContext > 0 && built.instructions?.option.mode === 'headless')
+          emitOutput(`Workspace sources skipped without approval: ${skippedContext} · /context`);
+        store.appendUser(display ?? line);
+      };
       const priorRequest = built.session.lastRequestComposition();
-      built.undo?.preparePromptLabel(display ?? line);
+      // This receipt advances at user-request invocation. It excludes pre-send compaction
+      // and stays unchanged if the engine's context, turn or budget checks refuse the request.
+      const sent = (): boolean => built.session.lastRequestComposition() !== priorRequest;
+      let committed = false;
+      let stopWatchingDispatch: (() => void) | undefined;
+      const observeDispatch = (): void => {
+        if (admit === undefined || committed || !sent() || !admit.commit()) return;
+        committed = true;
+        stopWatchingDispatch?.();
+        showUser();
+      };
+      if (admit === undefined) {
+        if (source !== undefined) built.notes?.recordSubmitted(source);
+        showUser();
+      } else {
+        stopWatchingDispatch = store.observeQueuedTurn(observeDispatch);
+      }
+      const finishQuotes =
+        admit === undefined ? undefined : built.notes?.stageSubmitted(admit.noteSources, sent);
       try {
+        persister.beginUserTurn(line, display);
+        built.undo?.preparePromptLabel(display ?? line);
         await built.session.sendMessage(line);
       } finally {
+        stopWatchingDispatch?.();
+        finishQuotes?.();
+        observeDispatch();
+        if (admit !== undefined && !committed) {
+          admit.refuse('Waiting messages kept · review before retrying');
+        }
         built.undo?.preparePromptLabel(undefined);
       }
       if (skillName !== undefined) {

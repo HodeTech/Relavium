@@ -208,7 +208,7 @@ scrollback and screen-reader support apply; plain output (no TTY or `CI=true`), 
 ### Pins (tests the build must carry)
 
 1. For each state of requirement 2, a test that draws the surface with colour off, in the inline renderer, and finds the state's word and no state that exists only as a colour or a glyph.
-2. The surface matrix covers each new popup, the consent sheet and the queue strip in the alternate and inline renderers, with and without colour, at 80×24 and 100×30, and the below-floor note at 60×20.
+2. The surface matrix covers each new popup and the consent sheet at 80×24 and 100×30 and the below-floor note at 60×20. The mounted queue checks cover both chat hosts, both renderers and both colour settings at 80×24 and 100×30.
 3. A frame test that the bell is written once at about 30 seconds in the full-screen renderer and **zero** times in the inline renderer, in plain, in `--json` and in `-p`; and that its write changes no guard result and no snapshot.
 4. A test that the strip and the status segments schedule no timer in the inline renderer.
 5. The reading-order tests of requirement 8: the order of the rows of a frame is the order in the text above, for the strip, one popup and one sheet.

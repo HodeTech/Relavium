@@ -11,10 +11,11 @@ import {
 import type { ChatStoreController } from './chat-store.js';
 import type { MentionReader } from './mention.js';
 import {
+  beginQueuedTurn,
   claimQueued,
-  completeQueued,
   EMPTY_QUEUE,
   enqueueDraft,
+  finishQueuedTurn,
   pauseQueue,
   QUEUE_NOTICE,
   takeBackQueued,
@@ -23,13 +24,14 @@ import {
 
 export const QUEUE_FILE_REFUSED =
   'Could not recheck a queued file · take the message back to edit it';
-const QUEUE_BATCH_FILE_REFUSED = 'Could not recheck a waiting file · take a message back to edit';
 const QUEUE_SEND_PAUSED = 'Waiting messages paused · use Enter from an empty draft';
 
 export interface QueuedTurnAdmission {
   readonly signal: AbortSignal;
   readonly noteSources: readonly SubmittedNoteSource[];
+  readonly begin: () => boolean;
   readonly commit: () => boolean;
+  readonly refuse: (notice: string) => void;
 }
 
 export function queueDraft(
@@ -99,10 +101,16 @@ export function releaseQueuedDrafts(args: {
   store.updateQueue(() => claimed);
   const claimedByCaller = (): boolean => store.getSnapshot().queue.release === release;
   const current = (): boolean => claimedByCaller() && args.canRelease();
+  const opening = (): boolean => store.getSnapshot().queue.opening === release;
   const scope = new AbortController();
   const stopWatching = store.subscribe(() => {
-    if (!claimedByCaller()) scope.abort();
+    if (!claimedByCaller() && !opening()) scope.abort();
   });
+  const refuse = (notice: string): void => {
+    if (!claimedByCaller() && !opening()) return;
+    store.updateQueue((queue) => finishQueuedTurn(queue, release, false));
+    store.note(notice);
+  };
 
   const deliver = async (): Promise<void> => {
     const prepared: Outbound[] = [];
@@ -119,8 +127,10 @@ export function releaseQueuedDrafts(args: {
             );
       if (!current()) return;
       if (attachments === undefined) {
-        store.updateQueue((queue) => completeQueued(queue, release, false));
-        store.note(QUEUE_BATCH_FILE_REFUSED);
+        const waiting = store.getSnapshot().queue.items;
+        const position =
+          waiting.at(-1) === item ? 'the latest' : waiting[0] === item ? 'the first' : 'an earlier';
+        refuse(`Could not recheck a file in ${position} waiting message · take back to edit`);
         return;
       }
       const outbound = buildOutbound(item.text, attachments);
@@ -144,10 +154,16 @@ export function releaseQueuedDrafts(args: {
       {
         signal: scope.signal,
         noteSources,
-        commit: () => {
+        refuse,
+        begin: () => {
           if (!claimedByCaller() || !args.canCommit()) return false;
+          store.updateQueue((queue) => beginQueuedTurn(queue, release));
+          return opening();
+        },
+        commit: () => {
+          if (!opening()) return false;
           stopWatching();
-          store.updateQueue((queue) => completeQueued(queue, release, true));
+          store.updateQueue((queue) => finishQueuedTurn(queue, release, true));
           args.recordHistory(release.messages.map(({ text }) => text).join('\n\n'));
           return true;
         },
@@ -159,10 +175,7 @@ export function releaseQueuedDrafts(args: {
     .finally(() => {
       stopWatching();
       scope.abort();
-      if (claimedByCaller()) {
-        store.updateQueue((queue) => completeQueued(queue, release, false));
-        store.note(QUEUE_SEND_PAUSED);
-      }
+      refuse(QUEUE_SEND_PAUSED);
     })
     .catch(args.onError);
   return true;
