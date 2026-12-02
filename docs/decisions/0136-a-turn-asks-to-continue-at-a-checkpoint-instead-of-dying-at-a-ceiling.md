@@ -8,6 +8,11 @@
 
 ## Context
 
+> Amended 2026-12-02 by [ADR-0171](0171-agent-turn-limits-are-opt-in.md). Session
+> and total tool-round limits and the continue interval become opt-in. That
+> decision also replaces the unconditional tool-round stop. The checkpoint
+> input and settlement rules below still apply when a checkpoint is configured.
+
 A chat turn is a loop: the model asks for tools, the host runs them, the model is called
 again. Three numbers bound it today, and only one of them is configurable.
 

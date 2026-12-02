@@ -214,6 +214,7 @@ flowchart TD
 | 0168 | [MVP-5 closes confinement with platforms unavailable](0168-mvp-5-closes-confinement-with-platforms-unavailable.md) | Accepted | 2026-12-02 |
 | 0169 | [Pending chat messages continue after a composer stop](0169-queued-messages-have-deliberate-next-actions.md) | Superseded by 0170 | 2026-12-02 |
 | 0170 | [Waiting messages form one follow-up turn](0170-waiting-messages-form-one-follow-up-turn.md) | Accepted | 2026-12-02 |
+| 0171 | [Agent turn limits are opt-in](0171-agent-turn-limits-are-opt-in.md) | Accepted | 2026-12-02 |
 
 ## Creating a new ADR
 
