@@ -126,9 +126,13 @@ describe('writeGlobalDefaultModel', () => {
         }),
       ).toThrow('changed before writing');
       if (replacement === 'ask') {
-        expect(observer.observed.mock.calls).toEqual([['auto'], ['ask']]);
+        expect(observer.observed.mock.calls, 'W2_STARTUP_WRITER_REVISION_OBSERVATION').toEqual([
+          ['auto'],
+          ['ask'],
+        ]);
         expect(observer.failed).not.toHaveBeenCalled();
-      } else expect(observer.failed).toHaveBeenCalledOnce();
+      } else
+        expect(observer.failed, 'W2_STARTUP_WRITER_REVISION_OBSERVATION').toHaveBeenCalledOnce();
       expect(readdirSync(home)).toEqual(['operator.toml']);
     },
   );

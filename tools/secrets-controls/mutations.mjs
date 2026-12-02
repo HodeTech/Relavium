@@ -1943,8 +1943,15 @@ export const mutations = [
   control(
     'startup-writer-read-failure',
     'apps/cli/src/config/write.ts',
-    '    observer?.failed();\n',
-    '',
+    '  } catch (cause) {\n' +
+      '    if (!(cause instanceof ConfigWriteRefusedError)) observer?.failed();\n' +
+      '    throw cause;\n' +
+      '  }\n' +
+      "  observer?.observed(existing.preferences?.default_mode ?? 'ask');\n",
+    '  } catch (cause) {\n' +
+      '    throw cause;\n' +
+      '  }\n' +
+      "  observer?.observed(existing.preferences?.default_mode ?? 'ask');\n",
     ['apps/cli/src/config/write-observation.test.ts', 'apps/cli/src/chat/mode-settings.test.ts'],
     // 52 since MVP-11 unit 6 (was 48): the sixth writer (the remembered first-run skip).
     52,
@@ -1966,20 +1973,41 @@ export const mutations = [
         marker: 'W2_STARTUP_WRITER_INSPECTION_FAILURE',
       },
       {
+        target: 'parent replaced by a file revokes at actual source inspection',
+        marker: 'W2_STARTUP_WRITER_INSPECTION_FAILURE',
+      },
+      {
         target: 'auto preparation observes a newer invalid source after confirmation',
         marker: 'W2_STARTUP_WRITER_READ_FAILURE',
       },
     ],
   ),
   control(
-    'startup-writer-inspection-failure',
+    'startup-writer-revision-observation',
     'apps/cli/src/config/write.ts',
-    '    if (!(cause instanceof ConfigWriteRefusedError)) observer?.failed();\n',
-    '    void observer;\n',
-    ['apps/cli/src/config/write-observation.test.ts'],
-    // 27 since MVP-11 unit 6 (was 23): six writers × four source states, and the three inspection cases.
-    27,
-    'parent replaced by a file revokes at actual source inspection',
-    'W2_STARTUP_WRITER_INSPECTION_FAILURE',
+    '    if (observer !== undefined) {\n' +
+      '      try {\n' +
+      '        const mode =\n' +
+      '          current === undefined\n' +
+      "            ? 'ask'\n" +
+      '            : (parseConfigRevision(target, GlobalConfigSchema, current).preferences?.default_mode ??\n' +
+      "              'ask');\n" +
+      '        observer.observed(mode);\n' +
+      '      } catch {\n' +
+      '        observer.failed();\n' +
+      '      }\n' +
+      '    }\n' +
+      '    throw new ConfigRevisionChangedError(target);\n',
+    '    throw new ConfigRevisionChangedError(target);\n',
+    ['apps/cli/src/config/write.test.ts'],
+    36,
+    'observes ask when a retained writer detects a conflict before rename',
+    'W2_STARTUP_WRITER_REVISION_OBSERVATION',
+    [
+      {
+        target: 'observes malformed when a retained writer detects a conflict before rename',
+        marker: 'W2_STARTUP_WRITER_REVISION_OBSERVATION',
+      },
+    ],
   ),
 ];
