@@ -196,7 +196,8 @@ export function openHistoryMaintenance(
       try {
         admit();
         if (isArchive) {
-          const prepared = port.prepare();
+          const prepared = await port.prepare(context.signal);
+          if (context.signal.aborted) return;
           if (prepared.runCount + prepared.sessionCount === 0) {
             context.setContent(confirm, {
               kind: 'empty',

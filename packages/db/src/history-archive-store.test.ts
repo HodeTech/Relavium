@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -130,8 +130,9 @@ function effect(scope: string): void {
     .run();
 }
 
-it('archives a project atomically and restores original records with their costs, pins and media', () => {
+it('archives a project atomically and restores original records with their costs, pins and media', async () => {
   session('chat');
+  session('exported', 'exported');
   session('other-chat', 'ended', otherProject);
   session('live-chat', 'active');
   session('pending-chat', 'ended', project, 20);
@@ -142,6 +143,7 @@ it('archives a project atomically and restores original records with their costs
   run('held');
   run('effect');
   run('usage');
+  run('estimated');
   effect('run:effect:node');
   effect('session:chat-similar:0');
   const pending = RunEventSchema.parse({
@@ -159,6 +161,26 @@ it('archives a project atomically and restores original records with their costs
       dispatchId: 'test',
     },
   });
+  const conservative = RunEventSchema.parse({
+    type: 'budget:estimate_committed',
+    runId: 'estimated',
+    timestamp: saved,
+    sequenceNumber: 0,
+    model: 'test-model',
+    estimateMicrocents: 100,
+    cumulativeConservativeMicrocents: 100,
+  });
+  client.db
+    .insert(runEvents)
+    .values({
+      id: 'estimate-event',
+      runId: 'estimated',
+      seq: 0,
+      eventType: conservative.type,
+      payloadJson: JSON.stringify(conservative),
+      ts: 1,
+    })
+    .run();
   client.db
     .insert(runEvents)
     .values({
@@ -201,8 +223,8 @@ it('archives a project atomically and restores original records with their costs
     .run();
 
   const store = maintenance(project, new Set(['held']));
-  const preview = store.prepare();
-  expect(preview).toMatchObject({ sessionCount: 1, runCount: 1, excluded: 7 });
+  const preview = await store.prepare();
+  expect(preview).toMatchObject({ sessionCount: 2, runCount: 1, excluded: 8 });
   const chat = createSessionStore(client.db);
   const history = createRunHistoryReader(client.db);
   const beforeCosts = chat.loadSessionCostBreakdown('chat');
@@ -211,10 +233,12 @@ it('archives a project atomically and restores original records with their costs
   const { archive, connectionVerified } = preview.publish();
   expect(connectionVerified).toBe(true);
   expect(chat.loadSession('chat')).toBeUndefined();
+  expect(chat.loadSession('exported')).toBeUndefined();
   expect(chat.loadFull('chat')).toBeUndefined();
   expect(history.loadRun('completed')).toBeUndefined();
   expect(history.loadRun('leased')).toBeDefined();
   expect(history.loadRun('usage')).toBeDefined();
+  expect(history.loadRun('estimated')).toBeDefined();
   expect(history.loadRun('other-run')).toBeDefined();
   expect(chat.loadSession('live-chat')).toBeDefined();
   expect(chat.loadSessionCostBreakdown('chat')).toEqual(beforeCosts);
@@ -226,26 +250,27 @@ it('archives a project atomically and restores original records with their costs
 
   expect(store.restore(archive).archive).toEqual(archive);
   expect(chat.loadFull('chat')?.session.totalCostMicrocents).toBe(20);
+  expect(chat.loadSession('exported')?.status).toBe('exported');
   expect(history.loadRun('completed')?.totalCostMicrocents).toBe(60);
   expect(store.list()).toEqual([]);
-  const second = store.prepare().publish().archive;
+  const second = (await store.prepare()).publish().archive;
   expect(second.id).not.toBe(archive.id);
   expect(() => store.restore(archive)).toThrow('maintenance was refused');
   expect(store.restore(second).archive).toEqual(second);
 });
 
-it('refuses a stale selection and rolls back both record kinds after a publication failure', () => {
+it('refuses a stale selection and rolls back both record kinds after a publication failure', async () => {
   session('chat');
   run('run');
   const store = maintenance();
-  const stale = store.prepare();
+  const stale = await store.prepare();
   client.db.update(runs).set({ updatedAt: 42 }).where(eq(runs.id, 'run')).run();
   expect(() => stale.publish()).toThrow('maintenance was refused');
   expect(store.list()).toEqual([]);
   expect(client.db.select().from(agentSessions).get()?.deletedAt).toBeNull();
   expect(client.db.select().from(runs).get()?.deletedAt).toBeNull();
 
-  const fresh = store.prepare();
+  const fresh = await store.prepare();
   client.sqlite.exec(`CREATE TEMP TRIGGER refuse_archive BEFORE UPDATE OF history_archive_id ON runs
     BEGIN SELECT RAISE(ABORT, 'fixture publication failure'); END`);
   expect(() => fresh.publish()).toThrow('fixture publication failure');
@@ -253,13 +278,13 @@ it('refuses a stale selection and rolls back both record kinds after a publicati
   expect(client.db.select().from(agentSessions).get()?.deletedAt).toBeNull();
   expect(client.sqlite.pragma('locking_mode', { simple: true })).toBe('normal');
   client.sqlite.exec('DROP TRIGGER refuse_archive');
-  expect(fresh.publish().archive).toMatchObject({ sessionCount: 1, runCount: 1 });
+  expect((await store.prepare()).publish().archive).toMatchObject({ sessionCount: 1, runCount: 1 });
 });
 
-it('refuses to archive or restore while another live WAL connection has admitted reads', () => {
+it('refuses to archive or restore while another live WAL connection has admitted reads', async () => {
   session('chat');
   const store = maintenance();
-  const preview = store.prepare();
+  const preview = await store.prepare();
   const other = createClient(client.path);
   try {
     expect(createSessionStore(other.db).loadSession('chat')).toBeDefined();
@@ -282,7 +307,7 @@ it('refuses to archive or restore while another live WAL connection has admitted
 it('holds history visible while a different process has the database open, then retries', async () => {
   session('chat');
   const store = maintenance();
-  const preview = store.prepare();
+  const preview = await store.prepare();
   const require = createRequire(import.meta.url);
   const child = spawn(
     process.execPath,
@@ -311,4 +336,35 @@ it('holds history visible while a different process has the database open, then 
     await closed;
   }
   expect(preview.publish().archive.sessionCount).toBe(1);
+});
+
+it.skipIf(process.platform === 'win32')(
+  'refuses a preview after the database pathname is replaced',
+  async () => {
+    session('chat');
+    const store = maintenance();
+    const preview = await store.prepare();
+    const moved = join(root, 'moved.db');
+    renameSync(client.path, moved);
+    try {
+      writeFileSync(client.path, 'replacement');
+      expect(() => preview.publish()).toThrow(HistoryArchiveError);
+      await expect(store.prepare()).rejects.toThrow(HistoryArchiveError);
+      await expect(maintenance().prepare()).rejects.toThrow(HistoryArchiveError);
+    } finally {
+      rmSync(client.path, { force: true });
+      renameSync(moved, client.path);
+    }
+    expect(createSessionStore(client.db).loadSession('chat')).toBeDefined();
+    expect(store.list()).toEqual([]);
+  },
+);
+
+it('lets cancellation interrupt a paged preview before publication', async () => {
+  run('run');
+  const work = new AbortController();
+  const loading = maintenance().prepare(work.signal);
+  work.abort();
+  await expect(loading).rejects.toThrow('aborted');
+  expect(createRunHistoryReader(client.db).loadRun('run')).toBeDefined();
 });

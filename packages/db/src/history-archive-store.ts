@@ -1,19 +1,18 @@
+import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 
 import { RelaviumError, UsageCoverageFold } from '@relavium/shared';
-import { and, asc, desc, eq, gt, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, or } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
+import { verifyDatabaseLocation } from './database-file-identity.js';
 import { hasUnsettledHistoryEffect } from './effect-journal-store.js';
 import { isRetryableLockError } from './retry.js';
-import {
-  createRunHistoryReader,
-  isCorruptRunEventError,
-  isUnreadableRunEventLogError,
-} from './run-history-store.js';
+import { isCorruptRunEventError, readStoredEventRow } from './run-history-store.js';
 import {
   agentSessions,
   historyArchives,
+  runEvents,
   runLeases,
   runs,
   sessionUsageInvocations,
@@ -52,7 +51,7 @@ export interface PreparedHistoryArchive extends HistoryArchiveCounts {
 
 export interface HistoryArchiveStore {
   list(): readonly HistoryArchive[];
-  prepare(): PreparedHistoryArchive;
+  prepare(signal?: AbortSignal): Promise<PreparedHistoryArchive>;
   restore(reviewed: HistoryArchive): HistoryArchiveResult;
 }
 
@@ -98,12 +97,91 @@ function exclusive<T>(db: Db, operation: () => T): { value: T; connectionVerifie
   return { value, connectionVerified };
 }
 
-interface ArchiveMember {
-  readonly id: string;
-  readonly updatedAt: number;
+const ARCHIVABLE_RUNS = ['completed', 'failed', 'cancelled'] as const;
+const OWNER_BATCH_SIZE = 200;
+const EVENT_PAGE_SIZE = 64;
+
+function databaseRevision(db: Db): readonly [number, number, number] {
+  const external: unknown = db.$client.pragma('main.data_version', { simple: true });
+  const local: unknown = db.$client.prepare('SELECT total_changes()').pluck().get();
+  const schema: unknown = db.$client.pragma('main.schema_version', { simple: true });
+  if (
+    typeof external !== 'number' ||
+    typeof local !== 'number' ||
+    typeof schema !== 'number' ||
+    !Number.isSafeInteger(external) ||
+    !Number.isSafeInteger(local) ||
+    !Number.isSafeInteger(schema)
+  )
+    throw new HistoryArchiveError('storage');
+  return [external, local, schema];
 }
 
-const ARCHIVABLE_RUNS = ['completed', 'failed', 'cancelled'] as const;
+/** Visit small pages before exclusive admission, preserving the strict event projection. */
+async function blockedRunUsage(
+  db: Db,
+  ids: readonly string[],
+  check: () => void,
+): Promise<ReadonlySet<string>> {
+  const blocked = new Set<string>();
+  for (let i = 0; i < ids.length; i += OWNER_BATCH_SIZE) {
+    const batch = ids.slice(i, i + OWNER_BATCH_SIZE);
+    const usage = new Map<string, UsageCoverageFold>();
+    let cursor: { runId: string; seq: number } | undefined;
+    for (;;) {
+      await yieldToLoop();
+      check();
+      const page = db
+        .select({
+          runId: runEvents.runId,
+          seq: runEvents.seq,
+          eventType: runEvents.eventType,
+          payloadJson: runEvents.payloadJson,
+        })
+        .from(runEvents)
+        .where(
+          and(
+            inArray(runEvents.runId, batch),
+            cursor === undefined
+              ? undefined
+              : or(
+                  gt(runEvents.runId, cursor.runId),
+                  and(eq(runEvents.runId, cursor.runId), gt(runEvents.seq, cursor.seq)),
+                ),
+          ),
+        )
+        .orderBy(asc(runEvents.runId), asc(runEvents.seq))
+        .limit(EVENT_PAGE_SIZE)
+        .all();
+      for (const row of page) {
+        cursor = row;
+        if (blocked.has(row.runId)) continue;
+        try {
+          const event = readStoredEventRow(row.runId, row);
+          if (event === undefined || event.type === 'budget:estimate_committed') {
+            blocked.add(row.runId);
+            continue;
+          }
+          let fold = usage.get(row.runId);
+          if (fold === undefined) {
+            fold = new UsageCoverageFold();
+            usage.set(row.runId, fold);
+          }
+          fold.apply(event);
+        } catch (cause) {
+          if (!isCorruptRunEventError(cause)) throw cause;
+          blocked.add(row.runId);
+        }
+      }
+      if (page.length < EVENT_PAGE_SIZE) break;
+    }
+    for (const [id, fold] of usage) {
+      if (fold.retainedInvocations > 0 || fold.snapshot().coverage.pendingInvocations > 0)
+        blocked.add(id);
+    }
+  }
+  return blocked;
+}
 
 export function createHistoryArchiveStore(
   db: Db,
@@ -114,7 +192,9 @@ export function createHistoryArchiveStore(
     readonly heldRuns: () => ReadonlySet<string>;
   },
 ): HistoryArchiveStore {
-  const reader = createRunHistoryReader(db);
+  const assertDatabase = () => {
+    if (!verifyDatabaseLocation(db)) throw new HistoryArchiveError('storage');
+  };
   const visibleSessions = and(
     eq(agentSessions.workingDir, projectRoot),
     isNull(agentSessions.deletedAt),
@@ -130,30 +210,12 @@ export function createHistoryArchiveStore(
     isNull(historyArchives.restoredAt),
   );
 
-  function runUsageSettled(runId: string): boolean {
-    const fold = new UsageCoverageFold();
-    try {
-      const owner = reader.visitRunEventsForReplay(runId, (event) => fold.apply(event), {
-        streamingIncluded: false,
-      });
-      return (
-        owner !== undefined &&
-        fold.retainedInvocations === 0 &&
-        fold.snapshot().coverage.pendingInvocations === 0
-      );
-    } catch (cause) {
-      if (isCorruptRunEventError(cause) || isUnreadableRunEventLogError(cause)) return false;
-      throw cause;
-    }
-  }
-
   function selection(tx: TxDb) {
     const held = deps.heldRuns();
     const now = deps.now();
     const savedSessions = tx
       .select({
         id: agentSessions.id,
-        updatedAt: agentSessions.updatedAt,
         status: agentSessions.status,
         pending: agentSessions.usagePendingInvocations,
         conservative: agentSessions.totalConservativeMicrocents,
@@ -167,7 +229,6 @@ export function createHistoryArchiveStore(
     const savedRuns = tx
       .select({
         id: runs.id,
-        updatedAt: runs.updatedAt,
         status: runs.status,
         expiresAt: runLeases.expiresAt,
       })
@@ -176,10 +237,10 @@ export function createHistoryArchiveStore(
       .where(visibleRuns)
       .orderBy(asc(runs.id))
       .all();
-    const sessions: ArchiveMember[] = savedSessions
+    const sessions = savedSessions
       .filter(
         (row) =>
-          row.status === 'ended' &&
+          (row.status === 'ended' || row.status === 'exported') &&
           row.pending === 0 &&
           row.conservative === 0 &&
           row.usageRevision === row.acknowledged &&
@@ -190,17 +251,16 @@ export function createHistoryArchiveStore(
             .get() === undefined &&
           !hasUnsettledHistoryEffect(tx, 'session', row.id),
       )
-      .map(({ id, updatedAt }) => ({ id, updatedAt }));
-    const workflowRuns: ArchiveMember[] = savedRuns
+      .map(({ id }) => id);
+    const workflowRuns = savedRuns
       .filter(
         (row) =>
           ARCHIVABLE_RUNS.some((status) => status === row.status) &&
           row.expiresAt === null &&
           !held.has(row.id) &&
-          !hasUnsettledHistoryEffect(tx, 'run', row.id) &&
-          runUsageSettled(row.id),
+          !hasUnsettledHistoryEffect(tx, 'run', row.id),
       )
-      .map(({ id, updatedAt }) => ({ id, updatedAt }));
+      .map(({ id }) => id);
     return {
       sessions,
       workflowRuns,
@@ -209,8 +269,9 @@ export function createHistoryArchiveStore(
   }
 
   return {
-    list: () =>
-      db
+    list: () => {
+      assertDatabase();
+      return db
         .select({
           id: historyArchives.id,
           archivedAt: historyArchives.archivedAt,
@@ -220,58 +281,98 @@ export function createHistoryArchiveStore(
         .from(historyArchives)
         .where(restorable)
         .orderBy(desc(historyArchives.archivedAt), desc(historyArchives.id))
-        .all(),
-    prepare: () => {
+        .all();
+    },
+    prepare: async (signal) => {
+      assertDatabase();
+      const revision = databaseRevision(db);
+      const check = () => {
+        signal?.throwIfAborted();
+        if (!isDeepStrictEqual(databaseRevision(db), revision))
+          throw new HistoryArchiveError('changed');
+      };
+      check();
       const plan = db.transaction(selection);
-      const sessionIds = plan.sessions.map(({ id }) => id);
-      const runIds = plan.workflowRuns.map(({ id }) => id);
+      const blocked = await blockedRunUsage(db, plan.workflowRuns, check);
+      check();
+      assertDatabase();
+      const sessionIds = plan.sessions;
+      const runIds = plan.workflowRuns.filter((id) => !blocked.has(id));
       const counts = { sessionCount: sessionIds.length, runCount: runIds.length };
       return {
         ...counts,
-        excluded: plan.excluded,
+        excluded: plan.excluded + blocked.size,
         publish() {
           if (counts.sessionCount + counts.runCount === 0) throw new HistoryArchiveError('changed');
-          const result = exclusive(db, () =>
-            withSessionUsageWrite(db, sessionIds, (tx) => {
-              if (!isDeepStrictEqual(selection(tx), plan)) throw new HistoryArchiveError('changed');
-              const archive = { ...counts, id: deps.uuid(), archivedAt: deps.now() };
+          assertDatabase();
+          const result = exclusive(db, () => {
+            check();
+            const held = deps.heldRuns();
+            const currentTime = deps.now();
+            if (runIds.some((id) => held.has(id))) throw new HistoryArchiveError('changed');
+            return withSessionUsageWrite(db, sessionIds, (tx) => {
+              assertDatabase();
+              for (let index = 0; index < runIds.length; index += OWNER_BATCH_SIZE) {
+                if (
+                  tx
+                    .select({ id: runLeases.runId })
+                    .from(runLeases)
+                    .where(
+                      and(
+                        inArray(runLeases.runId, runIds.slice(index, index + OWNER_BATCH_SIZE)),
+                        gt(runLeases.expiresAt, currentTime),
+                      ),
+                    )
+                    .get() !== undefined
+                )
+                  throw new HistoryArchiveError('changed');
+              }
+              const archive = { ...counts, id: deps.uuid(), archivedAt: currentTime };
               tx.insert(historyArchives)
                 .values({ ...archive, projectRoot })
                 .run();
               // Keep statements below SQLite's bound-parameter limit on every supported build.
               let storedSessions = 0;
-              for (let index = 0; index < sessionIds.length; index += 200) {
+              for (let index = 0; index < sessionIds.length; index += OWNER_BATCH_SIZE) {
                 storedSessions += tx
                   .update(agentSessions)
                   .set({ deletedAt: archive.archivedAt, historyArchiveId: archive.id })
                   .where(
                     and(
                       visibleSessions,
-                      inArray(agentSessions.id, sessionIds.slice(index, index + 200)),
+                      inArray(agentSessions.id, sessionIds.slice(index, index + OWNER_BATCH_SIZE)),
                     ),
                   )
                   .run().changes;
               }
               let storedRuns = 0;
-              for (let index = 0; index < runIds.length; index += 200) {
+              for (let index = 0; index < runIds.length; index += OWNER_BATCH_SIZE) {
                 storedRuns += tx
                   .update(runs)
                   .set({ deletedAt: archive.archivedAt, historyArchiveId: archive.id })
-                  .where(and(visibleRuns, inArray(runs.id, runIds.slice(index, index + 200))))
+                  .where(
+                    and(
+                      visibleRuns,
+                      inArray(runs.id, runIds.slice(index, index + OWNER_BATCH_SIZE)),
+                    ),
+                  )
                   .run().changes;
               }
               if (storedSessions !== counts.sessionCount || storedRuns !== counts.runCount)
                 throw new HistoryArchiveError('changed');
+              assertDatabase();
               return archive;
-            }),
-          );
+            });
+          });
           return { archive: result.value, connectionVerified: result.connectionVerified };
         },
       };
     },
     restore: (reviewed) => {
       const { id } = reviewed;
+      assertDatabase();
       const result = exclusive(db, () => {
+        assertDatabase();
         const archive = db
           .select()
           .from(historyArchives)
@@ -320,6 +421,7 @@ export function createHistoryArchiveStore(
             .set({ restoredAt: deps.now() })
             .where(eq(historyArchives.id, id))
             .run();
+          assertDatabase();
           return {
             id: archive.id,
             archivedAt: archive.archivedAt,

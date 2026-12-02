@@ -33,6 +33,7 @@ export interface OperatorSettingsPort {
   readonly prepareRestore: () => PreparedPreferenceRestore;
   readonly history?: HistoryMaintenancePort | undefined;
   readonly assertAdmitting: () => void;
+  readonly assertMaintenanceAdmitting?: () => void;
   readonly activeLimits?: () => Readonly<Record<ChatLimitKey, number | undefined>>;
   readonly activeMode?: () => ChatMode;
 }

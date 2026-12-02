@@ -549,10 +549,15 @@ export function openOperatorSettings(
     port.assertAdmitting();
   };
 
+  const assertMaintenanceAdmitting = (context: PopupContext): void => {
+    assertAdmitting(context);
+    port.assertMaintenanceAdmitting?.();
+  };
+
   const openRestore = (context: PopupContext): void => {
     if (maintenance === undefined || loaded === undefined || process.platform === 'win32') return;
     const showPreview = () => {
-      assertAdmitting(context);
+      assertMaintenanceAdmitting(context);
       const prepared = port.prepareRestore();
       if (prepared.removals.length === 0) {
         showReceipt(context, [
@@ -645,7 +650,9 @@ export function openOperatorSettings(
     pendingRestore = undefined;
     if (prepared === undefined) return;
     try {
-      const { durability, recoveryPath } = prepared.publish(() => assertAdmitting(context));
+      const { durability, recoveryPath } = prepared.publish(() =>
+        assertMaintenanceAdmitting(context),
+      );
       const label = `Restored ${String(prepared.removals.length)} editable preferences.`;
       const reloaded = read(context, label);
       showReceipt(context, [
@@ -837,7 +844,7 @@ export function openOperatorSettings(
             context,
             port.history,
             selected.id === 'archive-history' ? 'archive' : 'restore',
-            port.assertAdmitting,
+            () => assertMaintenanceAdmitting(context),
             request.port.workOwner,
           );
         else if (pending !== undefined && step === pending.draft.steps.confirm) {

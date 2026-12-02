@@ -590,7 +590,10 @@ the current project's unrestored archives in descending creation order.
 Applying an archive sets both owner fields in the same SQLite transaction as the archive insert.
 Restoration clears the matching tombstones and marks that archive restored in one transaction.
 The archive changes visibility and keeps the original owners and their dependent rows.
-The CLI acquires exclusive access on its normally opened WAL connection before publication.
+The CLI validates run events in cancellable pages during preview. At publication, it verifies
+the original database file's identity and the preview's database revision under exclusive WAL
+access before writing the tombstones. Migration `0027` includes `history_archive_id` in the
+session usage revision trigger's business column inventory.
 See [ADR-0173](../../decisions/0173-settings-maintenance-keeps-preferences-and-history-separate.md).
 
 #### `step_executions`

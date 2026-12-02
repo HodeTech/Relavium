@@ -2307,12 +2307,15 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         operatorSettings: {
           ...createOperatorSettingsPort(startingModes, deps.global.cwd, deps.global, () => {
             ownership?.surface.work.assertAdmitting();
-            if (homeInputSealed || controller?.getSnapshot().mode !== 'home')
+            if (homeInputSealed) throw new CliError('invalid_invocation', 'Home is closing.');
+          }),
+          assertMaintenanceAdmitting: () => {
+            if (controller?.getSnapshot().mode !== 'home')
               throw new CliError(
                 'invalid_invocation',
                 'Return to the idle Home before changing settings.',
               );
-          }),
+          },
           history: {
             ...createHistoryArchiveStore(opened.db, here, {
               uuid,
