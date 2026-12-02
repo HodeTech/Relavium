@@ -71,6 +71,7 @@ const CHAT_ROWS: readonly (readonly [string, string])[] = [
   ['report-help', 'the /help popup: the commands and keys of a chat'],
   ['export-confirm', 'the /export confirmation popup: the file it writes, and the review sentence'],
   ['settings-effort', 'the /effort popup: the tiers of the bound model, the one in force marked'],
+  ['settings-operator', 'the /settings popup in chat: turn limits and the selected config'],
   [
     'settings-form',
     'a form popup: the test layer’s tabs, radio group and warning (the body of the /models second step)',
@@ -144,6 +145,7 @@ export const PRODUCT_SURFACES: readonly ProductSurface[] = [
     'the /permissions popup on the Home: the remembered commands and the allowlist',
   ),
   row('home.notice', 'a command’s one-line answer as the Home’s notice'),
+  row('home.settings-operator', 'the /settings popup on the Home: the resolved startup limits'),
   // The `/doctor` popup (ADR-0148 §8), in each of its states.
   row('home.doctor-checks', 'the /doctor popup: the quick tier’s checks'),
   row('home.doctor-detail', 'the /doctor popup: a row’s detail step'),

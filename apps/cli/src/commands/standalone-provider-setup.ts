@@ -39,6 +39,7 @@ export type PrepareStandaloneProviders = (
   lifetime?: SessionChatLifetime,
   liveDb?: Db,
   configReadObserver?: ConfigReadObserver,
+  cwd?: string,
 ) => Promise<StandaloneProviderSetupResult>;
 
 /** This mount precedes the normal chat host and borrows no ambient stream or Clack input owner. */
@@ -121,6 +122,7 @@ export async function runStandaloneProviderSetup(deps: {
         }
       };
       const coordinator = createProviderSetupCoordinator({
+        cwd: deps.global.cwd,
         flow,
         resolver: deps.resolver,
         policy: deps.policy,
@@ -154,6 +156,7 @@ export async function runStandaloneProviderSetup(deps: {
                   deps.loaded.homeDir,
                   deps.global.configPath === undefined ? undefined : deps.loaded.globalConfigPath,
                   deps.configReadObserver,
+                  deps.global.cwd,
                 );
                 // The setup run's view of its own writes: a config it created a moment before draws no rewrite notice (W7 item 5).
                 const saved = await publish(runWrite(prepared), assertAdmitting);

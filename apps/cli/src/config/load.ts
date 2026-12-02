@@ -212,6 +212,8 @@ export interface LoadConfigOptions {
 }
 
 export interface LoadedConfig {
+  /** Lookup start as provided by the invocation, including any directory alias. */
+  readonly cwd?: string | undefined;
   /** Model provenance from these same validated layers; fallback selection must not reopen them. */
   readonly hasRepositoryChatModel: boolean;
   readonly config: ResolvedConfig;
@@ -260,6 +262,7 @@ export function loadResolvedConfig(options: LoadConfigOptions): LoadedConfig {
   const { projectConfigDir, workspace, project } = loadRepositoryConfig(options.cwd, home);
 
   return {
+    cwd: options.cwd,
     hasRepositoryChatModel:
       project?.chat?.default_model !== undefined || workspace?.chat?.default_model !== undefined,
     config: resolveConfig({ global, workspace, project }),

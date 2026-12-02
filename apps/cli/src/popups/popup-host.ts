@@ -734,6 +734,11 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     if (stamp.now - stamp.lastResolvedAt < APPROVAL_LOCKOUT_MS) chord.resolved(stamp);
   };
 
+  const deliberateStamp = (record: FrameRecord, stamp: ChordStamp): ChordStamp => ({
+    ...stamp,
+    lastResolvedAt: Math.max(stamp.lastResolvedAt, record.openedAfter),
+  });
+
   /**
    * The lock of the top popup's answer ({@link PopupHost.lock}), asked of the guard that decides it: a guarded form's `Enter` (the host's
    * guard over its history: `formQuiet`'s lockout, the approval's 2 s), a confirmation line's answer key (the line's own guard, on the evidence
@@ -746,6 +751,10 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     until: () => {
       const record = top();
       if (record === undefined || disposed) return Number.NEGATIVE_INFINITY;
+      if (currentStep(record.frame).spec.deliberateEnter === true)
+        return chord.lockedUntil({
+          lastResolvedAt: Math.max(history.lastResolvedAt, record.openedAfter),
+        });
       if (onGuardedForm(record.frame)) return chord.lockedUntil();
       const arming = record.chord;
       if (arming === undefined) return Number.NEGATIVE_INFINITY;
@@ -1226,9 +1235,12 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         return;
       case 'enter': {
         const { spec, state } = currentStep(record.frame);
-        if (spec.deliberateEnter === true && stamp.now - stamp.lastResolvedAt < formSettleMs) {
-          chord.resolved(stamp);
-          return;
+        if (spec.deliberateEnter === true) {
+          const fresh = deliberateStamp(record, stamp);
+          if (!formQuiet(fresh, true)) {
+            restartLockout(fresh);
+            return;
+          }
         }
         if (spec.wholeReport === true && !lineFitsPage(state.content, pageNow(), widthNow()))
           return;
@@ -1345,6 +1357,8 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       // the opening guard): a key held at a slow rate, one repeat of which lands in the moment before a new frame is acknowledged, must not
       // let the lockout run out under it. An admitted one restarts it in `applyForm`.
       else if (action.kind === 'enter' && onGuardedForm(record.frame)) restartLockout(stamp);
+      else if (action.kind === 'enter' && currentStep(record.frame).spec.deliberateEnter === true)
+        restartLockout(deliberateStamp(record, stamp));
       // A refused `Enter` inside the lockout moved its end: the lock's one timer moves with it (its part stays dim).
       lock.sync();
       return true;

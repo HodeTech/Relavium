@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
+import { ConfigError } from '../config/errors.js';
 import { loadConfigFile, loadResolvedConfig } from '../config/load.js';
 import {
   OPERATOR_SETTINGS,
@@ -121,6 +122,26 @@ describe('operator Settings', () => {
     expect(test.stored()?.preferences?.max_turns).toBeUndefined();
   });
 
+  it.each(['limits', 'context'] as const)(
+    'requires a fresh Enter after a slow held-key sequence in %s',
+    (section) => {
+      const test = rig();
+      const rows = section === 'limits' ? 1 : 2;
+      for (let index = 0; index < rows; index++) test.key('', DOWN);
+      test.key('', ENTER);
+      if (section === 'limits') test.key('', ENTER);
+      for (let index = 0; index < 4; index++) {
+        test.host.shown(test.host.getSnapshot());
+        test.clock.advance(660);
+        test.press('', ENTER);
+      }
+      expect(existsSync(globalConfigPath(home))).toBe(false);
+      test.key('', ENTER);
+      if (section === 'limits') expect(test.stored()?.preferences?.max_turns).toBe(50);
+      else expect(test.stored()?.instructions?.enabled).toBe(false);
+    },
+  );
+
   it('rejects fractions and pasted control sequences without saving', () => {
     const test = rig('limits');
     test.key('', ENTER);
@@ -234,6 +255,9 @@ describe('operator Settings', () => {
     const original = '[preferences]\nprompt_cache = "off"\n';
     writeFileSync(configPath, original);
     const test = rig('requests', { configPath });
+    test.key('d', { eventType: 'repeat' });
+    test.key('d', { eventType: 'release' });
+    expect(test.step().spec.chord).toBeUndefined();
     test.key('d');
     expect(test.step().spec.chord).toBeDefined();
     const disclosure = test.step().state.content;
@@ -281,6 +305,37 @@ describe('operator Settings', () => {
     expect(test.step().spec.enter).toBe('open diagnostics');
     test.key('', ENTER);
     expect(openDoctor).toHaveBeenCalledOnce();
+  });
+
+  it('finds installation diagnostics through search on the Home', () => {
+    const test = rig();
+    test.key('/');
+    test.key('diagnostics');
+    expect(test.rows().highlighted).toBe('install');
+    test.key('', ENTER);
+    expect(test.step().spec.name).toBe('This install');
+  });
+
+  it('escapes invisible and compatibility characters in a displayed config path', () => {
+    const configPath = join(cwd, 'operator\u200b-\uff41.toml');
+    const test = rig('limits', { configPath });
+    test.key('f');
+    const page = test.step().state.content;
+    const shown = page.kind === 'report' ? page.lines.join('') : '';
+    expect(shown).toContain('operator<U+200B>-<U+FF41>.toml');
+  });
+
+  it('does not surface authored schema diagnostics from a failed save', () => {
+    const test = rig('limits');
+    vi.spyOn(test.port, 'prepare').mockImplementationOnce(() => {
+      throw new ConfigError(test.port.target, 'invalid authored name fixture-private-key');
+    });
+    test.key('', ENTER);
+    test.key('', ENTER);
+    const page = test.step().state.content;
+    const shown = page.kind === 'report' ? page.lines.join(' ') : '';
+    expect(shown).toContain('Could not save.');
+    expect(shown).not.toContain('fixture-private-key');
   });
 
   it('guards shortening Undo retention and retains the unrelated operator values', () => {

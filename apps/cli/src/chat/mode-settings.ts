@@ -114,7 +114,7 @@ export async function runModeSettings(options: ModeSettingsOptions): Promise<voi
           ? undefined
           : options.runtime.configPath,
         observer,
-        options.cwd,
+        options.runtime.configWriteDirectories(options.cwd),
       );
     const result = await options.publish(prepared, assertAdmitting);
     published = true;

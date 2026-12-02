@@ -33,7 +33,10 @@ import {
 import { chatExportSurface } from './export-fixture.js';
 import { contextSurfacePort, instructionRequest } from './instruction-fixture.js';
 import {
+  driveOperatorSettings,
   driveSettings,
+  OPERATOR_SETTINGS_SURFACE,
+  operatorSettingsPortFor,
   settingsPopupBox,
   settingsPortFor,
   SETTINGS_LANDMARKS,
@@ -509,6 +512,18 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
   ),
   chatReportSurface('help', 'The /help popup over the chat: its commands and keys'),
   chatExportSurface(SHORT_CONVERSATION),
+  {
+    name: 'settings-operator',
+    ...OPERATOR_SETTINGS_SURFACE,
+    setup: () => ({
+      seed: SHORT_CONVERSATION,
+      settings: { ...settingsPortFor('standalone-chat'), operator: operatorSettingsPortFor() },
+    }),
+    open: async (m) => {
+      recordBaseline(m);
+      await driveOperatorSettings(m, (line) => m.typeLine(line));
+    },
+  },
   chatSettingsSurface('effort', 'The /effort popup over the chat: the tiers of the bound model'),
   chatSettingsSurface(
     'form',

@@ -21,8 +21,12 @@ import { loadConfigFile, MAX_CONFIG_BYTES } from './load.js';
 import {
   globalConfigPath,
   prepareDefaultChatMode,
+  prepareChatModeHintShown,
+  prepareFirstRunSetupSkipped,
+  prepareKeychainUnavailableAcknowledged,
   prepareGlobalPreferences,
   prepareOperatorSetting,
+  prepareStandardEnvKeyConsent,
   prepareTurnLimitPreferences,
   writeFileAtomic,
   writeGlobalDefaultModel,
@@ -199,6 +203,16 @@ describe('writeGlobalDefaultModel', () => {
     expect(() => prepareDefaultChatMode('plan', home, configPath, undefined, cwd)).toThrow(
       'Discovered repository layers are read-only.',
     );
+    const automaticWrites = [
+      () => prepareChatModeHintShown(home, configPath, undefined, cwd),
+      () => prepareFirstRunSetupSkipped(home, configPath, undefined, cwd),
+      () => prepareStandardEnvKeyConsent('anthropic', home, configPath, undefined, cwd),
+      () => prepareKeychainUnavailableAcknowledged(true, home, configPath, undefined, cwd),
+      () =>
+        prepareGlobalPreferences({ defaultModel: 'm' }, home, configPath, undefined, [home, cwd]),
+    ];
+    for (const prepare of automaticWrites)
+      expect(prepare).toThrow('Discovered repository layers are read-only.');
     expect(readFileSync(configPath, 'utf8')).toBe('# valid for both schemas\n');
   });
 
@@ -213,6 +227,23 @@ describe('writeGlobalDefaultModel', () => {
         prepareOperatorSetting('preferences.mouse', false, { cwd, home, configPath }),
       ).toThrow('Discovered repository layers are read-only.');
       expect(readdirSync(dir)).toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'protects a layer discovered from the canonical side of a working-directory alias',
+    () => {
+      const workspace = join(home, 'workspace');
+      const cwd = join(home, 'launcher', 'entry');
+      mkdirSync(join(workspace, '.relavium'), { recursive: true });
+      mkdirSync(join(workspace, 'child'));
+      mkdirSync(join(home, 'launcher', '.relavium'), { recursive: true });
+      symlinkSync(join(workspace, 'child'), cwd);
+      const configPath = join(workspace, '.relavium', 'project.toml');
+      expect(() =>
+        prepareOperatorSetting('preferences.mouse', false, { cwd, home, configPath }),
+      ).toThrow('Discovered repository layers are read-only.');
+      expect(existsSync(configPath)).toBe(false);
     },
   );
 

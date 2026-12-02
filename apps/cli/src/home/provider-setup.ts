@@ -56,6 +56,7 @@ export { consentMessage, type ProviderSetupOutcome } from './provider-setup-step
 
 export interface ProviderSetupDeps {
   readonly configReadObserver?: ConfigReadObserver;
+  readonly cwd?: string;
   readonly flow: NativePromptFlow;
   readonly credentialSurface?: SetupSurface;
   readonly resolver: ProviderResolver;
@@ -296,7 +297,12 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
   function rememberSkip(): string {
     try {
       deps.assertAdmitting();
-      const prepared = prepareFirstRunSetupSkipped(deps.home, targetPath, deps.configReadObserver);
+      const prepared = prepareFirstRunSetupSkipped(
+        deps.home,
+        targetPath,
+        deps.configReadObserver,
+        deps.cwd,
+      );
       if (prepared.rewriteNeeded) return SETUP_SKIP_NOT_SAVED;
       prepared.publish(deps.assertAdmitting);
       return setupSkippedNotice(surface);
@@ -319,9 +325,15 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     view: (prepared: PreparedConfigWrite) => PreparedConfigWrite,
   ): SetupRun['writes'] => ({
     consent: (id) =>
-      prepareStandardEnvKeyConsent(id, deps.home, targetPath, deps.configReadObserver),
+      prepareStandardEnvKeyConsent(id, deps.home, targetPath, deps.configReadObserver, deps.cwd),
     keychainAcknowledged: () =>
-      prepareKeychainUnavailableAcknowledged(true, deps.home, targetPath, deps.configReadObserver),
+      prepareKeychainUnavailableAcknowledged(
+        true,
+        deps.home,
+        targetPath,
+        deps.configReadObserver,
+        deps.cwd,
+      ),
     publish: (prepared) => deps.publishPreference(view(prepared), assertAdmitting),
     writeDefaultModel: (model, provider, admit) =>
       deps.wizard.writeDefaultModel(model, provider, admit, view),

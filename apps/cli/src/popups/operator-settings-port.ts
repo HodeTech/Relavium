@@ -9,6 +9,7 @@ import { prepareOperatorSetting, type PreparedOperatorSetting } from '../config/
 export type { SettingsSection };
 
 export interface OperatorSettingsPort {
+  readonly cwd: string;
   readonly target: string;
   readonly home: string;
   readonly explicit: boolean;
@@ -30,6 +31,7 @@ export function createOperatorSettingsPort(
   const observer = startingModeConfigObserver(runtime.authority);
   const explicit = global.configPath !== undefined;
   return {
+    cwd,
     target: runtime.configPath,
     home: runtime.homeDir,
     explicit,
@@ -39,6 +41,7 @@ export function createOperatorSettingsPort(
     prepare: (id, value) =>
       prepareOperatorSetting(id, value, {
         cwd,
+        targetDirectories: runtime.configWriteDirectories(cwd),
         home: runtime.homeDir,
         ...(explicit ? { configPath: runtime.configPath } : {}),
         observer,

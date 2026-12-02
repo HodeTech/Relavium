@@ -2,7 +2,6 @@ import { basename, join } from 'node:path';
 
 import type { GlobalConfig } from '@relavium/shared';
 
-import { ConfigError } from '../config/errors.js';
 import type { LoadedConfig } from '../config/load.js';
 import {
   OPERATOR_SETTINGS,
@@ -18,6 +17,8 @@ import { describeChatLimit } from '../config/resolve.js';
 import {
   ConfigRevisionChangedError,
   ConfigWriteRefusedError,
+  ConfigWriteSizeError,
+  RepositoryConfigTargetError,
   type PreparedOperatorSetting,
 } from '../config/write.js';
 import { confinementDetail } from '../engine/tool-host/confinement/state.js';
@@ -27,6 +28,7 @@ import { displayRoots } from '../render/display-roots.js';
 import { resolveMouseMode, resolveRenderMode } from '../render/render-mode.js';
 import { flowLine } from '../render/tui/flow-text.js';
 import { clipLine } from '../render/tui/sheet-frame.js';
+import { escapeReviewCharacter } from '../render/tui/tool-review-projection.js';
 import { displayWidth } from '../render/tui/viewport.js';
 import { CLI_VERSION } from '../version.js';
 
@@ -44,7 +46,7 @@ import {
 
 const SEARCH = { key: '/', verb: 'search' };
 const PATH = { key: 'f', verb: 'config file', short: 'file' };
-const RESET = { key: 'd', verb: 'reset' };
+const RESET = { key: 'd', verb: 'reset', firstPressOnly: true } as const;
 const REFRESH = { key: 'r', verb: 'retry' };
 const LOW_LIMIT =
   'Lower limits apply across repositories and can conflict with a repository setting.';
@@ -98,7 +100,26 @@ function timing(row: OperatorSetting): string {
 }
 
 function pathLines(path: string): string[] {
-  return wrapRows(flowLine(path), LOCK_DISPLAY_WIDTH).slice();
+  return wrapRows(reviewedPath(path), LOCK_DISPLAY_WIDTH).slice();
+}
+
+function reviewedPath(path: string): string {
+  const chars = [...path];
+  // Make compatibility and normalization differences visible before the consent scrub.
+  const numeric = path !== path.normalize('NFKC');
+  return flowLine(
+    chars
+      .map((char, index) =>
+        escapeReviewCharacter(
+          char,
+          char === ' ' && (index === chars.length - 1 || chars[index + 1] === '/'),
+          numeric,
+          chars[index - 1],
+          chars[index + 1],
+        ),
+      )
+      .join(''),
+  );
 }
 
 function report(lines: readonly string[]): Extract<PopupContent, { kind: 'report' }> {
@@ -110,10 +131,10 @@ function saveError(cause: unknown): string {
     return 'File changed. Review the current value and retry.';
   if (cause instanceof ConfigWriteRefusedError)
     return 'The selected config is a symbolic link. Choose a regular config file.';
-  if (
-    cause instanceof ConfigError ||
-    (cause instanceof CliError && cause.code === 'invalid_invocation')
-  )
+  if (cause instanceof ConfigWriteSizeError)
+    return 'Could not save. The resulting config exceeds the 256 KiB file size limit.';
+  if (cause instanceof RepositoryConfigTargetError) return cause.message;
+  if (cause instanceof CliError && cause.code === 'invalid_invocation')
     return flowLine(cause.message);
   return 'Could not save. Check the selected config and try again.';
 }
@@ -125,8 +146,8 @@ export function openOperatorSettings(
   const { host, origin } = request;
   const atHome = request.port.surface === 'home';
   const sections = SETTINGS_SECTIONS.filter(({ id }) => atHome || id !== 'install');
-  const target = flowLine(displayPath(port.target, displayRoots(undefined, port.home)));
-  const fileLabel = flowLine(basename(port.target));
+  const target = reviewedPath(displayPath(port.target, displayRoots(undefined, port.home)));
+  const fileLabel = reviewedPath(basename(port.target));
   const targetSummary = displayWidth(target) <= 42 ? target : clipLine(`…/${fileLabel}`, 42);
   const header = `Editing ${targetSummary}${port.explicit ? ' (--config)' : ''}`;
   const pathStep: PopupContent = {
@@ -148,7 +169,6 @@ export function openOperatorSettings(
       back: 0,
       content: { kind: 'list', rows: [] },
       filter: true,
-      enter: 'go to setting',
       legendKeep: ['Enter'],
       closeGivesWay: true,
     },
@@ -170,7 +190,6 @@ export function openOperatorSettings(
         name: section.label,
         back: 0,
         content: { kind: 'list', rows: [] },
-        deliberateEnter: true,
         controls: [SEARCH, PATH],
         legendKeep: ['Enter', 'd', 'f', '/'],
         closeGivesWay: true,
@@ -282,6 +301,7 @@ export function openOperatorSettings(
       effect: `${row.detail} ${timing(row)}`,
       effectDetails: extra,
       enterVerb: row.kind === 'toggle' ? 'toggle' : 'edit',
+      ...(row.kind === 'toggle' ? { deliberateEnter: true } : {}),
       controls: [
         SEARCH,
         PATH,
@@ -396,6 +416,16 @@ export function openOperatorSettings(
             label: `Models & permissions / ${row.label}`,
             enterVerb: 'go to setting',
           })),
+        ...(atHome
+          ? [
+              {
+                id: 'install',
+                label: 'This install',
+                match: 'config path history database version diagnostics',
+                enterVerb: 'go to setting',
+              },
+            ]
+          : []),
       ],
     });
     for (const steps of sectionSteps.values()) {
@@ -530,6 +560,7 @@ export function openOperatorSettings(
         draft = current;
         context.setContent(steps.choice, {
           kind: 'form',
+          guarded: true,
           summary: row.label,
           radio: {
             label: 'Value',
@@ -571,6 +602,7 @@ export function openOperatorSettings(
           if (row !== undefined) openSection(context, row.section, settingId(row));
           else if (selected?.id.startsWith('link:') === true)
             openSection(context, 'models', selected.id);
+          else if (selected?.id === 'install') openSection(context, 'install');
         } else if (
           entry !== undefined &&
           draft?.row.kind === 'count' &&

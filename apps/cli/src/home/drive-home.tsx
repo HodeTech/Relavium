@@ -793,6 +793,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 homeDir,
                 deps.global.configPath === undefined ? undefined : globalConfigPath,
                 configReadObserver,
+                deps.global.cwd,
               ),
             ),
             assertAdmitting,
@@ -830,6 +831,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     };
     const providerSetup = createProviderSetupCoordinator({
       configReadObserver,
+      cwd: deps.global.cwd,
       flow: promptFlow,
       resolver: providers,
       policy: keyPolicy,
@@ -959,7 +961,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       // Write to the SAME file the picker re-reads + the started session resolves (honors `--config`), so a `/models`
       // write is never a silent no-op to a different file (2.5.G S7). The effort rides the SAME atomic write; an
       // absent `reasoningEffort` (a non-reasoning model) leaves any prior effort default unchanged.
-      writeDefault: async (modelId, provider, reasoningEffort) => {
+      writeDefault: async (modelId, provider, reasoningEffort, chatDirectory) => {
         ownership?.surface.work.assertAdmitting();
         try {
           const prepared = prepareGlobalPreferences(
@@ -971,7 +973,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             homeDir,
             deps.global.configPath === undefined ? undefined : globalConfigPath,
             configReadObserver,
-            deps.global.cwd,
+            chatDirectory === undefined || chatDirectory === deps.global.cwd
+              ? deps.global.cwd
+              : [deps.global.cwd, chatDirectory],
           );
           // A plain Home picker write needs the same real disclosure evidence as setup, without adding another confirmation or terminal
           // owner: a rewrite is published behind the card the stand-alone chat's writer uses (`withDefaultModelCard`), a new file with none.

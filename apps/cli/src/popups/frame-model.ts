@@ -105,6 +105,8 @@ export interface PopupRowControl {
 
 /** One row of a list the body draws. */
 export interface PopupListRow {
+  /** This row's Enter can publish and requires a fresh press. */
+  readonly deliberateEnter?: true | undefined;
   /** What the row stands for: what an `Enter` on it is answered with. */
   readonly id: string;
   readonly label: string;

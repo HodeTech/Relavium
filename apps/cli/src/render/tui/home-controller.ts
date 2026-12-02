@@ -671,6 +671,7 @@ export interface HomeModelsPort {
     modelId: string,
     provider: ReseatTarget['provider'],
     reasoningEffort?: ReasoningEffort,
+    chatDirectory?: string,
   ) =>
     | void
     | { readonly durability: 'confirmed' | 'unconfirmed' }
@@ -3754,7 +3755,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * came to is the effective default read again (project → workspace → global), so a project override is said and never reported as applied.
    * The owned host observes a writer fault before it is told as a failed save (`saveDefaultModel`).
    */
-  const saveNextSessionDefault = async (choice: ModelChoice): Promise<DefaultModelSaveResult> => {
+  const saveNextSessionDefault = async (
+    choice: ModelChoice,
+    chatDirectory?: string,
+  ): Promise<DefaultModelSaveResult> => {
     const port = deps.models;
     if (port === undefined || exiting) return { kind: 'refused', reason: 'closing' };
     // A listener that throws while the Home draws the write's start or end is the Home's own fault: its fatal path, as every other
@@ -3771,7 +3775,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (!present({ submitBusy: true })) return { kind: 'refused', reason: 'closing' };
     const result = await saveDefaultModel(
       {
-        write: port.writeDefault,
+        write:
+          chatDirectory === undefined
+            ? port.writeDefault
+            : (model, provider, effort) =>
+                port.writeDefault(model, provider, effort, chatDirectory),
         readEffective: port.currentDefault,
         closing: () => exiting,
         failure: (cause) => deps.workOwner?.failure(cause),
@@ -3912,7 +3920,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         switchModel: (choice) => {
           reseatChat(active, choice);
         },
-        saveDefault: saveNextSessionDefault,
+        saveDefault: (choice) => saveNextSessionDefault(choice, settings.operator?.cwd),
       },
     };
   };

@@ -22,6 +22,7 @@ import {
   type SettingsPort,
 } from '../../../popups/settings-port.js';
 import { openDoctor, type DoctorPort } from '../../../popups/doctor-port.js';
+import type { SettingsSection } from '../../../popups/operator-settings-port.js';
 import {
   openReport,
   type ParsedReportLine,
@@ -272,15 +273,18 @@ export function mountHome(
     // `/models` with the Home's own (when the surface gave the Home a catalog).
     openSettings: ({
       command,
+      section,
       chat,
     }: {
       readonly command: SettingsKind | 'operator';
+      readonly section?: SettingsSection | undefined;
       readonly chat: SettingsPort;
     }) => {
       void openSettings({
         host: popups,
         port: chat,
         command,
+        section,
         origin: chat.surface === 'home' ? 'home' : 'chat',
       });
     },

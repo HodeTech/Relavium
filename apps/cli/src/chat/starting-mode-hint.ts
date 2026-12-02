@@ -121,6 +121,7 @@ async function deliver(
           home,
           configPath === globalConfigPath(home) ? undefined : configPath,
           startingModeConfigObserver(options.runtime.authority),
+          options.runtime.configWriteDirectories(options.cwd),
         ));
     const prepared = prepare(options.runtime.homeDir, options.runtime.configPath);
     if (prepared.rewriteNeeded) {

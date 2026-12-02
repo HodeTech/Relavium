@@ -159,6 +159,24 @@ export class ConfigRevisionChangedError extends ConfigError {
   }
 }
 
+export class ConfigWriteSizeError extends ConfigError {
+  constructor(target: string) {
+    super(target, `would exceed the ${MAX_CONFIG_BYTES}-byte config size limit.`);
+  }
+}
+
+export class RepositoryConfigTargetError extends ConfigError {
+  constructor(target: string) {
+    super(
+      target,
+      'Choose a separate operator config file. Discovered repository layers are read-only.',
+      {
+        pathFree: true,
+      },
+    );
+  }
+}
+
 export function writeGlobalPreferences(
   prefs: GlobalPreferenceWrite,
   home: string = homedir(),
@@ -172,7 +190,7 @@ export function prepareGlobalPreferences(
   home: string = homedir(),
   targetPath?: string,
   observer?: ConfigReadObserver,
-  cwd?: string,
+  cwd?: string | readonly string[],
 ): PreparedConfigWrite {
   // An empty model request performs no I/O; confirmed describes the absence of a pending publication.
   if (
@@ -218,6 +236,7 @@ export function prepareStandardEnvKeyConsent(
   home: string = homedir(),
   targetPath?: string,
   observer?: ConfigReadObserver,
+  cwd?: string,
 ): PreparedConfigWrite {
   return preparePreferenceWrite(
     (existing) => ({
@@ -230,6 +249,7 @@ export function prepareStandardEnvKeyConsent(
     home,
     targetPath,
     observer,
+    cwd,
   );
 }
 
@@ -238,12 +258,14 @@ export function prepareKeychainUnavailableAcknowledged(
   home: string = homedir(),
   targetPath?: string,
   observer?: ConfigReadObserver,
+  cwd?: string,
 ): PreparedConfigWrite {
   return preparePreferenceWrite(
     (existing) => ({ ...existing.preferences, keychain_unavailable_acknowledged: value }),
     home,
     targetPath,
     observer,
+    cwd,
   );
 }
 
@@ -256,12 +278,14 @@ export function prepareFirstRunSetupSkipped(
   home: string = homedir(),
   targetPath?: string,
   observer?: ConfigReadObserver,
+  cwd?: string,
 ): PreparedConfigWrite {
   return preparePreferenceWrite(
     (existing) => ({ ...existing.preferences, first_run_setup_skipped: true }),
     home,
     targetPath,
     observer,
+    cwd,
   );
 }
 
@@ -271,7 +295,7 @@ export function prepareDefaultChatMode(
   home: string = homedir(),
   targetPath?: string,
   observer?: ConfigReadObserver,
-  cwd?: string,
+  cwd?: string | readonly string[],
 ): PreparedConfigWrite {
   return preparePreferenceWrite(
     (existing) => ({ ...existing.preferences, default_mode: mode }),
@@ -286,12 +310,14 @@ export function prepareChatModeHintShown(
   home: string = homedir(),
   targetPath?: string,
   observer?: ConfigReadObserver,
+  cwd?: string | readonly string[],
 ): PreparedConfigWrite {
   return preparePreferenceWrite(
     (existing) => ({ ...existing.preferences, default_mode_hint_shown: true }),
     home,
     targetPath,
     observer,
+    cwd,
   );
 }
 
@@ -300,6 +326,7 @@ export type TurnLimitPreferencePatch = Readonly<Partial<Record<ChatLimitKey, num
 
 export interface OperatorSettingWriteOptions {
   readonly cwd: string;
+  readonly targetDirectories?: readonly string[];
   readonly home?: string;
   readonly configPath?: string;
   readonly observer?: ConfigReadObserver;
@@ -396,11 +423,32 @@ function validateSettingContext(
     options.observer?.failed();
     throw cause;
   }
-  const { project, workspace, projectConfigDir } = repository;
-  assertSeparateOperatorTarget(options.configPath, projectConfigDir);
+  const { project, workspace } = repository;
+  assertOperatorTargetForDirectories(
+    options.configPath,
+    options.targetDirectories === undefined
+      ? [options.cwd]
+      : [options.cwd, ...options.targetDirectories],
+    options.home ?? homedir(),
+  );
   const mode = resolveChatStartingMode(project?.chat, workspace?.chat, existing);
   if (mode !== (existing.preferences?.default_mode ?? 'ask')) options.observer?.observed(mode);
   for (const key of keys) resolveChatLimit(key, project?.chat, workspace?.chat, candidate);
+}
+
+function assertOperatorTargetForDirectories(
+  targetPath: string | undefined,
+  directories: readonly string[],
+  home: string,
+): void {
+  if (targetPath === undefined) return;
+  const lookup = new Set(directories);
+  for (const dir of directories) {
+    const canonical = canonicalProjectPath(dir);
+    if (canonical !== undefined) lookup.add(canonical);
+  }
+  for (const dir of lookup)
+    assertSeparateOperatorTarget(targetPath, findProjectConfigDir(dir, home));
 }
 
 function assertSeparateOperatorTarget(targetPath?: string, projectConfigDir?: string): void {
@@ -420,10 +468,7 @@ function assertSeparateOperatorTarget(targetPath?: string, projectConfigDir?: st
         .toLowerCase(),
     );
   if (target === undefined || directory === undefined || layers.includes(target) || reservedName) {
-    throw new CliError(
-      'invalid_invocation',
-      'Choose a separate operator config file. Discovered repository layers are read-only.',
-    );
+    throw new RepositoryConfigTargetError(targetPath);
   }
 }
 
@@ -457,16 +502,17 @@ function preparePreferenceWrite(
   home: string,
   targetPath?: string,
   observer?: ConfigReadObserver,
-  cwd?: string,
+  cwd?: string | readonly string[],
 ): PreparedConfigWrite {
+  const directories = typeof cwd === 'string' ? [cwd] : cwd;
   return prepareWrite(
     (existing) => ({ ...existing, preferences: update(existing) }),
     home,
     targetPath,
     observer,
-    targetPath === undefined || cwd === undefined
+    targetPath === undefined || directories === undefined
       ? undefined
-      : () => assertSeparateOperatorTarget(targetPath, findProjectConfigDir(cwd, home)),
+      : () => assertOperatorTargetForDirectories(targetPath, directories, home),
   );
 }
 
@@ -573,8 +619,7 @@ function validateForWrite(value: unknown, target: string): GlobalConfig {
 
 /** Prove the serialized TOML re-parses through the schema (ADR-0063 §3) — else refuse to write. */
 function verifyRoundTrips(text: string, target: string): void {
-  if (Buffer.byteLength(text, 'utf8') > MAX_CONFIG_BYTES)
-    throw new ConfigError(target, `would exceed the ${MAX_CONFIG_BYTES}-byte config size limit.`);
+  if (Buffer.byteLength(text, 'utf8') > MAX_CONFIG_BYTES) throw new ConfigWriteSizeError(target);
   let reparsed: unknown;
   try {
     reparsed = parseToml(text);

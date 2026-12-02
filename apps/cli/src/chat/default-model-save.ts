@@ -162,7 +162,7 @@ export function createChatDefaultModelWriter(
       // The same file the chat's config was read from (`--config` honoured), as the startup-default writer targets it.
       runtime.configPath === globalConfigPath(runtime.homeDir) ? undefined : runtime.configPath,
       startingModeConfigObserver(runtime.authority),
-      options.cwd,
+      options.cwd === undefined ? undefined : runtime.configWriteDirectories(options.cwd),
     );
     // A config that does not exist yet loses nothing: it is written with no card, as the Home writes it.
     if (!prepared.rewriteNeeded) return prepared.publish(options.assertAdmitting);

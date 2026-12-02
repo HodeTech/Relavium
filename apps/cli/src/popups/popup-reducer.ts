@@ -46,6 +46,8 @@ export interface PopupControl {
   /** One lower-case letter or digit. */
   readonly key: string;
   readonly verb: string;
+  /** A labelled held-key repeat or release must not run this control. */
+  readonly firstPressOnly?: true | undefined;
   /**
    * The Delete key is this control too (a terminal reports it as `Delete` or as `Backspace`), on a step with no filter, where it edits nothing:
    * `/permissions`' `[d] / Del withdraw`. The legend names both keys.
@@ -507,12 +509,19 @@ export function currentStep(frame: PopupFrame): {
   const enter = row?.enterVerb ?? state.enter;
   const controls = rowControls ?? state.controls;
   const waitingForArm = spec.chordOnDemand === true && state.chordArmed !== true;
-  if (controls === undefined && enter === undefined && !waitingForArm) return { spec, state };
+  if (
+    controls === undefined &&
+    enter === undefined &&
+    !waitingForArm &&
+    row?.deliberateEnter !== true
+  )
+    return { spec, state };
   return {
     spec: {
       ...spec,
       ...(waitingForArm ? { chord: undefined, holds: undefined } : {}),
       ...(controls === undefined ? {} : { controls }),
+      ...(row?.deliberateEnter === true ? { deliberateEnter: true } : {}),
       ...enterOverride(enter),
     },
     state,
@@ -625,7 +634,11 @@ export function reducePopupKey(input: string, key: PopupKey, step: PopupStep): P
   }
   if (key.ctrl === true || key.meta === true || input.length === 0) return { kind: 'none' };
   const control = step.controls?.find((entry) => entry.key === input);
-  if (control !== undefined) return { kind: 'control', key: control.key };
+  if (control !== undefined)
+    return control.firstPressOnly === true &&
+      (key.eventType === 'repeat' || key.eventType === 'release')
+      ? { kind: 'none' }
+      : { kind: 'control', key: control.key };
   // Typed text goes only into a text field (§3): a step with no filter takes no typing.
   return step.filter === true ? { kind: 'append', text: input } : { kind: 'none' };
 }
@@ -1140,9 +1153,17 @@ function closingVerb(spec: PopupStep, state: PopupStepState): string {
   return state.content.kind === 'loading' ? 'cancel' : (spec.exitVerb ?? 'close');
 }
 
-/** The mark of a step's `Enter` while the host's lock holds: only a guarded form's (`PopupForm.guarded`) waits, never another step's. */
-function enterWaits(locked: boolean, state: PopupStepState): { readonly wait?: true } {
-  return waitMark(locked && state.content.kind === 'form' && state.content.guarded === true);
+/** The mark on a writing Enter while the host's lock holds. */
+function enterWaits(
+  locked: boolean,
+  spec: PopupStep,
+  state: PopupStepState,
+): { readonly wait?: true } {
+  return waitMark(
+    locked &&
+      (spec.deliberateEnter === true ||
+        (state.content.kind === 'form' && state.content.guarded === true)),
+  );
 }
 
 /** The key each kind of line is answered by, as the legend names it. */
@@ -1248,7 +1269,7 @@ function stepItems(
     items.push({
       keys: POPUP_KEYS.enter,
       verb: spec.enter,
-      ...enterWaits(locked, state),
+      ...enterWaits(locked, spec, state),
     });
   for (const control of spec.controls ?? [])
     items.push({

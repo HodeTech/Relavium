@@ -11,6 +11,11 @@ import {
   type ModelsState,
 } from './models-fixture.js';
 import { KEYS, type HomeMount, type HomeSetup } from './home-host.js';
+import {
+  driveOperatorSettings,
+  OPERATOR_SETTINGS_SURFACE,
+  operatorSettingsPortFor,
+} from './settings-fixture.js';
 import { HOME_MANAGE_SURFACES } from './home-manage-fixture.js';
 import { MODE_HOME_SURFACES } from './mode-home-fixture.js';
 import { MENTION_HINT } from '../home-pages.js';
@@ -712,6 +717,16 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     'form',
     'The /models popup’s second step on the bare Home: the effort of the default of new chats',
   ),
+  {
+    host: 'home',
+    id: 'home.settings-operator',
+    ...OPERATOR_SETTINGS_SURFACE,
+    setup: () => ({ deps: { operatorSettings: operatorSettingsPortFor() } }),
+    open: async (m) => {
+      recordBaseline(m);
+      await driveOperatorSettings(m, (line) => typeKeys(m, line));
+    },
+  },
   // The bare Home's `/mode`, as the popup it is (ADR-0148 §1, §3, §6): the choice, the Ctrl+Y confirmation and the Done step.
   ...MODE_HOME_SURFACES,
   // `/init`, `/import`, the `/workflows` popup's export and `/pricing`, as the popups they are (MVP-11 unit 6, 6.3).

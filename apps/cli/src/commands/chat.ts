@@ -1001,6 +1001,7 @@ async function chatCommandBody(
         ownership,
         earlyOpened?.db,
         startingModeConfigObserver(startingModes.authority),
+        deps.global.cwd,
       );
       loadedConfig = applyStandaloneDefault(
         startingModes.read(deps.global.cwd),
@@ -1563,6 +1564,7 @@ async function chatResumeCommandBody(
           ownership,
           opened.db,
           startingModeConfigObserver(startingModes.authority),
+          deps.global.cwd,
         );
         assertResumeAdmitting();
         // Resume keeps the saved agent/model. Only current runtime settings are reloaded.
@@ -4329,7 +4331,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
     // The `/models` popup's "New chats" (ADR-0148 §3, §6): the default's writer, on this chat's native card as the startup default's is.
     withDefaultModelWriter(
       wiring,
-      deps.global.cwd,
+      built.context.workingDir,
       native,
       (signal) =>
         nativeFlush === undefined

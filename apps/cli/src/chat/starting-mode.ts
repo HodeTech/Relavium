@@ -47,6 +47,8 @@ export interface StartingModeRuntime {
   readonly authority: StartingModeAuthority;
   readonly homeDir: string;
   readonly configPath: string;
+  /** The current and initial lookup starts can discover different repository layers. */
+  configWriteDirectories(cwd: string): readonly string[];
   read(cwd: string): LoadedConfig;
   resolve(cwd: string): {
     readonly loaded: LoadedConfig;
@@ -71,6 +73,9 @@ export function createStartingModeRuntime(
     authority,
     homeDir: initial.homeDir,
     configPath: initial.globalConfigPath,
+    configWriteDirectories(cwd: string) {
+      return initial.cwd === undefined || initial.cwd === cwd ? [cwd] : [cwd, initial.cwd];
+    },
     read,
     resolve(cwd: string) {
       const loaded = read(cwd);

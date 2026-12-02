@@ -445,7 +445,7 @@ function chatKeyResolvers(
   return {
     providers,
     mcpSecretResolver: createMcpSecretResolver(ctx.io.env, keychain),
-    prepareInteractiveSetup: (lifetime, liveDb, configReadObserver) => {
+    prepareInteractiveSetup: (lifetime, liveDb, configReadObserver, cwd) => {
       if (lifetime === undefined || liveDb === undefined) throw new CliError('cli_internal', '');
       const store = createProviderStore(liveDb, {
         uuid: () => randomUUID(),
@@ -455,7 +455,7 @@ function chatKeyResolvers(
         ...(configReadObserver === undefined ? {} : { configReadObserver }),
         lifetime,
         loaded,
-        global: ctx.global,
+        global: cwd === undefined ? ctx.global : { ...ctx.global, cwd },
         io: ctx.io,
         resolver: providers,
         policy,
