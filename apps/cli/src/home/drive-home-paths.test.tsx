@@ -279,7 +279,7 @@ it('releases a single queued turn automatically past the former session cap', as
 });
 
 it.each(['turn_limit', 'budget_exceeded'] as const)(
-  'retains the whole waiting turn if the real session refuses it with %s',
+  'retains the whole waiting turn when the next turn is blocked by %s',
   async (code) => {
     const limited = code === 'turn_limit';
     await withHome(
@@ -289,6 +289,7 @@ it.each(['turn_limit', 'budget_exceeded'] as const)(
         const active = controller.getSnapshot().session;
         const built = host.built();
         if (active === undefined || built === undefined) throw new Error('Expected an active chat');
+        expect(active.store.getSnapshot().state.sessionTurnCap).toBe(limited ? 1 : undefined);
         const completion = vi.fn();
         const unsubscribe = built.handle.subscribe((event) => {
           if (event.type === 'session:turn_completed') completion(event.error?.code);
@@ -304,7 +305,8 @@ it.each(['turn_limit', 'budget_exceeded'] as const)(
           const priorRequest = built.session.lastRequestComposition();
           active.store.updateQueue((queue) => settleQueueTurn(queue, true));
           await vi.waitFor(() => {
-            expect(completion).toHaveBeenCalledExactlyOnceWith(code);
+            if (limited) expect(completion).not.toHaveBeenCalled();
+            else expect(completion).toHaveBeenCalledExactlyOnceWith(code);
             const { state, queue } = active.store.getSnapshot();
             expect(state.sessionTurnCap).toBe(limited ? 1 : undefined);
             expect(queue.opening).toBeUndefined();
@@ -316,7 +318,7 @@ it.each(['turn_limit', 'budget_exceeded'] as const)(
           if (limited) {
             controller.handleKey('', { return: true });
             expect(active.store.getSnapshot().queue.items).toHaveLength(2);
-            expect(completion).toHaveBeenCalledTimes(1);
+            expect(completion).not.toHaveBeenCalled();
             controller.handleKey('c', { ctrl: true });
             const discarded = active.store.getSnapshot();
             expect(discarded.queue.items).toHaveLength(0);

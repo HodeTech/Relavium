@@ -4683,7 +4683,17 @@ describe('chatResumeCommand (2.N)', () => {
     mkdirSync(join(cwd, '.relavium'), { recursive: true });
     writeFileSync(join(cwd, '.relavium', 'project.toml'), '[chat]\nmax_turns = 1\n');
     const { d, err } = resumeDeps([], [], store);
-    await chatResumeCommand({ sessionId: 'id-0' }, { ...d, global: { ...d.global, json: false } });
+    await chatResumeCommand(
+      { sessionId: 'id-0' },
+      {
+        ...d,
+        global: { ...d.global, json: false },
+        drive: (ctx) => {
+          expect(ctx.store.getSnapshot().state.sessionTurnCap).toBe(1);
+          return drivePlain(ctx);
+        },
+      },
+    );
     expect(err()).toContain('New turns will be refused');
   });
 

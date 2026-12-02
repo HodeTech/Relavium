@@ -299,29 +299,42 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
     },
   );
 
-  it.each(['alt', 'inline'] as const)(
-    'keeps waiting messages recoverable at the session cap in %s',
-    async (renderer) => {
+  it.each([
+    ['alt', true],
+    ['inline', true],
+    ['alt', false],
+    ['inline', false],
+  ] as const)(
+    'keeps waiting messages recoverable at the session cap in %s (known cap %s)',
+    async (renderer, proactive) => {
       const { m } = await mount(host, { ...ALT, renderer, size: { cols: 80, rows: 24 } });
       try {
+        let reached = false;
+        if (proactive) m.store.bindSessionTurnCap(() => (reached ? 50 : undefined));
         startTurn(m, 10);
         queueDraft(m.store, 'first waiting', [], true);
         queueDraft(m.store, 'second waiting', [], true);
+        reached = true;
         m.store.apply({
           ...event,
           type: 'session:turn_completed',
           sequenceNumber: 11,
-          stopReason: 'error',
+          stopReason: proactive ? 'stop' : 'error',
           tokensUsed: { input: 0, output: 0 },
-          error: {
-            code: 'turn_limit',
-            message: 'session reached its hard cap of 50 turns',
-            retryable: false,
-          },
+          ...(proactive
+            ? {}
+            : {
+                error: {
+                  code: 'turn_limit',
+                  message: 'session reached its hard cap of 50 turns',
+                  retryable: false,
+                },
+              }),
         });
         await vi.waitFor(() => {
           const text = m.text();
-          expect(text).toContain('Session turn limit reached (50/50)');
+          expect(text).toContain('Turn limit 50 reached');
+          if (!proactive) expect(text).toContain('Session turn limit reached (limit 50)');
           expect(text).toContain('↑ take back');
           expect(text).not.toContain('Enter send waiting');
         });

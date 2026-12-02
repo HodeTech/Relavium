@@ -277,6 +277,8 @@ export interface ChatStoreController extends ChatStore {
   setContextWindow?: (window: number | undefined) => void;
   /** Reduce a session event; flush immediately for a lifecycle event, else mark dirty (coalesced). */
   apply: (event: SessionStreamHandleEvent) => void;
+  /** Bind the current session's authority for a cap already reached on restore or during a turn. */
+  bindSessionTurnCap: (readReachedCap: () => number | undefined) => void;
   /** Add the user's typed text as a transcript entry (REPL submit) — flushes immediately. */
   appendUser: (text: string) => void;
   /** Observe a queued request before its events are rendered. */
@@ -423,6 +425,7 @@ export function createChatStore(
   const screen = new ScreenStream();
   let state = initialSessionViewState(seed, transcriptBound);
   let queue = EMPTY_QUEUE;
+  let readReachedCap: (() => number | undefined) | undefined;
   let turnStopRequested = false;
   let observeQueuedTurn: (() => void) | undefined;
   let queueControls: QueueControls | undefined;
@@ -608,7 +611,8 @@ export function createChatStore(
 
   const flush = (): void => {
     answerLock.sync(); // a card opened or closed: the lock is read again (a listener hears only a change)
-    if (queue.continueAfterStop && waitingOnPerson()) queue = pauseQueue(queue);
+    if (state.sessionTurnCap !== undefined || (queue.continueAfterStop && waitingOnPerson()))
+      queue = pauseQueue(queue);
     if (
       queueControls !== undefined &&
       (queueControls.head !== queue.items[0] ||
@@ -1440,6 +1444,13 @@ export function createChatStore(
       };
     },
     getSnapshot: () => snapshot,
+    bindSessionTurnCap: (read) => {
+      readReachedCap = read;
+      const cap = read();
+      if (cap === undefined) return;
+      state = { ...state, sessionTurnCap: cap };
+      flush();
+    },
     apply: (event) => {
       observeQueuedTurn?.();
       const next = reduceSessionEvent(state, event);
@@ -1497,6 +1508,10 @@ export function createChatStore(
                 (event.type === 'cost:updated' && event.priced === false ? 1 : 0),
           }
         : next;
+      if (fresh && event.type === 'session:turn_completed') {
+        const cap = readReachedCap?.();
+        if (cap !== undefined) state = { ...state, sessionTurnCap: cap };
+      }
       if (HIGH_FREQUENCY_EVENTS.has(event.type)) {
         dirty = true; // coalesced to the next frame — no flood, no drop
       } else {

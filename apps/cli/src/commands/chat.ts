@@ -2418,6 +2418,10 @@ export function createChatLineHandler(
   deps: ChatReplDeps,
 ): ChatLineHandler {
   const { built, opened, store, persister, doctorProbes } = wiring;
+  store.bindSessionTurnCap(() => {
+    const cap = built.session.turnLimits.max_turns;
+    return cap !== undefined && built.session.completedTurnCount >= cap ? cap : undefined;
+  });
   if (built.skills !== undefined && persister.attachActiveContext !== undefined) {
     built.skills.bindStore(createActiveContextStore(opened.db));
     persister.attachActiveContext(built.skills);

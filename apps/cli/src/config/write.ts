@@ -31,7 +31,7 @@ import { CliError } from '../process/errors.js';
 import { ConfigError } from './errors.js';
 import { formatZodError, loadConfigFile, loadRepositoryConfig } from './load.js';
 import { ensureGlobalConfigDir, globalConfigDir } from './paths.js';
-import { resolveChatLimit } from './resolve.js';
+import { resolveChatLimit, resolveChatStartingMode } from './resolve.js';
 
 /**
  * The **first on-disk config WRITER** ([ADR-0063](../../../../docs/decisions/0063-cli-config-write-contract.md)) —
@@ -301,7 +301,17 @@ export function prepareTurnLimitPreferences(
           preferences[key] = value;
         }
       }
-      const { project, workspace } = loadRepositoryConfig(options.cwd, home);
+      let repository: ReturnType<typeof loadRepositoryConfig>;
+      try {
+        repository = loadRepositoryConfig(options.cwd, home);
+      } catch (cause) {
+        options.observer?.failed();
+        throw cause;
+      }
+      const { project, workspace } = repository;
+      const startingMode = resolveChatStartingMode(project?.chat, workspace?.chat, existing);
+      if (startingMode !== (existing.preferences?.default_mode ?? 'ask'))
+        options.observer?.observed(startingMode);
       for (const key of keys)
         resolveChatLimit(key, project?.chat, workspace?.chat, { ...existing, preferences });
       return preferences;

@@ -29,7 +29,7 @@ type ChatConfig = NonNullable<ProjectConfig['chat']>;
 /**
  * The resolved `[chat]` block — the agent-first chat entry point's defaults (config-spec.md, ADR-0024),
  * distinct from `[defaults]` (which governs workflow runs). Absent fields stay `undefined` so the chat
- * host falls back to its engine defaults (e.g. an absent `maxTurns` ⇒ `SessionDeps`'s built-in 50).
+ * host falls back to its engine defaults. An absent `maxTurns` leaves the session cap off.
  */
 export interface ResolvedChatConfig {
   readonly promptCache?: { readonly mode: 'auto' | 'off'; readonly ttl: '5m' | '1h' } | undefined;
@@ -84,6 +84,16 @@ export interface ResolvedChatConfig {
   /** `[chat].reasoning_effort` — the default reasoning-effort tier for a chat whose agent authors none (ADR-0066).
    *  Applied to the built-in default chat agent (only sent to a reasoning-capable model). Absent ⇒ provider default. */
   readonly reasoningEffort: ChatConfig['reasoning_effort'];
+}
+
+export function resolveChatStartingMode(
+  project: ChatConfig | undefined,
+  workspace: ChatConfig | undefined,
+  global: GlobalConfig | undefined,
+): ChatMode {
+  return (
+    project?.default_mode ?? workspace?.default_mode ?? global?.preferences?.default_mode ?? 'ask'
+  );
 }
 
 export interface ResolvedConfig {
@@ -353,7 +363,7 @@ function resolveChat(
   return {
     defaultModel,
     defaultProvider,
-    defaultMode: p?.default_mode ?? w?.default_mode ?? global?.preferences?.default_mode ?? 'ask',
+    defaultMode: resolveChatStartingMode(p, w, global),
     defaultModeSource: startingModeSource(p, w, global),
     ...(cacheMode === undefined && cacheTtl === undefined
       ? {}

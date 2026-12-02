@@ -623,8 +623,8 @@ EA7 late-abort no-op after successful summarisation remains unchanged.
 [ADR-0171](../../decisions/0171-agent-turn-limits-are-opt-in.md) provides
 independent controls for a task's total tool rounds and its continue interval.
 
-- A configured `AgentTurnLimits.maxToolTurns` limits successfully dispatched
-  rounds. The engine checks a requested next round before dispatch and ends the
+- A configured `AgentTurnLimits.maxToolTurns` limits tool rounds, including rounds with denied calls or correctable failures.
+  The engine checks a requested next round before dispatch and ends the
   turn with `turn_limit` when the cap is reached. The final text response can
   still be produced after the last allowed round.
 - A configured `checkpointToolTurns` interval invokes `onToolRoundLimit` on an
@@ -1202,6 +1202,7 @@ notice does not redact them, and there is no raw-tool-content export opt-in.
 The export **produces** the format owned by [workflow-yaml-spec.md](workflow-yaml-spec.md); the
 **mapping** (session turn → `agent` node, transcript → metadata) is the contract owned here. The
 desktop "Export to Canvas" affordance and the CLI `relavium chat-export` both drive this one contract.
+The CLI refuses to write a scaffold above the [workflow node ceiling](workflow-yaml-spec.md#admission-ceilings) and retains the conversation.
 
 **Precise mapping (1.Z).** Given a loaded `AgentSessionRecord` + its ordered `SessionMessage[]`, the
 exporter builds a `WorkflowDefinition` deterministically (no wall-clock / randomness, so the artifact is

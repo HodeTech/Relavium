@@ -18,6 +18,7 @@ import { ConfigError } from './errors.js';
 import { loadConfigFile } from './load.js';
 import {
   globalConfigPath,
+  prepareDefaultChatMode,
   prepareTurnLimitPreferences,
   writeFileAtomic,
   writeGlobalDefaultModel,
@@ -75,6 +76,24 @@ describe('writeGlobalDefaultModel', () => {
       'must be an integer from 1 to 256',
     );
     expect(readFileSync(globalConfigPath(home), 'utf8')).toBe(original);
+  });
+
+  it('reports repository observations without treating a refused proposal as a read fault', () => {
+    const cwd = join(home, 'project');
+    mkdirSync(join(cwd, '.relavium'), { recursive: true });
+    const project = join(cwd, '.relavium', 'project.toml');
+    const observer = { observed: vi.fn(), failed: vi.fn() };
+    const options = { cwd, home, observer };
+    prepareDefaultChatMode('auto', home).publish();
+    writeFileSync(project, '[chat]\ndefault_mode = "ask"\nmax_turns = 50\n');
+    expect(() => prepareTurnLimitPreferences({ max_turns: 49 }, options)).toThrow(
+      'above this machine',
+    );
+    expect(observer.observed.mock.calls).toEqual([['auto'], ['ask']]);
+    expect(observer.failed).not.toHaveBeenCalled();
+    writeFileSync(project, '[chat\n');
+    expect(() => prepareTurnLimitPreferences({ max_turns: 50 }, options)).toThrow(ConfigError);
+    expect(observer.failed).toHaveBeenCalledOnce();
   });
 
   it('creates ~/.relavium/config.toml with [preferences].default_model on a fresh home (round-trip)', () => {

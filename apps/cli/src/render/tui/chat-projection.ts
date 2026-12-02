@@ -245,10 +245,8 @@ export function errorRecoveryHint(
       if (context?.stoppedAtCheckpoint !== undefined)
         return 'You stopped the turn at a checkpoint. The session is still active; send another message to continue.';
       if (context?.sessionTurnCap !== undefined)
-        return `Session turn limit reached (${context.sessionTurnCap}/${context.sessionTurnCap}). No message was sent. Take back and copy waiting drafts with ↑ before /clear. Check max_turns in your settings, project or saved agent.`;
-      // Two producers: the per-turn tool-call ceiling AND the session HARD round cap (agent-session.ts). "Send
-      // another message" fixes the first but is re-blocked by the second — so cover both without asserting a cause.
-      return 'The turn hit a turn/tool-call limit. The session is still active; send another message — if it is blocked again immediately, the session hit its hard turn cap (`/clear` to start fresh).';
+        return `Session turn limit reached (limit ${context.sessionTurnCap}). No message was sent. Take back and copy waiting drafts with ↑ before /clear. Check max_turns in your settings, project or saved agent.`;
+      return 'This task reached a tool limit. The session is still active. Start a smaller task or review the configured tool-round limit.';
     case 'internal':
       // No `correlationId` on the session path (that field is WorkflowEngine-only, ADR-0036), so do not send the
       // user looking for a log id that this surface never produces — and no dangling "report it" with no channel.
