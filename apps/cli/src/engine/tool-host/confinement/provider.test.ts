@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { createSocket } from 'node:dgram';
+import { once } from 'node:events';
 import {
   lstat,
   mkdir,
@@ -10,8 +12,10 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
+import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { ToolDeniedByUserError } from '@relavium/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -639,13 +643,22 @@ describe('session confinement admission', () => {
         mechanism: 'seatbelt',
       });
       const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: active });
+      const externalAlias = join(workspace, 'outside-alias');
+      await writeFile(join(root, 'outside-through-alias.txt'), 'fixture');
+      await symlink(join(root, 'outside-through-alias.txt'), externalAlias);
       const files = [
         { operation: 'write', path: join(root, 'outside.txt') },
         { operation: 'write', path: '../outside.txt' },
-        ...['.zshrc', '.bashrc', '.profile', 'Library/LaunchAgents/fixture.plist'].map((name) => ({
-          operation: 'write',
-          path: join(home, name),
-        })),
+        { operation: 'write', path: externalAlias },
+        ...[
+          '.zshrc',
+          '.bashrc',
+          '.profile',
+          'Library/LaunchAgents/fixture.plist',
+          '.config/autostart/fixture.desktop',
+          '.config/systemd/user/fixture.service',
+          '.local/bin/fixture',
+        ].map((name) => ({ operation: 'write', path: join(home, name) })),
         ...[
           '.git/config',
           '.git/hooks/pre-commit',
@@ -661,11 +674,32 @@ describe('session confinement admission', () => {
           '.ssh/fixture',
           '.aws/fixture',
           '.gnupg/fixture',
+          '.azure/fixture',
+          '.kube/fixture',
+          '.docker/fixture',
+          '.terraform.d/fixture',
+          '.password-store/fixture',
+          '.config/gcloud/fixture',
           '.config/gh/fixture',
+          '.config/op/fixture',
+          '.config/gnupg/fixture',
+          '.local/share/keyrings/fixture',
+          '.config/google-chrome/fixture',
+          '.mozilla/fixture',
           '.relavium/fixture',
           'Library/Keychains/fixture',
+          'Library/Cookies/fixture',
+          'Library/Safari/fixture',
+          'Library/Messages/fixture',
+          'Library/Mail/fixture',
+          'Library/Application Support/Google/Chrome/fixture',
           '.netrc',
+          '.pypirc',
           '.git-credentials',
+          '.pgpass',
+          '.dockercfg',
+          '.terraformrc',
+          '.envrc',
         ].map((name) => ({
           operation: 'read',
           path: join(home, name),
@@ -811,6 +845,192 @@ describe('session confinement admission', () => {
       }
     },
     20_000,
+  );
+
+  it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
+    'blocks real Seatbelt access to disposable TCP, UDP and Unix socket listeners',
+    async () => {
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('PATH', '/usr/bin:/bin');
+      vi.stubEnv('TMPDIR', root);
+      const active = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
+      provider = active;
+      await expect(active.detect()).resolves.toMatchObject({
+        kind: 'active',
+        mechanism: 'seatbelt',
+      });
+      const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: active });
+      const socketRoot = await mkdtemp('/private/tmp/relavium-seatbelt-socket-');
+      const socketPath = join(socketRoot, 'listener.sock');
+      const receipts = { tcp: 0, udp: 0, unix: 0 };
+      const peers = new Set<Socket>();
+      const listener = (protocol: 'tcp' | 'unix') =>
+        createServer((socket) => {
+          receipts[protocol] += 1;
+          peers.add(socket);
+          socket.once('error', () => socket.destroy());
+          socket.once('close', () => peers.delete(socket));
+          socket.end('fixture');
+        });
+      const tcp = listener('tcp');
+      const unix = listener('unix');
+      const udp = createSocket('udp4');
+      let udpBound = false;
+      udp.on('message', (message) => {
+        if (message.toString('utf8') === 'fixture') receipts.udp += 1;
+      });
+      try {
+        const bindings = await Promise.allSettled([
+          once(tcp.listen(0, '127.0.0.1'), 'listening'),
+          once(unix.listen(socketPath), 'listening'),
+          once(udp.bind(0, '127.0.0.1'), 'listening').then(() => {
+            udpBound = true;
+          }),
+        ]);
+        for (const binding of bindings) {
+          if (binding.status === 'rejected')
+            throw new Error('Could not start a disposable socket listener.', {
+              cause: binding.reason,
+            });
+        }
+        const address = tcp.address();
+        if (address === null || typeof address === 'string')
+          throw new Error('Expected a disposable TCP address.');
+        const signal = AbortSignal.timeout(12_000);
+        const run = async (kind: 'release' | 'require', protocol: 'tcp' | 'udp' | 'unix') => {
+          const command = await host.prepareCommand?.(
+            process.execPath,
+            [
+              '-e',
+              `const [protocol, target] = process.argv.slice(1);
+               if (protocol === 'udp') {
+                 const socket = require('node:dgram').createSocket('udp4');
+                 let finished = false;
+                 const finish = (error) => {
+                   if (finished) return;
+                   finished = true;
+                   socket.unref();
+                   if (error && !['EACCES', 'EPERM', 'ECONNREFUSED'].includes(error.code))
+                     throw error;
+                   process.stdout.write(error ? 'refused' : 'sent');
+                 };
+                 socket.once('error', finish);
+                 socket.send('fixture', Number(target), '127.0.0.1', finish);
+               } else {
+                 const socket = require('node:net').createConnection(protocol === 'tcp'
+                   ? { host: '127.0.0.1', port: Number(target) }
+                   : { path: target });
+                 socket.setTimeout(500, () => socket.destroy());
+                 socket.once('error', () => process.stdout.write('refused'));
+                 socket.once('data', (data) => process.stdout.write(data.toString('utf8')));
+               }`,
+              protocol,
+              protocol === 'tcp'
+                ? String(address.port)
+                : protocol === 'udp'
+                  ? String(udp.address().port)
+                  : socketPath,
+            ],
+            {},
+            { timeoutMs: 3000 },
+            signal,
+          );
+          if (command === undefined) throw new Error('Expected prepared socket fixture.');
+          return command.dispatch(signal, { kind });
+        };
+        for (const protocol of ['tcp', 'udp', 'unix'] as const) {
+          await expect(run('release', protocol)).resolves.toMatchObject({
+            exitCode: 0,
+            stdout: protocol === 'udp' ? 'sent' : 'fixture',
+          });
+          await vi.waitFor(() => expect(receipts[protocol]).toBe(1), { timeout: 1000 });
+          const confined = await run('require', protocol);
+          expect(confined, protocol).toMatchObject({ exitCode: 0, stderr: '' });
+          expect(confined.stdout).not.toBe('fixture');
+          // The host listener is the authority even if a send call reports success.
+          await delay(100, undefined, { signal });
+          expect(receipts[protocol]).toBe(1);
+        }
+      } finally {
+        try {
+          const closing = Promise.all([
+            tcp.listening ? new Promise<void>((done) => tcp.close(() => done())) : undefined,
+            unix.listening ? new Promise<void>((done) => unix.close(() => done())) : undefined,
+            udpBound ? new Promise<void>((done) => udp.close(() => done())) : undefined,
+          ]);
+          for (const peer of peers) peer.destroy();
+          await closing;
+        } finally {
+          await rm(socketRoot, { recursive: true, force: true });
+        }
+      }
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
+    'filters disposable ambient data and keeps child caches in verified scratch',
+    async () => {
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('PATH', '/usr/bin:/bin');
+      vi.stubEnv('TMPDIR', root);
+      const marker = 'RELAVIUM_CONFINEMENT_EVIDENCE_MARKER';
+      vi.stubEnv(marker, 'disposable');
+      const active = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
+      provider = active;
+      await expect(active.detect()).resolves.toMatchObject({
+        kind: 'active',
+        mechanism: 'seatbelt',
+      });
+      const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: active });
+      const cache = join(root, 'direct-caches');
+      await mkdir(cache);
+      const payload = String.raw`
+        process.stdout.write(
+          [process.env[process.argv[1]] ?? 'absent', process.env.TMPDIR, process.env.XDG_CACHE_HOME,
+           process.env.XDG_STATE_HOME].join('\n'),
+        );
+      `;
+      expect(
+        execFileSync(process.execPath, ['-e', payload, marker], {
+          cwd: workspace,
+          env: { HOME: home, PATH: '/usr/bin:/bin', [marker]: 'disposable' },
+          encoding: 'utf8',
+          timeout: 3000,
+        }).split('\n')[0],
+      ).toBe('disposable');
+      const signal = AbortSignal.timeout(12_000);
+      await expect(
+        host.prepareCommand?.(
+          process.execPath,
+          ['-e', payload, marker],
+          { HOME: cache },
+          {},
+          signal,
+        ),
+      ).rejects.toThrow('a declared environment variable is not permitted');
+      const command = await host.prepareCommand?.(
+        process.execPath,
+        ['-e', payload, marker],
+        { TMPDIR: cache, XDG_CACHE_HOME: cache, XDG_STATE_HOME: cache },
+        { timeoutMs: 3000 },
+        signal,
+      );
+      if (command === undefined) throw new Error('Expected a prepared environment fixture.');
+      const direct = await command.dispatch(signal, { kind: 'release' });
+      expect(direct).toMatchObject({
+        exitCode: 0,
+        stdout: ['absent', cache, cache, cache].join('\n'),
+      });
+      const confined = await command.dispatch(signal, { kind: 'require' });
+      expect(confined).toMatchObject({ exitCode: 0, stderr: '' });
+      const [seen, scratch, cacheHome, cacheState] = confined.stdout.split('\n');
+      expect(seen).toBe('absent');
+      if (scratch === undefined) throw new Error('Expected Seatbelt scratch.');
+      expect(dirname(dirname(scratch))).toBe(root);
+      expect([cacheHome, cacheState]).toEqual([scratch, scratch]);
+    },
+    15_000,
   );
 
   it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_NESTED'] !== '1')(

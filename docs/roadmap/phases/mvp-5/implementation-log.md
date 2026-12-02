@@ -2390,6 +2390,23 @@ perform a separate download. The [first expanded run](https://github.com/HodeTec
 was cancelled. The revised setup disables lifecycle scripts and selects the
 locked Bun binary for the runner architecture.
 
+The local follow-up compared the entire declared credential path inventory
+against disposable read controls. It also denied writes through a link to
+a sibling fixture and blocked access to disposable TCP, UDP and Unix
+listeners. Each direct control reached its own listener before the
+confined run. The environment check used a synthetic ambient marker and
+verified the scratch overrides for `TMPDIR`, `XDG_CACHE_HOME`, and
+`XDG_STATE_HOME`. The nested and workload JSON records carry exact
+observations from their respective probes.
+
+In the [revised hosted run](https://github.com/HodeTech/Relavium/actions/runs/46993619079),
+the ARM64 jobs returned the expected nested diagnostic in 54.33 ms on
+macOS 15 and 71.31 ms on macOS 26. The workload prerequisite probe found
+Go absent from the runner's path on both ARM64 jobs. The workflow now
+selects Go 1.26.7 explicitly. The same run measured 27.55 ms warm child
+p95 added on macOS 15 and 37.90 ms on macOS 26. The latter result remains
+conditional under G3.
+
 This checkpoint leaves the complete
 containment and lifecycle corpus, hosted workload and negative checks,
 and three same-tree full matrix runs open.
