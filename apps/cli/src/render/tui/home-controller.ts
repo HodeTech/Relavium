@@ -4449,9 +4449,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       active.store.note(SHELL_UNTERMINATED_QUOTE_NOTICE);
       return;
     }
+    const parsed = shellLine?.kind === 'command' ? shellLine.cmd : undefined;
+    if (
+      active.store.getSnapshot().state.sessionTurnCap !== undefined &&
+      parsed === undefined &&
+      !trimmed.startsWith('/')
+    )
+      return;
     submitEpoch += 1; // the buffer is cleared → a pending mention read / shell run must not re-inject
     if (managementCommand(trimmed)) return;
-    const parsed = shellLine?.kind === 'command' ? shellLine.cmd : undefined;
     if (parsed !== undefined) {
       history = recordHistory(history, line);
       set({ input: emptyEditor(), historyEntries: history.entries });

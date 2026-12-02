@@ -300,6 +300,51 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
   );
 
   it.each(['alt', 'inline'] as const)(
+    'keeps waiting messages recoverable at the session cap in %s',
+    async (renderer) => {
+      const { m } = await mount(host, { ...ALT, renderer, size: { cols: 80, rows: 24 } });
+      try {
+        startTurn(m, 10);
+        queueDraft(m.store, 'first waiting', [], true);
+        queueDraft(m.store, 'second waiting', [], true);
+        m.store.apply({
+          ...event,
+          type: 'session:turn_completed',
+          sequenceNumber: 11,
+          stopReason: 'error',
+          tokensUsed: { input: 0, output: 0 },
+          error: {
+            code: 'turn_limit',
+            message: 'session reached its hard cap of 50 turns',
+            retryable: false,
+          },
+        });
+        await vi.waitFor(() => {
+          const text = m.text();
+          expect(text).toContain('Session turn limit reached (50/50)');
+          expect(text).toContain('↑ take back');
+          expect(text).not.toContain('Enter send waiting');
+        });
+        m.key('\r');
+        await m.settle();
+        expect(m.submitted).toEqual([]);
+        expect(m.store.getSnapshot().queue.items.map(({ text }) => text)).toEqual([
+          'first waiting',
+          'second waiting',
+        ]);
+        m.key('\x1b[A');
+        await vi.waitFor(() => expect(m.store.getSnapshot().queue.items).toHaveLength(1));
+        m.key('\r');
+        await m.settle();
+        expect(m.text()).toMatch(/[›>] second waiting/u);
+        expect(m.submitted).toEqual([]);
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+
+  it.each(['alt', 'inline'] as const)(
     'sends one turn with all waiting messages after the composer stop in %s',
     async (renderer) => {
       const batch = 'first follow-up\n\nsecond follow-up';

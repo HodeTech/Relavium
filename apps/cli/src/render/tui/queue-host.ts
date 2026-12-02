@@ -93,7 +93,8 @@ export function releaseQueuedDrafts(args: {
 }): boolean {
   const { store } = args;
   if (!args.canRelease()) return false;
-  const before = store.getSnapshot().queue;
+  const { state, queue: before } = store.getSnapshot();
+  if (state.sessionTurnCap !== undefined) return false;
   const claimed = claimQueued(before, args.manual);
   const release = claimed.release;
   if (claimed === before || release === undefined) return false;
@@ -109,7 +110,7 @@ export function releaseQueuedDrafts(args: {
   const refuse = (notice: string): void => {
     if (!claimedByCaller() && !opening()) return;
     store.updateQueue((queue) => finishQueuedTurn(queue, release, false));
-    store.note(notice);
+    if (store.getSnapshot().state.sessionTurnCap === undefined) store.note(notice);
   };
 
   const deliver = async (): Promise<void> => {

@@ -193,13 +193,16 @@ export function contextOverflowRemedy(
  * `session:turn_completed.error` path: a cancel settles as `stopReason: 'aborted'` with **no** `error`, so
  * `cancelled` never appears there; `sandbox_error` and `run_timeout` are WorkflowEngine-only (a provider timeout on
  * the session path classifies as `provider_unavailable`). The returned string is ALWAYS a static host label — it
- * never interpolates the provider `message` (only the context-overflow heuristic READS it, to pick the right hint).
+ * never interpolates the provider `message`. The session limit uses a bounded number from the view state.
  */
 
 export function errorRecoveryHint(
   code: string | undefined,
   message?: string,
-  context?: Pick<TurnSummary, 'memoryPolicy' | 'toolsRan' | 'stoppedAtCheckpoint'>,
+  context?: Pick<
+    TurnSummary,
+    'memoryPolicy' | 'toolsRan' | 'stoppedAtCheckpoint' | 'sessionTurnCap'
+  >,
 ): string | undefined {
   switch (code) {
     case 'provider_rate_limit':
@@ -241,6 +244,8 @@ export function errorRecoveryHint(
     case 'turn_limit':
       if (context?.stoppedAtCheckpoint !== undefined)
         return 'You stopped the turn at a checkpoint. The session is still active; send another message to continue.';
+      if (context?.sessionTurnCap !== undefined)
+        return `Session turn limit reached (${context.sessionTurnCap}/${context.sessionTurnCap}). No message was sent. Take back and copy any waiting drafts with ↑ before /clear. To keep this chat, raise max_turns and reopen it.`;
       // Two producers: the per-turn tool-call ceiling AND the session HARD round cap (agent-session.ts). "Send
       // another message" fixes the first but is re-blocked by the second — so cover both without asserting a cause.
       return 'The turn hit a turn/tool-call limit. The session is still active; send another message — if it is blocked again immediately, the session hit its hard turn cap (`/clear` to start fresh).';

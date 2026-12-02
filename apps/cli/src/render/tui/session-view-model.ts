@@ -82,6 +82,8 @@ export interface TurnSummary {
    * (ADR-0136 §2). Live view only; a resumed transcript has no such field and says the general sentence.
    */
   readonly stoppedAtCheckpoint?: number;
+  /** The engine refused admission at the session-wide turn cap. */
+  readonly sessionTurnCap?: number;
   /** The closed error-taxonomy code (safe to display) — the projection renders this, not the message. */
   readonly errorCode?: string;
   /** Classified diagnostic text. The projection limits display to vetted families and treats tool_denied
@@ -171,6 +173,8 @@ export interface SessionViewState {
    * `#turnCount` (which counts only provider-engaged turns); a footer counter wants every attempted turn.
    */
   readonly turnCount: number;
+  /** Set after the session-wide admission gate refuses a turn. */
+  readonly sessionTurnCap?: number;
   /** The wall-clock (ms) of the in-flight turn's `session:turn_started`, for the completed-turn duration
    *  (required-nullable, not optional, so it can be reset to `undefined` between turns under
    *  exactOptionalPropertyTypes — mirrors run-view-model's `activeModel`). */
@@ -834,6 +838,13 @@ function failedToolCounts(
 }
 
 function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent): SessionViewState {
+  // The engine uses the same code for within-turn stops. Recognize its fixed admission
+  // diagnostic precisely and project only the bounded number, never the diagnostic text.
+  const capMatch =
+    event.error?.code === 'turn_limit' && base.checkpointStopRounds === undefined
+      ? /^session reached its hard cap of ([1-9]\d{0,2}|1000) turns$/u.exec(event.error.message)
+      : null;
+  const sessionTurnCap = capMatch === null ? undefined : Number(capMatch[1]);
   // A finite, non-negative duration only — guard against a NaN from an unparseable timestamp so a NaN can
   // never reach `durationMs` (and `formatDuration`), keeping the `durationMs?: number` contract strict.
   const rawDuration =
@@ -864,6 +875,7 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
     ...(event.error?.code === 'turn_limit' && base.checkpointStopRounds !== undefined
       ? { stoppedAtCheckpoint: base.checkpointStopRounds }
       : {}),
+    ...(sessionTurnCap === undefined ? {} : { sessionTurnCap }),
     ...(event.error === undefined
       ? {}
       : { errorCode: event.error.code, errorMessage: event.error.message }),
@@ -892,6 +904,7 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
     // via its own session:compacting); clear it so the flag never straddles a turn boundary.
     compacting: false,
     turnCount: base.turnCount + 1,
+    ...(sessionTurnCap === undefined ? {} : { sessionTurnCap }),
     // Record the just-completed turn's input tokens (ADR-0062 §7) — the footer fullness numerator. SKIP a
     // ZERO-input turn: a pre-egress budget/hard-cap block or an Esc-abort emits `{input:0}` (EA2 carries real
     // usage only when a provider engaged), so `...base` keeps the last FAITHFUL value instead of flashing

@@ -956,6 +956,20 @@ function hintFor(props: PromptBlockProps): string {
   }
   if (props.running && !hasQueue) return runningHint(false, props.host);
   const empty = props.editor.text === '' && props.attachments.length === 0;
+  if (!props.running && props.state.sessionTurnCap !== undefined) {
+    if (empty && props.canTakeBack) {
+      const exit = exitKey.close('Ctrl+C', 'discards the queue');
+      const required = [{ keys: '↑', verb: 'take back' }];
+      const optional = props.queueActions
+        ? [{ item: { keys: QUEUE_KEYS, verb: 'Queue' }, priority: 1 }]
+        : [];
+      return legend(fitLegend(required, optional, exit, props.grid.text, displayWidth), exit);
+    }
+    const exit = empty
+      ? exitKey.close('/', 'commands')
+      : exitKey.close('Ctrl+C', 'clear the draft');
+    return legend([{ text: 'Session turn limit reached' }], exit);
+  }
   if (props.running || (hasQueue && (empty || props.queueActions))) {
     const exit = props.running
       ? props.queuePreparing
@@ -1172,17 +1186,18 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     queueControls?.kind === 'remove' &&
     queuePreview(queueControls.head, chromeGrid.content).canRemove;
   const hideLiveStopHint = queueShown && queueCount > 0;
+  const queueCanRunUnasked = mode === 'auto' && state.sessionTurnCap === undefined;
   const queueRows = useMemo(
     () =>
       queueShown
         ? queueStripRows(
             queue,
             chromeGrid.content,
-            mode === 'auto',
+            queueCanRunUnasked,
             queueControls?.kind === 'remove',
           )
         : [],
-    [queueShown, queue, chromeGrid.content, mode, queueControls],
+    [queueShown, queue, chromeGrid.content, queueCanRunUnasked, queueControls],
   );
   const baseEditorRows = chatEditorRows(props.viewport?.rows, props.terminalRows);
   const promptExtra = queueRows.length + (attachments.length === 0 ? 0 : 1);
@@ -3174,8 +3189,14 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           props.store.note(SHELL_UNTERMINATED_QUOTE_NOTICE);
           return;
         }
-        submitGenRef.current += 1; // the buffer is cleared → a pending mention read / shell run must not re-inject
         const parsed = shellLine?.kind === 'command' ? shellLine.cmd : undefined;
+        if (
+          props.store.getSnapshot().state.sessionTurnCap !== undefined &&
+          parsed === undefined &&
+          !trimmed.startsWith('/')
+        )
+          return;
+        submitGenRef.current += 1; // the buffer is cleared → a pending mention read / shell run must not re-inject
         if (parsed !== undefined) {
           historyRef.current = recordHistory(historyRef.current, action.line);
           applyEditor(() => emptyEditor());

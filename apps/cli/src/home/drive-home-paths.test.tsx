@@ -249,13 +249,26 @@ it.each(['turn_limit', 'budget_exceeded'] as const)(
           active.store.updateQueue((queue) => settleQueueTurn(queue, true));
           await vi.waitFor(() => {
             expect(completion).toHaveBeenCalledExactlyOnceWith(code);
-            const queue = active.store.getSnapshot().queue;
+            const { state, queue } = active.store.getSnapshot();
+            expect(state.sessionTurnCap).toBe(limited ? 1 : undefined);
             expect(queue.opening).toBeUndefined();
             expect(queue.paused).toBe(true);
             expect(queue.items.map(({ text }) => text)).toEqual(drafts);
           });
           expect(built.session.lastRequestComposition()).toBe(priorRequest);
           expect(controller.getSnapshot().historyEntries).toEqual(['hello']);
+          if (limited) {
+            controller.handleKey('', { return: true });
+            expect(active.store.getSnapshot().queue.items).toHaveLength(2);
+            expect(completion).toHaveBeenCalledTimes(1);
+            controller.handleKey('c', { ctrl: true });
+            const discarded = active.store.getSnapshot();
+            expect(discarded.queue.items).toHaveLength(0);
+            expect(discarded.state.warnings).toContain('2 queued messages discarded');
+            expect(discarded.state.warnings).not.toContain(
+              'Waiting messages kept · review before retrying',
+            );
+          }
           const saved = host.sessions.loadFull(built.sessionId);
           expect(saved?.messages.filter((message) => message.role === 'user')).toHaveLength(1);
         } finally {
