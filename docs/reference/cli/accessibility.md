@@ -169,7 +169,7 @@ These properties do not add assistive-technology semantics to the full-screen re
 
 ## Proposed accessibility requirements for the MVP-5 surfaces — MVP-5
 
-**MVP-5 accessibility requirements.** The queue design is Accepted for implementation. Its terminal chord evidence is pending. Related decisions are
+**MVP-5 accessibility requirements.** The type-ahead queue passed local acceptance. The [terminal evidence](../../roadmap/phases/mvp-5/implementation-log.md#u7-terminal-key-evidence) records its separate-key route. Related decisions are
 [0151 (instruction files)](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md),
 [0153 (Notes)](../../decisions/0153-relavium-keeps-project-and-global-notes.md),
 [0154 (asking in `auto`, with the attention bell)](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md),

@@ -1774,7 +1774,9 @@ Print mode uses the existing one-turn exit codes.
 | `9` | infrastructure or output failure ([classification](#failure-classification-and-remedies)) |
 | `128+signo` | a terminating signal, as for `agent run` (`130` for Ctrl+C) |
 
-Skipped instruction sources affect notices and `session:context_loaded` counts. Recoverable tool refusals go back to the model.
+Skipped instruction sources affect notices and `session:context_loaded` counts. Quiet mode retains skipped-source
+and explicit-trust notices. In active JSON print, cooperative SIGINT emits the terminal event. SIGTERM and SIGHUP
+seal the partial stream through the common finite-stop output policy. Recoverable tool refusals go back to the model.
 The driver never returns the interactive session-ended code `4` or workflow-only codes `3` and `5` to `8`.
 
 ### The instruction flags

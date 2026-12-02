@@ -1,6 +1,6 @@
 # MVP-5 unit 7 — Input and entry
 
-> Status: **Design accepted 2026-12-02. Implementation and acceptance pending.** The terminal evidence, measurements and review outcomes belong to the [implementation log](implementation-log.md).
+> Status: **Passed local acceptance on `development` on 2026-12-02.** The [acceptance record](implementation-log.md#u7-local-acceptance) describes the terminal key decision, independent reviews and measurements.
 
 Unit 7 delivers type-ahead in both interactive chat hosts, invocation-only model selection and one-shot print mode. It is **one review increment** after [Unit 8](unit-8-os-confinement.md), before [Unit 9](unit-9-reviewer.md), and depends on [Unit 3](unit-3-instruction-files.md) for headless instruction loading. It follows D71, D85, D87 and D95 in the [MVP-5 plan](../mvp-5.md).
 
@@ -113,7 +113,7 @@ The criteria in sections 2–6 hold on both interactive hosts and on built CLI e
 
 ## 9. Risks and open decisions
 
-The review incorporated owner ordering, stale release, selected-file provenance, owned question paste, Ctrl+C priority, auto chaining disclosure, catalogue collisions, TTY setup, disabled MCP, literal sends, incomplete turns and bounded input. The existing second-interrupt exit behavior and user-selected mode are preserved. The terminal evidence decides the optional steer and the usable take-back fallback. An unavailable shortcut has the documented two-key queued-send path. A crash still loses pending messages. Print runs consume the existing history retention budget.
+The review incorporated owner ordering, stale release, selected-file provenance, owned question paste, Ctrl+C priority, auto chaining disclosure, catalogue collisions, TTY setup, disabled MCP, literal sends, incomplete turns and bounded input. The existing second-interrupt exit behavior and user-selected mode are preserved. The [terminal evidence](implementation-log.md#u7-terminal-key-evidence) selected `↑` for take-back and `Esc` followed by idle `Enter` for steering. A crash still loses pending messages. Print runs consume the existing history retention budget.
 
 ## 10. Documentation to update on landing
 

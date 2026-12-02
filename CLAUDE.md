@@ -95,11 +95,12 @@ On 2026-11-08 the maintainer made the full-screen Home the interactive product: 
 does everything there, and subcommands stay for scripting ([ADR-0122](docs/decisions/0122-the-home-is-the-interactive-product.md)).
 MVP-2 delivers readable replies, native provider setup, project initialization and safe session resume around it.
 
-MVP-5 is in progress on `development`. Units 1 through 4 passed local acceptance. The
-[Notes acceptance log](docs/roadmap/phases/mvp-5/implementation-log.md#u4-local-acceptance)
-records the successful gate and separate security review. Unit 5 proceeds under the accepted
-[ADR-0152](docs/decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md). The
-[MVP-5 plan](docs/roadmap/phases/mvp-5.md) owns the unit gates.
+MVP-5 is in progress on `development`. Units 1 through 7 passed local acceptance. The
+[Unit 7 acceptance log](docs/roadmap/phases/mvp-5/implementation-log.md#u7-local-acceptance)
+records the terminal key decision, performance and independent reviews. Unit 8 implementation
+closed under [ADR-0168](docs/decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md).
+Platform qualification governs automatic confinement activation. The
+[MVP-5 plan](docs/roadmap/phases/mvp-5.md) owns the Unit 9 design and acceptance gates.
 
 Two rules shape every MVP increment. Step 9a.1's interim release guard (on `main` since PR #96) refuses any npm
 publication until the superseding pre-1.0 release ADR (D59) is Accepted. The acceptance bar is tiered (D64):

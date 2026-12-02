@@ -2372,9 +2372,10 @@ pairs measured 3.34 ms added p95 and 20 cold pairs measured 2.54 ms added p95. B
 the 10 ms target.
 
 At the production render cadence, the 250-token event stream with repeated draft edits
-changed the paired median by 7.06 ms in Home and −2.05 ms in standalone. No-edit paired
-variation reached 28.92 ms and 22.52 ms at p95. The most loaded synthetic sample, with
-an edit every fourth token, took 26.04 ms and 23.62 ms longer at the median. These measure
+changed the paired median by 7.06 ms in Home and −2.05 ms in standalone across 12 pairs.
+The added p95 was 36.96 ms and 21.65 ms, against no-edit paired variation of 28.92 ms
+and 22.52 ms at p95. The most loaded synthetic sample, with an edit every fourth token,
+took 26.04 ms and 23.62 ms longer at the median. These measure
 rendering and input with scripted events on the local host.
 
 ### U7 cumulative and security corrections
@@ -2386,3 +2387,40 @@ two providers. Existing model-keyed attribution remains in force for that ambigu
 authored chain. Explicit selection continues to use the bound provider across a resume
 or rebuild. The permanent test inventory was updated after the installed collector
 counted twelve additional tests and no new native process fixture.
+
+### U7 local acceptance
+
+**2026-12-02.** Unit 7 passed local acceptance on `development`. Two independent
+implementation review rounds followed the candidate `adcfb2f6`. Their verified
+corrections landed in `f724c202` and `20de793c`. The separate D64 security sitting
+and cumulative recheck led to `0bb2b26b`. A fresh recheck on that application
+commit passed all 519 focused cases, including both mounted chat hosts,
+selected-file provenance, the headless read-only floor and the authored fallback
+regression. The final independent application review had no open finding.
+
+On macOS, workspace lint, types, tests, build, formatting, bundle checks and
+compiled smoke checks passed at `0bb2b26b`. The normal CLI suite passed 30,257
+tests with 55 skips and the CI-environment suite passed 30,256 with 56 skips.
+The package coverage run passed 12,057 tests with 13 skips and measured 95.14%
+line and 92.91% branch coverage. The compiled one-shot probes checked literal
+flag-shaped operands, the trust notice and the terminal record when stopped by
+SIGINT, SIGTERM or SIGHUP. They used an offline provider fixture. The one-shot
+first-request probe measured 12 warm pairs against the pre-unit stdin route.
+The baseline and print medians were 53.96 and 51.48 ms, with a paired median of
+−1.89 ms and a maximum added time of 26.34 ms.
+
+The terminal matrix selected the existing fallback. `↑` takes back the last
+pending message into an empty draft. To steer, stop the active turn with `Esc`,
+then press `Enter` once idle. The legacy encodings for Meta-Enter and a coalesced
+Esc plus Enter are identical, so the optional single-chord shortcut takes the
+agreed cut line.
+
+The wire controls finished at `0bb2b26b` before the test inventory changed. That
+full gate wrapper detected that `184bde8e` landed during its long-running
+controls. That commit changes two declared export-case counts and their
+provenance test, with the application tree unchanged. The reruns completed on
+a still checkout of `184bde8e`. All 120 filesystem controls, 139 secrets
+controls, 23 usage controls and 1,194 acceptance-tool tests passed, along with
+the 596-case permanent usage cohort and its 71 joined native children. This is
+split local evidence. The multi-platform package and source-map controls run in
+CI on the combined MVP-5 work.

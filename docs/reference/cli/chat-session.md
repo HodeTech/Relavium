@@ -1264,7 +1264,7 @@ The ids this section cites and does not define elsewhere. Each is the smallest c
 | `OD-CS4` | What are the words of the reviewer's clause in the `auto` effect? | `A second model may approve unfamiliar commands that would otherwise ask.`, present only where the reviewer can act |
 | `OD-CS5` | What are the closed words of the `/mode` risk rows (D101)? | The three `Risk:` rows of §4 |
 
-The queue decisions and pending terminal evidence are recorded in [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md#10-keys-and-evidence). See [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) for `OD-I1`, [notes.md](notes.md) and [unit 4](../../roadmap/phases/mvp-5/unit-4-notes.md) for `OD-N7` and `OD-U4-5`, [unit 6](../../roadmap/phases/mvp-5/unit-6-undo.md) for `OD-U6-16` and [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) for `OD-U9-11`.
+The queue decisions are recorded in [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md#10-keys-and-evidence), with the selected keys in the [terminal evidence](../../roadmap/phases/mvp-5/implementation-log.md#u7-terminal-key-evidence). See [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) for `OD-I1`, [notes.md](notes.md) and [unit 4](../../roadmap/phases/mvp-5/unit-4-notes.md) for `OD-N7` and `OD-U4-5`, [unit 6](../../roadmap/phases/mvp-5/unit-6-undo.md) for `OD-U6-16` and [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) for `OD-U9-11`.
 
 ### 10. Pins (tests the build must carry)
 
