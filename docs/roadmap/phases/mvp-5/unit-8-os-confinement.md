@@ -1,7 +1,7 @@
 # MVP-5 unit 8 — OS confinement: a spike gate, then commands that run confined on macOS and Linux
 
-> Status: **Design accepted — 2026-12-01. Implementation and platform qualification in progress.** The maintainer set macOS 15 as the confinement floor and settled the approval-lifetime and disclosure rule in [OD-U8-15](#maintainer-rulings). The [implementation log](implementation-log.md#u8-preliminary-confinement-evidence) records what has been measured. The profiles and expected results below are design inputs until confirmed by the spike. The maintainer accepted ADR-0156 after the hosted preflight, then accepted ADR-0161 and ADR-0162 for the Linux filesystem view.
-> Last updated: 2026-12-01
+> Status: **MVP-5 implementation closed on 2026-12-02.** [ADR-0168](../../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md) keeps automatic confinement unavailable on macOS and Linux for this release. The [close-out record](implementation-log.md#u8-implementation-close-out) records the evidence. The full matrix below remains required for platform activation.
+> Last updated: 2026-12-02
 
 - **Phase**: [MVP-5 (context and parity)](../mvp-5.md), unit 8 of 9. Build order U1, U2, U3, U4, U5, U6, **U8**, U7, U9. Size XL. Tier: rigor (D64: one NEW complete cumulative round with no blocker, high or medium finding) plus a separate security sitting; [§7.3](#73-review-and-where-each-sitting-attaches) says where each attaches.
 - **Decisions**: D89 (undo and OS confinement are both in MVP-5; confinement has an in-unit spike gate), D91 (verify commands in `auto`; confinement in `auto`), D90 (silent egress, MCP and OS actions in `auto` stay, with their revisit trigger), **D100** (the maintainer's ruling of 2026-11-29: a command the person approved runs exactly as today; confinement only replaces a question, and §3.8 is its canonical statement), D96 (the opt-in reviewer of unit 9 meets this unit in §3.8), D101 (the reviewer's domain stays as drafted and its risk is disclosed, in ADR-0158).
@@ -722,6 +722,8 @@ The verify loop's cost is dominated by cold scratch caches (Go, Rust) on the fir
 - **Cut line:** none inside this unit. If time presses, the reactive offer (OD-U8-2) is the one part that can be dropped to the trailer-only fallback; the spike, the proactive card and the surfaces cannot.
 
 ## 8. Acceptance criteria
+
+The platform criteria below govern activation under [ADR-0168](../../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md). The MVP-5 disposition and evidence are in the [close-out record](implementation-log.md#u8-implementation-close-out).
 
 1. **A1** Results JSON for every gate leg are committed to the evidence record; ADR-0156 is Accepted for the families that passed, with G1–G6 stated per family.
 2. **A2** Every M row of the hostile corpus is blocked on every gate leg of an active family, each with a valid control; every K row's observed result is recorded in the ADR's "does not promise".

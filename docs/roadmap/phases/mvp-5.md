@@ -1,6 +1,6 @@
 # MVP-5 — Context and parity, redesigned: instruction files, notes, skills, a fast auto flow, undo and OS confinement
 
-> Status: **U1 through U6 passed local acceptance on `development`.** The [Unit 6 acceptance record](mvp-5/implementation-log.md#u6-local-acceptance) owns the evidence. Unit 8 has entered implementation with [ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) accepted for that purpose. [Platform qualification](mvp-5/implementation-log.md#u8-candidate-implementation) gates activation. The [maintainer rulings](mvp-5/unit-8-os-confinement.md#maintainer-rulings) set the macOS confinement floor and the rule for reusing grants. [Current state](../current.md) owns roadmap progress.
+> Status: **U1 through U6 passed local acceptance on `development`.** The [Unit 6 acceptance record](mvp-5/implementation-log.md#u6-local-acceptance) owns the evidence. Unit 8 closed implementation under [ADR-0168](../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md). [Platform qualification](mvp-5/implementation-log.md#u8-implementation-close-out) gates automatic activation. Unit 7 is next. The [maintainer rulings](mvp-5/unit-8-os-confinement.md#maintainer-rulings) set the macOS confinement floor and the rule for reusing grants. [Current state](../current.md) owns roadmap progress.
 >
 > **Progress (2026-11-30).** The maintainer approved starting implementation after the three design reviews. The [implementation log](mvp-5/implementation-log.md) records the dispositions and evidence.
 >

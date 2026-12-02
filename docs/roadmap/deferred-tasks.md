@@ -16,6 +16,10 @@ risk/benefit favors waiting. None block a shipped milestone. Pick them up opport
 
 Severity is the review's verified rating. Check an item off in the PR that resolves it.
 
+## MVP-5 Unit 8 platform activation
+
+- [~] **Qualify automatic OS confinement.** [ADR-0168](../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md) closes the MVP-5 implementation with the ordinary approval flow. **Trigger:** before adding any production qualification. Complete the applicable [platform matrix](phases/mvp-5/unit-8-os-confinement.md#31-phase-0--the-spike), including containment, lifecycle, compatibility, exact timing and three same-tree repetitions. Publish the platform evidence and record any conditional performance ruling. The [close-out record](phases/mvp-5/implementation-log.md#u8-implementation-close-out) owns the existing evidence and incomplete checks.
+
 ## How to read the register
 
 The register is split by what a reader needs to do with each entry:

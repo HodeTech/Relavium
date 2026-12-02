@@ -211,6 +211,7 @@ flowchart TD
 | 0165 | [Linux verification uses checked toolchain runtimes](0165-linux-verification-uses-checked-toolchain-runtimes.md) | Accepted | 2026-12-02 |
 | 0166 | [Linux confinement verifies workspace dependency inputs](0166-linux-confinement-verifies-workspace-dependency-inputs.md) | Accepted | 2026-12-02 |
 | 0167 | [macOS confinement verifies developer tool targets](0167-macos-confinement-verifies-developer-tool-targets.md) | Accepted | 2026-12-02 |
+| 0168 | [MVP-5 closes confinement with platforms unavailable](0168-mvp-5-closes-confinement-with-platforms-unavailable.md) | Accepted | 2026-12-02 |
 
 ## Creating a new ADR
 

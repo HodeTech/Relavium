@@ -796,6 +796,10 @@ A command the person approved or remembered runs as approved, so a remembered co
 
 ### Confinement availability
 
+In the MVP-5 release scope, macOS and Linux use the ordinary command approval
+flow. Production qualification is pending for both families. See the
+[release decision](../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md).
+
 `/doctor`, `/mode` and `/permissions` use this closed vocabulary. Unavailable
 facilities keep the existing approval path. Home describes readiness for a new
 chat. An open chat shows its own confinement result.

@@ -12,6 +12,8 @@
 
 > **Amended 2026-12-02.** [ADR-0167](0167-macos-confinement-verifies-developer-tool-targets.md) specifies checked macOS developer-tool dispatch and the evidence for standard launcher compatibility. The platform gates still apply.
 
+> **Amended 2026-12-02.** [ADR-0168](0168-mvp-5-closes-confinement-with-platforms-unavailable.md) closes the MVP-5 Unit 8 implementation with both platform families unavailable. The results and requirements in §9 govern any later production qualification and activation.
+
 **Evidence boundary.** Unit 8 product behaviour remains unverified. The [implementation log](../roadmap/phases/mvp-5/implementation-log.md#u8-preliminary-confinement-evidence) records preliminary mechanism measurements and the hosted preflight. The integrated product and platform qualification are tested under §9.
 
 ## Context

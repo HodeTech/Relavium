@@ -2262,3 +2262,24 @@ profile with copy-on-write support still needs full compatibility and
 performance evidence, including the large installed dependency layouts
 identified above. A failed profile keeps the ordinary approval policy. The
 production qualification list stays empty until a profile qualifies.
+
+### U8 implementation close-out
+
+The maintainer accepted [ADR-0168](../../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md)
+on 2026-12-02. MVP-5 closes Unit 8 with the ordinary approval flow on macOS
+and Linux. Production has no qualified profile. The candidate, advisory
+workflow and earlier security and review findings are retained. The full
+platform gates above remain open for activation.
+
+The focused macOS validation at `83ccfe1a` passed 83 tests with five
+profile-gated skips. A direct check of the production provider on macOS
+ARM64 returned `qualification-pending` with zero native process
+reservations. The [Windows installed consumer](https://github.com/HodeTech/Relavium/actions/runs/46831538010/job/143295747759)
+passed all three governed-write denial checks. The
+[installed package gate](https://github.com/HodeTech/Relavium/actions/runs/46831538010/job/143297513710)
+passed. The previously observed Windows failure remains intermittent and
+the bounded diagnostic remains available if it recurs.
+
+The [activation entry](../../deferred-tasks.md#mvp-5-unit-8-platform-activation)
+retains the work before any profile is enabled. Unit 7 follows under
+ADR-0157.
