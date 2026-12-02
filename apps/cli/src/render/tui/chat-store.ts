@@ -57,6 +57,7 @@ import {
 } from './instruction-consent-card.js';
 import type { CommandCardFacts } from '../../chat/command-facts.js';
 import type { ChatKey } from './chat-input.js';
+import { isInterruptKey } from './interrupt-keymap.js';
 import {
   COALESCED_QUEUE_OPEN,
   coalescedQueueAction,
@@ -222,6 +223,8 @@ export interface ChatStoreController extends ChatStore {
   updateQueue: (update: (queue: QueueState) => QueueState) => void;
   beginComposerStop: (canContinue: boolean, repeat: boolean) => boolean;
   pauseQueueForStop: () => void;
+  noteQueueOverlayEscape: () => void;
+  consumeHeldQueueInput: (input: string, key: ChordKey) => boolean;
   handleQueueInput: (
     input: string,
     key: ChordKey,
@@ -430,6 +433,7 @@ export function createChatStore(
   const claimedQueueEscape = createPickEnterLock();
   const claimedQueueInput = createPickEnterLock();
   let reportedQueueEscapeClaimed = false;
+  let reportedQueueInterruptClaimed = false;
   const reportedQueueLetters = new Set<'q' | 'd'>();
   let claimedQueueLetter: 'q' | 'd' | undefined;
   let claimedQueueLetterIsStale = false;
@@ -787,6 +791,55 @@ export function createChatStore(
     flush();
   };
 
+  const consumeHeldQueueInput = (
+    input: string,
+    key: ChordKey,
+    now = performance.now(),
+  ): boolean => {
+    if (key.escape !== true || key.eventType === 'press') claimedQueueEscape.typed();
+    if (key.escape === true && key.eventType === 'press') reportedQueueEscapeClaimed = false;
+    const heldEscape =
+      key.escape === true &&
+      (claimedQueueEscape.holds(now) || (key.eventType === 'repeat' && reportedQueueEscapeClaimed));
+    // Reported repeats keep their originating owner even across other keystrokes. The terminal's
+    // release reports are already filtered, so a fresh press is the next gesture for that key.
+    const reportedLetter =
+      key.eventType !== undefined && (input === 'q' || input === 'd') && plainQueueKey(key)
+        ? input
+        : undefined;
+    const heldQueueLetter =
+      claimedQueueLetter !== undefined &&
+      (key.eventType !== 'press' || claimedQueueLetterIsStale) &&
+      input[0] === claimedQueueLetter &&
+      (claimedQueueLetter === 'd' ? /^d+$/u.test(input) : /^q+$/u.test(input)) &&
+      plainQueueKey(key) &&
+      claimedQueueInput.holds(now);
+    if (reportedLetter !== undefined && key.eventType === 'press') {
+      if (heldQueueLetter) reportedQueueLetters.add(reportedLetter);
+      else reportedQueueLetters.delete(reportedLetter);
+      claimedQueueLetterIsStale = false;
+    }
+    if (!heldQueueLetter) {
+      claimedQueueLetter = undefined;
+      claimedQueueInput.typed();
+    }
+    const claimedInterrupt = reportedQueueInterruptClaimed && isInterruptKey(input, key);
+    if (claimedInterrupt && key.eventType === 'press') reportedQueueInterruptClaimed = false;
+    if (
+      heldEscape ||
+      heldQueueLetter ||
+      (claimedInterrupt && key.eventType === 'repeat') ||
+      (key.eventType === 'repeat' &&
+        reportedLetter !== undefined &&
+        reportedQueueLetters.has(reportedLetter))
+    ) {
+      keyHistory.previousKeyAt = now;
+      keyHistory.lastForeignKeyAt = now;
+      return true;
+    }
+    return false;
+  };
+
   return {
     updateQueue: (update) => {
       if (sealed) return;
@@ -822,6 +875,10 @@ export function createChatStore(
         flush();
       }
     },
+    noteQueueOverlayEscape: () => {
+      if (queue.items.length > 0) claimQueueEscape(performance.now());
+    },
+    consumeHeldQueueInput,
     handleQueueInput: (input, key, composerOwnsInput, onRemoved) => {
       const controls = queueControls;
       const open = input === COALESCED_QUEUE_OPEN;
@@ -836,14 +893,19 @@ export function createChatStore(
       const press = key.eventType !== 'repeat' && key.eventType !== 'release';
       if (controls === undefined) {
         if (press && frameMatches) {
+          if (open && plain) reportedQueueLetters.add('q');
           queueControls = { kind: open && plain ? 'remove' : 'prefix', head };
           flush();
         }
         return true;
       }
-      if (key.escape === true || key.return === true || (key.ctrl === true && input === 'c')) {
+      if (key.eventType === 'press' && plain && (input === 'q' || input === 'd'))
+        reportedQueueLetters.add(input);
+      const interrupt = isInterruptKey(input, key);
+      if (key.escape === true || key.return === true || interrupt) {
         if (key.return === true) claimedEnter.chosen(performance.now());
         if (key.escape === true) claimQueueEscape(performance.now());
+        if (interrupt) reportedQueueInterruptClaimed = true;
         queueControls = undefined;
         flush();
       } else if (plain && press && controls.kind === 'prefix' && input === 'q') {
@@ -998,48 +1060,11 @@ export function createChatStore(
     handleReviewInput: (input, key) => {
       // The input route includes keys the composer takes or drops and keys a card swallows.
       const now = performance.now();
-      if (key.escape !== true || key.eventType === 'press') claimedQueueEscape.typed();
-      if (key.escape === true && key.eventType === 'press') reportedQueueEscapeClaimed = false;
-      const heldEscape =
-        key.escape === true &&
-        (claimedQueueEscape.holds(now) ||
-          (key.eventType === 'repeat' && reportedQueueEscapeClaimed));
-      // Reported repeats keep their originating owner even across other keystrokes. The terminal's
-      // release reports are already filtered, so a fresh press is the next gesture for that key.
-      const reportedLetter =
-        key.eventType !== undefined && (input === 'q' || input === 'd') && plainQueueKey(key)
-          ? input
-          : undefined;
-      const heldQueueLetter =
-        claimedQueueLetter !== undefined &&
-        (key.eventType !== 'press' || claimedQueueLetterIsStale) &&
-        input[0] === claimedQueueLetter &&
-        (claimedQueueLetter === 'd' ? /^d+$/u.test(input) : /^q+$/u.test(input)) &&
-        plainQueueKey(key) &&
-        claimedQueueInput.holds(now);
-      if (reportedLetter !== undefined && key.eventType === 'press') {
-        if (heldQueueLetter) reportedQueueLetters.add(reportedLetter);
-        else reportedQueueLetters.delete(reportedLetter);
-        claimedQueueLetterIsStale = false;
-      }
-      if (!heldQueueLetter) {
-        claimedQueueLetter = undefined;
-        claimedQueueInput.typed();
-      }
+      if (consumeHeldQueueInput(input, key, now)) return 'handled';
       const heldEnter = key.return === true && claimedEnter.holds(now);
       if (key.return !== true) claimedEnter.typed();
       const previousKeyAt = keyHistory.previousKeyAt;
       keyHistory.previousKeyAt = now;
-      if (
-        heldEscape ||
-        heldQueueLetter ||
-        (key.eventType === 'repeat' &&
-          reportedLetter !== undefined &&
-          reportedQueueLetters.has(reportedLetter))
-      ) {
-        keyHistory.lastForeignKeyAt = now;
-        return 'handled';
-      }
       if (instructionConsent !== undefined) {
         const action = reduceInstructionKey(
           instructionConsent,

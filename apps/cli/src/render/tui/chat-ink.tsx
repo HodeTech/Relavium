@@ -2824,7 +2824,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       return;
     }
     if (props.alternateScreen === true && mouseReaderRef.current.read(char).kind !== 'none') return;
+    if (props.store.consumeHeldQueueInput(char, key)) return;
     popups?.input(char, key);
+    if (key.escape === true && popups?.getSnapshot().open !== true)
+      props.store.noteQueueOverlayEscape();
   };
 
   const readChatKey = (char: string, key: Key): void => {
@@ -2918,6 +2921,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (activeMention !== undefined) {
       const step = foldMentionKey(char, key, activeMention);
       if (step.kind === 'close') {
+        if (key.escape === true) props.store.noteQueueOverlayEscape();
         applyMention(undefined);
         // Restore the literal keystrokes (`@` + filter on cancel; `''` on backspace-past) so nothing typed is lost.
         // A restore is a real edit ⇒ end history navigation (idempotent), inside the functional updater.
@@ -2954,6 +2958,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (openSearch !== undefined) {
       const step = foldReverseSearchKey(char, key, openSearch, historyRef.current.entries);
       if (step.kind === 'close') {
+        if (key.escape === true) props.store.noteQueueOverlayEscape();
         applySearch(undefined);
         return;
       }
@@ -2978,6 +2983,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (paletteNow !== undefined) {
       const step = foldPaletteKey(char, key, paletteNow);
       if (step.kind === 'close') {
+        if (key.escape === true) props.store.noteQueueOverlayEscape();
         applyPalette(undefined);
         return;
       }
@@ -3246,14 +3252,13 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // normalizes explicit 0/NaN widths to 80. Preserve those raw widths so a
   // suspended transcript cannot admit invisible entries or acknowledge them.
   const measuredSize = useWindowSize();
-  const { stdout: queueOutput } = useStdout();
   useLayoutEffect(() => {
     const invalidate = props.store.invalidateQueueFrame;
-    queueOutput.on('resize', invalidate);
+    stdout.on('resize', invalidate);
     return () => {
-      queueOutput.off('resize', invalidate);
+      stdout.off('resize', invalidate);
     };
-  }, [queueOutput, props.store]);
+  }, [stdout, props.store]);
   const rawColumns = useRawTerminalColumns();
   const windowSize = {
     columns: rawColumns === undefined ? measuredSize.columns : rawColumns,
@@ -3354,6 +3359,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             acknowledgement={nativeAcknowledgement}
             color={color}
             {...(props.inputEnabled === undefined ? {} : { inputEnabled: props.inputEnabled })}
+            consumeHeldInput={props.store.consumeHeldQueueInput}
             suspendPort={props.suspendPort}
             ownsSuspendAttachment={false}
             {...(props.onSuspend === undefined ? {} : { onSuspend: props.onSuspend })}

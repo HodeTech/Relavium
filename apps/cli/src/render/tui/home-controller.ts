@@ -4764,8 +4764,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       isQueueReleasing(snap.queue) ||
       state.shellBusy ||
       state.submitBusy;
-    if (routeMentionKey(chatMentions(active), input, key)) return;
-    if (routeSearchKey(input, key)) return;
+    if (routeMentionKey(chatMentions(active), input, key) || routeSearchKey(input, key)) {
+      if (key.escape === true) active.store.noteQueueOverlayEscape();
+      return;
+    }
     const approvalPending = active.store.getSnapshot().approval !== undefined;
     if (tryOpenOverlay(active, input, key, running, approvalPending)) return;
     // Esc at an IDLE prompt with pending `@`/`!` attachments discards them (a clean cancel affordance — otherwise
@@ -4976,6 +4978,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const routeOverlayKey = (input: string, key: HomeKeyEvent): boolean => {
     if (state.palette !== undefined) {
       handlePaletteKey(input, key);
+      if (key.escape === true && state.palette === undefined)
+        state.session?.store.noteQueueOverlayEscape();
       return true;
     }
     // The Home's own `@`-completion (its prompts have no session) owns every key while it is open; a chat's is routed by the chat's handler.

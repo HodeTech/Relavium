@@ -20,6 +20,7 @@ import {
   mountStandaloneChat,
   type ChatMount,
 } from './surface-matrix/chat-host.js';
+import { testReportPopup } from './surface-matrix/popup-fixture.js';
 import type { Variant } from './surface-matrix/variants.js';
 import type { SessionViewSeed } from './session-view-model.js';
 import type { ClipboardWriter } from '../clipboard.js';
@@ -459,8 +460,13 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
         expect(m.text()).not.toContain('[d] Remove next');
       });
       await m.settle();
-      m.key('d');
+      m.key('\x1b[100;1:1u');
       await m.settle();
+      m.key('\x1b');
+      await vi.waitFor(() => expect(m.store.getSnapshot().queueControls).toBeUndefined());
+      m.key('\x1b[100;1:2u');
+      await m.settle();
+      expect(m.text()).not.toMatch(/> d/u);
       expect(m.store.getSnapshot().queue.items.map((item) => item.text)).toEqual(['\u2800']);
       expect(m.submitted).toEqual([]);
     } finally {
@@ -501,6 +507,67 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
       finishTurn(m, 11, 'aborted');
       await m.settle();
       expect(m.submitted).toEqual([]);
+      expect(m.store.getSnapshot().queue.paused).toBe(true);
+    } finally {
+      m.unmount();
+    }
+  });
+
+  it('keeps the file picker dismissal from stopping the answer on a held Escape', async () => {
+    const { m, onAbort } = await mount(host, ALT);
+    try {
+      startTurn(m, 10);
+      await m.typeLine('waiting message');
+      m.key('@');
+      await vi.waitFor(() => expect(m.text()).toContain('README.md'));
+      m.key('\x1b');
+      await vi.waitFor(() => expect(m.text()).not.toContain('README.md'));
+      m.key('\x1b');
+      await m.settle();
+      expect(onAbort).not.toHaveBeenCalled();
+      expect(m.text()).toContain('> @');
+      expect(m.submitted).toEqual([]);
+    } finally {
+      m.unmount();
+    }
+  });
+
+  it('keeps a reported Escape repeat from closing a later report popup', async () => {
+    const { m } = await mount(host, ALT);
+    try {
+      queueDraft(m.store, 'waiting message', [], true);
+      m.store.updateQueue(pauseQueue);
+      await vi.waitFor(() => expect(m.text()).toContain('[Ctrl+X] [q] Queue'));
+      m.key('\x18q');
+      await vi.waitFor(() => expect(m.text()).toContain('[d] Remove next'));
+      m.key('\x1b[27;1:1u');
+      await vi.waitFor(() => expect(m.store.getSnapshot().queueControls).toBeUndefined());
+      expect(m.popups.openForUser(testReportPopup('chat')).opened).toBe(true);
+      await m.settle();
+      m.key('\x1b[27;1:2u');
+      await m.settle();
+      expect(m.popups.getSnapshot().open).toBe(true);
+      m.key('\x1b[27;1:1u');
+      await vi.waitFor(() => expect(m.popups.getSnapshot().open).toBe(false));
+    } finally {
+      m.unmount();
+    }
+  });
+
+  it('keeps a reported interrupt repeat in its dismissed queue view', async () => {
+    const { m, onAbort } = await mount(host, ALT);
+    try {
+      startTurn(m, 10);
+      await m.typeLine('waiting message');
+      m.key('\x18q');
+      await vi.waitFor(() => expect(m.text()).toContain('[d] Remove next'));
+      m.key('\x1b[99;5:1u');
+      await vi.waitFor(() => expect(m.store.getSnapshot().queueControls).toBeUndefined());
+      m.key('\x1b[99;5:2u');
+      await m.settle();
+      expect(onAbort).not.toHaveBeenCalled();
+      m.key('\x1b[99;5:1u');
+      await vi.waitFor(() => expect(onAbort).toHaveBeenCalledOnce());
       expect(m.store.getSnapshot().queue.paused).toBe(true);
     } finally {
       m.unmount();

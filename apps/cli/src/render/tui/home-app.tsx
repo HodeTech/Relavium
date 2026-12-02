@@ -1057,6 +1057,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     }
     if (props.nativePrompt?.getSnapshot().active === true) {
       if (consumeMouseReport(input)) return;
+      if (chatStore?.consumeHeldQueueInput(input, key) === true) return;
       if (nativeAcknowledgement?.inputVisible(input, key) !== true) {
         if (
           key.escape ||
@@ -1083,7 +1084,10 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     // report is consumed first so its bytes can never type into the popup.
     if (props.popups?.getSnapshot().open === true) {
       if (consumeMouseReport(input)) return;
+      if (chatStore?.consumeHeldQueueInput(input, key) === true) return;
       props.popups.input(input, key);
+      if (key.escape === true && !props.popups.getSnapshot().open)
+        chatStore?.noteQueueOverlayEscape();
       return;
     }
     if (consumeMouseReport(input)) return;
