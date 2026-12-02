@@ -35,11 +35,6 @@ export const NOT_A_LEGEND: readonly NotALegend[] = [
     reason: 'the key sequence label in the /help table, with its description in the next column',
   },
   {
-    file: 'render/tui/queue-host.ts',
-    contains: 'Waiting messages paused · use Enter from an empty draft',
-    reason: 'a transcript notice after a failed submission, separate from the active key legend',
-  },
-  {
     file: 'render/tui/legend-golden/',
     reason:
       'this directory: the recorders drive the producers and quote what they say, and the guard’s own tables and tests name keys; none of it is shown to a person',
