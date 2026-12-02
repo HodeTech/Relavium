@@ -44,6 +44,7 @@ import { randomUUID } from 'node:crypto';
 import {
   createEffectJournalPort,
   createEffectJournalStore,
+  createHistoryArchiveStore,
   createSessionUsageStore,
   createProviderStore,
   createRunHistoryReader,
@@ -199,7 +200,11 @@ import {
   readSnapshotOf,
   type ChangeToken,
 } from '../history/change-probe.js';
-import { createFileTerminalOutbox, terminalOutboxStamp } from '../engine/terminal-outbox.js';
+import {
+  createFileTerminalOutbox,
+  readHeldTerminalRunIds,
+  terminalOutboxStamp,
+} from '../engine/terminal-outbox.js';
 import { terminalOutboxPath } from '../history/open.js';
 import { createRunViewFeed } from '../render/tui/run-view-feed.js';
 import { readParkedRuns } from '../render/tui/home-attention.js';
@@ -2299,15 +2304,31 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         },
         // The settings popups (ADR-0148 §3, §6) open on the Home's host: over the chat in front with its port, or (`/models`) over the bare
         // Home with the Home's own, the origin said by the port's surface.
-        operatorSettings: createOperatorSettingsPort(
-          startingModes,
-          deps.global.cwd,
-          deps.global,
-          () => {
+        operatorSettings: {
+          ...createOperatorSettingsPort(startingModes, deps.global.cwd, deps.global, () => {
             ownership?.surface.work.assertAdmitting();
-            if (homeInputSealed) throw new CliError('invalid_invocation', 'Home is closing.');
+            if (homeInputSealed || controller?.getSnapshot().mode !== 'home')
+              throw new CliError(
+                'invalid_invocation',
+                'Return to the idle Home before changing settings.',
+              );
+          }),
+          history: {
+            ...createHistoryArchiveStore(opened.db, here, {
+              uuid,
+              now,
+              heldRuns: () => {
+                const held = new Set(readHeldTerminalRunIds(terminalOutboxPath(homeDir)));
+                const active = hostedRuns.snapshot().active?.runId;
+                if (active !== undefined) held.add(active);
+                return held;
+              },
+            }),
+            projectRoot: here,
+            database: opened.db.$client.name,
+            changed: changeProbe.bump,
           },
-        ),
+        },
         openSettings: ({ command, section, chat, closed }) => {
           openOnHome((host) =>
             openSettings({

@@ -314,3 +314,12 @@ export {
   type SessionActiveContextCommit,
   type SessionActiveContextItem,
 } from './active-context.js';
+export {
+  createHistoryArchiveStore,
+  HistoryArchiveError,
+  type HistoryArchive,
+  type HistoryArchiveCounts,
+  type HistoryArchiveResult,
+  type HistoryArchiveStore,
+  type PreparedHistoryArchive,
+} from './history-archive-store.js';

@@ -13,7 +13,7 @@ opens that section directly, for example `/settings limits`.
 | `terminal` | Set the alternate screen, mouse reporting, copy on select, the Home banner and the attention bell. |
 | `requests` | Set prompt caching and automatic catalog refresh when listing models from the shell. |
 | `install` | On the Home, inspect the CLI version, platform, Node runtime, launch entry, local files and repository layers. Open local diagnostics with `Enter`. |
-| `maintenance` | On the Home, review and restore saved preferences exposed by the typed Settings editors. |
+| `maintenance` | On the Home, restore editable preferences, archive settled history for this project, and restore an archive. |
 
 Use the arrows and `Enter` to open a section. Press `/` for search or
 `f` for the full operator config path. `Enter` changes a switch or
@@ -64,3 +64,13 @@ The result shows where Relavium kept the original configuration bytes under
 `~/.relavium/settings-recovery/`. To recover those settings, use the copy identified in the result,
 review it against the current operator file, and restore the desired values in that file. These
 copies are retained on disk. See [ADR-0173](../../decisions/0173-settings-maintenance-keeps-preferences-and-history-separate.md).
+
+**Archive local history** previews the settled conversations and workflow runs in the current
+project. Scroll through the preview, press `Enter`, and confirm with `Ctrl+Y`. The entries are
+hidden from History and Resume. They remain on disk with their saved costs, pins, and media
+references. Active or unsettled records remain visible. Archiving does not reclaim space.
+
+**Restore archived history** lists this project's archives by date. Choose one and confirm its
+preview to return its entries to History and Resume. Both actions require sole access to the local
+database at publication. If another Relavium instance has it open, close the other instance and
+retry from a fresh preview.

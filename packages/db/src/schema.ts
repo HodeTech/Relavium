@@ -273,6 +273,25 @@ export const workflows = sqliteTable(
   ],
 );
 
+// --- Reversible history archives (ADR-0173) ---
+
+export const historyArchives = sqliteTable(
+  'history_archives',
+  {
+    id: uuidPk(),
+    projectRoot: text('project_root').notNull(),
+    archivedAt: epochMs('archived_at').notNull(),
+    restoredAt: epochMs('restored_at'),
+    sessionCount: integer('session_count').notNull(),
+    runCount: integer('run_count').notNull(),
+  },
+  (t) => [
+    index('idx_history_archives_project')
+      .on(t.projectRoot, desc(t.archivedAt), desc(t.id))
+      .where(sql`${t.restoredAt} is null`),
+  ],
+);
+
 // --- 5. runs (-> workflows) ---
 
 export const runs = sqliteTable(
@@ -301,6 +320,7 @@ export const runs = sqliteTable(
     totalOutputTokens: tokenCount('total_output_tokens'),
     totalCostMicrocents: microcents('total_cost_microcents'),
     deletedAt: epochMs('deleted_at'),
+    historyArchiveId: text('history_archive_id').references(() => historyArchives.id),
     createdAt: epochMs('created_at').notNull(),
     updatedAt: epochMs('updated_at').notNull(),
   },
@@ -331,6 +351,9 @@ export const runs = sqliteTable(
     index('idx_runs_project_created')
       .on(t.projectRoot, desc(t.createdAt), desc(t.id))
       .where(sql`${t.deletedAt} is null`),
+    index('idx_runs_history_archive')
+      .on(t.historyArchiveId)
+      .where(sql`${t.historyArchiveId} is not null`),
   ],
 );
 
@@ -499,6 +522,7 @@ export const agentSessions = sqliteTable(
     usageInvocationHighWater: integer('usage_invocation_high_water').notNull().default(0),
     exportedWorkflowPath: text('exported_workflow_path'),
     deletedAt: epochMs('deleted_at'),
+    historyArchiveId: text('history_archive_id').references(() => historyArchives.id),
     createdAt: epochMs('created_at').notNull(),
     updatedAt: epochMs('updated_at').notNull(),
   },
@@ -528,6 +552,9 @@ export const agentSessions = sqliteTable(
     index('idx_agent_sessions_working_dir_updated')
       .on(t.workingDir, desc(t.updatedAt), desc(t.id))
       .where(sql`${t.deletedAt} is null`),
+    index('idx_agent_sessions_history_archive')
+      .on(t.historyArchiveId)
+      .where(sql`${t.historyArchiveId} is not null`),
   ],
 );
 

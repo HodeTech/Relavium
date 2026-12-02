@@ -1,4 +1,5 @@
 import type { ChatLimitKey, ChatMode } from '@relavium/shared';
+import type { HistoryArchiveStore } from '@relavium/db';
 
 import { startingModeConfigObserver, type StartingModeRuntime } from '../chat/starting-mode.js';
 import type { LoadedConfig } from '../config/load.js';
@@ -14,6 +15,12 @@ import {
 
 export type { SettingsSection };
 
+export interface HistoryMaintenancePort extends HistoryArchiveStore {
+  readonly projectRoot: string;
+  readonly database: string;
+  changed(): void;
+}
+
 export interface OperatorSettingsPort {
   readonly cwd: string;
   readonly target: string;
@@ -24,6 +31,7 @@ export interface OperatorSettingsPort {
   readonly load: () => LoadedConfig;
   readonly prepare: (id: string, value: SettingValue | null) => PreparedOperatorSetting;
   readonly prepareRestore: () => PreparedPreferenceRestore;
+  readonly history?: HistoryMaintenancePort | undefined;
   readonly assertAdmitting: () => void;
   readonly activeLimits?: () => Readonly<Record<ChatLimitKey, number | undefined>>;
   readonly activeMode?: () => ChatMode;

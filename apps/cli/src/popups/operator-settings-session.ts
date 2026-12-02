@@ -31,18 +31,18 @@ import { displayPath } from '../render/notation.js';
 import { displayRoots } from '../render/display-roots.js';
 import { resolveMouseMode, resolveRenderMode } from '../render/render-mode.js';
 import { flowLine } from '../render/tui/flow-text.js';
-import { blankHostGlyphs } from '../render/tui/glyphs.js';
 import { clipLine } from '../render/tui/sheet-frame.js';
-import { escapeReviewCharacter } from '../render/tui/tool-review-projection.js';
 import { displayWidth } from '../render/tui/viewport.js';
 import { CLI_VERSION } from '../version.js';
 
 import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
 import { INLINE_LIST_MAX_ROWS } from './geometry.js';
+import { openHistoryMaintenance } from './history-maintenance-session.js';
 import type { OperatorSettingsPort, SettingsSection } from './operator-settings-port.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import type { PopupStep } from './popup-reducer.js';
 import { startPopupWork } from './popup-work.js';
+import { pathLines, reviewedPath, SETTINGS_REPORT_WIDTH } from './settings-path.js';
 import {
   openSettings,
   settingsAvailable,
@@ -61,7 +61,6 @@ const LOAD_ERROR: Extract<PopupContent, { kind: 'error' }> = {
   what: 'Configuration could not be read.',
   next: 'Correct the configuration and retry.',
 };
-const LOCK_DISPLAY_WIDTH = 58;
 const RESTORE = 'Restore editable preferences';
 const RESTORE_UNAVAILABLE = 'Private recovery publication is unavailable on this platform.';
 
@@ -107,29 +106,8 @@ function timing(row: OperatorSetting): string {
   return 'Applies to new or reopened chats.';
 }
 
-function pathLines(path: string): string[] {
-  return wrapRows(reviewedPath(path), LOCK_DISPLAY_WIDTH).slice();
-}
-
-function reviewedPath(path: string): string {
-  const chars = [...path];
-  // Make compatibility and normalization differences visible before the consent scrub.
-  const numeric = path !== path.normalize('NFKC');
-  return flowLine(
-    chars
-      .map((char, index) => {
-        // Encode key brackets, separators and spaces before the renderer normalizes them.
-        const point = char.codePointAt(0);
-        if (point !== undefined && ('[]<>+ ·'.includes(char) || blankHostGlyphs(char) !== char))
-          return `<U+${point.toString(16).toUpperCase().padStart(4, '0')}>`;
-        return escapeReviewCharacter(char, false, numeric, chars[index - 1], chars[index + 1]);
-      })
-      .join(''),
-  );
-}
-
 function report(lines: readonly string[]): Extract<PopupContent, { kind: 'report' }> {
-  return { kind: 'report', lines: lines.flatMap((line) => wrapRows(line, LOCK_DISPLAY_WIDTH)) };
+  return { kind: 'report', lines: lines.flatMap((line) => wrapRows(line, SETTINGS_REPORT_WIDTH)) };
 }
 
 function saveError(cause: unknown): string {
@@ -427,6 +405,25 @@ export function openOperatorSettings(
             effect: 'Remove saved values for editable settings and keep a recovery copy.',
             enterVerb: 'review',
           },
+          ...(port.history === undefined
+            ? []
+            : [
+                {
+                  id: 'archive-history',
+                  label: 'Archive local history',
+                  detail: 'This project',
+                  effect:
+                    'Hide settled conversations and runs from History and Resume. You can restore them.',
+                  enterVerb: 'review',
+                },
+                {
+                  id: 'restore-history',
+                  label: 'Restore archived history',
+                  detail: 'This project',
+                  effect: 'Choose an archive to return to History and Resume.',
+                  enterVerb: 'open',
+                },
+              ]),
         ],
       };
     return {
@@ -474,7 +471,11 @@ export function openOperatorSettings(
           steps.list,
           homeOnlySettingsSection(steps.section) ? sectionView(steps.section) : error,
           [REFRESH, PATH],
-          install && request.openDoctor !== undefined ? 'open diagnostics' : false,
+          install && request.openDoctor !== undefined
+            ? 'open diagnostics'
+            : steps.section === 'maintenance' && port.history !== undefined
+              ? 'open'
+              : false,
         );
       }
       return false;
@@ -508,7 +509,7 @@ export function openOperatorSettings(
               {
                 id: 'maintenance',
                 label: 'Maintenance',
-                match: 'restore editable preferences reset defaults recovery',
+                match: 'restore editable preferences reset defaults recovery archive local history',
                 enterVerb: 'go to setting',
               },
             ]
@@ -827,6 +828,18 @@ export function openOperatorSettings(
           );
           context.armReviewedChord();
         } else if (step === maintenance && selected?.id === 'restore') openRestore(context);
+        else if (
+          step === maintenance &&
+          port.history !== undefined &&
+          (selected?.id === 'archive-history' || selected?.id === 'restore-history')
+        )
+          openHistoryMaintenance(
+            context,
+            port.history,
+            selected.id === 'archive-history' ? 'archive' : 'restore',
+            port.assertAdmitting,
+            request.port.workOwner,
+          );
         else if (pending !== undefined && step === pending.draft.steps.confirm) {
           if (!context.reportRead()) {
             context.notify('Read the full config path before confirming.');

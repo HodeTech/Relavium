@@ -15,7 +15,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { and, asc, eq, gte, lt, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, lt, ne, or, sql } from 'drizzle-orm';
 
 import {
   canonicalJson,
@@ -42,7 +42,7 @@ import {
   parseSessionToolCallId,
 } from '@relavium/shared';
 
-import type { Db } from './client.js';
+import type { Db, TxDb } from './client.js';
 import { withBusyRetry } from './retry.js';
 import { runEffects, sessionMessages, type NewRunEffectRow } from './schema.js';
 import { fromSessionMessageRow } from './session-store.js';
@@ -154,6 +154,24 @@ export interface EffectJournalStore {
  */
 function scopeRange(prefix: string): { readonly from: string; readonly toExclusive: string } {
   return { from: prefix, toExclusive: `${prefix.slice(0, -1)};` };
+}
+
+/** Archive admission needs an existence check and never reads retained effect payloads. */
+export function hasUnsettledHistoryEffect(db: TxDb, kind: 'run' | 'session', id: string): boolean {
+  const { from, toExclusive } = scopeRange(`${kind}:${encodeURIComponent(id)}:`);
+  return (
+    db
+      .select({ id: runEffects.id })
+      .from(runEffects)
+      .where(
+        and(
+          gte(runEffects.scope, from),
+          lt(runEffects.scope, toExclusive),
+          ne(runEffects.state, 'committed'),
+        ),
+      )
+      .get() !== undefined
+  );
 }
 
 /** Session audit reads never select legacy result bytes; runs retain their replay evidence. */

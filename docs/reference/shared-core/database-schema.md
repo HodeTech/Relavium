@@ -293,6 +293,7 @@ Registered LLM providers. The dedicated provider API-key field holds only a refe
 | `pricing_reference_url` | TEXT | NULL — a pricing-page URL (a UX pointer for user-supplied pricing, S10), added by migration `0008` (ADR-0065 §5) |
 | `is_active` | INTEGER (bool) | NOT NULL DEFAULT 1 |
 | `deleted_at` | INTEGER | NULL |
+
 | `created_at` | INTEGER | NOT NULL |
 | `updated_at` | INTEGER | NOT NULL |
 
@@ -577,6 +578,20 @@ CREATE INDEX idx_runs_created       ON runs (created_at DESC, id DESC) WHERE del
 -- order (created_at DESC, id DESC), index-served with no filesort. A project-and-status filter rides it too.
 CREATE INDEX idx_runs_project_created ON runs (project_root, created_at DESC, id DESC) WHERE deleted_at IS NULL;
 ```
+
+#### `history_archives`
+
+The CLI's reversible history archives use the existing `deleted_at` tombstone on both `runs`
+and `agent_sessions`. Migration `0027` adds a nullable `history_archive_id` referencing
+`history_archives(id)` to each and indexes the associated rows. An archive records `id`,
+`project_root`, `archived_at`, `restored_at`, `session_count`, and `run_count`. Its index serves
+the current project's unrestored archives in descending creation order.
+
+Applying an archive sets both owner fields in the same SQLite transaction as the archive insert.
+Restoration clears the matching tombstones and marks that archive restored in one transaction.
+The archive changes visibility and keeps the original owners and their dependent rows.
+The CLI acquires exclusive access on its normally opened WAL connection before publication.
+See [ADR-0173](../../decisions/0173-settings-maintenance-keeps-preferences-and-history-separate.md).
 
 #### `step_executions`
 
