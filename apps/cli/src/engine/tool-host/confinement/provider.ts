@@ -290,15 +290,25 @@ async function platformBackend(
   if (host === 'win32') return 'windows-platform';
   if (host !== 'darwin' && host !== 'linux') return 'platform';
   if (host === 'darwin') {
-    const version = await run(work, '/usr/bin/sw_vers', ['-productVersion']);
-    const major = /^(\d+)(?:\.\d+)+\n?$/u.exec(version.stdout.trim())?.[1];
-    if (version.code !== 0 || major === undefined) return 'macos-version-unknown';
-    if (Number(major) < 15) return 'macos-version';
+    const version = await run(work, '/usr/bin/sw_vers', []);
+    const fields = version.stdout.split('\n');
+    const products = fields.filter((line) => /^[\t ]*ProductVersion[\t ]*:/u.test(line));
+    const major =
+      products.length === 1
+        ? /^ProductVersion:[\t ]+(\d+)(?:\.\d+)+[\t ]*$/u.exec(products[0] ?? '')?.[1]
+        : undefined;
+    const osMajor = Number(major);
+    if (version.code !== 0 || !Number.isSafeInteger(osMajor)) return 'macos-version-unknown';
+    if (osMajor < 15) return 'macos-version';
     const executable = '/usr/bin/sandbox-exec';
     if ((await existing(executable)) === undefined) return 'seatbelt-missing';
-    const build = await run(work, '/usr/bin/sw_vers', ['-buildVersion']);
-    if (build.code !== 0 || !/^[a-z0-9]+$/iu.test(build.stdout.trim())) return 'probe-failed';
-    return { executable, mechanism: 'seatbelt', version: build.stdout.trim() };
+    const builds = fields.filter((line) => /^[\t ]*BuildVersion[\t ]*:/u.test(line));
+    const build =
+      builds.length === 1
+        ? /^BuildVersion:[\t ]+([A-Za-z0-9]+)[\t ]*$/u.exec(builds[0] ?? '')?.[1]
+        : undefined;
+    if (build === undefined) return 'probe-failed';
+    return { executable, mechanism: 'seatbelt', version: build };
   }
   const path = (process.env['PATH'] ?? '').split(delimiter).filter(isAbsolute);
   const excludedRoots = [

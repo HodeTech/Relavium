@@ -2401,11 +2401,19 @@ observations from their respective probes.
 
 In the [revised hosted run](https://github.com/HodeTech/Relavium/actions/runs/46993619079),
 the ARM64 jobs returned the expected nested diagnostic in 54.33 ms on
-macOS 15 and 71.31 ms on macOS 26. The workload prerequisite probe found
-Go absent from the runner's path on both ARM64 jobs. The workflow now
-selects Go 1.26.7 explicitly. The same run measured 27.55 ms warm child
-p95 added on macOS 15 and 37.90 ms on macOS 26. The latter result remains
-conditional under G3.
+macOS 15 and 71.31 ms on macOS 26. The Intel job returned the correct
+diagnostic in 123.33 ms and failed the 100 ms G5 limit. The workload
+prerequisite probe found Go absent from the runner's path on all three
+jobs. The workflow now selects Go 1.26.7 explicitly. Warm child p95 added
+was 27.55 ms on macOS 15 ARM64, 37.90 ms on macOS 26 ARM64, and
+60.33 ms on macOS 15 Intel.
+
+The provider now reads the macOS version and build in one trusted
+`sw_vers` call. On the local macOS build, five fresh negative runs
+preserved the exact `nested-sandbox` reason at 17.65–17.76 ms.
+The earlier isolated comparison with the two-call implementation had a
+21.57 ms median against 16.95 ms for the prototype. The hosted recheck
+will measure whether the reduction meets the Intel deadline.
 
 This checkpoint leaves the complete
 containment and lifecycle corpus, hosted workload and negative checks,
