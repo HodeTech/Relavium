@@ -4763,7 +4763,7 @@ describe('chatResumeCommand (2.N)', () => {
     } finally {
       vi.unstubAllGlobals();
     }
-  }, 60_000);
+  }, 15_000);
 
   it('seeds the view header (model · cost · prior turns) and the resume intro from the reconstructed state', async () => {
     const store = createSessionStore(client.db);
