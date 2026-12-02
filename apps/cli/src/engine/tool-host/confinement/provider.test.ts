@@ -738,7 +738,7 @@ describe('session confinement admission', () => {
   );
 
   it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
-    'joins a real Seatbelt process group on timeout and cancellation',
+    'reaps a real Seatbelt process group on timeout and cancellation',
     async () => {
       vi.stubEnv('HOME', home);
       vi.stubEnv('PATH', '/usr/bin:/bin');
@@ -802,7 +802,7 @@ describe('session confinement admission', () => {
               }
               throw new Error('The fixture descendant is still running.');
             },
-            { timeout: 2000 },
+            { timeout: 1000 },
           );
         } finally {
           controller.abort();
@@ -823,9 +823,12 @@ describe('session confinement admission', () => {
       const started = performance.now();
       const state = await provider.detect();
       const elapsed = performance.now() - started;
+      const report = JSON.stringify({ scenario: 'nested-sandbox', state, elapsedMs: elapsed });
+      const output = process.env['RELAVIUM_CONFINEMENT_NESTED_REPORT'];
+      if (output !== undefined) await writeFile(output, `${report}\n`, { flag: 'wx' });
+      console.info(report);
       expect(state).toEqual({ kind: 'unavailable', reason: 'nested-sandbox' });
       expect(elapsed).toBeLessThan(100);
-      console.info(JSON.stringify({ scenario: 'nested-sandbox', state, elapsedMs: elapsed }));
     },
   );
 

@@ -2385,7 +2385,12 @@ The macOS workload harness ran V01–V17 locally on build 26A434 with all
 status, and created file paths. The separate stock launcher test covers
 V18–V20. The advisory workflow runs both in the hosted matrix, with tools
 prepared before the workloads from frozen pnpm and hash-locked Python
-fixture dependencies. This checkpoint leaves the complete
+fixture dependencies. Review identified a package lifecycle hook that could
+perform a separate download. The [first expanded run](https://github.com/HodeTech/Relavium/actions/runs/46992991684)
+was cancelled. The revised setup disables lifecycle scripts and selects the
+locked Bun binary for the runner architecture.
+
+This checkpoint leaves the complete
 containment and lifecycle corpus, hosted workload and negative checks,
 and three same-tree full matrix runs open.
 

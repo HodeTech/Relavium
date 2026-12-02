@@ -183,6 +183,11 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_WOR
       encoding: 'utf8',
       timeout: 5_000,
     }).trim();
+    const build = execFileSync('/usr/bin/sw_vers', ['-buildVersion'], {
+      env: { PATH: '/usr/bin:/bin', LANG: 'C' },
+      encoding: 'utf8',
+      timeout: 5_000,
+    }).trim();
     const root = await realpath(await mkdtemp(join(tmpdir(), 'relavium-macos-workloads-')));
     const home = join(root, 'home');
     const directScratch = join(root, 'direct-scratch');
@@ -208,6 +213,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_WOR
     };
     const signal = AbortSignal.timeout(230_000);
     const rows = [];
+    const toolVersions: Record<string, string> = {};
     try {
       await Promise.all([mkdir(home), mkdir(directScratch)]);
       await writeFile(
@@ -232,6 +238,14 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_WOR
       vi.stubEnv('LANG', 'C');
       vi.stubEnv('PATH', path);
       vi.stubEnv('TMPDIR', directScratch);
+      for (const tool of ['go', 'cargo', 'cargo-clippy', 'python'] as const) {
+        toolVersions[tool] = execFileSync(tool, [tool === 'go' ? 'version' : '--version'], {
+          cwd: home,
+          env: { ...env, HOME: home, PATH: path, LANG: 'C' },
+          encoding: 'utf8',
+          timeout: 5_000,
+        }).trim();
+      }
       for (const workload of workloads) {
         const workspace = join(root, workload.id);
         const setup = async () => {
@@ -310,11 +324,13 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_WOR
                 refusal === undefined
               )
                 throw error;
+              const created = (await fileNames(workspace)).filter((name) => !before.has(name));
+              expect(created, `Refused workload ${workload.id}`).toEqual([]);
               return {
                 exitCode: null,
                 stdout: '',
                 stderr: '',
-                created: [],
+                created,
                 durationMs: performance.now() - start,
                 refused: true,
                 refusal,
@@ -339,7 +355,15 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_WOR
     } finally {
       vi.unstubAllEnvs();
       try {
-        const report = { kernel: release(), arch: process.arch, node: process.version, rows };
+        const report = {
+          build,
+          kernel: release(),
+          arch: process.arch,
+          node: process.version,
+          image: process.env['ImageVersion'],
+          toolVersions,
+          rows,
+        };
         const output = process.env['RELAVIUM_CONFINEMENT_WORKLOADS_REPORT'];
         if (output !== undefined)
           await writeFile(output, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' });

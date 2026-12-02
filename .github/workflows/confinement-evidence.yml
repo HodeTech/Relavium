@@ -75,12 +75,11 @@ jobs:
         env:
           RELAVIUM_CONFINEMENT_NESTED: '1'
         run: >-
+          RELAVIUM_CONFINEMENT_NESTED_REPORT="$RUNNER_TEMP/confinement-macos-nested.json"
           /usr/bin/sandbox-exec -p '(version 1)(allow default)'
           pnpm --filter relavium exec vitest run
           src/engine/tool-host/confinement/provider.test.ts
           -t 'reports nested Seatbelt promptly'
-          --reporter=default --reporter=json
-          --outputFile.json="$RUNNER_TEMP/confinement-macos-nested.json"
       - name: Compare macOS command launcher profiles
         id: macos-launchers
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.build-cli.outcome == 'success' }}
@@ -129,7 +128,15 @@ jobs:
           mkdir "$tools"
           fixtures=tools/confinement-spike/workload-fixtures
           cp "$fixtures/package.json" "$fixtures/pnpm-lock.yaml" "$tools/"
-          pnpm --dir "$tools" install --frozen-lockfile
+          pnpm --dir "$tools" install --frozen-lockfile --ignore-scripts
+          case "$(uname -m)" in
+            arm64) bun_package='bun-darwin-aarch64' ;;
+            x86_64) bun_package='bun-darwin-x64' ;;
+            *) exit 1 ;;
+          esac
+          bun="$tools/node_modules/@oven/$bun_package/bin/bun"
+          test -x "$bun"
+          ln -s "$bun" "$tools/node_modules/.bin/bun"
           python -m venv "$tools/python"
           "$tools/python/bin/python" -m pip install --require-hashes --only-binary=:all: -r "$fixtures/requirements.txt"
           rust_bin=$(dirname "$(rustup which cargo)")
