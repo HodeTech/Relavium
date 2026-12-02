@@ -89,15 +89,18 @@ jobs:
       - name: Measure first macOS commands and detection in fresh processes
         id: macos-fresh
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.build-cli.outcome == 'success' }}
+        timeout-minutes: 5
         env:
           RELAVIUM_CONFINEMENT_TIMING: fresh
         run: |
           mkdir "$RUNNER_TEMP/confinement-macos-fresh"
+          failed=0
           for sample in {1..20}; do
             RELAVIUM_CONFINEMENT_TIMING_REPORT="$RUNNER_TEMP/confinement-macos-fresh/sample-$sample.json" \
               pnpm --filter relavium exec vitest run \
-              src/engine/tool-host/confinement/macos-overhead.evidence.test.ts
+              src/engine/tool-host/confinement/macos-overhead.evidence.test.ts || failed=1
           done
+          exit "$failed"
       - name: Upload the integrated smoke report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

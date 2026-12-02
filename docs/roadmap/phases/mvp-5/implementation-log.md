@@ -2293,19 +2293,22 @@ The diagnostic reports continue to leave production qualification to
 
 **macOS 27.0.1 ARM64, build 26A434, Darwin 27.0.0, Node 24.22.3.**
 Three complete warm timing runs measured both the native child interval
-from spawn to stdio close and the prepared command through result. Each run
-used 200 interleaved pairs for `/usr/bin/true` and `node -e 0`, and 40 for
-stock Git. The Git preparation probes contribute to dispatch time.
+from spawn to stdio close and the prepared command through result, with
+`HOME` and `TMPDIR` inside the fixture and `PATH` set to `/usr/bin:/bin`.
+Each run used 200 interleaved pairs for `/usr/bin/true` and `node -e 0`,
+and 40 for Apple Git 2.54.0. The Git row compares the stock launcher with
+the checked Xcode Git image. Its preparation probes contribute to dispatch
+time.
 
-| Run | `true` child p95 added | `true` dispatch p95 added | Node child p95 added | Stock Git child p95 added |
+| Run | `true` child added p50 / p95 / p99 / max (ms) | `true` dispatch added p95 (ms) | Node child added p50 / p95 (ms) | Git launcher comparison added child p95 (ms) |
 |---|---:|---:|---:|---:|
-| 1 | 8.39 ms | 8.53 ms | 9.60 ms | 4.65 ms |
-| 2 | 8.20 ms | 8.32 ms | 10.15 ms | 4.91 ms |
-| 3 | 8.41 ms | 8.51 ms | 9.20 ms | 4.46 ms |
+| 1 | 7.91 / 8.74 / 9.56 / 12.95 | 8.82 | 7.69 / 9.48 | 4.87 |
+| 2 | 7.56 / 8.52 / 9.01 / 9.27 | 8.64 | 9.23 / 13.62 | 4.49 |
+| 3 | 7.62 / 8.91 / 10.52 / 14.13 | 9.04 | 7.57 / 9.21 | 4.76 |
 
 Twenty fresh test processes each waited five seconds before the probe and
-first workload. Detection took 74.33 ms at the median and 88.20 ms at p95.
-The first workload's child interval had a median of 10.41 ms in the first
+first workload. Detection took 75.37 ms at the median and 89.62 ms at p95.
+The first workload's child interval had a median of 10.73 ms in the first
 ten processes. Five local workload laps matched 19 of 20 rows in every
 lap after supplying the installed Clippy toolchain. V18 (stock Make)
 produced the expected refusal before launch when the test declined the
@@ -2313,23 +2316,33 @@ one-time release. The ratios of summed confined to direct workload durations
 ranged from 0.956 to 1.042.
 
 The focused run passed 140 cases with four platform or profile skips.
-The real Seatbelt lifecycle checks preserved six exit codes, retained the
-1 MiB output limit when the child emitted 100 MiB, and completed 16
-concurrent scratch writes and reads. The isolated macOS preflight passed
+The real Seatbelt lifecycle checks preserved six exit codes, drained
+100 MiB while retaining the 1 MiB output cap, and completed 16 concurrent
+first-use commands sharing one scratch directory. The test verified that
+closing the provider removed the scratch files. In three fresh-process
+pairs at each size, added host peak RSS after preparation was 63–78 MiB
+under Seatbelt and 64–72 MiB in the direct control at 100 MiB of output.
+At 200 MiB it was 73–74 MiB under Seatbelt and 74–79 MiB in the direct
+control. Both sizes drained the stream and retained the same output cap.
+The isolated macOS preflight passed
 all six checks. On the same host the integrated candidate returned
 `nested-sandbox` in 51.48 ms inside an existing Seatbelt session. The
 production provider returned `qualification-pending` in 0.15 ms, and
 the compiled Home's `/doctor` listed the Confinement warning in a fresh
 operator home. The default OrbStack container (Debian 13 ARM64, bubblewrap
-0.12.0) returned
-`userns-denied` in the isolated preflight.
+0.12.0) returned `userns-denied` in the isolated preflight. On the dedicated
+OrbStack Debian guest the integrated candidate with the staged Linux native
+writer returned `workspace-write-unverified` for its Btrfs fixture. The
+previous ext4 publication checks used a separate Debian environment.
 
 With the installed Node 22.23.1 workspace dependencies, lint, typecheck and
 tests passed 24 of 24 tasks, with 30,429 CLI tests passed and 56 skipped.
 The workspace build passed all six tasks. The workflow passed `actionlint`.
 
-The advisory workflow now records child and dispatch intervals and fresh
-process samples for each hosted macOS runner. The prior hosted result,
+The [advisory workflow](../../../../.github/workflows/confinement-evidence.yml)
+records child and dispatch distributions and fresh process samples for each
+hosted macOS runner. Its fresh samples measure the first workload after
+initial detection. The prior hosted result,
 [46829907135](https://github.com/HodeTech/Relavium/actions/runs/46829907135),
 predates these checks. The full containment and lifecycle corpora, the
 required negative environment checks, and three complete same-tree hosted

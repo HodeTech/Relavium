@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { release, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { expect, it, vi } from 'vitest';
@@ -50,6 +50,9 @@ it.skipIf(process.platform !== 'darwin' || (timingMode !== '1' && !fresh))(
     let complete = false;
     try {
       await Promise.all([mkdir(workspace), mkdir(home)]);
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('PATH', '/usr/bin:/bin');
+      vi.stubEnv('TMPDIR', root);
       if (fresh) await delay(5_000, undefined, { signal });
       const detectionStart = performance.now();
       const state = await confinement.detect();
@@ -57,6 +60,7 @@ it.skipIf(process.platform !== 'darwin' || (timingMode !== '1' && !fresh))(
       expect(state).toMatchObject({ kind: 'active', mechanism: 'seatbelt' });
       const host = createNodeProcessCapability({ workspaceDir: workspace, confinement });
       for (const target of targets) {
+        const expectedExecutable = await realpath(target.executable);
         let stdout: string | undefined;
         const sample = async (kind: 'release' | 'require') => {
           signal.throwIfAborted();
@@ -71,6 +75,7 @@ it.skipIf(process.platform !== 'darwin' || (timingMode !== '1' && !fresh))(
           const observedSpawn = vi.mocked(spawn);
           let childCount = 0;
           let childMs: number | undefined;
+          let launch: { executable: string; args: readonly string[] } | undefined;
           observedSpawn.mockClear();
           observedSpawn.mockImplementation((executable, args, options) => {
             // The process host sets both options for workload launches. Provider probes
@@ -78,10 +83,11 @@ it.skipIf(process.platform !== 'darwin' || (timingMode !== '1' && !fresh))(
             if (options?.shell !== false || options.windowsHide !== true)
               return native.spawn(executable, args, options);
             childCount += 1;
-            const started = performance.now();
+            launch = { executable, args: args ?? [] };
+            const started = process.hrtime.bigint();
             const child = native.spawn(executable, args, options);
             child.once('close', () => {
-              childMs = performance.now() - started;
+              childMs = Number(process.hrtime.bigint() - started) / 1e6;
             });
             return child;
           });
@@ -89,7 +95,21 @@ it.skipIf(process.platform !== 'darwin' || (timingMode !== '1' && !fresh))(
           const result = await command.dispatch(signal, { kind });
           const dispatchMs = performance.now() - start;
           expect(childCount, `${target.name}/${kind} workload children`).toBe(1);
-          if (childMs === undefined) throw new Error('The measured child did not close.');
+          if (childMs === undefined || launch === undefined)
+            throw new Error('The measured child did not close.');
+          if (kind === 'release') {
+            expect(launch).toEqual({ executable: expectedExecutable, args: target.args });
+          } else {
+            expect(launch.executable).toBe('/usr/bin/sandbox-exec');
+            const [marker, payload, ...payloadArgs] = launch.args.slice(-target.args.length - 2);
+            expect(marker).toBe('relavium');
+            expect(payloadArgs).toEqual(target.args);
+            if (target.name === 'stock-git') {
+              // The production Git path stages a checked image of the selected Xcode Git.
+              expect(payload?.startsWith(`${root}/`)).toBe(true);
+              expect(basename(payload ?? '')).toBe('git');
+            } else expect(payload).toBe(expectedExecutable);
+          }
           expect(result, `${target.name}/${kind}`).toMatchObject({
             exitCode: 0,
             stderr: '',
@@ -124,6 +144,9 @@ it.skipIf(process.platform !== 'darwin' || (timingMode !== '1' && !fresh))(
         }
         rows.push({
           target: target.name,
+          ...(target.name === 'stock-git'
+            ? { comparison: 'stock launcher vs checked Xcode image', version: stdout }
+            : {}),
           warmups: target.warmups,
           firstDispatchMs: firstConfined.dispatchMs,
           firstChildMs: firstConfined.childMs,
@@ -155,6 +178,7 @@ it.skipIf(process.platform !== 'darwin' || (timingMode !== '1' && !fresh))(
         try {
           await confinement.close();
         } finally {
+          vi.unstubAllEnvs();
           await rm(root, { recursive: true, force: true });
         }
       }

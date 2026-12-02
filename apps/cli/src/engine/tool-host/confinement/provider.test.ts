@@ -10,7 +10,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { ToolDeniedByUserError } from '@relavium/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -46,6 +46,7 @@ afterEach(async () => {
     await provider?.close();
   } finally {
     provider = undefined;
+    vi.unstubAllEnvs();
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -536,12 +537,16 @@ describe('session confinement admission', () => {
   it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
     'preserves exit codes, output limits and independent scratch writes under real Seatbelt',
     async () => {
-      provider = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
-      await expect(provider.detect()).resolves.toMatchObject({
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('PATH', '/usr/bin:/bin');
+      vi.stubEnv('TMPDIR', root);
+      const active = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
+      provider = active;
+      await expect(active.detect()).resolves.toMatchObject({
         kind: 'active',
         mechanism: 'seatbelt',
       });
-      const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: provider });
+      const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: active });
       const signal = AbortSignal.timeout(25_000);
       const dispatch = async (script: string, args: string[] = []) => {
         const command = await host.prepareCommand?.(
@@ -554,6 +559,40 @@ describe('session confinement admission', () => {
         if (command === undefined) throw new Error('Expected prepared lifecycle command.');
         return command.dispatch(signal, { kind: 'require' });
       };
+      // P10: Start all sixteen commands on the provider's first use. Each command
+      // stays alive until it can see the marker from every peer in the same scratch.
+      const parallelCount = 16;
+      const calls = Array.from({ length: parallelCount }, (_, index) =>
+        dispatch(
+          `const fs = require('node:fs');
+           const [token, count] = process.argv.slice(1);
+           const scratch = require('node:os').tmpdir();
+           const fixture = require('node:path').join(scratch, 'fixture-' + token);
+           fs.writeFileSync(fixture, token, { flag: 'wx' });
+           const wait = setInterval(() => {
+             if (fs.readdirSync(scratch).filter(name => name.startsWith('fixture-')).length !== Number(count)) return;
+             clearInterval(wait);
+             process.stdout.write(scratch + '\\n' + fs.readFileSync(fixture, 'utf8'));
+           }, 10);`,
+          [String(index), String(parallelCount)],
+        ),
+      );
+      const outcomes = await Promise.allSettled(calls);
+      const scratchDirectories = new Set<string>();
+      for (const [index, outcome] of outcomes.entries()) {
+        if (outcome.status === 'rejected')
+          throw new Error(`Concurrent fixture ${index} failed`, { cause: outcome.reason });
+        const [scratch, token] = outcome.value.stdout.split('\n');
+        expect(outcome.value.exitCode).toBe(0);
+        expect(token).toBe(String(index));
+        if (scratch === undefined) throw new Error('Expected a fixture scratch directory.');
+        scratchDirectories.add(scratch);
+      }
+      expect(scratchDirectories.size).toBe(1);
+      const [scratch] = scratchDirectories;
+      if (scratch === undefined) throw new Error('Expected shared fixture scratch.');
+      expect(dirname(dirname(scratch))).toBe(root);
+
       // P08: A real program exit is distinct from a wrapper failure, even at 126 and 127.
       for (const code of [0, 1, 2, 126, 127, 137]) {
         await expect(
@@ -569,32 +608,19 @@ describe('session confinement admission', () => {
             remaining -= 1;
             if (!process.stdout.write(data)) return process.stdout.once('drain', write);
           }
+          process.stderr.write('stream complete');
         }
         write();
       `);
       expect(output.exitCode).toBe(0);
+      expect(output.stderr).toBe('stream complete');
       const truncation = '\n…[output truncated at 1048576 bytes]';
       expect(output.stdout.length).toBe(1024 * 1024 + truncation.length);
       expect(output.stdout.endsWith(truncation)).toBe(true);
 
-      // P10: Sixteen overlapping commands each write and read their own fixture in scratch.
-      const calls = Array.from({ length: 16 }, (_, index) =>
-        dispatch(
-          `const fs = require('node:fs');
-           const token = process.argv[1];
-           const fixture = require('node:path').join(require('node:os').tmpdir(), 'fixture-' + token);
-           fs.writeFileSync(fixture, token, { flag: 'wx' });
-           process.stdout.write(fs.readFileSync(fixture, 'utf8'));`,
-          [String(index)],
-        ),
-      );
-      const outcomes = await Promise.allSettled(calls);
-      for (const [index, outcome] of outcomes.entries()) {
-        expect(outcome).toMatchObject({
-          status: 'fulfilled',
-          value: { exitCode: 0, stdout: String(index) },
-        });
-      }
+      await active.close();
+      provider = undefined;
+      await expect(readFile(join(scratch, 'fixture-0'))).rejects.toMatchObject({ code: 'ENOENT' });
     },
     30_000,
   );
