@@ -7,6 +7,24 @@ import { assertExit, invoke, ndjson, poll, startOwned } from './process.mjs';
 const workflow = (id, nodes, edges, extra = {}) =>
   JSON.stringify({ schema_version: '1.0', workflow: { id, nodes, edges, ...extra } });
 const edge = (from, to) => ({ from, to });
+
+function deniedEffectOutcome(stdout) {
+  try {
+    const events = ndjson(stdout);
+    const terminal = events.find((event) => event.type === 'session:turn_completed');
+    return {
+      terminal: terminal === undefined ? 'missing' : 'completed',
+      approvalRequested: events.some((event) => event.type === 'agent:approval_requested'),
+      turnError: terminal?.error?.code,
+      stopReason: terminal?.stopReason,
+      writeOutcome: terminal?.toolHistory?.find(({ call }) => call.name === 'write_file')?.result
+        .outcome,
+    };
+  } catch {
+    return { terminal: 'invalid' };
+  }
+}
+
 export async function assertInstalledWorkflows(context) {
   const { root, Database, cli, environment, calls } = context;
   let stage = 'start';
@@ -20,9 +38,11 @@ export async function assertInstalledWorkflows(context) {
     context.workflowCheckpoint?.(stage, undefined, 'invoke');
     const before = calls().length;
     const result = await invoke(cli(args), { cwd: home, env: environment(home, extra) }, input);
-    context.workflowCheckpoint?.(stage, result.code, 'exit');
+    const deniedEffect =
+      stage === 'denied-effect-command' ? deniedEffectOutcome(result.stdout) : undefined;
+    context.workflowCheckpoint?.(stage, result.code, 'exit', deniedEffect);
     assertExit(result, code);
-    context.workflowCheckpoint?.(stage, result.code, 'guard');
+    context.workflowCheckpoint?.(stage, result.code, 'guard', deniedEffect);
     const observed = calls().slice(before);
     assert.equal(
       observed.filter((call) => call.operation === 'keyring.Entry').length,
@@ -257,34 +277,38 @@ export async function assertInstalledWorkflows(context) {
     }),
   );
   const effectRows = query('SELECT * FROM run_effects');
-  checkpoint('denied-effect-command');
-  const deniedWrite = await invokeCli(
-    ['agent', 'run', agent, '--fixture', cassette, '--json'],
-    0,
-    'synthetic effect prompt\n',
-    // Read-only preparation on older macOS needs the same exact owned mask query
-    // as the successful write fixture; model process execution remains forbidden.
-    { RELAVIUM_PACKAGE_SMOKE_WRITE: '1' },
-  );
-  // The noninteractive governed write is refused, the refusal goes back to the model, and the turn ends normally.
-  checkpoint('denied-effect-events');
-  const deniedEvents = ndjson(deniedWrite.stdout);
-  assert.ok(deniedEvents.some((event) => event.type === 'agent:approval_requested'));
-  const deniedTurns = deniedEvents.filter((event) => event.type === 'session:turn_completed');
-  assert.equal(deniedTurns.length, 1);
-  assert.equal(deniedTurns[0].error, undefined);
-  assert.equal(deniedTurns[0].stopReason, 'stop');
-  assert.deepEqual(
-    deniedTurns[0].toolHistory.map((entry) => [entry.call.name, entry.result.outcome]),
-    [['write_file', 'denied']],
-  );
-  checkpoint('denied-effect-state');
-  assert.equal(existsSync(join(home, 'must-not-exist.txt')), false);
-  assert.deepEqual(
-    query('SELECT * FROM run_effects'),
-    effectRows,
-    'Denied effect must not dispatch or create effect journal rows',
-  );
+  // Windows has intermittently exited the denied turn with a classified failure.
+  const denialChecks = process.platform === 'win32' ? 3 : 1;
+  for (let check = 0; check < denialChecks; check += 1) {
+    checkpoint('denied-effect-command');
+    const deniedWrite = await invokeCli(
+      ['agent', 'run', agent, '--fixture', cassette, '--json'],
+      0,
+      'synthetic effect prompt\n',
+      // Read-only preparation on older macOS needs the same exact owned mask query
+      // as the successful write fixture; model process execution remains forbidden.
+      { RELAVIUM_PACKAGE_SMOKE_WRITE: '1' },
+    );
+    // The noninteractive governed write is refused, the refusal goes back to the model, and the turn ends normally.
+    checkpoint('denied-effect-events');
+    const deniedEvents = ndjson(deniedWrite.stdout);
+    assert.ok(deniedEvents.some((event) => event.type === 'agent:approval_requested'));
+    const deniedTurns = deniedEvents.filter((event) => event.type === 'session:turn_completed');
+    assert.equal(deniedTurns.length, 1);
+    assert.equal(deniedTurns[0].error, undefined);
+    assert.equal(deniedTurns[0].stopReason, 'stop');
+    assert.deepEqual(
+      deniedTurns[0].toolHistory.map((entry) => [entry.call.name, entry.result.outcome]),
+      [['write_file', 'denied']],
+    );
+    checkpoint('denied-effect-state');
+    assert.equal(existsSync(join(home, 'must-not-exist.txt')), false);
+    assert.deepEqual(
+      query('SELECT * FROM run_effects'),
+      effectRows,
+      'Denied effect must not dispatch or create effect journal rows',
+    );
+  }
   // Real installed CLI -> compiled AgentNodeExecutor -> native host -> durable effect journal.
   // Only the already source-owned SDK transport is scripted; no product approval or loader is replaced.
   checkpoint('native-start');

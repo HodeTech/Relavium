@@ -2227,6 +2227,21 @@ independently compares the expected entry with the ordinary `xcrun` result
 before measuring output parity. Runtime verification uses one Apple selection
 lookup.
 
+The [final advisory run for `45fd9b66`](https://github.com/HodeTech/Relavium/actions/runs/46829907135)
+passed all six jobs. Both stock Git commands matched on all three hosted
+macOS legs. The stock Make profile had one explicit pre-launch refusal.
+The local workload run matched 19 pairs and refused that one Make case.
+Hosted warm `true` dispatch p95 was 27.12 ms on macOS 15 ARM64, 41.96 ms on
+macOS 26 ARM64, and 58.08 ms on macOS 15 Intel. The full G3 protocol remains
+due. The local workspace and build checks passed with 30,206 CLI tests and
+55 skips. All 1,194 acceptance-tool tests passed.
+
+The [Windows consumer on `45fd9b66`](https://github.com/HodeTech/Relavium/actions/runs/46829907191/job/143286306426)
+reproduced the earlier failure. This time the fixed projection identified
+the `denied-effect-command` child exit with code `1`. The next run adds a
+closed turn outcome for that synthetic case and exercises the control three
+times on Windows to capture the failure without publishing transcripts.
+
 The same diagnostic run retained 200 warm `true` pairs on each hosted macOS
 leg. Added dispatch p95 was 32.27 ms on macOS 15 ARM64, 68.41 ms on macOS 15
 Intel and 39.57 ms on macOS 26 ARM64. These are dispatch measurements with

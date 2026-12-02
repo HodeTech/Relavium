@@ -178,8 +178,8 @@ async function exerciseInstalledSmoke({ packageRoot, supportRoot, artifactSha256
       cli,
       environment,
       calls,
-      workflowCheckpoint: (stage, exitCode, childPhase) => {
-        workflowDiagnostic = { stage, exitCode, childPhase };
+      workflowCheckpoint: (stage, exitCode, childPhase, deniedEffect) => {
+        workflowDiagnostic = { stage, exitCode, childPhase, deniedEffect };
       },
     };
     await runCase('native-addon-load-only', async () => {
