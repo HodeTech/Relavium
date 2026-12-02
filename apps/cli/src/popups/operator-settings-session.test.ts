@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -70,6 +78,10 @@ describe('operator Settings', () => {
       if (frame === undefined) throw new Error('No Settings frame.');
       return currentStep(frame);
     };
+    const lines = (): readonly string[] => {
+      const { content } = step().state;
+      return content.kind === 'report' ? content.lines : [];
+    };
     const key = (input: string, event: Parameters<typeof state.press>[1] = {}) => {
       state.settle();
       state.press(input, event);
@@ -78,6 +90,7 @@ describe('operator Settings', () => {
       ...state,
       key,
       step,
+      lines,
       port,
       answer: () => key('y', { ctrl: true }),
       stored: () => loadConfigFile(port.target, GlobalConfigSchema),
@@ -301,10 +314,66 @@ describe('operator Settings', () => {
       return Promise.resolve();
     });
     const test = rig('install', { openDoctor });
+    expect(test.lines()[0]).toBe('Relavium 0.0.0-dev · source run');
+    expect(test.lines()).toContain('History database');
     expect(openDoctor).not.toHaveBeenCalled();
     expect(test.step().spec.enter).toBe('open diagnostics');
     test.key('', ENTER);
     expect(openDoctor).toHaveBeenCalledOnce();
+  });
+
+  it('keeps install facts available when the config cannot be reloaded', () => {
+    const test = rig();
+    vi.spyOn(test.port, 'load').mockImplementation(() => {
+      throw new Error('Fixture read failed');
+    });
+    const configPath = test.port.target;
+    mkdirSync(join(home, '.relavium'));
+    writeFileSync(configPath, '[preferences]\nmouse = false\n');
+    test.key('/');
+    test.key('mouse reporting');
+    test.key('', ENTER);
+    test.key('', ENTER);
+    test.key('', ESC);
+    expect(test.rows().highlighted).toBe('install');
+    test.key('', ENTER);
+    expect(test.lines()).toContain('Relavium 0.0.0-dev · source run');
+    expect(test.lines()).toContain('Repository configuration: could not be read');
+  });
+
+  it('requires a fully read preview and a guarded answer before restoring preferences', () => {
+    const configPath = join(home, 'operator.toml');
+    const original =
+      '# My defaults\n[preferences]\nmouse = false\nmax_turns = 50\n' +
+      '[notes]\ncapture = "off"\n[undo]\nenabled = false\n';
+    writeFileSync(configPath, original);
+    const test = rig('maintenance', { configPath });
+    test.host.bindPageRows(() => 4);
+    test.key('', ENTER);
+    expect(test.lines()).toContain('Session turns: 50 → Off (Default)');
+    expect(test.lines()).toContain('Operator config');
+    test.answer();
+    test.key('', ENTER);
+    test.answer();
+    expect(test.bytes()).toBe(original);
+    test.key('', ESC);
+    expect(test.step().spec.name).toBe('Maintenance');
+    test.key('', ENTER);
+    for (let i = 0; i < 15; i++) test.key('', { pageDown: true });
+    test.key('', ENTER);
+    expect(test.step().state.chordArmed).toBe(true);
+    test.answer();
+    const directory = join(home, '.relavium', 'settings-recovery');
+    const copies = readdirSync(directory);
+    expect(copies).toHaveLength(1);
+    expect(readFileSync(join(directory, copies[0] ?? ''), 'utf8')).toBe(original);
+    expect(test.stored()?.preferences?.max_turns).toBeUndefined();
+    expect(test.lines()).toContain('Restored 4 editable preferences.');
+    expect(test.lines()).toContain('Original file · recovery copy');
+    test.key('', ESC);
+    test.key('', ENTER);
+    expect(test.step().spec.name).toBe('Result');
+    expect(readdirSync(directory)).toEqual(copies);
   });
 
   it('finds installation diagnostics through search on the Home', () => {
@@ -362,6 +431,9 @@ describe('operator Settings', () => {
       expect(routePopupLine('/settings install', { doctor: false, settings }) !== undefined).toBe(
         surface === 'home',
       );
+      expect(
+        routePopupLine('/settings maintenance', { doctor: false, settings }) !== undefined,
+      ).toBe(surface === 'home');
     }
   });
 

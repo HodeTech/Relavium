@@ -4,7 +4,13 @@ import { startingModeConfigObserver, type StartingModeRuntime } from '../chat/st
 import type { LoadedConfig } from '../config/load.js';
 import type { SettingValue, SettingsSection } from '../config/operator-settings.js';
 import type { GlobalOptions } from '../process/options.js';
-import { prepareOperatorSetting, type PreparedOperatorSetting } from '../config/write.js';
+import {
+  prepareOperatorSetting,
+  preparePreferenceRestore,
+  type PreparedOperatorSetting,
+  type OperatorSettingWriteOptions,
+  type PreparedPreferenceRestore,
+} from '../config/write.js';
 
 export type { SettingsSection };
 
@@ -17,6 +23,7 @@ export interface OperatorSettingsPort {
   readonly noMouse: boolean;
   readonly load: () => LoadedConfig;
   readonly prepare: (id: string, value: SettingValue | null) => PreparedOperatorSetting;
+  readonly prepareRestore: () => PreparedPreferenceRestore;
   readonly assertAdmitting: () => void;
   readonly activeLimits?: () => Readonly<Record<ChatLimitKey, number | undefined>>;
   readonly activeMode?: () => ChatMode;
@@ -30,6 +37,13 @@ export function createOperatorSettingsPort(
 ): OperatorSettingsPort {
   const observer = startingModeConfigObserver(runtime.authority);
   const explicit = global.configPath !== undefined;
+  const writeOptions = (): OperatorSettingWriteOptions => ({
+    cwd,
+    targetDirectories: runtime.configWriteDirectories(cwd),
+    home: runtime.homeDir,
+    ...(explicit ? { configPath: runtime.configPath } : {}),
+    observer,
+  });
   return {
     cwd,
     target: runtime.configPath,
@@ -38,14 +52,8 @@ export function createOperatorSettingsPort(
     noAltScreen: global.noAltScreen === true,
     noMouse: global.noMouse === true,
     load: () => runtime.read(cwd),
-    prepare: (id, value) =>
-      prepareOperatorSetting(id, value, {
-        cwd,
-        targetDirectories: runtime.configWriteDirectories(cwd),
-        home: runtime.homeDir,
-        ...(explicit ? { configPath: runtime.configPath } : {}),
-        observer,
-      }),
+    prepare: (id, value) => prepareOperatorSetting(id, value, writeOptions()),
+    prepareRestore: () => preparePreferenceRestore(writeOptions()),
     assertAdmitting,
   };
 }

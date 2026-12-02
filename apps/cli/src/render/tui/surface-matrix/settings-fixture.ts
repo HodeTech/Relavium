@@ -205,6 +205,9 @@ export function operatorSettingsPortFor(): OperatorSettingsPort {
     prepare: () => {
       throw new Error('The surface matrix must only navigate Settings.');
     },
+    prepareRestore: () => {
+      throw new Error('The surface matrix must only navigate Settings.');
+    },
   };
 }
 

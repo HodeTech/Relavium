@@ -12,7 +12,11 @@
  */
 
 import { parseDoctorLine } from './doctor-port.js';
-import { SETTINGS_SECTIONS, type SettingsSection } from '../config/operator-settings.js';
+import {
+  homeOnlySettingsSection,
+  SETTINGS_SECTIONS,
+  type SettingsSection,
+} from '../config/operator-settings.js';
 import { looksLikeProviderKey } from '../render/provider-key-shape.js';
 import { parseSkillInvocation } from './skills-port.js';
 import {
@@ -67,7 +71,7 @@ function settingsRoute(line: string, settings: SettingsPort | undefined): PopupR
   if (name === '/settings' && settings.operator !== undefined && rest.length === 0) {
     if (argument === undefined) return { kind: 'operator-settings' };
     const section = SETTINGS_SECTIONS.find(
-      ({ id }) => id === argument && (id !== 'install' || settings.surface === 'home'),
+      ({ id }) => id === argument && (settings.surface === 'home' || !homeOnlySettingsSection(id)),
     );
     return section === undefined ? undefined : { kind: 'operator-settings', section: section.id };
   }

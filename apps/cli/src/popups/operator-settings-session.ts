@@ -7,12 +7,14 @@ import {
   OPERATOR_SETTINGS,
   SETTINGS_SECTIONS,
   configuredSetting,
+  homeOnlySettingsSection,
   settingEffect,
   settingId,
   settingValueFits,
   type OperatorSetting,
   type SettingValue,
 } from '../config/operator-settings.js';
+import { ConfigRecoveryError } from '../config/recovery.js';
 import { describeChatLimit } from '../config/resolve.js';
 import {
   ConfigRevisionChangedError,
@@ -20,6 +22,7 @@ import {
   ConfigWriteSizeError,
   RepositoryConfigTargetError,
   type PreparedOperatorSetting,
+  type PreparedPreferenceRestore,
 } from '../config/write.js';
 import { confinementDetail } from '../engine/tool-host/confinement/state.js';
 import { CliError } from '../process/cli-error.js';
@@ -50,12 +53,13 @@ const RESET = { key: 'd', verb: 'reset', firstPressOnly: true } as const;
 const REFRESH = { key: 'r', verb: 'retry' };
 const LOW_LIMIT =
   'Lower limits apply across repositories and can conflict with a repository setting.';
-const LOAD_ERROR: PopupContent = {
+const LOAD_ERROR: Extract<PopupContent, { kind: 'error' }> = {
   kind: 'error',
   what: 'Configuration could not be read.',
   next: 'Correct the configuration and retry.',
 };
 const LOCK_DISPLAY_WIDTH = 58;
+const RESTORE = 'Restore editable preferences';
 
 const LINKS = [
   { id: 'models', label: 'Models', detail: 'Open /models' },
@@ -127,6 +131,7 @@ function report(lines: readonly string[]): Extract<PopupContent, { kind: 'report
 }
 
 function saveError(cause: unknown): string {
+  if (cause instanceof ConfigRecoveryError) return cause.message;
   if (cause instanceof ConfigRevisionChangedError)
     return 'File changed. Review the current value and retry.';
   if (cause instanceof ConfigWriteRefusedError)
@@ -145,7 +150,7 @@ export function openOperatorSettings(
 ): PopupOpenResult {
   const { host, origin } = request;
   const atHome = request.port.surface === 'home';
-  const sections = SETTINGS_SECTIONS.filter(({ id }) => atHome || id !== 'install');
+  const sections = SETTINGS_SECTIONS.filter(({ id }) => atHome || !homeOnlySettingsSection(id));
   const target = reviewedPath(displayPath(port.target, displayRoots(undefined, port.home)));
   const fileLabel = reviewedPath(basename(port.target));
   const targetSummary = displayWidth(target) <= 42 ? target : clipLine(`…/${fileLabel}`, 42);
@@ -217,11 +222,28 @@ export function openOperatorSettings(
       { name: 'Config file', back: list, content: pathStep },
     );
   }
+  const maintenance = sectionSteps.get('maintenance')?.list;
+  const restore = specs.length;
+  const receipt = restore + 1;
+  if (maintenance !== undefined) {
+    specs.push(
+      {
+        name: RESTORE,
+        back: maintenance,
+        content: report([]),
+        holds: 'chord',
+        chordOnDemand: true,
+        chord: { verb: 'restore defaults' },
+      },
+      { name: 'Result', back: maintenance, content: report([]) },
+    );
+  }
 
   let loaded: LoadedConfig | undefined;
   let result: string | undefined;
   let draft: Draft | undefined;
   let pending: PendingSave | undefined;
+  let pendingRestore: PreparedPreferenceRestore | undefined;
   let searchedFrom = 0;
   const config = (): GlobalConfig => loaded?.globalConfig ?? {};
 
@@ -341,27 +363,42 @@ export function openOperatorSettings(
 
   const installReport = (): PopupContent => {
     const dir = loaded?.projectConfigDir;
+    const platform =
+      process.platform === 'darwin'
+        ? 'macOS'
+        : process.platform === 'win32'
+          ? 'Windows'
+          : process.platform === 'linux'
+            ? 'Linux'
+            : process.platform;
     return {
       kind: 'report',
       page: true,
       lines: [
+        `Relavium ${CLI_VERSION}${CLI_VERSION === '0.0.0-dev' ? ' · source run' : ''}`,
+        `${platform} ${process.arch} · Node ${process.versions.node}`,
+        `Settings display: ${host.getSnapshot().placement === 'overlay' ? 'alternate screen' : 'inline'}`,
+        'Local execution · requests go to the configured provider.',
+        ...(process.argv[1] === undefined ? [] : ['Launch entry', ...pathLines(process.argv[1])]),
         'Operator config' + (port.explicit ? ' (--config)' : ''),
         ...pathLines(port.target),
         'Operator home',
         ...pathLines(port.home),
         'History database',
         ...pathLines(join(port.home, '.relavium', 'history.db')),
-        `Relavium ${CLI_VERSION}`,
-        'Local execution · requests go to the configured provider.',
-        ...(dir === undefined
-          ? ['Repository configuration: none']
-          : [
-              'Repository layers (read-only)',
-              ...(loaded?.projectConfig === undefined ? [] : pathLines(join(dir, 'project.toml'))),
-              ...(loaded?.workspaceConfig === undefined
-                ? []
-                : pathLines(join(dir, 'workspace.toml'))),
-            ]),
+        ...(loaded === undefined
+          ? ['Repository configuration: could not be read']
+          : dir === undefined
+            ? ['Repository configuration: none']
+            : [
+                'Repository layers (read-only)',
+                ...(loaded?.projectConfig === undefined
+                  ? []
+                  : pathLines(join(dir, 'project.toml'))),
+                ...(loaded?.workspaceConfig === undefined
+                  ? []
+                  : pathLines(join(dir, 'workspace.toml'))),
+              ]),
         ...(request.openDoctor === undefined ? ['For diagnostics, open /doctor.'] : []),
       ],
     };
@@ -369,6 +406,21 @@ export function openOperatorSettings(
 
   const sectionView = (section: SettingsSection, initialRow?: string): PopupContent => {
     if (section === 'install') return installReport();
+    if (section === 'maintenance')
+      return {
+        kind: 'list',
+        rows: [
+          {
+            id: 'restore',
+            label: RESTORE,
+            detail:
+              loaded === undefined ? 'Repair the operator config first.' : 'Review saved settings',
+            enabled: loaded !== undefined,
+            effect: 'Remove saved values for editable settings and keep a recovery copy.',
+            enterVerb: 'review',
+          },
+        ],
+      };
     return {
       kind: 'list',
       lead: result === undefined ? header : `${header} · ${result}`,
@@ -393,9 +445,30 @@ export function openOperatorSettings(
               what: publishedResult,
               next: 'The configuration could not be reloaded. Correct it and retry.',
             };
-      context.setContent(0, error, [REFRESH, PATH], false);
-      for (const steps of sectionSteps.values())
-        context.setContent(steps.list, error, [REFRESH, PATH]);
+      if (atHome) {
+        context.setContent(
+          0,
+          {
+            kind: 'list',
+            lead: error.what,
+            rows: sections
+              .filter(({ id }) => homeOnlySettingsSection(id))
+              .map(({ id, label }) => ({ id, label })),
+          },
+          [REFRESH, PATH],
+          'open',
+        );
+        context.setContent(1, { kind: 'list', rows: [] });
+      } else context.setContent(0, error, [REFRESH, PATH], false);
+      for (const steps of sectionSteps.values()) {
+        const install = steps.section === 'install';
+        context.setContent(
+          steps.list,
+          homeOnlySettingsSection(steps.section) ? sectionView(steps.section) : error,
+          [REFRESH, PATH],
+          install && request.openDoctor !== undefined ? 'open diagnostics' : false,
+        );
+      }
       return false;
     }
     context.setContent(
@@ -421,7 +494,13 @@ export function openOperatorSettings(
               {
                 id: 'install',
                 label: 'This install',
-                match: 'config path history database version diagnostics',
+                match: 'about platform config path history database version diagnostics',
+                enterVerb: 'go to setting',
+              },
+              {
+                id: 'maintenance',
+                label: 'Maintenance',
+                match: 'restore editable preferences reset defaults recovery',
                 enterVerb: 'go to setting',
               },
             ]
@@ -451,6 +530,88 @@ export function openOperatorSettings(
     context.goToStep(steps.list);
   };
 
+  const showReceipt = (context: PopupContext, lines: readonly string[]): void => {
+    context.setContent(receipt, { ...report(lines), page: true });
+    context.goToStep(receipt);
+  };
+
+  const assertAdmitting = (context: PopupContext): void => {
+    context.signal.throwIfAborted();
+    port.assertAdmitting();
+  };
+
+  const openRestore = (context: PopupContext): void => {
+    if (maintenance === undefined || loaded === undefined) return;
+    try {
+      assertAdmitting(context);
+      const prepared = port.prepareRestore();
+      if (prepared.removals.length === 0) {
+        showReceipt(context, [
+          'Editable preferences already use their defaults.',
+          ...pathLines(port.target),
+        ]);
+        return;
+      }
+      pendingRestore = prepared;
+      const lines = prepared.removals.flatMap(({ row, previous, effective, source }) => {
+        const after = source === 'Default' ? effective : row.default;
+        const effect = settingEffect(settingId(row), previous, after);
+        return [
+          `${row.label}: ${valueLabel(row, previous)} → ${valueLabel(row, effective)} (${source})`,
+          timing(row),
+          ...(source === 'Default' ? [] : [`Operator fallback: ${valueLabel(row, row.default)}.`]),
+          ...(effect === undefined ? [] : [effect]),
+        ];
+      });
+      context.setContent(
+        restore,
+        {
+          ...report([
+            'Restore saved values to their defaults?',
+            'Operator config',
+            ...pathLines(port.target),
+            'A private recovery copy keeps the original file.',
+            ...(prepared.reformats === true
+              ? ['Comments and ordering can change in the updated file.']
+              : []),
+            ...lines,
+          ]),
+          page: true,
+        },
+        [],
+        'review reset',
+      );
+      context.goToStep(restore);
+    } catch (cause) {
+      showReceipt(context, [saveError(cause)]);
+    }
+  };
+
+  const publishRestore = (context: PopupContext): void => {
+    const prepared = pendingRestore;
+    pendingRestore = undefined;
+    if (prepared === undefined) return;
+    try {
+      const { durability, recoveryPath } = prepared.publish(() => assertAdmitting(context));
+      const label = `Restored ${String(prepared.removals.length)} editable preferences.`;
+      const reloaded = read(context, label);
+      showReceipt(context, [
+        label,
+        `Applied ${new Date().toISOString()}`,
+        'Operator config',
+        ...pathLines(port.target),
+        ...(recoveryPath === undefined
+          ? []
+          : ['Original file · recovery copy', ...pathLines(recoveryPath)]),
+        ...(durability === 'unconfirmed' ? ['Directory sync could not be confirmed.'] : []),
+        ...(reloaded ? [] : ['The updated config could not be reloaded.']),
+      ]);
+    } catch (cause) {
+      read(context);
+      showReceipt(context, [saveError(cause)]);
+    }
+  };
+
   const numberBody = (row: Extract<OperatorSetting, { kind: 'count' }>, error?: string) =>
     report([
       row.label,
@@ -474,12 +635,8 @@ export function openOperatorSettings(
     current: Draft,
     prepared: PreparedOperatorSetting,
   ): void => {
-    const assertAdmitting = () => {
-      context.signal.throwIfAborted();
-      port.assertAdmitting();
-    };
     try {
-      const { durability } = prepared.publish(assertAdmitting);
+      const { durability } = prepared.publish(() => assertAdmitting(context));
       result =
         durability === 'confirmed'
           ? `Saved ${current.row.label} to ${fileLabel}. ${timing(current.row)}`
@@ -496,8 +653,7 @@ export function openOperatorSettings(
     if (loaded === undefined) return;
     let prepared: PreparedOperatorSetting;
     try {
-      context.signal.throwIfAborted();
-      port.assertAdmitting();
+      assertAdmitting(context);
       prepared = port.prepare(settingId(current.row), value);
     } catch (cause) {
       fail(context, current, saveError(cause));
@@ -589,7 +745,24 @@ export function openOperatorSettings(
     {
       enter: (context, selected, entry) => {
         const step = context.stepIndex();
-        if (pending !== undefined && step === pending.draft.steps.confirm) {
+        if (pendingRestore !== undefined && step === restore) {
+          if (!context.reportRead()) {
+            context.notify('Scroll through every change before confirming.');
+            return;
+          }
+          context.setContent(
+            restore,
+            report([
+              RESTORE,
+              `${String(pendingRestore.removals.length)} saved values in ${targetSummary}`,
+              'Original file kept in a private recovery copy.',
+            ]),
+            [],
+            false,
+          );
+          context.armReviewedChord();
+        } else if (step === maintenance && selected?.id === 'restore') openRestore(context);
+        else if (pending !== undefined && step === pending.draft.steps.confirm) {
           if (!context.reportRead()) {
             context.notify('Read the full config path before confirming.');
             return;
@@ -602,7 +775,8 @@ export function openOperatorSettings(
           if (row !== undefined) openSection(context, row.section, settingId(row));
           else if (selected?.id.startsWith('link:') === true)
             openSection(context, 'models', selected.id);
-          else if (selected?.id === 'install') openSection(context, 'install');
+          else if (selected?.id === 'install' || selected?.id === 'maintenance')
+            openSection(context, selected.id);
         } else if (
           entry !== undefined &&
           draft?.row.kind === 'count' &&
@@ -664,12 +838,17 @@ export function openOperatorSettings(
         }
       },
       chord: (context) => {
+        if (context.stepIndex() === restore) {
+          publishRestore(context);
+          return;
+        }
         const save = pending;
         pending = undefined;
         if (save !== undefined && context.stepIndex() === save.draft.steps.confirm)
           publish(context, save.draft, save.prepared);
       },
       stepChanged: (context, from) => {
+        if (from === restore) pendingRestore = undefined;
         if (pending?.draft.steps.confirm === from) pending = undefined;
         if (from === 1 && searchedFrom !== 0) context.goToStep(searchedFrom);
       },

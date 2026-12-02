@@ -21,9 +21,12 @@ export const SETTINGS_SECTIONS = [
   { id: 'terminal', label: 'Terminal & display' },
   { id: 'requests', label: 'Requests & data' },
   { id: 'install', label: 'This install' },
+  { id: 'maintenance', label: 'Maintenance' },
 ] as const;
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]['id'];
+export const homeOnlySettingsSection = (id: SettingsSection): boolean =>
+  id === 'install' || id === 'maintenance';
 export type SettingValue = boolean | number | string;
 export type SettingsTiming = 'chat' | 'restart' | 'model-list';
 

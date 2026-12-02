@@ -12,7 +12,8 @@ opens that section directly, for example `/settings limits`.
 | `context` | Choose instruction and rule loading, Skills, Notes capture, and Undo coverage and retention. |
 | `terminal` | Set the alternate screen, mouse reporting, copy on select, the Home banner and the attention bell. |
 | `requests` | Set prompt caching and automatic catalog refresh when listing models from the shell. |
-| `install` | On the Home, inspect the selected config, installation and discovered repository files. Open the local diagnostics with `Enter`. |
+| `install` | On the Home, inspect the CLI version, platform, Node runtime, launch entry, local files and repository layers. Open local diagnostics with `Enter`. |
+| `maintenance` | On the Home, review and restore saved preferences exposed by the typed Settings editors. |
 
 Use the arrows and `Enter` to open a section. Press `/` for search or
 `f` for the full operator config path. `Enter` changes a switch or
@@ -44,3 +45,19 @@ while a save is pending, the popup refuses that save and shows how to retry.
 The file can still be edited by another program in the interval between
 the final check and atomic rename. For configuration, defaults and
 publication outcomes, see the [operator config contract](../contracts/config-spec.md).
+
+## Installation and maintenance
+
+`This install` shows the running version first. A bundled CLI reports its package version,
+including a locally built bundle. Running the source directly reports `0.0.0-dev`.
+
+To restore editable preferences, open Maintenance on the Home and select **Restore editable
+preferences**. Scroll through all changes, press `Enter`, then confirm with `Ctrl+Y`.
+The preview shows what the next chat uses in the current project, including any repository turn
+limit that still applies. Startup model and mode choices, credential and permission data,
+file-only preferences, and repository files are outside this action's scope.
+
+The result shows where Relavium kept the original configuration bytes under
+`~/.relavium/settings-recovery/`. To recover those settings, use the copy identified in the result,
+review it against the current operator file, and restore the desired values in that file. These
+copies are retained on disk. See [ADR-0173](../../decisions/0173-settings-maintenance-keeps-preferences-and-history-separate.md).

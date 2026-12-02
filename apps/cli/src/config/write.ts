@@ -42,6 +42,7 @@ import {
   configuredSetting,
   settingId,
   settingValueFits,
+  type OperatorSetting,
   type SettingValue,
 } from './operator-settings.js';
 import {
@@ -50,7 +51,12 @@ import {
   findProjectConfigDir,
   globalConfigDir,
 } from './paths.js';
-import { resolveChatLimit, resolveChatStartingMode } from './resolve.js';
+import { describeChatLimit, resolveChatLimit, resolveChatStartingMode } from './resolve.js';
+import {
+  assertDefaultRecoveryTarget,
+  saveConfigRecovery,
+  type ConfigRecovery,
+} from './recovery.js';
 
 /**
  * The **first on-disk config WRITER** ([ADR-0063](../../../../docs/decisions/0063-cli-config-write-contract.md)) —
@@ -133,6 +139,7 @@ export interface PreparedConfigWrite {
 
 export interface ConfigWriteResult {
   readonly durability: 'confirmed' | 'unconfirmed';
+  readonly recoveryPath?: string;
 }
 
 /** Host-owned evidence from the actual source read, before any preference update or publication. */
@@ -338,6 +345,71 @@ export interface PreparedOperatorSetting extends PreparedConfigWrite {
   readonly previousConfigured: SettingValue | undefined;
 }
 
+interface PreferenceRemoval {
+  readonly row: OperatorSetting;
+  readonly previous: SettingValue;
+  readonly effective: SettingValue | undefined;
+  readonly source: 'Default' | 'Project' | 'Workspace';
+}
+
+export interface PreparedPreferenceRestore extends PreparedConfigWrite {
+  readonly removals: readonly PreferenceRemoval[];
+}
+
+/** Remove only saved keys exposed by the typed Settings editors (ADR-0173). */
+export function preparePreferenceRestore(
+  options: OperatorSettingWriteOptions,
+): PreparedPreferenceRestore {
+  const fields: { row: OperatorSetting; previous: SettingValue }[] = [];
+  let removals: PreferenceRemoval[] | undefined;
+  const prepared = prepareWrite(
+    (existing) => {
+      const candidate = { ...existing };
+      for (const row of OPERATOR_SETTINGS) {
+        const previous = configuredSetting(existing, row);
+        if (previous === undefined) continue;
+        const table: Record<string, unknown> = { ...candidate[row.table] };
+        delete table[row.name];
+        Object.assign(candidate, { [row.table]: table });
+        fields.push({ row, previous });
+      }
+      return fields.length === 0 ? existing : candidate;
+    },
+    options.home ?? homedir(),
+    options.configPath,
+    options.observer,
+    (existing, candidate) => {
+      const { project, workspace } = validateSettingContext(options, existing, candidate, []);
+      const next = fields.map(({ row, previous }): PreferenceRemoval => {
+        const limit =
+          row.kind === 'count' && row.chatLimit !== undefined
+            ? describeChatLimit(row.chatLimit, project?.chat, workspace?.chat, candidate)
+            : undefined;
+        return {
+          row,
+          previous,
+          effective: limit?.value ?? row.default,
+          source:
+            limit?.source === 'Project' || limit?.source === 'Workspace' ? limit.source : 'Default',
+        };
+      });
+      if (removals === undefined) removals = next;
+      else if (
+        removals.some(
+          (row, index) =>
+            row.effective !== next[index]?.effective || row.source !== next[index]?.source,
+        )
+      )
+        throw new CliError(
+          'invalid_invocation',
+          'Repository settings changed. Review the reset again.',
+        );
+    },
+    true,
+  );
+  return { ...prepared, removals: removals ?? [] };
+}
+
 /** The CLI registry is the allowlist. Neither an arbitrary table nor an arbitrary key reaches staging. */
 export function prepareOperatorSetting(
   id: string,
@@ -415,7 +487,7 @@ function validateSettingContext(
   existing: GlobalConfig,
   candidate: GlobalConfig,
   keys: readonly ChatLimitKey[],
-): void {
+): ReturnType<typeof loadRepositoryConfig> {
   let repository: ReturnType<typeof loadRepositoryConfig>;
   try {
     repository = loadRepositoryConfig(options.cwd, options.home ?? homedir());
@@ -434,6 +506,7 @@ function validateSettingContext(
   const mode = resolveChatStartingMode(project?.chat, workspace?.chat, existing);
   if (mode !== (existing.preferences?.default_mode ?? 'ask')) options.observer?.observed(mode);
   for (const key of keys) resolveChatLimit(key, project?.chat, workspace?.chat, candidate);
+  return repository;
 }
 
 function assertOperatorTargetForDirectories(
@@ -522,6 +595,7 @@ function prepareWrite(
   targetPath?: string,
   observer?: ConfigReadObserver,
   validateAtPublication?: (existing: GlobalConfig, candidate: GlobalConfig) => void,
+  recoverOriginal = false,
 ): PreparedConfigWrite {
   const target = resolve(targetPath ?? globalConfigPath(home));
   const dir = dirname(target);
@@ -567,6 +641,8 @@ function prepareWrite(
     throw new ConfigRevisionChangedError(target);
   };
   let published = false;
+  let recovery: ConfigRecovery | undefined;
+  const original = recoverOriginal ? revision?.bytes : undefined;
   return {
     rewriteNeeded: revision !== undefined,
     reformats:
@@ -576,7 +652,8 @@ function prepareWrite(
       if (published) throw new Error('Config write was already published.');
       assertAdmitting();
       assertRevision();
-      if (targetPath === undefined) {
+      if (recoverOriginal && targetPath === undefined) assertDefaultRecoveryTarget(home);
+      else if (targetPath === undefined) {
         try {
           ensureGlobalConfigDir(home);
         } catch (err) {
@@ -591,9 +668,16 @@ function prepareWrite(
         assertAdmitting();
         validateAtPublication?.(existing, validated);
         assertRevision();
+        if (original !== undefined) {
+          recovery ??= saveConfigRecovery(home, original);
+          validateAtPublication?.(existing, validated);
+          assertAdmitting();
+          recovery.verify();
+          assertRevision();
+        }
       });
       published = true;
-      return result;
+      return recovery === undefined ? result : { ...result, recoveryPath: recovery.path };
     },
   };
 }
