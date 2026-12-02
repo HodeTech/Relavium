@@ -19,6 +19,8 @@ import { loadConfigFile } from './load.js';
 import {
   globalConfigPath,
   prepareDefaultChatMode,
+  prepareGlobalPreferences,
+  prepareOperatorSetting,
   prepareTurnLimitPreferences,
   writeFileAtomic,
   writeGlobalDefaultModel,
@@ -37,6 +39,29 @@ describe('writeGlobalDefaultModel', () => {
   });
   afterEach(() => {
     rmSync(home, { recursive: true, force: true });
+  });
+
+  it('refuses a prepared write after another writer changes the existing config', () => {
+    writeGlobalDefaultModel('before', home);
+    const pending = prepareGlobalPreferences({ reasoningEffort: 'high' }, home);
+    writeGlobalDefaultModel('winner', home);
+    expect(() => pending.publish()).toThrow('changed before writing');
+    expect(readBack(home)?.preferences).toEqual({ default_model: 'winner' });
+  });
+
+  it('refuses a same-length edit at final admission', () => {
+    writeGlobalDefaultModel('first', home);
+    const pending = prepareGlobalPreferences({ reasoningEffort: 'high' }, home);
+    let assertions = 0;
+    expect(() =>
+      pending.publish(() => {
+        if (++assertions === 2) {
+          const target = globalConfigPath(home);
+          writeFileSync(target, readFileSync(target, 'utf8').replace('first', 'other'));
+        }
+      }),
+    ).toThrow('changed before writing');
+    expect(readBack(home)?.preferences).toEqual({ default_model: 'other' });
   });
 
   it('sets and clears individual limit preferences atomically in --config', () => {
@@ -76,6 +101,28 @@ describe('writeGlobalDefaultModel', () => {
       'must be an integer from 1 to 256',
     );
     expect(readFileSync(globalConfigPath(home), 'utf8')).toBe(original);
+  });
+
+  it('refuses an explicit operator target that is also a discovered repository layer', () => {
+    const cwd = join(home, 'project');
+    const dir = join(cwd, '.relavium');
+    mkdirSync(dir, { recursive: true });
+    const configPath = join(dir, 'project.toml');
+    writeFileSync(configPath, '# valid for both schemas\n');
+    expect(() =>
+      prepareOperatorSetting('preferences.mouse', false, { cwd, home, configPath }),
+    ).toThrow('Discovered repository layers are read-only.');
+    expect(readFileSync(configPath, 'utf8')).toBe('# valid for both schemas\n');
+  });
+
+  it('rechecks the repository constraints after a preference was prepared', () => {
+    const cwd = join(home, 'project');
+    const dir = join(cwd, '.relavium');
+    mkdirSync(dir, { recursive: true });
+    const pending = prepareOperatorSetting('preferences.max_turns', 30, { cwd, home });
+    writeFileSync(join(dir, 'workspace.toml'), '[chat]\nmax_turns = 60\n');
+    expect(() => pending.publish()).toThrow('above this machine');
+    expect(readBack(home)).toBeUndefined();
   });
 
   it('reports repository observations without treating a refused proposal as a read fault', () => {

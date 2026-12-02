@@ -10,17 +10,17 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import {
   CHAT_LIMITS,
   GlobalConfigSchema,
-  OPTIONAL_TURN_LIMIT_KEYS,
+  CHAT_LIMIT_KEYS,
   isChatLimitInBounds,
   type ChatMode,
   type GlobalConfig,
   type LlmProviderId,
-  type OptionalTurnLimitKey,
+  type ChatLimitKey,
   type ReasoningEffort,
 } from '@relavium/shared';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
@@ -29,8 +29,21 @@ import type { ZodError } from 'zod';
 import { CliError } from '../process/errors.js';
 
 import { ConfigError } from './errors.js';
-import { formatZodError, loadConfigFile, loadRepositoryConfig } from './load.js';
-import { ensureGlobalConfigDir, globalConfigDir } from './paths.js';
+import {
+  formatZodError,
+  loadRepositoryConfig,
+  parseConfigRevision,
+  readConfigRevision,
+  type ConfigRevision,
+} from './load.js';
+import {
+  OPERATOR_SETTINGS,
+  configuredSetting,
+  settingId,
+  settingValueFits,
+  type SettingValue,
+} from './operator-settings.js';
+import { canonicalProjectPath, ensureGlobalConfigDir, globalConfigDir } from './paths.js';
 import { resolveChatLimit, resolveChatStartingMode } from './resolve.js';
 
 /**
@@ -67,9 +80,8 @@ import { resolveChatLimit, resolveChatStartingMode } from './resolve.js';
  *   value leaks today. A future verbose renderer MUST NOT dump `.cause` (e.g. `util.inspect(err, { depth: null })`)
  *   without re-establishing the value-free property here (mirrors the S5 `model-refresh.ts` "never read cause"
  *   stance, kept as a documented invariant here rather than dropping the debug-useful cause the loader also keeps).
- * - **Last-writer-wins under concurrent writes.** There is no lock/CAS: two racing invocations each read then
- *   rename, so the later rename silently supersedes the earlier edit (a lost update, never a torn or invalid
- *   file). Accepted for a single-user, rarely-written preference store; a future multi-writer path would need a lock.
+ * - **Conditional publication (ADR-0172).** An observed stale revision refuses before rename. The final
+ *   comparison and rename remain distinct operations, so this is not cross-process serialization.
  */
 
 /** The typed set of global `[preferences]` a write MAY touch (ADR-0063 · ADR-0066 §6). Only non-secret keys —
@@ -101,6 +113,8 @@ export interface GlobalPreferenceWrite {
 export interface PreparedConfigWrite {
   /** Whether the target existed when prepared and therefore needs a visible rewrite notice. */
   readonly rewriteNeeded: boolean;
+  /** The original file has noncanonical formatting that this write would remove. */
+  readonly reformats?: boolean;
   /**
    * The exact text {@link publish} writes, when it writes one (absent for a write that writes nothing). A caller that must later tell whether
    * the file still holds what IT wrote compares against this, never against a read-back after the rename, which another writer may already
@@ -133,6 +147,12 @@ export class ConfigWriteRefusedError extends CliError {
   }
 }
 
+export class ConfigRevisionChangedError extends ConfigError {
+  constructor(target: string) {
+    super(target, 'changed before writing; prepare the write again.');
+  }
+}
+
 export function writeGlobalPreferences(
   prefs: GlobalPreferenceWrite,
   home: string = homedir(),
@@ -161,7 +181,7 @@ export function prepareGlobalPreferences(
       },
     };
   }
-  return prepareWrite(
+  return preparePreferenceWrite(
     (existing) => ({
       ...existing.preferences,
       ...(prefs.defaultModel === undefined ? {} : { default_model: prefs.defaultModel }),
@@ -191,7 +211,7 @@ export function prepareStandardEnvKeyConsent(
   targetPath?: string,
   observer?: ConfigReadObserver,
 ): PreparedConfigWrite {
-  return prepareWrite(
+  return preparePreferenceWrite(
     (existing) => ({
       ...existing.preferences,
       standard_env_key_consent: {
@@ -211,7 +231,7 @@ export function prepareKeychainUnavailableAcknowledged(
   targetPath?: string,
   observer?: ConfigReadObserver,
 ): PreparedConfigWrite {
-  return prepareWrite(
+  return preparePreferenceWrite(
     (existing) => ({ ...existing.preferences, keychain_unavailable_acknowledged: value }),
     home,
     targetPath,
@@ -229,7 +249,7 @@ export function prepareFirstRunSetupSkipped(
   targetPath?: string,
   observer?: ConfigReadObserver,
 ): PreparedConfigWrite {
-  return prepareWrite(
+  return preparePreferenceWrite(
     (existing) => ({ ...existing.preferences, first_run_setup_skipped: true }),
     home,
     targetPath,
@@ -244,7 +264,7 @@ export function prepareDefaultChatMode(
   targetPath?: string,
   observer?: ConfigReadObserver,
 ): PreparedConfigWrite {
-  return prepareWrite(
+  return preparePreferenceWrite(
     (existing) => ({ ...existing.preferences, default_mode: mode }),
     home,
     targetPath,
@@ -257,7 +277,7 @@ export function prepareChatModeHintShown(
   targetPath?: string,
   observer?: ConfigReadObserver,
 ): PreparedConfigWrite {
-  return prepareWrite(
+  return preparePreferenceWrite(
     (existing) => ({ ...existing.preferences, default_mode_hint_shown: true }),
     home,
     targetPath,
@@ -266,21 +286,64 @@ export function prepareChatModeHintShown(
 }
 
 /** An integer enables a limit, null removes the operator preference, and omission leaves it alone. */
-export type TurnLimitPreferencePatch = Readonly<
-  Partial<Record<OptionalTurnLimitKey, number | null>>
->;
+export type TurnLimitPreferencePatch = Readonly<Partial<Record<ChatLimitKey, number | null>>>;
+
+export interface OperatorSettingWriteOptions {
+  readonly cwd: string;
+  readonly home?: string;
+  readonly configPath?: string;
+  readonly observer?: ConfigReadObserver;
+}
+
+export interface PreparedOperatorSetting extends PreparedConfigWrite {
+  /** The effective operator value before this edit, read from the prepared revision. */
+  readonly previous: SettingValue | undefined;
+  readonly previousConfigured: SettingValue | undefined;
+}
+
+/** The CLI registry is the allowlist. Neither an arbitrary table nor an arbitrary key reaches staging. */
+export function prepareOperatorSetting(
+  id: string,
+  value: SettingValue | null,
+  options: OperatorSettingWriteOptions,
+): PreparedOperatorSetting {
+  const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === id);
+  if (row === undefined || (value !== null && !settingValueFits(row, value)))
+    throw new CliError('invalid_invocation', 'Invalid operator setting or value.');
+
+  let previous: SettingValue | undefined;
+  let previousConfigured: SettingValue | undefined;
+  const prepared = prepareWrite(
+    (existing) => {
+      const configured = configuredSetting(existing, row);
+      previousConfigured = configured;
+      previous = configured ?? row.default;
+      if (value === null ? configured === undefined : previous === value) return existing;
+      const table: Record<string, unknown> = { ...existing[row.table] };
+      if (value === null) delete table[row.name];
+      else table[row.name] = value;
+      return { ...existing, [row.table]: table };
+    },
+    options.home ?? homedir(),
+    options.configPath,
+    options.observer,
+    (existing, candidate) =>
+      validateSettingContext(
+        options,
+        existing,
+        candidate,
+        row.kind === 'count' && row.chatLimit !== undefined ? [row.chatLimit] : [],
+      ),
+  );
+  return { ...prepared, previous, previousConfigured };
+}
 
 /** Prepare one atomic save for the changed rows in the operator's turn-limit settings. */
 export function prepareTurnLimitPreferences(
   patch: TurnLimitPreferencePatch,
-  options: {
-    readonly cwd: string;
-    readonly home?: string;
-    readonly configPath?: string;
-    readonly observer?: ConfigReadObserver;
-  },
+  options: OperatorSettingWriteOptions,
 ): PreparedConfigWrite {
-  const keys = OPTIONAL_TURN_LIMIT_KEYS.filter((key) => Object.hasOwn(patch, key));
+  const keys = CHAT_LIMIT_KEYS.filter((key) => Object.hasOwn(patch, key));
   if (keys.length !== Object.keys(patch).length)
     throw new CliError('invalid_invocation', 'Unknown turn-limit preference.');
   if (keys.length === 0) return prepareGlobalPreferences({});
@@ -301,78 +364,126 @@ export function prepareTurnLimitPreferences(
           preferences[key] = value;
         }
       }
-      let repository: ReturnType<typeof loadRepositoryConfig>;
-      try {
-        repository = loadRepositoryConfig(options.cwd, home);
-      } catch (cause) {
-        options.observer?.failed();
-        throw cause;
-      }
-      const { project, workspace } = repository;
-      const startingMode = resolveChatStartingMode(project?.chat, workspace?.chat, existing);
-      if (startingMode !== (existing.preferences?.default_mode ?? 'ask'))
-        options.observer?.observed(startingMode);
-      for (const key of keys)
-        resolveChatLimit(key, project?.chat, workspace?.chat, { ...existing, preferences });
-      return preferences;
+      return { ...existing, preferences };
     },
     home,
     options.configPath,
     options.observer,
+    (existing, candidate) => validateSettingContext(options, existing, candidate, keys),
   );
 }
 
-function checkTarget(target: string): boolean {
+function validateSettingContext(
+  options: OperatorSettingWriteOptions,
+  existing: GlobalConfig,
+  candidate: GlobalConfig,
+  keys: readonly ChatLimitKey[],
+): void {
+  let repository: ReturnType<typeof loadRepositoryConfig>;
+  try {
+    repository = loadRepositoryConfig(options.cwd, options.home ?? homedir());
+  } catch (cause) {
+    options.observer?.failed();
+    throw cause;
+  }
+  const { project, workspace, projectConfigDir } = repository;
+  if (options.configPath !== undefined && projectConfigDir !== undefined) {
+    const target = canonicalProjectPath(options.configPath);
+    const layers = ['project.toml', 'workspace.toml'].map((name) =>
+      canonicalProjectPath(join(projectConfigDir, name)),
+    );
+    if (target === undefined || layers.includes(target)) {
+      throw new CliError(
+        'invalid_invocation',
+        'Choose a separate operator config file. Discovered repository layers are read-only.',
+      );
+    }
+  }
+  const mode = resolveChatStartingMode(project?.chat, workspace?.chat, existing);
+  if (mode !== (existing.preferences?.default_mode ?? 'ask')) options.observer?.observed(mode);
+  for (const key of keys) resolveChatLimit(key, project?.chat, workspace?.chat, candidate);
+}
+
+function readWriteTarget(target: string): ConfigRevision | undefined {
   try {
     const stats = lstatSync(target);
     if (stats.isSymbolicLink()) throw new ConfigWriteRefusedError();
-    return true;
   } catch (err) {
     if (err instanceof ConfigWriteRefusedError) throw err;
     if (typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOENT')
-      return false;
+      return undefined;
     throw new ConfigError(target, 'could not be inspected for writing.', { cause: err });
   }
+  return readConfigRevision(target, false, true);
 }
 
-function prepareWrite(
+function sameRevision(a: ConfigRevision | undefined, b: ConfigRevision | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return (
+    a.stat.dev === b.stat.dev &&
+    a.stat.ino === b.stat.ino &&
+    a.stat.mode === b.stat.mode &&
+    a.stat.uid === b.stat.uid &&
+    a.stat.gid === b.stat.gid &&
+    a.bytes.equals(b.bytes)
+  );
+}
+
+function preparePreferenceWrite(
   update: (existing: GlobalConfig) => NonNullable<GlobalConfig['preferences']>,
   home: string,
   targetPath?: string,
   observer?: ConfigReadObserver,
 ): PreparedConfigWrite {
-  const target = targetPath ?? globalConfigPath(home);
+  return prepareWrite(
+    (existing) => ({ ...existing, preferences: update(existing) }),
+    home,
+    targetPath,
+    observer,
+  );
+}
+
+function prepareWrite(
+  update: (existing: GlobalConfig) => unknown,
+  home: string,
+  targetPath?: string,
+  observer?: ConfigReadObserver,
+  validateAtPublication?: (existing: GlobalConfig, candidate: GlobalConfig) => void,
+): PreparedConfigWrite {
+  const target = resolve(targetPath ?? globalConfigPath(home));
   const dir = dirname(target);
   // This precedes the loader and any creation or chmod, including for dangling links.
-  let rewriteNeeded: boolean;
+  let revision: ConfigRevision | undefined;
+  let existing: GlobalConfig;
   try {
-    rewriteNeeded = checkTarget(target);
+    revision = readWriteTarget(target);
+    existing =
+      revision === undefined ? {} : parseConfigRevision(target, GlobalConfigSchema, revision);
   } catch (cause) {
     if (!(cause instanceof ConfigWriteRefusedError)) observer?.failed();
     throw cause;
   }
-  let existing: GlobalConfig;
-  try {
-    existing = loadConfigFile<GlobalConfig>(target, GlobalConfigSchema) ?? {};
-  } catch (cause) {
-    observer?.failed();
-    throw cause;
-  }
   observer?.observed(existing.preferences?.default_mode ?? 'ask');
-  const validated = validateForWrite({ ...existing, preferences: update(existing) }, target);
+  const next = update(existing);
+  if (next === existing) return prepareGlobalPreferences({});
+  const validated = validateForWrite(next, target);
+  validateAtPublication?.(existing, validated);
   const text = stringifyToml(validated);
   verifyRoundTrips(text, target);
+  const assertRevision = () => {
+    if (!sameRevision(revision, readWriteTarget(target)))
+      throw new ConfigRevisionChangedError(target);
+  };
   let published = false;
   return {
-    rewriteNeeded,
+    rewriteNeeded: revision !== undefined,
+    reformats:
+      revision !== undefined && !revision.bytes.equals(Buffer.from(stringifyToml(existing))),
     text,
     publish(assertAdmitting = () => {}) {
       if (published) throw new Error('Config write was already published.');
       assertAdmitting();
-      // If a target appeared after preparing, a rewrite notice was not presented.
-      if (checkTarget(target) !== rewriteNeeded) {
-        throw new ConfigError(target, 'changed before writing; prepare the write again.');
-      }
+      assertRevision();
       if (targetPath === undefined) {
         try {
           ensureGlobalConfigDir(home);
@@ -386,9 +497,8 @@ function prepareWrite(
       }
       const result = writeFileAtomic(dir, target, text, () => {
         assertAdmitting();
-        if (checkTarget(target) !== rewriteNeeded) {
-          throw new ConfigError(target, 'changed before writing; prepare the write again.');
-        }
+        validateAtPublication?.(existing, validated);
+        assertRevision();
       });
       published = true;
       return result;
@@ -407,7 +517,7 @@ export function writeGlobalDefaultModel(
 }
 
 /** Schema-validate the object to write, mapping a failure to the value-free {@link ConfigError} path. */
-function validateForWrite(value: GlobalConfig, target: string): GlobalConfig {
+function validateForWrite(value: unknown, target: string): GlobalConfig {
   const result = GlobalConfigSchema.safeParse(value);
   if (!result.success) {
     throw configWriteError(target, result.error);

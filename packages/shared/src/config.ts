@@ -220,10 +220,17 @@ export const UNDO_DEFAULTS = Object.freeze({
   maxStoreMb: 1024,
 });
 
+export const UNDO_RETENTION_DAYS = Object.freeze({ min: 1, max: 90 });
+
 const OperatorUndoSchema = z
   .object({
     enabled: z.boolean().optional(),
-    retention_days: z.number().int().min(1).max(90).optional(),
+    retention_days: z
+      .number()
+      .int()
+      .min(UNDO_RETENTION_DAYS.min)
+      .max(UNDO_RETENTION_DAYS.max)
+      .optional(),
     max_session_mb: z.number().int().min(16).max(2048).optional(),
     max_store_mb: z.number().int().min(64).max(16384).optional(),
   })

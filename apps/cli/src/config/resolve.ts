@@ -284,6 +284,18 @@ export function resolveChatLimit(
   workspace: ProjectConfig['chat'],
   global: GlobalConfig | undefined,
 ): number | undefined {
+  return describeChatLimit(key, project, workspace, global).value;
+}
+
+export function describeChatLimit(
+  key: ChatLimitKey,
+  project: ProjectConfig['chat'],
+  workspace: ProjectConfig['chat'],
+  global: GlobalConfig | undefined,
+): {
+  readonly value: number | undefined;
+  readonly source: 'Project' | 'Workspace' | 'Operator' | 'Default';
+} {
   const operator = global?.preferences?.[key];
   const base = operator ?? CHAT_LIMITS[key].default;
   for (const [layer, value] of [
@@ -298,7 +310,13 @@ export function resolveChatLimit(
       );
     }
   }
-  return project?.[key] ?? workspace?.[key] ?? operator;
+  const projectValue = project?.[key];
+  if (projectValue !== undefined) return { value: projectValue, source: 'Project' };
+  const workspaceValue = workspace?.[key];
+  if (workspaceValue !== undefined) return { value: workspaceValue, source: 'Workspace' };
+  return operator === undefined
+    ? { value: undefined, source: 'Default' }
+    : { value: operator, source: 'Operator' };
 }
 
 /** The optional settings reloaded when the host constructs a new chat driver. */

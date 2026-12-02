@@ -54,12 +54,19 @@ export function loadConfigFile<T>(
   // Automatic project layers must not read global state through child aliases.
   // Explicit operator config reads retain their selected-file contract.
   if (opts?.projectLayer === true) assertProjectArtifactPath(filePath, opts.home);
-  const text = readConfigText(filePath, opts?.selfHealMode === true);
-  if (text === undefined) return undefined; // an absent layer is not an error
+  const revision = readConfigRevision(filePath, opts?.selfHealMode === true);
+  return revision === undefined ? undefined : parseConfigRevision(filePath, schema, revision, opts);
+}
 
+export function parseConfigRevision<T>(
+  filePath: string,
+  schema: ZodType<T>,
+  revision: ConfigRevision,
+  opts?: LoadConfigFileOptions,
+): T {
   let data: unknown;
   try {
-    data = parseToml(text);
+    data = parseToml(revision.bytes.toString('utf8'));
   } catch (err) {
     throw new ConfigError(filePath, `is not valid TOML${tomlPosition(err)}.`, { cause: err });
   }
@@ -77,6 +84,11 @@ export function loadConfigFile<T>(
     });
   }
   return result.data;
+}
+
+export interface ConfigRevision {
+  readonly stat: BigIntStats;
+  readonly bytes: Buffer;
 }
 
 /**
@@ -97,10 +109,16 @@ export function loadConfigFile<T>(
  *
  * Every failure keeps its fixed sentence; none carries the path (the caller's {@link ConfigError} names the file).
  */
-function readConfigText(filePath: string, selfHeal: boolean): string | undefined {
+export function readConfigRevision(
+  filePath: string,
+  selfHeal = false,
+  forWrite = false,
+): ConfigRevision | undefined {
   let admitted: BigIntStats;
   try {
-    admitted = statSync(filePath, { bigint: true });
+    admitted = forWrite
+      ? lstatSync(filePath, { bigint: true })
+      : statSync(filePath, { bigint: true });
   } catch (err) {
     if (errnoCode(err) === 'ENOENT') return undefined; // an absent layer is not an error
     throw new ConfigError(filePath, 'could not be read.', { cause: err });
@@ -112,7 +130,10 @@ function readConfigText(filePath: string, selfHeal: boolean): string | undefined
   try {
     fd = openSync(
       filePath,
-      constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOCTTY ?? 0),
+      constants.O_RDONLY |
+        (constants.O_NONBLOCK ?? 0) |
+        (constants.O_NOCTTY ?? 0) |
+        (forWrite ? (constants.O_NOFOLLOW ?? 0) : 0),
     );
   } catch (err) {
     throw new ConfigError(filePath, 'could not be read.', { cause: err });
@@ -138,7 +159,18 @@ function readConfigText(filePath: string, selfHeal: boolean): string | undefined
     if (stats.size > BigInt(MAX_CONFIG_BYTES)) {
       throw new ConfigError(filePath, `exceeds the ${MAX_CONFIG_BYTES}-byte config size limit.`);
     }
-    return readWithinCap(fd, filePath);
+    const bytes = readWithinCap(fd, filePath);
+    if (forWrite) {
+      const after = fstatSync(fd, { bigint: true });
+      if (
+        stats.ctimeNs !== after.ctimeNs ||
+        stats.mtimeNs !== after.mtimeNs ||
+        BigInt(bytes.length) !== after.size
+      ) {
+        throw new ConfigError(filePath, 'changed while reading; try again.');
+      }
+    }
+    return { stat: stats, bytes };
   } finally {
     try {
       closeSync(fd);
@@ -148,8 +180,8 @@ function readConfigText(filePath: string, selfHeal: boolean): string | undefined
   }
 }
 
-/** The descriptor's bytes as UTF-8, read in bounded chunks; refuses (the size-limit sentence) once more than the cap are there. */
-function readWithinCap(fd: number, filePath: string): string {
+/** The descriptor's bytes, read in bounded chunks. */
+function readWithinCap(fd: number, filePath: string): Buffer {
   const chunks: Buffer[] = [];
   let total = 0;
   try {
@@ -167,7 +199,7 @@ function readWithinCap(fd: number, filePath: string): string {
     if (err instanceof ConfigError) throw err;
     throw new ConfigError(filePath, 'could not be read.', { cause: err });
   }
-  return Buffer.concat(chunks, total).toString('utf8');
+  return Buffer.concat(chunks, total);
 }
 
 export interface LoadConfigOptions {
@@ -185,6 +217,8 @@ export interface LoadedConfig {
   readonly config: ResolvedConfig;
   /** Validated operator-owned state, before project/workspace resolution. */
   readonly globalConfig: GlobalConfig | undefined;
+  readonly projectConfig?: ProjectConfig | undefined;
+  readonly workspaceConfig?: ProjectConfig | undefined;
   /** Lexically pinned selected global file for this invocation. */
   readonly globalConfigPath: string;
   /** The discovered project `.relavium/` directory, or `undefined` when outside a project. */
@@ -230,6 +264,8 @@ export function loadResolvedConfig(options: LoadConfigOptions): LoadedConfig {
       project?.chat?.default_model !== undefined || workspace?.chat?.default_model !== undefined,
     config: resolveConfig({ global, workspace, project }),
     globalConfig: global,
+    projectConfig: project,
+    workspaceConfig: workspace,
     globalConfigPath: globalFile,
     projectConfigDir,
     homeDir: home,

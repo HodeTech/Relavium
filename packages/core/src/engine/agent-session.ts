@@ -859,6 +859,11 @@ export class AgentSession {
     };
   }
 
+  /** Effective no-progress correction count held by this driver. */
+  get maxToolCorrections(): number {
+    return this.#limits.maxToolCorrections;
+  }
+
   /** The one permission gate consumed by every automatic compaction entry point. */
   get automaticCompactionAllowed(): boolean {
     return this.#automaticCompactionAllowed;
