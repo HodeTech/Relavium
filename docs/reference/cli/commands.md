@@ -1662,92 +1662,117 @@ relavium chat [--agent <ref> | --continue]
               [--allow-fs-root <dir>]... [--json]
 ```
 
-The new options are descriptor options with `model: false`, so the frozen legacy model manifest is unchanged and the new grammar appears
-only in the separate versioned help projection ([ADR-0110](../../decisions/0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md)).
-They are position-independent where the existing `chat` options are, and refuse excess positionals as every command does.
+The descriptors include these options in command help and the versioned JSON help projection. They use `model: false` to preserve
+the legacy model manifest. [ADR-0110](../../decisions/0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md)
+These options follow the usual placement and positional-argument rules for `chat`. They belong to the top-level `chat` action.
+The Home, the `resume`, `list` and `export` subcommands, and their flat aliases reject them regardless of option placement.
+`-p` composes with `--agent` or the model selection flags, and conflicts with `--continue`. See [the instruction flags](#the-instruction-flags).
 
-| Flag | Value | Conflicts (exit `2`) | Effect |
-|------|-------|----------------------|--------|
-| `--model <id>` | a model id as the picker lists it | `--agent`, `--continue`, `chat resume` | Starts a **fresh** chat on that model for this invocation only. Nothing is written to any configuration, and the Home's default is untouched |
-| `--provider <id>` | a registered provider id | the same | Starts a fresh chat on that provider |
-| `-p, --print <prompt\|->` | the prompt, or `-` to read it from stdin | `--continue`, any chat subcommand (`resume`, `list`, `export`) | One turn, then exit ([below](#one-shot--p---print)) |
-| `--trust-instructions` | none | `--no-instructions` | [instruction-files.md](instruction-files.md) |
-| `--no-instructions` | none | `--trust-instructions` | the same |
+`--model` and `--provider` select the model/provider pair for a fresh built-in agent for one invocation. The pair takes precedence over
+`[chat].default_model`, `[chat].default_provider`, `[preferences].default_model` and key-aware starter selection. A single flag selects both
+parts of the pair by the rules below. Configuration writes and Home defaults are outside this selection. `--agent` preserves the model
+and provider in the authored definition. To move a saved chat to another model, resume it and use `/models`, which discloses a provider
+change before sending the conversation to the new provider.
 
-**Resolution of `--model` and `--provider`** (the first rule that applies):
+Model selection uses the merged local catalog sources shared with `/models`. Membership is by provider and model id, with a
+case-insensitive model lookup. Locally cached provider discovery can supply models absent from the static catalog. Selection
+performs no refresh or live availability probe. A custom endpoint can back a known provider. These flags require a known provider
+and, when given a model id, a catalog entry for that provider.
 
-1. Both given: the catalogue (the merged live and static catalogue the `/models` picker reads) must list that id for that provider, and the
-   provider must have a usable key. Otherwise exit `2`.
-2. `--provider` alone: the provider's starter model (the table the first-run setup uses), and a usable key for it.
-3. `--model` alone: the id must be offered by **exactly one** provider that has a usable key. Several: exit `2`. None: exit `2`.
-4. Neither: today's resolution (`[chat].default_model`, then the key-driven starter) is unchanged.
+Each refusal exits `2` and sends a message to stderr. In `--json` that message is in the error envelope. The fixed semantic
+diagnostics omit supplied values. The parser can reject invalid grammar before semantic validation, using its normal
+invocation diagnostic under [ADR-0110](../../decisions/0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md).
 
-A model the catalogue does not list (a custom endpoint's, or a live-only id) is refused: this flag selects, it never adds. The flags are refused with `--agent` and with resume because a saved conversation's frozen agent and its provider must not change silently; to change the model of a saved conversation, resume it and use `/models`, which says before it moves that the conversation goes to the other provider. The
-diagnostics are fixed sentences that never repeat what was typed, as a diagnostic of this page never does:
+| Invocation or result | Resolution or diagnostic |
+|----------------------|--------------------------|
+| `--model` or `--provider` with `--agent` or `--continue` | Declared parser conflict |
+| `--model` or `--provider` passed to a chat subcommand or the Home | Unsupported-option diagnostic |
+| `--model` has an empty or whitespace-only value | `chat: --model needs a model id.` |
+| `--provider` has an empty or whitespace-only value | `chat: --provider needs a provider id.` |
+| `--provider` names an id outside the CLI's known providers | `chat: unknown provider. List providers with relavium provider list.` |
+| Both flags are given and the catalog has no entry for that provider and model, or `--model` alone matches no known provider | `chat: no model matches this selection. List models with relavium models.` |
+| Both flags match a catalog pair | Select that pair and require a usable key for its provider |
+| `--provider` alone | Select that provider's first-run starter model and require a usable key for the provider |
+| `--model` alone matches one provider | Select that pair and require a usable key for its provider |
+| `--model` alone matches multiple providers, exactly one with a usable key | Select the pair for that provider |
+| `--model` alone matches multiple providers with usable keys | `chat: that model is offered by more than one provider with a usable key. Add --provider.` |
+| `--model` alone matches multiple providers, none with a usable key | `chat: no provider with a usable key offers that model. Connect a provider key or add --provider.` |
+| A selected provider has no usable key | Use the existing [provider key diagnostic](chat-session.md#agent-and-model-selection) for that provider and surface |
+| Neither flag is given | Use ordinary chat agent and default-model selection |
 
-| Case | stderr (and the `--json` error envelope's `message`) |
-|------|-----------------------------------------------------|
-| a flag with `--agent`, `--continue` or `chat resume` | `chat: --model and --provider cannot be combined with --agent, --continue or resume.` |
-| the pair is not in the catalogue, or the model is unknown | `chat: no model matches --model and --provider. List models with relavium models.` |
-| `--model` alone, offered by several providers | `chat: that model is offered by more than one provider. Add --provider.` |
-| unknown provider | `chat: unknown provider. List providers with relavium provider list.` |
-| the provider has no key | the existing sentence of [chat-session.md](chat-session.md#agent-and-model-selection) |
-
-A chat started this way behaves in every other respect as one started with the default model: the status line and `/agent` show the pair,
-and a later `/models` reseat is unchanged. On the Home, `relavium --model` is **not** a flag.
+Validate combinations, provider ids and catalog membership before checking key availability. The resolver returns only availability to
+model selection, which uses it to filter multiple candidates or check the selected provider. A refused selection starts no session,
+connects no MCP server and sends no provider request. The chat status line and `/agent` report the selected pair.
 
 ### One-shot: `-p`, `--print`
 
-`relavium chat -p "<prompt>"` and `relavium chat -p -` run **one turn** of a normal chat session, print the answer and exit. It is the
-scriptable form of a chat, **not** `agent run`: it builds the same session as `relavium chat` (the default chat agent, or `--agent`),
-**persists** it like a chat (it is listed by `relavium chat-list` and can be resumed), and applies the instruction, skill and Notes rules below.
-
-1. **The prompt.** `-p <text>` is the prompt. `-p -` reads it from stdin to end of input with the reader `agent run` uses, **bounded at 1 MiB**: more is exit `2`. (That reader has no bound
-   today; the same bound is recommended for `agent run`.) On a TTY stdin one stderr line says how to finish input. An empty prompt (an empty string, or empty or blank stdin) is exit `2` with `--print needs a prompt. Pass it as the value of -p, or use "-p -" to read it from standard input.`; `-p` with `--continue` is exit `2` with `chat: --print cannot be combined with --continue.` ([unit 7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md) §2.6).
-   The prompt is a **message, never a REPL line**: a prompt that begins with `/` is sent to the model as text, and `@` and `!` are literal
-   characters (the plain driver's rule). No slash command runs in `-p`.
-2. **No one to answer.** There is no popup, sheet, palette, queue or bell. The effective mode is `ask` and every governed tool is **hidden**
-   from the model; a call that names one anyway is refused with the fixed *unavailable* text ([chat-session.md](chat-session.md#chat-modes--per-tool-approval-25e-adr-0057)).
-   No `ask_user`, `propose_note` or `recall_note` is offered. A read-only tool, `git_inspect` and the skill-reading tools are.
-3. **Instructions, rules, skills.** Loaded under the headless rule: only a source whose exact current content hash has a person's approval
-   in the operator's ledger, never an auto-accepted drift, never a question. `--trust-instructions` loads every discovered source and writes
-   nothing; `--no-instructions` loads none. Skipped sources are named on stderr, never stdout.
-4. **Output.** Human mode prints the turn's **final assistant text** to stdout, once, when the turn ends, followed by one newline, and nothing
-   else on stdout: no tool rows, no spinner. One **cost footer goes to stderr**, not under `-q` or `--json`: `cost $0.0031 · 1,204 in / 96 out · session <full session id>`
-   (the full id, because `relavium chat resume` needs it). Notices, warnings and the classified turn error go to stderr. `--json` is below.
-5. **Mode flags.** `--no-alt-screen`, `--no-mouse` and `--color` are accepted and inert. `--allow-fs-root` and `--cwd` apply as for a chat.
-6. **Teardown.** The session is ended by the driver after its one turn (`cancel`), exactly as `agent run` ends its own; the session row is
-   complete and resumable.
-
-`-p` is **read-only** because every governed tool is hidden, so an example in this documentation is a question about the repository and never an edit:
+`relavium chat -p "<prompt>"` and `relavium chat -p -` run **one turn** of a fresh chat and exit. They use the chat agent (built-in or
+selected by `--agent`), the chat's cost cap, turn cap and `[chat].max_tool_turns`, and the normal chat persistence and teardown. The
+session appears in `relavium chat-list` and can be resumed. A stopped turn retains its interruption marker under the chat's usual
+persistence rules. Reaching the within-turn tool limit ends the turn with `turn_limit`.
 
 ```text
 $ relavium chat -p "summarise what this repository does"
 ```
 
-A prompt that needs a command gets the model's honest answer that it cannot run one in print mode, not a hang and not a question. The headless
-instruction rule `-p` runs on is unit 3's, so unit 7 is built after it ([unit 7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md)).
+The value of `-p` or `--print` is a literal message. A leading `/`, `!` or `@` has no special meaning. Only the lone value
+`-` reads stdin. The driver decodes UTF-8 through EOF and refuses input as soon as it exceeds **1 MiB**. A direct prompt leaves stdin
+unread, even if a pipe is open. On TTY stdin the driver writes one stderr line before reading, including under `-q` and `--json`.
+It names Ctrl+D to finish input (Ctrl+Z then Enter on Windows) and `relavium chat` for an interactive session.
 
-**`-p --json`.** The same [`SessionEvent`](../contracts/sse-event-schema.md#session-event-namespace) NDJSON stream `chat --json` writes, on
-stdout, for one turn: `session:started`, `session:context_loaded`, `session:turn_started`, the turn's `agent:*` and `cost:updated` events,
-`session:turn_completed`, and the stream's one terminal `session:cancelled` (the driver's own end of the session, as in `agent run --json`).
-Every line is serialised with `stringifyJsonLine`. All diagnostics, the headless instruction lines included, go to stderr, so stdout stays a
-pure event stream, and the cost footer is not printed. A pre-run fault is the existing `{ "type": "error", … }` envelope on stderr with exit `2` and an empty stdout.
+| Invocation fault | Diagnostic (exit `2`) |
+|------------------|-------------------------|
+| Missing value for `-p` or `--print`, or `-p` with `--continue` | Parser diagnostic |
+| An empty or whitespace-only direct prompt | `chat: --print needs a prompt. Pass it as the value of -p, or use "-p -" to read it from standard input.` |
+| Empty or whitespace-only stdin | `chat: standard input did not contain a prompt.` |
+| The stdin prompt exceeds 1 MiB | `chat: the prompt from standard input exceeds 1 MiB.` |
+| The agent explicitly declares a `stdio` MCP server | `chat: print mode does not allow agent-declared stdio MCP servers.` |
+
+Print mode remains non-interactive on a TTY. It mounts no Ink view and opens no provider setup, session picker, popup, sheet or
+palette. It has no queue or attention bell. The effective mode is `ask` regardless of configured mode. Governed tools are hidden,
+and any call that still names one receives the existing *unavailable* reply. `ask_user`, `propose_note` and `recall_note` are also
+hidden and unavailable. Read-only tools, including `git_inspect` and admitted skill reads, remain available to agents that have them.
+
+Print mode disables all MCP connections, including configured servers and authored remote servers. An explicitly authored `stdio`
+server causes the invocation fault above before a session starts, regardless of prior consent. Print mode performs no consent
+lookup for it. `--no-alt-screen`, `--no-mouse` and `--color` are accepted and inert. `--allow-fs-root` and `--cwd` apply as for chat.
+
+Instructions, rules and skills follow [the headless admission and flag contract](instruction-files.md#8-headless-and-the-flags).
+Their notices go to stderr. Quiet mode retains safety notices such as a skipped source that needs approval.
+
+In text mode, stdout contains the final assistant reply with one trailing newline after a successful turn. The driver waits
+for completion, strips terminal controls and prints the reply once as plain text. Drafts before tool calls, tool results and
+reasoning tokens never appear on stdout. A successful turn with no final text leaves stdout empty and writes
+`note: the turn ended without reply text` to stderr. A classified failure or a terminal interruption writes
+`turn failed: <code>` to stderr and leaves stdout empty. The interruption codes are `turn_limit` and `denied`. A recoverable
+unavailable-tool result that returns to the model can still end in a successful answer. `-v` adds one bounded, sanitized stderr
+line per tool call with its tool name, and adds the sanitized model label to the cost footer. Verbose output omits tool arguments,
+tool results and raw provider errors.
+
+After a settled turn, successful or failed, the text driver writes one cost footer to stderr unless `-q` is set.
+For verified and fully priced usage it reads `cost $0.0031 · 1,204 in / 96 out · session <full session id>`. The cost uses the
+same coverage and pricing qualifiers as `/cost`, including unverified, pending or unknown usage and unknown prices. Token counts
+reflect reported usage. The full id works with `relavium chat resume <id>`.
+
+With `-p --json`, stdout carries the existing [`SessionEvent`](../contracts/sse-event-schema.md#session-event-namespace) NDJSON stream
+for one turn, ending with one `session:cancelled` when the driver ends the session. The stream includes the content-free
+`session:context_loaded` counts and the turn outcome. It carries no text-mode cost footer or reply. Diagnostics go to stderr.
+A pre-run invocation fault writes the existing `{ "type": "error", … }` envelope on stderr and leaves stdout empty.
 
 <a id="proposed-mvp-5-exit-codes"></a>
 
-**Exit codes: none are new.** `-p` is a one-turn invocation, so it uses the `agent run` family and never the REPL's `4`:
+Print mode uses the existing one-turn exit codes.
 
 | Code | When, for `chat -p` |
 |------|---------------------|
-| `0` | the turn completed (a stop reason that is not an error), including a turn in which the model was told a tool was unavailable |
-| `1` | the turn ended in a classified error (a provider error, `budget_exceeded`, `turn_limit`); an interruption by a signal is the `128+signo` row, not this one |
-| `2` | invalid invocation: no prompt, an empty stdin, a conflicting flag, an unknown or ambiguous model or provider, no key for the provider, `--trust-instructions` with `--no-instructions` |
+| `0` | the turn completed successfully, including a reply that declines the task or follows a recoverable unavailable-tool result |
+| `1` | a classified turn error such as a provider failure or `budget_exceeded`, or a terminal `turn_limit` or `denied` interruption |
+| `2` | an invocation fault such as invalid prompt input, incompatible options, failed model or key selection, or an agent-declared `stdio` MCP server |
 | `9` | infrastructure or output failure ([classification](#failure-classification-and-remedies)) |
-| `128+signo` | a terminating signal, as for `agent run`; `130` for Ctrl-C |
+| `128+signo` | a terminating signal, as for `agent run` (`130` for Ctrl+C) |
 
-A skipped instruction source, a drift that needs a person, a missing consent and a refused governed tool are **never** an exit code: they are
-stderr lines and `session:context_loaded` counts. Codes `3` to `8` do not occur here (no gate, no run lease, no workflow effect journal).
+Skipped instruction sources affect notices and `session:context_loaded` counts. Recoverable tool refusals go back to the model.
+The driver never returns the interactive session-ended code `4` or workflow-only codes `3` and `5` to `8`.
 
 ### The instruction flags
 
@@ -1829,10 +1854,14 @@ The other ids that appear (`OD-U3-10`, `OD-U9-11`) are defined in [unit 3](../..
    at the landing saves nothing.
 3. The rest-of-line argument: `--global` before the text sets the flag, after it is text; an empty text answers the usage; an over-long text is refused with the
    bound and never echoes the text.
-4. `chat --model`/`--provider`: each row of the resolution list and each diagnostic, and a mutation that lets a flag reach configuration writes turns a test red;
-   the frozen legacy model manifest is byte-identical.
-5. `-p`: stdout holds the answer and nothing else; `-p --json` stdout is a pure stream ending in `session:cancelled`; a prompt starting with `/` is sent as text; no governed
-   tool is advertised; the exit-code table row by row; the session is in `chat-list`; no popup, sheet, bell or queue is drawn.
+4. Cover each model and provider resolution row, including a cached live-only model, a cross-provider collision, and a single
+   candidate with no usable key. Pin rejection of parent-only options in both placements around a chat subcommand. Invalid model
+   selections perform no key check or provider request. Flags never write configuration and the legacy model manifest is byte-identical.
+5. Cover literal `-p` input, direct input with stdin still open, UTF-8 split across reads, the exact stdin bound, and separate blank
+   argument and stdin diagnostics. Pin the final-only text reply, quiet and verbose stderr, accounting qualifiers, and the
+   `--json` stream through one `session:cancelled`. Cover successful recovery after tool refusal, terminal denial and the turn limit
+   independently. A TTY print invocation mounts no Ink or setup, leaves a resumable chat, exposes no governed, question or note tools,
+   and makes no MCP connection, including for a previously approved stdio declaration.
 6. Both instruction flags: refused where listed, exit `2` together, and no ledger write under `--trust-instructions`.
 7. The two new events are accepted by the lenient session schema and ignored by a consumer that does not know them; they never reach `history.db`; `agent run --json` emits neither.
 8. The reviewer adds no command, flag or status segment: the registry pins are those of the counts above, no descriptor names it, and the `/doctor` row is in the fast tier.

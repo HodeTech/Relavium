@@ -461,7 +461,7 @@ clock's text is unchanged when it rings; and a surface that cannot ring (the inl
 | **the verify kind**, **kind** | the one session grant for a class of command (`Allow this kind this session`); not "family" in any string the person reads |
 | **`Asked because: …`** and **`Kind: …`** | the card's reason row and scope row: lower-case clause after the colon, at most 77 columns with the label |
 | **` · /context`**, **` · /notes`** | a notice line that has more to see ends with ` · ` and the command that shows it |
-| **`Queued <n>`**, **`paused`** | the queue strip's header and its state word: `Queued 3 · next when this turn ends`, `Queued 2 · paused · Enter sends the first · [Ctrl+C] discards` |
+| **`Queued <n>`**, **`paused`** | The strip says `Queued <n> · next after a clean turn` or `Queued <n> · paused`. An unpaused queue in `auto` adds ` · auto can continue without asking` in the same row. Actions belong to the legend for the current state. [Queue behavior](chat-session.md#7-type-ahead-queue-messages-while-a-turn-runs) |
 | **`kept`** | an undo row that was not changed because the file changed since; never "skipped" or "failed" for that case |
 | **`· reviewed`**, **`Reviewer: …`** | the reviewer ([ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)): the tool-line suffix on a command it let run without a card (`· reviewing` while it is in flight, *proposed — OD-U9-11*); the `/permissions` line (`off`, `shadow`, `on · <model>`); the card's reason `Asked because: the reviewer was not sure` (code `reviewer_abstained`). Words only, no glyph and no colour, and never a status segment |
 | **`Risk: …`** | a row under the highlighted `auto` option in `/mode`, one per applicable exposure, visible before selection. The `Risk:` prefix carries the warning in every renderer. [chat-session.md](chat-session.md#4-the-mode-text-when-os-confinement-is-active) owns the strings and their conditions |
@@ -473,21 +473,22 @@ The copy rules of §2 apply unchanged: English, lower-case imperative verbs in a
 ### 8. Glyphs and keys
 
 - **No role is added to the glyph table** (it stays 30 roles). The status segment uses `warning`; the queue strip uses a number and a word; the bell is not drawn. `glyph-table-only.test.ts` therefore needs no new allow-list entry.
-- **Keys.** Three rows join `CHAT_KEYS` ([`chat-keys.ts`](../../../apps/cli/src/render/tui/chat-keys.ts)) and two existing verbs change: `Enter` while a turn runs (queue a message), `Alt+Enter` (send now) and `Alt+↑` (take the last queued message back); `stop` gains `; queued messages wait` and `interrupt` says the `Ctrl+C` ladder
-  ([chat-session.md](chat-session.md#7-type-ahead-queue-messages-while-a-turn-runs)). The queue's keys are **one table, and this is its only home**; [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) §10, [unit 7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md) and [chat-session.md](chat-session.md#7-type-ahead-queue-messages-while-a-turn-runs) link here and do not copy it:
 
-| Operation | Key | Live when |
+The canonical queue key table also gives the `CHAT_KEYS` entries for `/help`. The help verbs stay independent of the key names and the interrupt entry includes the return to Home for a hosted chat. [CHAT_KEYS](../../../apps/cli/src/render/tui/chat-keys.ts)
+
+| Operation | Key | Behavior |
 |---|---|---|
-| Queue the draft | `Enter` | the chat is busy and the draft is a plain message |
-| Send the draft now (steer) | `Alt+Enter` | a turn runs, the draft is not empty, no sheet |
-| Take the last queued message back into the composer | `Alt+↑` | the queue is not empty and the draft is empty |
-| Send the first queued message | `Esc`, then `Enter` | `Esc` stops the running turn and pauses the queue; at the idle, empty prompt `Enter` sends the first queued message and un-pauses |
-| Clear one layer a press, then leave | `Ctrl+C` | idle: the draft, then a paused queue (discarded), then it arms the exit; a turn runs: it interrupts and pauses (*proposed, OD-Q4*) |
-| Stop and pause | `Esc` | a turn runs |
+| Queue the draft (`queue`) | Plain `Enter` | During work with the composer active, admit a non-blank plain draft. |
+| Send the draft now (`sendNow`) | `Alt+Enter` candidate | During a model turn with the composer active, admit a non-blank plain draft before stopping the turn. Once bound as the steer chord, it is consumed ahead of ordinary submit and has no action at idle or with an empty draft. |
+| Take back the last queue item (`queueRecall`) | `Alt+↑` candidate | With the composer active, an empty draft and a nonempty queue, restore the last message and its attachments for editing. A dedicated take-back chord does nothing outside its live state. A plain-arrow fallback, if needed, shadows history recall only in that state and otherwise retains the arrow's usual action. |
+| Send the first paused item | Plain `Enter` | At an idle, unobstructed empty prompt it sends the first paused item and un-pauses after successful submit. With a draft it sends the draft and leaves the queue paused. To use either route while work runs, press `Esc` and wait for the idle prompt before pressing `Enter`. |
+| Stop and pause (`stop`) | `Esc` | When this key stops a model turn or shell command, pause the queue before settlement. Card and overlay navigation retain their own actions. |
+| Interrupt, clear a layer or exit (`interrupt`) | `Ctrl+C` | An armed second press inside two seconds ends the session. While a turn or shell command runs, the first press pauses, interrupts and arms. When unarmed and idle, one press clears the draft, or with an empty draft discards a paused queue. Each action leaves exit unarmed. A subsequent press with neither present arms exit. |
 
-  An Alt chord is **bracketed** by `keyToken` (`[Alt+Enter] send now`, `[Alt+↑] take back`); `Enter` and `Esc` are plain. The busy-turn hint is
-  `Enter queue · [Alt+Enter] send now · Esc stops the turn`; its exit key is `Esc`, class `decide` (it stops the turn and pauses the queue). `Alt+Enter` is a chord the terminal may not deliver; the spelling in the table is the
-  proposal and the unit's key-capture spike may replace it with another bracketed chord, or ship without one, in which case `Esc`, then `Enter` is the whole route *(OD-C)*.
+The busy legend can read `Enter queue · [Alt+Enter] send now · Esc stops the turn` when those actions are live and the chord is verified. In an idle paused queue the legend can say `Enter sends the first · [Ctrl+C] discards` only with an empty prompt and an unarmed interrupt. With a draft it offers send and clear for the draft. While armed the exit hint has priority and names the queue loss, for example `Interrupting · press Ctrl+C again to end the session (3 queued messages are discarded)`. Alt chords are bracketed by `keyToken`. Plain `Enter` and `Esc` remain plain.
+
+The real-terminal spike settles the identities of `sendNow` and `queueRecall`, including whether rapid `Esc` and `Enter` arrives as a single combined event. The two-step route uses a standalone `Esc` and waits for the idle prompt before `Enter`. A combined event at a card cannot confirm a chord step. Send now remains on the cut line if a suitable chord cannot be verified. The legend and help name the verified route. [ADR-0157 evidence boundary](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md#10-keys-and-evidence)
+
 - **The legend golden** (`UPDATE_LEGEND_GOLDEN=1`) is regenerated once the new legends are final: the approval rule label, the consent sheet's two legend lines, the queue hint, `/context`'s legend and the new rows of `/permissions` and `/undo`.
 
 ### 9. Pins (tests the build must carry)
@@ -498,7 +499,7 @@ The copy rules of §2 apply unchanged: English, lower-case imperative verbs in a
 4. The status line: the ladder's new steps in order (`instrTokens`, `instr`, `notes`, then `turns` and `context` as built), the restore order, the states of the table above at 80, 100 and 120 columns (with the real widths), `instr` absent without a source and under `--no-instructions`,
    the glyph present exactly when a source is skipped, truncated or pending, **no segment for confinement or the reviewer**, and **no new render-path read**.
 5. `formatTokensCompact`: every row of the table, the boundaries (`999`/`1000`, `9999`/`10000`, `999999`/`1000000`), an integer-arithmetic mutation, and `unavailable` for every non-integer input.
-6. The queue keys are rows of `CHAT_KEYS`, and the implementation matches the table of §8; a verb names no key; `[Alt+Enter]` is bracketed and `Enter` is not.
+6. The mounted key tests match §8's state conditions and the real-terminal spike's chosen keys. Chords are bracketed, plain keys stay plain and help describes the hosted chat's return to Home.
 7. The popup keys: `/context` (`[r]`, `[a]`, `[t]`, `[c]`), `/skills` (`[u]`, `[d]`, `[a]`, `[c]`; `[t]` does nothing), `/notes` (`[a]`, `[n]`, `[e]`, `[p]`, `[k]`, `[m]`, `[d]` or `Delete`, `[x]`) are each pressed on a mounted popup in the state where they are live; one letter has one meaning on a surface; no key of `/notes` collides with `/workflows` `[x]`, and delete and move are never a single key; the applicable `Risk:` rows of the `/mode` `auto` view match the canonical strings and fit with the choice keys at the popup floor.
 8. `no-shell-remedy.test.ts` and the surface matrix (`PRODUCT_SURFACES` rows for each new popup and the instruction sheet, in the alternate and inline renderers, with and without colour, at 80×24 and 100×30) pass.
 
@@ -510,7 +511,7 @@ The copy rules of §2 apply unchanged: English, lower-case imperative verbs in a
 | `OD-SL2` | Does the `instr` segment carry words (`instr 2 (1 skipped)`) instead of the warning marker when the width allows? | No: the marker, with the words in the notice line and in `/context` |
 | `OD-SL3` | Does a status segment drop the word `estimated` that the report shows? | Yes, for width |
 
-`OD-C` and `OD-Q4` are defined in [mvp-5.md §7.2](../../roadmap/phases/mvp-5.md#72-open-decisions) and [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md); `OD-U9-11` in [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md). The drafting-pass choices that need the maintainer are in [Awaiting the maintainer](../../roadmap/phases/mvp-5.md#73-awaiting-the-maintainer).
+See [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md#10-keys-and-evidence) for the pending key evidence and [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) for `OD-U9-11`. The drafting-pass choices that need the maintainer are in [Awaiting the maintainer](../../roadmap/phases/mvp-5.md#73-awaiting-the-maintainer).
 
 ## See also
 

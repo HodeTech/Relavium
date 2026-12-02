@@ -774,6 +774,8 @@ The TTY prompt is a first-class line editor. All of these are **interactive-only
 
 **Bracketed paste.** A multi-line paste is received on **ink 7's native `usePaste` channel** (2.6.F, [ADR-0068](../../decisions/0068-full-screen-tui-renderer-ink7-harness.md)) and appended to the compose buffer as **one block** (embedded newlines kept, CRLF/CR → LF), so it never submits early. A paste is **dropped** while a turn / `!`-shell / submit is in flight or any keyboard-owning overlay/submode is open, and — the fail-closed floor ([ADR-0057](../../decisions/0057-cli-chat-modes-and-per-tool-approval.md)) — while a **per-tool approval is pending**, so a pasted approval token can never answer it (paste never reaches the approval key reducer). The gate is the shared `pasteIsEditable` predicate the [Home](home.md) also uses, so the two surfaces can never diverge.
 
+Unit 7's accepted design lets the composer take a paste during work when it owns the keyboard and records every paste before routing in both chat hosts. [Type-ahead](#7-type-ahead-queue-messages-while-a-turn-runs)
+
 Both data-moving affordances use a **pending-attachment (chip) model** (ADR-0061, refined in PR #64): instead of splicing framed bytes into the editor, `@`/`!` content is queued as a compact **chip** shown in a bar above the prompt, and expanded into the shared **UNTRUSTED, nonce-fenced** frame **only at submit** — so the model receives byte-identical framed context while your prompt stays clean. **`Esc` at an idle prompt discards all pending chips.**
 
 **`@`-mention (file-context).** Typing `@` at a word boundary opens a **dir-navigable completion** overlay — arrow/type to filter, `Enter`/`Tab` to descend a directory or accept a file, `..` (or backspace past the filter) to ascend, `Esc` to cancel (restoring the literal keystrokes). Accepting a file inserts a compact **`@path` marker** at the cursor and queues the file as a chip; at submit the file expands into **UNTRUSTED, user-position context** (nonce-fenced `<file>` framing, byte+line bounded so a large file can't freeze the editor) **only if its `@path` marker is still present** — deleting the marker drops the file. That is one rule, applied after every edit of the draft on both surfaces (the Home's prompts, which draw no chip bar, and the chat): a file stays only while its `@path` marker is a whitespace-bounded token of the draft, so an attachment whose marker was deleted, cleared or replaced is gone for good and a marker typed later is plain text. A held `Enter` that chose a file never sends the message: an `Enter` that would send within 2 s of a pick is ignored and restarts that window, unless another key or a paste came first. The read goes through the **same** `FsCapability` the session's tools use — the workspace **jail**, the sensitive-read **confidentiality floor** (`.ssh` / `.env` / `.aws` / … are never listed nor read), the binary fail-close, and the size cap all apply; a user typing `@path` replaces the `confirmAction` prompt (a stronger consent signal), **never** the floor.
@@ -936,6 +938,7 @@ key table, results) is canonical in [built-in-tools.md](../shared-core/built-in-
   until the next `Enter` confirms it. The key table is in the [contract](../shared-core/built-in-tools.md#ask-the-user--mvp-3d).
 - **A paste goes into the own-answer field** — opening it if the list is showing (one line, cut nowhere: a paste that would pass 500 characters is
   refused whole) — and is ignored on the Review tab; it never reaches the composer.
+  Unit 7 requires the own-answer field to be explicitly opened before pasting, and gates paste and answer keys by recent input and the question's acknowledged frame. [Type-ahead](#7-type-ahead-queue-messages-while-a-turn-runs)
 
 ## The interrupt keymap — MVP-4 ([ADR-0115](../../decisions/0115-one-interrupt-keymap-for-the-interactive-cli.md))
 
@@ -955,6 +958,8 @@ One keymap applies to every raw-mode interactive surface: the standalone chat, t
 | The Home, still loading | Exit at once: nothing is loaded and nothing can be lost | — |
 
 - **Arming expires.** Two seconds on a monotonic clock, and any other key — one a card swallows included — ends it earlier. `Ctrl+C`, a key, `Ctrl+C` is two first presses.
+
+Unit 7 adds the unarmed queue discard step and annotates the interrupt hint with the loss count. An armed second press retains priority. [Queue key table](surface-language.md#8-glyphs-and-keys)
 - **Leaving a chat from a draft takes three presses**, by design: the first clears the draft and arms nothing, the second (now an empty prompt) arms, the third inside the window ends the session, so one stray press can never discard a draft *and* arm an exit.
 - **Ending a session works as `/cancel` does**: the in-flight work is aborted, the session is persisted and resumable, and the exit code is 4. In the Home, the chat returns to a freshly read Home.
 - **Reject first at an approval.** The pending call is settled as a **user rejection** synchronously, *before* the abort is signalled, so no abort, re-render or race can leave the decision open for another key to answer. The tool never runs and the call is recorded **rejected by the user** — never "cancelled, state unknown". `Esc` and `Ctrl+C` are matched before every answer chord and never approve: at the card they reject (the full view's `Esc` steps back instead, below); a bare letter answers nothing; the input guards gate affirmative answers only, so a rejection is never delayed.
@@ -1024,7 +1029,7 @@ Provider keys are read from the **OS keychain** exactly as for `relavium run` �
 [0157 (the type-ahead queue)](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) and
 [0158 (the reviewer)](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md).
 ADR-0156 is accepted for implementation. Confinement activation depends on platform
-qualification. Type-ahead and the reviewer are Proposed.
+qualification. Type-ahead is an Accepted design pending implementation and the reviewer is Proposed.
 Planned in the [MVP-5 plan](../../roadmap/phases/mvp-5.md) and its unit plans
 [3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md), [4](../../roadmap/phases/mvp-5/unit-4-notes.md),
 [5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md), [6](../../roadmap/phases/mvp-5/unit-6-undo.md),
@@ -1138,6 +1143,7 @@ There is **no status-line segment** for confinement ([surface-language.md](surfa
 | Exposure | Row | Shown when `auto` is highlighted |
 |----------|-----|------------|
 | Granted network, MCP and OS actions can run without a card (D90) | `Risk: granted network, MCP and OS tools can run without asking` | always |
+| A sequence of queued turns can run without another user action | `Risk: queued turns can continue without asking` | Unit 7, when selecting `auto` in an interactive chat or as its startup default |
 | Changed project code can run outside confinement under a current approval (OD-U8-15) | `Risk: approved commands may run changed code outside confinement` | confinement is active or detection is pending |
 | Approved commands run with the operator's permissions | `Risk: approved commands can run with your permissions` | confinement is off or unavailable |
 | A second model may approve a command | `Risk: a second model may approve unfamiliar commands and can be wrong` | `[reviewer].mode = "on"` and the reviewer can act (never when it is idle, `shadow`, unavailable or paused) |
@@ -1181,90 +1187,43 @@ sheet open), in standalone chat and Home chat on `development`. On a plain, `--j
 
 ### 7. Type-ahead: queue messages while a turn runs
 
-([ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md); unit 7.) Today a key typed while a turn runs is dropped by the composer (it only counts as foreign-key evidence for a card's guards).
-With the queue the prompt stays **drawn and live** during a turn, and a plain message submitted there is queued instead of lost. Interactive only, full-screen and inline alike; the plain, `--json` and `-p` drivers read one line
-or one prompt and have no composer, so no queue; the Home's own prompt has none either (nothing runs behind it).
+**Accepted design, pending implementation.** The queue applies to standalone and Home-hosted chats, in both interactive renderers. Home's landing prompt and the plain, `--json` and `-p` drivers have no queue. [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)
 
-**What queues.** The chat is *busy* when a turn runs, a `!` command runs, or a submit (a compaction, a command that has not returned) is in flight, with no card holding the screen. While busy the composer accepts characters, the editor
-motions, history recall, the `@` picker and paste; the `/` palette, `Ctrl+R` search and `Shift+Tab` stay inert.
+**While the chat works.** A model turn, a `!` command or another in-flight submit such as compaction makes the chat busy. Whenever the composer owns the keyboard, it stays live for typing, editing, history recall, the `@` picker and paste. Busy-state handling of the slash palette, reverse search, mode changes and thinking controls stays as it is. `Enter` queues a non-blank plain message, even while the queue is paused. Slash and shell lines stay in the draft and the notice reads `Commands and ! lines run when the chat is idle`.
 
-1. **`Enter` on a plain message queues it**: the composer clears and the strip shows it. A `/` or `!` line is **refused** with `Commands and ! lines run when the chat is idle` and stays in the composer: a command that waited in a queue
-   would run unattended later, under authority given at another moment.
-2. **At most 8 messages.** The ninth is refused with `Queue is full (8) · send or edit one first` and the draft stays. Bounds per message and per queue: the limit a sent message has, else 64 KiB and 256 KiB *(proposed — OD-Q3)*.
-3. **The queue holds the text and the `@path` markers as paths.** File contents are read **at release**, through the same read floors as a typed submit, so the model gets the file as it is then. A release whose file cannot be read puts the message
-   back at the head, pauses the queue and says why; nothing is sent.
-4. **Never persisted and never sent early.** The queue lives in the chat host's memory: no `history.db` row, no session record, no event, no input-history entry (the text joins the recall history when it is released), no export, no `/copy`.
+The queue accepts eight items, up to 64 KiB per item and 256 KiB in total. The byte limits count UTF-8 text and retained attachments. A pending send-now item and a release in progress count towards the same limits. Refusal preserves the draft and attachments. The notice gives the reason in words.
 
-**When it releases** (one pure function decides, and a table test covers every row). One message per idle moment:
+| Limit | Notice |
+| --- | --- |
+| Eight items | `Queue is full (8) · take one back first` |
+| Item size | `That message is too long to queue · 64 KiB at most` |
+| Total size | `The queue is at its size limit · take one back first` |
+| One pending send-now item | `A send-now message is already waiting` |
 
-| Fact | The first message is released? |
-|------|--------------------------------|
-| The last turn completed cleanly | yes, if the rest of the table allows |
-| The turn ended by `Esc`, `Ctrl+C` or a checkpoint "stop", or ended `failed`, `denied`, `turn_limit`, `budget_exceeded` or in any other non-clean way | **no: the queue is paused** |
-| The turn ended by a steer's own stop | yes: the steered message, whatever the outcome |
-| A turn, a `!` command, a compaction or another submit is in flight; a sheet, popup, native prompt, the palette, search or the `@` picker is open | no: wait; it releases when the reason ends |
-| The queue is paused | no, with one exception: the steered message (the steer paragraph below) is the person's explicit send and releases whatever the pause state; the messages behind it stay |
-| A steer was used while the queue was paused (an earlier `Esc` paused it) | the steered message releases when its turn settles; **the queue stays paused after it** and sends its first message only on the person's `Enter` on the empty prompt |
+**Attachments.** A queued message or steer carries the file handles the operator selected in the picker and the bounded results of previously run commands attached to the draft. A file selection lasts while its original marker remains in the draft. Typed, pasted or recalled markers stay plain text and cannot create a file selection. The picker keeps its held-`Enter` guard. On release the chat re-reads only the selected files through the existing read floor and checks that each canonical touch matches. It frames the fresh contents and any retained command output as untrusted, as on an ordinary submit. A command attachment never reruns a command. If outbound preparation fails, the message goes back at the head with any send-now marker cleared, the queue pauses and the failure is shown. Taking an item back restores its draft and attachment selections under the same rules. [Input ergonomics](#input-ergonomics-25d-adr-0061)
 
-**Pause, resume, discard.** `Esc` while a turn runs stops it, as always, **and pauses the queue** (the pause is set before the abort is signalled, so a release cannot win the race; a draft survives it). A paused queue shows
-`Queued 2 · paused · Enter sends the first · [Ctrl+C] discards`. On an idle chat with an empty draft `Enter` sends the first message and un-pauses it; typing a new message and pressing `Enter` sends that at once and leaves the queue
-paused. `Ctrl+C` clears one layer a press: on an idle chat the draft, then a paused queue, then it arms the exit; while a turn runs it interrupts and pauses, and the exit hint names the cost
-(`Interrupting · press Ctrl+C again to end the session (3 queued messages are discarded)`, *proposed — OD-Q4*, a row of [the interrupt keymap](#the-interrupt-keymap--mvp-4-adr-0115)).
+**When it sends.** The queue keeps its text and attachments in memory until it submits a normal turn. Queued items stay out of saved history, input recall, exports, events and `/copy` until submission. A release uses the chat's existing mode and tool policy. In `auto`, a clean sequence can run several queued turns without asking, and the strip discloses that in words.
 
-**Send now (steer).** `Alt+Enter` stops the running turn and sends the **draft** as the next turn, ahead of the queue. It is live only while a turn runs, the draft is non-blank and a plain message, and no sheet, popup or overlay is
-open; at an idle chat it does nothing and is not offered. In one synchronous step the draft is set aside as the **steered message** (it carries a steer mark) and **the queue's pause state is not touched**; then the abort is signalled, the one `Esc` performs: the turn is kept
-as a content-free interrupted marker ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)) so the model sees that it was interrupted and then reads the correction. The steered message releases when its turn settles, whatever the outcome. **A steer never releases, reorders, clears or un-pauses the queue:** it acts on the draft only, so a held key cannot chain, a queue that `Esc` paused earlier stays paused after the steer and resumes only by the person's `Enter` on the empty prompt, and a queue that was not paused follows after clean endings exactly as it would without the steer. To send a message that is **already queued**, stop with `Esc` and press `Enter` on the empty prompt. Injecting the message into the running turn would put a user row inside a turn and is
-not part of MVP-5 (OD-Q5). Steer is on the milestone's cut line.
+| Situation | Release |
+| --- | --- |
+| An ordinary turn ends with `stopReason: 'stop'` and no error or interruption | One automatic release when idle, with the queue unpaused and keyboard clear. The host claims and consumes the ending before preparation, so a later overlay close cannot release a second message |
+| Any other turn ending, a failed or interrupted operation, or a stop at a checkpoint | Pause the queue and clear any automatic eligibility. An aborted turn without an interruption marker still pauses |
+| No eligible turn ending | Wait. A shell command or compaction cannot create eligibility |
+| Work, attachment preparation or submit in progress, or a keyboard owner open | Wait. This covers docked approvals, questions, checkpoints, consent, popups, native prompts, the palette, search and the picker |
+| Queue paused | An idle, unobstructed `Enter` with an empty draft sends the first item and un-pauses on successful submit. A new draft sent while idle leaves the queue paused |
+| A send-now request's own stop settled its originating turn | Send that item once when the host is idle and unobstructed, regardless of its original pause state. Its send leaves the other items in order and preserves their pause state. An ordinary stop or teardown can revoke the pending release |
 
-**A card is never answered by typing.**
+**Stop and resume.** `Esc` when it stops a turn or shell command pauses the queue and keeps the draft. If a card action stops work, the pause and release block are set before the card settles, then the existing reject-before-abort ordering applies where required. A question's own-answer field close and full-view navigation still step back. A refusal that returns to the same model turn remains a card answer. The armed second `Ctrl+C` ends the session even if the first interrupt already settled. The [queue key table](surface-language.md#8-glyphs-and-keys) covers the unarmed idle ladder and the count in the exit hint.
 
-1. **A sheet owns the keyboard.** While any sheet is open (an approval card, the agent's question, the checkpoint, the instruction consent sheet) the composer receives **no key and no paste**; the draft and the queue keep their contents byte
-   for byte and return when it closes. Keys typed at the sheet are **dropped, not buffered** (buffering them into a hidden draft would turn "yes" meant for the card into a message to the model). The strip, which belongs to the prompt block,
-   is not drawn under a sheet.
-2. **Typed or pasted input never answers a card**, and a queued message is never delivered to a card, a question, a checkpoint or a consent. The new keys are not answer chords, are ignored by every card reducer and are foreign keys at a card;
-   `Alt+Enter` is never the `Enter` that confirms a `Ctrl+G` or `Ctrl+O` step. A terminal that sends `Esc` then `Enter` inside its escape window delivers `Alt+Enter`: at a card that is a no-op, not an answer, and the person presses `Esc` again.
-3. **Every key and paste that reaches the chat is foreign-key evidence**, recorded before the composer, the queue or a card sees it, whatever the composer then does with it: a printable key kept in a draft, `Enter` that queues, deletions and motions,
-   history recall, the `@` picker's keys, a paste, the steer chord, the queue chords and every key a sheet swallows. The premise of [ADR-0129](../../decisions/0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md) note 9, that the composer drops the key, no longer holds, and ADR-0157 amends it. **A release is not a key**: sending a queued message is a host action, no evidence and no reset of any guard. Every guard keeps its value
-   and its origin (dwell 400 ms, quiet gap 300 ms, typing window 1.5 s, lockout 2 s, the Enter confirmation window, the question card's 250 ms settle).
-4. **The agent's question card waits out the typing that came before it** *(proposed — OD-Q2, recommended)*: when it opens it records the time of the last foreign key; until 1.5 s have passed since that time every key but `Esc` and `Ctrl+C` is
-   swallowed with the hint `Typed keys are ignored for a moment`, and each swallowed key restarts the wait. A person who was not typing waits for nothing.
+**Send now.** The action takes the non-blank plain draft while a model turn runs. It admits the item before stopping the turn, so a capacity refusal leaves the turn and draft in place. The item is marked for one send ahead of the queue, then the turn is interrupted and settles normally. The interrupted marker remains the model's indication of what happened. The chord is provisional and on the cut line. A standalone `Esc` followed by `Enter` after the idle prompt returns is the fallback. With a draft it sends the draft. With an empty prompt it sends the paused queue head. Rapid `Esc` and `Enter` can arrive as a single combined key and do neither on an empty draft. [ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md) [Keys and terminal evidence](surface-language.md#8-glyphs-and-keys)
 
-**Keys** *(proposed; the key-capture spike fixes the chords: OD-C and OD-Q1)*. The queue's keys (queue the draft, send it now, take the last queued message back, send the first queued message, clear one layer, stop and pause) are one table, whose only home is [surface-language.md](surface-language.md#8-glyphs-and-keys); this page does not copy it, and [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) §10 and [unit 7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md) link to it.
+**Keyboard ownership.** A docked approval, question, checkpoint, consent or other keyboard owner hides the strip and receives input ahead of the composer. The draft and queue keep their contents. Input that the owner drops goes to neither. Queue keys do not answer cards or confirm a second step. Each key and paste reaches the chat's existing input-evidence path before routing, including while input is blocked, in both hosts. A release is a host action and cannot affect an input guard. If a terminal separately delivers `Esc` and `Enter` at a card, `Esc` performs the card's normal action and the next event follows the remaining owner and work state.
 
-Each new key is a `CHAT_KEYS` row ([`chat-keys.ts`](../../../apps/cli/src/render/tui/chat-keys.ts)) that a test presses on a mounted chat in the state where it is live, so `/help` cannot name a key that does nothing; a verb names no key:
+**The question card.** It waits for 1.5 s of quiet after the last foreign input when it opens, and swallows keys and paste during that time with `Typed keys are ignored for a moment`. Each swallowed input restarts the wait. `Esc` and `Ctrl+C` bypass it. After the wait, the usual acknowledged-frame 250 ms settle still gates answer input. The card's own inputs after the quiet period do not restart the wait. Paste can edit an explicitly opened own-answer field after those gates and a separate answer action is required. [The question card](#the-question-card--mvp-3d-adr-0132)
 
-| Row | `keys` | `verb` |
-|-----|--------|--------|
-| `queue` | `Enter` | `while a turn runs, queue what you typed to send when it ends` |
-| `sendNow` | `Alt+Enter` | `stop the running turn and send what you typed` |
-| `queueRecall` | `Alt+↑` | `take the last queued message back into the prompt to edit it` |
-| `stop` (existing) | `Esc` | the existing verb gains `; queued messages wait` |
-| `interrupt` (existing) | `Ctrl+C` | the existing verb says the ladder: `clear what you typed, then a paused queue; on an empty prompt press twice to end the chat` |
+**The strip.** It shows `Queued <n> · next after a clean turn` or `Queued <n> · paused`, followed by up to three rows in send order. With more than three messages it shows the first, `… <m> more` and the last. Each is the first line cut to width after the terminal and bidirectional scrub and explicit host-glyph blanking. The strip occupies up to four rows in both renderers and has no timer of its own. At 80×24 the prompt, status, hint and space for at least one transcript row still fit. The legend offers only the actions available in the current state. When unpaused and in `auto`, the strip also discloses `auto can continue without asking` without adding a row. [Queue copy and keys](surface-language.md#8-glyphs-and-keys)
 
-`Alt+Enter` is **not guaranteed to reach the program**: a terminal may bind it itself (some use it for full screen) or send it differently. The unit's key-capture spike (tmux, VS Code, iTerm2, Windows Terminal, the macOS Terminal with and
-without "Option as Meta", over SSH) decides; if it is unavailable the unit picks another bracketed chord that is none of `Ctrl+Y`, `Ctrl+G`, `Ctrl+O`, `Ctrl+N`, `Ctrl+R`, none the editor or the question card owns and neither `Esc` nor `Ctrl+C`
-(`Alt+S` is a candidate), and this page and `CHAT_KEYS` change together. **A terminal without a steer key loses a convenience, not a capability:** `Esc` stops the turn and pauses the queue, and `Enter` then sends the draft at once (on an empty prompt, the first queued message), in two keys.
-
-**The strip and the hint** (drawing, not a screenshot; copied from ADR-0157's frame):
-
-```text
-   Queued 3 · next when this turn ends
-   1  also add a test for the empty cart
-   2  then update the README
-   3  run the tests again
- › and make the error message friendlier
- ────────────────────────────────────────────────────────────────────────
- provider · model · ask · 42 turns · $0.1235 · ctx 18%
- Enter queue · [Alt+Enter] send now · Esc stops the turn
-```
-
-- The strip is host-drawn in the prompt block: the header `Queued <n> · next when this turn ends`, then at most three rows `<i>  <first line>`; with more than three it shows the first, `… <m> more` and the last. **At most four rows at 80×24**, in both
-  renderers, **no timer and no repaint but on an event**. Each row is the message's first line cut to the width through the composer's own display path (controls and bidirectional marks handled, host glyphs blanked), so a paste cannot forge host chrome.
-  State is words: `paused` is a word, never a colour.
-- The hint row follows the legend grammar: `Alt+Enter` is a bracketed key, `Enter` and `Esc` are plain, the verbs are lower-case imperatives, and the exit key is `Esc` (class `decide`: it stops the turn and pauses the queue).
-
-**Lifecycle.** `/clear`, `/resume` and a new session **discard** the queue (`/clear` says `Cleared · 3 queued messages discarded`); a `/models` reseat **keeps it, paused** and says `<n> queued messages kept and paused · they will go to the new model`; leaving the chat, a crash and a closed terminal lose
-it (never persisted).
+**Lifecycle.** `/clear`, `/resume` and a new session discard the queue. `/clear` says `Cleared · <n> queued messages discarded` and a successful `/resume` says `Resumed · <n> queued messages discarded` when items were dropped. A `/models` reseat keeps the queue paused and says `<n> queued messages kept and paused · when sent: <provider> / <model>`. Ending the chat, a crash or a closed terminal clears in-memory items.
 
 ### 8. What each boundary does
 
@@ -1278,7 +1237,7 @@ it (never persisted).
 | Exact-argv, tool-level and kind approvals (the approval cache, the write epoch) | **lost** | **lost** (a new model is a new trust context, [ADR-0057](../../decisions/0057-cli-chat-modes-and-per-tool-approval.md)) | **lost** | lost when the chat ends |
 | Remembered commands (the project store) | stay | stay | stay | stay |
 | Undo index (`undo-v1/<sessionId>`) | a **new** session id: the new chat starts empty; the old session's snapshots stay until retention and are reachable by resuming that session | the same id: continues, turn numbers continue | the same id: its earlier turns are listed, subject to retention and the per-file conflict check | per chat |
-| Type-ahead queue | **discarded**: `Cleared · <n> queued messages discarded` | kept, **paused** | not applicable (in memory) | discarded when the chat ends; the Home itself has none |
+| Type-ahead queue | discarded with a count | kept and paused, with the destination named | discarded with a count when replacing an open chat | discarded when the chat ends. Home's landing prompt has no queue |
 | Mode | the configured starting mode (unchanged) | the configured starting mode (unchanged) | the configured starting mode | as the chat |
 | OS confinement | the process's cached state; the unavailable notice is said once per session | the same | detected in the new process | as the chat |
 
@@ -1307,7 +1266,7 @@ The ids this section cites and does not define elsewhere. Each is the smallest c
 | `OD-CS4` | What are the words of the reviewer's clause in the `auto` effect? | `A second model may approve unfamiliar commands that would otherwise ask.`, present only where the reviewer can act |
 | `OD-CS5` | What are the closed words of the `/mode` risk rows (D101)? | The three `Risk:` rows of §4 |
 
-`OD-C`, `OD-E` and `OD-Q1` to `OD-Q5` are defined in [mvp-5.md §7.2](../../roadmap/phases/mvp-5.md#72-open-decisions) and [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md); `OD-I1` in [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md); `OD-N7` and `OD-U4-5` in [notes.md](notes.md) and [unit 4](../../roadmap/phases/mvp-5/unit-4-notes.md); `OD-U6-16` in [unit 6](../../roadmap/phases/mvp-5/unit-6-undo.md); `OD-U9-11` in [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md).
+The queue decisions and pending terminal evidence are recorded in [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md#10-keys-and-evidence). See [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) for `OD-I1`, [notes.md](notes.md) and [unit 4](../../roadmap/phases/mvp-5/unit-4-notes.md) for `OD-N7` and `OD-U4-5`, [unit 6](../../roadmap/phases/mvp-5/unit-6-undo.md) for `OD-U6-16` and [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) for `OD-U9-11`.
 
 ### 10. Pins (tests the build must carry)
 
@@ -1318,9 +1277,9 @@ The ids this section cites and does not define elsewhere. Each is the smallest c
 5. The notice table: each row appears once at its trigger (the first-change undo notice once per session; the Notes teaching notice once ever; the no-project notice once per build; the `Kept confined` notice once per refused offer; the four reviewer notices once per session or chat as their rows say), none appears on a quiet build, each interactive notice names a file only by the sanitised relative path, and `/undo`'s own result and `/remember`'s are no transcript line.
 6. The `auto` mode text is exactly the table of §4 (active replaces the base sentence; unavailable appends the clause; off and unknown change nothing), in the popup, the notification, the confirmation and the typed list; the reviewer clause appears only with `on` and only where the reviewer can act (not with confinement active); the risk rows of §4 appear in the `full` view only, one per active exposure, in that order, and the short notification never carries one; no status segment shows confinement or the reviewer.
 7. `/undo`: opens only at idle; the scope line is verbatim; the first covered change of a session shows the teaching notice once; a changed file is kept and never overwritten; a revert of turn *k* includes every later turn; a revert is a write (the write epoch advances, a remembered command asks again); the transcript gains no line and the event carries no file name or content.
-8. The queue: 8 messages at most, the ninth refused with `Queue is full (8) · send or edit one first`; `/`- and `!`-lines refused with their sentence; each message is its own turn; the release table row by row, the paused-queue row and the steer-while-paused row included; an error, abort, turn limit or checkpoint stop pauses it; `Esc` and the first `Ctrl+C` pause it before the abort is signalled; `Alt+Enter` acts on the draft only, never releases, reorders, clears or un-pauses the queue, and a held key sends once; a queue paused by `Esc` stays paused after a steer and resumes only by `Enter` on the empty prompt.
-9. **A card is never answered by queued or typed-ahead text:** with each card kind open, a held or typed key and `Alt+Enter` change no guard outcome, the draft and the queue survive byte for byte, and no text enters the queue; a release is no evidence and resets no guard; the question card waits out typing. A mutation that routes typed text to a card turns a test red.
+8. The queue pins each capacity refusal, attachment-selection rule and release-table row. Exercise clean eligibility consumed once, an errorless abort, stop before card settlement, shell interruption, an already-paused queue, failure of a steer read with no automatic retry and armed-second-press priority after work settles. [Unit 7 test plan](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md#6-test-plan)
+9. In both hosts every delivered key and paste is recorded before routing. Exercise each card kind, popup and native prompt with typing and paste, plus the question's sliding wait, frame settle and own-answer path. The composer and queue retain their bytes while a card owns the keyboard. A release changes no guard. [Unit 7 test plan](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md#6-test-plan)
 10. The boundary table, cell by cell, for the approval cache, the active set, the undo index and the queue.
-11. `chat-keys.test.ts` presses `queue`, `sendNow` and `queueRecall` on a mounted chat and checks each does what its verb says; the `interrupt` verb says the ladder; a verb names no key; the implementation matches the one key table of [surface-language.md](surface-language.md#8-glyphs-and-keys) (this page holds no copy of it).
+11. `chat-keys.test.ts` presses the implemented queue keys on a mounted chat in their live states and checks the host return wording in the `interrupt` help. The implementation matches the [canonical queue key table](surface-language.md#8-glyphs-and-keys).
 12. The reviewer: the suffix `· reviewed` appears only on a reviewer pass; an abstention shows the normal card with `reviewer_abstained` and says nothing else; `off` and `shadow` change no card; no new command, flag or status segment exists for it; the session-start notice appears only with the reviewer `on` (with `They run unconfined here.` only where confinement is unavailable), the first-approval notice once per session, and each is a closed string; the `/mode` risk rows appear exactly as the table of §4 says and never carry a meaning in colour alone.
 13. A model-saved note shows its whole summary in the `saved note` line and its quote as `from your words:` in `/notes`; a global proposal reaches the inbox, never the store directly.

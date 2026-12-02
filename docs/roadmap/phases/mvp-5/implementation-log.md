@@ -2283,3 +2283,13 @@ the bounded diagnostic remains available if it recurs.
 The [activation entry](../../deferred-tasks.md#mvp-5-unit-8-platform-activation)
 retains the work before any profile is enabled. Unit 7 follows under
 ADR-0157.
+
+### U7 design acceptance
+
+The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)
+and proceeding with [Unit 7](unit-7-input-and-entry.md) on 2026-12-02 after addressing three
+design reviews. The accepted plan records single-use clean-turn evidence, input ownership
+in both chat hosts, attachment identity at release, the existing interrupt arm priority,
+auto-mode disclosure and print's headless read-only floor. The CLI reference owns option
+grammar and model diagnostics. The terminal shortcut and take-back evidence are captured
+during implementation. No new ADR or runtime dependency is required by the reviewed design.
