@@ -533,6 +533,72 @@ describe('session confinement admission', () => {
     expect(startFailed).not.toHaveBeenCalled();
   });
 
+  it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
+    'preserves exit codes, output limits and independent scratch writes under real Seatbelt',
+    async () => {
+      provider = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
+      await expect(provider.detect()).resolves.toMatchObject({
+        kind: 'active',
+        mechanism: 'seatbelt',
+      });
+      const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: provider });
+      const signal = AbortSignal.timeout(25_000);
+      const dispatch = async (script: string, args: string[] = []) => {
+        const command = await host.prepareCommand?.(
+          process.execPath,
+          ['-e', script, ...args],
+          {},
+          { timeoutMs: 15_000 },
+          signal,
+        );
+        if (command === undefined) throw new Error('Expected prepared lifecycle command.');
+        return command.dispatch(signal, { kind: 'require' });
+      };
+      // P08: A real program exit is distinct from a wrapper failure, even at 126 and 127.
+      for (const code of [0, 1, 2, 126, 127, 137]) {
+        await expect(
+          dispatch('process.exit(Number(process.argv[1]))', [String(code)]),
+        ).resolves.toMatchObject({ exitCode: code });
+      }
+      // P07: Drain the stream while bounding the retained result to the default cap.
+      const output = await dispatch(`
+        const data = Buffer.alloc(1024 * 1024, 'x');
+        let remaining = 100;
+        function write() {
+          while (remaining > 0) {
+            remaining -= 1;
+            if (!process.stdout.write(data)) return process.stdout.once('drain', write);
+          }
+        }
+        write();
+      `);
+      expect(output.exitCode).toBe(0);
+      const truncation = '\n…[output truncated at 1048576 bytes]';
+      expect(output.stdout.length).toBe(1024 * 1024 + truncation.length);
+      expect(output.stdout.endsWith(truncation)).toBe(true);
+
+      // P10: Sixteen overlapping commands each write and read their own fixture in scratch.
+      const calls = Array.from({ length: 16 }, (_, index) =>
+        dispatch(
+          `const fs = require('node:fs');
+           const token = process.argv[1];
+           const fixture = require('node:path').join(require('node:os').tmpdir(), 'fixture-' + token);
+           fs.writeFileSync(fixture, token, { flag: 'wx' });
+           process.stdout.write(fs.readFileSync(fixture, 'utf8'));`,
+          [String(index)],
+        ),
+      );
+      const outcomes = await Promise.allSettled(calls);
+      for (const [index, outcome] of outcomes.entries()) {
+        expect(outcome).toMatchObject({
+          status: 'fulfilled',
+          value: { exitCode: 0, stdout: String(index) },
+        });
+      }
+    },
+    30_000,
+  );
+
   it.skipIf(process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
     'verifies the real candidate or the expected unsupported runner state',
     async () => {

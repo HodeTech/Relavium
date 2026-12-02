@@ -2284,6 +2284,59 @@ The [activation entry](../../deferred-tasks.md#mvp-5-unit-8-platform-activation)
 retains the work before any profile is enabled. Unit 7 follows under
 ADR-0157.
 
+### U8 activation evidence
+
+The maintainer reopened platform activation on 2026-12-03. The local checks
+used the production source at `d913c8d3` with the updated evidence tests.
+The diagnostic reports continue to leave production qualification to
+[ADR-0168](../../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md).
+
+**macOS 27.0.1 ARM64, build 26A434, Darwin 27.0.0, Node 24.22.3.**
+Three complete warm timing runs measured both the native child interval
+from spawn to stdio close and the prepared command through result. Each run
+used 200 interleaved pairs for `/usr/bin/true` and `node -e 0`, and 40 for
+stock Git. The Git preparation probes contribute to dispatch time.
+
+| Run | `true` child p95 added | `true` dispatch p95 added | Node child p95 added | Stock Git child p95 added |
+|---|---:|---:|---:|---:|
+| 1 | 8.39 ms | 8.53 ms | 9.60 ms | 4.65 ms |
+| 2 | 8.20 ms | 8.32 ms | 10.15 ms | 4.91 ms |
+| 3 | 8.41 ms | 8.51 ms | 9.20 ms | 4.46 ms |
+
+Twenty fresh test processes each waited five seconds before the probe and
+first workload. Detection took 74.33 ms at the median and 88.20 ms at p95.
+The first workload's child interval had a median of 10.41 ms in the first
+ten processes. Five local workload laps matched 19 of 20 rows in every
+lap after supplying the installed Clippy toolchain. V18 (stock Make)
+produced the expected refusal before launch when the test declined the
+one-time release. The ratios of summed confined to direct workload durations
+ranged from 0.956 to 1.042.
+
+The focused run passed 140 cases with four platform or profile skips.
+The real Seatbelt lifecycle checks preserved six exit codes, retained the
+1 MiB output limit when the child emitted 100 MiB, and completed 16
+concurrent scratch writes and reads. The isolated macOS preflight passed
+all six checks. On the same host the integrated candidate returned
+`nested-sandbox` in 51.48 ms inside an existing Seatbelt session. The
+production provider returned `qualification-pending` in 0.15 ms, and
+the compiled Home's `/doctor` listed the Confinement warning in a fresh
+operator home. The default OrbStack container (Debian 13 ARM64, bubblewrap
+0.12.0) returned
+`userns-denied` in the isolated preflight.
+
+With the installed Node 22.23.1 workspace dependencies, lint, typecheck and
+tests passed 24 of 24 tasks, with 30,429 CLI tests passed and 56 skipped.
+The workspace build passed all six tasks. The workflow passed `actionlint`.
+
+The advisory workflow now records child and dispatch intervals and fresh
+process samples for each hosted macOS runner. The prior hosted result,
+[46829907135](https://github.com/HodeTech/Relavium/actions/runs/46829907135),
+predates these checks. The full containment and lifecycle corpora, the
+required negative environment checks, and three complete same-tree hosted
+matrix runs are still due. Linux still needs a supported profile with
+passing workload compatibility and overhead. The production qualification
+list is empty under ADR-0168.
+
 ### U7 design acceptance
 
 The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)

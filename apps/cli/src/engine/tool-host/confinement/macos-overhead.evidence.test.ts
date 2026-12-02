@@ -1,11 +1,16 @@
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { release, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { expect, it } from 'vitest';
+import { setTimeout as delay } from 'node:timers/promises';
+import { expect, it, vi } from 'vitest';
 
 import { createNodeProcessCapability } from '../process.js';
 import { createSessionConfinement } from './provider.js';
+
+vi.mock('node:child_process', { spy: true });
+const native = await vi.importActual<typeof import('node:child_process')>('node:child_process');
 
 const targets = [
   { name: 'true', executable: '/usr/bin/true', args: [], warmups: 20, pairs: 200 },
@@ -25,9 +30,16 @@ function distribution(values: readonly number[]) {
   };
 }
 
-it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_TIMING'] !== '1')(
-  'records interleaved warm Seatbelt dispatch overhead',
+const timingMode = process.env['RELAVIUM_CONFINEMENT_TIMING'];
+const fresh = timingMode === 'fresh';
+
+it.skipIf(process.platform !== 'darwin' || (timingMode !== '1' && !fresh))(
+  'records Seatbelt child and dispatch overhead',
   async () => {
+    const build = execFileSync('/usr/bin/sw_vers', ['-buildVersion'], {
+      encoding: 'utf8',
+      timeout: 5_000,
+    }).trim();
     const root = await realpath(await mkdtemp(join(tmpdir(), 'relavium-macos-overhead-')));
     const workspace = join(root, 'workspace');
     const home = join(root, 'home');
@@ -38,6 +50,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_TIM
     let complete = false;
     try {
       await Promise.all([mkdir(workspace), mkdir(home)]);
+      if (fresh) await delay(5_000, undefined, { signal });
       const detectionStart = performance.now();
       const state = await confinement.detect();
       initialDetectionMs = performance.now() - detectionStart;
@@ -55,9 +68,28 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_TIM
             signal,
           );
           if (command === undefined) throw new Error('Expected a prepared timing command.');
+          const observedSpawn = vi.mocked(spawn);
+          let childCount = 0;
+          let childMs: number | undefined;
+          observedSpawn.mockClear();
+          observedSpawn.mockImplementation((executable, args, options) => {
+            // The process host sets both options for workload launches. Provider probes
+            // (including developer tool selection for Git) remain in dispatch timing.
+            if (options?.shell !== false || options.windowsHide !== true)
+              return native.spawn(executable, args, options);
+            childCount += 1;
+            const started = performance.now();
+            const child = native.spawn(executable, args, options);
+            child.once('close', () => {
+              childMs = performance.now() - started;
+            });
+            return child;
+          });
           const start = performance.now();
           const result = await command.dispatch(signal, { kind });
-          const elapsed = performance.now() - start;
+          const dispatchMs = performance.now() - start;
+          expect(childCount, `${target.name}/${kind} workload children`).toBe(1);
+          if (childMs === undefined) throw new Error('The measured child did not close.');
           expect(result, `${target.name}/${kind}`).toMatchObject({
             exitCode: 0,
             stderr: '',
@@ -66,29 +98,47 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_TIM
           else expect(result.stdout).toBe('');
           stdout ??= result.stdout;
           expect(result.stdout).toBe(stdout);
-          return elapsed;
+          return { dispatchMs, childMs };
         };
-        const firstDispatchMs = await sample('require');
-        const differences = [];
+        const firstConfined = await sample('require');
+        if (fresh) {
+          rows.push({
+            target: target.name,
+            firstDispatchMs: firstConfined.dispatchMs,
+            firstChildMs: firstConfined.childMs,
+          });
+          break;
+        }
+        const dispatchDifferences = [];
+        const childDifferences = [];
         for (let index = 0; index < target.warmups + target.pairs; index += 1) {
           const directFirst = index % 2 === 0;
           const first = await sample(directFirst ? 'release' : 'require');
           const second = await sample(directFirst ? 'require' : 'release');
-          if (index >= target.warmups)
-            differences.push(directFirst ? second - first : first - second);
+          if (index >= target.warmups) {
+            const direct = directFirst ? first : second;
+            const confined = directFirst ? second : first;
+            dispatchDifferences.push(confined.dispatchMs - direct.dispatchMs);
+            childDifferences.push(confined.childMs - direct.childMs);
+          }
         }
         rows.push({
           target: target.name,
           warmups: target.warmups,
-          firstDispatchMs,
-          addedWarm: distribution(differences),
+          firstDispatchMs: firstConfined.dispatchMs,
+          firstChildMs: firstConfined.childMs,
+          addedWarm: distribution(dispatchDifferences),
+          addedWarmChild: distribution(childDifferences),
         });
       }
       complete = true;
     } finally {
+      vi.mocked(spawn).mockReset();
       const report = {
-        kind: 'warm-seatbelt-dispatch',
+        kind: fresh ? 'fresh-seatbelt' : 'warm-seatbelt-dispatch',
         interval: 'prepared dispatch through result',
+        childInterval: 'native spawn call through child and stdio close',
+        build,
         kernel: release(),
         arch: process.arch,
         node: process.version,
