@@ -223,21 +223,7 @@ export function loadResolvedConfig(options: LoadConfigOptions): LoadedConfig {
     selfHealMode: options.configPath === undefined,
   });
 
-  const projectConfigDir = findProjectConfigDir(options.cwd, home);
-  let workspace: ProjectConfig | undefined;
-  let project: ProjectConfig | undefined;
-  if (projectConfigDir !== undefined) {
-    workspace = loadConfigFile<ProjectConfig>(
-      join(projectConfigDir, 'workspace.toml'),
-      ProjectConfigSchema,
-      { projectLayer: true, home },
-    );
-    project = loadConfigFile<ProjectConfig>(
-      join(projectConfigDir, 'project.toml'),
-      ProjectConfigSchema,
-      { projectLayer: true, home },
-    );
-  }
+  const { projectConfigDir, workspace, project } = loadRepositoryConfig(options.cwd, home);
 
   return {
     hasRepositoryChatModel:
@@ -247,6 +233,23 @@ export function loadResolvedConfig(options: LoadConfigOptions): LoadedConfig {
     globalConfigPath: globalFile,
     projectConfigDir,
     homeDir: home,
+  };
+}
+
+/** Read repository layers for config resolution and prospective preference writes. */
+export function loadRepositoryConfig(cwd: string, home: string) {
+  const projectConfigDir = findProjectConfigDir(cwd, home);
+  if (projectConfigDir === undefined)
+    return { projectConfigDir, workspace: undefined, project: undefined };
+  const read = (name: string): ProjectConfig | undefined =>
+    loadConfigFile<ProjectConfig>(join(projectConfigDir, name), ProjectConfigSchema, {
+      projectLayer: true,
+      home,
+    });
+  return {
+    projectConfigDir,
+    workspace: read('workspace.toml'),
+    project: read('project.toml'),
   };
 }
 

@@ -228,9 +228,9 @@ alt_screen = true                  # ADR-0068 §e (2.6.F): the full-screen alter
 mouse = true                       # ADR-0068 §e (2.6.F Step 5e): terminal mouse reporting (DECSET 1002+1006) INSIDE the full-screen renderer — what makes the wheel scroll the transcript and what lets Relavium run its OWN click-drag selection (Step 6). DEFAULT ON. Set `false` (or pass `--no-mouse`) to turn it off durably: the wheel stops scrolling (PgUp/PgDn + Ctrl+Home/Ctrl+End still page), in-app selection and copy-on-select go with it, and the emulator's native click-drag SELECTION works again without a modifier. The `--no-mouse` flag overrides this key. Ignored outside the alt screen — the inline renderer never enables mouse reporting. See [accessibility.md](../cli/accessibility.md).
 show_banner = true                 # ADR-0068 (2.6.F Step 5g), meaning revised by ADR-0146 §1 and §3 (MVP-11 unit 7, maintainer 2026-11-26): the landing's block — the wordmark, the rail and its taglines — on page 1 of the Home. `true` or ABSENT ⇒ the block, always: page 1 is the landing in BOTH states of the Home (nothing to continue, or something to continue behind `↓`). `false` ⇒ the one-line spaced wordmark (`R  E  L  A  V  I  U  M`) in its place, whatever the Home holds. (Before MVP-11 an ABSENT key showed the banner only while the Home was empty, and `false` meant never.) The block's rail draws its plain ASCII form whenever colour is off (`NO_COLOR` / `--no-color`). Cosmetic: it gates no feature.
 copy_on_select = true              # ADR-0068 §e (2.6.F Step 6e): releasing a mouse drag writes the selection to the system clipboard over OSC 52. DEFAULT ON. Set `false` to keep the highlight while never touching the clipboard — a stray drag then cannot clobber what you copied elsewhere. There is no flag: `--no-mouse` already removes the gesture. Meaningless without `mouse`, and IGNORED when it is off. `/copy` copies the whole transcript on demand regardless. OSC 52 has no acknowledgement, so a copy is attempted, never confirmed — see [accessibility.md](../cli/accessibility.md) for the tmux and VS Code Remote SSH caveats.
-max_turns = 50                     # ADR-0136 §1: the operator's BASE for the four chat limits — what a repository's [chat] values may not exceed. Hand-edited (no typed writer); each is bounded (see "Chat limits" below). Absent ⇒ the published default.
-max_tool_turns = 16                # tool rounds in a turn where NOBODY can answer (plain, --json): a hard stop. 1–256.
-checkpoint_tool_turns = 32         # tool rounds per interval where a PERSON can answer: the turn pauses and asks to continue. 1–256.
+max_turns = 50                     # optional example: maximum user turns in a chat session. Off when omitted from every applicable layer.
+max_tool_turns = 16                # optional example: cumulative tool rounds per task. 1–256.
+checkpoint_tool_turns = 32         # optional example: prompts at this tool-round interval in an interactive chat. 1–256.
 max_tool_corrections = 3           # consecutive no-progress rounds a turn tolerates (ADR-0131). 0–10.
 
 [[mcp_servers]]                    # repeatable — an agent references one by name via `ref:` (ADR-0052 §5)
@@ -330,9 +330,9 @@ default_provider = "anthropic"     # ADR-0059: the provider serving [chat].defau
 reasoning_effort = "medium"        # ADR-0066: reasoning-effort tier baked onto the DEFAULT chat agent — off | low | medium | high | max; absent ⇒ no reasoning control (the provider default). Ignored on a model without a controllable reasoning tier.
 fs_scope = "sandboxed"             # SAME tier enum as [defaults].fs_scope above (not re-listed here)
 extra_roots = ["../shared"]         # OPTIONAL narrowing selector for invocation grants; project/workspace only — see Chat filesystem root selectors
-max_turns = 50                     # hard session TURN cap → SessionDeps.maxTurns (DoS fail-safe; absent ⇒ 50; an integer 1–1000, anything else is rejected, never clamped) — DISTINCT from max_messages. A repository may only LOWER it (see "Chat limits").
-max_tool_turns = 16                # ADR-0136: hard stop where NOBODY can answer; see "Chat limits" for bounds; lower-only in a repository layer
-checkpoint_tool_turns = 32         # ADR-0136: checkpoint interval where a PERSON can answer (the turn asks to continue — the standalone chat and the Home's chat only); lower-only in a repository layer
+max_turns = 50                     # optional example: hard session turn cap. 1–1000.
+max_tool_turns = 16                # optional example: hard tool-round stop per task. 1–256.
+checkpoint_tool_turns = 32         # optional example: interactive continue checkpoint interval. 1–256.
 max_tool_corrections = 3           # ADR-0131/0136: consecutive no-progress rounds tolerated; 0–10; lower-only in a repository layer
 max_messages = 200                 # history-trim threshold — consumed by `/trim` + auto-compaction (ADR-0062); older turns trimmed/summarized
 auto_compact = true                # ADR-0096: permit measured next-request compaction when memory is omitted (absent ⇒ true)
@@ -378,7 +378,7 @@ allowed_command_globs = []         # opt-in glob form of the command allowlist (
 > a chat surface over the **one** command allowlist, never a chat-specific fork of it. Session history persists
 > in the existing `history.db` — there is no separate `sessions.db`. A chat session may carry its own **pre-egress cost cap** (`max_cost_microcents` + `on_exceed`), enforced by the **same** governor as a workflow `budget` ([ADR-0028](../../decisions/0028-workflow-resource-governance.md)) — so an open-ended chat that loops on tool calls fails safe, and "both entry points inherit resource governance" holds literally.
 >
-> `max_turns` is the surface-mapped form of the engine **hard turn cap** (`SessionDeps.maxTurns`, [agent-session-spec.md](agent-session-spec.md#hard-turn-cap)) — a finite DoS fail-safe (default **50**; absent ⇒ that default; an integer from 1 to 1,000, so `0` and an unbounded value are rejected at the config layer and never reach the engine — see [Chat limits](#chat-limits)). It is **distinct** from `max_messages` (a history-**trim** threshold that *silently continues*) and the within-turn tool-round limits: a `sendMessage` past `max_turns` ends **loudly** (`session:turn_completed` with `error.code: 'turn_limit'`, no egress).
+> `max_turns` can set an optional engine [session turn cap](agent-session-spec.md#hard-turn-cap). `max_messages` configures history trimming. See [Chat limits](#chat-limits) for precedence and validation.
 >
 > `max_messages` (revived in 2.5.F) is the message-unit bound `/trim` enforces (keep a user boundary, no LLM call) and the deterministic fallback if an ordinary after-turn summarisation fails. The bound agent's [memory policy](agent-yaml-spec.md#conversational-memory) controls request selection and compaction permission; `auto_compact` governs permission only when that policy is omitted. `auto_compact` absent ⇒ enabled. `compact_threshold` (default `0.8`, a fraction in (0, 1]) compares the measured projected next request with the first attemptable entry's authoritative window, at pre-send and after-turn entry points. Automatic compaction/recovery skips unknown/custom windows and self-managed context providers. Manual compaction follows the disclosed bounded best-effort rule for an unknown window. Summariser input-plus-output fits every known attemptable candidate, with at most four atomically installed passes. Budget refusal never trims: idle operations report it separately; active pre-send/recovery settles the turn with `budget_exceeded`. Ordinary pre-send failure sends the original request and suppresses recovery. The canonical operation contract is [agent-session-spec.md](agent-session-spec.md#measured-compaction-and-one-shot-recovery).
 >
@@ -390,20 +390,40 @@ allowed_command_globs = []         # opt-in glob form of the command allowlist (
 
 ### Chat limits
 
-Four limits bound a chat session ([ADR-0136](../../decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md) §1). Each is an integer inside published bounds, which are data in `@relavium/shared` (`CHAT_LIMITS`) that the schema and the engine's session admission read and this table mirrors; a value outside its bounds is a **rejection that names the key**, never a clamp.
+[ADR-0171](../../decisions/0171-agent-turn-limits-are-opt-in.md) makes the session
+and tool-round count controls opt-in.
 
 | Key | Meaning | Default | Bounds |
 |---|---|---|---|
-| `checkpoint_tool_turns` | Tool rounds per interval **where a person can answer**: the turn pauses before the next round and asks whether to continue | 32 | 1 to 256 |
-| `max_tool_turns` | Tool rounds in a turn **where nobody can answer** (plain, `--json`): a hard stop with `turn_limit` | 16 | 1 to 256 |
-| `max_tool_corrections` | Consecutive rounds in which no call ran to a result that a turn tolerates ([ADR-0131](../../decisions/0131-a-round-that-made-progress-resets-the-correction-budget.md)): with 3 the fourth consecutive failing round ends the turn | 3 | 0 to 10 |
-| `max_turns` | Turns per session | 50 | 1 to 1,000 |
+| `max_turns` | User turns per chat session | Off | 1 to 1,000 |
+| `max_tool_turns` | Cumulative tool rounds per task | Off | 1 to 256 |
+| `checkpoint_tool_turns` | Tool rounds between continue cards in interactive chat | Off | 1 to 256 |
+| `max_tool_corrections` | Consecutive no-progress rounds a turn tolerates ([ADR-0131](../../decisions/0131-a-round-that-made-progress-resets-the-correction-budget.md)) | 3 | 0 to 10 |
 
-- **Where they are set.** The operator's base is the same four keys in the global `[preferences]` table (hand-edited; no typed writer, no global `[chat]` table). A repository layer (`[chat]` in a project or workspace file) may only **lower** a value: a value above the operator's base (or, with none, above the default) is a **hard error** (`invalid_invocation`, exit `2`) naming the layer (`project` or `workspace`, not a file path: the resolver sees parsed configs), the key, the value and the limit — checked for every layer, even one a higher-precedence layer shadows. No compatibility path exists for a repository that already set a larger value (the product has no deployed users to migrate, [ADR-0136](../../decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md)); raise the limit under `[preferences]` or lower the repository's. A larger `checkpoint_tool_turns` is a prompt a cloned repository would remove; the rule is the one that already applies to the starting mode.
-- **Resolution.** Project, else workspace, else the operator's value, else the published default. The workflow agent loop and a one-shot `agent run` do not read the tool-round and correction limits and keep the engine's defaults (16 rounds, 3 corrections); a one-shot has a single turn, so `max_turns` is moot.
-- **When it is checked.** The lower-only rule is applied when configuration is resolved, so a repository value above the operator's base stops every command that loads configuration (`run`, `status`, `agent run` included), not only chat — the same strict-config behaviour the starting-mode rule has. Raise the limit under `[preferences]` in your own global config, or lower the repository's.
-- **Where each applies.** The standalone chat and the Home's chat wire the checkpoint card ([chat-session.md](../cli/chat-session.md#the-continue-checkpoint--mvp-4-adr-0136)): the turn pauses every `checkpoint_tool_turns` rounds and asks, and `max_tool_turns` is not the stop there (it still sizes the budget quote). The plain and `--json` chat drivers wire no hook, so `max_tool_turns` is their hard stop and `checkpoint_tool_turns` is resolved and unused. `agent run` and workflow nodes read **none** of the chat keys: they wire no hook and keep the engine's own defaults (16 tool rounds, 3 corrections), which are their hard stop; `[chat].max_tool_turns` never reaches them.
-- **The absolute backstop.** Whatever is set, one turn dispatches at most 256 tool rounds ([agent-session-spec.md](agent-session-spec.md#within-turn-limits-and-the-checkpoint)).
+Set operator values in the global `[preferences]` table. Repository `[chat]`
+values resolve per key, first from project, then workspace, then the operator.
+When the operator sets a value, both repository layers must stay at or
+below it. An absent operator count limit lets either layer opt in within
+the published range. The correction setting retains its base of 3 when
+the operator omits it. Invalid integers and values above the effective
+operator bound are configuration errors.
+
+A chat combines its resolved count limits with any [authored agent
+limits](agent-yaml-spec.md#turn-limits). The lower value applies when both set the
+same count. On a saved chat the agent values come from its frozen snapshot.
+Plain and JSON chat apply a tool-round cap when configured. Standalone and
+Home interactive chats can also ask at an enabled checkpoint interval. A
+configured hard cap takes priority. One-shot `agent run` and workflow agent
+nodes use the authored tool-round limit and retain the engine's correction
+policy.
+
+The `/settings` integration edits global operator preferences. Off removes
+the selected preference, allowing any repository or agent value to apply.
+The editor shows each allowed range and can display a recommended value when
+enabling a setting. Settings take effect after config reload for a new or
+reopened session. An invocation's `--config` selects the operator file for both
+reading and writing. Settings use the existing atomic global-config
+publication and visible rewrite disclosure.
 
 ### Chat filesystem root selectors
 

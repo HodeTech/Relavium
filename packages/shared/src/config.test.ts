@@ -492,10 +492,10 @@ describe('config schemas', () => {
 
   it('publishes the limits as data the schema reads (one source for loader, engine and docs)', () => {
     expect(CHAT_LIMITS).toEqual({
-      checkpoint_tool_turns: { min: 1, max: 256, default: 32 },
-      max_tool_turns: { min: 1, max: 256, default: 16 },
+      checkpoint_tool_turns: { min: 1, max: 256, default: undefined, suggested: 32 },
+      max_tool_turns: { min: 1, max: 256, default: undefined, suggested: 16 },
       max_tool_corrections: { min: 0, max: 10, default: 3 },
-      max_turns: { min: 1, max: 1000, default: 50 },
+      max_turns: { min: 1, max: 1000, default: undefined, suggested: 50 },
     });
     expect(isChatLimitInBounds('max_turns', 1000)).toBe(true);
     expect(isChatLimitInBounds('max_turns', 1001)).toBe(false);

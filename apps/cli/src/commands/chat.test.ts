@@ -4684,15 +4684,26 @@ describe('chatResumeCommand (2.N)', () => {
     writeFileSync(join(cwd, '.relavium', 'project.toml'), '[chat]\nmax_turns = 1\n');
     const { d, err } = resumeDeps([], [], store);
     await chatResumeCommand({ sessionId: 'id-0' }, { ...d, global: { ...d.global, json: false } });
-    expect(err()).toContain('new turns will be refused');
+    expect(err()).toContain('New turns will be refused');
   });
 
-  it('does NOT warn when resuming a session below the (default) turn cap', async () => {
+  it('resumes past the former 50-turn cap without a configured limit', async () => {
     const store = createSessionStore(client.db);
-    await chatCommand({ agent: undefined }, freshDeps(['t1', '/exit'], [textTurn('a')], store));
-    const { d, err } = resumeDeps([], [], store);
+    const prompts = Array.from({ length: 50 }, (_, index) => `turn ${index + 1}`);
+    await chatCommand(
+      { agent: undefined },
+      freshDeps(
+        [...prompts, '/exit'],
+        prompts.map(() => textTurn('a')),
+        store,
+      ),
+    );
+    const { d, err } = resumeDeps(['turn 51', '/exit'], [textTurn('continued')], store);
     await chatResumeCommand({ sessionId: 'id-0' }, d);
-    expect(err()).not.toContain('new turns will be refused'); // 1 turn ≪ default cap 50
+    expect(err()).not.toContain('New turns will be refused');
+    expect(
+      store.loadFull('id-0')?.messages.filter((message) => message.role === 'user'),
+    ).toHaveLength(51);
   });
 
   it('seeds the view header (model · cost · prior turns) and the resume intro from the reconstructed state', async () => {

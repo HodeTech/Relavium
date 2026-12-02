@@ -13,10 +13,14 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import {
+  CHAT_LIMITS,
   GlobalConfigSchema,
+  OPTIONAL_TURN_LIMIT_KEYS,
+  isChatLimitInBounds,
   type ChatMode,
   type GlobalConfig,
   type LlmProviderId,
+  type OptionalTurnLimitKey,
   type ReasoningEffort,
 } from '@relavium/shared';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
@@ -25,8 +29,9 @@ import type { ZodError } from 'zod';
 import { CliError } from '../process/errors.js';
 
 import { ConfigError } from './errors.js';
-import { formatZodError, loadConfigFile } from './load.js';
+import { formatZodError, loadConfigFile, loadRepositoryConfig } from './load.js';
 import { ensureGlobalConfigDir, globalConfigDir } from './paths.js';
+import { resolveChatLimit } from './resolve.js';
 
 /**
  * The **first on-disk config WRITER** ([ADR-0063](../../../../docs/decisions/0063-cli-config-write-contract.md)) —
@@ -257,6 +262,47 @@ export function prepareChatModeHintShown(
     home,
     targetPath,
     observer,
+  );
+}
+
+/** An integer enables a limit, null removes the operator preference, and omission leaves it alone. */
+export type TurnLimitPreferencePatch = Readonly<
+  Partial<Record<OptionalTurnLimitKey, number | null>>
+>;
+
+/** Prepare one atomic save for the changed rows in the operator's turn-limit settings. */
+export function prepareTurnLimitPreferences(
+  patch: TurnLimitPreferencePatch,
+  options: { readonly cwd: string; readonly home?: string; readonly configPath?: string },
+): PreparedConfigWrite {
+  const keys = OPTIONAL_TURN_LIMIT_KEYS.filter((key) => Object.hasOwn(patch, key));
+  if (keys.length !== Object.keys(patch).length)
+    throw new CliError('invalid_invocation', 'Unknown turn-limit preference.');
+  if (keys.length === 0) return prepareGlobalPreferences({});
+  const home = options.home ?? homedir();
+  return prepareWrite(
+    (existing) => {
+      const preferences = { ...existing.preferences };
+      for (const key of keys) {
+        const value = patch[key];
+        if (value === null) delete preferences[key];
+        else {
+          const { min, max } = CHAT_LIMITS[key];
+          if (typeof value !== 'number' || !isChatLimitInBounds(key, value))
+            throw new CliError(
+              'invalid_invocation',
+              `${key} must be an integer from ${min} to ${max}.`,
+            );
+          preferences[key] = value;
+        }
+      }
+      const { project, workspace } = loadRepositoryConfig(options.cwd, home);
+      for (const key of keys)
+        resolveChatLimit(key, project?.chat, workspace?.chat, { ...existing, preferences });
+      return preferences;
+    },
+    home,
+    options.configPath,
   );
 }
 

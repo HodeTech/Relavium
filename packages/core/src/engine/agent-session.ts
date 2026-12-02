@@ -47,9 +47,11 @@ import {
   supportsRequest,
 } from '@relavium/llm';
 import {
+  CHAT_LIMITS,
   RelaviumError,
   SessionInterruptionSchema,
   createSessionToolCallId,
+  tighterTurnLimit,
   unwiredEffectJournal,
 } from '@relavium/shared';
 
@@ -106,6 +108,7 @@ import { delegateAvailable, type ToolDelegates } from '../tools/delegates.js';
 import {
   AgentTurnError,
   DEFAULT_AGENT_TURN_LIMITS,
+  withAgentTurnLimits,
   captureAgentTurnOutcome,
   prepareAgentTurnRequest,
   type AgentTurnParams,
@@ -148,8 +151,8 @@ function withoutCheckpoint(limits: AgentTurnLimits): AgentTurnLimits {
   };
 }
 
-/** The default hard turn cap when {@link SessionDeps.maxTurns} is omitted — a finite DoS fail-safe. */
-export const DEFAULT_SESSION_MAX_TURNS = 50;
+/** @deprecated A session cap is opt-in (ADR-0171). */
+export const DEFAULT_SESSION_MAX_TURNS: number | undefined = CHAT_LIMITS.max_turns.default;
 
 /** The auto-compaction trigger fraction when {@link SessionDeps.compactThreshold} is omitted (ADR-0062). */
 export const DEFAULT_COMPACT_THRESHOLD = 0.8;
@@ -400,7 +403,7 @@ export interface SessionDeps {
   readonly requiresRequestContext?: () => boolean;
   /** Within-turn tool-loop bounds passed to the turn core (default {@link DEFAULT_AGENT_TURN_LIMITS}). */
   readonly limits?: AgentTurnLimits;
-  /** The session hard turn cap (default {@link DEFAULT_SESSION_MAX_TURNS}); absent ⇒ the default. An integer 1 to 1,000: a value outside the bounds (0 included) is refused at construction, never clamped (ADR-0136 §1). */
+  /** Optional session turn cap (ADR-0171). An agent can tighten it within the published bounds. */
   readonly maxTurns?: number;
   /** Pre-egress budget hook (default no-op; 1.AC fills it — ADR-0028). */
   readonly preEgress?: PreEgressHook;
@@ -638,7 +641,7 @@ export class AgentSession {
   readonly #automaticCompactionAllowed: boolean;
   readonly #context: SessionContext;
   readonly #deps: SessionDeps;
-  readonly #maxTurns: number;
+  readonly #maxTurns: number | undefined;
   readonly #limits: AgentTurnLimits;
 
   /** The in-memory conversation (in-flight `ContentPart` form); the turn core copies it, never mutates it. */
@@ -777,16 +780,23 @@ export class AgentSession {
     // rejection naming the field. A resume re-reads the same host configuration, not a frozen agent file, so it admits
     // them too — a bad limit is the host's to fix, and nothing persisted depends on it.
     const turnLimitIssues: GraphIssue[] = [];
-    collectTurnLimitIssues(
-      params.deps.limits ?? DEFAULT_AGENT_TURN_LIMITS,
-      params.deps.maxTurns,
-      turnLimitIssues,
-    );
+    const hostLimits = params.deps.limits ?? DEFAULT_AGENT_TURN_LIMITS;
+    collectTurnLimitIssues(hostLimits, params.deps.maxTurns, turnLimitIssues);
+    const agentLimits = params.agent.limits;
+    if (agentLimits !== undefined)
+      collectTurnLimitIssues(
+        {
+          maxToolTurns: agentLimits.max_tool_turns,
+          checkpointToolTurns: agentLimits.checkpoint_tool_turns,
+          maxToolCorrections: CHAT_LIMITS.max_tool_corrections.default,
+        },
+        agentLimits.max_turns,
+        turnLimitIssues,
+      );
     if (turnLimitIssues.length > 0) throw new WorkflowGraphError(turnLimitIssues);
-    const max = params.deps.maxTurns;
-    this.#maxTurns = max ?? DEFAULT_SESSION_MAX_TURNS;
+    this.#maxTurns = tighterTurnLimit(params.deps.maxTurns, agentLimits?.max_turns);
     // A frozen COPY of what was admitted: the host's own object can be changed later, and that must not reach the loop unchecked.
-    this.#limits = Object.freeze({ ...(params.deps.limits ?? DEFAULT_AGENT_TURN_LIMITS) });
+    this.#limits = Object.freeze({ ...withAgentTurnLimits(hostLimits, agentLimits) });
   }
 
   /**
@@ -838,6 +848,10 @@ export class AgentSession {
   /** Index of the next decision within this session, including decisions from a user command. */
   get completedTurnCount(): number {
     return this.#turnCount;
+  }
+
+  get maxTurns(): number | undefined {
+    return this.#maxTurns;
   }
 
   /** The one permission gate consumed by every automatic compaction entry point. */
@@ -1173,7 +1187,7 @@ export class AgentSession {
    * caller bails before touching a provider. Returns `false` (turn may proceed) when under the cap.
    */
   #completeIfTurnCapReached(): boolean {
-    if (this.#turnCount < this.#maxTurns) return false;
+    if (this.#maxTurns === undefined || this.#turnCount < this.#maxTurns) return false;
     this.#status = 'idle';
     this.#abort = undefined; // no turn ran — release the armed controller (this early return skips finally)
     this.#emitTurnCompleted(

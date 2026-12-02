@@ -67,6 +67,7 @@ interface Host {
 async function withHome(
   use: (host: Host) => Promise<void>,
   chat: Partial<BuildChatSessionOptions['chat']> = {},
+  replies = [textTurn('first'), textTurn('queued reply')],
 ): Promise<void> {
   const f = invocationFixture();
   const client = createClient(':memory:');
@@ -93,7 +94,7 @@ async function withHome(
       configPath: join(cwd, 'absent-global.toml'),
       verbosity: 'normal',
     },
-    providers: scriptedResolver([textTurn('first'), textTurn('queued reply')]),
+    providers: scriptedResolver(replies),
     now: () => Date.parse('2026-11-25T00:00:00.000Z'),
     uuid: () => `home-paths-${++id}`,
     buildSession: async (options) => {
@@ -221,6 +222,32 @@ it.each([false, true])(
     });
   },
 );
+
+it('releases a single queued turn automatically past the former session cap', async () => {
+  await withHome(
+    async (host) => {
+      await startChat(host);
+      const active = host.props.controller.getSnapshot().session;
+      const built = host.built();
+      if (active === undefined || built === undefined) throw new Error('Expected an active chat');
+      for (let turn = built.session.completedTurnCount; turn < 49; turn += 1)
+        await built.session.sendMessage('earlier turn');
+      expect(built.session.completedTurnCount).toBe(49);
+      expect(queueDraft(active.store, 'prepare the report', [], true)).toBe(true);
+      expect(queueDraft(active.store, 'show only totals', [], true)).toBe(true);
+      await built.session.sendMessage('turn 50');
+      await vi.waitFor(() => {
+        expect(built.session.completedTurnCount).toBe(51);
+        expect(active.store.getSnapshot().queue.items).toHaveLength(0);
+        expect(host.props.controller.getSnapshot().historyEntries).toContain(
+          'prepare the report\n\nshow only totals',
+        );
+      });
+    },
+    {},
+    Array.from({ length: 51 }, () => textTurn('reply')),
+  );
+});
 
 it.each(['turn_limit', 'budget_exceeded'] as const)(
   'retains the whole waiting turn if the real session refuses it with %s',

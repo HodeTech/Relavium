@@ -50,16 +50,11 @@ export interface ResolvedChatConfig {
   readonly fsScope: ChatConfig['fs_scope'];
   /** Optional selectors inside the invocation's independently admitted grants (ADR-0105). */
   readonly extraRoots?: ChatConfig['extra_roots'];
-  /** `[chat].max_turns` — the hard session turn cap → `SessionDeps.maxTurns` (absent ⇒ default 50; an integer 1 to
-   *  1,000 — anything else is rejected at the config layer and again at session admission, never clamped; resolved with
-   *  {@link resolveChatLimit}, so a repository may only lower it); DISTINCT from `maxMessages` (a history-trim
-   *  threshold) and the within-turn tool-round limits. */
+  /** Optional user turn cap for a session (ADR-0171). */
   readonly maxTurns: ChatConfig['max_turns'];
-  /** `[chat].max_tool_turns` — tool rounds in a turn WHERE NOBODY CAN ANSWER (a hard stop; ADR-0136). Absent ⇒ the
-   *  published default (16). Resolved with {@link resolveChatLimit}: a repository layer may only lower it. */
+  /** Optional cumulative tool-round cap for one turn (ADR-0171). */
   readonly maxToolTurns?: ChatConfig['max_tool_turns'] | undefined;
-  /** `[chat].checkpoint_tool_turns` — tool rounds per interval WHERE A PERSON CAN ANSWER: the turn pauses and asks to
-   *  continue (ADR-0136). Absent ⇒ the published default (32). A repository layer may only lower it. */
+  /** Optional tool-round interval for a continue checkpoint in an interactive chat (ADR-0171). */
   readonly checkpointToolTurns?: ChatConfig['checkpoint_tool_turns'] | undefined;
   /** `[chat].max_tool_corrections` — consecutive no-progress rounds a turn tolerates (ADR-0131/0136). Absent ⇒ 3. */
   readonly maxToolCorrections?: ChatConfig['max_tool_corrections'] | undefined;
@@ -263,12 +258,10 @@ function resolveGraceMs(
 }
 
 /**
- * Resolve one chat limit across the layers ([ADR-0136](../../../../docs/decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md) §1).
+ * Resolve one chat limit across the layers (ADR-0171).
  *
- * The operator's base is the global `[preferences]` value, or the published default when there is none. A **repository**
- * layer (project, workspace) may only LOWER it: a larger `checkpoint_tool_turns` is a prompt a cloned repository removes,
- * and the starting-mode rule already says a clone can only tighten a person's protections
- * ([ADR-0116](../../../../docs/decisions/0116-the-built-in-chat-agent-can-edit-and-the-starting-mode-is-configurable.md)).
+ * A repository may set an optional count when the operator leaves it unset.
+ * A configured operator value or the default correction budget sets an upper bound.
  * A value above the base is a loud error naming the layer, the key, the value and the limit, never a clamp, and EVERY
  * supplied value is checked even when a higher-precedence one shadows it (a shadowed breach is still a breach).
  *
@@ -287,7 +280,7 @@ export function resolveChatLimit(
     ['project', project?.[key]],
     ['workspace', workspace?.[key]],
   ] as const) {
-    if (value !== undefined && value > base) {
+    if (base !== undefined && value !== undefined && value > base) {
       throw new CliError(
         'invalid_invocation',
         `[chat].${key} is ${String(value)} in the ${layer} config, above this machine's limit of ${String(base)}. ` +
@@ -305,7 +298,7 @@ export function resolveChatLimit(
  * the `/models` picker (model + its effort sub-step) and the onboarding wizard — so a user's "preferred model /
  * effort everywhere" applies to chat when no project/workspace `[chat]` override wins, mirroring how the workflow
  * default (`resolveConfig.defaultModel`) already reads `[preferences].default_model`. Absent at every layer ⇒
- * all-`undefined` fields, so the chat host falls back to its engine defaults (e.g. `maxTurns` ⇒ `SessionDeps`'s 50).
+ * all-`undefined` fields. The host leaves optional turn limits off (ADR-0171).
  */
 function resolveChat(
   project: ProjectConfig | undefined,

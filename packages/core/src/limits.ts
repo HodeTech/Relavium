@@ -139,17 +139,10 @@ export const ADMISSION_CEILINGS = {
 } as const;
 
 /**
- * The most tool rounds ONE turn may dispatch, whatever any answer, config or host says
- * ([ADR-0136](../../../docs/decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md) §3).
- *
- * A checkpoint lets a person keep a productive turn going; this constant is the number that keeps "finite" true even
- * if they never stop answering "continue". When 256 rounds have been dispatched and the model asks for the 257th the turn
- * ends with `turn_limit` at once, even where a person could answer. One turn therefore makes at most
- * `ABSOLUTE_TOOL_ROUNDS + 1` provider calls and dispatches at most `ABSOLUTE_TOOL_ROUNDS × toolCallsPerResponse` tool
- * calls (4,096). Not configurable on purpose; `CHAT_LIMITS.checkpoint_tool_turns.max` and
- * `CHAT_LIMITS.max_tool_turns.max` equal it, which a test pins.
+ * @deprecated Read the maximum configurable value from `CHAT_LIMITS` instead.
+ * ADR-0171 uses this number as a configuration ceiling.
  */
-export const ABSOLUTE_TOOL_ROUNDS = 256;
+export const ABSOLUTE_TOOL_ROUNDS = CHAT_LIMITS.max_tool_turns.max;
 
 /**
  * The host-supplied turn limits a session admits ([ADR-0136](../../../docs/decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md) §1):
@@ -158,7 +151,7 @@ export const ABSOLUTE_TOOL_ROUNDS = 256;
  */
 export function collectTurnLimitIssues(
   limits: {
-    readonly maxToolTurns: number;
+    readonly maxToolTurns?: number | undefined;
     readonly maxToolCorrections: number;
     readonly checkpointToolTurns?: number | undefined;
   },
@@ -171,8 +164,7 @@ export function collectTurnLimitIssues(
     key: ChatLimitKey,
     required = false,
   ): void => {
-    // An optional field may be absent; a REQUIRED one (`maxToolTurns`, `maxToolCorrections`) may not, or the loop would run on
-    // a limit it does not have. `undefined` fails the bounds check below, which is what makes it an issue.
+    // The no-progress correction budget remains required.
     if (value === undefined && !required) return;
     if (value !== undefined && isChatLimitInBounds(key, value)) return;
     const { min, max } = CHAT_LIMITS[key];
@@ -182,7 +174,7 @@ export function collectTurnLimitIssues(
       kind: 'ceiling_exceeded',
     });
   };
-  check('maxToolTurns', limits.maxToolTurns, 'max_tool_turns', true);
+  check('maxToolTurns', limits.maxToolTurns, 'max_tool_turns');
   check('maxToolCorrections', limits.maxToolCorrections, 'max_tool_corrections', true);
   check('checkpointToolTurns', limits.checkpointToolTurns, 'checkpoint_tool_turns');
   check('maxTurns', maxTurns, 'max_turns');

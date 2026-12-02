@@ -6,7 +6,6 @@ import {
 } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
-import { CliError } from '../process/errors.js';
 import { resolveConfig } from './resolve.js';
 
 describe('resolveConfig', () => {
@@ -202,35 +201,22 @@ describe('resolveConfig', () => {
       },
     );
 
-    it.each(keys)(
-      '%s: a repository value above the default (no operator base) is a loud error, never a clamp',
-      (key, _field, dflt) => {
+    it.each(keys.filter(([key]) => key !== 'max_tool_corrections'))(
+      '%s: a repository may opt in when the operator has no preference',
+      (key, field, previousDefault) => {
         for (const layers of [
-          { project: { chat: { [key]: dflt + 1 } } },
-          { workspace: { chat: { [key]: dflt + 1 } } },
-        ] as const) {
-          expect(() => resolveConfig(layers)).toThrow(
-            new RegExp(
-              `\\[chat\\]\\.${key} is ${dflt + 1} in the (project|workspace) config, above this machine's limit of ${dflt}`,
-            ),
-          );
-        }
-        // It is exit-2 invalid config (a CliError), and the message tells the person where to raise it.
-        const refusal: unknown = (() => {
-          try {
-            resolveConfig({ project: { chat: { [key]: dflt + 1 } } });
-            return undefined;
-          } catch (error) {
-            return error;
-          }
-        })();
-        expect(refusal).toBeInstanceOf(CliError);
-        expect(refusal instanceof CliError ? refusal.code : '').toBe('invalid_invocation');
-        expect(refusal instanceof CliError ? refusal.message : '').toContain(
-          `[preferences] ${key}`,
-        );
+          { project: { chat: { [key]: previousDefault + 1 } } },
+          { workspace: { chat: { [key]: previousDefault + 1 } } },
+        ] as const)
+          expect(resolveConfig(layers).chat[field]).toBe(previousDefault + 1);
       },
     );
+
+    it('keeps the default no-progress correction policy as the repository ceiling', () => {
+      expect(() => resolveConfig({ project: { chat: { max_tool_corrections: 4 } } })).toThrow(
+        "above this machine's limit of 3",
+      );
+    });
 
     it('treats zero as a real value for max_tool_corrections, not as "absent": an operator base of 0, a repository 0 over a workspace value', () => {
       // Zero is legal for this limit only (the first round in which nothing ran ends the turn). A `||` instead of `??` anywhere in

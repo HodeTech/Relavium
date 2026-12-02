@@ -48,7 +48,7 @@ export type AllowanceQuoteContext = QuoteCommon &
         readonly request: LlmRequest;
         readonly inputTokensEstimate: number;
         readonly maxTokensEstimate: number | undefined;
-        readonly maxToolTurns: number;
+        readonly maxToolTurns?: number | undefined;
       }
     | { readonly route: 'generative' }
   );
@@ -87,9 +87,12 @@ export function quoteBudgetAllowance(input: AllowanceQuoteInput): AllowanceQuote
   const inline = shape?.outputModalities?.some((modality) => modality !== 'text') === true;
   let calls = 1;
   if (input.route === 'text') {
-    assertCount(input.maxToolTurns, false);
+    // ADR-0171 preserves the old 17-request quote sizing for uncapped work.
+    // The resulting allowance governs money for this dispatch.
+    const quoteToolRounds = input.maxToolTurns ?? 16;
+    assertCount(quoteToolRounds, false);
     if (!inline && (shape?.tools?.length ?? 0) > 0) {
-      calls = input.maxToolTurns + 1;
+      calls = quoteToolRounds + 1;
       assertCount(calls, true);
     }
   }

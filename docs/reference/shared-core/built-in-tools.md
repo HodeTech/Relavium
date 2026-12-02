@@ -341,7 +341,7 @@ satisfies this by requiring an answer on every question's own acknowledged frame
 
 A skip closes questions for the rest of the turn. That is enforced inside the tool from per-turn state (`skipped`) on the dispatch
 context the session builds once per turn, so every surface behaves alike. There is **no count of cards per turn**: a turn is already
-bounded by the engine (a limit on tool rounds that becomes a checkpoint a person can continue past, [ADR-0136](../../decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md), under an absolute backstop of 256 rounds; 16 calls per response), a call carries up to four questions, and the person holds an instant,
+subject to the session's optional [tool-round controls](../../decisions/0171-agent-turn-limits-are-opt-in.md) and the ceiling of 16 calls per response. A call carries up to four questions, and the person holds an instant,
 turn-wide circuit breaker — `Ctrl+S` ends every further question this turn. A fixed ceiling would only stop a task that genuinely needs more
 answers. These are successful results, so by [ADR-0131](../../decisions/0131-a-round-that-made-progress-resets-the-correction-budget.md)
 §1 each one **resets** the correction budget.

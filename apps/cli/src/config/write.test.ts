@@ -18,6 +18,7 @@ import { ConfigError } from './errors.js';
 import { loadConfigFile } from './load.js';
 import {
   globalConfigPath,
+  prepareTurnLimitPreferences,
   writeFileAtomic,
   writeGlobalDefaultModel,
   writeGlobalPreferences,
@@ -35,6 +36,40 @@ describe('writeGlobalDefaultModel', () => {
   });
   afterEach(() => {
     rmSync(home, { recursive: true, force: true });
+  });
+
+  it('sets and clears individual limit preferences atomically in --config', () => {
+    const configPath = join(home, 'operator.toml');
+    const options = { cwd: home, home, configPath };
+    writeFileSync(configPath, '[preferences]\ntheme = "dark"\nmax_turns = 75\n');
+    const prepared = prepareTurnLimitPreferences(
+      { max_turns: null, max_tool_turns: 24, checkpoint_tool_turns: 8 },
+      options,
+    );
+    expect(prepared.rewriteNeeded).toBe(true);
+    expect(readFileSync(configPath, 'utf8')).toContain('max_turns = 75');
+    prepared.publish();
+    expect(loadConfigFile(configPath, GlobalConfigSchema)?.preferences).toEqual({
+      theme: 'dark',
+      max_tool_turns: 24,
+      checkpoint_tool_turns: 8,
+    });
+    expect(existsSync(globalConfigPath(home))).toBe(false);
+  });
+
+  it('refuses a limit save that would invalidate the current repository', () => {
+    const cwd = join(home, 'project');
+    mkdirSync(join(cwd, '.relavium'), { recursive: true });
+    writeFileSync(join(cwd, '.relavium', 'project.toml'), '[chat]\nmax_turns = 50\n');
+    writeGlobalDefaultModel('local-default', home);
+    const original = readFileSync(globalConfigPath(home), 'utf8');
+    expect(() => prepareTurnLimitPreferences({ max_turns: 49 }, { cwd, home })).toThrow(
+      'above this machine',
+    );
+    expect(() => prepareTurnLimitPreferences({ max_tool_turns: 0 }, { cwd, home })).toThrow(
+      'must be an integer from 1 to 256',
+    );
+    expect(readFileSync(globalConfigPath(home), 'utf8')).toBe(original);
   });
 
   it('creates ~/.relavium/config.toml with [preferences].default_model on a fresh home (round-trip)', () => {

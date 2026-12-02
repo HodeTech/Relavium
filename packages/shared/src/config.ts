@@ -329,7 +329,7 @@ export const GlobalConfigSchema = z
         // only while the Home was empty, and `false` meant never.) Cosmetic: it gates no feature.
         show_banner: z.boolean().optional(),
         // The operator's base for the four chat limits (ADR-0136 §1): what a repository's `[chat]` values may not exceed.
-        // The same four keys as `[chat]`, hand-edited (no typed writer), each bounded by `CHAT_LIMITS`.
+        // The three turn-count preferences are editable through the typed writer (ADR-0171).
         max_turns: chatLimit('max_turns').optional(),
         max_tool_turns: chatLimit('max_tool_turns').optional(),
         checkpoint_tool_turns: chatLimit('checkpoint_tool_turns').optional(),
@@ -378,18 +378,9 @@ export const ChatConfigSchema = z
     // config-spec.md `[chat]`). Enforced by the SAME `enforcePolicy(allowedCommands)` the workflow run_command uses.
     allowed_commands: z.array(commandLineEntry).optional(),
     allowed_command_globs: z.array(nonEmptyString).optional(),
-    // Hard session **turn cap** — the surface-mapped form of the engine knob `SessionDeps.maxTurns`
-    // (a finite DoS fail-safe; engine default 50, absent ⇒ that default). This config field is a
-    // integer in `CHAT_LIMITS.max_turns` (1 to 1,000, ADR-0136), so 0 and an unbounded value are rejected at parse and
-    // never reach the engine's own `<= 0 ⇒ default` arm.
-    // A `sendMessage` past the cap ends loudly (`session:turn_completed` `turn_limit`, no egress).
-    // DISTINCT from `max_messages` (a history-**trim** threshold that silently continues) and the
-    // within-turn `maxToolTurns` guard.
+    // Optional session cap. The engine refuses a send past this count before provider egress (ADR-0171).
     max_turns: chatLimit('max_turns').optional(),
-    // The other chat limits (ADR-0136 §1). In a repository layer a value may only LOWER what the operator's global
-    // `[preferences]` (or, with none, the built-in default) allows: a larger `checkpoint_tool_turns` is a prompt a
-    // clone removes. That cross-layer rule is applied where the layers meet (`resolveChat`); each layer's own value is
-    // bounded here, and a breach is a rejection, never a clamp.
+    // Individual bounds apply here. Resolution checks finite operator values before selecting a layer.
     max_tool_turns: chatLimit('max_tool_turns').optional(),
     checkpoint_tool_turns: chatLimit('checkpoint_tool_turns').optional(),
     max_tool_corrections: chatLimit('max_tool_corrections').optional(),

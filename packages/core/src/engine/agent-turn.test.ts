@@ -17,7 +17,6 @@ import type { ContentPart, DurableMediaPart } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
 import { ABSOLUTE_TOOL_ROUNDS, ADMISSION_CEILINGS } from '../limits.js';
-import { initialRoundAllowance } from './agent-turn.js';
 import type { CommitmentOrigin } from './budget-governor.js';
 import {
   ToolCancelledError,
@@ -1845,7 +1844,7 @@ describe('runAgentTurn — the tool-round limit and its checkpoint (ADR-0136)', 
       expect(dispatched()).toBe(2); // the held round ran after the continue
     });
 
-    it('uses maxToolTurns as the interval when no checkpoint interval is given', async () => {
+    it('enforces a hard cap without asking when the checkpoint interval is omitted', async () => {
       const { provider } = counted(toolRounds(10));
       const asked: number[] = [];
       await expect(
@@ -1862,50 +1861,74 @@ describe('runAgentTurn — the tool-round limit and its checkpoint (ADR-0136)', 
           }),
         ),
       ).rejects.toMatchObject({ code: 'turn_limit' });
-      expect(asked).toEqual([3]);
+      expect(asked).toEqual([]);
     });
 
-    it('never passes the absolute backstop, however many times the person says continue', async () => {
-      const { provider, calls } = counted(toolRounds(300));
+    it.each([false, true])(
+      'runs past the former 256-round stop (configured checkpoints = %s)',
+      async (checkpoint) => {
+        const count = ABSOLUTE_TOOL_ROUNDS + 1;
+        const scripts = [
+          ...toolRounds(count),
+          [{ type: 'text_delta', text: 'done' } as const, STOP()],
+        ];
+        const { provider, calls } = counted(scripts);
+        const { registry, dispatched } = counting();
+        const asked: { rounds: number; interval: number }[] = [];
+        // The installed SDK seam owns every round. Suppressing stack capture in the synthetic
+        // fixture keeps this long case practical while traversing the real request-ownership path.
+        const result = await withoutStackTraces(() =>
+          runAgentTurn(
+            baseParams(provider, {
+              registry,
+              limits: {
+                ...DEFAULT_AGENT_TURN_LIMITS,
+                ...(checkpoint ? { checkpointToolTurns: 100 } : {}),
+                onToolRoundLimit: (info) => {
+                  asked.push(info);
+                  return Promise.resolve('continue');
+                },
+              },
+            }),
+          ),
+        );
+        expect(result.text).toBe('done');
+        expect(dispatched()).toBe(count);
+        expect(calls()).toBe(count + 1);
+        expect(asked).toEqual(
+          checkpoint
+            ? [
+                { rounds: 100, interval: 100 },
+                { rounds: 200, interval: 100 },
+              ]
+            : [],
+        );
+      },
+      30_000,
+    );
+
+    it('grants only the rounds left under an explicit hard cap', async () => {
       const { registry, dispatched } = counting();
-      const asked: { rounds: number; interval: number }[] = [];
-      // Only the run itself goes without stack traces (see the comment below); the assertions run with them restored.
-      const outcome = await withoutStackTraces(() =>
+      const asked: number[] = [];
+      await expect(
         runAgentTurn(
-          baseParams(provider, {
+          baseParams(counted(toolRounds(10)).provider, {
             registry,
             limits: {
-              maxToolTurns: 16,
+              maxToolTurns: 3,
               maxToolCorrections: 3,
-              checkpointToolTurns: 100,
-              onToolRoundLimit: (info) => {
-                asked.push(info);
+              checkpointToolTurns: 2,
+              onToolRoundLimit: ({ interval }) => {
+                asked.push(interval);
                 return Promise.resolve('continue');
               },
             },
           }),
-        ).then(
-          () => 'resolved',
-          (error: unknown) => error,
         ),
-      );
-      expect(outcome).toMatchObject({ code: 'turn_limit' });
-      // Asked at 100 and 200; at 256 rounds the model asked for the 257th and nothing is asked: the backstop ends it.
-      // The last "continue" grants only what is left of the backstop (56), and the card says so: the interval is not 100.
-      expect(asked).toEqual([
-        { rounds: 100, interval: 100 },
-        { rounds: 200, interval: 56 },
-      ]);
-      expect(dispatched()).toBe(ABSOLUTE_TOOL_ROUNDS);
-      expect(calls()).toBe(ABSOLUTE_TOOL_ROUNDS + 1);
-      // The cost is real and quadratic: every provider call deep-copies and inspects the WHOLE request through the seam's inert-data
-      // guard (`packages/llm/src/inert-data.ts`), and its intrinsic brand probes (`Reflect.apply(Boolean.prototype.valueOf, …)`)
-      // THROW a TypeError per object per call, so 256 rounds is about 260k objects probed, each paying V8's stack-trace capture
-      // (measured: 5.5 s of the 5.7 s, 0.9 s with `Error.stackTraceLimit = 0`; 50 s was reported under load and coverage).
-      // The payload per round is already minimal (`{}` args, `'OK'`), so the stack capture is the lever, not the transcript.
-      // An interval equal to the backstop reaches the very same `rounds >= ABSOLUTE_TOOL_ROUNDS` branch, so it needs no second
-      // 256-round run, and nothing here shortens the real constant.
-    }, 30_000);
+      ).rejects.toMatchObject({ code: 'turn_limit' });
+      expect(asked).toEqual([1]);
+      expect(dispatched()).toBe(3);
+    });
 
     it('treats anything but the literal "continue" as a stop (a buggy host fails closed)', async () => {
       const answers: readonly unknown[] = [undefined, null, 'Continue', 'yes', 1, true, {}];
@@ -2044,8 +2067,7 @@ describe('runAgentTurn — the tool-round limit and its checkpoint (ADR-0136)', 
       }
     });
 
-    it('asks at the checkpoint even when it is larger than maxToolTurns, and ignores the checkpoint where nobody can answer', async () => {
-      // A chat's defaults are exactly this shape: checkpoint 32 against a hard stop of 16.
+    it('honors a harder cap before the checkpoint with or without a hook', async () => {
       const asked: number[] = [];
       const withHook = counted(toolRounds(20));
       await expect(
@@ -2063,7 +2085,7 @@ describe('runAgentTurn — the tool-round limit and its checkpoint (ADR-0136)', 
           }),
         ),
       ).rejects.toMatchObject({ code: 'turn_limit' });
-      expect(asked).toEqual([5]); // not 2: where a person can answer, maxToolTurns is not read
+      expect(asked).toEqual([]);
 
       const noHook = counting();
       await expect(
@@ -2195,7 +2217,7 @@ describe('runAgentTurn — the tool-round limit and its checkpoint (ADR-0136)', 
     });
 
     it('stops a turn whose limits are not numbers at all (an untyped caller): the guard fails closed instead of running unbounded', async () => {
-      for (const maxToolTurns of [undefined, 'abc', {}, null]) {
+      for (const maxToolTurns of ['abc', {}, null]) {
         const { provider } = counted(toolRounds(5));
         const { registry, dispatched } = counting();
         await expect(
@@ -2322,65 +2344,6 @@ describe('runAgentTurn — the tool-round limit and its checkpoint (ADR-0136)', 
       expect(await settled).toMatchObject({ code: 'cancelled' });
       expect(dispatched()).toBe(1); // the held round never ran
     });
-  });
-});
-
-describe('initialRoundAllowance — the clamp that makes the backstop hold for any caller (ADR-0136 §3)', () => {
-  const base = { maxToolTurns: 16, maxToolCorrections: 3 };
-  const hook = () => Promise.resolve('continue' as const);
-
-  it('is maxToolTurns where nobody can answer, and the checkpoint (else maxToolTurns) where a person can', () => {
-    expect(initialRoundAllowance(base)).toBe(16);
-    expect(initialRoundAllowance({ ...base, checkpointToolTurns: 5 })).toBe(16); // not read without a hook
-    expect(initialRoundAllowance({ ...base, onToolRoundLimit: hook })).toBe(16);
-    expect(initialRoundAllowance({ ...base, onToolRoundLimit: hook, checkpointToolTurns: 5 })).toBe(
-      5,
-    );
-    expect(
-      initialRoundAllowance({ ...base, onToolRoundLimit: hook, checkpointToolTurns: 100 }),
-    ).toBe(100);
-  });
-
-  it('never exceeds the absolute backstop, with or without a hook', () => {
-    expect(initialRoundAllowance({ ...base, maxToolTurns: 1000 })).toBe(ABSOLUTE_TOOL_ROUNDS);
-    expect(initialRoundAllowance({ ...base, maxToolTurns: Number.POSITIVE_INFINITY })).toBe(
-      ABSOLUTE_TOOL_ROUNDS,
-    );
-    expect(
-      initialRoundAllowance({ ...base, onToolRoundLimit: hook, checkpointToolTurns: 1000 }),
-    ).toBe(ABSOLUTE_TOOL_ROUNDS);
-  });
-
-  it('counts whole rounds: a fractional limit from a direct caller is rounded DOWN, never up (PR #101 review)', () => {
-    expect(initialRoundAllowance({ ...base, maxToolTurns: 1.5 })).toBe(1);
-    expect(initialRoundAllowance({ ...base, maxToolTurns: 0.9 })).toBe(0);
-    expect(
-      initialRoundAllowance({ ...base, onToolRoundLimit: hook, checkpointToolTurns: 4.99 }),
-    ).toBe(4);
-    expect(initialRoundAllowance({ ...base, maxToolTurns: -2.5 })).toBe(0);
-  });
-
-  it('fails closed on a value that is not a number at all, not only on NaN', () => {
-    for (const value of [undefined, 'abc', {}, null, [], true]) {
-      expect(initialRoundAllowance({ ...base, maxToolTurns: value as never })).toBe(0);
-    }
-    // An ABSENT checkpoint interval (undefined or null) legitimately falls back to maxToolTurns; any other non-number is not
-    // an interval at all.
-    for (const value of ['abc', {}, [], true]) {
-      expect(
-        initialRoundAllowance({
-          ...base,
-          onToolRoundLimit: hook,
-          checkpointToolTurns: value as never,
-        }),
-      ).toBe(0);
-    }
-  });
-
-  it('fails closed on a non-numeric or negative limit', () => {
-    expect(initialRoundAllowance({ ...base, maxToolTurns: Number.NaN })).toBe(0);
-    expect(initialRoundAllowance({ ...base, maxToolTurns: -4 })).toBe(0);
-    expect(initialRoundAllowance({ ...base, maxToolTurns: Number.NEGATIVE_INFINITY })).toBe(0);
   });
 });
 

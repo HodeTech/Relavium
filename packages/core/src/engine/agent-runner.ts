@@ -71,6 +71,7 @@ import { delegateAvailable, type ToolDelegates } from '../tools/delegates.js';
 import {
   AgentTurnError,
   DEFAULT_AGENT_TURN_LIMITS,
+  withAgentTurnLimits,
   codeForLlmError,
   contextOverflowMessage,
   captureAgentTurnOutcome,
@@ -545,7 +546,7 @@ async function prepareAgentDispatch(
   const llmTools = buildLlmTools(deps.tools, grantedToolIds, previewDispatch);
   const generation = prepareGenKnobs(agent, node, deps);
   const maxTokensEstimate = ctx.maxTokensEstimate ?? deps.maxTokensEstimate;
-  const limits = deps.limits ?? DEFAULT_AGENT_TURN_LIMITS;
+  const limits = withAgentTurnLimits(deps.limits ?? DEFAULT_AGENT_TURN_LIMITS, agent.limits);
   const mediaUnitsEstimate =
     node.output_modalities === undefined
       ? undefined

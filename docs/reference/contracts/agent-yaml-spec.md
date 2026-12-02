@@ -35,6 +35,11 @@ memory:                     # optional conversational memory policy
   type: none | window | summary
   window_size: number       # when type = window
 
+limits:                     # optional turn limits (ADR-0171)
+  max_turns: number          # user turns per chat session
+  max_tool_turns: number     # cumulative tool rounds per task
+  checkpoint_tool_turns: number # interactive continue interval
+
 retry:                      # node-retry budget ABOVE the fallback chain (ADR-0040): re-run the whole node on a retryable failure
   max: number               # total attempts, including the first
   backoff: linear | exponential
@@ -66,6 +71,27 @@ fallback_chain:             # ordered alternates tried after the primary is exha
 | `retry` | no | Node-retry budget **above** the fallback chain — re-runs the whole node on a retryable failure, up to `max` total attempts ([ADR-0040](../../decisions/0040-node-retry-budget-above-the-chain.md)). `max` may not exceed **10** ([ADR-0086](../../decisions/0086-absolute-admission-ceilings-on-authored-values.md), which supersedes ADR-0040's "intentionally unbounded" clause). |
 | `fallback_chain` | no | The `(provider, model)` pair must be unique within the fallback list, irrespective of `max_attempts`; equality with the primary is permitted. Switch to a *different* model/provider **within an attempt** (the within-chain failover); the node `retry` budget then re-runs the whole chain above it. At most **5** entries, each with `max_attempts` at most **10** ([ADR-0086](../../decisions/0086-absolute-admission-ceilings-on-authored-values.md)) — the two multiply, so both are bounded. |
 | `tools` | no | The tools this agent may call. A single model RESPONSE may request at most **16** tool calls ([ADR-0086](../../decisions/0086-absolute-admission-ceilings-on-authored-values.md) §2) — a turn over that is refused before any of them is dispatched, so no effect fires. This is the model's width, not the author's; there is no field to raise it. |
+
+
+## Turn limits
+
+An agent may opt in to independent [turn limits](config-spec.md#chat-limits) in
+its `.agent.yaml` or an inline workflow agent.
+
+```yaml
+limits:
+  max_turns: 80
+  max_tool_turns: 60
+  checkpoint_tool_turns: 20
+```
+
+Every field is optional. `max_turns` ranges from 1 to 1,000. The two tool-round
+fields range from 1 to 256. In a chat the smaller value applies when both the
+effective host configuration and the agent set a field. `max_turns` applies to
+conversational sessions. `max_tool_turns` also applies to `agent run` and
+workflow agent nodes. Checkpoints apply where a person can answer. The hard
+cap takes priority. A reopened chat uses the agent's saved snapshot. To use an
+edited agent definition, start a new chat with that agent.
 
 ## Conversational memory
 

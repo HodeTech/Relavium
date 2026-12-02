@@ -9,15 +9,15 @@
  * (zero rounds); `max_tool_corrections` may be 0, which the engine already supports — the first round in which nothing
  * ran ends the turn.
  *
- * These bound a CHAT session. A workflow agent node and a one-shot `agent run` keep the engine's own defaults and read
- * nothing here.
+ * ADR-0171 makes the three turn-count controls opt-in. The same bounds apply to authored agents.
  */
 
-/** One limit: its inclusive bounds and the value used when no layer sets it. */
+/** Inclusive bounds and the runtime default. Optional settings also have an editor suggestion. */
 export interface ChatLimit {
   readonly min: number;
   readonly max: number;
-  readonly default: number;
+  readonly default: number | undefined;
+  readonly suggested?: number;
 }
 
 export const CHAT_LIMITS = {
@@ -25,16 +25,29 @@ export const CHAT_LIMITS = {
    * Tool rounds per interval **where a person can answer**: the turn pauses and asks to continue. Not read where
    * nobody can answer (that is `max_tool_turns`).
    */
-  checkpoint_tool_turns: { min: 1, max: 256, default: 32 },
-  /** Tool rounds in a turn **where nobody can answer**: a hard stop with `turn_limit`. */
-  max_tool_turns: { min: 1, max: 256, default: 16 },
+  checkpoint_tool_turns: { min: 1, max: 256, default: undefined, suggested: 32 },
+  /** Cumulative tool rounds in one task: a hard stop with `turn_limit`. */
+  max_tool_turns: { min: 1, max: 256, default: undefined, suggested: 16 },
   /** Consecutive rounds in which no call ran to a result (ADR-0131): the turn tolerates this many corrections. */
   max_tool_corrections: { min: 0, max: 10, default: 3 },
   /** Turns per session. */
-  max_turns: { min: 1, max: 1000, default: 50 },
+  max_turns: { min: 1, max: 1000, default: undefined, suggested: 50 },
 } as const satisfies Record<string, ChatLimit>;
 
 export type ChatLimitKey = keyof typeof CHAT_LIMITS;
+export const OPTIONAL_TURN_LIMIT_KEYS = [
+  'max_turns',
+  'max_tool_turns',
+  'checkpoint_tool_turns',
+] as const;
+export type OptionalTurnLimitKey = (typeof OPTIONAL_TURN_LIMIT_KEYS)[number];
+
+/** Combine independent finite settings. An omitted setting contributes no bound. */
+export function tighterTurnLimit(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return Math.min(a, b);
+}
 
 /** The four keys, in documentation order. */
 export const CHAT_LIMIT_KEYS: readonly ChatLimitKey[] = [

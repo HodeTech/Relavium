@@ -554,19 +554,12 @@ criteria, custom-endpoint downgrade and admission-release evidence; the
 
 ### Hard turn cap
 
-A session carries a **hard turn cap** — a finite DoS fail-safe on the number of turns it will run (engine
-default **50**, overridable at construction within **1 to 1,000**; **absent ⇒ the default**, and a value
-outside the bounds is refused at session construction, never clamped —
-[ADR-0136](../../decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md) §1). It is **distinct** from two other
-limits and must not be conflated with either: `[chat].max_messages` (a history-**trim** threshold that
-silently *continues* the session — [config-spec.md](config-spec.md)) and the turn core's **within-turn**
-tool-round limits ([below](#within-turn-limits-and-the-checkpoint)). A `sendMessage` past the cap ends **loudly, with no egress**:
-`session:turn_completed` carries `stopReason: 'error'` + `error.code: 'turn_limit'`
-([sse-event-schema.md](sse-event-schema.md#error-code-taxonomy)) — never a silent stop; the within-turn
-tool-round limit surfaces the same `turn_limit` code through the same event. The cap is an **engine-API
-knob** (`SessionDeps.maxTurns`); a surface maps the `[chat].max_turns` config field onto it at construction
-time — that surface field was added in build-phase 2 (workstream **2.M**); see the `[chat]` block in
-[config-spec.md](config-spec.md).
+A session can enable a hard turn cap through `SessionDeps.maxTurns` or the
+authored agent. [ADR-0171](../../decisions/0171-agent-turn-limits-are-opt-in.md)
+sets the default to Off. With both sources present, the lower limit applies.
+After a configured cap, a send completes with `stopReason: 'error'` and
+`error.code: 'turn_limit'` before provider egress. See the
+[configuration contract](config-spec.md#chat-limits) for ranges and resolution.
 
 Only provider-engaged turns consume a slot, including failed or aborted turns whose trusted host
 callback throws. Engagement is recorded on actual non-error provider chunks and chain-owned provider
@@ -627,13 +620,22 @@ EA7 late-abort no-op after successful summarisation remains unchanged.
 
 ### Within-turn limits and the checkpoint
 
-Two limits bound the work of one turn (the hard turn cap above bounds the session). They are the chat's limits; a workflow agent node and a one-shot `agent run` keep the engine's own defaults (16 and 3). The configuration keys, defaults and bounds are in [config-spec.md](config-spec.md#chat-limits); the decision is [ADR-0136](../../decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md).
+[ADR-0171](../../decisions/0171-agent-turn-limits-are-opt-in.md) provides
+independent controls for a task's total tool rounds and its continue interval.
 
-- **The round limit** counts tool rounds the turn has *dispatched*. The check is made when the model has asked for another round and the limit has been reached, **before that round runs**: a round the model asked for is held, not run, so a limit never lets a round's effects land in a turn whose result the model will not see. Where nobody can answer, a turn therefore makes at most `limit + 1` provider calls and dispatches at most `limit` rounds; where a person keeps answering "continue" the bound is the absolute constant below.
-  - **Where nobody can answer** (no host hook: a workflow node, `agent run`, a plain or `--json` chat) the limit is a hard stop: the turn ends with `error.code: 'turn_limit'` (`SessionDeps.limits.maxToolTurns`).
-  - **Where a person can answer** the host wires `AgentTurnLimits.onToolRoundLimit` (the CLI wires it on the standalone chat and the Home's chat, as the docked checkpoint card — [chat-session.md](../cli/chat-session.md#the-continue-checkpoint--mvp-4-adr-0136); the plain and `--json` drivers and `agent run` wire none and stay a hard stop). At each interval (`checkpointToolTurns`, default 32 in a chat) the engine calls it with the rounds dispatched and the interval, with **no provider call, lease or admission held**: an unanswered checkpoint is a stopped spend and there is no timeout. `'continue'` runs the held round and grants one more interval; `'stop'` ends the turn with `turn_limit`; an abort while it is open takes the usual cancellation path (the engine races the hook against the turn's signal, so a host that never settles it cannot make the turn uncancellable, and an abort wins over any answer, a late one included; an unanswered checkpoint otherwise waits, by design). Only the literal `'continue'` continues: a rejection, a throw or any other value is a classified stop (`turn_limit`), so a buggy host fails closed. The host is told the rounds so far and what a "continue" will actually grant — the interval, or what is left of the backstop. A continued turn still stops at the absolute constant `ABSOLUTE_TOOL_ROUNDS` (256 rounds, so at most 257 provider calls and 4,096 tool calls at 16 per response), asked of nobody.
-  - `continue` grants rounds, not money: a configured cost cap still governs every provider call, and a turn that continues into it ends with `budget_exceeded`.
-  - No event and no history field carries the checkpoint: the host owns the question and the answer, so a resumed transcript shows the same `turn_limit` interruption either way.
+- A configured `AgentTurnLimits.maxToolTurns` limits successfully dispatched
+  rounds. The engine checks a requested next round before dispatch and ends the
+  turn with `turn_limit` when the cap is reached. The final text response can
+  still be produced after the last allowed round.
+- A configured `checkpointToolTurns` interval invokes `onToolRoundLimit` on an
+  interactive host. A continue grants the interval up to any remaining hard cap.
+  The engine holds the tool round and releases provider and budget admission
+  while waiting for the answer. Only a literal continue grants rounds. Stop or
+  an invalid answer ends the turn with `turn_limit`. Cancellation wins the race.
+  The [CLI card](../cli/chat-session.md#the-continue-checkpoint--mvp-4-adr-0136)
+  owns live presentation. The checkpoint decision has no separate history field.
+- A tool-round grant carries no money. The budget checks each provider attempt.
+
 - **The correction budget** (`maxToolCorrections`, default 3) counts consecutive rounds in which no call ran to a result ([ADR-0131](../../decisions/0131-a-round-that-made-progress-resets-the-correction-budget.md)); the turn ends with `tool_failed` in the round that would be the *(N+1)*th, so with 3 a model gets three corrections. A checkpoint does not reset it.
 - **Admission.** The session refuses a host-supplied limit outside its published bound (`CHAT_LIMITS` in `@relavium/shared`) when it is constructed.
 

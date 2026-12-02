@@ -1397,18 +1397,14 @@ function buildSessionRuntime(
     // transient egress error) by feeding it back to the model so it can adapt / explain, instead of ending the
     // turn with a bare `tool_failed` (ADR-0057 UX). A WORKFLOW node keeps the default (fail-fast) — this opt-in
     // rides ONLY the AgentSession chat/Home/one-shot surfaces, never the run-engine's AgentRunner.
-    // The chat limits are configurable within published bounds (ADR-0136): `[chat]` and the operator's `[preferences]`,
-    // resolved with a repository able only to lower them. `max_tool_turns` is the HARD STOP where nobody can answer; where a
-    // person can (`opts.checkpoint`, wired by the interactive surfaces only) the turn pauses every `checkpoint_tool_turns`
-    // rounds and asks to continue, under the engine's absolute backstop.
-    // A one-shot `agent run` is unattended and not a chat session: it keeps the engine's own bounds (16 and 3) and reads
-    // none of these keys, so an operator's raised `[preferences]` limit never reaches a CI job.
+    // ADR-0171 resolves the independent chat limits in config and lets the session tighten
+    // them with its authored agent. One-shot `agent run` uses the agent's own task limit.
     limits:
       opts.oneShot === true
         ? { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true }
         : {
             ...DEFAULT_AGENT_TURN_LIMITS,
-            maxToolTurns: opts.chat.maxToolTurns ?? CHAT_LIMITS.max_tool_turns.default,
+            maxToolTurns: opts.chat.maxToolTurns,
             maxToolCorrections:
               opts.chat.maxToolCorrections ?? CHAT_LIMITS.max_tool_corrections.default,
             recoverToolFailures: true,
@@ -1416,11 +1412,12 @@ function buildSessionRuntime(
               ? {}
               : {
                   onToolRoundLimit: opts.checkpoint,
-                  checkpointToolTurns:
-                    opts.chat.checkpointToolTurns ?? CHAT_LIMITS.checkpoint_tool_turns.default,
+                  checkpointToolTurns: opts.chat.checkpointToolTurns,
                 }),
           },
-    ...(opts.chat.maxTurns === undefined ? {} : { maxTurns: opts.chat.maxTurns }),
+    ...(opts.oneShot === true || opts.chat.maxTurns === undefined
+      ? {}
+      : { maxTurns: opts.chat.maxTurns }),
     // Context compaction (ADR-0062): auto_compact / compact_threshold govern measured automatic compaction, and
     // max_messages is both the `/trim` bound and the auto-compaction failure-degrade target. Absent ⇒ the
     // engine defaults (enabled / 0.8 / no fallback trim). Threaded, not hardcoded, so the config is not re-dead.

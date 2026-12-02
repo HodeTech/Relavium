@@ -1065,9 +1065,43 @@ describe('AgentSession (1.V) — multi-turn entry point over the shared turn cor
     }).toThrow(SessionStateError);
   });
 
-  it('exposes a finite default hard cap', () => {
-    expect(DEFAULT_SESSION_MAX_TURNS).toBeGreaterThan(0);
-    expect(Number.isInteger(DEFAULT_SESSION_MAX_TURNS)).toBe(true);
+  it('continues past 50 completed turns with default settings', async () => {
+    const count = 51;
+    const { deps, events } = harness(Array.from({ length: count }, () => textTurn('answer')));
+    const s = session(deps);
+    expect(DEFAULT_SESSION_MAX_TURNS).toBeUndefined();
+    expect(s.maxTurns).toBeUndefined();
+    s.start();
+    for (let i = 0; i < count; i += 1) await s.sendMessage('next');
+    expect(s.completedTurnCount).toBe(count);
+    expect(
+      events.filter(
+        (event) => event.type === 'session:turn_completed' && event.error !== undefined,
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    [undefined, 2, 2],
+    [3, 2, 2],
+    [1, 2, 1],
+  ] as const)('combines host limit %s with agent limit %s', async (host, authored, effective) => {
+    const { deps, events } = harness(Array.from({ length: effective }, () => textTurn('answer')));
+    const s = new AgentSession({
+      sessionId: 'sess-1',
+      agentRef: AGENT.id,
+      agent: { ...AGENT, limits: { max_turns: authored } },
+      context: CONTEXT,
+      deps: { ...deps, ...(host === undefined ? {} : { maxTurns: host }) },
+    });
+    expect(s.maxTurns).toBe(effective);
+    s.start();
+    for (let i = 0; i <= effective; i += 1) await s.sendMessage('next');
+    expect(s.completedTurnCount).toBe(effective);
+    const terminal = events.at(-1);
+    expect(terminal?.type === 'session:turn_completed' ? terminal.error?.code : undefined).toBe(
+      'turn_limit',
+    );
   });
 });
 

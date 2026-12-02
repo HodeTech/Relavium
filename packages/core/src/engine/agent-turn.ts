@@ -31,6 +31,7 @@ import { isNotesTool } from '../notes/tools.js';
 import { isPrivateContextTool } from '../skills/tools.js';
 
 import type {
+  Agent,
   AbortSignalLike,
   ContentPart,
   DurableMediaPart,
@@ -78,13 +79,15 @@ import {
 
 import {
   canonicalJson,
+  CHAT_LIMITS,
   looksLikeContextOverflow,
   RelaviumError,
   SessionToolHistoryEntrySchema,
   TOOL_ACTIVITY_UNKNOWN_TOOL_ID,
+  tighterTurnLimit,
 } from '@relavium/shared';
 
-import { ABSOLUTE_TOOL_ROUNDS, ADMISSION_CEILINGS } from '../limits.js';
+import { ADMISSION_CEILINGS } from '../limits.js';
 import { ToolDeniedByUserError, ToolDispatchError } from '../tools/errors.js';
 import type {
   ToolCallPart,
@@ -128,40 +131,27 @@ export type ToolRoundLimitHook = (
 // called with a signal that is not yet aborted; a host that listens for the `abort` event still sees any later abort.
 
 /**
- * Loop bounds for one agent turn. The authored hard cap + the `turn_limit` surfacing is the 1.V knob.
- *
- * The two bounds are **not multiplicative** — `maxToolTurns` is the worst-case **egress ceiling** where nobody can
- * answer (the tool loop engages a provider at most `maxToolTurns + 1` times before the guard fails the turn with
- * `turn_limit`; where a host can ask a person, a "continue" extends that up to {@link ABSOLUTE_TOOL_ROUNDS}), while `maxToolCorrections` is a **sub-budget** *within* that loop that counts
- * CONSECUTIVE rounds in which no tool call ran to a result ([ADR-0131](../../../../docs/decisions/0131-a-round-that-made-progress-resets-the-correction-budget.md)):
- * a recoverable tool error (`unknown_tool` / `invalid_args`, plus a host `execution_failed` or a refusal that
- * returns to the model when {@link AgentTurnLimits.recoverToolFailures} is set) increments it and, once
- * exceeded, ends the turn EARLY with `tool_failed`. A round in which at least one call succeeded — or one with
- * no failure at all — resets it to zero, so a long productive turn is not ended by its fourth unrelated slip.
- * Net worst-case egress is `maxToolTurns + 1` provider calls (without a checkpoint) regardless of `maxToolCorrections` — the
- * correction budget can only *shorten* a turn, never extend its egress (so the DoS bound is the turn budget
- * alone, not the product of the two).
+ * Independent bounds for one agent turn. The total and continue interval are opt-in (ADR-0171).
+ * The correction budget counts consecutive rounds without progress (ADR-0131).
  */
 export interface AgentTurnLimits {
   /**
-   * Tool rounds a turn may dispatch **where nobody can answer** (no {@link AgentTurnLimits.onToolRoundLimit}): when the
-   * model asks for the next round the turn ends with `turn_limit` and that round does not run. A turn therefore makes
-   * at most `maxToolTurns + 1` provider calls and dispatches at most `maxToolTurns` rounds.
+   * Optional cumulative tool-round cap. A request for another round after the cap ends the turn
+   * before dispatch. Configured continue checkpoints cannot exceed it.
    */
-  readonly maxToolTurns: number;
+  readonly maxToolTurns?: number | undefined;
   /** Max model-correctable tool-error rounds (`unknown_tool` / `invalid_args`) before escalating. */
   readonly maxToolCorrections: number;
   /**
    * Where a person can answer ([ADR-0136](../../../../docs/decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md)):
    * called when the model asks for another tool round and `allowed` rounds have been dispatched, BEFORE that round runs,
    * with no provider call, lease or admission held — so an unanswered checkpoint is a stopped spend. `'continue'` runs the
-   * held round and raises `allowed` by one more interval (never past {@link ABSOLUTE_TOOL_ROUNDS}); `'stop'` ends the turn
-   * with `turn_limit`. An abort while it is open takes the usual cancellation path. When absent the turn is a hard stop at
-   * {@link AgentTurnLimits.maxToolTurns}.
+   * held round and grants up to the next interval or any configured cap. `'stop'` ends the turn with
+   * `turn_limit`. An abort while it is open takes the usual cancellation path.
    */
   readonly onToolRoundLimit?: ToolRoundLimitHook;
-  /** Rounds per interval where {@link AgentTurnLimits.onToolRoundLimit} is wired; absent ⇒ `maxToolTurns`. */
-  readonly checkpointToolTurns?: number;
+  /** Optional interval, used only where {@link AgentTurnLimits.onToolRoundLimit} is wired. */
+  readonly checkpointToolTurns?: number | undefined;
   /**
    * When `true`, a HOST tool EXECUTION failure (`execution_failed` — a file-not-found read, a transient egress
    * error) is fed back to the model as a correctable `isError` tool result (so it can adapt — try another path,
@@ -174,11 +164,23 @@ export interface AgentTurnLimits {
   readonly recoverToolFailures?: boolean;
 }
 
-/** The run-default loop bounds (1.O). 1.V overrides these via the same `limits` param — no restructuring. */
+/** The no-progress budget applies by default. Count limits require an explicit setting. */
 export const DEFAULT_AGENT_TURN_LIMITS: AgentTurnLimits = {
-  maxToolTurns: 16,
-  maxToolCorrections: 3,
+  maxToolCorrections: CHAT_LIMITS.max_tool_corrections.default,
 };
+
+/** An authored agent may add a count limit or tighten a configured host limit. */
+export function withAgentTurnLimits(
+  host: AgentTurnLimits,
+  agent: Agent['limits'],
+): AgentTurnLimits {
+  if (agent === undefined) return host;
+  return {
+    ...host,
+    maxToolTurns: tighterTurnLimit(host.maxToolTurns, agent.max_tool_turns),
+    checkpointToolTurns: tighterTurnLimit(host.checkpointToolTurns, agent.checkpoint_tool_turns),
+  };
+}
 
 /**
  * The pre-egress budget hook ([ADR-0028](../../../../docs/decisions/0028-workflow-resource-governance.md),
@@ -1664,24 +1666,11 @@ function unfinishedToolHistoryEntry(
   return parsed.data;
 }
 
-/**
- * The tool rounds a turn may dispatch before the next one needs an answer, and the interval a "continue" grants
- * ([ADR-0136](../../../../docs/decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md) §2–§3).
- *
- * Where a host can ask a person (an `onToolRoundLimit` hook) that is `checkpointToolTurns`, else `maxToolTurns`; where
- * nobody can answer it is `maxToolTurns`. Always clamped into `[0, ABSOLUTE_TOOL_ROUNDS]`, so the backstop holds whatever a
- * direct caller (a workflow runner takes unvalidated limits) passes; a NaN is 0, which stops the turn before any round.
- */
-export function initialRoundAllowance(limits: AgentTurnLimits): number {
-  const requested =
-    limits.onToolRoundLimit === undefined
-      ? limits.maxToolTurns
-      : (limits.checkpointToolTurns ?? limits.maxToolTurns);
-  // Anything that is not a usable number — NaN, but also `undefined`, a string or an object from an untyped caller, all of which
-  // make `Math.min` return NaN — is zero: the turn stops before any round instead of running unbounded.
+function boundedToolRoundSetting(requested: number | undefined): number | undefined {
+  if (requested === undefined) return undefined;
+  // An invalid supplied value from an untyped caller fails closed. Omission alone disables it.
   if (typeof requested !== 'number' || Number.isNaN(requested)) return 0;
-  // Whole rounds only: a direct caller's `1.5` is one round (the stricter reading), never the two that `rounds < 1.5` would allow.
-  return Math.min(Math.max(Math.floor(requested), 0), ABSOLUTE_TOOL_ROUNDS);
+  return Math.min(Math.max(Math.floor(requested), 0), CHAT_LIMITS.max_tool_turns.max);
 }
 
 /** Whether a held `tool_use` response is one the dispatch would run: at least one call, and no more than the ceiling. */
@@ -1738,18 +1727,24 @@ async function askToContinue(
  * The limit on tool rounds, reached with a round still held ([ADR-0136](../../../../docs/decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md) §2–§3).
  *
  * Returns the new number of rounds the turn may dispatch, or throws `turn_limit`. Where nobody can answer, where the
- * interval is unusable, or where the absolute backstop is reached, it throws at once. Where a person can answer it asks the
+ * interval is unusable, or where the configured hard limit is reached, it throws at once. Where a person can answer it asks the
  * host between provider calls — no lease, admission or provider call is held, so an unanswered question is a stopped
- * spend — and only the literal `'continue'` grants one more interval, never past the backstop: anything else, `undefined`
+ * spend — and only the literal `'continue'` grants more rounds, within any configured cap. Anything else, `undefined`
  * from a buggy host included, is a stop.
  */
 async function resolveRoundLimit(
   params: AgentTurnParams,
   rounds: number,
-  interval: number,
+  hardLimit: number | undefined,
+  interval: number | undefined,
 ): Promise<number> {
   const hook = params.limits.onToolRoundLimit;
-  if (hook === undefined || rounds >= ABSOLUTE_TOOL_ROUNDS || !(interval >= 1)) {
+  if (
+    hook === undefined ||
+    interval === undefined ||
+    interval < 1 ||
+    (hardLimit !== undefined && rounds >= hardLimit)
+  ) {
     throw new AgentTurnError(
       'turn_limit',
       `agent exceeded the ${String(rounds)}-round tool-call limit`,
@@ -1757,7 +1752,7 @@ async function resolveRoundLimit(
     );
   }
   // What a "continue" will actually grant: the interval, or what is left of the backstop.
-  const grant = Math.min(interval, ABSOLUTE_TOOL_ROUNDS - rounds);
+  const grant = hardLimit === undefined ? interval : Math.min(interval, hardLimit - rounds);
   const decision = await askToContinue(hook, { rounds, interval: grant }, params.signal);
   if (decision !== 'continue') {
     throw new AgentTurnError(
@@ -2712,8 +2707,12 @@ async function driveAgentTurn(
     // The tool rounds this turn may DISPATCH before the next one needs an answer (ADR-0136 §2). `toolTurn` below is the
     // number of rounds already dispatched; the check sits where the model asks for another, BEFORE it runs, so a limit
     // never lets a round's effects land in a turn the model will not see the results of.
-    const interval = initialRoundAllowance(params.limits);
-    let allowedRounds = interval;
+    const hardLimit = boundedToolRoundSetting(params.limits.maxToolTurns);
+    const interval =
+      params.limits.onToolRoundLimit === undefined
+        ? undefined
+        : boundedToolRoundSetting(params.limits.checkpointToolTurns);
+    let allowedRounds = tighterTurnLimit(hardLimit, interval);
 
     for (let toolTurn = 0; ; toolTurn += 1) {
       coverageRound = toolTurn;
@@ -2809,8 +2808,12 @@ async function driveAgentTurn(
       // `!(a < b)`, not `a >= b`, as belt and braces: whatever `allowedRounds` ever holds, a comparison that is not true
       // means "the limit is reached" and fails closed, instead of a NaN making the check never fire. A held response the
       // dispatch below would refuse anyway (no call, or too many) is refused by it, not asked about.
-      if (!(toolTurn < allowedRounds) && isDispatchableRound(turn.content)) {
-        allowedRounds = await resolveRoundLimit(params, toolTurn, interval);
+      if (
+        allowedRounds !== undefined &&
+        toolTurn >= allowedRounds &&
+        isDispatchableRound(turn.content)
+      ) {
+        allowedRounds = await resolveRoundLimit(params, toolTurn, hardLimit, interval);
       }
 
       // A tool-use turn: append the assistant turn + dispatch its calls (extracted to keep this loop within
