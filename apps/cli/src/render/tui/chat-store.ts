@@ -233,6 +233,7 @@ export interface ChatStoreController extends ChatStore {
     controls: QueueControls | undefined,
     visible: () => boolean,
   ) => () => void;
+  invalidateQueueFrame: () => void;
   approvalConfirmationUntil: () => number | undefined;
   setAttentionBell: (enabled: boolean) => void;
   attentionBellEnabled: () => boolean;
@@ -264,7 +265,7 @@ export interface ChatStoreController extends ChatStore {
    */
   handleReviewInput: (
     input: string,
-    key: ChatKey,
+    key: ChordKey,
   ) => 'abort' | 'stop-answered' | 'handled' | undefined;
 
   /** Bind the frozen instance policy before the session receives input. */
@@ -427,7 +428,12 @@ export function createChatStore(
       }
     | undefined;
   const claimedQueueEscape = createPickEnterLock();
-  const claimedQueueRemoval = createPickEnterLock();
+  const claimedQueueInput = createPickEnterLock();
+  let claimedQueueLetter: 'q' | 'd' | undefined;
+  const claimQueueLetter = (kind: QueueControls['kind']): void => {
+    claimedQueueLetter = kind === 'prefix' ? 'q' : 'd';
+    claimedQueueInput.chosen(performance.now());
+  };
   const claimedEnter = createPickEnterLock();
   let mode: ChatMode = DEFAULT_CHAT_MODE;
   let reasoningEffort: ReasoningEffort | undefined;
@@ -594,7 +600,7 @@ export function createChatStore(
         waitingOnPerson() ||
         review !== undefined)
     ) {
-      if (queueControls.kind === 'remove') claimedQueueRemoval.chosen(performance.now());
+      claimQueueLetter(queueControls.kind);
       queueControls = undefined;
     }
     snapshot = {
@@ -630,6 +636,14 @@ export function createChatStore(
       listener();
     }
     dirty = false;
+  };
+
+  const invalidateQueueFrame = (): void => {
+    if (queueControls === undefined) return;
+    claimQueueLetter(queueControls.kind);
+    queueControls = undefined;
+    queueFrame = undefined;
+    flush();
   };
 
   const closeInstructionCard = () => {
@@ -820,6 +834,8 @@ export function createChatStore(
       }
       if (key.escape === true || key.return === true || (key.ctrl === true && input === 'c')) {
         if (key.return === true) claimedEnter.chosen(performance.now());
+        if (key.escape === true && controls.kind === 'remove' && queue.eligible)
+          claimedQueueEscape.chosen(performance.now());
         queueControls = undefined;
         flush();
       } else if (plain && press && controls.kind === 'prefix' && input === 'q') {
@@ -834,7 +850,7 @@ export function createChatStore(
         queueFrame?.visible() === true
       ) {
         queueControls = undefined;
-        claimedQueueRemoval.chosen(performance.now());
+        claimQueueLetter('remove');
         queue = removeQueuedHead(queue, controls.head);
         flush();
         onRemoved();
@@ -846,14 +862,11 @@ export function createChatStore(
       queueFrame = frame;
       return () => {
         if (queueFrame !== frame) return;
-        queueFrame = undefined;
-        if (controls !== undefined && queueControls === controls) {
-          if (controls.kind === 'remove') claimedQueueRemoval.chosen(performance.now());
-          queueControls = undefined;
-          flush();
-        }
+        if (controls !== undefined && queueControls === controls) invalidateQueueFrame();
+        else queueFrame = undefined;
       };
     },
+    invalidateQueueFrame,
     keyHistory,
     answerLock,
     applyToolLiveEvent: (event) => {
@@ -923,12 +936,7 @@ export function createChatStore(
       }
     },
     invalidateToolReview: () => {
-      if (queueControls !== undefined) {
-        if (queueControls.kind === 'remove') claimedQueueRemoval.chosen(performance.now());
-        queueControls = undefined;
-        queueFrame = undefined;
-        flush();
-      }
+      invalidateQueueFrame();
       // A resize or a resume from suspend: the open question's frame must be measured and flushed again.
       if (question !== undefined) {
         mintQuestionFrame();
@@ -981,14 +989,23 @@ export function createChatStore(
     handleReviewInput: (input, key) => {
       // The input route includes keys the composer takes or drops and keys a card swallows.
       const now = performance.now();
-      if (key.escape !== true) claimedQueueEscape.typed();
-      const removing = input === 'd' && plainQueueKey(key);
-      if (!removing) claimedQueueRemoval.typed();
+      if (key.escape !== true || key.eventType === 'press') claimedQueueEscape.typed();
+      const heldEscape = key.escape === true && claimedQueueEscape.holds(now);
+      const heldQueueLetter =
+        claimedQueueLetter !== undefined &&
+        input[0] === claimedQueueLetter &&
+        (claimedQueueLetter === 'd' ? /^d+$/u.test(input) : /^q+$/u.test(input)) &&
+        plainQueueKey(key) &&
+        claimedQueueInput.holds(now);
+      if (!heldQueueLetter) {
+        claimedQueueLetter = undefined;
+        claimedQueueInput.typed();
+      }
       const heldEnter = key.return === true && claimedEnter.holds(now);
       if (key.return !== true) claimedEnter.typed();
       const previousKeyAt = keyHistory.previousKeyAt;
       keyHistory.previousKeyAt = now;
-      if (removing && claimedQueueRemoval.holds(now)) {
+      if (heldEscape || heldQueueLetter) {
         keyHistory.lastForeignKeyAt = now;
         return 'handled';
       }
@@ -1609,7 +1626,8 @@ export function createChatStore(
     noteForeignInput: () => {
       const now = performance.now();
       claimedQueueEscape.typed();
-      claimedQueueRemoval.typed();
+      claimedQueueLetter = undefined;
+      claimedQueueInput.typed();
       keyHistory.previousKeyAt = now;
       keyHistory.lastForeignKeyAt = now;
       if (alwaysAsk !== undefined) {

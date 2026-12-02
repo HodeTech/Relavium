@@ -260,6 +260,7 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
       const firstTurn = new Promise<void>((resolve) => {
         finishFirstTurn = resolve;
       });
+      const questionStop = new AbortController();
       const { m, onAbort } = await mount(
         host,
         { renderer, color: false, size: { cols: 80, rows: 24 } },
@@ -271,8 +272,15 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
         startTurn(m, 10);
         await m.typeLine('first follow-up');
         await m.typeLine('second follow-up');
-        m.key('unsent draft');
+        m.key('unsent draft ');
+        await m.settle();
+        m.key('@');
+        await vi.waitFor(() => expect(m.text()).toContain('README.md'));
+        m.key('\x1b[B');
+        await m.settle();
+        m.key('\r');
         await vi.waitFor(() => {
+          expect(m.text()).toContain('@README.md');
           expect(m.text()).toContain('2 messages waiting');
           expect(m.text()).toContain('Esc stop & continue');
           expect(m.text()).toContain('[Ctrl+C] pause');
@@ -284,17 +292,41 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
         finishTurn(m, 11, 'aborted');
         await vi.waitFor(() => expect(m.submitted).toEqual(['first follow-up']));
         startTurn(m, 12);
+        const question = m.store.requestQuestion(
+          {
+            questions: [
+              {
+                header: 'Pick',
+                question: 'Continue?',
+                multiSelect: false,
+                options: [
+                  { label: 'One', description: 'First choice' },
+                  { label: 'Two', description: 'Second choice' },
+                ],
+              },
+            ],
+          },
+          questionStop.signal,
+        );
+        const questionRejected = expect(question).rejects.toThrow();
+        await vi.waitFor(() => expect(m.store.getSnapshot().question).toBeDefined());
         m.key('\x1b');
         await m.settle();
         expect(onAbort).toHaveBeenCalledOnce();
+        expect(m.store.getSnapshot().question).toBeDefined();
+        questionStop.abort();
+        await questionRejected;
         finishTurn(m, 13, 'stop');
         finishFirstTurn();
         await vi.waitFor(() =>
           expect(m.submitted).toEqual(['first follow-up', 'second follow-up']),
         );
-        expect(m.text()).toContain('unsent draft');
+        m.key('\x1b');
+        await m.settle();
+        expect(m.text()).toContain('unsent draft @README.md');
         expect(m.store.getSnapshot().queue.items).toHaveLength(0);
       } finally {
+        questionStop.abort();
         finishFirstTurn();
         m.unmount();
       }
@@ -338,35 +370,79 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
     }
   });
 
-  it('gates removal on the exact visible head and ignores repeats and bundled actions', async () => {
-    const { m, onAbort } = await mount(host, ALT);
+  it.each(['prefix', 'remove'] as const)(
+    'drops stale %s keys when the head changes',
+    async (kind) => {
+      const { m, onAbort } = await mount(host, ALT);
+      try {
+        startTurn(m, 10);
+        await m.typeLine('first pending');
+        await m.typeLine('second pending');
+        m.key('draft');
+        await vi.waitFor(() => {
+          expect(m.text()).toContain('> draft');
+          expect(m.text()).toContain('[Ctrl+X] [q] Queue');
+        });
+        m.key('\x18qd');
+        await m.settle();
+        expect(m.store.getSnapshot().queue.items).toHaveLength(2);
+        expect(m.text()).not.toMatch(/draft[qd]/u);
+        m.key(kind === 'prefix' ? '\x18' : '\x18q');
+        await vi.waitFor(() =>
+          expect(m.text()).toContain(
+            kind === 'prefix' ? '[q] Queue · Esc back' : '[d] Remove next',
+          ),
+        );
+        const head = m.store.getSnapshot().queue.items[0];
+        if (head === undefined) throw new Error('Expected the displayed pending message');
+        m.store.updateQueue((queue) => removeQueuedHead(queue, head));
+        m.key(kind === 'prefix' ? 'q' : 'd');
+        await m.settle();
+        expect(m.store.getSnapshot().queue.items.map((item) => item.text)).toEqual([
+          'second pending',
+        ]);
+        expect(m.text()).not.toMatch(/draft[qd]/u);
+        expect(onAbort).not.toHaveBeenCalled();
+        expect(m.submitted).toEqual([]);
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+});
+
+it.each(['alt', 'inline'] as const)(
+  'invalidates a removal frame at a row-only resize in standalone %s',
+  async (renderer) => {
+    const { m } = await mount('standalone-chat', {
+      renderer,
+      color: false,
+      size: { cols: 80, rows: 24 },
+    });
     try {
-      startTurn(m, 10);
+      m.store.apply({
+        type: 'session:turn_started',
+        sessionId: 'matrix-session',
+        sequenceNumber: 10,
+        timestamp: new Date().toISOString(),
+      });
       await m.typeLine('first pending');
       await m.typeLine('second pending');
-      m.key('draft');
-      await vi.waitFor(() => expect(m.text()).toContain('[Ctrl+X] [q] Queue'));
-      m.key('\x18qd');
-      await m.settle();
-      expect(m.store.getSnapshot().queue.items).toHaveLength(2);
       m.key('\x18q');
       await vi.waitFor(() => expect(m.text()).toContain('[d] Remove next'));
-      const head = m.store.getSnapshot().queue.items[0];
-      if (head === undefined) throw new Error('Expected the displayed pending message');
-      m.store.updateQueue((queue) => removeQueuedHead(queue, head));
+      await m.settle();
+      m.resize(80, 23);
       m.key('d');
       await m.settle();
       expect(m.store.getSnapshot().queue.items.map((item) => item.text)).toEqual([
+        'first pending',
         'second pending',
       ]);
-      expect(m.text()).not.toContain('draftd');
-      expect(onAbort).not.toHaveBeenCalled();
-      expect(m.submitted).toEqual([]);
     } finally {
       m.unmount();
     }
-  });
-});
+  },
+);
 
 /**
  * A key that moves by a word: back from the end of `one two` to the start of `two` (where the `X` lands), and forward again past it (where the `Y`
@@ -458,7 +534,7 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
         sequenceNumber: 10,
         timestamp: '2026-12-02T00:00:00.000Z',
       });
-      await m.typeLine('remove this');
+      await m.typeLine('\nremove this');
       await m.typeLine('keep this');
       m.key('my draft');
       await m.settle();
@@ -466,13 +542,17 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
       pressAll(m, 'queueManage', 0);
       await vi.waitFor(() => expect(m.text()).toContain('[q] Queue · Esc back'));
       pressAll(m, 'queueManage', 1);
-      await vi.waitFor(() => expect(m.text()).toContain('[d] Remove next · Esc back'));
+      await vi.waitFor(() => {
+        expect(m.text()).toContain('[d] Remove next · Esc back');
+        expect(m.text()).toContain('remove this');
+        expect(m.text()).not.toContain('Esc stops the turn');
+      });
       await m.settle();
       m.key('d');
       await vi.waitFor(() =>
         expect(m.store.getSnapshot().queue.items.map((item) => item.text)).toEqual(['keep this']),
       );
-      m.key('d');
+      m.key('dd');
       await m.settle();
       expect(m.text()).toContain('my draft');
       expect(m.text()).not.toContain('my draftd');

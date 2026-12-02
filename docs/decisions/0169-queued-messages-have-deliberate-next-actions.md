@@ -58,9 +58,11 @@ Update the test fixtures for …
 
 The queue shortcut is scoped to the composer. Cards and other input owners
 take priority. Tie opening and removal to the same session and first item.
-Only the actual rendered preview authorizes removal. A changed head, resize,
-or lost owner invalidates that frame. A held removal key cannot remove another
-item or edit the draft. Support separately delivered keys and the exact
+Only an actual rendered, readable preview authorizes removal. When a readable
+preview is unavailable, the focused view offers `Esc back` and the message
+can still be taken back for editing. A changed head, resize, or lost owner
+invalidates that frame. A held removal key cannot remove another item or edit
+the draft. Support separately delivered keys and the exact
 coalesced `Ctrl+X` plus `q` opening. A coalesced opening with an action cannot
 remove a message or submit a draft. Keep the view bounded in both renderers.
 

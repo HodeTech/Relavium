@@ -24,7 +24,13 @@ import { createChatStore } from '../../chat-store.js';
 import { spinnerFrame } from '../../format.js';
 import { FULLSCREEN_TRANSCRIPT_BOUND, type SessionViewState } from '../../session-view-model.js';
 import { shellDenyHint } from '../../shell.js';
-import { EMPTY_QUEUE, enqueueDraft, pauseQueue, type QueueState } from '../../type-ahead-queue.js';
+import {
+  EMPTY_QUEUE,
+  enqueueDraft,
+  pauseQueue,
+  type QueueControls,
+  type QueueState,
+} from '../../type-ahead-queue.js';
 
 /**
  * The chat's own hints ([ADR-0057](../../../../../../../docs/decisions/0057-cli-chat-modes-and-per-tool-approval.md),
@@ -119,6 +125,7 @@ interface ChatCase {
   /** A sheet is docked below the chat (ADR-0147 §1): it takes the prompt block's place, so the chat draws no hint of its own. */
   readonly cardDocked?: boolean;
   readonly queue?: QueueState;
+  readonly queueControls?: QueueControls['kind'];
 }
 
 const queued = enqueueDraft(EMPTY_QUEUE, 'review the changes', [], true);
@@ -129,7 +136,26 @@ const CHAT_CASES: readonly ChatCase[] = [
   { state: 'idle, a draft', text: 'hello' },
   { state: 'idle, armed', armed: true },
   { state: 'running, before the first token', running: true, patch: { turnStartedAtMs: 0 } },
-  { state: 'running with a waiting queue', running: true, queue: queued },
+  {
+    state: 'running with a waiting queue',
+    running: true,
+    queue: queued,
+    patch: { status: 'running' },
+  },
+  {
+    state: 'queue shortcut prefix',
+    running: true,
+    queue: queued,
+    queueControls: 'prefix',
+    patch: { status: 'running' },
+  },
+  {
+    state: 'queue removal preview',
+    running: true,
+    queue: queued,
+    queueControls: 'remove',
+    patch: { status: 'running' },
+  },
   { state: 'idle with a paused queue', queue: pauseQueue(queued) },
   {
     state: 'idle with a paused queue and a draft',
@@ -203,26 +229,39 @@ function streamOf(characters: number): MarkdownStream {
   return stream;
 }
 
-const chatView = (item: ChatCase, color: boolean) => (
-  <ChatView
-    state={{ ...base(), ...item.patch }}
-    tick={0}
-    nowMs={5000}
-    color={color}
-    editor={item.text === undefined ? emptyEditor() : { text: item.text, cursor: item.text.length }}
-    running={item.running === true}
-    {...(item.queue === undefined ? {} : { queue: item.queue })}
-    mode="ask"
-    reasoningVisible={item.reasoningVisible === true}
-    interruptArmed={item.armed === true}
-    busyCommand={item.busyCommand}
-    displaySuspended={item.suspended === true}
-    markdown={item.streamed === undefined ? undefined : streamOf(item.streamed)}
-    {...(item.host === undefined ? {} : { surface: item.host })}
-    cardDocked={item.cardDocked === true}
-    columns={100}
-  />
-);
+const chatView = (item: ChatCase, color: boolean) => {
+  const head = item.queue?.items[0];
+  const store =
+    head === undefined ? undefined : createChatStore(color, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+  return (
+    <ChatView
+      state={{ ...base(), ...item.patch }}
+      tick={0}
+      nowMs={5000}
+      color={color}
+      editor={
+        item.text === undefined ? emptyEditor() : { text: item.text, cursor: item.text.length }
+      }
+      running={item.running === true}
+      {...(item.queue === undefined ? {} : { queue: item.queue })}
+      queueStore={store}
+      queueControls={
+        head === undefined || item.queueControls === undefined
+          ? undefined
+          : { kind: item.queueControls, head }
+      }
+      mode="ask"
+      reasoningVisible={item.reasoningVisible === true}
+      interruptArmed={item.armed === true}
+      busyCommand={item.busyCommand}
+      displaySuspended={item.suspended === true}
+      markdown={item.streamed === undefined ? undefined : streamOf(item.streamed)}
+      {...(item.host === undefined ? {} : { surface: item.host })}
+      cardDocked={item.cardDocked === true}
+      columns={100}
+    />
+  );
+};
 
 const chatViewHints: Recorder = () => {
   const out: Record<string, readonly string[]> = {};

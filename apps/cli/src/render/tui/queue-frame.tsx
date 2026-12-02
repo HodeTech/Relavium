@@ -11,21 +11,25 @@ export function QueueFrame({
   controls,
   columns,
   rows,
+  removalVisible,
 }: {
   readonly store: ChatStoreController;
   readonly head: QueuedMessage;
   readonly controls: QueueControls | undefined;
   readonly columns: number;
   readonly rows: number | undefined;
+  readonly removalVisible: boolean;
 }): null {
   const flush = useVisibleRenderFlush(undefined);
   useLayoutEffect(() => {
     let visible = false;
     const unbind = store.bindQueueFrame(head, controls, () => visible);
-    void flush().then(() => {
-      visible = true;
-    }, unbind);
+    if (removalVisible) {
+      void flush().then(() => {
+        visible = true;
+      }, unbind);
+    }
     return unbind;
-  }, [store, head, controls, columns, rows, flush]);
+  }, [store, head, controls, columns, rows, removalVisible, flush]);
   return null;
 }

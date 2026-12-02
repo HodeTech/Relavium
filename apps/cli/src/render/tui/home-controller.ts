@@ -134,7 +134,12 @@ import {
   restoreQueuedDraft,
   type QueuedTurnAdmission,
 } from './queue-host.js';
-import { pauseQueue, settleQueueHostWork, startQueueWork } from './type-ahead-queue.js';
+import {
+  isQueueReleasing,
+  pauseQueue,
+  settleQueueHostWork,
+  startQueueWork,
+} from './type-ahead-queue.js';
 import { plainQueueKey, QUEUE_REMOVED_NOTICE } from './queue-controls.js';
 import type { TranscriptEntry } from './session-view-model.js';
 import {
@@ -4594,7 +4599,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const snap = active.store.getSnapshot();
     const busy =
       snap.state.status === 'running' ||
-      snap.queue.release !== undefined ||
+      isQueueReleasing(snap.queue) ||
       state.shellBusy ||
       state.submitBusy;
     return busy
@@ -4756,7 +4761,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const snap = active.store.getSnapshot();
     const running =
       snap.state.status === 'running' ||
-      snap.queue.release !== undefined ||
+      isQueueReleasing(snap.queue) ||
       state.shellBusy ||
       state.submitBusy;
     if (routeMentionKey(chatMentions(active), input, key)) return;

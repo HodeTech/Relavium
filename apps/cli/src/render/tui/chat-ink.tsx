@@ -85,16 +85,18 @@ import {
 } from './queue-host.js';
 import {
   EMPTY_QUEUE,
+  isQueueReleasing,
   pauseQueue,
   settleQueueHostWork,
   startQueueWork,
   type QueueControls,
   type QueueState,
 } from './type-ahead-queue.js';
-import { queueStripRows } from './queue-strip.js';
+import { queuePreview, queueStripRows } from './queue-strip.js';
 import {
   plainQueueKey,
   QUEUE_ACTIONS_MIN_COLUMNS,
+  QUEUE_BACK_HINT,
   QUEUE_KEYS,
   QUEUE_PREFIX_HINT,
   QUEUE_REMOVE_HINT,
@@ -912,6 +914,7 @@ interface PromptBlockProps {
   readonly queueActions: boolean;
   readonly queueControls: QueueControls | undefined;
   readonly queueContinuesOnStop: boolean;
+  readonly queueRemovalVisible: boolean;
   readonly canTakeBack: boolean;
   readonly queueRows: readonly string[];
   /** The idle prompt is drawn: nothing is running and no submode owns the bottom of the view. */
@@ -927,8 +930,9 @@ interface PromptBlockProps {
 
 /** The hint row's words: a notification in place of the hint, else the hint of the state (running or idle); the open palette's block draws its own legend there. */
 function hintFor(props: PromptBlockProps): string {
-  if (props.queueControls !== undefined)
-    return props.queueControls.kind === 'prefix' ? QUEUE_PREFIX_HINT : QUEUE_REMOVE_HINT;
+  if (props.queueControls?.kind === 'prefix') return QUEUE_PREFIX_HINT;
+  if (props.queueControls?.kind === 'remove')
+    return props.queueRemovalVisible ? QUEUE_REMOVE_HINT : QUEUE_BACK_HINT;
   if (props.notification !== undefined) return props.notification;
   const hasQueue = props.queueCount > 0;
   if (props.interruptArmed) {
@@ -1125,7 +1129,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   // avoid two competing prompts (the palette owns the input focus until it closes).
   const showPrompt = paletteOpen !== true;
   const queue = props.queue ?? EMPTY_QUEUE;
-  const queuePreparing = queue.release !== undefined && state.status !== 'running';
+  const queuePreparing = isQueueReleasing(queue) && state.status !== 'running';
   const running = workRunning || queuePreparing;
   const queueShown =
     showPrompt &&
@@ -1144,6 +1148,9 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     queueHead !== undefined && props.queueControls?.head === queueHead
       ? props.queueControls
       : undefined;
+  const queueRemovalVisible =
+    queueControls?.kind === 'remove' && queuePreview(queueControls.head).canRemove;
+  const hideLiveStopHint = queueShown && queue.items.length > 0;
   const queueRows = useMemo(
     () =>
       queueShown
@@ -1222,7 +1229,8 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
         viewportRows === undefined
           ? 24
           : Math.min(liveAnswerRowBudget(viewportRows), frameBudget ?? 24);
-      const answerRows = Math.max(0, maxRows - 1);
+      const showFooter = !hideLiveStopHint || props.markdown.elided;
+      const answerRows = Math.max(0, maxRows - (showFooter ? 1 : 0));
       // The live tail is the model's words, laid out in the content column at its width: the finished reply is laid out at the same width
       // (`transcriptRows`), so the stream never reflows when the turn completes. The stream went through the screen's filter before this layout
       // (`ScreenStream` in the store: review round 3, R3S-1), and its rows have the marker glyphs blanked, as the finished reply's do
@@ -1237,7 +1245,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
       // word, drawn only as the inline renderer's word (the full-screen margin of a reply is blank), so a streamed `you   …` row is read as the
       // agent's WHILE it streams, as the finished reply's row will be (review round 2, S2-3).
       return {
-        rows: lines.length + 1,
+        rows: lines.length + (showFooter ? 1 : 0),
         node: (
           <Box flexDirection="column">
             {lines.map((line, index) => (
@@ -1258,18 +1266,21 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
                 </Text>
               </MarginRow>
             ))}
-            <ContentColumn grid={chromeGrid} budget="content">
-              <Text {...dimProps(color)} wrap="truncate-end">
-                {spinnerFrame(tick)} {props.markdown.elided ? '… ' : ''}
-                {legend([], STOP_THE_TURN)}
-              </Text>
-            </ContentColumn>
+            {showFooter && (
+              <ContentColumn grid={chromeGrid} budget="content">
+                <Text {...dimProps(color)} wrap="truncate-end">
+                  {spinnerFrame(tick)} {props.markdown.elided ? '… ' : ''}
+                  {hideLiveStopHint ? '' : legend([], STOP_THE_TURN)}
+                </Text>
+              </ContentColumn>
+            )}
           </Box>
         ),
       };
     }
     const line = formatBusyLine({
       spinner: spinnerFrame(tick),
+      hideStopHint: hideLiveStopHint,
       compacting: state.compacting,
       busyCommand: props.busyCommand,
       liveTokens: props.markdown?.sourceTail() ?? state.liveTokens,
@@ -1289,7 +1300,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     // A STATUS line (compaction / shell / pre-token) already carries its inline "· Esc …" hint; a streaming
     // CONTENT line has no room for it, so surface the abort affordance on a compact dim line beneath it — `Esc`
     // aborts the whole turn (EA7), so the hint must persist for the ENTIRE turn, not just the pre-token wait.
-    const abortHint = streamingAbortHint(line);
+    const abortHint = hideLiveStopHint ? undefined : streamingAbortHint(line);
     // the streamed words, laid out by the repo's measure in rows of the content column (a status line is one row, cut to it)
     const answerRows = line.dim ? undefined : wrapText(line.text, Math.max(1, chromeGrid.content));
     return {
@@ -1334,6 +1345,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     tick,
     elapsedMs,
     reasoningActive,
+    hideLiveStopHint,
   ]);
   // The full-screen alt-screen renderer (ADR-0068 §c, 2.6.F Step 4b) renders the transcript through the scroll
   // VIEWPORT (the alt buffer has no scrollback for `<Static>` to use); the inline renderer (default) keeps `<Static>`
@@ -1493,6 +1505,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           queuePreparing={queuePreparing}
           queueActions={queueHead !== undefined}
           queueControls={queueControls}
+          queueRemovalVisible={queueRemovalVisible}
           queueContinuesOnStop={
             state.status === 'running' &&
             !state.compacting &&
@@ -1518,6 +1531,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
             controls={queueControls}
             columns={chromeGrid.text}
             rows={props.terminalRows}
+            removalVisible={queueRemovalVisible}
           />
         )}
     </Box>
@@ -2723,7 +2737,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const snap = props.store.getSnapshot();
     const busy =
       snap.state.status === 'running' ||
-      snap.queue.release !== undefined ||
+      isQueueReleasing(snap.queue) ||
       shellBusyRef.current ||
       submitBusyRef.current;
     return busy
@@ -2873,9 +2887,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     // settles sees the current status — matching the ref-shadow `editorRef`/`paletteRef` reads below.
     // Busy = a streaming turn OR a `!`-shell command in flight (the latter has no store status — read the ref so a
     // coalesced same-chunk key after the `!`-submit is gated too). A gated keystroke can't reach `sendMessage`.
+    const snap = props.store.getSnapshot();
     const isRunning =
-      props.store.getSnapshot().state.status === 'running' ||
-      props.store.getSnapshot().queue.release !== undefined ||
+      snap.state.status === 'running' ||
+      isQueueReleasing(snap.queue) ||
       shellBusyRef.current ||
       submitBusyRef.current;
     // The open `@`-mention completion owns every key (2.5.D step 4): Esc/Ctrl-C cancels + restores the literal
@@ -3214,6 +3229,14 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // normalizes explicit 0/NaN widths to 80. Preserve those raw widths so a
   // suspended transcript cannot admit invisible entries or acknowledge them.
   const measuredSize = useWindowSize();
+  const { stdout: queueOutput } = useStdout();
+  useLayoutEffect(() => {
+    const invalidate = props.store.invalidateQueueFrame;
+    queueOutput.on('resize', invalidate);
+    return () => {
+      queueOutput.off('resize', invalidate);
+    };
+  }, [queueOutput, props.store]);
   const rawColumns = useRawTerminalColumns();
   const windowSize = {
     columns: rawColumns === undefined ? measuredSize.columns : rawColumns,

@@ -54,6 +54,7 @@ import {
 } from './chat-ink.js';
 import { chatFrameRows } from './chat-layout.js';
 import { useVisibleRenderFlush } from './render-acknowledgement.js';
+import { isQueueReleasing } from './type-ahead-queue.js';
 import {
   createTranscriptAcknowledgement,
   type TranscriptAcknowledgement,
@@ -1096,7 +1097,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       const host = controller.getSnapshot();
       const chatRunning =
         chat?.state.status === 'running' ||
-        chat?.queue.release !== undefined ||
+        (chat !== undefined && isQueueReleasing(chat.queue)) ||
         host.submitBusy ||
         host.shellBusy;
       if (key.escape === true && !chatRunning && selectionRef.current !== undefined) {

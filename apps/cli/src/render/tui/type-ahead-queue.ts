@@ -43,6 +43,10 @@ export const EMPTY_QUEUE: QueueState = Object.freeze({
   eligible: false,
 });
 
+export function isQueueReleasing(state: QueueState): boolean {
+  return state.eligible || state.release !== undefined;
+}
+
 export type QueueRefusal = 'not-plain' | 'full' | 'too-long' | 'total-limit' | 'file-reference';
 
 export const QUEUE_NOTICE: Readonly<Record<QueueRefusal, string>> = {

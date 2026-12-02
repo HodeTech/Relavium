@@ -223,5 +223,9 @@ describe('type-ahead ownership', () => {
     expect(queueStripRows(add(EMPTY_QUEUE, 'x'.repeat(65536)), 80, false)[1]).toBe(
       'Long first line · take back to edit',
     );
+    expect(queueStripRows(add(EMPTY_QUEUE, '\n\n follow-up'), 80, false)[1]).toBe('follow-up');
+    expect(queueStripRows(add(EMPTY_QUEUE, '\n'.repeat(513) + 'follow-up'), 80, false)[1]).toBe(
+      'Preview unavailable · take back to edit',
+    );
   });
 });

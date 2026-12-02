@@ -18,7 +18,7 @@ import type {
   TranscriptEntry,
   TurnSummary,
 } from './session-view-model.js';
-import { exitKey, keyToken, legend } from './legend.js';
+import { exitKey, keyToken, legend, type LegendExit } from './legend.js';
 import type { ScrollGeometry } from './scroll.js';
 import { expandTabs, wrapText, type DisplayLine, type LineStyle } from './viewport.js';
 import { clipLine } from './sheet-frame.js';
@@ -729,6 +729,7 @@ export interface BusyLine {
  */
 export function formatBusyLine(input: {
   readonly spinner: string;
+  readonly hideStopHint?: boolean;
   readonly compacting: boolean;
   readonly busyCommand?: string | undefined;
   readonly liveTokens: string;
@@ -746,20 +747,18 @@ export function formatBusyLine(input: {
   readonly maxRows?: number | undefined;
 }): BusyLine {
   const { spinner } = input;
+  const status = (text: string, exit: LegendExit): BusyLine => ({
+    text: input.hideStopHint === true ? text : legend([{ text }], exit),
+    dim: true,
+  });
   if (input.compacting) {
-    return {
-      text: legend([{ text: `${spinner} ⟳ Summarizing conversation…` }], CANCEL_IT),
-      dim: true,
-    };
+    return status(`${spinner} ⟳ Summarizing conversation…`, CANCEL_IT);
   }
   if (input.busyCommand !== undefined) {
-    return {
-      text: legend(
-        [{ text: `${spinner} ! ${screenText(sanitizeInline(input.busyCommand))} — running` }],
-        CANCEL_IT,
-      ),
-      dim: true,
-    };
+    return status(
+      `${spinner} ! ${screenText(sanitizeInline(input.busyCommand))} — running`,
+      CANCEL_IT,
+    );
   }
   // While a card waits for the person there is no busy line: the sheet takes the prompt block's place and its rule carries the wait clock
   // (ADR-0147 §2: the `Waiting for your answer` row and its spinner retired).
@@ -772,7 +771,7 @@ export function formatBusyLine(input: {
   if (sanitized.length === 0) {
     const label = input.reasoningActive === true ? 'Thinking…' : 'Working…';
     const elapsed = input.elapsedMs === undefined ? '' : ` ${formatElapsed(input.elapsedMs)}`;
-    return { text: legend([{ text: `${spinner} ${label}${elapsed}` }], STOP_THE_TURN), dim: true };
+    return status(`${spinner} ${label}${elapsed}`, STOP_THE_TURN);
   }
   // The alt screen's live region is a FIXED-HEIGHT box: an unbounded busy line does not scroll, it collides with its
   // siblings and overwrites them. Bound it to the caller's row budget, the same discipline the reasoning panel uses.
