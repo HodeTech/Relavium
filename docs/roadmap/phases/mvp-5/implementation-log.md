@@ -2424,3 +2424,15 @@ controls, 23 usage controls and 1,194 acceptance-tool tests passed, along with
 the 596-case permanent usage cohort and its 71 joined native children. This is
 split local evidence. The multi-platform package and source-map controls run in
 CI on the combined MVP-5 work.
+
+### U7 waiting-message follow-up
+
+**2026-12-02.** [ADR-0169](../../../decisions/0169-queued-messages-have-deliberate-next-actions.md) is Accepted and the follow-up passed local acceptance on `development` at `284b7c0b`. A normal completion or a plain composer `Esc` advances all waiting messages as ordinary turns after settlement. The composer preserves the unsent draft and its attachments. The strip shows the waiting count and unnumbered previews. The queue shortcut focuses the next message and offers removal once that preview is readable. Empty-draft `↑` takes back the newest message. `Ctrl+C` stops and pauses from the composer.
+
+Two independent review rounds followed `d6166ef3`. The verified corrections in `2558de4e` and `ab9fdb95` keep the action tied to the visible message and its input owner, including during resizing and transcript selection. They also keep the consequence of `Esc` readable during a removal notice and on narrow terminals. The separate D64 review led to `284b7c0b`, which preserves input ownership across picker and popup dismissals and terminal-reported repeats. The final focused D64 recheck passed all 14 cases in both hosts with no open blocker, high, or medium finding.
+
+The 84-case keyboard suite and normal workspace lint, type checks, and tests passed on macOS. The CLI suite passed 30,289 tests with 55 skips. The first workspace run hit an incomplete result in the existing bounded Undo sweep test. Its isolated run and the unchanged full workspace retry passed. The same application commit passed test isolation, build and format, dependency and bundle checks, compiled CLI smoke, and all 1,194 acceptance-tool tests.
+
+The compiled CLI passed four 80×24 tmux checks with an offline provider fixture. Both standalone and Home advanced two waiting messages after either normal completion or `Esc`, after removing an earlier waiting message. The unsent draft remained in the composer. Both renderers are covered by the mounted tests. The terminal parser maps a coalesced legacy double Escape to `Alt+Esc`. That input keeps the existing stop-and-pause behavior.
+
+The 80×24 alternate-screen benchmark used 5,000 draft edits per host with scripted streaming and three messages waiting. Input, reconciliation, and draw CPU p95 on `284b7c0b` was 0.84 ms in Home and 0.88 ms in standalone, within the 1 ms target. The corresponding pre-follow-up measurements on `fcb700e4` were 0.82 ms and 0.87 ms. This record covers local verification.
