@@ -1,8 +1,8 @@
 # ADR-0169: Pending chat messages continue after a composer stop
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-0170](0170-waiting-messages-form-one-follow-up-turn.md)
 - **Date**: 2026-12-02
-- **Related**: [ADR-0115](0115-one-interrupt-keymap-for-the-interactive-cli.md), [ADR-0119](0119-an-interrupted-turn-stays-as-a-content-free-marker.md), [ADR-0129](0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md), [ADR-0132](0132-the-model-can-ask-the-user-a-structured-question.md), [ADR-0157](0157-input-typed-ahead-is-queued-and-never-answers-a-card.md), [Unit 7](../roadmap/phases/mvp-5/unit-7-input-and-entry.md)
+- **Related**: [ADR-0115](0115-one-interrupt-keymap-for-the-interactive-cli.md), [ADR-0119](0119-an-interrupted-turn-stays-as-a-content-free-marker.md), [ADR-0129](0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md), [ADR-0132](0132-the-model-can-ask-the-user-a-structured-question.md), [ADR-0157](0157-input-typed-ahead-is-queued-and-never-answers-a-card.md), [Unit 7](../roadmap/phases/mvp-5/unit-7-input-and-entry.md), [ADR-0170](0170-waiting-messages-form-one-follow-up-turn.md) (supersedes this)
 
 ## Context
 
