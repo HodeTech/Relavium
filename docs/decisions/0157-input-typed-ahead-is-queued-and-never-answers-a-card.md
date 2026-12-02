@@ -99,3 +99,5 @@ OD-Q2, OD-Q3 and OD-Q4 are settled in §§8, 3 and 6 respectively. No Unit 7 ter
 > Implementation note, 2026-12-02. Unit 7 takes the optional steer cut line. The terminal route uses a standalone
 > `Esc` and an idle `Enter`; `↑` at an empty draft restores the newest waiting item. The installed Ink input
 > shape and tmux observation are recorded in the [implementation log](../roadmap/phases/mvp-5/implementation-log.md#u7-terminal-key-evidence).
+
+> Amended 2026-12-02 by [ADR-0169](0169-queued-messages-have-deliberate-next-actions.md). A plain composer `Esc` during an active model turn now continues the pending messages after settlement. This supersedes the composer stop rule in §§5–6 and adds focused removal. Other stop owners retain their existing pause behavior.
