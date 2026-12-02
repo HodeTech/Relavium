@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import {
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -620,7 +621,7 @@ describe('session confinement admission', () => {
 
       await active.close();
       provider = undefined;
-      await expect(readFile(join(scratch, 'fixture-0'))).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(lstat(dirname(scratch))).rejects.toMatchObject({ code: 'ENOENT' });
     },
     30_000,
   );

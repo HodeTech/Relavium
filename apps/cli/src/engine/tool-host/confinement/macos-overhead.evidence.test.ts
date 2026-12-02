@@ -47,17 +47,34 @@ it.skipIf(process.platform !== 'darwin' || (timingMode !== '1' && !fresh))(
     const signal = AbortSignal.timeout(150_000);
     const rows = [];
     let initialDetectionMs: number | undefined;
+    let firstConfinedSpawnMs: number | undefined;
     let complete = false;
     try {
       await Promise.all([mkdir(workspace), mkdir(home)]);
       vi.stubEnv('HOME', home);
       vi.stubEnv('PATH', '/usr/bin:/bin');
       vi.stubEnv('TMPDIR', root);
-      if (fresh) await delay(5_000, undefined, { signal });
+      if (fresh) {
+        await delay(5_000, undefined, { signal });
+        let sawSeatbelt = false;
+        vi.mocked(spawn).mockImplementation((executable, args, options) => {
+          if (executable !== '/usr/bin/sandbox-exec' || sawSeatbelt)
+            return native.spawn(executable, args, options);
+          sawSeatbelt = true;
+          const started = process.hrtime.bigint();
+          const child = native.spawn(executable, args, options);
+          child.once('close', () => {
+            firstConfinedSpawnMs = Number(process.hrtime.bigint() - started) / 1e6;
+          });
+          return child;
+        });
+      }
       const detectionStart = performance.now();
       const state = await confinement.detect();
       initialDetectionMs = performance.now() - detectionStart;
       expect(state).toMatchObject({ kind: 'active', mechanism: 'seatbelt' });
+      if (fresh && firstConfinedSpawnMs === undefined)
+        throw new Error('The first confined detection child did not close.');
       const host = createNodeProcessCapability({ workspaceDir: workspace, confinement });
       for (const target of targets) {
         const expectedExecutable = await realpath(target.executable);
@@ -166,6 +183,7 @@ it.skipIf(process.platform !== 'darwin' || (timingMode !== '1' && !fresh))(
         arch: process.arch,
         node: process.version,
         initialDetectionMs,
+        firstConfinedSpawnMs,
         complete,
         rows,
       };

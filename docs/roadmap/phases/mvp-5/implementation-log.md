@@ -2307,10 +2307,11 @@ time.
 | 3 | 7.62 / 8.91 / 10.52 / 14.13 | 9.04 | 7.57 / 9.21 | 4.76 |
 
 Twenty fresh test processes each waited five seconds before the probe and
-first workload. Detection took 75.37 ms at the median and 89.62 ms at p95.
-The first workload's child interval had a median of 10.73 ms in the first
-ten processes. Five local workload laps matched 19 of 20 rows in every
-lap after supplying the installed Clippy toolchain. V18 (stock Make)
+first workload. Detection took 73.48 ms at the median and 79.83 ms at p95.
+The first ten processes had a median of 39.56 ms for the initial Seatbelt
+child and 10.50 ms for the first workload child. The five local workload
+laps each matched 19 of 20 rows with the installed Clippy toolchain.
+V18 (stock Make)
 produced the expected refusal before launch when the test declined the
 one-time release. The ratios of summed confined to direct workload durations
 ranged from 0.956 to 1.042.
@@ -2319,7 +2320,7 @@ The focused run passed 140 cases with four platform or profile skips.
 The real Seatbelt lifecycle checks preserved six exit codes, drained
 100 MiB while retaining the 1 MiB output cap, and completed 16 concurrent
 first-use commands sharing one scratch directory. The test verified that
-closing the provider removed the scratch files. In three fresh-process
+closing the provider removed the entire scratch anchor. In three fresh-process
 pairs at each size, added host peak RSS after preparation was 63–78 MiB
 under Seatbelt and 64–72 MiB in the direct control at 100 MiB of output.
 At 200 MiB it was 73–74 MiB under Seatbelt and 74–79 MiB in the direct
@@ -2335,14 +2336,17 @@ OrbStack Debian guest the integrated candidate with the staged Linux native
 writer returned `workspace-write-unverified` for its Btrfs fixture. The
 previous ext4 publication checks used a separate Debian environment.
 
-With the installed Node 22.23.1 workspace dependencies, lint, typecheck and
-tests passed 24 of 24 tasks, with 30,429 CLI tests passed and 56 skipped.
-The workspace build passed all six tasks. The workflow passed `actionlint`.
+At `1fabdbaf`, lint, typecheck and tests passed 24 of 24 tasks with the
+installed Node 22.23.1 workspace dependencies. The CLI passed 30,429 tests
+with 56 skips, and the workspace build passed all six tasks. Two independent
+review rounds and a separate static D64 security sitting checked the evidence.
+The final first-child and cleanup assertions passed their focused checks.
+The workflow passed `actionlint`.
 
 The [advisory workflow](../../../../.github/workflows/confinement-evidence.yml)
 records child and dispatch distributions and fresh process samples for each
-hosted macOS runner. Its fresh samples measure the first workload after
-initial detection. The prior hosted result,
+hosted macOS runner. Its fresh samples measure the initial Seatbelt child,
+total detection, and the first workload after detection. The prior hosted result,
 [46829907135](https://github.com/HodeTech/Relavium/actions/runs/46829907135),
 predates these checks. The full containment and lifecycle corpora, the
 required negative environment checks, and three complete same-tree hosted
