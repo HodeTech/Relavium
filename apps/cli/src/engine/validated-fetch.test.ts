@@ -1,4 +1,5 @@
 import { SafeEgressError, type EgressDeps, type HopRequest, type HopResponse } from '@relavium/db';
+import { createCustomOpenAiProvider, FallbackChain } from '@relavium/llm';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createValidatedFetch } from './validated-fetch.js';
@@ -47,6 +48,58 @@ function fakeDeps(opts: {
 }
 
 describe('createValidatedFetch', () => {
+  it.each([false, true])(
+    'reports dispatch only after DNS permits the pinned connection (valid address=%s)',
+    async (allowed) => {
+      const markChatDispatched = vi.fn();
+      const onConnect = vi.fn(() => {
+        expect(markChatDispatched).toHaveBeenCalledOnce();
+      });
+      const fetch = createValidatedFetch(
+        fakeDeps({ ips: [allowed ? '1.2.3.4' : '10.0.0.1'], onConnect }),
+      );
+      const pending = fetch('https://api.example.com/v1/chat/completions', undefined, {
+        markChatDispatched,
+        retainWork: (factory) => factory(),
+      });
+      expect(markChatDispatched).not.toHaveBeenCalled();
+      if (allowed) {
+        await (await pending).text();
+        expect(onConnect).toHaveBeenCalledOnce();
+      } else {
+        await expect(pending).rejects.toBeInstanceOf(SafeEgressError);
+        expect(markChatDispatched).not.toHaveBeenCalled();
+        expect(onConnect).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it('keeps an SDK-backed chat request unconfirmed when the configured guard refuses it', async () => {
+    const mark = vi.fn(() => undefined);
+    const onConnect = vi.fn();
+    const provider = createCustomOpenAiProvider({
+      providerId: 'openai',
+      // The official-host spelling still routes through the supplied host guard.
+      baseURL: 'https://api.openai.com/v1/',
+      fetch: createValidatedFetch(fakeDeps({ ips: ['10.0.0.1'], onConnect })),
+    });
+    const chain = new FallbackChain([{ provider, model: 'gpt-4o-mini', maxAttempts: 1 }], {
+      keyFor: () => 'offline-fixture-key',
+      sleep: () => Promise.resolve(),
+      onProviderInvoked: mark,
+    });
+    const chunks = [];
+    for await (const chunk of chain.stream({
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'waiting message' }] }],
+    })) {
+      chunks.push(chunk);
+    }
+    expect(chunks.at(-1)?.type).toBe('error');
+    expect(onConnect).not.toHaveBeenCalled();
+    expect(mark).not.toHaveBeenCalled();
+  });
+
   it('routes a request through connectValidated and maps the response (status + headers + body)', async () => {
     const fetch = createValidatedFetch(
       fakeDeps({ ips: ['1.2.3.4'], status: 200, chunks: ['{"models":[]}'] }),

@@ -31,7 +31,6 @@ import {
   retiringStream,
   isProviderInvocationCancelled,
   captureInvocationOptions,
-  chatDispatchObserver,
   trackNativeInvocation,
   type ProviderFetch,
 } from './invocation-work.js';
@@ -1296,9 +1295,7 @@ async function* streamChunks(
           const requestOptions = buildRequestOptions(working);
           work?.assertActive();
           options?.nativeInvocationStarted?.();
-          const pending = client.chat.completions.create(body, requestOptions);
-          chatDispatchObserver(options)?.();
-          return pending;
+          return client.chat.completions.create(body, requestOptions);
         },
         provider,
         scope,
@@ -1309,6 +1306,7 @@ async function* streamChunks(
           Promise.resolve(),
       );
     sdkStream = await (work === undefined ? open() : work.retainWork(open));
+    work?.markChatDispatched();
   } catch (err) {
     yield { type: 'error', error: openaiErrorToLlmError(err, provider, key) };
     return;
@@ -1392,6 +1390,8 @@ export interface OpenAiAdapterDeps {
   readonly baseURL?: string;
   /** Inject a `fetch` (the replayer/recorder) in place of the network. */
   readonly fetch?: ProviderFetch;
+  /** The host fetch has local checks. It reports admission when it enters the connection. */
+  readonly fetchChecksBeforeDispatch?: boolean;
   /**
    * Override the SDK's own retry count. **Defaults to `0`** — the vendor SDK's built-in retry is deliberately
    * OFF in production, because `FallbackChain` owns the retry/fallback policy (ADR-0011: "the runner — not the
@@ -1447,7 +1447,8 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
     maxRetries = deps.maxRetries ?? 0,
     work?: ProviderInvocationWork,
   ): OpenAI => {
-    const sdkFetch = work?.bindFetch(deps.fetch ?? globalThis.fetch) ?? deps.fetch;
+    const sdkFetch =
+      work?.bindFetch(deps.fetch ?? globalThis.fetch, deps.fetchChecksBeforeDispatch) ?? deps.fetch;
     return new OpenAI({
       apiKey: key,
       baseURL,
@@ -1499,9 +1500,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
               const requestOptions = buildRequestOptions(working);
               work?.assertActive();
               options?.nativeInvocationStarted?.();
-              const pending = client.chat.completions.create(body, requestOptions);
-              chatDispatchObserver(options)?.();
-              return pending;
+              return client.chat.completions.create(body, requestOptions);
             },
             providerId,
             rejectionScope,
@@ -1512,6 +1511,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
               Promise.resolve(),
           );
         const completion = await (work === undefined ? invoke() : work.retainWork(invoke));
+        work?.markChatDispatched();
         usage = mapUsage(completion.usage, providerId === 'deepseek', applicable);
         const choice = completion.choices[0];
         if (nativeFieldPresent(choice?.message, 'audio'))

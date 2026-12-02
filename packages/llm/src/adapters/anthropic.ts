@@ -872,7 +872,6 @@ async function* streamChunks(
   client: Anthropic,
   req: LlmRequest,
   capPlan: PreparedOutputCapPlan,
-  chatDispatched?: () => void,
 ): AsyncIterable<StreamChunk> {
   const toolIdByIndex = new Map<number, string>();
   const reasoningByIndex = new Map<number, ReasoningBlock>();
@@ -888,9 +887,7 @@ async function* streamChunks(
     const working = mutableOwnedRequest(req);
     const body = { ...buildCommonBody(working, capPlan), stream: true as const };
     const requestOptions = buildRequestOptions(working);
-    const pending = client.messages.create(body, requestOptions);
-    chatDispatched?.();
-    sdkStream = await pending;
+    sdkStream = await client.messages.create(body, requestOptions);
   } catch (err) {
     // A pre-egress guard (e.g. temperature > Anthropic max) already carries a classified LlmError —
     // surface it as-is rather than re-classifying it as an unknown SDK error.
@@ -972,8 +969,21 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
     key: string,
     maxRetries = deps.maxRetries ?? 0,
     work?: ProviderInvocationWork,
+    chatDispatched?: () => void,
   ): Anthropic => {
-    const sdkFetch = work?.bindFetch(deps.fetch ?? globalThis.fetch) ?? deps.fetch;
+    const nativeFetch = deps.fetch ?? globalThis.fetch;
+    let sdkFetch = work?.bindFetch(nativeFetch) ?? deps.fetch;
+    if (chatDispatched !== undefined) {
+      let report: (() => void) | undefined = chatDispatched;
+      sdkFetch = (input, init) => {
+        if (init?.signal?.aborted !== true) {
+          const observer = report;
+          report = undefined;
+          observer?.();
+        }
+        return nativeFetch(input, init);
+      };
+    }
     return new Anthropic({
       apiKey: key,
       // SDK diagnostics can include the request body, including private tool content.
@@ -1003,15 +1013,13 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
       req = owned.request;
       assertSupported(PROVIDER, SUPPORTS, req); // fail fast, never silently drop an unsupported feature
       assertMediaCapabilities(PROVIDER, SUPPORTS, req); // per-modality input/output gate (ADR-0031, 1.AE)
-      const client = createClient(key);
+      const client = createClient(key, undefined, undefined, chatDispatchObserver(options));
       let message: Anthropic.Message;
       try {
         const working = mutableOwnedRequest(req);
         const body = { ...buildCommonBody(working, owned.plan), stream: false as const };
         const requestOptions = buildRequestOptions(working);
-        const pending = client.messages.create(body, requestOptions);
-        chatDispatchObserver(options)?.();
-        message = await pending;
+        message = await client.messages.create(body, requestOptions);
       } catch (err) {
         if (err instanceof LlmProviderError) throw err; // a pre-egress guard error — keep its classification
         throw new LlmProviderError({ ...anthropicErrorToLlmError(err) });
@@ -1061,7 +1069,11 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
       assertSupported(PROVIDER, SUPPORTS, req); // fail fast on an unsupported feature or no streaming
       assertStreamable(PROVIDER, SUPPORTS);
       assertMediaCapabilities(PROVIDER, SUPPORTS, req); // per-modality input/output gate (ADR-0031, 1.AE)
-      return streamChunks(createClient(key), req, owned.plan, chatDispatchObserver(options));
+      return streamChunks(
+        createClient(key, undefined, undefined, chatDispatchObserver(options)),
+        req,
+        owned.plan,
+      );
     },
     /**
      * Live model discovery (ADR-0064 §1) over the SDK's `models.list()` — a rich, auto-paginating

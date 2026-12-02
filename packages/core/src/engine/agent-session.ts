@@ -2365,6 +2365,8 @@ export class AgentSession {
       ...(tools === undefined ? {} : { tools }),
       ...(this.#requestContext?.privateContext === true ? { privateContext: true } : {}),
       onRequestInvoked: ({ totalTokens, cacheEnabled }) => {
+        // An adapter may settle after the turn ends. Its receipt belongs to its originating turn.
+        if (this.#abort?.signal !== signal) return;
         this.#lastRequestComposition = Object.freeze({
           totalTokens,
           regionTokens,

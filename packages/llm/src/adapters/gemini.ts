@@ -8,7 +8,7 @@ import {
   usageApplicability,
   type UsageApplicability,
 } from './native-usage.js';
-import { GenerateVideosOperation, GoogleGenAI } from '@google/genai';
+import { ApiError, GenerateVideosOperation, GoogleGenAI } from '@google/genai';
 
 import { canonicalMediaMimeType, MediaMimeTypeSchema, mediaModalityOf } from '@relavium/shared';
 import type {
@@ -1030,10 +1030,11 @@ async function* streamChunks(
   };
   let sdkStream: AsyncIterable<GeminiResponse>;
   try {
-    const pending = transport.stream(request, key);
+    sdkStream = await transport.stream(request, key);
+    // The Gemini chat SDK owns fetch. Its completed handshake is positive dispatch evidence.
     chatDispatched?.();
-    sdkStream = await pending;
   } catch (err) {
+    if (transport === sdkTransport && err instanceof ApiError) chatDispatched?.();
     yield { type: 'error', error: geminiErrorToLlmError(err) };
     return;
   }
@@ -1336,9 +1337,8 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
       try {
         const lowered = lowerGeminiRequest(mutableOwnedRequest(req), owned.plan);
         const applicable = billingApplicability(req, lowered);
-        const pending = transport.generate(lowered, key);
+        const response = await transport.generate(lowered, key);
         chatDispatchObserver(options)?.();
-        const response = await pending;
         usage = mapUsage(response.usageMetadata, applicable);
         if (hasInlineMedia(response.candidates)) {
           usage = requireMediaUsage(usage, { ...applicable, unreportedMedia: true });
@@ -1359,6 +1359,8 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
           raw: response,
         };
       } catch (err) {
+        if (transport === sdkTransport && err instanceof ApiError)
+          chatDispatchObserver(options)?.();
         throw new LlmProviderError({
           ...geminiErrorToLlmError(err),
           ...(usage === undefined ? {} : { usage }),

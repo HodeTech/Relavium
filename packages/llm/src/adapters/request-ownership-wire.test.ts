@@ -12,6 +12,7 @@ import * as ownership from '../output-cap.js';
 import type { LlmProvider, LlmRequest, StreamChunk } from '../types.js';
 import { createAnthropicAdapter } from './anthropic.js';
 import { createGeminiAdapter } from './gemini.js';
+import { withChatDispatchObserver } from './invocation-work.js';
 import { clearLearnedParamRejections, createOpenAiAdapter } from './openai.js';
 
 const routes = ['openai', 'deepseek', 'anthropic', 'gemini'] as const;
@@ -525,6 +526,91 @@ afterEach(() => {
   vi.unstubAllEnvs();
   clearCatalogRefresh();
   clearLearnedParamRejections();
+});
+
+it.each(['openai', 'anthropic'] as const)(
+  '%s leaves dispatch unconfirmed when SDK preparation is interrupted before fetch',
+  async (route) => {
+    const { adapter, bodies } = http(route, 'generate');
+    const { request } = fixture(route);
+    const controller = new AbortController();
+    const mark = vi.fn();
+    const options = withChatDispatchObserver({ retainWork: (factory) => factory() }, mark);
+    const pending = adapter.generate({ ...request, signal: controller.signal }, key, options);
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    expect(bodies).toEqual([]);
+    expect(mark).not.toHaveBeenCalled();
+
+    await adapter.generate(request, key, options);
+    expect(mark).toHaveBeenCalledOnce();
+    expect(bodies).toHaveLength(1);
+  },
+);
+
+it.each(paths)(
+  'uses a Gemini HTTP error response as positive dispatch evidence in %s',
+  async (path) => {
+    const mark = vi.fn();
+    const fetch = vi.fn(() => {
+      expect(mark).not.toHaveBeenCalled();
+      return Promise.resolve(
+        new Response('{"error":{"message":"offline fixture","code":400}}', {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', fetch);
+    const adapter = createGeminiAdapter();
+    const { request } = fixture('gemini');
+    const options = withChatDispatchObserver({ retainWork: (factory) => factory() }, mark);
+    if (path === 'generate')
+      await expect(adapter.generate(request, key, options)).rejects.toThrow();
+    else expect((await collect(adapter.stream(request, key, options))).at(-1)?.type).toBe('error');
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(mark).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(paths)('ignores a Gemini %s reply returned after the attempt expired', async (path) => {
+  let resolveFetch: (value: Response) => void = () => {};
+  const response = new Promise<Response>((resolve) => {
+    resolveFetch = resolve;
+  });
+  const fetch = vi.fn(() => response);
+  vi.stubGlobal('fetch', fetch);
+  const { request } = fixture('gemini');
+  const mark = vi.fn(() => undefined);
+  let expire = (): void => {};
+  const chain = new FallbackChain(
+    [{ provider: createGeminiAdapter(), model: request.model, maxAttempts: 1 }],
+    {
+      keyFor: () => key,
+      sleep: () => Promise.resolve(),
+      onProviderInvoked: mark,
+      newAbortController: () => new AbortController(),
+      setTimer: (_ms, callback) => {
+        expire = callback;
+        return () => undefined;
+      },
+    },
+  );
+  const settled =
+    path === 'generate'
+      ? expect(chain.generate(request)).rejects.toThrow()
+      : expect(collect(chain.stream(request))).resolves.toEqual([
+          expect.objectContaining({
+            type: 'error',
+            error: expect.objectContaining({ kind: 'timeout' }),
+          }),
+        ]);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  expire();
+  await settled;
+  resolveFetch(reply('gemini', path));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(mark).not.toHaveBeenCalled();
 });
 
 it.each(['openai', 'deepseek', 'anthropic'] as const)(

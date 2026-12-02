@@ -36,6 +36,7 @@ import { EgressWorkScope, egressWorkEntryFailure } from './egress-work.js';
 /** Trusted invocation options are separate from RequestInit and never serialized by the SDK. */
 export interface FetchWorkOptions extends EgressWorkOptions {
   readonly signal?: AbortSignal;
+  readonly markChatDispatched?: () => void;
 }
 
 export type FetchLike = (
@@ -63,6 +64,17 @@ export function createValidatedFetch(deps: EgressDeps = nodeEgressDeps): FetchLi
       const raw = admitted.retainWork(async () => {
         const req = await admitted.retainWork(() => normalizeRequest(input, init, signal));
         assertNotCancelled(signal);
+        const markChatDispatched = options?.markChatDispatched;
+        const transport: EgressDeps =
+          markChatDispatched === undefined
+            ? deps
+            : {
+                resolveHost: (host) => deps.resolveHost(host),
+                openConnection: (request, signal, work) => {
+                  markChatDispatched();
+                  return deps.openConnection(request, signal, work);
+                },
+              };
         const hop = await admitted.retainWork(() =>
           connectValidated(
             req.url,
@@ -72,7 +84,7 @@ export function createValidatedFetch(deps: EgressDeps = nodeEgressDeps): FetchLi
               ...(req.headers === undefined ? {} : { headers: req.headers }),
               ...(req.body === undefined ? {} : { body: req.body }),
             },
-            deps,
+            transport,
             req.signal,
             admitted,
           ),

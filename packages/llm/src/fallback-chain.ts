@@ -935,7 +935,7 @@ export class FallbackChain {
       const method = entry.provider.generate;
       const generate = method.bind(entry.provider);
       const request = deadline === undefined ? entryReq : withSignal(entryReq, deadline.signal);
-      const observeInvocation = this.#observeInvocation(info, request);
+      const observeInvocation = this.#observeInvocation(info, request, () => primaryClosed);
       const reportsNative = observeInvocation !== undefined && reportsNativeInvocation(method);
       if (this.#aborted(entryReq)) {
         throw new LlmProviderError(this.#cancelledError(entry.provider.id));
@@ -1302,7 +1302,7 @@ export class FallbackChain {
       const method = entry.provider.stream;
       const stream = method.bind(entry.provider);
       const request = deadline === undefined ? entryReq : withSignal(entryReq, deadline.signal);
-      const observeInvocation = this.#observeInvocation(info, request);
+      const observeInvocation = this.#observeInvocation(info, request, () => primaryClosed);
       const reportsNative = observeInvocation !== undefined && reportsNativeInvocation(method);
       if (this.#aborted(entryReq)) {
         throw new LlmProviderError(this.#cancelledError(entry.provider.id));
@@ -1817,7 +1817,11 @@ export class FallbackChain {
         );
   }
 
-  #observeInvocation(info: PreAttemptInfo, request: LlmRequest): (() => void) | undefined {
+  #observeInvocation(
+    info: PreAttemptInfo,
+    request: LlmRequest,
+    isClosed: () => boolean,
+  ): (() => void) | undefined {
     let observer: FallbackChainOptions['onProviderInvoked'];
     try {
       observer = this.#options.onProviderInvoked;
@@ -1827,7 +1831,7 @@ export class FallbackChain {
     if (observer === undefined) return undefined;
     let reported = false;
     return () => {
-      if (reported) return;
+      if (reported || isClosed() || this.#aborted(request)) return;
       reported = true;
       try {
         ignoreObserverRejection(observer(info, request));

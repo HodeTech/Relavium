@@ -62,6 +62,7 @@ export function isProviderInvocationCancelled(error: unknown): boolean {
 /** Host-only fetch options: never part of RequestInit, SDK data, quotes or history. */
 export interface ProviderFetchWorkOptions extends LlmInvocationOptions {
   readonly signal: AbortSignal;
+  readonly markChatDispatched?: () => void;
 }
 
 export type ProviderFetch = (
@@ -94,6 +95,7 @@ export class ProviderInvocationWork {
   readonly #done: Promise<void>;
   readonly #controller = new AbortController();
   readonly #caller: AbortSignalLike | undefined;
+  #chatDispatched: (() => void) | undefined;
   #acknowledge: () => void = () => {};
   #pending = 0;
   #sealed = false;
@@ -102,6 +104,7 @@ export class ProviderInvocationWork {
 
   constructor(options: LlmInvocationOptions | undefined, caller: AbortSignalLike | undefined) {
     this.#caller = caller;
+    this.#chatDispatched = chatDispatchObserver(options);
     this.#done = new Promise<void>((resolve) => {
       this.#acknowledge = resolve;
     });
@@ -161,11 +164,21 @@ export class ProviderInvocationWork {
     return raw;
   };
 
+  /** Record the first admitted connection or a confirmed response for this invocation. */
+  readonly markChatDispatched = (): void => {
+    const observer = this.#chatDispatched;
+    this.#chatDispatched = undefined;
+    observer?.();
+  };
+
   /** Closure-bound to exactly one SDK client/invocation, including delayed request preparation. */
-  bindFetch(fetcher: ProviderFetch): ProviderFetch {
+  bindFetch(fetcher: ProviderFetch, deferDispatch = false): ProviderFetch {
     return (input, init) => {
       this.assertActive();
-      return this.retainWork(() => fetcher(input, init, this));
+      return this.retainWork(() => {
+        if (!deferDispatch && init?.signal?.aborted !== true) this.markChatDispatched();
+        return fetcher(input, init, this);
+      });
     };
   }
 
