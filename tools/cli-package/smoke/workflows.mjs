@@ -9,13 +9,17 @@ const workflow = (id, nodes, edges, extra = {}) =>
 const edge = (from, to) => ({ from, to });
 export async function assertInstalledWorkflows(context) {
   const { root, Database, cli, environment, calls } = context;
-  const checkpoint = context.workflowCheckpoint ?? (() => {});
-  checkpoint('start');
+  let stage = 'start';
+  const checkpoint = (nextStage) => {
+    stage = nextStage;
+    context.workflowCheckpoint?.(stage);
+  };
   const home = join(root, 'workflow-home');
   mkdirSync(home);
   const invokeCli = async (args, code, input = '', extra = {}, keyringAttempts = 0) => {
     const before = calls().length;
     const result = await invoke(cli(args), { cwd: home, env: environment(home, extra) }, input);
+    context.workflowCheckpoint?.(stage, result.code);
     assertExit(result, code);
     const observed = calls().slice(before);
     assert.equal(
@@ -251,6 +255,7 @@ export async function assertInstalledWorkflows(context) {
     }),
   );
   const effectRows = query('SELECT * FROM run_effects');
+  checkpoint('denied-effect-command');
   const deniedWrite = await invokeCli(
     ['agent', 'run', agent, '--fixture', cassette, '--json'],
     0,
@@ -260,6 +265,7 @@ export async function assertInstalledWorkflows(context) {
     { RELAVIUM_PACKAGE_SMOKE_WRITE: '1' },
   );
   // The noninteractive governed write is refused, the refusal goes back to the model, and the turn ends normally.
+  checkpoint('denied-effect-events');
   const deniedEvents = ndjson(deniedWrite.stdout);
   assert.ok(deniedEvents.some((event) => event.type === 'agent:approval_requested'));
   const deniedTurns = deniedEvents.filter((event) => event.type === 'session:turn_completed');
@@ -270,6 +276,7 @@ export async function assertInstalledWorkflows(context) {
     deniedTurns[0].toolHistory.map((entry) => [entry.call.name, entry.result.outcome]),
     [['write_file', 'denied']],
   );
+  checkpoint('denied-effect-state');
   assert.equal(existsSync(join(home, 'must-not-exist.txt')), false);
   assert.deepEqual(
     query('SELECT * FROM run_effects'),

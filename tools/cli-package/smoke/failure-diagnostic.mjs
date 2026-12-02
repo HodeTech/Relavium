@@ -81,6 +81,9 @@ export const WORKFLOW_STAGES = new Set([
   'budget-pause',
   'budget-decisions',
   'denied-effect',
+  'denied-effect-command',
+  'denied-effect-events',
+  'denied-effect-state',
   'native-start',
   'native-barrier',
   'native-bytes',
@@ -213,7 +216,10 @@ function nativeLoadEvidence(raw) {
 }
 function workflowEvidence(raw) {
   const value = object(raw);
-  return { stage: WORKFLOW_STAGES.has(value.stage) ? value.stage : 'unavailable' };
+  return {
+    stage: WORKFLOW_STAGES.has(value.stage) ? value.stage : 'unavailable',
+    exitCode: code(value.exitCode),
+  };
 }
 
 function nativeMode(raw) {
