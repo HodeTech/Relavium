@@ -6,6 +6,7 @@
  */
 import {
   createClient,
+  createHistoryArchiveStore,
   createRunHistoryReader,
   createRunPinStore,
   runEvents,
@@ -69,7 +70,7 @@ async function seedMany(count: number, step: number, state: 'completed' | 'faile
 function sourceOver(over: { readonly pinsOf?: () => ReturnType<RunPinStore['listPins']> } = {}) {
   return createHistorySource({
     reader: { ...reader, listRunSummaries: listCalls, visitRunEventsForReplay: foldCalls },
-    listRunPins: over.pinsOf ?? (() => pins.listPins({ kind: 'run' })),
+    listRunPins: over.pinsOf ?? (() => pins.listPins({ kind: 'run', excludeArchivedRuns: true })),
     projectRoot: HERE,
     now: () => NOW,
   });
@@ -217,6 +218,30 @@ describe('paging: a keyset cursor over a view of twenty', () => {
 });
 
 describe('the pinned section', () => {
+  it('hides archived runs and their pin from both History scopes, then shows the original pin after restore', async () => {
+    await seedMany(1, 0);
+    pins.pinItem({ kind: 'run', projectRoot: '', ref: 'run-000', at: 1 });
+    const store = createHistoryArchiveStore(client.db, HERE, {
+      uuid: () => 'fixture-archive',
+      now: () => NOW,
+      heldRuns: () => new Set(),
+    });
+    const source = sourceOver();
+    const initial = readPage(source, 0).pinned;
+    expect(idsOf(initial)).toEqual(['run-000']);
+    const { archive } = (await store.prepare()).publish();
+    for (const scope of ['project', 'all'] as const) {
+      const read = source.read({ scope, status: undefined, page: 0, fresh: true });
+      expect(read.pinned).toEqual([]);
+      expect(read.rows).toEqual([]);
+    }
+    expect(pins.listPins({ kind: 'run' })).toHaveLength(1);
+    store.restore(archive);
+    expect(
+      source.read({ scope: 'project', status: undefined, page: 0, fresh: true }).pinned,
+    ).toEqual(initial);
+  });
+
   it('lists a pinned run inside the current scope, marks it in the page, and leaves out a pinned run of another project', async () => {
     await seedMany(3, 10);
     await seedRun(client.db, {

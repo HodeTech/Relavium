@@ -1,16 +1,16 @@
 import { realpathSync } from 'node:fs';
 
 import { RelaviumError } from '@relavium/shared';
-import { and, desc, asc, eq, sql, type SQL } from 'drizzle-orm';
+import { and, desc, asc, eq, isNotNull, notExists, sql, type SQL } from 'drizzle-orm';
 
 import type { Db } from './client.js';
 import { withBusyRetry } from './retry.js';
-import { PIN_KINDS, runPins, type NewRunPinRow, type PinKind } from './schema.js';
+import { PIN_KINDS, runPins, runs, type NewRunPinRow, type PinKind } from './schema.js';
 
 /**
  * The Home's pins ([ADR-0140](../../../docs/decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md)
  * §5): a run or a workflow the operator marked to keep at the top of its list. A pin names something and never
- * changes it — there is no foreign key, and no read here touches `runs`. The store is global to the home database
+ * changes it. The History listing can omit run pins hidden by a recoverable archive. The store is global to the home database
  * like the runs it names, and capped, so a list that renders every pin stays a screenful.
  *
  * **The write is one `BEGIN IMMEDIATE` transaction** that checks, counts and inserts: the cap is a promise about
@@ -143,6 +143,8 @@ export interface RunPinStore {
   readonly listPins: (filter?: {
     readonly kind?: PinKind;
     readonly projectRoot?: string;
+    /** The History view hides archived runs while their pins stay stored. */
+    readonly excludeArchivedRuns?: boolean;
   }) => PinList;
 }
 
@@ -401,6 +403,21 @@ export function createRunPinStore(db: Db): RunPinStore {
           and(
             filter?.kind === undefined ? undefined : eq(runPins.kind, filter.kind),
             listedRootClause(filter),
+            filter?.excludeArchivedRuns === true
+              ? notExists(
+                  db
+                    .select({ id: runs.id })
+                    .from(runs)
+                    .where(
+                      and(
+                        eq(runPins.kind, 'run'),
+                        eq(runs.id, runPins.ref),
+                        isNotNull(runs.deletedAt),
+                        isNotNull(runs.historyArchiveId),
+                      ),
+                    ),
+                )
+              : undefined,
           ),
         )
         // Newest first; the key columns settle a tie so the order never flips between reads.

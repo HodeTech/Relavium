@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -368,3 +368,49 @@ it('lets cancellation interrupt a paged preview before publication', async () =>
   await expect(loading).rejects.toThrow('aborted');
   expect(createRunHistoryReader(client.db).loadRun('run')).toBeDefined();
 });
+
+it('refuses nested previews and rechecks chat owners before publishing', async () => {
+  session('chat');
+  const held = new Set<string>();
+  const store = createHistoryArchiveStore(client.db, project, {
+    uuid: randomUUID,
+    now: () => now,
+    heldRuns: () => new Set(),
+    heldSessions: () => held,
+  });
+  client.sqlite.exec('BEGIN');
+  const nested = store.prepare();
+  client.sqlite.exec('ROLLBACK');
+  await expect(nested).rejects.toThrow(HistoryArchiveError);
+  const preview = await store.prepare();
+  held.add('chat');
+  expect((await store.prepare()).sessionCount).toBe(0);
+  expect(() => preview.publish()).toThrow(HistoryArchiveError);
+  expect(createSessionStore(client.db).loadSession('chat')).toBeDefined();
+  held.clear();
+  expect((await store.prepare()).publish().archive.sessionCount).toBe(1);
+});
+
+it.skipIf(process.platform === 'win32')(
+  'refuses maintenance when SQLite opens a different file from the lexical path',
+  async () => {
+    const east = join(root, 'east');
+    const west = join(root, 'west');
+    mkdirSync(east);
+    mkdirSync(join(west, 'out'), { recursive: true });
+    symlinkSync(join(west, 'out'), join(east, 'link'));
+    const expected = createClient(join(east, 'fixture.db'));
+    expected.sqlite.close();
+    const other = createClient(`${east}/link/../fixture.db`);
+    try {
+      const store = createHistoryArchiveStore(other.db, project, {
+        uuid: randomUUID,
+        now: () => now,
+        heldRuns: () => new Set(),
+      });
+      await expect(store.prepare()).rejects.toThrow(HistoryArchiveError);
+    } finally {
+      other.sqlite.close();
+    }
+  },
+);

@@ -433,6 +433,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   // whether the popup was opened on the landing or in a chat it hosts.
   const doctorScope = {};
   let lastSavedSessionId: string | undefined;
+  // An ended chat can return to the landing before its asynchronous cleanup finishes.
+  const retiringChats = new Map<string, number>();
   // The Home's one prompt flow. A flow's card note is not kept as a Home notice any more (ADR-0148 §6, MVP-11 unit 6): the provider popup ends
   // in its Done step or one notification, so nothing a step said outlives it.
   const promptFlow = { ...nativePrompt.flow };
@@ -1265,12 +1267,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 view?.release();
                 return built.hostOwner?.work.close() ?? Promise.resolve();
               };
-        let torn = false;
-        const teardown = async (): Promise<void> => {
+        const finishTeardown = async (): Promise<void> => {
           setAnnouncer(undefined);
           if (ownedTeardown !== undefined) return ownedTeardown();
-          if (torn) return; // idempotent — an error-path teardown racing an endChat must not double-close the MCP child
-          torn = true;
           cancelOnce(); // the session's sole terminal — persister marks the row 'ended'
           closeQuietly(deps.io, 'tool previews', store.sealToolPreviews);
           clearInterval(frame);
@@ -1285,6 +1284,20 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               await built.closeOutputStore?.().catch(() => warnTeardown(deps.io, 'output store')); // best-effort; never orphan a spawned stdio child
             }
           }
+        };
+        let teardownWork: Promise<void> | undefined;
+        const teardown = (): Promise<void> => {
+          if (teardownWork !== undefined) return teardownWork;
+          const id = built.sessionId;
+          retiringChats.set(id, (retiringChats.get(id) ?? 0) + 1);
+          teardownWork = Promise.resolve()
+            .then(finishTeardown)
+            .then(() => {
+              const count = retiringChats.get(id) ?? 1;
+              if (count === 1) retiringChats.delete(id);
+              else retiringChats.set(id, count - 1);
+            });
+          return teardownWork;
         };
         return {
           clear: () => startChat(built),
@@ -2178,7 +2191,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       const history = {
         ...createHistorySource({
           reader: runReader,
-          listRunPins: () => definedPins.listPins({ kind: 'run' }),
+          listRunPins: () => definedPins.listPins({ kind: 'run', excludeArchivedRuns: true }),
           projectRoot: here,
           paths: displayRoots(deps.global.cwd, homeDir),
           now,
@@ -2320,6 +2333,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ...createHistoryArchiveStore(opened.db, here, {
               uuid,
               now,
+              heldSessions: () => new Set(retiringChats.keys()),
               heldRuns: () => {
                 const held = new Set(readHeldTerminalRunIds(terminalOutboxPath(homeDir)));
                 const active = hostedRuns.snapshot().active?.runId;

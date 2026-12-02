@@ -9,12 +9,13 @@ import { wrapRows, type PopupContent } from './frame-model.js';
 import type { HistoryMaintenancePort } from './operator-settings-port.js';
 import type { PopupContext } from './popup-host.js';
 import { macrotask, startPopupWork, type PopupWorkOwner } from './popup-work.js';
-import { pathLines, SETTINGS_REPORT_WIDTH } from './settings-path.js';
+import { concisePath, pathLines, SETTINGS_REPORT_WIDTH } from './settings-path.js';
 
 const ARCHIVE = 'Archive local history';
 const RESTORE = 'Restore archived history';
 
 interface Confirmation extends HistoryArchiveCounts {
+  readonly archivedAt?: number;
   publish(): HistoryArchiveResult;
 }
 
@@ -125,7 +126,15 @@ export function openHistoryMaintenance(
         context.setContent(
           confirm,
           report(
-            [title, countsText(selection), 'Use the project and database shown in the preview.'],
+            [
+              title,
+              countsText(selection),
+              ...(selection.archivedAt === undefined
+                ? []
+                : [`Archived ${timestamp(selection.archivedAt)}`]),
+              `Project ${concisePath(port.projectRoot, 48)}`,
+              `Database ${concisePath(port.database, 48)}`,
+            ],
             false,
           ),
           [],

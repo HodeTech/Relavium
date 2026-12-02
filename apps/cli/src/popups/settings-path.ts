@@ -1,6 +1,10 @@
+import { basename } from 'node:path';
+
 import { flowLine } from '../render/tui/flow-text.js';
 import { blankHostGlyphs } from '../render/tui/glyphs.js';
+import { clipLine } from '../render/tui/sheet-frame.js';
 import { escapeReviewCharacter } from '../render/tui/tool-review-projection.js';
+import { displayWidth } from '../render/tui/viewport.js';
 
 import { wrapRows } from './frame-model.js';
 
@@ -24,4 +28,9 @@ export function reviewedPath(path: string): string {
 
 export function pathLines(path: string): string[] {
   return wrapRows(reviewedPath(path), SETTINGS_REPORT_WIDTH).slice();
+}
+
+export function concisePath(path: string, width: number): string {
+  const full = reviewedPath(path);
+  return displayWidth(full) <= width ? full : clipLine(`…/${reviewedPath(basename(path))}`, width);
 }

@@ -58,5 +58,12 @@ export function rememberDatabaseLocation(db: Db, before?: Location, after?: Loca
 export function verifyDatabaseLocation(db: Db): boolean {
   if (db.$client.memory) return true;
   const admitted = openedLocations.get(db);
-  return admitted !== undefined && isDeepStrictEqual(databaseLocation(db.$client.name), admitted);
+  if (admitted === undefined || !isDeepStrictEqual(databaseLocation(db.$client.name), admitted))
+    return false;
+  // SQLite resolves its own path. A symlink before a '..' can differ from lexical resolution.
+  const opened: unknown = db.$client
+    .prepare("SELECT file FROM pragma_database_list WHERE name = 'main'")
+    .pluck()
+    .get();
+  return typeof opened === 'string' && isDeepStrictEqual(databaseLocation(opened), admitted);
 }
