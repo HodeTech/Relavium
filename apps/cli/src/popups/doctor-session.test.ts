@@ -6,6 +6,7 @@
 import type { ProviderId } from '@relavium/llm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { okCheck, warnCheck } from '../chat/doctor.js';
 import { createProviderResolver } from '../engine/providers.js';
 import type { FetchLike } from '../engine/validated-fetch.js';
 import { CONSENT_LEAD, CONSENT_MCP, DOCTOR_STEP } from './doctor-popup.js';
@@ -99,6 +100,31 @@ describe('the quick tier (ADR-0148 §8)', () => {
     expect(r.words()).toContain('provider keys 1 of 4 providers have a key');
     expect(r.words()).not.toContain(KEY);
     expect(r.words()).not.toContain('ABCDEF');
+  });
+
+  it('reports the local confinement state and reads it again on refresh', async () => {
+    const r = doctorRig();
+    const seam = stubResolver({ keys: { anthropic: KEY }, providers: {} });
+    const confinement = vi
+      .fn<(deep: boolean) => Promise<ReturnType<typeof warnCheck>>>()
+      .mockResolvedValueOnce(
+        warnCheck('confinement', 'Confinement', 'unavailable, verification pending'),
+      )
+      .mockResolvedValueOnce(
+        okCheck('confinement', 'Confinement', 'off, turned off in your settings'),
+      );
+    r.open({ probes: stubProbes(seam.resolver, { confinement }) });
+    expect(confinement).not.toHaveBeenCalled();
+    r.show();
+    await settleWork();
+    expect(r.words()).toContain('Confinement unavailable, verification pending');
+    expect(confinement).toHaveBeenCalledExactlyOnceWith(false);
+
+    r.clock.advance(600);
+    r.press('r');
+    await settleWork();
+    expect(r.words()).toContain('Confinement off, turned off in your settings');
+    expect(confinement.mock.calls).toEqual([[false], [false]]);
   });
 
   it('reads nothing while it opens or is drawn: every read happens in the work it starts, one at a time', async () => {

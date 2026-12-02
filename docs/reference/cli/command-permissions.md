@@ -802,7 +802,8 @@ flow. Production qualification is pending for both families. See the
 
 `/doctor`, `/mode` and `/permissions` use this closed vocabulary. Unavailable
 facilities keep the existing approval path. Home describes readiness for a new
-chat. An open chat shows its own confinement result.
+chat. An open chat shows its own confinement result. The `Confinement` row in
+the `/doctor` quick report reads that status on open and on `[r]`.
 
 | Reason | Words on the existing surfaces |
 |---|---|
