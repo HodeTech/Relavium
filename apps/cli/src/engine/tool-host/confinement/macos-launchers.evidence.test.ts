@@ -5,6 +5,8 @@ import { join, relative } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { expect, it, vi } from 'vitest';
 
+import { ToolPreparationError } from '@relavium/core';
+
 import { createNodeProcessCapability } from '../process.js';
 import { createSessionConfinement } from './provider.js';
 
@@ -20,6 +22,7 @@ interface Sample {
   readonly stderr: string;
   readonly created: readonly string[];
   readonly error?: string;
+  readonly preLaunchRefusal?: boolean;
 }
 
 async function fileNames(directory: string): Promise<string[]> {
@@ -31,7 +34,7 @@ async function fileNames(directory: string): Promise<string[]> {
 }
 
 it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
-  'records raw system and Xcode launcher compatibility',
+  'compares checked system launchers and direct Xcode tools',
   async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'relavium-macos-launchers-')));
     const workspace = join(root, 'workspace');
@@ -47,6 +50,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
       executable: string;
       baseline: Sample;
       confined: Sample;
+      approvedRelease?: Sample;
       identical: boolean;
     }> = [];
     let setup: { sdk: string; osBuild: string } | undefined;
@@ -70,15 +74,17 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
       }).trim();
       setup = { sdk, osBuild };
       const system = { make: '/usr/bin/make', git: '/usr/bin/git' };
+      const xcodeMake = await realpath(xcode('--find', 'make'));
       const profiles = [
         { name: 'system-default', ...system, declaredEnv: {} },
         { name: 'system-explicit-sdk', ...system, declaredEnv: { SDKROOT: sdk } },
         {
           name: 'xcode',
-          make: await realpath(xcode('--find', 'make')),
+          make: xcodeMake,
           git: await realpath(xcode('--find', 'git')),
           declaredEnv: { SDKROOT: sdk, CC: await realpath(xcode('--find', 'clang')) },
         },
+        { name: 'xcode-make-default-compiler', ...system, make: xcodeMake, declaredEnv: {} },
       ];
       const git = (...args: string[]) =>
         execFileSync('/usr/bin/git', args, {
@@ -108,19 +114,21 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
       const fixtureFiles = new Set(await fileNames(seed));
       for (const profile of profiles) {
         for (const { id, program, args } of workloads) {
-          const sample = async (kind: 'release' | 'require'): Promise<Sample> => {
-            current = `${profile.name}/${id}/${kind}`;
+          if (profile.name === 'xcode-make-default-compiler' && id !== 'V18') continue;
+          const sample = async (mode: 'release' | 'require' | 'approve'): Promise<Sample> => {
+            current = `${profile.name}/${id}/${mode}`;
             deadline.throwIfAborted();
             await Promise.all(
               [workspace, home].map((path) => rm(path, { recursive: true, force: true })),
             );
             await Promise.all([cp(seed, workspace, { recursive: true }), mkdir(home)]);
             const confinement =
-              kind === 'require'
+              mode !== 'release'
                 ? createSessionConfinement({ workspace, home }, new Set(['seatbelt']))
                 : undefined;
             const createdFiles = async () =>
               (await fileNames(workspace)).filter((file) => !fixtureFiles.has(file));
+            let offers = 0;
             try {
               if (confinement !== undefined)
                 expect(await confinement.detect()).toMatchObject({
@@ -140,7 +148,19 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
               );
               if (command === undefined)
                 throw new Error('Expected a prepared verification command.');
-              const result = await command.dispatch(deadline, { kind });
+              const result = await command.dispatch(
+                deadline,
+                mode === 'release'
+                  ? { kind: 'release' }
+                  : {
+                      kind: 'require',
+                      offerToolchainRelease: () => {
+                        offers++;
+                        return Promise.resolve(mode === 'approve' ? 'approve' : 'reject');
+                      },
+                    },
+              );
+              expect(offers).toBe(mode === 'approve' ? 1 : 0);
               return {
                 exitCode: result.exitCode,
                 stdout: normalize(result.stdout),
@@ -154,6 +174,11 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
                 stderr: '',
                 created: await createdFiles(),
                 error: normalize(String(error)),
+                preLaunchRefusal:
+                  mode === 'require' &&
+                  offers === 1 &&
+                  error instanceof ToolPreparationError &&
+                  error.reason === 'confinement_release_declined',
               };
             } finally {
               await confinement?.close();
@@ -161,12 +186,14 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
           };
           const baseline = await sample('release');
           const confined = await sample('require');
+          const approvedRelease = confined.preLaunchRefusal ? await sample('approve') : undefined;
           rows.push({
             id,
             profile: profile.name,
             executable: profile[program],
             baseline,
             confined,
+            ...(approvedRelease === undefined ? {} : { approvedRelease }),
             identical:
               baseline.exitCode !== null &&
               baseline.exitCode === confined.exitCode &&
@@ -177,15 +204,25 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
         }
       }
       current = 'validate baseline';
-      for (const { id, profile, baseline, confined } of rows) {
-        expect(baseline.exitCode, `${profile}/${id}`).toBe(0);
+      for (const { id, profile, baseline, confined, approvedRelease, identical } of rows) {
+        const label = `${profile}/${id}`;
+        expect(baseline.exitCode, label).toBe(0);
         if (id === 'V18') expect(baseline.created).toContain('fixture-program');
-        expect(confined.error, `${profile}/${id}`).toBeUndefined();
+        const needsApproval =
+          profile === 'system-explicit-sdk' || (profile === 'system-default' && id === 'V18');
+        if (needsApproval) {
+          expect(confined.preLaunchRefusal, label).toBe(true);
+          expect(confined.created, label).toEqual([]);
+          expect(approvedRelease, label).toEqual(baseline);
+        } else {
+          expect(confined.error, label).toBeUndefined();
+          if (profile !== 'xcode-make-default-compiler') expect(identical, label).toBe(true);
+        }
       }
       const differences = rows
-        .filter((row) => !row.identical)
+        .filter((row) => !row.identical && !row.confined.preLaunchRefusal)
         .map(({ profile, id }) => `${profile}/${id}`);
-      console.info(`Raw macOS launcher mismatches: ${differences.join(', ') || 'none'}`);
+      console.info(`macOS launcher output mismatches: ${differences.join(', ') || 'none'}`);
     } catch (error) {
       failure = normalize(`${current}: ${String(error)}`);
       throw error;
@@ -195,7 +232,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
         if (report !== undefined)
           await writeFile(
             report,
-            `${JSON.stringify({ kind: 'raw-launcher-observations', setup, arch: process.arch, node: process.version, rows, failure }, null, 2)}\n`,
+            `${JSON.stringify({ kind: 'checked-launcher-observations', setup, arch: process.arch, node: process.version, rows, failure }, null, 2)}\n`,
             { flag: 'wx' },
           );
       } finally {

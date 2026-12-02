@@ -2139,3 +2139,39 @@ independent security sitting and the focused recheck of these corrections
 reported no blocker or medium finding. The Debian ARM64 worktree and provider
 suites passed 46 tests with 2 profile-gated skips, including the opt-in default
 pnpm fixture.
+
+### U8 platform acceptance status
+
+The [advisory smoke run](https://github.com/HodeTech/Relavium/actions/runs/46820471445)
+passed all six jobs on `dc842cb4`. The three stock Ubuntu profiles reported
+the expected unavailable state. On macOS 15 ARM64 (`24H232`), macOS 15 Intel
+(`24G830`), and macOS 26 ARM64 (`25G332`), the stock launcher rows V18–V20
+matched exit, stdout and workspace outputs. Confined stderr contained the
+Xcode FSEvents and developer cache diagnostics with and without an explicit
+SDK selection. The direct Xcode pairs matched on every leg. Stock Git's
+unconfined results also matched the confined direct Git rows V19–V20 on all
+three legs. The native `make` pair did not match across the profiles because
+the Xcode fixture selected a compiler by its absolute path. On the newest
+local macOS build (`26A434`) the stock default and direct Xcode pairs matched.
+An explicit SDK reproduced all three stderr differences there.
+
+[ADR-0167](../../../decisions/0167-macos-confinement-verifies-developer-tool-targets.md)
+was accepted on 2026-12-02. The candidate verifies the selected Apple Git
+target, checks its installation route again at dispatch, and keeps the stock
+Make profile on the once-only pre-launch approval path. Local paired tests on
+`26A434` with Node `24.22.3` matched both default Git calls and the direct
+Xcode calls. A declined stock Make or explicit selector refused before the
+command ran. An approved release matched its original ordinary result.
+The full platform gates still apply.
+The advisory workflow collects warm dispatch overhead on the three hosted
+macOS profiles with 200 alternating pairs for each target. The bench records
+the first dispatch and the initial positive detection as individual samples.
+The fresh-process repeats, full workload timings and universal detection
+checks belong to the full gate record.
+
+The [repository CI run](https://github.com/HodeTech/Relavium/actions/runs/46820471456)
+failed its Windows installed consumer during the governed-write denial
+scenario. The aggregate consumer check failed as a consequence. The public
+failure report identifies the case. The source-owned diagnostic now records
+the fixed substage and a numeric child exit code when available so a repeat
+can distinguish a command failure from a receipt or persisted state mismatch.

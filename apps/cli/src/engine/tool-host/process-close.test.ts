@@ -15,7 +15,10 @@ import {
   ProcessCapabilityError,
   ProcessDeniedError,
 } from './process.js';
-import { LinuxToolchainUnavailableError } from './confinement/state.js';
+import {
+  ConfinementToolchainUnavailableError,
+  LinuxToolchainUnavailableError,
+} from './confinement/state.js';
 
 vi.mock('node:child_process', { spy: true });
 const native = await vi.importActual<typeof import('node:child_process')>('node:child_process');
@@ -185,6 +188,64 @@ describe('native child resource lifetime after an error (ADR-0103)', () => {
       ).rejects.toMatchObject({ reason: 'confinement_release_preparation_failed' });
       expect(closed).toBe(failure === 'closes');
       expect(spawn).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(['approve', 'reject', 'no-offer'] as const)(
+    'does not spawn a stale confined tool and preserves its release policy: %s',
+    async (answer) => {
+      const state = { kind: 'active', mechanism: 'seatbelt', version: 'fixture' } as const;
+      const cleanup = vi.fn(() => Promise.resolve());
+      const outcomeUnverified = vi.fn();
+      const offer = vi.fn(() =>
+        Promise.resolve<'approve' | 'reject'>(answer === 'approve' ? 'approve' : 'reject'),
+      );
+      const beforeRelease = vi.fn();
+      const onConfined = vi.fn();
+      const capability = createNodeProcessCapability({
+        workspaceDir: workspace,
+        confinement: {
+          detect: () => Promise.resolve(state),
+          peek: () => state,
+          wrap: (command) =>
+            Promise.resolve({
+              ...command,
+              mechanism: 'seatbelt',
+              args: ['-e', 'process.stdout.write("stale")'],
+              recheck: () => {
+                throw new ConfinementToolchainUnavailableError('Stale fixture.');
+              },
+              cleanup,
+            }),
+          outcomeUnverified,
+          startFailed: vi.fn(),
+          close: () => Promise.resolve(),
+        },
+      });
+      const command = await capability.prepareCommand?.(
+        process.execPath,
+        ['-e', 'process.stdout.write("original")'],
+        {},
+        {},
+      );
+      if (command === undefined) throw new Error('Expected prepared command.');
+      const result = command.dispatch(undefined, {
+        kind: 'require',
+        ...(answer === 'no-offer' ? {} : { offerToolchainRelease: offer }),
+        beforeRelease,
+        onConfined,
+      });
+      if (answer === 'approve') await expect(result).resolves.toMatchObject({ stdout: 'original' });
+      else
+        await expect(result).rejects.toMatchObject({
+          reason: answer === 'reject' ? 'confinement_release_declined' : 'confinement_start_failed',
+        });
+      expect(offer).toHaveBeenCalledTimes(answer === 'no-offer' ? 0 : 1);
+      expect(beforeRelease).toHaveBeenCalledTimes(answer === 'approve' ? 1 : 0);
+      expect(spawn).toHaveBeenCalledTimes(answer === 'approve' ? 1 : 0);
+      expect(cleanup).toHaveBeenCalledOnce();
+      expect(outcomeUnverified).not.toHaveBeenCalled();
+      expect(onConfined).not.toHaveBeenCalled();
     },
   );
 

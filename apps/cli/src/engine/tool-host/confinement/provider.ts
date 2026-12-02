@@ -77,7 +77,9 @@ import {
   prepareLinuxLowerTree,
   sameLinuxFileVersion,
 } from './linux-worktree.js';
+import { createMacDeveloperToolVerifier } from './macos-developer-tools.js';
 import {
+  ConfinementToolchainUnavailableError,
   LinuxToolchainUnavailableError,
   LinuxWorkspaceUnavailableError,
   type ConfinementAvailability,
@@ -276,6 +278,7 @@ interface ProbeWork {
   readonly deadline: number;
   readonly native: NativeProcessController;
   readonly signal?: AbortSignalLike | undefined;
+  readonly cwd?: string;
 }
 
 async function platformBackend(
@@ -380,7 +383,7 @@ async function run(
     launch?.recheck?.();
     const child = spawn(executable, args, {
       ...(launch === undefined
-        ? { env: { PATH: '/usr/bin:/bin', LANG: 'C' } }
+        ? { cwd: work.cwd, env: { PATH: '/usr/bin:/bin', LANG: 'C' } }
         : { cwd: launch.cwd, env: launch.env }),
       detached: true,
       stdio:
@@ -1138,6 +1141,7 @@ export function createSessionConfinement(
   let linuxWorkspace: ReturnType<typeof createLinuxWorkspace> | undefined;
   let inspectLinuxOutput: LinuxOverlayInspection | undefined;
   const linuxRuntimes = new Map<string, Promise<readonly LinuxRuntimeFile[]>>();
+  const verifyMacDeveloperTool = createMacDeveloperToolVerifier();
   let linuxShell: Promise<readonly LinuxRuntimeFile[]> | undefined;
   const linuxPackages = new Map<
     LinuxPackageProfile,
@@ -1601,7 +1605,55 @@ export function createSessionConfinement(
         const ownedScratch = await scratch;
         const scratchPath = await verifyScratch(ownedScratch);
         if (backend.mechanism === 'seatbelt') {
-          launch = buildLaunch(backend, workspace, scratchPath, command, paths, suffixes);
+          const seatbelt = backend;
+          const home = workspace.home;
+          const developerWork = { native, signal, deadline: performance.now() + 2_500, cwd: '/' };
+          const selected = await verifyMacDeveloperTool(command, root, {
+            select: async () => {
+              const result = await run(developerWork, '/usr/bin/xcode-select', ['--print-path']);
+              return result.code === 0 && result.stderr === '' ? result.stdout.trim() : '';
+            },
+            findGit: async () => {
+              const probe = buildLaunch(
+                seatbelt,
+                { root: scratchPath, home },
+                scratchPath,
+                {
+                  executable: '/usr/bin/xcrun',
+                  args: ['--no-cache', '--find', 'git'],
+                  cwd: scratchPath,
+                  env: { HOME: scratchPath, PATH: '/usr/bin:/bin', LANG: 'C' },
+                },
+                PROTECTED_ROOTS,
+                INSTRUCTION_SUFFIXES,
+              );
+              const result = await run(developerWork, probe.executable, probe.args, probe);
+              return result.code === 0 && result.verified ? result.stdout.trim() : '';
+            },
+            verifyGitSignature: async (executable) => {
+              const result = await run(developerWork, '/usr/bin/codesign', [
+                '--verify',
+                '--strict',
+                '--test-requirement',
+                '=anchor apple and identifier "com.apple.git"',
+                executable,
+              ]);
+              return result.code === 0;
+            },
+          }).catch((cause: unknown) => {
+            if (signal?.aborted || cause instanceof ConfinementToolchainUnavailableError)
+              throw cause;
+            throw new ConfinementToolchainUnavailableError(
+              'The macOS developer tool could not be verified.',
+              { cause },
+            );
+          });
+          const checkedCommand =
+            selected === undefined ? command : { ...command, executable: selected.executable };
+          launch = {
+            ...buildLaunch(backend, workspace, scratchPath, checkedCommand, paths, suffixes),
+            ...(selected === undefined ? {} : { recheck: selected.recheck }),
+          };
         } else {
           const selectedBackend = backend;
           const inspect = inspectLinuxOutput;
@@ -1732,7 +1784,7 @@ export function createSessionConfinement(
           }
         }
       } catch (cause) {
-        if (signal?.aborted !== true && !(cause instanceof LinuxToolchainUnavailableError))
+        if (signal?.aborted !== true && !(cause instanceof ConfinementToolchainUnavailableError))
           stopped('workspace-protection');
         throw cause;
       }

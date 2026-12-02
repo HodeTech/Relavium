@@ -10,6 +10,8 @@
 
 > **Amended 2026-12-01.** [ADR-0161](0161-linux-confinement-requires-a-verified-filesystem-view.md) replaces the Linux host-root mount policy. Linux qualification requires a verified filesystem view and checked workspace publication. The maintainer approved beginning with a measured prototype.
 
+> **Amended 2026-12-02.** [ADR-0167](0167-macos-confinement-verifies-developer-tool-targets.md) specifies checked macOS developer-tool dispatch and the evidence for standard launcher compatibility. The platform gates still apply.
+
 **Evidence boundary.** Unit 8 product behaviour remains unverified. The [implementation log](../roadmap/phases/mvp-5/implementation-log.md#u8-preliminary-confinement-evidence) records preliminary mechanism measurements and the hosted preflight. The integrated product and platform qualification are tested under §9.
 
 ## Context

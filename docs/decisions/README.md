@@ -210,6 +210,7 @@ flowchart TD
 | 0164 | [Linux publication requires a verified merged view](0164-linux-publication-requires-a-verified-merged-view.md) | Accepted | 2026-12-01 |
 | 0165 | [Linux verification uses checked toolchain runtimes](0165-linux-verification-uses-checked-toolchain-runtimes.md) | Accepted | 2026-12-02 |
 | 0166 | [Linux confinement verifies workspace dependency inputs](0166-linux-confinement-verifies-workspace-dependency-inputs.md) | Accepted | 2026-12-02 |
+| 0167 | [macOS confinement verifies developer tool targets](0167-macos-confinement-verifies-developer-tool-targets.md) | Accepted | 2026-12-02 |
 
 ## Creating a new ADR
 

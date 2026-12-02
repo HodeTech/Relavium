@@ -77,6 +77,15 @@ jobs:
           RELAVIUM_CONFINEMENT_LAUNCHERS_REPORT="$RUNNER_TEMP/confinement-macos-launchers.json"
           pnpm --filter relavium exec vitest run
           src/engine/tool-host/confinement/macos-launchers.evidence.test.ts
+      - name: Measure warm macOS dispatch overhead
+        id: macos-overhead
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.build-cli.outcome == 'success' }}
+        env:
+          RELAVIUM_CONFINEMENT_TIMING: '1'
+        run: >-
+          RELAVIUM_CONFINEMENT_TIMING_REPORT="$RUNNER_TEMP/confinement-macos-overhead.json"
+          pnpm --filter relavium exec vitest run
+          src/engine/tool-host/confinement/macos-overhead.evidence.test.ts
       - name: Upload the integrated smoke report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -91,6 +100,14 @@ jobs:
         with:
           name: confinement-launchers-${{ matrix.runner }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/confinement-macos-launchers.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload the macOS dispatch overhead report
+        if: ${{ !cancelled() && steps.macos-overhead.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: confinement-overhead-${{ matrix.runner }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/confinement-macos-overhead.json
           if-no-files-found: error
           retention-days: 7
       - name: Upload the Linux workspace prototype report
