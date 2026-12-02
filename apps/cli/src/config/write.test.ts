@@ -62,6 +62,19 @@ describe('writeGlobalDefaultModel', () => {
     expect(readBack(home)?.preferences).toEqual({ default_model: 'winner' });
   });
 
+  it('rejects a modified staging file and preserves the original config', () => {
+    const path = join(home, 'operator.toml');
+    writeFileSync(path, '[preferences]\nmouse = false\n');
+    expect(() =>
+      writeFileAtomic(home, path, '[preferences]\nmouse = true\n', () => {
+        const entry = readdirSync(home).find((name) => name.endsWith('.tmp'));
+        if (entry === undefined) throw new Error('Missing staged config');
+        writeFileSync(join(home, entry), '[preferences]\nmouse = 13\n');
+      }),
+    ).toThrow('changed before writing');
+    expect(readFileSync(path, 'utf8')).toContain('mouse = false');
+  });
+
   it('refuses a same-length edit at final admission', () => {
     writeGlobalDefaultModel('first', home);
     const pending = prepareGlobalPreferences({ reasoningEffort: 'high' }, home);
@@ -334,6 +347,24 @@ describe('writeGlobalDefaultModel', () => {
       expect(readFileSync(target, 'utf8')).toBe(original);
       expect(readFileSync(blocker, 'utf8')).toBe('keep');
       expect(readdirSync(home).sort()).toEqual(['.relavium', 'operator.toml']);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'refuses to publish after the admitted recovery copy goes missing',
+    () => {
+      const configPath = join(home, 'operator.toml');
+      const original = '[preferences]\nmouse = false\n';
+      writeFileSync(configPath, original);
+      const recovery = join(home, '.relavium', 'settings-recovery');
+      const prepared = preparePreferenceRestore({ cwd: home, home, configPath });
+      expect(() =>
+        prepared.publish(() => {
+          if (!existsSync(recovery)) return;
+          for (const file of readdirSync(recovery)) rmSync(join(recovery, file));
+        }),
+      ).toThrow('Could not verify a private recovery copy');
+      expect(readFileSync(configPath, 'utf8')).toBe(original);
     },
   );
 

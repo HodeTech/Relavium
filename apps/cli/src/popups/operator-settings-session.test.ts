@@ -346,7 +346,7 @@ describe('operator Settings', () => {
   it.skipIf(process.platform === 'win32')(
     'requires a fully read preview and a guarded answer before restoring preferences',
     () => {
-      const configPath = join(home, 'operator[a].toml');
+      const configPath = join(home, 'operator[a]✓.toml');
       const original =
         '# My defaults\n[preferences]\nmouse = false\nmax_turns = 50\n' +
         '[notes]\ncapture = "off"\n[undo]\nenabled = false\n';
@@ -356,7 +356,10 @@ describe('operator Settings', () => {
       test.key('', ENTER);
       expect(test.lines()).toContain('Session turns: 50 → Off (Default)');
       expect(test.lines()).toContain('Operator config');
-      expect(test.lines().join('')).toContain('operator<U+005B>a<U+005D>.toml');
+      expect(test.lines().join('')).toContain('operator<U+005B>a<U+005D><U+2713>.toml');
+      expect(test.lines().join(' ')).toContain(
+        'In Auto, removing a limit removes that automatic stop',
+      );
       test.answer();
       test.key('', ENTER);
       test.answer();

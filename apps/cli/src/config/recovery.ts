@@ -29,7 +29,10 @@ const NOFOLLOW = (constants.O_NOFOLLOW ?? 0) | constants.O_NONBLOCK;
 const sameObject = (a: BigIntStats, b: BigIntStats): boolean => a.dev === b.dev && a.ino === b.ino;
 
 export class ConfigRecoveryError extends Error {
-  constructor(cause?: unknown) {
+  constructor(
+    cause?: unknown,
+    readonly unconfirmedCopyPath?: string,
+  ) {
     super('Could not verify a private recovery copy. No preferences were reset.', { cause });
     this.name = 'ConfigRecoveryError';
   }
@@ -52,6 +55,15 @@ export class RetainedConfigRecoveryError extends Error {
 
 function verifyDirectory(fd: number, path: string, flush = false): void {
   checkedPermissionStateSync()?.(fd, path, flush);
+}
+
+/** Refuse inherited grants before placing any config bytes in the staging file. */
+export function verifyPreferenceStage(fd: number, path: string): void {
+  try {
+    verifyDirectory(fd, path);
+  } catch (cause) {
+    throw new ConfigRecoveryError(cause);
+  }
 }
 
 /** Check the directory route before staging next to an authored operator file. */
@@ -174,8 +186,21 @@ export function saveConfigRecovery(home: string, bytes: Uint8Array): ConfigRecov
       }
     });
     if (snapshot === undefined) throw new ConfigRecoveryError();
-    syncStateDirectory(folder);
-    syncStateDirectory(state);
+    try {
+      syncStateDirectory(folder);
+      syncStateDirectory(state);
+    } catch (cause) {
+      try {
+        route();
+        const named = assertStateFilePath(folder, path, snapshot);
+        if (!sameStateFileSnapshot(named, snapshot)) throw new ConfigRecoveryError();
+        unlinkSync(path);
+        syncStateDirectory(folder);
+      } catch {
+        throw new ConfigRecoveryError(cause, path);
+      }
+      throw cause;
+    }
     return {
       path,
       verify() {

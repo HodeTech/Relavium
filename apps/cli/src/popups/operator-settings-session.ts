@@ -31,6 +31,7 @@ import { displayPath } from '../render/notation.js';
 import { displayRoots } from '../render/display-roots.js';
 import { resolveMouseMode, resolveRenderMode } from '../render/render-mode.js';
 import { flowLine } from '../render/tui/flow-text.js';
+import { blankHostGlyphs } from '../render/tui/glyphs.js';
 import { clipLine } from '../render/tui/sheet-frame.js';
 import { escapeReviewCharacter } from '../render/tui/tool-review-projection.js';
 import { displayWidth } from '../render/tui/viewport.js';
@@ -119,7 +120,7 @@ function reviewedPath(path: string): string {
       .map((char, index) => {
         // Encode key brackets, separators and spaces before the renderer normalizes them.
         const point = char.codePointAt(0);
-        if (point !== undefined && '[]<> ·'.includes(char))
+        if (point !== undefined && ('[]<>+ ·'.includes(char) || blankHostGlyphs(char) !== char))
           return `<U+${point.toString(16).toUpperCase().padStart(4, '0')}>`;
         return escapeReviewCharacter(char, false, numeric, chars[index - 1], chars[index + 1]);
       })
@@ -560,24 +561,25 @@ export function openOperatorSettings(
         return;
       }
       pendingRestore = prepared;
+      const removesStop = prepared.removals.some(
+        ({ row }) =>
+          row.kind === 'count' && row.chatLimit !== undefined && row.default === undefined,
+      );
       const lines = prepared.removals.flatMap(({ row, previous, effective, source }) => {
         const after = source === 'Default' ? effective : row.default;
         const effect = settingEffect(settingId(row), previous, after);
-        const limitWarning =
-          row.kind !== 'count' || row.chatLimit === undefined
-            ? undefined
-            : row.default === undefined &&
-                (port.activeMode?.() ?? loaded?.config.chat.defaultMode) === 'auto'
-              ? 'In Auto, this removes the operator stop wherever a repository or agent does not set a limit.'
-              : typeof after === 'number' && typeof previous === 'number' && after < previous
-                ? LOW_LIMIT
-                : undefined;
+        const lowersCap =
+          row.kind === 'count' &&
+          row.chatLimit !== undefined &&
+          typeof after === 'number' &&
+          typeof previous === 'number' &&
+          after < previous;
         return [
           `${row.label}: ${valueLabel(row, previous)} → ${valueLabel(row, effective)} (${source})`,
           timing(row),
           ...(source === 'Default' ? [] : [`Operator fallback: ${valueLabel(row, row.default)}.`]),
           ...(effect === undefined ? [] : [effect]),
-          ...(limitWarning === undefined ? [] : [limitWarning]),
+          ...(lowersCap ? [LOW_LIMIT] : []),
         ];
       });
       context.setContent(
@@ -589,6 +591,11 @@ export function openOperatorSettings(
             ...pathLines(prepared.target ?? port.target),
             'The updated file is owner-only.',
             'A private recovery copy keeps the original file on disk.',
+            ...(removesStop
+              ? [
+                  'In Auto, removing a limit removes that automatic stop wherever a repository or agent leaves it unset.',
+                ]
+              : []),
             ...(prepared.reformats === true
               ? ['Comments and ordering can change in the updated file.']
               : []),
@@ -653,16 +660,20 @@ export function openOperatorSettings(
       ]);
     } catch (cause) {
       read(context);
-      showReceipt(
-        context,
+      const lines =
         cause instanceof RetainedConfigRecoveryError
           ? [
               saveError(cause.failure),
               'Original file · recovery copy',
               ...pathLines(cause.recoveryPath),
             ]
-          : [saveError(cause)],
-      );
+          : [saveError(cause)];
+      if (cause instanceof ConfigRecoveryError && cause.unconfirmedCopyPath !== undefined)
+        lines.push(
+          'An unconfirmed recovery file may remain at',
+          ...pathLines(cause.unconfirmedCopyPath),
+        );
+      showReceipt(context, lines);
     }
   };
 

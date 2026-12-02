@@ -29,6 +29,7 @@ import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import type { ZodError } from 'zod';
 
 import { CliError } from '../process/errors.js';
+import { sameStateFileSnapshot } from '../instructions/owned-state.js';
 
 import { ConfigError } from './errors.js';
 import {
@@ -58,6 +59,7 @@ import {
   guardPreferenceRestore,
   RetainedConfigRecoveryError,
   saveConfigRecovery,
+  verifyPreferenceStage,
   type ConfigRecovery,
 } from './recovery.js';
 
@@ -689,10 +691,11 @@ function prepareWrite(
             () => {
               admit();
               recovery ??= saveConfigRecovery(home, original.bytes);
-              recovery.verify();
               admit();
               restoreTarget.verify();
+              recovery.verify();
             },
+            verifyPreferenceStage,
           );
         } catch (cause) {
           if (recovery === undefined) throw cause;
@@ -768,6 +771,7 @@ export function writeFileAtomic(
   target: string,
   text: string,
   beforeRename?: () => void,
+  checkStage?: (fd: number, path: string) => void,
 ): ConfigWriteResult {
   const tmp = join(dir, `config.toml.${randomUUID()}.tmp`);
   let fd: number | undefined;
@@ -776,9 +780,11 @@ export function writeFileAtomic(
   try {
     fd = openSync(tmp, 'wx', 0o600); // `wx`: fail if it exists (the uuid makes a collision impossible); O_EXCL refuses a symlink
     temporary = fstatSync(fd, { bigint: true });
+    checkStage?.(fd, tmp);
     writeFileSync(fd, text, 'utf8');
     fchmodSync(fd, 0o600); // owner-only, independent of umask
     fsyncSync(fd); // the temp is durably on disk before the rename
+    const finished = fstatSync(fd, { bigint: true });
     closeSync(fd);
     fd = undefined;
     try {
@@ -788,12 +794,7 @@ export function writeFileAtomic(
       throw err;
     }
     const staged = lstatSync(tmp, { bigint: true });
-    if (
-      !staged.isFile() ||
-      staged.nlink !== 1n ||
-      staged.dev !== temporary.dev ||
-      staged.ino !== temporary.ino
-    )
+    if (!staged.isFile() || staged.nlink !== 1n || !sameStateFileSnapshot(finished, staged))
       throw new ConfigRevisionChangedError(target);
     renameSync(tmp, target); // replaces the directory entry — never writes THROUGH a symlink at `target`
     return { durability: fsyncDir(dir) ? 'confirmed' : 'unconfirmed' };
