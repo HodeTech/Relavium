@@ -200,7 +200,7 @@ describe.each(HOSTS)('the prompt block, in the %s host', (host) => {
     }
   });
 
-  it('keeps the rule, the status line and the hint while a turn runs, and the in-flight turn takes the prompt’s place', async () => {
+  it('keeps the rule, the status line and the hint while a turn runs, and the composer remains available for typing ahead', async () => {
     const m = await mountIn(host, ALT_80, setupWith({ prepare: (s) => s.appendUser('hi') }));
     try {
       m.store.apply(turnStarted);
@@ -208,10 +208,10 @@ describe.each(HOSTS)('the prompt block, in the %s host', (host) => {
       const rows = m.frame();
       const shown = rows.join('\n');
       const at = ruleAt(rows);
-      expect(rows[at - 1], shown).toContain('Working');
-      expect(m.text(), 'no prompt while a turn runs').not.toContain('reply to continue');
+      expect(rows[at - 2], shown).toContain('Working');
+      expect(rows[at - 1], shown).toContain('reply to continue');
       expect(rows[at + 1], shown).toContain(' · ask mode · ');
-      expect(rows[at + 2], shown).toBe(indent(80, `[Ctrl+C] ${LEAVES[host].twice}`));
+      expect(rows[at + 2], shown).toBe(indent(80, 'Enter queues the draft · Esc stops the turn'));
       expect(rows.length, 'the frame keeps its height').toBe(23);
     } finally {
       m.unmount();
@@ -311,9 +311,9 @@ describe('the hint of a state, as the builders write it', () => {
       );
   });
 
-  it('writes the running hint for each host: only the key that leaves, since there is no prompt to type in and no palette to open', () => {
-    expect(runningHint(false)).toBe('[Ctrl+C] end (twice)');
-    expect(runningHint(false, 'home-chat')).toBe('[Ctrl+C] back to Home (twice)');
+  it('shows the running queue and stop actions until a second interrupt is armed', () => {
+    expect(runningHint(false)).toBe('Enter queues the draft · Esc stops the turn');
+    expect(runningHint(false, 'home-chat')).toBe('Enter queues the draft · Esc stops the turn');
     expect(runningHint(true, 'home-chat')).toBe('[Ctrl+C] back to Home (again)');
     expect(runningHint(true, 'standalone-chat')).toBe('[Ctrl+C] end the session (again)');
     expect(runningHint(false, 'standalone-chat')).not.toContain('commands');

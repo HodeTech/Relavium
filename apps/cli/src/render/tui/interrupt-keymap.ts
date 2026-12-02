@@ -30,7 +30,7 @@ export const INTERRUPT_ARM_WINDOW_MS = 2000;
 export type InterruptContext =
   | { readonly kind: 'card' }
   | { readonly kind: 'work' }
-  | { readonly kind: 'prompt'; readonly hasText: boolean }
+  | { readonly kind: 'prompt'; readonly hasText: boolean; readonly pausedQueue?: boolean }
   | { readonly kind: 'overlay' }
   | { readonly kind: 'home'; readonly loading: boolean };
 
@@ -42,6 +42,7 @@ export type InterruptAction =
   | 'stop-and-arm'
   /** The first press at an idle prompt holding a draft: clear the draft; nothing is armed (one stray press must not also arm an exit). */
   | 'clear-text'
+  | 'discard-queue'
   /** The first press at an idle empty prompt, or at the loaded Home: show the exit hint; the keymap is armed. */
   | 'arm-hint'
   /** The first press with an overlay open: close it; nothing is armed. */
@@ -79,9 +80,9 @@ export function pressInterrupt(
     case 'work':
       return { state: { armedAt: now }, action: 'stop-and-arm' };
     case 'prompt':
-      return context.hasText
-        ? { state: DISARMED, action: 'clear-text' }
-        : { state: { armedAt: now }, action: 'arm-hint' };
+      if (context.hasText) return { state: DISARMED, action: 'clear-text' };
+      if (context.pausedQueue === true) return { state: DISARMED, action: 'discard-queue' };
+      return { state: { armedAt: now }, action: 'arm-hint' };
     case 'overlay':
       return { state: DISARMED, action: 'close-overlay' };
     case 'home':

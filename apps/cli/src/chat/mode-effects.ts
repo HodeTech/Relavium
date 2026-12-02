@@ -89,7 +89,7 @@ export function autoModeEffect(mode: ChatMode, confinement?: ConfinementState): 
 
 export function autoModeRisks(confinement?: ConfinementState): readonly string[] {
   return [
-    'Risk: granted network, MCP and OS tools can run without asking',
+    'Risk: granted tools can run without asking on queued turns too',
     confinement === undefined || confinement.kind === 'active'
       ? 'Risk: approved commands may run changed code outside confinement'
       : 'Risk: approved commands can run with your permissions',

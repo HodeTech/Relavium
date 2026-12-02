@@ -135,7 +135,10 @@ function registerAction(
       const inherited: unknown = command.parent.opts();
       if (
         readOption(inherited, 'continue') !== undefined ||
-        readOption(inherited, 'agent') !== undefined
+        readOption(inherited, 'agent') !== undefined ||
+        readOption(inherited, 'model') !== undefined ||
+        readOption(inherited, 'provider') !== undefined ||
+        readOption(inherited, 'print') !== undefined
       )
         throw new CliError(
           'invalid_invocation',

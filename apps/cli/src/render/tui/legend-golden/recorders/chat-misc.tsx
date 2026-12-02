@@ -24,6 +24,7 @@ import { createChatStore } from '../../chat-store.js';
 import { spinnerFrame } from '../../format.js';
 import { FULLSCREEN_TRANSCRIPT_BOUND, type SessionViewState } from '../../session-view-model.js';
 import { shellDenyHint } from '../../shell.js';
+import { EMPTY_QUEUE, enqueueDraft, pauseQueue, type QueueState } from '../../type-ahead-queue.js';
 
 /**
  * The chat's own hints ([ADR-0057](../../../../../../../docs/decisions/0057-cli-chat-modes-and-per-tool-approval.md),
@@ -117,13 +118,25 @@ interface ChatCase {
   readonly host?: ChatHost;
   /** A sheet is docked below the chat (ADR-0147 §1): it takes the prompt block's place, so the chat draws no hint of its own. */
   readonly cardDocked?: boolean;
+  readonly queue?: QueueState;
 }
+
+const queued = enqueueDraft(EMPTY_QUEUE, 'review the changes', [], true);
+if (typeof queued === 'string') throw new Error(queued);
 
 const CHAT_CASES: readonly ChatCase[] = [
   { state: 'idle, empty draft' },
   { state: 'idle, a draft', text: 'hello' },
   { state: 'idle, armed', armed: true },
   { state: 'running, before the first token', running: true, patch: { turnStartedAtMs: 0 } },
+  { state: 'running with a waiting queue', running: true, queue: queued },
+  { state: 'idle with a paused queue', queue: pauseQueue(queued) },
+  {
+    state: 'idle with a paused queue and a draft',
+    text: 'another message',
+    queue: pauseQueue(queued),
+  },
+  { state: 'armed with a paused queue', armed: true, queue: pauseQueue(queued) },
   {
     state: 'running, armed (Interrupting)',
     running: true,
@@ -198,6 +211,7 @@ const chatView = (item: ChatCase, color: boolean) => (
     color={color}
     editor={item.text === undefined ? emptyEditor() : { text: item.text, cursor: item.text.length }}
     running={item.running === true}
+    {...(item.queue === undefined ? {} : { queue: item.queue })}
     mode="ask"
     reasoningVisible={item.reasoningVisible === true}
     interruptArmed={item.armed === true}

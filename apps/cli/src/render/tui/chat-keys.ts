@@ -57,8 +57,13 @@ const MOUSE_REPORTS = {
 export const CHAT_KEYS = {
   send: {
     keys: 'Enter',
-    verb: 'send what you typed, or run the command',
+    verb: 'send the draft or run the command when idle. Queue a plain draft during work',
     presses: [{ input: '', key: { return: true } }],
+  },
+  queueRecall: {
+    keys: '↑',
+    verb: 'from an empty draft, take the last queued message back to edit it',
+    presses: [{ input: '', key: { upArrow: true } }],
   },
   newline: {
     keys: 'Ctrl+J',
@@ -147,7 +152,7 @@ export const CHAT_KEYS = {
   },
   stop: {
     keys: 'Esc',
-    verb: 'stop the running turn and keep the chat',
+    verb: 'stop the running turn and pause queued messages',
     presses: [{ input: '', key: { escape: true } }],
   },
   scroll: {
@@ -182,7 +187,7 @@ export const CHAT_KEYS = {
   },
   interrupt: {
     keys: 'Ctrl+C',
-    verb: 'clear what you typed; on an empty prompt, press twice to end the chat (back to the Home, in a chat the Home opened)',
+    verb: 'clear the draft, then a paused queue. Press twice when empty to end the chat or go back to the Home',
     presses: [{ input: 'c', key: { ctrl: true } }],
   },
 } as const satisfies Readonly<Record<string, ChatKeyDefinition>>;

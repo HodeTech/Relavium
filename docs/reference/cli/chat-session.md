@@ -1143,7 +1143,7 @@ There is **no status-line segment** for confinement ([surface-language.md](surfa
 | Exposure | Row | Shown when `auto` is highlighted |
 |----------|-----|------------|
 | Granted network, MCP and OS actions can run without a card (D90) | `Risk: granted network, MCP and OS tools can run without asking` | always |
-| A sequence of queued turns can run without another user action | `Risk: queued turns can continue without asking` | Unit 7, when selecting `auto` in an interactive chat or as its startup default |
+| A sequence of queued turns can run without another user action | `Risk: granted tools can run without asking on queued turns too` | Unit 7, when selecting `auto` in an interactive chat or as its startup default |
 | Changed project code can run outside confinement under a current approval (OD-U8-15) | `Risk: approved commands may run changed code outside confinement` | confinement is active or detection is pending |
 | Approved commands run with the operator's permissions | `Risk: approved commands can run with your permissions` | confinement is off or unavailable |
 | A second model may approve a command | `Risk: a second model may approve unfamiliar commands and can be wrong` | `[reviewer].mode = "on"` and the reviewer can act (never when it is idle, `shadow`, unavailable or paused) |
@@ -1187,20 +1187,20 @@ sheet open), in standalone chat and Home chat on `development`. On a plain, `--j
 
 ### 7. Type-ahead: queue messages while a turn runs
 
-**Accepted design, pending implementation.** The queue applies to standalone and Home-hosted chats, in both interactive renderers. Home's landing prompt and the plain, `--json` and `-p` drivers have no queue. [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)
+**Unit 7.** The queue applies to standalone and Home-hosted chats, in both interactive renderers. Home's landing prompt and the plain, `--json` and `-p` drivers have no queue. [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)
 
 **While the chat works.** A model turn, a `!` command or another in-flight submit such as compaction makes the chat busy. Whenever the composer owns the keyboard, it stays live for typing, editing, history recall, the `@` picker and paste. Busy-state handling of the slash palette, reverse search, mode changes and thinking controls stays as it is. `Enter` queues a non-blank plain message, even while the queue is paused. Slash and shell lines stay in the draft and the notice reads `Commands and ! lines run when the chat is idle`.
 
-The queue accepts eight items, up to 64 KiB per item and 256 KiB in total. The byte limits count UTF-8 text and retained attachments. A pending send-now item and a release in progress count towards the same limits. Refusal preserves the draft and attachments. The notice gives the reason in words.
+The queue accepts eight items, up to 64 KiB per item and 256 KiB in total. The byte limits count UTF-8 text and retained attachments. A release in progress counts towards the same limits. Refusal preserves the draft and attachments. The notice gives the reason in words.
 
 | Limit | Notice |
 | --- | --- |
 | Eight items | `Queue is full (8) · take one back first` |
 | Item size | `That message is too long to queue · 64 KiB at most` |
 | Total size | `The queue is at its size limit · take one back first` |
-| One pending send-now item | `A send-now message is already waiting` |
+| Missing verified file reference | `Could not verify a file attachment · select it again before queuing` |
 
-**Attachments.** A queued message or steer carries the file handles the operator selected in the picker and the bounded results of previously run commands attached to the draft. A file selection lasts while its original marker remains in the draft. Typed, pasted or recalled markers stay plain text and cannot create a file selection. The picker keeps its held-`Enter` guard. On release the chat re-reads only the selected files through the existing read floor and checks that each canonical touch matches. It frames the fresh contents and any retained command output as untrusted, as on an ordinary submit. A command attachment never reruns a command. If outbound preparation fails, the message goes back at the head with any send-now marker cleared, the queue pauses and the failure is shown. Taking an item back restores its draft and attachment selections under the same rules. [Input ergonomics](#input-ergonomics-25d-adr-0061)
+**Attachments.** A queued message carries the file handles the operator selected in the picker and the bounded results of previously run commands attached to the draft. A file selection lasts while its original marker remains in the draft. Typed, pasted or recalled markers stay plain text and cannot create a file selection. The picker keeps its held-`Enter` guard. On release the chat re-reads only the selected files through the existing read floor and checks that each canonical touch matches. It frames the fresh contents and any retained command output as untrusted, as on an ordinary submit. A command attachment never reruns a command. If outbound preparation fails, the message goes back at the head and pauses with a message explaining how to edit it. Taking an item back restores its draft and attachment selections under the same rules. [Input ergonomics](#input-ergonomics-25d-adr-0061)
 
 **When it sends.** The queue keeps its text and attachments in memory until it submits a normal turn. Queued items stay out of saved history, input recall, exports, events and `/copy` until submission. A release uses the chat's existing mode and tool policy. In `auto`, a clean sequence can run several queued turns without asking, and the strip discloses that in words.
 
@@ -1208,14 +1208,13 @@ The queue accepts eight items, up to 64 KiB per item and 256 KiB in total. The b
 | --- | --- |
 | An ordinary turn ends with `stopReason: 'stop'` and no error or interruption | One automatic release when idle, with the queue unpaused and keyboard clear. The host claims and consumes the ending before preparation, so a later overlay close cannot release a second message |
 | Any other turn ending, a failed or interrupted operation, or a stop at a checkpoint | Pause the queue and clear any automatic eligibility. An aborted turn without an interruption marker still pauses |
-| No eligible turn ending | Wait. A shell command or compaction cannot create eligibility |
+| No eligible turn ending | A queue prepared behind shell work or compaction waits paused after that work. Use idle `Enter` on an empty draft |
 | Work, attachment preparation or submit in progress, or a keyboard owner open | Wait. This covers docked approvals, questions, checkpoints, consent, popups, native prompts, the palette, search and the picker |
 | Queue paused | An idle, unobstructed `Enter` with an empty draft sends the first item and un-pauses on successful submit. A new draft sent while idle leaves the queue paused |
-| A send-now request's own stop settled its originating turn | Send that item once when the host is idle and unobstructed, regardless of its original pause state. Its send leaves the other items in order and preserves their pause state. An ordinary stop or teardown can revoke the pending release |
 
 **Stop and resume.** `Esc` when it stops a turn or shell command pauses the queue and keeps the draft. If a card action stops work, the pause and release block are set before the card settles, then the existing reject-before-abort ordering applies where required. A question's own-answer field close and full-view navigation still step back. A refusal that returns to the same model turn remains a card answer. The armed second `Ctrl+C` ends the session even if the first interrupt already settled. The [queue key table](surface-language.md#8-glyphs-and-keys) covers the unarmed idle ladder and the count in the exit hint.
 
-**Send now.** The action takes the non-blank plain draft while a model turn runs. It admits the item before stopping the turn, so a capacity refusal leaves the turn and draft in place. The item is marked for one send ahead of the queue, then the turn is interrupted and settles normally. The interrupted marker remains the model's indication of what happened. The chord is provisional and on the cut line. A standalone `Esc` followed by `Enter` after the idle prompt returns is the fallback. With a draft it sends the draft. With an empty prompt it sends the paused queue head. Rapid `Esc` and `Enter` can arrive as a single combined key and do neither on an empty draft. [ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md) [Keys and terminal evidence](surface-language.md#8-glyphs-and-keys)
+**Correcting a running turn.** Press `Esc` and wait for the idle prompt. With a draft, `Enter` sends that draft and keeps the queue paused. On an empty prompt, it sends the waiting head. A combined meta-Return does neither. [Keys](surface-language.md#8-glyphs-and-keys)
 
 **Keyboard ownership.** A docked approval, question, checkpoint, consent or other keyboard owner hides the strip and receives input ahead of the composer. The draft and queue keep their contents. Input that the owner drops goes to neither. Queue keys do not answer cards or confirm a second step. Each key and paste reaches the chat's existing input-evidence path before routing, including while input is blocked, in both hosts. A release is a host action and cannot affect an input guard. If a terminal separately delivers `Esc` and `Enter` at a card, `Esc` performs the card's normal action and the next event follows the remaining owner and work state.
 
@@ -1223,7 +1222,7 @@ The queue accepts eight items, up to 64 KiB per item and 256 KiB in total. The b
 
 **The strip.** It shows `Queued <n> · next after a clean turn` or `Queued <n> · paused`, followed by up to three rows in send order. With more than three messages it shows the first, `… <m> more` and the last. Each is the first line cut to width after the terminal and bidirectional scrub and explicit host-glyph blanking. The strip occupies up to four rows in both renderers and has no timer of its own. At 80×24 the prompt, status, hint and space for at least one transcript row still fit. The legend offers only the actions available in the current state. When unpaused and in `auto`, the strip also discloses `auto can continue without asking` without adding a row. [Queue copy and keys](surface-language.md#8-glyphs-and-keys)
 
-**Lifecycle.** `/clear`, `/resume` and a new session discard the queue. `/clear` says `Cleared · <n> queued messages discarded` and a successful `/resume` says `Resumed · <n> queued messages discarded` when items were dropped. A `/models` reseat keeps the queue paused and says `<n> queued messages kept and paused · when sent: <provider> / <model>`. Ending the chat, a crash or a closed terminal clears in-memory items.
+**Lifecycle.** `/clear`, `/resume` and a new session discard the queue. `/clear` says `Cleared · <n> queued messages discarded` and a successful `/resume` says `<n> queued messages discarded` when items were dropped. A `/models` reseat keeps the queue paused and says `<n> queued messages kept and paused · when sent: <provider> / <model>`. Ending the chat, a crash or a closed terminal clears in-memory items.
 
 ### 8. What each boundary does
 

@@ -154,8 +154,8 @@ const EXPECTED = {
   },
   approval: { ...OPEN, pasteBlocked: true },
   review: { ...OPEN, pasteBlocked: true, pointer: true },
-  question: { ...OPEN, pointer: true },
-  checkpoint: { ...OPEN, pointer: true },
+  question: { ...OPEN, pointer: true, pasteBlocked: true },
+  checkpoint: { ...OPEN, pointer: true, pasteBlocked: true },
   instructionConsent: {
     ...OPEN,
     screenSlot: true,
@@ -251,8 +251,6 @@ const DECIDED_BEFORE_PASTE: Readonly<Partial<Record<keyof OverlayFlags, string>>
     'never set alone: a native prompt or a popup owns the keys whenever it is set, and decides the paste before the gate',
   nativeActionBusy:
     'every key and paste is dropped while a native action is in flight, before the gate',
-  question: 'an open `ask_user` question takes the paste into its own field, before the gate',
-  checkpoint: 'a continue-checkpoint card drops a paste: it answers by key only, before the gate',
 };
 
 describe('every flag is read by the paste gate or decided before it (a new overlay cannot forget it)', () => {

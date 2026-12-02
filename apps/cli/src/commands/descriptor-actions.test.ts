@@ -90,6 +90,12 @@ const cases: readonly Case[] = [
     positionals: [],
     options: { continue: true, trustInstructions: true },
   },
+  {
+    id: 'chat',
+    argv: ['chat', '--model', 'm', '--provider', 'anthropic', '--print', '-'],
+    positionals: [],
+    options: { model: 'm', provider: 'anthropic', print: '-' },
+  },
   { id: 'chat-resume', argv: ['chat-resume', 's1'], positionals: ['s1'], options: {} },
   {
     id: 'chat-resume',
@@ -476,6 +482,13 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
       ['run', 'wf', 'extra'],
       ['media', 'prune-temporaries', 'extra'],
       ['permissions', 'list', 'extra'],
+      ['chat', '--model', 'm', 'resume', 's1'],
+      ['chat', 'resume', 's1', '--model', 'm'],
+      ['chat', 'list', '--provider', 'anthropic'],
+      ['chat', '-p', 'hello', 'export', 's1'],
+      ['chat-resume', 's1', '-p', 'hello'],
+      ['chat', '--agent', 'a', '--model', 'm'],
+      ['chat', '--continue', '-p', 'hello'],
       ['permissions', 'revoke', '1', '2'],
     ].map((argv) => ({ argv })),
   )(

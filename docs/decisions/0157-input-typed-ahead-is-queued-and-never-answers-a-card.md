@@ -95,3 +95,7 @@ OD-Q2, OD-Q3 and OD-Q4 are settled in §§8, 3 and 6 respectively. No Unit 7 ter
 - `auto` can run several queued turns without another user action when each turn ends cleanly. The queue shows the risk and stops on interruption or failure.
 - Terminal chord support varies. Stopping first and waiting for the idle prompt preserves the two-step route.
 - Queued file content may change before release. The chosen file is re-read through the existing floor, and a refused read pauses the queue.
+
+> Implementation note, 2026-12-02. Unit 7 takes the optional steer cut line. The terminal route uses a standalone
+> `Esc` and an idle `Enter`; `↑` at an empty draft restores the newest waiting item. The installed Ink input
+> shape and tmux observation are recorded in the [implementation log](../roadmap/phases/mvp-5/implementation-log.md#u7-terminal-key-evidence).

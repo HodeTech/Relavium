@@ -93,11 +93,11 @@ describe.each(HOSTS)('a notification raised while a turn runs, in the %s host', 
       const m = await mountIn(host, renderer);
       try {
         m.store.apply(turnStarted);
-        await m.until(() => hintRow(m).includes('[Ctrl+C]'));
+        await m.until(() => hintRow(m).startsWith('Enter queues the draft'));
         expect(hintRow(m), 'the running hint is the hint row before the notification').toMatch(
-          /^\[Ctrl\+C\] /u,
+          /^Enter queues the draft · Esc stops the turn$/u,
         );
-        expect(lastRow(m), 'the hint row starts at the content column').toMatch(/^ {8}\[Ctrl/u);
+        expect(lastRow(m), 'the hint row starts at the content column').toMatch(/^ {8}Enter/u);
         m.notifications.notify(MODE_CHANGE_RUNNING_NOTICE, undefined, 'mode');
         const shown = await m.until(() => hintRow(m).includes('Mode changes apply between turns'));
         expect(shown, m.text()).toBe(true);

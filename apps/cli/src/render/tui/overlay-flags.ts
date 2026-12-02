@@ -244,7 +244,12 @@ export function pasteFlagsFrom(flags: OverlayFlags): OverlayPasteFlags {
     paletteOpen: flags.palette,
     searchOpen: flags.search,
     mentionOpen: flags.mention,
-    approvalPending: flags.approval || flags.review || flags.instructionConsent,
+    approvalPending:
+      flags.approval ||
+      flags.review ||
+      flags.instructionConsent ||
+      flags.question ||
+      flags.checkpoint,
   };
 }
 

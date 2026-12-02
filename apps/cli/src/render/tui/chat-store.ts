@@ -55,6 +55,13 @@ import {
 } from './instruction-consent-card.js';
 import type { CommandCardFacts } from '../../chat/command-facts.js';
 import type { ChatKey } from './chat-input.js';
+import {
+  EMPTY_QUEUE,
+  pauseQueue,
+  settleQueueTurn,
+  startQueueWork,
+  type QueueState,
+} from './type-ahead-queue.js';
 import { sanitizeUntrustedInline } from '../sanitize.js';
 import type { AbortSignalLike, Memory, ReasoningEffort } from '@relavium/shared';
 import { MarkdownStream } from '../markdown/index.js';
@@ -137,6 +144,7 @@ export interface PendingApproval {
 
 /** The immutable snapshot the ink component reads each frame (a stable reference between flushes). */
 export interface ChatStoreSnapshot {
+  readonly queue: QueueState;
   readonly markdown: Pick<MarkdownStream, 'tail' | 'plainTail' | 'sourceTail' | 'elided'>;
   readonly displaySuspended: boolean;
   readonly state: SessionViewState;
@@ -198,6 +206,7 @@ export interface ChatStore {
 
 /** The store plus the control surface the renderer's frame loop + REPL drive. */
 export interface ChatStoreController extends ChatStore {
+  updateQueue: (update: (queue: QueueState) => QueueState) => void;
   approvalConfirmationUntil: () => number | undefined;
   setAttentionBell: (enabled: boolean) => void;
   attentionBellEnabled: () => boolean;
@@ -379,6 +388,7 @@ export function createChatStore(
   // width, so the tail must be laid out from the text as it is drawn. Chunk-safe: it holds back what a later chunk could still change.
   const screen = new ScreenStream();
   let state = initialSessionViewState(seed, transcriptBound);
+  let queue = EMPTY_QUEUE;
   let mode: ChatMode = DEFAULT_CHAT_MODE;
   let reasoningEffort: ReasoningEffort | undefined;
   let reasoningVisible = false; // the "thinking" panel is collapsed by default (2.5.H); `/thinking` / Ctrl+T flips it
@@ -390,6 +400,7 @@ export function createChatStore(
   let cancelPendingApproval: (() => void) | undefined;
   // The open `ask_user` card and the settle pair of its pending promise (ADR-0132).
   let question: QuestionCardState | undefined;
+  let questionTypingUntil = Number.NEGATIVE_INFINITY;
   let pendingQuestion:
     | {
         readonly resolve: (answer: AskUserAnswer) => void;
@@ -414,6 +425,7 @@ export function createChatStore(
   const questionAcceptsKeys = (): boolean =>
     questionVisible?.() === true &&
     performance.now() - (questionShownAt ?? questionFrameAt) >= QUESTION_SETTLE_MS;
+  const questionTypingPending = (now: number): boolean => now < questionTypingUntil;
   // The open continue-checkpoint card and the settle pair of its pending promise (ADR-0136).
   let checkpoint: CheckpointCardState | undefined;
   let pendingCheckpoint:
@@ -500,6 +512,7 @@ export function createChatStore(
   let tickCount = 0;
   let dirty = false;
   let snapshot: ChatStoreSnapshot = {
+    queue,
     markdown,
     displaySuspended: false,
     state,
@@ -533,6 +546,7 @@ export function createChatStore(
   const flush = (): void => {
     answerLock.sync(); // a card opened or closed: the lock is read again (a listener hears only a change)
     snapshot = {
+      queue,
       state,
       mode,
       reasoningEffort,
@@ -543,7 +557,10 @@ export function createChatStore(
         alwaysAsked(performance.now()) &&
         (alwaysAsk?.scope === 'always' || alwaysAsk?.scope === 'kind'),
       rememberConfirm: alwaysAsked(performance.now()) && alwaysAsk?.scope === 'remember',
-      question,
+      question:
+        question !== undefined && questionTypingPending(performance.now())
+          ? { ...question, hint: 'Typed keys are ignored for a moment' }
+          : question,
       questionFrame,
       checkpoint,
       checkpointFrame,
@@ -695,6 +712,13 @@ export function createChatStore(
   };
 
   return {
+    updateQueue: (update) => {
+      if (sealed) return;
+      const next = update(queue);
+      if (next === queue) return;
+      queue = next;
+      flush();
+    },
     keyHistory,
     answerLock,
     applyToolLiveEvent: (event) => {
@@ -716,6 +740,7 @@ export function createChatStore(
     sealToolPreviews: () => {
       if (sealed) return;
       sealed = true;
+      queue = EMPTY_QUEUE;
       toolDisplays = new Map();
       review = undefined;
       acknowledgedReview = undefined;
@@ -813,8 +838,7 @@ export function createChatStore(
       }
     },
     handleReviewInput: (input, key) => {
-      // The single choke point: the host routes EVERY key here first, including the ones the composer then drops while a
-      // turn runs and the ones a card swallows, so "the previous key" is the person's real previous key.
+      // The input route includes keys the composer takes or drops and keys a card swallows.
       const now = performance.now();
       const previousKeyAt = keyHistory.previousKeyAt;
       keyHistory.previousKeyAt = now;
@@ -826,6 +850,7 @@ export function createChatStore(
           key,
         );
         if (action.kind === 'skip' || action.kind === 'interrupt') {
+          if (action.kind === 'interrupt') queue = pauseQueue(queue);
           keyHistory.lastResolvedAt = now;
           closeInstructionCard()?.resolve('skip');
           return action.kind === 'interrupt' ? 'stop-answered' : 'handled';
@@ -877,15 +902,28 @@ export function createChatStore(
       // An open question card owns the keyboard (ADR-0132 §3): the stop keys abort the turn, a choosing key is applied only
       // once the card's exact frame has been acknowledged visible, and every other key is consumed.
       if (question !== undefined) {
-        const action = reduceQuestionKey(question, input, key, questionAcceptsKeys());
+        const waiting = questionTypingPending(now);
+        const action = reduceQuestionKey(question, input, key, !waiting && questionAcceptsKeys());
         // Everything the question card takes — the characters of an own answer, the Enter that submits it, a choosing key, a
         // key typed before its frame settled — is a person at the keyboard, and the governed call the model made right after
         // the question opens its card a few milliseconds later: a key typed into the question is not an answer to THAT card
         // (PR #99 security sitting H3). Only the stop keys are exempt: they leave the turn, they do not type.
         if (action.kind !== 'stop') keyHistory.lastForeignKeyAt = now;
+        if (waiting && action.kind === 'none') {
+          questionTypingUntil = now + approvalGuard.typeaheadMs;
+        } else if (!waiting && questionTypingUntil !== Number.NEGATIVE_INFINITY) {
+          questionTypingUntil = Number.NEGATIVE_INFINITY;
+          if (action.kind === 'none') flush();
+        }
         switch (action.kind) {
-          case 'stop':
+          case 'stop': {
+            const paused = pauseQueue(queue);
+            if (queue !== paused) {
+              queue = paused;
+              flush();
+            }
             return 'abort';
+          }
           case 'state':
             // The next question is a new frame the person has not seen: it needs its own acknowledgement and settle time.
             if (action.state.index !== question.index) mintQuestionFrame();
@@ -913,6 +951,7 @@ export function createChatStore(
       if (checkpoint !== undefined) {
         const action = reduceCheckpointKey(input, key);
         if (action.kind === 'stop' || action.kind === 'interrupt') {
+          queue = pauseQueue(queue);
           keyHistory.lastResolvedAt = now;
           settleCheckpointWith('stop');
           return action.kind === 'interrupt' ? 'stop-answered' : 'handled';
@@ -1069,6 +1108,7 @@ export function createChatStore(
           break;
         }
         case 'abort':
+          queue = pauseQueue(queue);
           // An `Esc` mashed right after the one that stepped back from the full view: nothing is rejected and the turn goes on.
           if (mashedEscape(key, now)) return 'handled';
           // Reject FIRST (ADR-0115 §2): the pending call is settled as a rejection by the person — recorded as rejected, which is
@@ -1170,6 +1210,15 @@ export function createChatStore(
       const fresh =
         state.lastSequenceNumber === undefined || event.sequenceNumber > state.lastSequenceNumber;
       if (fresh) {
+        if (event.type === 'session:turn_started') queue = startQueueWork(queue);
+        if (event.type === 'session:turn_completed')
+          queue = settleQueueTurn(
+            queue,
+            event.stopReason === 'stop' &&
+              event.error === undefined &&
+              event.interruption === undefined,
+          );
+        if (event.type === 'session:cancelled') queue = EMPTY_QUEUE;
         if (event.type === 'agent:token')
           markdown.append(screen.append(terminal.append(event.token)));
         else if (
@@ -1383,16 +1432,27 @@ export function createChatStore(
           },
         };
         question = initialQuestionCard(request);
+        questionTypingUntil = keyHistory.lastForeignKeyAt + approvalGuard.typeaheadMs;
         mintQuestionFrame();
         state = approvalOpened(state, Date.now());
         flush();
       }),
     noteForeignInput: () => {
-      keyHistory.lastForeignKeyAt = performance.now();
+      const now = performance.now();
+      keyHistory.previousKeyAt = now;
+      keyHistory.lastForeignKeyAt = now;
+      if (question !== undefined && questionTypingPending(now)) {
+        questionTypingUntil = now + approvalGuard.typeaheadMs;
+      }
     },
     pasteIntoQuestion: (text, ineligible) => {
       if (question === undefined) return false;
-      const next = pasteIntoQuestion(question, text, questionAcceptsKeys(), ineligible);
+      const next = pasteIntoQuestion(
+        question,
+        text,
+        !questionTypingPending(performance.now()) && questionAcceptsKeys(),
+        ineligible,
+      );
       if (next !== question) {
         question = next;
         flush();

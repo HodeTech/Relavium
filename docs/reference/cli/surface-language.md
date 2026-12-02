@@ -478,16 +478,18 @@ The canonical queue key table also gives the `CHAT_KEYS` entries for `/help`. Th
 
 | Operation | Key | Behavior |
 |---|---|---|
-| Queue the draft (`queue`) | Plain `Enter` | During work with the composer active, admit a non-blank plain draft. |
-| Send the draft now (`sendNow`) | `Alt+Enter` candidate | During a model turn with the composer active, admit a non-blank plain draft before stopping the turn. Once bound as the steer chord, it is consumed ahead of ordinary submit and has no action at idle or with an empty draft. |
-| Take back the last queue item (`queueRecall`) | `Alt+↑` candidate | With the composer active, an empty draft and a nonempty queue, restore the last message and its attachments for editing. A dedicated take-back chord does nothing outside its live state. A plain-arrow fallback, if needed, shadows history recall only in that state and otherwise retains the arrow's usual action. |
+| Queue the draft (`send`) | Plain `Enter` | During work with the composer active, admit a non-blank plain draft. |
+| Take back the last queue item (`queueRecall`) | `↑` | With the composer active and empty, restore the newest waiting message and its attachments. With no queued message to restore, the usual arrow action applies. |
 | Send the first paused item | Plain `Enter` | At an idle, unobstructed empty prompt it sends the first paused item and un-pauses after successful submit. With a draft it sends the draft and leaves the queue paused. To use either route while work runs, press `Esc` and wait for the idle prompt before pressing `Enter`. |
 | Stop and pause (`stop`) | `Esc` | When this key stops a model turn or shell command, pause the queue before settlement. Card and overlay navigation retain their own actions. |
 | Interrupt, clear a layer or exit (`interrupt`) | `Ctrl+C` | An armed second press inside two seconds ends the session. While a turn or shell command runs, the first press pauses, interrupts and arms. When unarmed and idle, one press clears the draft, or with an empty draft discards a paused queue. Each action leaves exit unarmed. A subsequent press with neither present arms exit. |
 
-The busy legend can read `Enter queue · [Alt+Enter] send now · Esc stops the turn` when those actions are live and the chord is verified. In an idle paused queue the legend can say `Enter sends the first · [Ctrl+C] discards` only with an empty prompt and an unarmed interrupt. With a draft it offers send and clear for the draft. While armed the exit hint has priority and names the queue loss, for example `Interrupting · press Ctrl+C again to end the session (3 queued messages are discarded)`. Alt chords are bracketed by `keyToken`. Plain `Enter` and `Esc` remain plain.
+The busy legend offers `Enter queues the draft` and the stop action. An idle paused queue offers
+`Enter sends the first` and the discard action on an empty prompt. With a draft, the legend offers its own send and clear actions.
+The armed exit hint has priority and gives the pending count before the exit words.
 
-The real-terminal spike settles the identities of `sendNow` and `queueRecall`, including whether rapid `Esc` and `Enter` arrives as a single combined event. The two-step route uses a standalone `Esc` and waits for the idle prompt before `Enter`. A combined event at a card cannot confirm a chord step. Send now remains on the cut line if a suitable chord cannot be verified. The legend and help name the verified route. [ADR-0157 evidence boundary](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md#10-keys-and-evidence)
+Unit 7 uses a separate `Esc` and idle `Enter` for immediate correction or sending the waiting head. A combined meta-Return
+does not submit or confirm a card. The optional single-chord steer is outside the implemented cut line. [Terminal evidence](../../roadmap/phases/mvp-5/implementation-log.md#u7-terminal-key-evidence)
 
 - **The legend golden** (`UPDATE_LEGEND_GOLDEN=1`) is regenerated once the new legends are final: the approval rule label, the consent sheet's two legend lines, the queue hint, `/context`'s legend and the new rows of `/permissions` and `/undo`.
 

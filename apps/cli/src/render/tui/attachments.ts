@@ -7,9 +7,11 @@ import {
   estimateTokens,
   formatMentionInjection,
   mentionNonce,
+  type MentionReader,
   MENTION_TOKEN_WARN,
 } from './mention.js';
 import { commandLine, formatCommandInjection, type ShellCommand } from './shell.js';
+import type { QueuedAttachment } from './type-ahead-queue.js';
 
 /**
  * The `@`/`!` pending-attachment model (2.5.D, [ADR-0061](../../../../../docs/decisions/0061-cli-input-layer-file-injection-and-shell-escape.md)).
@@ -28,6 +30,7 @@ export type PendingAttachment =
       readonly content: string;
       readonly sizeBytes: number;
       readonly canonicalTouch?: string;
+      readonly needsRefresh?: true;
     }
   | {
       readonly kind: 'command';
@@ -169,6 +172,40 @@ export function buildOutbound(line: string, attachments: readonly PendingAttachm
   const display =
     commands.length > 0 ? `${line} [📎 ${commands.map(storedChip).join(', ')}]` : line;
   return { message, display, consumed };
+}
+
+/** Restore chips without retaining or reading any file contents until an actual send. */
+export function restoreQueuedAttachments(
+  attachments: readonly QueuedAttachment[],
+): readonly PendingAttachment[] {
+  return attachments.map((item) =>
+    item.kind === 'command' ? item : { ...item, content: '', sizeBytes: 0, needsRefresh: true },
+  );
+}
+
+/** Reread selected files through the current host's admitted reader. */
+export async function refreshAttachments(
+  attachments: readonly PendingAttachment[],
+  reader: MentionReader | undefined,
+  current: () => boolean,
+): Promise<readonly PendingAttachment[] | undefined> {
+  const prepared: PendingAttachment[] = [];
+  for (const item of attachments) {
+    if (!current()) return undefined;
+    if (item.kind === 'command' || item.needsRefresh !== true) {
+      prepared.push(item);
+      continue;
+    }
+    if (reader === undefined || item.canonicalTouch === undefined) return undefined;
+    try {
+      const result = await reader.read(item.path);
+      if (result.canonicalTouch !== item.canonicalTouch) return undefined;
+      prepared.push({ ...result, kind: 'file', path: item.path });
+    } catch {
+      return undefined;
+    }
+  }
+  return current() ? prepared : undefined;
 }
 
 /** The soft size warning for an accepted FILE attachment, computed from the ACTUALLY-INJECTED (bounded) length — NOT

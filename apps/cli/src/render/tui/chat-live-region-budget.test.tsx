@@ -76,7 +76,7 @@ describe('the live region keeps the prompt block whole (alternate screen)', () =
           expect(frame.length, shown).toBeLessThanOrEqual(size.rows);
           // the prompt block is whole, bottom up: the hint on the last row, the status line above it, the thin rule above that
           const rows = frame.filter((row) => row.trim() !== '');
-          expect(rows.at(-1), shown).toMatch(/\[Ctrl\+C\] (end|back to Home)/u);
+          expect(rows.at(-1), shown).toMatch(/Enter queues the draft · Esc stops the turn/u);
           expect(rows.at(-2), shown).toMatch(/ask mode/u);
           expect(rows.at(-3), shown).toMatch(/^\s*[─-]{10,}\s*$/u);
           // the way to stop the turn (the busy line's) and the tail of the answer are on the frame: the newest rows are kept

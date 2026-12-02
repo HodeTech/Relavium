@@ -2213,6 +2213,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
         chordHistory,
         popupOpen: () => popups?.getSnapshot().open === true,
+        queueInputOwned: () => nativePrompt.ui.getSnapshot().active,
         // `/doctor` opens its popup on the Home's host (ADR-0148 §8): the Home's own doctor, or the chat's in front.
         openDoctor: ({ deep, chat }) => {
           openOnHome((host) =>

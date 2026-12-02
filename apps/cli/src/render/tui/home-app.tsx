@@ -252,6 +252,7 @@ function ChatRegion(
   }
   const {
     state,
+    queue,
     tick,
     color,
     mode,
@@ -318,6 +319,7 @@ function ChatRegion(
         reasoningEffort={reasoningEffort}
         reasoningVisible={reasoningVisible}
         attachments={props.attachments}
+        queue={queue}
         busyCommand={props.shellCommand}
         columns={props.cols}
         viewport={viewport}
@@ -527,6 +529,9 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     props.popups?.subscribe ?? noPopupSubscribe,
     props.popups?.getSnapshot ?? closedPopups,
   );
+  useEffect(() => {
+    controller.reconsiderQueue();
+  }, [controller, popupSnapshot.open, prompt.active]);
   const notification = useSyncExternalStore(
     props.notifications?.subscribe ?? noPopupSubscribe,
     props.notifications?.getSnapshot ?? noNotification,
@@ -1098,6 +1103,8 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // one `text` event, so a multi-line block appends verbatim and a pasted approval token never reaches the key
   // reducers (ADR-0068). The controller gates it (drops behind an overlay / pending approval / mid-turn).
   usePaste((text) => {
+    const chat = controller.getSnapshot().session;
+    chat?.store.noteForeignInput();
     if (props.inputEnabled?.() === false) return;
     if (props.nativePrompt?.getSnapshot().active === true) {
       if (nativeAcknowledgement?.pasteVisible() === true) props.nativePrompt.paste(text);
@@ -1112,7 +1119,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     }
     const live = getSizeRef.current();
     if (controller.getSnapshot().mode !== 'chat' && !homeFitsTerminal(live.cols, live.rows)) return;
-    controller.handlePaste(text);
+    controller.handlePaste(text, chat !== undefined);
   });
   const flushVisible = useVisibleRenderFlush(
     props.onRendererError,

@@ -130,6 +130,15 @@ export function extractGlobalOptions(argv: readonly string[]): ExtractedArgv {
       rest.push(...tokens.slice(i));
       break;
     }
+    if (rest[0] === 'chat' && (token === '-p' || token === '--print')) {
+      rest.push(token);
+      const operand = tokens[i + 1];
+      if (operand !== undefined) {
+        rest.push(operand);
+        i += 1;
+      }
+      continue;
+    }
     const option = globalOptionForSpelling(token);
     if (option?.owner === 'extractor' && option.arity === 'none') {
       applyBoolean(raw, option);

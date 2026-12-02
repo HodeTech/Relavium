@@ -1,0 +1,144 @@
+import type { PendingAttachment } from './attachments.js';
+
+export const QUEUE_MAX_MESSAGES = 8;
+const MAX_MESSAGE_BYTES = 64 * 1024;
+const MAX_QUEUE_BYTES = 256 * 1024;
+
+type FileReference = {
+  readonly kind: 'file';
+  readonly path: string;
+  readonly canonicalTouch: string;
+};
+export type QueuedAttachment = FileReference | Extract<PendingAttachment, { kind: 'command' }>;
+
+export interface QueuedDraft {
+  readonly text: string;
+  readonly attachments: readonly QueuedAttachment[];
+  readonly noteEligible: boolean;
+}
+
+export interface QueuedMessage extends QueuedDraft {
+  readonly bytes: number;
+}
+interface Release {
+  readonly message: QueuedMessage;
+  readonly manual: boolean;
+}
+export interface QueueState {
+  readonly items: readonly QueuedMessage[];
+  readonly paused: boolean;
+  readonly eligible: boolean;
+  readonly release?: Release;
+}
+
+export const EMPTY_QUEUE: QueueState = Object.freeze({
+  items: Object.freeze([]),
+  paused: false,
+  eligible: false,
+});
+
+export type QueueRefusal = 'not-plain' | 'full' | 'too-long' | 'total-limit' | 'file-reference';
+
+export const QUEUE_NOTICE: Readonly<Record<QueueRefusal, string>> = {
+  'not-plain': 'Commands and ! lines run when the chat is idle',
+  full: 'Queue is full (8) · take one back first',
+  'too-long': 'That message is too long to queue · 64 KiB at most',
+  'total-limit': 'The queue is at its size limit · take one back first',
+  'file-reference': 'Could not verify a file attachment · select it again before queuing',
+};
+
+const utf8 = new TextEncoder();
+
+function textBytes(value: string): number {
+  // A UTF-16 code unit requires at least one UTF-8 byte. Avoid allocating for oversized input.
+  return value.length > MAX_MESSAGE_BYTES ? value.length : utf8.encode(value).byteLength;
+}
+
+function attachmentBytes(item: QueuedAttachment): number {
+  if (item.kind === 'file') return textBytes(item.path) + textBytes(item.canonicalTouch);
+  return (
+    textBytes(item.cmd.command) +
+    item.cmd.args.reduce((bytes, arg) => bytes + textBytes(arg), 0) +
+    textBytes(item.stdout) +
+    textBytes(item.stderr)
+  );
+}
+
+export function enqueueDraft(
+  state: QueueState,
+  text: string,
+  attachments: readonly PendingAttachment[],
+  noteEligible: boolean,
+): QueueState | QueueRefusal {
+  const line = text.trim();
+  if (line.length === 0) return state;
+  if (line.startsWith('/') || line.startsWith('!')) return 'not-plain';
+  if (state.items.length >= QUEUE_MAX_MESSAGES) return 'full';
+  const refs: QueuedAttachment[] = [];
+  for (const attachment of attachments) {
+    if (attachment.kind === 'command') {
+      refs.push(attachment);
+      continue;
+    }
+    if (attachment.canonicalTouch === undefined) return 'file-reference';
+    refs.push({
+      kind: 'file',
+      path: attachment.path,
+      canonicalTouch: attachment.canonicalTouch,
+    });
+  }
+  const bytes = refs.reduce((total, item) => total + attachmentBytes(item), textBytes(text));
+  if (bytes > MAX_MESSAGE_BYTES) return 'too-long';
+  if (state.items.reduce((total, item) => total + item.bytes, bytes) > MAX_QUEUE_BYTES)
+    return 'total-limit';
+  return { ...state, items: [...state.items, { text, attachments: refs, noteEligible, bytes }] };
+}
+
+export function pauseQueue(state: QueueState): QueueState {
+  if (state.paused && !state.eligible && state.release === undefined) return state;
+  return { items: state.items, eligible: false, paused: true };
+}
+
+export function startQueueWork(state: QueueState): QueueState {
+  return state.eligible ? { ...state, eligible: false } : state;
+}
+
+export function settleQueueTurn(state: QueueState, clean: boolean): QueueState {
+  if (!clean) return pauseQueue(state);
+  return state.paused || state.items.length === 0 ? state : { ...state, eligible: true };
+}
+
+export function claimQueued(state: QueueState, manual: boolean): QueueState {
+  const [message] = state.items;
+  if (
+    message === undefined ||
+    state.release !== undefined ||
+    (!manual && (state.paused || !state.eligible))
+  )
+    return state;
+  return { ...state, eligible: false, release: { message, manual } };
+}
+
+export function completeQueued(
+  state: QueueState,
+  message: QueuedMessage,
+  accepted: boolean,
+): QueueState {
+  if (state.release?.message !== message) return state;
+  if (!accepted) return pauseQueue(state);
+  return { items: state.items.slice(1), eligible: false, paused: false };
+}
+
+export function takeBackQueued(
+  state: QueueState,
+): { readonly state: QueueState; readonly message: QueuedMessage } | undefined {
+  const message = state.items.at(-1);
+  if (message === undefined || state.release?.message === message) return undefined;
+  const items = state.items.slice(0, -1);
+  return { state: { ...state, items, eligible: state.eligible && items.length > 0 }, message };
+}
+
+/** A shell or compaction alone owns no turn-completion evidence. */
+export function settleQueueHostWork(state: QueueState): QueueState {
+  return state.items.length > 0 && !state.eligible ? pauseQueue(state) : state;
+}

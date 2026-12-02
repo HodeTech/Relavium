@@ -1,0 +1,129 @@
+import type { SessionHandle, SessionStreamHandleEvent } from '@relavium/core';
+
+import { CliError } from '../process/cli-error.js';
+import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
+import type { CliIo } from '../process/io.js';
+import type { GlobalOptions } from '../process/options.js';
+import { readAllStdin } from '../process/read-stdin.js';
+import {
+  sanitizeUntrustedInline,
+  stringifyJsonLine,
+  stripTerminalControls,
+} from '../render/sanitize.js';
+import { formatReportedCost } from '../render/tui/format.js';
+import { keyToken } from '../render/tui/legend.js';
+import { ownSessionOutput, ownSessionSubscriber } from '../chat/session-presentation.js';
+import type { SessionWorkOwner } from '../chat/session-work-owner.js';
+
+export const EMPTY_PRINT_PROMPT =
+  'chat: --print needs a prompt. Pass it as the value of -p, or use "-p -" to read it from standard input.';
+
+export async function readPrintPrompt(
+  value: string,
+  io: CliIo,
+  owner?: SessionWorkOwner,
+): Promise<string> {
+  if (value !== '-') {
+    if (value.trim().length === 0) throw new CliError('invalid_invocation', EMPTY_PRINT_PROMPT);
+    return value;
+  }
+  if (io.stdinIsTty)
+    await io.writeErrAcknowledged(
+      `reading the prompt from stdin — finish with ${keyToken('Ctrl+D')} (${keyToken('Ctrl+Z')}, ${keyToken('Enter')} on Windows); for an interactive session run \`relavium chat\`\n`,
+    );
+  const result = await readAllStdin(
+    io.stdin,
+    owner === undefined ? undefined : { signal: owner.signal, onFailure: owner.failure },
+    {
+      bytes: 1024 * 1024,
+      exceeded: () =>
+        new CliError('invalid_invocation', 'chat: the prompt from standard input exceeds 1 MiB.'),
+    },
+  );
+  if (result.trim().length === 0)
+    throw new CliError('invalid_invocation', 'chat: standard input did not contain a prompt.');
+  return result;
+}
+
+type Completed = Extract<SessionStreamHandleEvent, { type: 'session:turn_completed' }>;
+
+function failureCode(event: Completed): string | undefined {
+  if (event.interruption?.reason === 'denied' || event.interruption?.reason === 'turn_limit')
+    return event.interruption.reason;
+  if (event.error !== undefined) return event.error.code;
+  if (event.stopReason !== 'stop') return event.stopReason;
+  return undefined;
+}
+
+function footer(event: Completed, model: string | undefined): string {
+  const cost = formatReportedCost(
+    event.cumulativeCostMicrocents ?? 0,
+    event.usageCoverage,
+    event.cumulativeUnpricedCalls,
+  );
+  const count = (tokens: number): string => tokens.toLocaleString('en-US');
+  const prefix = model === undefined ? '' : `${sanitizeUntrustedInline(model).slice(0, 120)} · `;
+  return `${prefix}cost ${cost} · ${count(event.tokensUsed.input)} in / ${count(event.tokensUsed.output)} out · session ${sanitizeUntrustedInline(event.sessionId)}\n`;
+}
+
+export async function drivePrint(args: {
+  readonly handle: SessionHandle;
+  readonly start: () => void;
+  readonly activate: () => void | Promise<void>;
+  readonly send: () => Promise<void>;
+  readonly finalize: () => void;
+  readonly io: CliIo;
+  readonly global: GlobalOptions;
+  readonly owner?: SessionWorkOwner;
+}): Promise<ExitCode> {
+  const io = ownSessionOutput(args.io, args.owner);
+  let completed: Completed | undefined;
+  let model: string | undefined;
+  let text = '';
+  const unsubscribe = args.handle.subscribe(
+    ownSessionSubscriber(args.owner, (event) => {
+      if (event.type === 'session:turn_completed') completed = event;
+      if (args.global.json) {
+        io.writeOut(`${stringifyJsonLine(event)}\n`);
+        return;
+      }
+      if (event.type === 'session:started') model = event.model;
+      if (event.type === 'agent:token') text += event.token;
+      if (event.type === 'agent:tool_call') {
+        text = '';
+        if (args.global.verbosity === 'verbose')
+          io.writeErr(`tool: ${sanitizeUntrustedInline(event.toolId).slice(0, 120)}\n`);
+      }
+    }),
+  );
+  try {
+    args.owner?.assertAdmitting();
+    args.start();
+    await args.activate();
+    args.owner?.assertAdmitting();
+    await args.send();
+    args.owner?.assertAdmitting();
+    if (completed === undefined) throw new CliError('cli_internal', '');
+    const failure = failureCode(completed);
+    if (!args.global.json) {
+      if (failure !== undefined) {
+        await io.writeErrAcknowledged(`turn failed: ${failure}\n`);
+      } else {
+        const reply = stripTerminalControls(text).replace(/\n+$/u, '');
+        if (reply.length > 0) await io.writeOutAcknowledged(`${reply}\n`);
+        else await io.writeErrAcknowledged('note: the turn ended without reply text\n');
+      }
+      if (args.global.verbosity !== 'quiet')
+        await io.writeErrAcknowledged(
+          footer(completed, args.global.verbosity === 'verbose' ? model : undefined),
+        );
+    }
+    return failure === undefined ? EXIT_CODES.success : EXIT_CODES.workflowFailed;
+  } finally {
+    try {
+      args.finalize();
+    } finally {
+      unsubscribe();
+    }
+  }
+}

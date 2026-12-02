@@ -145,6 +145,45 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
       await m.settle();
       pressAll(m, 'send');
       await vi.waitFor(() => expect(m.submitted).toEqual(['hello', '/mode']));
+      m.store.apply({
+        type: 'session:turn_started',
+        sessionId: 'matrix-session',
+        sequenceNumber: 10,
+        timestamp: '2026-11-25T00:00:00.000Z',
+      });
+      await m.typeLine('next draft');
+      await vi.waitFor(() => expect(m.store.getSnapshot().queue.items).toHaveLength(1));
+      expect(m.submitted).toEqual(['hello', '/mode']);
+      m.store.apply({
+        type: 'session:turn_completed',
+        sessionId: 'matrix-session',
+        sequenceNumber: 11,
+        timestamp: '2026-11-25T00:00:01.000Z',
+        stopReason: 'stop',
+        tokensUsed: { input: 0, output: 0 },
+      });
+      await vi.waitFor(() => expect(m.submitted).toEqual(['hello', '/mode', 'next draft']));
+    } finally {
+      m.unmount();
+    }
+  },
+  queueRecall: async (host) => {
+    const { m } = await mount(host, ALT);
+    try {
+      m.store.apply({
+        type: 'session:turn_started',
+        sessionId: 'matrix-session',
+        sequenceNumber: 10,
+        timestamp: '2026-11-25T00:00:00.000Z',
+      });
+      await m.typeLine('first item');
+      await m.typeLine('newest item');
+      pressAll(m, 'queueRecall');
+      await vi.waitFor(() => {
+        expect(m.store.getSnapshot().queue.items.map((item) => item.text)).toEqual(['first item']);
+        expect(m.text()).toContain('newest item');
+      });
+      expect(m.submitted).toEqual([]);
     } finally {
       m.unmount();
     }
@@ -499,7 +538,12 @@ describe('every key `/help` lists for a chat does what its verb says', () => {
 
   it('says exactly these words for exactly these keys, in this order (a verb changed to say something else is a decision, not a drift)', () => {
     expect(Object.entries(CHAT_KEYS).map(([id, key]) => [id, key.keys, key.verb])).toEqual([
-      ['send', 'Enter', 'send what you typed, or run the command'],
+      [
+        'send',
+        'Enter',
+        'send the draft or run the command when idle. Queue a plain draft during work',
+      ],
+      ['queueRecall', '↑', 'from an empty draft, take the last queued message back to edit it'],
       ['newline', 'Ctrl+J', 'add a line to what you are typing'],
       [
         'history',
@@ -518,7 +562,7 @@ describe('every key `/help` lists for a chat does what its verb says', () => {
       ['search', 'Ctrl+R', 'search the messages you sent before'],
       ['mode', 'Shift+Tab', 'change the mode, between turns'],
       ['thinking', 'Ctrl+T', 'show or hide the reasoning of the model'],
-      ['stop', 'Esc', 'stop the running turn and keep the chat'],
+      ['stop', 'Esc', 'stop the running turn and pause queued messages'],
       ['scroll', 'PgUp/PgDn', 'scroll the conversation (the full-screen view)'],
       ['wheel', 'Mouse wheel', 'scroll the conversation (the full-screen view)'],
       ['select', 'Mouse drag', 'select text and copy it (the full-screen view)'],
@@ -530,7 +574,7 @@ describe('every key `/help` lists for a chat does what its verb says', () => {
       [
         'interrupt',
         'Ctrl+C',
-        'clear what you typed; on an empty prompt, press twice to end the chat (back to the Home, in a chat the Home opened)',
+        'clear the draft, then a paused queue. Press twice when empty to end the chat or go back to the Home',
       ],
     ]);
   });

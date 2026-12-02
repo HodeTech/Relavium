@@ -252,6 +252,8 @@ export interface BuildChatSessionOptions {
    * sets this so a recorded run never touches a real server; the cassette already carries any tool results.
    */
   readonly disableMcp?: boolean;
+  readonly refuseAgentStdio?: boolean;
+  readonly quietInstructionNotices?: boolean;
   /**
    * Session-scoped `{{ctx.*}}` variables (plaintext, NO secrets — agent-session-spec.md §Tools). `relavium
    * agent run --input k=v` (2.Q) populates these; a bare `chat` leaves them unset.
@@ -459,6 +461,7 @@ type SessionRuntimeOptions = Pick<
   | 'requestContext'
   | 'instructions'
   | 'notesConfig'
+  | 'quietInstructionNotices'
   | 'undoConfig'
   | 'deferInstructionsUntilPaint'
   | 'onRequestContextFault'
@@ -992,6 +995,7 @@ function buildSessionRuntime(
         tokens,
     });
     for (const fact of instructions?.claimNotices() ?? []) {
+      if (opts.quietInstructionNotices === true && fact.kind !== 'headless_skip') continue;
       for (const line of instructionNotices(fact, noticeSurface === 'tui'))
         ownedContextFault?.(line);
     }
@@ -1681,6 +1685,21 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
   // provider per build keeps them agreeing by construction and keeps the build at one keychain read per provider.
   const hasKey = memoizedHasKey(providers);
   const { agent, artifact } = bindChatAgent(opts, hasKey);
+  if (
+    opts.refuseAgentStdio === true &&
+    agent.mcp_servers?.some((server) =>
+      server.ref === undefined
+        ? server.transport === 'stdio'
+        : opts.mcpRegistrations?.some(
+            (registration) =>
+              registration.name === server.ref && registration.transport === 'stdio',
+          ),
+    ) === true
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'chat: print mode does not allow agent-declared stdio MCP servers.',
+    );
   assertProviderKey(agent, hasKey, providers.credentialSurface);
   const mcpArtifact = opts.mcpArtifact ?? artifact;
   const context: SessionContext = {

@@ -507,9 +507,9 @@ describe('pasting (ADR-0132 §3)', () => {
     expect(state.field?.text).not.toContain(String.fromCharCode(27));
   });
 
-  it('on the LIST starts the own-answer field with the pasted text, as typing would', () => {
-    const state = pasteIntoQuestion(initialQuestionCard(requestOf(single)), 'pasted words', true);
-    expect(state.field?.text).toBe('pasted words');
+  it('requires an explicitly opened own-answer field before accepting paste', () => {
+    const state = initialQuestionCard(requestOf(single));
+    expect(pasteIntoQuestion(state, 'pasted words', true)).toBe(state);
   });
 
   it('withholds Notes evidence when the editor flattens line breaks, including before a later key', () => {

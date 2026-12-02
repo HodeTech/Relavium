@@ -2293,3 +2293,37 @@ in both chat hosts, attachment identity at release, the existing interrupt arm p
 auto-mode disclosure and print's headless read-only floor. The CLI reference owns option
 grammar and model diagnostics. The terminal shortcut and take-back evidence are captured
 during implementation. No new ADR or runtime dependency is required by the reviewed design.
+
+### U7 terminal key evidence
+
+On macOS ARM64, a clean tmux 3.7b session writing to a raw PTY sent the following
+bytes. Each key was delivered independently except the precomposed Meta-Return sequence.
+
+| tmux key | Bytes | Installed Ink parse |
+|---|---|---|
+| Enter | `0d` | Return |
+| Meta-Enter | `1b0d` | Meta and Return |
+| Meta-Up | `1b5b313b3341` | Meta and Up |
+| Meta-S | `1b73` | Meta and S |
+| F2 | `1b4f51` | F2 in the parser, omitted by the public `useInput` key shape |
+| Ctrl-Enter | `0d` | Return |
+| Separately delivered Esc and Enter | `1b`, `0d` | Escape, then Return |
+
+A coalesced Esc+Return is the same legacy sequence as Meta-Return. Meta-S shares
+the legacy Escape prefix with a typed S. The PTY evidence does not verify any desktop
+terminal's shortcut settings or an SSH path. The ordinary-arrow take-back fallback
+and the two-key idle send have no terminal setting requirement. The optional
+single-chord steer takes the existing cut line.
+
+### U7 implementation candidate
+
+The candidate adds the interactive queue to both chat hosts and uses the same bounded release
+owner and selected-file recheck. The entry command resolves model flags offline and runs print
+through the normal session owner in read-only headless mode. The composed view reserves rows for
+the draft, queue, status and keys and carries the auto risk statement in the existing mode choice.
+
+Local verification included the descriptor and manifest tests, the input and dialog timing tests,
+the two mounted hosts, and the independently regenerated legend. The compiled CLI was exercised
+with a local scripted provider in an isolated operator home, including a cold explicit-model run,
+argv text, stdin NDJSON, literal flag-shaped prompts, nested-command refusal and a real PTY.
+The full local gate, performance acceptance and the independent review rounds follow.

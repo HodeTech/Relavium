@@ -20,6 +20,11 @@ import { ownSessionOutput, ownSessionSubscriber } from '../chat/session-presenta
 import { SessionChatTerminal } from '../chat/session-chat-terminal.js';
 import type { SessionInkMount } from '../chat/session-ink-mount.js';
 import { readStartupDefault } from '../chat/startup-default.js';
+import { entryModelCandidates, resolveEntryModel } from './chat-entry-model.js';
+import { drivePrint, readPrintPrompt } from './chat-print.js';
+import { flowLine } from '../render/tui/flow-text.js';
+import { discardedQueueNotice } from '../render/tui/queue-host.js';
+import { pauseQueue, type QueueState } from '../render/tui/type-ahead-queue.js';
 import type { StartupDefaultOutcome } from '../popups/settings-port.js';
 import { publishModePreference } from '../chat/mode-preference-publication.js';
 import { createNativeFlushPort, NativeHostUnavailableError } from '../chat/native-flush-port.js';
@@ -275,6 +280,9 @@ import {
 export interface ChatCommandArgs extends InstructionFlags {
   /** `--agent <ref>` (path or bare id); `undefined` ⇒ the built-in default agent over `[chat].default_model`. */
   readonly agent: string | undefined;
+  readonly model?: string;
+  readonly provider?: ProviderId;
+  readonly print?: string;
 }
 
 /**
@@ -443,6 +451,7 @@ export interface ChatDriveContext {
     line: string,
     display?: string,
     source?: SubmittedNoteSource,
+    admit?: () => boolean,
   ) => Promise<void>;
   /** `true` once `/exit` or `/cancel` (or `/clear`, or a `/models` reseat) has run — the driver stops reading input. */
   readonly shouldStop: () => boolean;
@@ -583,6 +592,8 @@ export interface ChatDriveContext {
  */
 export interface ChatDriveOutcome {
   readonly kind: ChatStopReason;
+  readonly printExitCode?: ExitCode;
+  readonly carriedQueue?: QueueState;
   readonly target?: ReseatTarget;
   /** On a final `'exit'`, the persistent end-of-session summary text (`store.summaryText()`) — LIFTED out of driveInk
    *  so the hoisted {@link runReplLoop} prints it AFTER the single alt-buffer exit, on the primary buffer (ADR-0068
@@ -618,7 +629,11 @@ export interface ChatCommandDeps {
   ) => OpenedSessionStore;
   /** The MCP named-secret resolver (2.R Step 4) — production injects the keychain-backed one (specs.ts); default env-only. */
   readonly mcpSecretResolver?: McpSecretResolver;
-  readonly resolveKeys?: (db?: OpenedSessionStore['db'], loaded?: LoadedConfig) => ChatResolvedKeys;
+  readonly resolveKeys?: (
+    db?: OpenedSessionStore['db'],
+    loaded?: LoadedConfig,
+    interactive?: boolean,
+  ) => ChatResolvedKeys;
   /** The `/doctor` probes (2.5.C S5) — production assembles the real keychain/config/tool/provider/MCP probes;
    *  a test injects a fake so it exercises `/doctor` without a real keychain or a live provider/MCP server. */
   readonly doctorProbes?: DoctorProbes;
@@ -680,6 +695,8 @@ export interface ChatResumeCommandDeps {
 
 /** The subset the shared {@link runReplLoop} needs — satisfied by both {@link ChatCommandDeps} and {@link ChatResumeCommandDeps}. */
 interface ChatReplDeps {
+  readonly interactive?: boolean;
+  readonly printPrompt?: string;
   /**
    * The identity the `/doctor` popup keeps its state under for this process (ADR-0148 §8): a completed deep result and a deep run in flight
    * outlive a `/clear` or a reseat, which mount a new chat. Absent ⇒ each session has its own.
@@ -923,11 +940,13 @@ async function chatCommandBody(
   ownership?: SessionChatLifetime,
 ): Promise<ExitCode> {
   assertInstructionFlags(args);
-  const effectAttention = createChatEffectAttention(
-    deps.io,
-    chatIsInteractive(deps.io, deps.global),
-    ownership,
-  );
+  const printing = args.print !== undefined;
+  const interactive = !printing && chatIsInteractive(deps.io, deps.global);
+  const printPrompt =
+    args.print === undefined
+      ? undefined
+      : await readPrintPrompt(args.print, deps.io, ownership?.surface.work);
+  const effectAttention = createChatEffectAttention(deps.io, interactive, ownership);
   const nativeProcesses = nativeProcessesForInvocation(deps.invocation);
   const grants = admitFsInvocation(deps.global);
   const now = deps.now ?? Date.now;
@@ -940,11 +959,9 @@ async function chatCommandBody(
     configPath: deps.global.configPath,
   });
   const { projectConfigDir, homeDir } = loadedConfig;
+  const candidates = entryModelCandidates(args, homeDir, deps.invocation);
   let { config } = loadedConfig;
-  const startingModes = createStartingModeRuntime(
-    loadedConfig,
-    chatIsInteractive(deps.io, deps.global),
-  );
+  const startingModes = createStartingModeRuntime(loadedConfig, interactive);
   const consentGate = createConsentGate({
     io: deps.io,
     global: deps.global,
@@ -953,28 +970,30 @@ async function chatCommandBody(
   });
   let fsPolicy = admitChatFsPolicy(grants, deps.global.cwd, config.chat.extraRoots);
   // Credential construction/admission precedes session history, including native binding refusals.
-  const keys = deps.resolveKeys?.(undefined, loadedConfig);
+  const keys = deps.resolveKeys?.(undefined, loadedConfig, interactive);
+  const providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
+  const selected = resolveEntryModel(candidates, providers);
+  const setupNeeded =
+    interactive && selected === undefined && keys?.prepareInteractiveSetup !== undefined;
   // Setup receives a fresh live store; the resolver's earlier bounded adapter snapshot owns no setup writes.
-  const earlyOpened =
-    chatIsInteractive(deps.io, deps.global) && keys?.prepareInteractiveSetup !== undefined
-      ? ownership === undefined
-        ? (deps.openSessionStore ?? openSessionStore)(homeDir, undefined, {
+  const earlyOpened = setupNeeded
+    ? ownership === undefined
+      ? (deps.openSessionStore ?? openSessionStore)(homeDir, undefined, {
+          io: deps.io,
+          invocation: deps.invocation,
+        })
+      : ownership.acquireStore((captureClose) =>
+          (deps.openSessionStore ?? openSessionStore)(homeDir, captureClose, {
             io: deps.io,
             invocation: deps.invocation,
-          })
-        : ownership.acquireStore((captureClose) =>
-            (deps.openSessionStore ?? openSessionStore)(homeDir, captureClose, {
-              io: deps.io,
-              invocation: deps.invocation,
-            }),
-          )
-      : undefined;
+          }),
+        )
+    : undefined;
   let earlyTransferred = false;
   try {
-    const providers = deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env);
     const mcpSecretResolver =
       deps.mcpSecretResolver ?? keys?.mcpSecretResolver ?? createMcpSecretResolver(deps.io.env);
-    if (chatIsInteractive(deps.io, deps.global) && keys?.prepareInteractiveSetup !== undefined) {
+    if (setupNeeded && keys?.prepareInteractiveSetup !== undefined) {
       const setup = await keys.prepareInteractiveSetup(
         ownership,
         earlyOpened?.db,
@@ -989,7 +1008,9 @@ async function chatCommandBody(
     fsPolicy = admitChatFsPolicy(grants, deps.global.cwd, config.chat.extraRoots);
     // The full-screen viewport can hold a whole answer; the inline `<Static>` path keeps its trailing tail (ADR-0068
     // Decision (c)). Resolved from `chatAltActive` — the SAME function `runReplLoop` uses for the hoist.
-    const transcriptBound = transcriptBoundFor(chatAltActive(deps, config.altScreen));
+    const transcriptBound = transcriptBoundFor(
+      interactive && chatAltActive(deps, config.altScreen),
+    );
     const store = createChatStore(deps.global.color, undefined, transcriptBound);
     // The ADR-0065 §2 user-pricing overlay (2.5.G S10) — a transient read of the `model_catalog` `source='user'`
     // rows, so a user-priced model is enforced by `[chat].max_cost_microcents` + tracked in realized cost. NON-FATAL:
@@ -1009,15 +1030,21 @@ async function chatCommandBody(
       const build = (workOwner?: SessionWorkOwner) =>
         (deps.buildSession ?? buildChatSession)({
           requestContext: 'chat',
-          notesConfig: start.loaded.config.notes,
-          undoConfig: chatIsInteractive(deps.io, deps.global)
-            ? start.loaded.config.undo
-            : undefined,
+          ...(printing ? {} : { notesConfig: start.loaded.config.notes }),
+          undoConfig: interactive ? start.loaded.config.undo : undefined,
+          ...(printing
+            ? {
+                disableMcp: true,
+                refuseAgentStdio: true,
+                attentionBell: false,
+                quietInstructionNotices: deps.global.verbosity === 'quiet',
+              }
+            : {}),
           deferInstructionsUntilPaint: true,
           instructions: instructionsOptionFor(
             config.instructions,
             args,
-            chatIsInteractive(deps.io, deps.global) ? askPort.instructions : undefined,
+            interactive ? askPort.instructions : undefined,
             start.loaded.config.skills,
           ),
           onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
@@ -1025,11 +1052,14 @@ async function chatCommandBody(
             ? {}
             : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
           startingMode: start.startingMode,
-          ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
+          ...askUserOption(askPort, interactive),
           operatorHomeDir: homeDir,
           ...(workOwner === undefined ? {} : { workOwner }),
           chat: {
             ...config.chat,
+            ...(selected === undefined
+              ? {}
+              : { defaultModel: selected.modelId, defaultProvider: selected.provider }),
             defaultMode: start.loaded.config.chat.defaultMode,
             defaultModeSource: start.loaded.config.chat.defaultModeSource,
             promptCache: start.loaded.config.chat.promptCache,
@@ -1069,7 +1099,7 @@ async function chatCommandBody(
           // turn runs, the field is gone, and the user is billed at the provider's default tier with nothing to explain
           // why the knob they set did nothing.
           onEffortWithheld: onceEffortNotice((note) => emitLiveNotice(deps.io, note)),
-          noticeSurface: chatNoticeSurface(deps.io, deps.global),
+          noticeSurface: noticeSurfaceOf(chatSurface(interactive)),
           onEffectAttention: effectAttention.note,
           onListenerError: (note: string) => emitLiveNotice(deps.io, note),
           onUnpriced: (note) => emitLiveNotice(deps.io, note),
@@ -1153,7 +1183,7 @@ async function chatCommandBody(
       const doctorProbes =
         deps.doctorProbes ??
         assembleDoctorProbes({
-          noticeSurface: chatNoticeSurface(deps.io, deps.global),
+          noticeSurface: noticeSurfaceOf(chatSurface(interactive)),
           readConfig: () => {
             startingModes.read(built.context.workingDir);
           },
@@ -1269,6 +1299,8 @@ async function chatCommandBody(
       prepared.wiring,
       {
         ...deps,
+        interactive,
+        ...(printPrompt === undefined ? {} : { printPrompt }),
         effectAttention,
         ...(ownership === undefined ? {} : { chatLifetime: ownership }),
       },
@@ -2197,7 +2229,9 @@ export interface ChatLineHandler extends ChatModeControl {
     raw: string,
     display?: string,
     source?: SubmittedNoteSource,
+    admit?: () => boolean,
   ) => Promise<void>;
+  readonly sendLiteral: (message: string) => Promise<void>;
   /** Emit the session's sole terminal (`session:cancelled`, idempotent) — the teardown caller fires it. */
   readonly cancelOnce: () => void;
   /** `true` once `/exit`, `/cancel`, `/clear`, or a `/models` reseat has run — the driver stops reading input. */
@@ -2425,7 +2459,7 @@ export function createChatLineHandler(
   // mounted (the same condition `selectChatDriver` picks driveInk on). On a non-interactive driver nothing
   // answers `requestApproval`, so the mode control uses a reject-immediately prompt (no deadlock). Also drives
   // `emitOutput` (a NOTICE in-view vs. a stderr diagnostic).
-  const interactive = chatIsInteractive(deps.io, deps.global);
+  const interactive = deps.interactive ?? chatIsInteractive(deps.io, deps.global);
   /** The wording of every notice this handler composes: the interactive chat's remedies name its own commands, a scripted chat's name the shell's. */
   const noticeSurface: NoticeSurface = noticeSurfaceOf(chatSurface(interactive));
 
@@ -3039,6 +3073,7 @@ export function createChatLineHandler(
     display?: string,
     source?: SubmittedNoteSource,
     skillName?: string,
+    admit?: () => boolean,
   ): Promise<void> {
     const refusal = wiring.sendGuard?.();
     if (refusal !== undefined) {
@@ -3054,7 +3089,6 @@ export function createChatLineHandler(
       emitOutput(message);
       built.publishContextLoaded?.();
     });
-    if (source !== undefined) built.notes?.recordSubmitted(source);
     // `display` is the COMPACT transcript form (prose + chip note) when a message carried `@`/`!` attachments; the
     // model + the durable transcript get the full framed `line` (resume fidelity), the live transcript the compact one.
     built.skills?.prepareTurn();
@@ -3084,6 +3118,8 @@ export function createChatLineHandler(
         }
       }
       if (stop) return;
+      if (admit !== undefined && !admit()) return;
+      if (source !== undefined) built.notes?.recordSubmitted(source);
       if (skippedContext > 0 && built.instructions?.option.mode === 'headless')
         emitOutput(`Workspace sources skipped without approval: ${skippedContext} · /context`);
       store.appendUser(display ?? line);
@@ -3109,6 +3145,7 @@ export function createChatLineHandler(
     raw: string,
     display?: string,
     source?: SubmittedNoteSource,
+    admit?: () => boolean,
   ): Promise<void> => {
     const line = raw.trim();
     if (line.length === 0) return;
@@ -3117,7 +3154,7 @@ export function createChatLineHandler(
       return;
     }
     if (line.startsWith('/')) await handleSlashCommand(line);
-    else await sendUserTurn(line, display, source);
+    else await sendUserTurn(line, display, source, undefined, admit);
   };
 
   function useSkillRow(entry: SkillPopupRow): { readonly used: boolean; readonly text: string } {
@@ -3201,7 +3238,12 @@ export function createChatLineHandler(
     processLine:
       workOwner === undefined
         ? processLine
-        : (raw, display, source) => workOwner.enter(() => processLine(raw, display, source)),
+        : (raw, display, source, admit) =>
+            workOwner.enter(() => processLine(raw, display, source, admit)),
+    sendLiteral: (message) =>
+      workOwner === undefined
+        ? sendUserTurn(message)
+        : workOwner.enter(() => sendUserTurn(message)),
     cancelOnce,
     shouldStop: () => stop,
     // Priority: a reseat is a swap-to-new-model, a clear is a swap-to-fresh, else the REPL ends. A `/models` reseat
@@ -4138,7 +4180,7 @@ function finalizeReseatOutcome(
  */
 async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<ChatDriveOutcome> {
   const { built, store, persister, startSession, intro } = wiring;
-  const interactive = chatIsInteractive(deps.io, deps.global);
+  const interactive = deps.interactive ?? chatIsInteractive(deps.io, deps.global);
   const runtime = wiring.startingModes;
   const native = interactive && runtime !== undefined ? createNativePromptChannel() : undefined;
   // The flush of the host mounted for the card active now (a host exists only while a card does): see `native-flush-port.ts`.
@@ -4193,6 +4235,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
   };
   const {
     processLine,
+    sendLiteral,
     cancelOnce,
     shouldStop,
     stopReason,
@@ -4224,7 +4267,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
 
   // The `@`-mention completion reader (2.5.D, ADR-0061): a READ-ONLY fs jail at the SAME fs-scope tier + workspace
   // as the session's tools (a `.ssh`/`.env` entry is never listed nor read). TTY-only; see the helper.
-  const mentionReader = buildInteractiveMentionReader(deps, built);
+  const mentionReader = interactive ? buildInteractiveMentionReader(deps, built) : undefined;
 
   // The `!`-shell runner (2.5.D step 5, ADR-0061) — a thin wrapper over the session's `runUserCommand`. TTY-only.
   const runShellCommand = buildInteractiveShellRunner(interactive, built);
@@ -4287,6 +4330,20 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
     // the transcript (surviving the alt buffer) instead of a raw io.writeErr the alt buffer would discard. On the
     // plain / `--json` drivers the sink stays `undefined` so the warning keeps reaching stderr. Cleared in the finally.
     liveSessionNotice = liveNoticeSinkFor(interactive, store);
+    if (deps.printPrompt !== undefined) {
+      const prompt = deps.printPrompt;
+      const printExitCode = await drivePrint({
+        handle: built.handle,
+        start: startSession,
+        activate: () => activate(() => built.workOwner?.signal.aborted !== true),
+        send: () => sendLiteral(prompt),
+        finalize: cancelOnce,
+        io: deps.io,
+        global: deps.global,
+        ...(built.workOwner === undefined ? {} : { owner: built.workOwner }),
+      });
+      return { kind: 'exit', printExitCode };
+    }
     const outcome = await (deps.drive ?? drivePlain)({
       ...(native === undefined
         ? {}
@@ -4412,7 +4469,10 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
     // A `/models` reseat attaches the captured target here (the one place holding the line handler); see the helper.
     const next = finalizeReseatOutcome(outcome, reseatTarget);
     if (next.kind === 'reseat' && next.target !== undefined) built.undo?.holdForReseat();
-    return next;
+    const queue = store.getSnapshot().queue;
+    return next.kind !== 'exit' && queue.items.length > 0
+      ? { ...next, carriedQueue: pauseQueue(queue) }
+      : next;
   } catch (cause) {
     built.workOwner?.failure(cause);
     throw cause;
@@ -4661,9 +4721,11 @@ export async function runReplLoop(
   // The SHARED db handle — the same across every swap (a fresh / reseated session reuses it), closed ONCE below.
   const opened = wiring.opened;
   let lastSavedSessionId: string | undefined;
+  let printExitCode: ExitCode | undefined;
+  const interactive = deps.interactive ?? chatIsInteractive(deps.io, deps.global);
   // Resolve alt-mode ONCE from the SAME signals `driveInk` uses, so the hoist and the per-session mount can never
   // disagree about the mode (2.6.F Step 4b-3, ADR-0068 §c).
-  const altActive = chatAltActive(deps, wiring.altScreen);
+  const altActive = interactive && chatAltActive(deps, wiring.altScreen);
   // Mouse reporting (2.6.F Step 5e, ADR-0068 §e): only inside the alt screen, and only when not opted out. Resolved
   // from the SAME signals as the render mode, so the two can never disagree.
   const mouseEnabled = resolveMouseMode({
@@ -4672,7 +4734,7 @@ export async function runReplLoop(
     configMouse: wiring.mouse,
   });
   const terminalOwner =
-    deps.chatLifetime === undefined || !chatIsInteractive(deps.io, deps.global)
+    deps.chatLifetime === undefined || !interactive
       ? undefined
       : new SessionChatTerminal({
           lifetime: deps.chatLifetime,
@@ -4821,7 +4883,7 @@ export async function runReplLoop(
         // these listeners. During a `/clear`/reseat gap there is no Ink tree, so the hoisted controller supplies its
         // reversible 1049/mouse release instead of calling its FINAL `restore()`.
         const createJobControl = () =>
-          chatIsInteractive(deps.io, deps.global)
+          interactive
             ? wireJobControl({
                 suspendPort,
                 ...(terminalOwner === undefined
@@ -4884,6 +4946,7 @@ export async function runReplLoop(
             } finally {
               if (current.persister.hasSavedTurns) lastSavedSessionId = current.built.sessionId;
             }
+            printExitCode = outcome.printExitCode;
             // The end-of-session summary is LIFTED out of driveInk (ADR-0068 §c): the wrapper prints it after the single
             // alt-exit, on the PRIMARY buffer. Only a final `'exit'` carries one; a `/clear` / reseat swap carries none.
             if (outcome.kind === 'exit') summaryText = outcome.summaryText;
@@ -4922,6 +4985,20 @@ export async function runReplLoop(
               const nextWiring = await next();
               if (oldUndo !== nextWiring.built.undo) await oldUndo?.abandonReseat();
               current = nextWiring;
+              const pending = outcome.carriedQueue;
+              if (pending !== undefined) {
+                if (outcome.kind === 'clear')
+                  current.store.notice(discardedQueueNotice(pending.items.length));
+                if (outcome.kind === 'reseat' && outcome.target !== undefined) {
+                  current.store.updateQueue(() => pending);
+                  const destination = flowLine(
+                    `${outcome.target.provider} / ${outcome.target.modelId}`,
+                  );
+                  current.store.notice(
+                    `${pending.items.length} queued messages kept and paused · when sent: ${destination}`,
+                  );
+                }
+              }
               if (outcome.kind === 'clear' && hasUndo)
                 current.store.notice(
                   'Resume the previous chat and open /undo to see its covered changes.',
@@ -4957,7 +5034,7 @@ export async function runReplLoop(
     );
     if (
       lastSavedSessionId !== undefined &&
-      chatIsInteractive(deps.io, deps.global) &&
+      interactive &&
       deps.chatLifetime?.surface.invocation.registry.termination === undefined
     ) {
       const text = resumeHint(lastSavedSessionId);
@@ -4982,7 +5059,7 @@ export async function runReplLoop(
     }
   }
   // `/exit`, `/cancel`, an input EOF, and a `/clear` whose rebuild failed all END the chat — the canonical code.
-  return EXIT_CODES.chatEnded;
+  return printExitCode ?? EXIT_CODES.chatEnded;
 }
 
 /**

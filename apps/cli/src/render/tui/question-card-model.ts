@@ -434,9 +434,7 @@ export function reduceQuestionKey(
 }
 
 /**
- * A bracketed paste. Into the open field it inserts one line; on the list it starts the own-answer field with the pasted text
- * (as typing would); on the Review tab it is ignored. A paste that would pass the bound is refused WHOLE (a hint, no change) —
- * never cut.
+ * A bracketed paste inserts text only into an explicitly opened own-answer field.
  */
 export function pasteIntoQuestion(
   state: QuestionCardState,
@@ -444,10 +442,9 @@ export function pasteIntoQuestion(
   visible: boolean,
   ineligible = false,
 ): QuestionCardState {
-  if (!visible || isReview(state)) return state;
-  if (ineligible) state = { ...state, noteEvidenceIneligible: true };
   const current = state.field;
-  if (current === undefined) return openField(state, text);
+  if (!visible || current === undefined || isReview(state)) return state;
+  if (ineligible) state = { ...state, noteEvidenceIneligible: true };
   const insert = insertable(text);
   state = retainAnswerEvidence(state, text, insert);
   if (insert.length === 0) return state;

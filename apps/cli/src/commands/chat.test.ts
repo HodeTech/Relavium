@@ -320,6 +320,130 @@ describe('chatCommand', () => {
     expect(full?.messages[1]?.content[0]).toEqual({ type: 'text', text: 'hi there' });
   });
 
+  it('prints one literal turn on a TTY, without reading an open stdin or mounting the REPL', async () => {
+    const input = new PassThrough();
+    const drive = vi.fn(linesDriver([]));
+    const { d, out, err, store, sessionId } = deps([], [textTurn('final answer')], { drive });
+    try {
+      const code = await chatCommand(
+        { agent: undefined, print: '/help', noInstructions: true },
+        { ...d, io: { ...d.io, stdin: input, stdinIsTty: true, stdoutIsTty: true } },
+      );
+      expect(code).toBe(EXIT_CODES.success);
+      expect(drive).not.toHaveBeenCalled();
+      expect(out()).toBe('final answer\n');
+      expect(err()).toContain(`session ${sessionId}`);
+      expect(store.loadFull(sessionId)?.messages[0]?.content[0]).toEqual({
+        type: 'text',
+        text: '/help',
+      });
+      expect(store.loadFull(sessionId)?.session.status).toBe('ended');
+      expect(input.readableEnded).toBe(false);
+    } finally {
+      input.destroy();
+    }
+  });
+
+  it('keeps stdout as NDJSON and closes a print session once after a stdin prompt', async () => {
+    const { d, out, store, sessionId } = deps([], [textTurn('done')]);
+    expect(
+      await chatCommand(
+        { agent: undefined, print: '-', noInstructions: true },
+        {
+          ...d,
+          global: { ...d.global, json: true },
+          io: { ...d.io, stdin: Readable.from([Buffer.from('!review')]) },
+        },
+      ),
+    ).toBe(EXIT_CODES.success);
+    const types = parseNdjson(out()).map((event) => event['type']);
+    expect(types.slice(0, 3)).toEqual([
+      'session:started',
+      'session:context_loaded',
+      'session:turn_started',
+    ]);
+    expect(types.at(-1)).toBe('session:cancelled');
+    expect(types.filter((type) => type === 'session:cancelled')).toHaveLength(1);
+    expect(store.loadFull(sessionId)?.messages[0]?.content[0]).toEqual({
+      type: 'text',
+      text: '!review',
+    });
+  });
+
+  it('omits preliminary prose and refuses governed tools even when print was run on a TTY', async () => {
+    const requests: LlmRequest[] = [];
+    const scripts = [
+      [{ type: 'text_delta' as const, text: 'preliminary' }, ...toolUseTurn('test', 'run_command')],
+      textTurn('read-only answer'),
+    ];
+    const { d, out, err } = deps([], scripts, {
+      providers: scriptedResolver(scripts, 'anthropic', (request) => requests.push(request)),
+    });
+    expect(
+      await chatCommand(
+        { agent: undefined, print: 'read the project', noInstructions: true },
+        { ...d, io: { ...d.io, stdinIsTty: true, stdoutIsTty: true } },
+      ),
+    ).toBe(EXIT_CODES.success);
+    expect(requests[0]?.tools?.map((tool) => tool.name)).not.toContain('run_command');
+    expect(requests[0]?.tools?.map((tool) => tool.name)).not.toContain('ask_user');
+    expect(out()).toBe('read-only answer\n');
+    expect(err()).not.toContain('preliminary');
+  });
+
+  it('refuses an oversized stdin prompt before getting credentials or building a session', async () => {
+    const resolveKeys = vi.fn(() => ({}));
+    const { d, out } = deps([], [], { resolveKeys });
+    await expect(
+      chatCommand(
+        { agent: undefined, print: '-' },
+        { ...d, io: { ...d.io, stdin: Readable.from([Buffer.alloc(1024 * 1024 + 1, 97)]) } },
+      ),
+    ).rejects.toThrow('the prompt from standard input exceeds 1 MiB');
+    expect(resolveKeys).not.toHaveBeenCalled();
+    expect(out()).toBe('');
+  });
+
+  it('admits known offline model flags for a first run and rejects unknown flags before key lookup', async () => {
+    const resolveKeys = vi.fn(() => ({}));
+    const { d, store, sessionId } = deps([], [textTurn('ready')], { resolveKeys });
+    await expect(
+      chatCommand({ agent: undefined, model: 'not-in-catalog', print: 'hello' }, d),
+    ).rejects.toThrow('no model matches this selection');
+    expect(resolveKeys).not.toHaveBeenCalled();
+    expect(store.loadFull(sessionId)).toBeUndefined();
+    expect(existsSync(join(home, '.relavium', 'history.db'))).toBe(false);
+    expect(
+      await chatCommand(
+        {
+          agent: undefined,
+          model: 'CLAUDE-SONNET-4-6',
+          provider: 'anthropic',
+          print: 'hello',
+          noInstructions: true,
+        },
+        d,
+      ),
+    ).toBe(EXIT_CODES.success);
+    expect(resolveKeys).toHaveBeenCalledOnce();
+    expect(store.loadFull(sessionId)?.session.status).toBe('ended');
+  });
+
+  it('refuses authored stdio in print mode before running an MCP consent gate', async () => {
+    const agentRef = join(cwd, 'stdio.agent.yaml');
+    writeFileSync(agentRef, MCP_AGENT_YAML);
+    const startMcpClient = vi.fn(realStartMcpClient);
+    const { d, out, store, sessionId } = deps([], [], {
+      buildSession: (opts) => buildChatSession({ ...opts, startMcpClient }),
+    });
+    await expect(chatCommand({ agent: agentRef, print: 'hello' }, d)).rejects.toThrow(
+      'print mode does not allow agent-declared stdio MCP servers',
+    );
+    expect(startMcpClient).not.toHaveBeenCalled();
+    expect(store.loadFull(sessionId)).toBeUndefined();
+    expect(out()).toBe('');
+  });
+
   it('keeps no-Ink job-control custody while the old host cleanup remains pending', async () => {
     const f = invocationFixture();
     const { d, out } = deps([], []);

@@ -232,7 +232,7 @@ describe('what is drawn: the grid', () => {
       ' new folders ask unless undo covers them. Verify asks per kind',
       ' until a file edit. Other commands ask unless approved here or',
       ' remembered since the last write. Protected paths are refused.',
-      ' Risk: granted network, MCP and OS tools can run without asking',
+      ' Risk: granted tools can run without asking on queued turns too',
       ' Risk: approved commands may run changed code outside confinement',
     ]);
   });
@@ -944,7 +944,7 @@ it.each(['alt', 'inline'] as const)(
       renderer,
       false,
     ).join('\n');
-    expect(screen).toContain('Risk: granted network, MCP and OS tools can run without asking');
+    expect(screen).toContain('Risk: granted tools can run without asking on queued turns too');
     expect(screen).toContain('Risk: approved commands may run changed code outside confinement');
     expect(screen).toContain('Enter use in this chat');
     expect(screen).toContain('Esc close');

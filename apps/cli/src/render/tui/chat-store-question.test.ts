@@ -57,6 +57,25 @@ const notices = (store: ChatStoreController): string[] =>
     .state.transcript.flatMap((entry) => (entry.role === 'notice' ? [entry.text] : []));
 
 describe('requestQuestion (ADR-0132 §3, §4)', () => {
+  it('extends the opening typing wait for dropped keys and paste, then accepts an owned answer', async () => {
+    const store = newStore();
+    store.handleReviewInput('x', {});
+    const pending = store.requestQuestion(REQUEST);
+    store.bindQuestionVisibility(() => true);
+    vi.advanceTimersByTime(1000);
+    expect(store.getSnapshot().question?.hint).toBe('Typed keys are ignored for a moment');
+    store.handleReviewInput('1', {});
+    vi.advanceTimersByTime(1000);
+    store.noteForeignInput();
+    store.pasteIntoQuestion('dropped text');
+    vi.advanceTimersByTime(1499);
+    store.handleReviewInput('1', {});
+    expect(store.getSnapshot().question?.field).toBeUndefined();
+    vi.advanceTimersByTime(1500);
+    store.handleReviewInput('2', {});
+    expect(await pending).toMatchObject({ answers: [{ selected: ['beta.ts'] }] });
+  });
+
   it('publishes the card and opens the person’s wait (the busy line and the footer exclude it from the turn)', async () => {
     const store = newStore();
     const pending = store.requestQuestion(REQUEST);

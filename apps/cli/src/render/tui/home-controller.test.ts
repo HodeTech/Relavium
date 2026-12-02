@@ -1783,7 +1783,7 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       expect(made.lines).toEqual(['deploy.yaml contents']);
     });
 
-    it('drops a paste while a chat turn is running (matches the mid-turn keystroke gate)', async () => {
+    it('edits the draft with a paste while a chat turn is running', async () => {
       const made = makeSession({ running: true });
       const startChat = vi.fn(() => Promise.resolve(made.session));
       const c = createHomeController({
@@ -1796,7 +1796,7 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       c.handleKey('', ENTER);
       await flush(); // mode 'chat', the (stubbed) store reports running
       c.handlePaste('type-ahead block');
-      expect(c.getSnapshot().input.text).toBe(''); // dropped mid-turn, like every other key
+      expect(c.getSnapshot().input.text).toBe('type-ahead block');
     });
 
     it('drops a paste during the `loading` build window (no leak into the freshly-mounted chat prompt)', async () => {

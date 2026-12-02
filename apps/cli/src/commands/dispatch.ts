@@ -28,6 +28,8 @@ import { persistCatalogToDb, syncCatalogFromDb } from '../engine/catalog-metadat
 import { CliError, toCliError } from '../process/errors.js';
 import { assertInstructionFlags, type InstructionFlags } from '../instructions/options.js';
 import { type ExitCode } from '../process/exit-codes.js';
+import { entryProvider } from './chat-entry-model.js';
+import { EMPTY_PRINT_PROMPT } from './chat-print.js';
 import type { CliIo } from '../process/io.js';
 import { selectChatDriver } from '../render/tui/chat-ink.js';
 import type { KeychainStore } from '../secrets/keychain.js';
@@ -159,9 +161,29 @@ export function buildRunArgs(input: CommandInput): RunCommandArgs {
 }
 
 export function buildChatArgs(input: CommandInput): ChatCommandArgs {
-  if (boolFlag(input.options['continue']) && optString(input.options['agent']) !== undefined)
+  const agent = optString(input.options['agent']);
+  const model = optString(input.options['model'])?.trim();
+  const provider = optString(input.options['provider']);
+  const print = optString(input.options['print']);
+  const resume = boolFlag(input.options['continue']);
+  if (resume && agent !== undefined)
     throw new CliError('invalid_invocation', '--continue cannot be combined with --agent.');
-  return { agent: optString(input.options['agent']), ...instructionFlags(input) };
+  if ((resume || agent !== undefined) && (model !== undefined || provider !== undefined))
+    throw new CliError(
+      'invalid_invocation',
+      'chat: --model and --provider cannot be combined with --agent or --continue.',
+    );
+  if (resume && print !== undefined)
+    throw new CliError('invalid_invocation', 'chat: --print cannot be combined with --continue.');
+  if (model === '') throw new CliError('invalid_invocation', 'chat: --model needs a model id.');
+  if (print?.trim() === '') throw new CliError('invalid_invocation', EMPTY_PRINT_PROMPT);
+  return {
+    agent,
+    ...(model === undefined ? {} : { model }),
+    ...(provider === undefined ? {} : { provider: entryProvider(provider) }),
+    ...(print === undefined ? {} : { print }),
+    ...instructionFlags(input),
+  };
 }
 
 function instructionFlags(input: CommandInput): InstructionFlags {
@@ -400,9 +422,14 @@ const executeRun: CommandExecutor = (input, ctx) =>
   });
 
 /** One named-source policy for standalone TTY setup, chat, replacement hosts and live diagnostics. */
-function chatKeyResolvers(ctx: DispatchContext, db?: Db, loaded?: LoadedConfig): ChatResolvedKeys {
+function chatKeyResolvers(
+  ctx: DispatchContext,
+  db?: Db,
+  loaded?: LoadedConfig,
+  interactive = chatIsInteractive(ctx.io, ctx.global),
+): ChatResolvedKeys {
   if (loaded === undefined) throw new CliError('cli_internal', '');
-  if (!chatIsInteractive(ctx.io, ctx.global)) return keyResolvers(ctx, db, loaded.homeDir);
+  if (!interactive) return keyResolvers(ctx, db, loaded.homeDir);
   const keychain = createOsKeychainStore();
   const policy = createStandardEnvKeyPolicy(loaded.globalConfig?.preferences);
   const providers = storeAwareResolver(
@@ -445,7 +472,7 @@ const executeChat: CommandExecutor = (input, ctx) => {
     io: ctx.io,
     global: ctx.global,
     ...(ctx.invocation === undefined ? {} : { invocation: ctx.invocation }),
-    resolveKeys: (db, loaded) => chatKeyResolvers(ctx, db, loaded),
+    resolveKeys: (db, loaded, interactive) => chatKeyResolvers(ctx, db, loaded, interactive),
     openSessionStore,
     drive: selectChatDriver,
   };
