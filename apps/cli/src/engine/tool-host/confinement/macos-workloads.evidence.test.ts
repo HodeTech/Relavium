@@ -199,11 +199,16 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_WOR
   async () => {
     const corepack = process.env['RELAVIUM_CONFINEMENT_COREPACK_FIXTURE'];
     const jestModules = process.env['RELAVIUM_CONFINEMENT_JEST_MODULES'];
-    const sdk = execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', '--show-sdk-path'], {
-      env: { PATH: '/usr/bin:/bin' },
-      encoding: 'utf8',
-      timeout: 5_000,
-    }).trim();
+    const xcode = (...args: string[]) =>
+      execFileSync('/usr/bin/xcrun', args, {
+        env: { PATH: '/usr/bin:/bin', LANG: 'C' },
+        encoding: 'utf8',
+        timeout: 5_000,
+      }).trim();
+    const sdk = xcode('--sdk', 'macosx', '--show-sdk-path');
+    const clang = await realpath(xcode('--sdk', 'macosx', '--find', 'clang'));
+    const developerBin = dirname(clang);
+    await access(join(developerBin, 'cc'), constants.X_OK);
     const build = execFileSync('/usr/bin/sw_vers', ['-buildVersion'], {
       env: { PATH: '/usr/bin:/bin', LANG: 'C' },
       encoding: 'utf8',
@@ -214,6 +219,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_WOR
     const directScratch = join(root, 'direct-scratch');
     const fixtureCorepack = join(home, '.cache', 'node', 'corepack');
     const path = [
+      developerBin,
       dirname(process.execPath),
       ...(process.env['PATH'] ?? '').split(delimiter).filter(isAbsolute),
     ].join(delimiter);
@@ -386,6 +392,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_WOR
           arch: process.arch,
           node: process.version,
           image: process.env['ImageVersion'],
+          clang,
+          sdk,
           toolVersions,
           rows,
         };

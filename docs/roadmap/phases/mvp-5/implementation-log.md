@@ -2399,6 +2399,17 @@ verified the scratch overrides for `TMPDIR`, `XDG_CACHE_HOME`, and
 `XDG_STATE_HOME`. The nested and workload JSON records carry exact
 observations from their respective probes.
 
+The local candidate also resolved a workspace alias to its physical
+directory with spaces, quotes and a newline in its name. It allowed
+ordinary fixture writes there and denied moving a fixture file across
+the workspace boundary in either direction. A disposable process
+received the direct signal control. Seatbelt rejected the same signal
+from the confined workload and the fixture received no second signal.
+In a separate P05 experiment on the same Mac, a bounded confined child
+was still alive two seconds after its disposable CLI host was killed.
+The child then exited at its fixture deadline. This is the documented
+macOS process-lifetime gap.
+
 In the [revised hosted run](https://github.com/HodeTech/Relavium/actions/runs/46993619079),
 the ARM64 jobs returned the expected nested diagnostic in 54.33 ms on
 macOS 15 and 71.31 ms on macOS 26. The Intel job returned the correct
@@ -2416,6 +2427,23 @@ preserved the exact `nested-sandbox` reason at 17.65–17.76 ms.
 The earlier isolated comparison with the two-call implementation had a
 21.57 ms median against 16.95 ms for the prototype. The hosted recheck
 will measure whether the reduction meets the Intel deadline.
+
+With explicit Go setup and the single-version probe, the next
+[hosted run](https://github.com/HodeTech/Relavium/actions/runs/46996144988)
+reached all 17 ecosystem rows on all three macOS hosts. The same 16 rows
+matched on each host. Cargo's V16 direct and confined runs both exited
+successfully, and the confined linker emitted Xcode helper diagnostics.
+The workstation workload fixtures already used the selected Xcode
+toolchain directory. The hosted fixture now resolves that same directory
+through `xcrun` and uses it in both arms. V16 continues to compare
+stderr, with only path, timing and terminal formatting normalization.
+
+In that run, Intel returned the correct nested diagnosis in 55.03 ms
+and measured 28.68 ms warm child p95 added on `true`. The ARM64
+`true` values were 31.83 ms on macOS 15 and 41.88 ms on macOS 26.
+Both ARM64 samples are conditional under G3. The differences between
+hosted runs reinforce the need to repeat the complete evidence on a
+pinned tree for each configuration.
 
 This checkpoint leaves the complete
 containment and lifecycle corpus, hosted workload and negative checks,

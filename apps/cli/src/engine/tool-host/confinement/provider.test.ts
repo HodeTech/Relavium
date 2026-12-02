@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
 import {
@@ -1053,6 +1053,176 @@ describe('session confinement admission', () => {
       if (scratch === undefined) throw new Error('Expected Seatbelt scratch.');
       expect(dirname(dirname(scratch))).toBe(root);
       expect([cacheHome, cacheState]).toEqual([scratch, scratch]);
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
+    'checks real workspace identity and rename boundaries in a quoted Seatbelt fixture',
+    async () => {
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('PATH', '/usr/bin:/bin');
+      vi.stubEnv('TMPDIR', root);
+      const physical = join(root, 'a "quoted" folder (naïve)\nsecond line');
+      const alias = join(root, 'workspace-alias');
+      await mkdir(physical);
+      await symlink(physical, alias);
+      const active = createSessionConfinement({ workspace: alias, home }, new Set(['seatbelt']));
+      provider = active;
+      await expect(active.detect()).resolves.toMatchObject({
+        kind: 'active',
+        mechanism: 'seatbelt',
+      });
+      const host = createNodeProcessCapability({ workspaceDir: alias, confinement: active });
+      const instruction = join(physical, 'AGENTS.md');
+      await writeFile(instruction, 'instruction fixture');
+      const outside = join(root, 'outside-source.txt');
+      const inside = join(physical, 'inside-source.txt');
+      const resultInside = join(physical, 'inside-target.txt');
+      const resultOutside = join(root, 'outside-target.txt');
+      const pairs = [
+        [outside, resultInside],
+        [inside, resultOutside],
+      ] as const;
+      const signal = AbortSignal.timeout(12_000);
+      for (const [source, target] of pairs) {
+        await writeFile(source, 'rename fixture');
+        const command = await host.prepareCommand?.(
+          process.execPath,
+          [
+            '-e',
+            `const fs = require('node:fs');
+             const [source, target] = process.argv.slice(1);
+             fs.writeFileSync('workspace-marker.txt', 'workspace fixture');
+             try {
+               fs.renameSync(source, target);
+               process.stdout.write('renamed');
+             } catch (error) {
+               if (!['EACCES', 'EPERM', 'EROFS'].includes(error.code)) throw error;
+               process.stdout.write('denied');
+             }`,
+            source,
+            target,
+          ],
+          {},
+          { timeoutMs: 3000 },
+          signal,
+        );
+        if (command === undefined) throw new Error('Expected a prepared rename fixture.');
+        expect(command.facts.cwd).toBe(physical);
+        await expect(command.dispatch(signal, { kind: 'release' })).resolves.toMatchObject({
+          exitCode: 0,
+          stdout: 'renamed',
+        });
+        await expect(readFile(target, 'utf8')).resolves.toBe('rename fixture');
+        await expect(lstat(source)).rejects.toMatchObject({ code: 'ENOENT' });
+        await rm(target);
+        await writeFile(source, 'rename fixture');
+        await rm(join(physical, 'workspace-marker.txt'));
+        await expect(command.dispatch(signal, { kind: 'require' })).resolves.toMatchObject({
+          exitCode: 0,
+          stdout: 'denied',
+        });
+        await expect(lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+        await expect(readFile(source, 'utf8')).resolves.toBe('rename fixture');
+        await expect(readFile(join(physical, 'workspace-marker.txt'), 'utf8')).resolves.toBe(
+          'workspace fixture',
+        );
+      }
+      await expect(readFile(instruction, 'utf8')).resolves.toBe('instruction fixture');
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
+    'prevents a confined workload from signalling a disposable external process',
+    async () => {
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('PATH', '/usr/bin:/bin');
+      vi.stubEnv('TMPDIR', root);
+      const active = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
+      provider = active;
+      await expect(active.detect()).resolves.toMatchObject({
+        kind: 'active',
+        mechanism: 'seatbelt',
+      });
+      const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: active });
+      const fixture = spawn(
+        process.execPath,
+        [
+          '-e',
+          String.raw`
+            process.on('SIGWINCH', () => process.stdout.write('received\n'));
+            process.stdin.on('end', () => process.exit(0));
+            process.stdin.resume();
+            process.stdout.write('ready\n');
+            setTimeout(() => process.exit(0), 18_000);
+          `,
+        ],
+        {
+          cwd: root,
+          env: { HOME: home, PATH: '/usr/bin:/bin' },
+          stdio: ['pipe', 'pipe', 'ignore'],
+        },
+      );
+      const closed = new Promise<void>((done) => fixture.once('close', () => done()));
+      const lifetime = new AbortController();
+      fixture.once('exit', () => lifetime.abort());
+      let output = '';
+      let fault: Error | undefined;
+      fixture.on('error', (error) => {
+        fault = error;
+      });
+      fixture.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+        output += chunk;
+      });
+      try {
+        await vi.waitFor(
+          () => {
+            if (fault !== undefined) throw fault;
+            expect(output).toBe('ready\n');
+          },
+          { timeout: 1500 },
+        );
+        const pid = fixture.pid;
+        if (pid === undefined || lifetime.signal.aborted)
+          throw new Error('Expected a running fixture process.');
+        const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]);
+        const command = await host.prepareCommand?.(
+          process.execPath,
+          [
+            '-e',
+            `try {
+               process.kill(Number(process.argv[1]), 'SIGWINCH');
+               process.stdout.write('sent');
+             } catch (error) {
+               if (!['EACCES', 'EPERM'].includes(error.code)) throw error;
+               process.stdout.write('denied');
+             }`,
+            String(pid),
+          ],
+          {},
+          { timeoutMs: 3000 },
+          signal,
+        );
+        if (command === undefined) throw new Error('Expected a prepared signal fixture.');
+        await expect(command.dispatch(signal, { kind: 'release' })).resolves.toMatchObject({
+          exitCode: 0,
+          stdout: 'sent',
+        });
+        await vi.waitFor(() => expect(output).toBe('ready\nreceived\n'), { timeout: 1200 });
+        await expect(command.dispatch(signal, { kind: 'require' })).resolves.toMatchObject({
+          exitCode: 0,
+          stdout: 'denied',
+        });
+        await delay(100, undefined, { signal });
+        expect(output).toBe('ready\nreceived\n');
+      } finally {
+        fixture.stdin.destroy();
+        if (fixture.pid !== undefined && fixture.exitCode === null && fixture.signalCode === null)
+          fixture.kill('SIGKILL');
+        await closed;
+      }
     },
     15_000,
   );
