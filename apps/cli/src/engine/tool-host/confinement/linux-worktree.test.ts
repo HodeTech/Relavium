@@ -469,6 +469,38 @@ describe.skipIf(process.platform !== 'linux')('checked copy-on-write workspace',
     }
   });
 
+  it('rebuilds dependency admission when an intermediate path gains protection', async () => {
+    const scratch = join(fixture, 'scratch');
+    await mkdir(scratch);
+    await mkdir(join(source, 'parent'));
+    await mkdir(join(source, 'node_modules'));
+    await symlink('../parent/../source.txt', join(source, 'node_modules', 'fixture'));
+    const workspace = createLinuxWorkspace(source, fixture, () => false);
+    const input = {
+      command: { executable: process.execPath, args: [], cwd: source },
+      scratch,
+      runtimeFiles: [],
+      inspect: { entry: () => true, bookkeeping: () => true },
+      fs: { prepareWrite: vi.fn<NonNullable<FsCapability['prepareWrite']>>() },
+      signal: undefined,
+      onUnsupportedOutput: vi.fn(),
+      observe: () => Promise.resolve(true),
+    };
+    const first = await workspace.prepare({
+      ...input,
+      protects: () => false,
+      protectionStamp: 'initial',
+    });
+    await first.cleanup();
+    await expect(
+      workspace.prepare({
+        ...input,
+        protects: (path) => path === 'parent',
+        protectionStamp: 'protected-parent',
+      }),
+    ).rejects.toThrow('could not be verified');
+  });
+
   it('rejects unsupported bytes throughout the plan before preparing a write', async () => {
     const tree = await prepareLinuxLowerTree(source, lower);
     await Promise.all([

@@ -762,12 +762,19 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
             opts.confinement?.outcomeUnverified?.();
             reject(new ProcessDeniedError(CONFINEMENT_UNKNOWN_OUTCOME));
           } else if (runtimeProof !== undefined && runtimeProof.text() !== 'ready') {
-            if (runtimeProof.text() === 'refused' && code === 125) {
+            if (
+              (runtimeProof.text() === 'refused' || runtimeProof.text() === 'workspace') &&
+              code === 125
+            ) {
               reject(
                 opts.reportToolchainRefusal === true
-                  ? new LinuxToolchainUnavailableError(
-                      'The Linux runtime bindings could not be verified.',
-                    )
+                  ? runtimeProof.text() === 'workspace'
+                    ? new LinuxWorkspaceUnavailableError(
+                        'The dependency mounts could not be verified.',
+                      )
+                    : new LinuxToolchainUnavailableError(
+                        'The Linux runtime bindings could not be verified.',
+                      )
                   : new ToolPreparationError('confinement_start_failed'),
               );
             } else {

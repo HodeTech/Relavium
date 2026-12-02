@@ -214,7 +214,13 @@ export interface CommandOffers {
 }
 
 export type ConfinementEscalation =
-  | { readonly phase: 'before'; readonly reason: ConfinementEscalationReason }
+  | {
+      readonly phase: 'before';
+      readonly reason:
+        | ConfinementEscalationReason
+        | 'unverified workspace'
+        | 'unverified toolchain';
+    }
   | {
       readonly phase: 'after';
       readonly reason: ConfinementEscalationReason;

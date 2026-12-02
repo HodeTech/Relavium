@@ -2113,3 +2113,20 @@ canonical file and published through the existing checked writer. One cold
 sample added 392 ms. The eight warm increments ranged from 38 to 83 ms.
 The fixture's lint and typecheck scripts use Node syntax checks. The standard
 ecosystem fixtures and the complete platform acceptance remain separate gates.
+
+The first review tightened warm reuse when protected paths or source mounts
+change, bounded alias staging and mount pinning on cancellation, and retained
+the explicit outside-confinement warning and workspace reason on the one-time
+approval card. Package argv admission precedes workspace staging. The fixed
+infrastructure shell is available for the mount verifier independently of the
+operator's shell selection for a direct command.
+
+The standard `pnpm run lint` fixture used ESLint 9.39.4 and its generated
+executable alias. After verifying the exact `dirname`, `sed` and `uname`
+runtime files, all four direct and confined pairs returned exit 0 with empty
+stderr. The added cold time was 1,083 ms. Three warm increments were 174–190
+ms. The complete Vitest and TypeScript installation exceeded the existing
+8 MiB workspace file limit at the Linux esbuild binary and TypeScript program
+files. Those confined attempts refused before launch in 824–1,032 ms. The
+ordinary commands passed. These timings and refusals leave the full verify
+corpus and performance qualification open.

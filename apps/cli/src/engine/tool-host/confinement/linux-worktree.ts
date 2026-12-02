@@ -7,6 +7,7 @@ import {
   opendir,
   readFile,
   readlink,
+  realpath,
   rm,
   symlink,
   type FileHandle,
@@ -70,6 +71,7 @@ export interface LinuxLowerTree {
   readonly entries: ReadonlyMap<string, WorktreeEntry>;
   readonly excluded: (absolutePath: string) => boolean;
   readonly dependencyRoots: readonly string[];
+  readonly sourceMount: string;
 }
 
 export type LinuxOverlayChange =
@@ -170,7 +172,7 @@ interface WalkOptions {
 }
 
 /** Walk from held directories. Capture an allowed alias as bytes without traversing it. */
-async function walk(root: string, options: WalkOptions): Promise<void> {
+async function walk(root: string, options: WalkOptions): Promise<string> {
   if (process.platform !== 'linux' || (process.arch !== 'x64' && process.arch !== 'arm64'))
     throw unverified();
   let entries = 0;
@@ -264,6 +266,7 @@ async function walk(root: string, options: WalkOptions): Promise<void> {
       if (!sameLinuxFileVersion(before, await handle.stat({ bigint: true }))) throw unverified();
     };
     await visit(start, '', 0);
+    return mount;
   } finally {
     await start.close();
   }
@@ -345,7 +348,7 @@ export async function prepareLinuxLowerTree(
   };
   await mkdir(directory, { mode: 0o700 });
   try {
-    await walk(source, {
+    const sourceMount = await walk(source, {
       signal,
       excludes: (path) => excluded(join(source, path)),
       ...(authorize === undefined ? {} : { authorize }),
@@ -415,7 +418,7 @@ export async function prepareLinuxLowerTree(
         )
           throw unverified();
       }
-      await walk(source, {
+      const sharedMount = await walk(source, {
         signal,
         excludes: (path) => !needed.has(path),
         acceptsShared: (path) => shared.has(path),
@@ -439,9 +442,11 @@ export async function prepareLinuxLowerTree(
           }
         },
       });
-      if ([...shared.keys()].some((path) => !entries.has(path))) throw unverified();
+      if (sharedMount !== sourceMount || [...shared.keys()].some((path) => !entries.has(path)))
+        throw unverified();
     }
     for (const [path, { version, spelling }] of aliases) {
+      throwIfAborted(signal, 'Confinement workspace verification cancelled.');
       if (protects === undefined) throw unverified();
       const resolved = dependencyTarget(path, spelling, aliases, entries, protects);
       const target = join(directory, path);
@@ -455,10 +460,44 @@ export async function prepareLinuxLowerTree(
         visible: visibleLinuxEntry('l', stat, Buffer.from(JSON.stringify([spelling, resolved]))),
       });
     }
-    return { source, directory, entries, excluded, dependencyRoots: dependencies };
+    throwIfAborted(signal, 'Confinement workspace verification cancelled.');
+    return { source, directory, entries, excluded, dependencyRoots: dependencies, sourceMount };
   } catch (cause) {
     await rm(directory, { recursive: true, force: true });
     throw cause;
+  }
+}
+
+/** A source receipt cannot be reused across a change to the host mount topology. */
+async function hasNestedMounts(source: string): Promise<boolean> {
+  const maxBytes = 1024 * 1024;
+  const handle = await open('/proc/self/mountinfo', constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const buffer = Buffer.alloc(maxBytes + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, null);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset > maxBytes) throw unverified();
+    return buffer
+      .subarray(0, offset)
+      .toString('utf8')
+      .trimEnd()
+      .split('\n')
+      .some((line) => {
+        const name = line.split(' ')[4];
+        if (name === undefined) throw unverified();
+        return name
+          .replaceAll('\\040', ' ')
+          .replaceAll('\\011', '\t')
+          .replaceAll('\\012', '\n')
+          .replaceAll('\\134', '\\')
+          .startsWith(`${source}/`);
+      });
+  } finally {
+    await handle.close();
   }
 }
 
@@ -521,7 +560,32 @@ export async function matchesLinuxLowerTree(
   };
   const root = await open(tree.source, LINUX_OPEN_PATH);
   try {
+    const dependencies = tree.dependencyRoots.length !== 0;
+    if (
+      dependencies &&
+      ((await mountId(root)) !== tree.sourceMount ||
+        (await realpath(tree.source)) !== tree.source ||
+        (await hasNestedMounts(tree.source)))
+    )
+      return false;
     await visit(root, '');
+    if (dependencies) {
+      const current = await open(tree.source, LINUX_OPEN_PATH);
+      try {
+        if (
+          (await mountId(current)) !== tree.sourceMount ||
+          (await realpath(tree.source)) !== tree.source ||
+          !sameLinuxFileVersion(
+            await root.stat({ bigint: true }),
+            await current.stat({ bigint: true }),
+          ) ||
+          (await hasNestedMounts(tree.source))
+        )
+          return false;
+      } finally {
+        await current.close();
+      }
+    }
   } finally {
     await root.close();
   }

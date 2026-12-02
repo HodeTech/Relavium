@@ -15,6 +15,7 @@ import { prepareLinuxLowerTree, sameLinuxFileVersion } from './linux-worktree.js
 
 export const LINUX_NPM_LAUNCHER = '/usr/local/bin/npm';
 export const LINUX_NPM_ENV = '/usr/bin/env';
+export const LINUX_PNPM_HELPERS = ['/usr/bin/dirname', '/usr/bin/sed', '/usr/bin/uname'] as const;
 
 export interface LinuxPackageProfile {
   readonly name: 'npm' | 'pnpm';
@@ -229,6 +230,7 @@ function selectedNode() {
   }
   refuse();
 }
+let refusal = 'refused';
 try {
   const [tree, runtime, node, executable, target, dependencies] = JSON.parse(process.argv[1]);
   const mounts = boundedRead('/proc/self/mountinfo', 1024 * 1024);
@@ -236,20 +238,24 @@ try {
   for (const line of mounts.trim().split('\n')) {
     const fields = line.split(' ');
     const path = fromMountInfo(fields[4] ?? '');
-    if ((tree !== null && path.startsWith(tree.path + '/')) ||
-        dependencies.some(receipt => path.startsWith(receipt.path + '/')) || table.has(path)) refuse();
+    if (dependencies.some(receipt => path.startsWith(receipt.path + '/'))) {
+      refusal = 'workspace';
+      refuse();
+    }
+    if ((tree !== null && path.startsWith(tree.path + '/')) || table.has(path)) refuse();
     table.set(path, fields);
   }
   if (tree !== null) checkMount(tree.path, table, true, tree);
-  for (const dependency of dependencies) checkMount(dependency.path, table, true, dependency);
   for (const receipt of runtime) checkMount(receipt.path, table, false, receipt);
   const interpreter = runtime.find(({ path }) => path === node);
   if (interpreter === undefined || !matchesReceipt(fs.statSync('/proc/self/exe', { bigint: true }), interpreter) ||
       (target !== null && (selectedNode() !== node || fs.realpathSync(executable) !== target))) refuse();
+  refusal = 'workspace';
+  for (const dependency of dependencies) checkMount(dependency.path, table, true, dependency);
   fs.writeSync(4, 'ready');
   process.exit(0);
 } catch {}
-fs.writeSync(4, 'refused');
+fs.writeSync(4, refusal);
 process.exit(125);
 `;
 

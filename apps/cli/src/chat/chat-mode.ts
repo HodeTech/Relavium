@@ -809,7 +809,13 @@ async function askAboutCommand(
             false,
             signal,
             live,
-            oneTimeReleaseFacts(),
+            {
+              ...oneTimeReleaseFacts(),
+              confinementEscalation: {
+                phase: 'before',
+                reason: reason === 'workspace' ? 'unverified workspace' : 'unverified toolchain',
+              },
+            },
           );
           recordDecision(deps, request, fallback, toDecision(answer, request, deps.cache, false));
           if (answer.outcome === 'approve') return 'approve';
@@ -941,7 +947,9 @@ async function askAboutCommand(
   );
 }
 
-function confinementFailure(result: ProcessResult): ConfinementEscalation['reason'] | undefined {
+function confinementFailure(
+  result: ProcessResult,
+): Extract<ConfinementEscalation, { phase: 'after' }>['reason'] | undefined {
   if (result.exitCode === 0) return undefined;
   const tail = [
     stripTerminalControls(result.stderr.slice(-4096)),

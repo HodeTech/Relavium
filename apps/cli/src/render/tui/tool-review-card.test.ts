@@ -537,6 +537,19 @@ describe('the command card chrome (ADR-0118 §1)', () => {
     expect(rows[2]).toBe('Possible reason: network. Allow once only.');
   });
 
+  it('keeps the once-only workspace refusal warning in the compact card', () => {
+    const rows = commandFactRows(
+      facts({
+        confinementEscalation: { phase: 'before', reason: 'unverified workspace' },
+      }),
+      76,
+      true,
+    );
+    expect(rows).toContainEqual(
+      expect.stringContaining('Runs outside confinement: unverified workspace. Allow once only.'),
+    );
+  });
+
   it('falls back to two rows when the directory would have no room to say where it is', () => {
     expect(commandFactRows(facts({ standing: 'remembered', filesChanged: true }), 78)).toEqual([
       'Standing: remembered for this project; asks because files changed this session',

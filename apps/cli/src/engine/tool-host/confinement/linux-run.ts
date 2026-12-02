@@ -29,12 +29,14 @@ import {
 interface Generation {
   readonly location: string;
   readonly tree: LinuxLowerTree;
+  readonly policy: string | ((path: string) => boolean);
   leases: number;
 }
 
 export async function pinLinuxLayers(
   layout: LinuxOverlayLayout,
   dependencies: readonly string[] = [],
+  signal?: AbortSignalLike,
 ) {
   const bindings: { host: string; path: string; dev: string; ino: string; handle: FileHandle }[] =
     [];
@@ -67,6 +69,7 @@ export async function pinLinuxLayers(
         path: join(layout.workspace, dependency),
       })),
     ]) {
+      throwIfAborted(signal, 'Confinement workspace verification cancelled.');
       const handle = await open(
         host,
         constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
@@ -85,6 +88,7 @@ export async function pinLinuxLayers(
         throw cause;
       }
     }
+    throwIfAborted(signal, 'Confinement workspace verification cancelled.');
     verify();
     return {
       verify,
@@ -110,14 +114,11 @@ export function createLinuxWorkspace(
   async function acquire(
     signal: AbortSignalLike | undefined,
     protects: (path: string) => boolean,
+    policy: Generation['policy'],
   ): Promise<Generation> {
     const operation = preparing.then(async () => {
       const previous = current;
-      if (previous !== undefined && (await matchesLinuxLowerTree(previous.tree, signal))) {
-        for (const [path, entry] of previous.tree.entries) {
-          if (entry.type === 'link' && (protects(path) || protects(entry.resolved)))
-            throw new LinuxWorkspaceUnsupportedError();
-        }
+      if (previous?.policy === policy && (await matchesLinuxLowerTree(previous.tree, signal))) {
         previous.leases++;
         return previous;
       }
@@ -135,7 +136,7 @@ export function createLinuxWorkspace(
           throw new Error('The workspace changed while its private view was prepared.');
         if (previous !== undefined && previous.leases === 0)
           await rm(previous.location, { recursive: true, force: true });
-        const next = { location, tree, leases: 1 };
+        const next = { location, tree, policy, leases: 1 };
         current = next;
         return next;
       } catch (cause) {
@@ -164,6 +165,7 @@ export function createLinuxWorkspace(
       readonly runtimeFiles: readonly LinuxRuntimeMount[];
       readonly runtimeAlias?: LinuxRuntimeAlias;
       readonly protects: (path: string) => boolean;
+      readonly protectionStamp?: string;
       readonly inspect: LinuxOverlayInspection;
       readonly observe: (
         layout: LinuxOverlayLayout,
@@ -176,7 +178,11 @@ export function createLinuxWorkspace(
       readonly signal: AbortSignalLike | undefined;
       readonly onUnsupportedOutput: () => void;
     }) {
-      const generation = await acquire(input.signal, input.protects);
+      const generation = await acquire(
+        input.signal,
+        input.protects,
+        input.protectionStamp ?? input.protects,
+      );
       let directory: string | undefined;
       let custody: Awaited<ReturnType<typeof pinLinuxLayers>> | undefined;
       try {
@@ -209,7 +215,7 @@ export function createLinuxWorkspace(
           runtimeFiles: input.runtimeFiles,
           protectedPaths,
         };
-        const layers = await pinLinuxLayers(layout, generation.tree.dependencyRoots);
+        const layers = await pinLinuxLayers(layout, generation.tree.dependencyRoots, input.signal);
         custody = layers;
         const dependencyReceipts = layers.receipts.slice(3);
         const launchArgs = (

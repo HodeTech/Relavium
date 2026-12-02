@@ -50,6 +50,7 @@ import { linuxOverlayArgs, type LinuxOverlayLayout } from './linux-overlay.js';
 import {
   LINUX_NPM_ENV,
   LINUX_PACKAGE_PROFILES,
+  LINUX_PNPM_HELPERS,
   LinuxPackageRuntimeChangedError,
   hasLinuxPackageProfile,
   linuxVerifiedLaunch,
@@ -711,7 +712,10 @@ async function linuxProbeRuntime(
   const runningNode = await stat('/proc/self/exe', { bigint: true });
   if (
     !sameLinuxFileVersion(executable, runningNode) &&
-    ((path !== '/usr/bin/git' && path !== LINUX_DASH && path !== LINUX_NPM_ENV) ||
+    ((path !== '/usr/bin/git' &&
+      path !== LINUX_DASH &&
+      path !== LINUX_NPM_ENV &&
+      !LINUX_PNPM_HELPERS.some((helper) => helper === path)) ||
       !executable.isFile() ||
       executable.uid !== 0n ||
       (executable.mode & 0o022n) !== 0n ||
@@ -751,7 +755,11 @@ async function linuxProbeRuntime(
       version: file === path ? executable : await stat(file, { bigint: true }),
     })),
   );
-  if (path === LINUX_DASH || path === LINUX_NPM_ENV) {
+  if (
+    path === LINUX_DASH ||
+    path === LINUX_NPM_ENV ||
+    LINUX_PNPM_HELPERS.some((helper) => helper === path)
+  ) {
     for (const { path, version } of runtime) {
       if (
         !version.isFile() ||
@@ -1204,19 +1212,11 @@ export function createSessionConfinement(
 
   async function pinCommandRuntime(
     command: Launch,
+    executable: string,
     anchor: string,
     dependencies: readonly LinuxMountReceipt[],
     signal?: AbortSignalLike,
   ) {
-    const executable = await linuxCommandExecutable(command.executable).catch((cause: unknown) => {
-      throw new LinuxToolchainUnavailableError('The Linux command could not be verified.', {
-        cause,
-      });
-    });
-    if (executable === undefined)
-      throw new LinuxToolchainUnavailableError(
-        'The Linux runtime does not include the requested executable.',
-      );
     const runtimeWork = { native, deadline: performance.now() + 3_000 };
     const node = await realpath(process.execPath);
     const profile = LINUX_PACKAGE_PROFILES.find(({ entry }) => executable === entry);
@@ -1226,15 +1226,15 @@ export function createSessionConfinement(
     let shell: Promise<readonly LinuxRuntimeFile[]> | undefined;
     let envRuntime: Promise<readonly LinuxRuntimeFile[]> | undefined;
     let verifierRuntime: Promise<readonly LinuxRuntimeFile[]> | undefined;
+    const helperRuntimes = new Map<string, Promise<readonly LinuxRuntimeFile[]>>();
     let verifyingFiles = false;
     try {
       if (
         profile !== undefined &&
-        (!profile.accepts(command.args) ||
-          (await awaitConfinementCheck(
-            () => linuxSelectedOnPath(command.env['PATH'], 'node', signal),
-            signal,
-          )) !== node)
+        (await awaitConfinementCheck(
+          () => linuxSelectedOnPath(command.env['PATH'], 'node', signal),
+          signal,
+        )) !== node
       )
         throw new Error('The installed package launcher is outside the verified runtime profile.');
       const primaryFiles = await awaitConfinementCheck(() => {
@@ -1246,11 +1246,17 @@ export function createSessionConfinement(
       if (closed) throw new Error('Confinement is unavailable.');
       let additionalFiles: readonly LinuxRuntimeFile[] = [];
       if (verifyRuntime || primaryExecutable === node) {
-        const selected = await awaitConfinementCheck(
-          () => linuxSelectedOnPath(command.env['PATH'], 'sh', signal),
-          signal,
-        );
-        if (selected !== undefined && LINUX_DASH_ALIASES.includes(selected)) {
+        const selected =
+          verifyRuntime && profile === undefined
+            ? undefined
+            : await awaitConfinementCheck(
+                () => linuxSelectedOnPath(command.env['PATH'], 'sh', signal),
+                signal,
+              );
+        if (
+          (verifyRuntime && profile === undefined) ||
+          (selected !== undefined && LINUX_DASH_ALIASES.includes(selected))
+        ) {
           additionalFiles = await awaitConfinementCheck(() => {
             if (closed) throw new Error('Confinement is unavailable.');
             shell = sharedLinuxShell(runtimeWork);
@@ -1267,6 +1273,17 @@ export function createSessionConfinement(
           return envRuntime;
         }, signal);
         additionalFiles = [...additionalFiles, ...environment];
+      }
+      if (profile?.name === 'pnpm') {
+        for (const helper of LINUX_PNPM_HELPERS) {
+          const files = await awaitConfinementCheck(() => {
+            if (closed) throw new Error('Confinement is unavailable.');
+            const pending = linuxRuntime(runtimeWork, helper);
+            helperRuntimes.set(helper, pending);
+            return pending;
+          }, signal);
+          additionalFiles = [...additionalFiles, ...files];
+        }
       }
       if (verifyRuntime && primaryExecutable !== node) {
         const verifier = await awaitConfinementCheck(() => {
@@ -1304,6 +1321,7 @@ export function createSessionConfinement(
       try {
         const interpreters = new Set([node, ...LINUX_DASH_ALIASES]);
         if (profile !== undefined) interpreters.add(LINUX_NPM_ENV);
+        if (profile?.name === 'pnpm') for (const path of LINUX_PNPM_HELPERS) interpreters.add(path);
         const receipts = pinned.receipts.filter(({ path }) => interpreters.has(path));
         if (receipts.length !== interpreters.size)
           throw new Error('The Linux launch interpreter could not be verified.');
@@ -1361,6 +1379,9 @@ export function createSessionConfinement(
           linuxRuntimes.delete(primaryExecutable);
         if (linuxRuntimes.get(LINUX_NPM_ENV) === envRuntime) linuxRuntimes.delete(LINUX_NPM_ENV);
         if (linuxRuntimes.get(node) === verifierRuntime) linuxRuntimes.delete(node);
+        for (const [path, pending] of helperRuntimes) {
+          if (linuxRuntimes.get(path) === pending) linuxRuntimes.delete(path);
+        }
         if (linuxShell === shell) linuxShell = undefined;
       }
       throw new LinuxToolchainUnavailableError('The Linux toolchain could not be verified.', {
@@ -1576,6 +1597,20 @@ export function createSessionConfinement(
             );
           };
           const home = workspace.home;
+          const executable = await awaitConfinementCheck(
+            () => linuxCommandExecutable(command.executable),
+            signal,
+          ).catch((cause: unknown) => {
+            if (signal?.aborted) throw cause;
+            throw new LinuxToolchainUnavailableError('The Linux command could not be verified.', {
+              cause,
+            });
+          });
+          const profile = LINUX_PACKAGE_PROFILES.find(({ entry }) => entry === executable);
+          if (executable === undefined || profile?.accepts(command.args) === false)
+            throw new LinuxToolchainUnavailableError(
+              'The Linux command is outside the verified runtime profile.',
+            );
           linuxWorkspace ??= createLinuxWorkspace(root, ownedScratch.anchor, (path) =>
             operatorCredentialPath(home, path),
           );
@@ -1595,6 +1630,7 @@ export function createSessionConfinement(
               signal,
               runtimeFiles: [],
               protects,
+              protectionStamp: JSON.stringify([fixed, suffixRules]),
               inspect,
               observe: (layout, layers, expected, effects, signal) => {
                 const observerRuntime = extraObserver ?? runtime?.pinned;
@@ -1625,6 +1661,7 @@ export function createSessionConfinement(
           try {
             runtime = await pinCommandRuntime(
               command,
+              executable,
               ownedScratch.anchor,
               prepared.dependencyReceipts,
               signal,

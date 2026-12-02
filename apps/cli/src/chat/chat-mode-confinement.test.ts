@@ -155,6 +155,22 @@ describe('attempt-bound confinement in auto', () => {
     expect(enqueue.mock.lastCall?.[0].answer).toBe('reject');
   });
 
+  it('discloses once-only execution outside confinement before releasing a refused workspace', async () => {
+    const { confirm, prompt } = setup({
+      kind: 'active',
+      mechanism: 'bubblewrap',
+      version: 'fixture',
+    });
+    prompt.mockResolvedValue({ outcome: 'approve', scope: 'once' });
+    const disposition = required(await confirm(request(VERIFY)));
+    await expect(disposition.offerToolchainRelease?.('workspace')).resolves.toBe('approve');
+    expect(prompt.mock.calls[0]?.[4]).toMatchObject({
+      offers: { session: false, remember: false },
+      confinementEscalation: { phase: 'before', reason: 'unverified workspace' },
+    });
+    expect(prompt.mock.calls[0]?.[5]?.why).toBe('auto_no_confinement');
+  });
+
   it('offers one fresh escalation and records a denial without remembering it', async () => {
     const { confirm, prompt, enqueue } = setup();
     prompt.mockResolvedValue({ outcome: 'reject' });

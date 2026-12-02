@@ -191,6 +191,8 @@ describe('native child resource lifetime after an error (ADR-0103)', () => {
   it.skipIf(process.platform === 'win32').each([
     { proof: 'refused', answer: 'approve' },
     { proof: 'refused', answer: 'reject' },
+    { proof: 'workspace', answer: 'approve' },
+    { proof: 'workspace', answer: 'reject' },
     { proof: 'ready', answer: 'approve' },
     { proof: '', answer: 'approve' },
   ] as const)('interprets the private startup proof $proof with answer $answer', async (test) => {
@@ -233,7 +235,8 @@ describe('native child resource lifetime after an error (ADR-0103)', () => {
       beforeRelease,
       onConfined,
     });
-    if (test.proof === 'refused' && test.answer === 'reject')
+    const refused = test.proof === 'refused' || test.proof === 'workspace';
+    if (refused && test.answer === 'reject')
       await expect(run).rejects.toMatchObject({ reason: 'confinement_release_declined' });
     else if (test.proof === '') await expect(run).rejects.toBeInstanceOf(ProcessDeniedError);
     else await expect(run).resolves.toMatchObject({ exitCode: test.proof === 'ready' ? 125 : 0 });
@@ -241,10 +244,9 @@ describe('native child resource lifetime after an error (ADR-0103)', () => {
     expect(onConfined).toHaveBeenCalledTimes(test.proof === 'ready' ? 1 : 0);
     expect(publish).toHaveBeenCalledTimes(test.proof === 'ready' ? 1 : 0);
     expect(outcomeUnverified).toHaveBeenCalledTimes(test.proof === '' ? 1 : 0);
-    expect(offerToolchainRelease).toHaveBeenCalledTimes(test.proof === 'refused' ? 1 : 0);
-    expect(beforeRelease).toHaveBeenCalledTimes(
-      test.proof === 'refused' && test.answer === 'approve' ? 1 : 0,
-    );
+    expect(offerToolchainRelease).toHaveBeenCalledTimes(refused ? 1 : 0);
+    if (test.proof === 'workspace') expect(offerToolchainRelease).toHaveBeenCalledWith('workspace');
+    expect(beforeRelease).toHaveBeenCalledTimes(refused && test.answer === 'approve' ? 1 : 0);
   });
 
   // The child's own `close` event cannot pin the owner join: the capability's handler only runs after it, so
