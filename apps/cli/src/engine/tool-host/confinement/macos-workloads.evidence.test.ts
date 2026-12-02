@@ -1,10 +1,13 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   access,
   cp,
   mkdir,
   mkdtemp,
   readdir,
+  readFile,
+  readlink,
   realpath,
   rm,
   symlink,
@@ -163,6 +166,24 @@ async function fileNames(workspace: string): Promise<string[]> {
     .sort();
 }
 
+async function workspaceFingerprint(workspace: string): Promise<string> {
+  const entries = await readdir(workspace, { withFileTypes: true, recursive: true });
+  const records = await Promise.all(
+    entries.map(async (entry) => {
+      const path = join(entry.parentPath, entry.name);
+      const name = relative(workspace, path);
+      if (entry.isDirectory()) return [name, 'directory'];
+      if (entry.isSymbolicLink()) return [name, 'link', await readlink(path)];
+      if (entry.isFile()) {
+        const bytes = await readFile(path);
+        return [name, 'file', createHash('sha256').update(bytes).digest('hex')];
+      }
+      return [name, 'special'];
+    }),
+  );
+  return JSON.stringify(records.map((record) => JSON.stringify(record)).sort());
+}
+
 function normalizeOutput(value: string, root: string): string {
   return stripVTControlCharacters(value)
     .replaceAll(root, '<fixture>')
@@ -284,6 +305,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_WOR
               confinement: provider,
             });
             const before = new Set(await fileNames(workspace));
+            const initialTree =
+              kind === 'require' ? await workspaceFingerprint(workspace) : undefined;
             const start = performance.now();
             const command = await host.prepareCommand?.(
               workload.program,
@@ -325,7 +348,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_WOR
               )
                 throw error;
               const created = (await fileNames(workspace)).filter((name) => !before.has(name));
-              expect(created, `Refused workload ${workload.id}`).toEqual([]);
+              expect(await workspaceFingerprint(workspace), `Refused workload ${workload.id}`).toBe(
+                initialTree,
+              );
               return {
                 exitCode: null,
                 stdout: '',
