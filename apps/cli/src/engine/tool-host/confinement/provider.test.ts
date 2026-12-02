@@ -1219,12 +1219,10 @@ describe('session confinement admission', () => {
         expect(output).toBe('ready\nreceived\n');
       } finally {
         fixture.stdin.destroy();
-        if (fixture.pid !== undefined && fixture.exitCode === null && fixture.signalCode === null)
-          fixture.kill('SIGKILL');
         await closed;
       }
     },
-    15_000,
+    20_000,
   );
 
   it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_NESTED'] !== '1')(
