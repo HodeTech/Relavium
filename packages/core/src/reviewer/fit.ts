@@ -14,6 +14,7 @@ export type FitReason =
   | 'argv_shape'
   | 'program'
   | 'free_text'
+  | 'option'
   | 'remote'
   | 'retarget'
   | 'dotdot'
@@ -93,6 +94,61 @@ function isFreeTextOption(element: string, program: string): boolean {
 }
 
 /**
+ * A program's name as the stop classifier reads it (`stopProgramName`: the case-folded basename, `.exe`, `.cmd` and `.bat` removed, a `@version`
+ * dropped), so `git`, `GIT.EXE`, `/usr/bin/git` and `git@2` are the same program here as they are where the stop was found. A rule that reads the
+ * raw word would be skipped by the spelling alone.
+ */
+function programKey(word: string): string {
+  let base = (word.split(/[/\\]/u).pop() ?? '').toLowerCase();
+  base = base.replace(/\.exe$/u, '');
+  for (const suffix of ['.cmd', '.bat']) if (base.endsWith(suffix)) base = base.slice(0, -4);
+  const at = base.indexOf('@');
+  return at > 0 ? base.slice(0, at) : base;
+}
+
+/**
+ * The only long options a reviewed command may carry, by name. A long option outside this list, in ANY spelling (`--repo me/prod`, `--repo=me/prod`,
+ * an abbreviation of it), is somewhere a repository, a program or an address can hide, and the value of a separated spelling is a word the grammar
+ * cannot tell from an operand: not fit, so the person sees the card. The commands the reviewer is asked about carry few options (`--force`,
+ * `--force-with-lease`, `--delete`, `--hard`, `--mirror`), and a refused one costs nothing but the card the person would have had anyway.
+ */
+const LONG_OPTIONS: ReadonlySet<string> = new Set([
+  'force',
+  'force-with-lease',
+  'force-if-includes',
+  'delete',
+  'hard',
+  'soft',
+  'mixed',
+  'merge',
+  'keep',
+  'mirror',
+  'tags',
+  'all',
+  'prune',
+  'no-verify',
+  'set-upstream',
+  'dry-run',
+  'verbose',
+  'quiet',
+  'recursive',
+  'follow-tags',
+  'atomic',
+  'staged',
+  'worktree',
+  'squash',
+  'rebase',
+  'delete-branch',
+]);
+
+function hasUnlistedLongOption(argv: readonly string[]): boolean {
+  return argv.some((word) => {
+    if (!word.startsWith('--') || word === '--') return false;
+    return !LONG_OPTIONS.has(word.slice(2).split('=')[0] ?? '');
+  });
+}
+
+/**
  * The only `--name=value` option a reviewed command may carry. Every other attached value is somewhere a sentence, a program or an address can hide
  * (`--push-option=`, `--receive-pack=`, `--exec=`, `--registry=`, `--repo=`, and every abbreviation of them): not fit, so the person sees the card.
  */
@@ -117,8 +173,18 @@ function retargets(argv: readonly string[], layer: readonly string[]): boolean {
       return attached !== undefined && !ATTACHED_VALUE_OPTIONS.has(attached);
     });
   const globalOption = (words: readonly string[]): boolean =>
-    words[0]?.toLowerCase() === 'git' && (words[1] ?? '').startsWith('-');
-  return reaching(argv) || reaching(layer) || globalOption(argv) || globalOption(layer);
+    programKey(words[0] ?? '') === 'git' && (words[1] ?? '').startsWith('-');
+  // `gh -R owner/name` (`--repo`) names the repository the command acts on, so it is the address of the command, attached or separated.
+  const repository = (words: readonly string[]): boolean =>
+    programKey(words[0] ?? '') === 'gh' && words.some((word) => word.startsWith('-R'));
+  return (
+    reaching(argv) ||
+    reaching(layer) ||
+    globalOption(argv) ||
+    globalOption(layer) ||
+    repository(argv) ||
+    repository(layer)
+  );
 }
 
 function hasDotDotSegment(element: string): boolean {
@@ -127,8 +193,7 @@ function hasDotDotSegment(element: string): boolean {
 
 /** A `git push` carries its remote as the first operand after `push`: it must be a bare name (no URL, no `ext::`, no `@`). */
 function remoteIsBare(layer: readonly string[]): boolean {
-  const program = layer[0]?.toLowerCase();
-  if (program !== 'git') return true;
+  if (programKey(layer[0] ?? '') !== 'git') return true;
   const verb = layer.indexOf('push');
   if (verb < 0) return true;
   const remote = layer.slice(verb + 1).find((word) => !word.startsWith('-'));
@@ -216,6 +281,8 @@ export function isFitToJudge(input: FitInput): FitVerdict {
   if (!remoteIsBare(input.stopLayer) || !remoteIsBare(argv))
     return { fit: false, reason: 'remote' };
   if (retargets(argv, input.stopLayer)) return { fit: false, reason: 'retarget' };
+  if (hasUnlistedLongOption(argv) || hasUnlistedLongOption(input.stopLayer))
+    return { fit: false, reason: 'option' };
   if (argv.some(hasDotDotSegment)) return { fit: false, reason: 'dotdot' };
   // The ASCII rule above already refuses every character this finds (controls, invisible and non-characters): kept as the shared floor for text that
   // goes to a model, so a later loosening of the ASCII rule cannot let such a character through.
