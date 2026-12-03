@@ -299,13 +299,15 @@ Then the engine re-reads the checkpoint under the lease: a gate already decided,
 
 ## `/permissions` on the bare Home (MVP-4 step 7, 2026-11-21; a popup since MVP-11 unit 8, 2026-11-27)
 
-The landing palette offers `/permissions` (a line that reaches the Home as a paste, or typed with a leading space, does the same, since a `/` at an empty prompt opens the palette). It takes no argument (`/permissions accepts no arguments.`), and a Home with no permissions port says `Remembered commands are not available here.`. It opens the [popup](#the-homes-management-popups-mvp-11-unit-8-2026-11-27) a chat's `/permissions` opens, in its Home form: **This project · remembered (n)**, the commands this project remembers (a program's name and its argument count, and the date), over a store opened afresh on every read; **This repository · allowlist, read-only**, the repository's `[chat].allowed_commands` (at most four entries, the last a count of the rest, under the note that a listed command still asks in a chat); and, above them, the one note that only auto mode runs a remembered command unasked. There is no *This session* section and no mode: the Home has no chat. With nothing remembered the popup says how a command becomes remembered (`Ctrl+O` then `Enter` on a command card in a chat). Its legend reads `↑/↓ select · [d] / Del withdraw (then Enter) · Esc back to Home`.
+The landing palette opens the repository's command allowlist as a read-only popup. The Home has
+no session approvals to list or withdraw. Open a chat and use [its permissions popup](command-permissions.md#in-the-chat-permissions-a-popup)
+to review or withdraw session approvals.
 
-`[d]` (or `Delete` or `Backspace`) arms the withdrawal of the highlighted row. The popup's second step names the command and what withdrawing it changes, and **only `Enter` answers it**, not before its frame has been on screen for 0.8 s (until then its legend reads `Enter withdraw (wait) · Esc keep`) and not after 10 s; `Esc` keeps the row. The guard, the rows and every sentence are the chat popup's and are owned by [command-permissions.md](command-permissions.md#in-the-chat-permissions-a-popup); the Home adds nothing and removes nothing. Withdrawing only ever makes the chat ask more.
+A bare `relavium permissions` on a terminal opens the Home directly at this popup and skips
+first-run provider setup. `Esc` or `Ctrl+C` closes the popup and ends the command with exit 0.
+For older saved command hashes, see [legacy cleanup](command-permissions.md#legacy-grant-cleanup).
 
-A bare `relavium permissions` on a terminal (the gate above) starts this Home with the popup already open and without the first-run provider setup, and **the popup is the run's whole job**: when it closes, however it closes (`Esc` or `Ctrl+C`), the command ends with exit `0`. If the popup cannot open the Home stays open with `Remembered commands are not available here.` in its notice. It is the whole Home, so it opens the history database and inherits the Home's start-up refusals. Anywhere else (a pipe, `--json`, CI) the command group is unchanged.
-
-Evidence owed: rows 16 and 43 of the [Windows interrupt-evidence runbook](../../runbooks/windows-interrupt-evidence.md); none has been run on a Windows terminal. Contract: [command-permissions.md](command-permissions.md#in-the-chat-permissions-a-popup), [commands.md](commands.md#relavium-permissions).
+Evidence owed: rows 16 and 43 of the [Windows interrupt-evidence runbook](../../runbooks/windows-interrupt-evidence.md).
 
 ## `/workflows`: the workflows popup (MVP-11 unit 8, 2026-11-27)
 

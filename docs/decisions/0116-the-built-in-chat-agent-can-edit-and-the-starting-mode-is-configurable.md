@@ -234,3 +234,7 @@ Accepted ADRs; this proposal does not silently rewrite their decisions.
 > Amended 2026-11-19 by [ADR-0118](0118-a-command-outside-the-allowlist-asks-instead-of-failing.md): `run_command` joins `DEFAULT_CHAT_TOOLS` in the increment that lands the command card (MVP-4 step 4), with the default agent's prompt rewritten. [ADR-0136](0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md) applies this ADR's repository-layer rule to the turn limits: a cloned repository may only lower them.
 
 > **Amended 2026-12-03 by [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (D103).** A configured `auto` starting mode needs the operator's current acceptance of `auto`'s risks; without it the chat starts in `ask` with one notice. This takes effect when unit 9 ships.
+
+### MVP-5 Unit 9 implementation update
+
+**2026-12-04.** Entry to Auto requires the current versioned risk acceptance. The Auto mode chooser opens the risk disclosure and confirmation when needed. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)

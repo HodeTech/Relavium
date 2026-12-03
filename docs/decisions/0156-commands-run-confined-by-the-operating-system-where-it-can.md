@@ -315,3 +315,7 @@ Built in MVP-5 unit 8 ([unit-8-os-confinement.md](../roadmap/phases/mvp-5/unit-8
 > **Amended 2026-12-03 by [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (D103, OD-U9-39).** In `auto`, §6 and unit 8 §3.8 change: only verify commands (class C1) run confined, where a profile is qualified and active ([ADR-0175](0175-automatic-confinement-is-qualified-by-macos-profile.md)); every other command runs unconfined without a card; a confined launch refused before spawn runs unconfined with one notice; a failed confined run returns to the model and is never offered, retried or re-run. The escalation card, the toolchain offer and the reactive offer end in `auto`, and their codes leave the closed set. Outside `auto` confinement applies to nothing, as before. This takes effect when unit 9 ships.
 
 > **Amended 2026-12-03 by [ADR-0178](0178-managed-macos-admission-retains-native-descriptors.md).** §3 permits the existing native adapter to supply the bounded Darwin filesystem inspections for the managed APFS route. Exact-profile qualification still governs activation.
+
+### MVP-5 Unit 9 implementation update
+
+**2026-12-04.** Only eligible verify commands use confinement in Auto. Activation still requires exact platform qualification and the existing per-command checks. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)

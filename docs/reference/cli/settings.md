@@ -46,6 +46,16 @@ The file can still be edited by another program in the interval between
 the final check and atomic rename. For configuration, defaults and
 publication outcomes, see the [operator config contract](../contracts/config-spec.md).
 
+## Auto mode and reviewer
+
+Use **Auto mode risks** to review the current acceptance or withdraw it. Use
+**Command time limit** to set the deadline for chat and print commands. The
+**Reviewer** mode and model rows configure the optional second call. Its default
+mode is Off. A model choice is saved to the global operator configuration. A
+saved model that is unavailable for the current provider can be kept as-is or
+changed explicitly. New chats and model reseats check the selection again.
+[Configuration contract](../contracts/config-spec.md#reviewer)
+
 ## Installation and maintenance
 
 `This install` shows the running version first. A bundled CLI reports its package version,

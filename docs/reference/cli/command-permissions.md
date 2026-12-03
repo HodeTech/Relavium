@@ -1,8 +1,23 @@
-# Remembered command permissions
+# Command permissions
 
-> Last updated: 2026-12-01
+> Last updated: 2026-12-04
 
-- **Status**: Reference — the grant store, `relavium permissions`, the command card with its *This session* and *Remember* answers, and the chat's `/permissions` are implemented on `development` (MVP-4 steps 3 to 7; the chat's `/permissions` was a docked sheet from step 5 and is a **popup** since MVP-11; the bare Home and a bare `relavium permissions` opened the sheet from step 7, the Permissions tab of the Home's tab host from MVP-8 step 4, and open the same popup since MVP-11 unit 8, see the *On the bare Home* item of the popup's section below and [home.md](home.md#permissions-on-the-bare-home-mvp-4-step-7-2026-11-21-a-popup-since-mvp-11-unit-8-2026-11-27)).
+`auto` requires the current [risk acceptance](#the-acceptance). Use the [mode matrix](#the-auto-column-after-unit-9)
+and [hard-stop table](#the-hard-stops) for current behavior. Inside a chat, `/permissions`
+shows session approvals, confinement and reviewer status, and recent decisions. The Home shows the repository allowlist.
+The [availability reference](#confinement-availability) describes the conditions for OS confinement.
+
+## Legacy grant cleanup
+
+MVP-5 Unit 9 retired the Remember answer in every mode. New chats ignore the
+legacy grant file and its key when deciding a command. The terminal commands
+`relavium permissions list`, `relavium permissions revoke <number>`, and
+`relavium permissions revoke --all` remain available for housekeeping.
+
+The grant-store and card descriptions before the Unit 9 policy section
+preserve the MVP-4 through MVP-5 Unit 8 behavior for historical records.
+
+- **Historical scope**: MVP-4 introduced the grant store and the *This session* and *Remember* card answers. MVP-11 moved `/permissions` to a popup in chat and Home. Unit 9 retired Remember and retained the store and its shell commands for cleanup.
 - **Surface**: CLI (`relavium permissions`, the chat's command card, `!`)
 - **Scope**: A person's "Remember this command" answers, kept on one machine. Not the `[chat]` allowlist (config), not a workflow's allowlist, not MCP consent.
 - **Related**: [ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md), [ADR-0084](../../decisions/0084-consent-before-a-local-mcp-spawn.md), [ADR-0006](../../decisions/0006-os-keychain-for-api-keys.md), [commands.md](commands.md), [chat-session.md](chat-session.md), [keychain-and-secrets.md](../desktop/keychain-and-secrets.md), [mcp-integration.md](../shared-core/mcp-integration.md#the-grant-store), [security-review.md](../../standards/security-review.md#sandbox-and-tool-policy-run_command-node-tools-secret-inputs)
@@ -415,7 +430,7 @@ The instruction-path, undo, confinement and reviewer rules follow their respecti
 | Approval answers are not recorded | One content-free row per governed decision, from inside the approval hook |
 | The model reads git state through `git_status`, which inherits the operator's git configuration | A typed, hardened `git_inspect` that needs no card in any mode |
 | `auto` asks about every command not remembered or session-approved | `auto` asks once per kind for verify commands; with OS confinement active a C1 or C2 command that nothing approved runs inside the confinement unasked, and a command the person approved runs as approved |
-| (unit 9, proposed) `auto` asks about most commands because confinement is unavailable everywhere | `auto` runs every command without a card except the [hard stops](#the-hard-stops), after the operator accepted its risks once ([below](#proposed-auto-acts-on-its-own--mvp-5-unit-9)) |
+| (unit 9, proposed) `auto` asks about most commands because confinement is unavailable everywhere | `auto` runs every command without a card except the [hard stops](#the-hard-stops), after the operator accepted its risks once ([below](#auto-acts-on-its-own--mvp-5-unit-9)) |
 | `auto` approves a delivered saved-result write without a card | It asks, as `accept-edits` does |
 | No model takes part in an approval | An optional **reviewer** (off by default; [below](#the-reviewer-optional-mvp-5-unit-9)) may approve a reviewable hard stop in `auto` (unit 9, [ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)); it can never refuse, grant or override a floor |
 | Directory, move and delete operations reach the agent only as commands that ask each time | The typed `make_directory`, `move_file` and `delete_file` run without a card in `accept-edits` and `auto` **only while undo covers the call**; otherwise the card asks with `undo cannot cover this · asks every time` |
@@ -942,7 +957,7 @@ The security standard lists the same rows with the revisit triggers ([security-r
 11. The C2 facts (unit 2): every vector of [the facts table](#c2-facts-for-the-reviewer) as a test until unit 9 retires them.
 12. The risk disclosure: [What `auto` can still get wrong](#what-auto-can-still-get-wrong) (after unit 9, [What you accept in `auto`](#what-you-accept-in-auto)) lists every row the product's own risk lines (`/mode` full text, `/permissions`, `/doctor`, the two reviewer notices) name, and no product line claims a protection that the table does not.
 
-## Proposed: `auto` acts on its own — MVP-5 unit 9
+## `auto` acts on its own — MVP-5 unit 9
 
 **Proposed, unbuilt (2026-12-03).** [ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
 records the maintainer's direction D103: `auto` acts without a card on everything inside the project, stops only at the hard
@@ -1189,8 +1204,7 @@ is the one home of its reference form.
 
 ### What you accept in `auto`
 
-The long form of [the acceptance](#the-acceptance) after unit 9; it replaces [What `auto` can still get wrong](#what-auto-can-still-get-wrong)
-when unit 9 lands. Every row is a disclosed, accepted exposure. The floors (protected paths, the write floor, scope) hold in every row.
+The long form of [the acceptance](#the-acceptance) records the risks disclosed by the Auto flow.
 
 | What can go wrong | What limits it | What you can do |
 |-------------------|-----------------|-----------------|
@@ -1203,7 +1217,7 @@ when unit 9 lands. Every row is a disclosed, accepted exposure. The floors (prot
 | **A model-written note is saved at once** | in `auto`, a note the model proposes from words you typed, when it passes the content checks, is saved to the project and shapes later sessions; the quote must be your own words; global notes always wait for you; rate and count limits | review `/notes` now and then; delete what you did not mean |
 | **A small change to an instruction file loads without a new approval** | an instruction file you approved that later changes by up to `[instructions].silent_drift_lines` lines (default 40) and carries no new link, command line or invisible character loads again with a notice; larger or riskier changes ask | set `silent_drift_lines = 0` in your global config to be asked about every change |
 | **Nothing limits time or spend by default** | turn limits and a cost cap are opt-in; a command that does not finish is stopped at the time limit (120 s by default), and three timeouts in a row count against the correction budget | set a turn limit or a cost cap; `/cost` shows the spend |
-| **Where OS confinement is unavailable, nothing contains what a command does**; where it is active only verify commands run confined, and that bounds their network and writes, not what they read | `Confinement` in `/permissions` and `/doctor` says which | read them; prefer `ask` on a system you do not trust |
+| **Unconfined commands run with your OS permissions** | Only supported verify commands on a qualified profile can use confinement. `Confinement` in `/permissions` and `/doctor` shows availability. | Use `ask` in an untrusted project. |
 | **A reviewer approval**, when you turned the reviewer `on` | the person's own words must ask for the action; it never sees tool results; any doubt asks you | leave it `off` (the default) |
 | **One acceptance covers every project and one-shot `--mode auto` runs**, and automation may pass `--accept-auto-risks` | the one-shot run refuses every stop and starts no MCP server | withdraw it in `/settings`; do not put the flag in a script you do not trust |
 

@@ -85,3 +85,7 @@ Measure warm admission, retirement and remembered lookup independently at 0, 1 a
 > **Recovery clarification, 2026-12-01.** When admission meets the pending-record cap, it may recover one authenticated record from any project whose owner is proved dead. Replace that record with its normal recovery mark and append the new pending record in one durable publication. Live, uninspectable and unauthenticated records retain their existing refusal semantics.
 
 > **Amended 2026-12-03 by [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (D103, OD-U9-38).** The publication suspension of remembered commands retires with the remembered grant, together with the failure `permission_state_unavailable` that a grants store which cannot begin a publication could raise. This takes effect when unit 9 ships.
+
+### MVP-5 Unit 9 implementation update
+
+**2026-12-04.** The command card uses session approvals and Allow once. The Remember grant, project write marks, and their automatic suspension are retired. Legacy permission commands remain for cleanup. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)

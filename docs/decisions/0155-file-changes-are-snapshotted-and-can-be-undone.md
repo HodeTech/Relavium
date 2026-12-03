@@ -313,3 +313,7 @@ Built in MVP-5 unit 6 ([unit-6-undo.md](../roadmap/phases/mvp-5/unit-6-undo.md))
 > **Amended 2026-12-01 by [ADR-0160](0160-native-file-publication-suspends-remembered-commands.md).** A structural call or confirmed Undo holds a durable permission publication record before its first possible native effect. Current-session invalidation follows the first observed effect. The pending record protects remembered permissions until it is atomically retired with the write mark or the whole operation proves it had no effect.
 
 > **Amended 2026-12-03 by [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (D103).** In `auto` an uncovered structural call is approved with `auto_pass` and its transcript row says `not undoable`; the fresh Once approval stays in `ask` and `accept-edits`. This takes effect when unit 9 ships.
+
+### MVP-5 Unit 9 implementation update
+
+**2026-12-04.** Auto uses the hard-stop and risk-acceptance rules documented in ADR-0174. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)

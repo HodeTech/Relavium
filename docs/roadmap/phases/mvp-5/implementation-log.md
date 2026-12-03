@@ -3209,3 +3209,89 @@ The second increment landed in `61fa9668`. Two independent reviews and a separat
 The packaged CLI at `d84f78a0` passed both 80×24 terminal renderers on macOS using isolated data. The test checked the runtime version against `--version`, exact owner-only recovery bytes, refusal of an early approval chord, and scoped archive and restore receipts. The SQLite cases cover an independent process, rollback, nested preview refusal, identity replacement, usage and effects, and preservation of the original run and session records. On a local fixture of 500 completed runs and 100,500 events, the preview took 337 ms with a longest input-loop heartbeat gap of 14.6 ms. The synchronous archive publication took 4.8 ms and restoration 2.1 ms. The figures are one local sample.
 
 Workspace lint, type checks, and tests completed all 24 tasks. The CLI reported 30,429 passing tests and 55 skips. The workspace build, compiled CLI smoke, migration synchronization, test-isolation checks, and 1,194 acceptance-tool tests passed. The isolated startup writer controls and both live export notice controls passed with their documented mutations. `021df3d0` aligns the unchanged 257-round replay case with the causal runner's existing 15-second ceiling. The full hosted package, map, and terminal platform checks remain CI evidence.
+
+### U9 build and review
+
+**2026-12-04.** Unit 9's five build steps are on `development` under
+[ADR-0174](../../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
+and [ADR-0158](../../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md).
+The fifth step started at `2b56ef1b`. The first review corrections and
+the model picker are in `8fd76bdd`, `9e871269`, `1e505c2d` and `55b3b99b`.
+The interrupted second correction round was completed in `1e35f9d1`
+and `61c567f1`.
+
+Three new Sol reviewers assessed the corrected Step 5 at `61c567f1`.
+They reviewed model authority, cancellation, accounting, operator surfaces,
+the closed parser and offline measurements. Follow-ups in `65b51eea`,
+`9c2bbbc8`, `1f16351a` and `797841ec` preserve provider response
+parts and token usage, preserve model origin through clear and resume,
+recheck consent before showing a reviewed mark, expose reviewer diagnostics
+in both chat hosts, and keep blocked or cancelled results out of the approval
+path. The model picker preserves an unavailable global selection unless the
+operator chooses a new one. The contributor harness uses the auxiliary entry
+and validates current request parameters and fingerprints before promotion.
+
+The focused CLI run passed 907 tests, including 636 corpus checks. The core
+reviewer and auxiliary request run passed 253 tests. The offline contributor
+harness passed 21 tests. No real-model result was promoted.
+
+### U9 cumulative review and local evidence
+
+**2026-12-04.** The independent cumulative review and a separate D64 sitting
+covered the five build steps through `797841ec`. They checked 1,048 and 1,840
+offline cases respectively. The first reviewed the interactive and print-mode
+policy, provider request continuity and implementation scope. The separate
+sitting checked operator authority, reviewer data and requests, bounded
+approval receipts, and the command stop and no-replay rules.
+
+Commits `04514ceb`, `ffdf92b8`, `1acf52c3` and `1b14f5d4` require one native
+attempt with explicit successful completion for auxiliary requests, stop before
+later sibling calls when the stopped-command budget is exhausted, bind checked
+model evidence to the official endpoint, and narrow to Ask before reviewer
+fallback or attachment consent when the operator withdraws acceptance.
+The real host fixture verifies equality of the next provider request after a
+reviewer approval and an equivalent operator approval. A fresh corrective
+review passed 729 offline tests and the 21 evaluator tests. Its Gemini
+response-shape and evidence fingerprint findings led to `86c7a36e` and
+`9a94cb93`. `2aaa6bd0` pins the withdrawal behavior for a new attachment and
+the approved reviewer display and receipt semantics.
+
+The local CLI, shared, LLM, engine and database lint, type check and test run
+completed all 21 tasks. It recorded 31,913 passing CLI tests, 6,297 core,
+2,712 LLM, 1,843 shared and 1,356 database tests. The CLI build and compiled
+smoke passed. The evaluator corpus is exercised offline by the shipped
+classifier and reviewer path. Provider quality results require a separately
+measured and checked artifact. The Windows runbook and hosted package checks
+remain platform evidence.
+
+### macOS managed project lease and enrollment record
+
+**2026-12-04.** Commits `e9df0ac7`, `a655da8a` and `c19ad124` add an
+exclusive descriptor-bound operator directory claim, with bounded verification
+and retryable release. Two independent reviews and a separate D64 sitting
+checked descriptor custody, native bridge validation and invalidation. The
+mounted-path controls refuse changed directory identities and permissions.
+A separate Node process cannot claim the same directory while the lease is
+held and can claim it after release. An independent local process control also
+observed the operating system releasing the claim on owner exit.
+
+Commits `9750aadb` and `cea62e40` add the private enrollment record and checked
+native publication with no replacement. `ef8d3c11` adds reopening under an
+exclusive lease. Independent review and a separate D64 sitting found that
+the pathname-based attachment did not prove the backing object, a stale addon
+could omit the expected-directory identity check, and cleanup by BSD device
+name lacked a binding to the original disk. `78a3f592` adds the backing
+vnode check through Apple's registered image helper, verifies the native
+capability revision, and uses a single canonical operator home. The mounted
+fixture now publishes and reopens a real enrollment.
+
+On local ARM64 Darwin 27.0.0 build `26A434`, the earlier mounted fixture
+passed with verified private execution and checked publication. Under the
+concurrent local test load, the earlier paired fixture's added dispatch p95
+was 35.43 ms. The latest local disposable fixture passed with three focused
+tests and observed 11.06 ms added dispatch p95 on its fixed commands. These
+measurements cover the fixture only. Both system utilities refused an
+inherited backing descriptor. The native helper observation independently
+proved which file the system held open. Safe detach across interruptions,
+product integration, and exact-profile qualification remain open. The
+production qualifications list is empty.

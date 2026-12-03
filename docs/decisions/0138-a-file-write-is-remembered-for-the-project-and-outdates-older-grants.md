@@ -65,3 +65,7 @@ A security sitting (Opus) and a correctness review (Sonnet) of the increment fou
 > **Amended 2026-12-01 by [ADR-0160](0160-native-file-publication-suspends-remembered-commands.md).** Structural tools and confirmed Undo acquire a durable pending publication record before native effects. The combined file is checked under the shared writer claim. An effect or dead owner publishes a write mark before its pending protection ends. The amendment records the compatibility limits for concurrent older writers.
 
 > **Amended 2026-12-03 by [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (D103, OD-U9-38).** The project write marks retire together with the remembered grant they serve, because nothing reads a grant once `auto` consults none. This takes effect when unit 9 ships.
+
+### MVP-5 Unit 9 implementation update
+
+**2026-12-04.** The command card uses session approvals and Allow once. The Remember grant, project write marks, and their automatic suspension are retired. Legacy permission commands remain for cleanup. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)

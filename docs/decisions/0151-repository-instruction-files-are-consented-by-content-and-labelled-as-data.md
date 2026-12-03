@@ -331,3 +331,7 @@ Unit 3 passed local acceptance on `development` at `928a79f5`. The
 records the review dispositions, terminal timings, verification gate and remaining platform evidence.
 
 > **Amended 2026-12-03 by [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (D103).** In `auto` a nested instruction source that needs consent does not stall the turn: it is not loaded, one notice names it, and the consent sheet opens after the turn. The sheet at chat open is unchanged. This takes effect when unit 9 ships.
+
+### MVP-5 Unit 9 implementation update
+
+**2026-12-04.** A nested source needing consent in Auto is offered after the current turn. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)

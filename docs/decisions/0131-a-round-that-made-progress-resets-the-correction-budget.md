@@ -98,3 +98,7 @@ adds no data to events or history, and it contains no argument or result text.
 > Amended 2026-11-21: the range is **0 to 10**, not "1 to 10" (`CHAT_LIMITS.max_tool_corrections` in `packages/shared/src/chat-limits.ts`, [config-spec.md](../reference/contracts/config-spec.md#chat-limits), [ADR-0136](0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md)). `0` tolerates no correction: the first round in which no call ran to a result ends the turn. Found by the PR #101 review.
 
 > **Amended 2026-12-03 by [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (D103).** A model's command that timed out is not a correction while it is the first or second in a row, and counts against the budget from the third, so a loop that re-runs a command that never exits ends. This takes effect when unit 9 ships.
+
+### MVP-5 Unit 9 implementation update
+
+**2026-12-04.** The chat returns a timed-out or unstartable command to the model. The third consecutive command timeout counts as a correction. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)

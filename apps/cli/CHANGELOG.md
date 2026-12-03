@@ -16,6 +16,10 @@ and, for MVP-11, in its [implementation log](../../docs/roadmap/phases/mvp-11/im
 
 ### Added
 
+- Auto risk acceptance, a visible hard-stop reason on approval cards, and an
+  optional second-model reviewer for eligible interactive Auto stops. The
+  reviewer is off by default. `/settings` changes its mode and model, and
+  `/permissions` and `/doctor` show its status.
 - Repository instruction files with content-hash approval, risk-gated changes, and
   exact approval in headless chat. Use `/context` to review the held text, inspect the
   environment sent to the model, or withdraw approval. Home `/init` can create a
@@ -40,6 +44,13 @@ and, for MVP-11, in its [implementation log](../../docs/roadmap/phases/mvp-11/im
 - Native picker input survives output backpressure, pasted drafts leave Continue
   focus, diagnostics remain readable, and cancelled restoration stops new work
   while retaining actual cleanup and the existing conversation.
+
+### Changed
+
+- Once you accept Auto's risks, ordinary commands run without a card. A hard
+  stop asks for one invocation or refuses it in unattended Auto. Remembered
+  command approvals have been retired. Exact session approvals still apply in
+  the modes that use them.
 
 ### MVP-11 (one surface language)
 

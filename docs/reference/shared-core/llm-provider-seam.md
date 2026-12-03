@@ -126,6 +126,7 @@ interface LlmRequest {
   outputModalities?: OutputModality[]; // request media output on the INLINE path (ADR-0031); default ['text']
   signal?: AbortSignalLike;      // cancellation — the structural, platform-free signal contract from @relavium/shared (a real AbortSignal satisfies it); host-injected transport (desktop aborts the Rust llm_stream egress, ADR-0018)
   providerOptions?: Record<string, unknown>; // typed escape hatch (caching, reasoning, etc.)
+  exactOneShot?: true;          // auxiliary generate() only: one native attempt and explicit completion
   preparedOutputCaps?: PreparedOutputCapPlan[]; // ephemeral candidate-specific cap snapshots; factory-created, never serialized
 }
 
@@ -286,6 +287,17 @@ interface CapabilityFlags {
   };
 }
 ```
+
+### Exact auxiliary completion
+
+The reviewer sets `exactOneShot` on its auxiliary `generate()` request under
+[ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md).
+The controlled adapters make one native attempt with the selected controls and
+require an explicit successful terminator on a recognized response shape. The
+OpenAI-compatible adapter skips parameter-recovery retries and ignores learned
+parameter rejections for this request. A malformed or incomplete termination
+retains any reported usage for session accounting and cannot approve. The
+reviewer validates the normalized response and its frame independently.
 
 ### Current-request estimates and bound output caps
 

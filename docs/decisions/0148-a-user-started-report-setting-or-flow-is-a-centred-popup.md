@@ -200,3 +200,7 @@ The unit 8 note above says of the inspection popup's body, "**Maintainer decisio
 > Amended 2026-12-02 by [ADR-0172](0172-settings-edits-operator-preferences-one-row-at-a-time.md). Unit 10 uses a bounded integer entry step and a persistent result within the active section for each settings commit. The existing popup host controls custody, measured confirmation and dismissal.
 
 > **Amended 2026-12-03 by [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (D103).** The acceptance of `auto`'s risks is a child step of the `/mode` popup, and a typed `/mode auto` may open it; `Shift+Tab` still opens no popup and skips `auto` until it is accepted. This takes effect when unit 9 ships.
+
+### MVP-5 Unit 9 implementation update
+
+**2026-12-04.** Entry to Auto requires the current versioned risk acceptance. The Auto mode chooser opens the risk disclosure and confirmation when needed. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)

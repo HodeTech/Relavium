@@ -172,3 +172,7 @@ continues to refuse governed writes and other governed actions under this ADR.
 > **Amended 2026-12-01 by [ADR-0155](0155-file-changes-are-snapshotted-and-can-be-undone.md).** In ask, structural file operations require fresh Once approval. Accept-edits and auto run a structural call without a card only with verified coverage. Uncovered structural calls require fresh Once approval in each write-capable mode. Protected file paths are refused before approval; instruction paths still require their specific approval.
 
 > **Amended 2026-12-03 by [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (D103).** After unit 9 the `auto` row reads: acts on its own after the person's one-time acceptance of its risks, and asks only at the hard stops. §4 and amendment 6 for a one-shot run gain `relavium chat -p --mode auto`, admitted by the stored acceptance or by `--accept-auto-risks <version>` for that run, with every hard stop refused. This takes effect when unit 9 ships.
+
+### MVP-5 Unit 9 implementation update
+
+**2026-12-04.** Entry to Auto requires the current versioned risk acceptance. The Auto mode chooser opens the risk disclosure and confirmation when needed. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
