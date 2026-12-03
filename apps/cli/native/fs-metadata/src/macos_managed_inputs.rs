@@ -8,7 +8,10 @@ use std::time::Instant;
 
 use napi::Result;
 
-use super::{check_deadline, file_stat, named_stat, open_at, private_metadata, refused, Binding};
+use super::{
+    check_deadline, file_stat, filesystem, named_stat, open_at, private_metadata, refused, Binding,
+    Filesystem,
+};
 
 const MAX_ENTRIES: usize = 8192;
 const MAX_DEPTH: usize = 24;
@@ -90,17 +93,19 @@ impl Drop for DirectoryStream {
     }
 }
 
-struct Budget {
+struct Budget<'a> {
     device: libc::dev_t,
+    volume: &'a Filesystem,
     uid: libc::uid_t,
     deadline: Instant,
     max_depth: usize,
     source_entries: usize,
     view_entries: usize,
     bytes: u64,
+    git: Option<Binding>,
 }
 
-impl Budget {
+impl Budget<'_> {
     fn list(&mut self, directory: &File, source: bool, root: bool) -> Result<Vec<CString>> {
         check_deadline(self.deadline)?;
         let total = if source {
@@ -129,6 +134,8 @@ impl Budget {
                 if !git.is_directory() || git.device != self.device {
                     return Err(refused());
                 }
+                verify_git(directory, git, self.volume)?;
+                self.git = Some(git);
                 continue;
             }
             names.push(name);
@@ -140,6 +147,18 @@ impl Budget {
         }
         Ok(names)
     }
+}
+
+fn verify_git(root: &File, expected: Binding, volume: &Filesystem) -> Result<()> {
+    // The excluded Git directory is visited for identity only.
+    let git = open_at(root, c".git", OPEN_FLAGS | libc::O_DIRECTORY)?;
+    if held(&git)?.binding != expected
+        || filesystem(&git)? != *volume
+        || named(root, c".git")?.binding != expected
+    {
+        return Err(refused());
+    }
+    Ok(())
 }
 
 struct Entry {
@@ -156,7 +175,7 @@ fn stable(file: &File, parent: &File, name: &CStr, expected: Stamp) -> Result<()
     Ok(())
 }
 
-fn check_shape(source: Stamp, view: Stamp, budget: &Budget) -> Result<bool> {
+fn check_shape(source: Stamp, view: Stamp, budget: &Budget<'_>) -> Result<bool> {
     let from = source.binding;
     let to = view.binding;
     if from.device != budget.device
@@ -186,7 +205,7 @@ fn check_shape(source: Stamp, view: Stamp, budget: &Budget) -> Result<bool> {
     Err(refused())
 }
 
-fn compare_bytes(from: &File, to: &File, size: i64, budget: &mut Budget) -> Result<()> {
+fn compare_bytes(from: &File, to: &File, size: i64, budget: &mut Budget<'_>) -> Result<()> {
     let length = u64::try_from(size).map_err(|_| refused())?;
     if length > MAX_FILE_BYTES || length > MAX_TREE_BYTES - budget.bytes {
         return Err(refused());
@@ -209,11 +228,19 @@ fn compare_bytes(from: &File, to: &File, size: i64, budget: &mut Budget) -> Resu
     Ok(())
 }
 
-fn compare(source: &File, view: &File, depth: usize, budget: &mut Budget) -> Result<Vec<Entry>> {
+fn compare(
+    source: &File,
+    view: &File,
+    depth: usize,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<Entry>> {
     if depth > budget.max_depth {
         return Err(refused());
     }
     let before = [held(source)?, held(view)?];
+    if filesystem(source)? != *budget.volume || filesystem(view)? != *budget.volume {
+        return Err(refused());
+    }
     let names = budget.list(source, true, depth == 0)?;
     if names != budget.list(view, false, depth == 0)? {
         return Err(refused());
@@ -259,10 +286,11 @@ fn verify(
     stamp: Stamp,
     entries: &[Entry],
     source: bool,
+    volume: &Filesystem,
     deadline: Instant,
 ) -> Result<()> {
     check_deadline(deadline)?;
-    if held(root)? != stamp {
+    if held(root)? != stamp || filesystem(root)? != *volume {
         return Err(refused());
     }
     for entry in entries {
@@ -273,7 +301,7 @@ fn verify(
         }
         if let Some(children) = &entry.children {
             let directory = open_at(root, &entry.name, OPEN_FLAGS | libc::O_DIRECTORY)?;
-            verify(&directory, expected, children, source, deadline)?;
+            verify(&directory, expected, children, source, volume, deadline)?;
             stable(&directory, root, &entry.name, expected)?;
         }
     }
@@ -287,12 +315,14 @@ pub(super) struct Receipt {
     source: Stamp,
     view: Stamp,
     entries: Vec<Entry>,
+    git: Option<Binding>,
 }
 
 impl Receipt {
     pub(super) fn capture(
         source: &File,
         view: &File,
+        volume: &Filesystem,
         remaining_descriptors: usize,
         deadline: Instant,
     ) -> Result<Self> {
@@ -301,19 +331,22 @@ impl Receipt {
         let max_depth = remaining_descriptors.checked_sub(2).ok_or_else(refused)? / 2;
         let mut budget = Budget {
             device: held(source)?.binding.device,
+            volume,
             uid: unsafe { libc::geteuid() },
             deadline,
             max_depth: MAX_DEPTH.min(max_depth),
             source_entries: 0,
             view_entries: 0,
             bytes: 0,
+            git: None,
         };
         let proof = Self {
             source: held(source)?,
             view: held(view)?,
             entries: compare(source, view, 0, &mut budget)?,
+            git: budget.git,
         };
-        proof.verify(source, view, false, deadline)?;
+        proof.verify(source, view, volume, false, deadline)?;
         Ok(proof)
     }
 
@@ -321,12 +354,16 @@ impl Receipt {
         &self,
         source: &File,
         view: &File,
+        volume: &Filesystem,
         source_only: bool,
         deadline: Instant,
     ) -> Result<()> {
-        verify(source, self.source, &self.entries, true, deadline)?;
+        verify(source, self.source, &self.entries, true, volume, deadline)?;
+        if let Some(git) = self.git {
+            verify_git(source, git, volume)?;
+        }
         if !source_only {
-            verify(view, self.view, &self.entries, false, deadline)?;
+            verify(view, self.view, &self.entries, false, volume, deadline)?;
         }
         check_deadline(deadline)
     }

@@ -13,6 +13,7 @@ import {
   rm,
   rmdir,
   symlink,
+  truncate,
   writeFile,
   type FileHandle,
 } from 'node:fs/promises';
@@ -378,8 +379,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         try {
           expect(await invalidated.recheck()).toBe(true);
           await writeFile(missingConfig, '{}\n', { flag: 'wx', mode: 0o600 });
-          expect(await invalidated.recheck()).toBe(false);
+          expect(await invalidated.prepareInputs()).toBe(false);
           await rm(missingConfig);
+          expect(await invalidated.prepareInputs()).toBe(false);
           expect(await invalidated.recheck()).toBe(false);
         } finally {
           await invalidated.release();
@@ -638,6 +640,33 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             await writeFile(sourceFile, bytes);
             expect(await receipt.prepareInputs()).toBe(true);
             expect(await receipt.recheckInputs('source-and-view')).toBe(true);
+
+            const attribute = 'dev.relavium.input-fixture';
+            run('/usr/bin/xattr', ['-w', attribute, 'fixture', ordinaryFile]);
+            expect(await receipt.recheckInputs('source-and-view')).toBe(false);
+            expect(await receipt.prepareInputs()).toBe(false);
+            run('/usr/bin/xattr', ['-d', attribute, ordinaryFile]);
+
+            const added = join(viewInputs, 'added.txt');
+            await writeFile(added, 'added');
+            expect(await receipt.prepareInputs()).toBe(false);
+            await rm(added);
+
+            const sourceExtra = join(sourceInputs, 'extra.txt');
+            const viewExtra = join(viewInputs, 'extra.txt');
+            await symlink(modifiedName, sourceExtra);
+            await symlink(modifiedName, viewExtra);
+            expect(await receipt.prepareInputs()).toBe(false);
+            await rm(sourceExtra);
+            await rm(viewExtra);
+            for (const file of [sourceExtra, viewExtra]) {
+              await writeFile(file, '');
+              await truncate(file, 8 * 1024 * 1024 + 1);
+            }
+            expect(await receipt.prepareInputs()).toBe(false);
+            await rm(sourceExtra);
+            await rm(viewExtra);
+            expect(await receipt.prepareInputs()).toBe(true);
           } finally {
             await receipt.release();
           }

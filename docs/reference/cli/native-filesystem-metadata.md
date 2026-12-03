@@ -1570,9 +1570,9 @@ before detaching the attachment, after all consumers have finished.
 The managed content receipt compares the checkout and private view through
 the retained roots. The comparison covers names, file bytes, ownership,
 ordinary mode and the admitted attribute profile. The checkout's root
-`.git` directory is excluded after verifying its type and device. The view
+`.git` directory is excluded after verifying its type, identity and filesystem. The view
 may contain ordinary files and directories. Links, unexpected entries,
-unsupported metadata and changes during observation refuse the receipt.
+unsupported metadata and observed changes refuse the receipt.
 
 The native walk bounds each side to 8,192 entries, a maximum of 24
 directory levels, 8 MiB per file and 64 MiB of file content. The retained
@@ -1580,6 +1580,8 @@ route descriptors and temporary walk descriptors share the 128-descriptor
 limit. A stale or refused content receipt must be prepared again. Before
 launch the host can recheck both trees. After launch the source recheck
 allows the view to contain command effects for a separate publication
-check. A content receipt covers neither the path executed by the child
-nor the result eligible for publication. Process admission and platform
-qualification require their own evidence.
+check. The walks observe entries in sequence. A concurrent in-place edit
+to a previously visited file can leave its parent version unchanged.
+Production reuse requires independent evidence that the admitted source
+version and private view stay stable through admission. The child's actual
+launch namespace and checked publication require separate verification.

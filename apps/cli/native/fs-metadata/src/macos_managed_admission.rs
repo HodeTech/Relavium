@@ -402,6 +402,7 @@ struct Admission {
     checkout: usize,
     view: usize,
     inputs: Option<inputs::Receipt>,
+    custody_valid: bool,
 }
 
 impl Admission {
@@ -426,26 +427,36 @@ impl Admission {
         check_deadline(deadline)
     }
 
+    fn verify_routes(&mut self, deadline: Instant) -> Result<()> {
+        if !self.custody_valid || self.recheck(deadline).is_err() {
+            self.custody_valid = false;
+            return Err(refused());
+        }
+        Ok(())
+    }
+
     fn check_inputs(&mut self, check: InputCheck, deadline: Instant) -> Result<()> {
-        self.recheck(deadline)?;
+        self.verify_routes(deadline)?;
         let source = &self.graph.dirs[self.checkout].file;
         let view = &self.graph.dirs[self.view].file;
+        let volume = &self.graph.dirs[self.checkout].filesystem;
         match check {
             InputCheck::Prepare => {
                 self.inputs = None;
                 let descriptors = MAX_DIRECTORIES - self.graph.dirs.len();
-                let proof = inputs::Receipt::capture(source, view, descriptors, deadline)?;
-                self.recheck(deadline)?;
+                let proof = inputs::Receipt::capture(source, view, volume, descriptors, deadline)?;
+                self.verify_routes(deadline)?;
                 self.inputs = Some(proof);
             }
             InputCheck::Both | InputCheck::Source => {
                 self.inputs.as_ref().ok_or_else(refused)?.verify(
                     source,
                     view,
+                    volume,
                     matches!(check, InputCheck::Source),
                     deadline,
                 )?;
-                self.recheck(deadline)?;
+                self.verify_routes(deadline)?;
             }
         }
         Ok(())
@@ -604,6 +615,7 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
         checkout: checkout_index,
         view: view_index,
         inputs: None,
+        custody_valid: true,
     };
     lease.recheck(deadline)?;
     Ok(lease)
@@ -669,7 +681,7 @@ impl Task for RecheckManagedAdmission {
                 }
                 return true;
             }
-            admission.recheck(self.deadline).is_ok()
+            admission.verify_routes(self.deadline).is_ok()
         }))
     }
 
