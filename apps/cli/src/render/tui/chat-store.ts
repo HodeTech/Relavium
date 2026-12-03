@@ -56,6 +56,7 @@ import {
   type InstructionCardState,
 } from './instruction-consent-card.js';
 import type { CommandCardFacts } from '../../chat/command-facts.js';
+import { ReviewerState } from '../../chat/reviewer-state.js';
 import { rowVerb } from '../../chat/command-row-verbs.js';
 import type { ChatKey } from './chat-input.js';
 import { isInterruptKey } from './interrupt-keymap.js';
@@ -240,6 +241,13 @@ export interface ChatStoreController extends ChatStore {
   setAttentionBell: (enabled: boolean) => void;
   attentionBellEnabled: () => boolean;
   applyToolLiveEvent: (event: ToolLiveEvent) => void;
+  /**
+   * The reviewer's memory of this chat (ADR-0158 section 11). It rides the store because the store is what a `/models` reseat carries to
+   * the next session (`reviewerState.adopt`); `/clear`, a resume and a new process build a new store and so a new one.
+   */
+  readonly reviewerState: ReviewerState;
+  /** A command ran without a card because the reviewer approved it: its row says so (`· reviewed`). */
+  markReviewed: (callId: string) => void;
   sealToolPreviews: () => void;
   openDetails: () => void;
   closeDetails: () => void;
@@ -417,6 +425,7 @@ export function createChatStore(
   options?: ChatStoreOptions,
 ): ChatStoreController {
   const listeners = new Set<() => void>();
+  const reviewerState = new ReviewerState();
   const markdown = new MarkdownStream();
   const terminal = new TerminalStream();
   // The screen's filter runs on the stream BEFORE the live tail is laid out (MVP-11 unit 9, review round 3, R3S-1): a rewrite can change a row's
@@ -945,6 +954,19 @@ export function createChatStore(
     invalidateQueueFrame,
     keyHistory,
     answerLock,
+    reviewerState,
+    markReviewed: (callId) => {
+      if (sealed) return;
+      const previous = toolDisplays.get(callId);
+      toolDisplays = new Map(toolDisplays).set(
+        callId,
+        previous === undefined
+          ? { callId, toolId: 'run_command', outcome: 'running', reviewed: true }
+          : { ...previous, reviewed: true },
+      );
+      retainToolDisplays();
+      flush();
+    },
     applyToolLiveEvent: (event) => {
       if (sealed) return;
       state = reduceToolLiveEvent(state, event);

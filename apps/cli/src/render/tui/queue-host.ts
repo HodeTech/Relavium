@@ -29,6 +29,11 @@ const QUEUE_SEND_PAUSED = 'Send unconfirmed · review waiting messages';
 export interface QueuedTurnAdmission {
   readonly signal: AbortSignal;
   readonly noteSources: readonly SubmittedNoteSource[];
+  /**
+   * One entry per queued message released with the turn, in order: the message's source, or `undefined` for one that was not eligible typed
+   * evidence. The reviewer reads this, not {@link noteSources}, because a message it must not be shown still ends the words before it.
+   */
+  readonly typedSources: readonly (SubmittedNoteSource | undefined)[];
   readonly begin: () => boolean;
   readonly commit: () => boolean;
   readonly refuse: (notice: string) => void;
@@ -116,6 +121,7 @@ export function releaseQueuedDrafts(args: {
   const deliver = async (): Promise<void> => {
     const prepared: Outbound[] = [];
     const noteSources: SubmittedNoteSource[] = [];
+    const typedSources: (SubmittedNoteSource | undefined)[] = [];
     for (const item of release.messages) {
       if (!current()) return;
       const attachments =
@@ -137,12 +143,16 @@ export function releaseQueuedDrafts(args: {
       const outbound = buildOutbound(item.text, attachments);
       prepared.push(outbound);
       if (item.noteEligible) {
-        noteSources.push({
+        const source: SubmittedNoteSource = {
           text: item.text,
           fileMarkers: outbound.consumed.flatMap((attachment) =>
             attachment.kind === 'file' ? [mentionMarker(attachment.path)] : [],
           ),
-        });
+        };
+        noteSources.push(source);
+        typedSources.push(source);
+      } else {
+        typedSources.push(undefined);
       }
     }
     await args.submit(
@@ -155,6 +165,7 @@ export function releaseQueuedDrafts(args: {
       {
         signal: scope.signal,
         noteSources,
+        typedSources,
         refuse,
         begin: () => {
           if (!claimedByCaller() || !args.canCommit()) return false;

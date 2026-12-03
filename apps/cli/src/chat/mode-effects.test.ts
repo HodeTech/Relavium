@@ -137,6 +137,7 @@ async function outcomeOf(
     cache,
     autoAccepted: () => true,
     commandPaths: undefined,
+    reviewer: undefined,
     commandProject: TEST_COMMAND_PROJECT,
     instructionFloor: undefined,
     decisionLog: undefined,

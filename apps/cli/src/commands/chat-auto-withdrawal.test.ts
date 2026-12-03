@@ -378,6 +378,7 @@ describe('the send site: the chat’s line handler over a real session, store an
   const admission = (): QueuedTurnAdmission => ({
     signal: new AbortController().signal,
     noteSources: [],
+    typedSources: [],
     begin: () => true,
     commit: () => true,
     refuse: vi.fn<(notice: string) => void>(),

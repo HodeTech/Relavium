@@ -48,6 +48,7 @@ function host(stub: ReturnType<typeof acceptanceStub>) {
     workspaceDir: workspace,
     prompt,
     commandPaths: undefined,
+    reviewer: undefined,
     instructionFloor: undefined,
   });
   return { authority, env, policies };
@@ -113,6 +114,7 @@ describe('`auto` applied from a value the caller has just read', () => {
       workspaceDir: workspace,
       prompt,
       commandPaths: undefined,
+      reviewer: undefined,
       instructionFloor: undefined,
       autoAcceptance: stub.acceptance,
       onAutoLost,

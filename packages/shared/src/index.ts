@@ -22,6 +22,8 @@ export * from './relavium-error.js';
 export * from './bytes.js';
 export * from './canonical.js';
 export * from './auto-mode.js';
+export * from './reviewer.js';
+export * from './reviewer-checked.js';
 export * from './chat-limits.js';
 export * from './command-line.js';
 export * from './deep-equal.js';

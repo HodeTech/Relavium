@@ -15,6 +15,7 @@ import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { buildProviderProbe, mcpSessionChecks } from './doctor-deep.js';
 import { okCheck, warnCheck, type DoctorProbes } from './doctor.js';
+import { reviewerDoctorChecks, type ReviewerFacts } from './reviewer-surfaces.js';
 import type { ResolvedInstructionsConfig } from '../config/resolve.js';
 import type { InstructionSession } from './instruction-session.js';
 import type { ProviderProbeDeps } from './doctor-deep.js';
@@ -60,6 +61,8 @@ export interface DoctorHostInputs {
   readonly agentMcpServers?: readonly McpServerRef[];
   /** The tools the MCP manager dropped at discovery (`built.mcpSkipped`) — surfaced as warnings. */
   readonly mcpSkipped?: readonly ManagerSkippedTool[];
+  /** The chat's reviewer facts, read when `/doctor` runs; `undefined` while it is `off` and on a surface with no chat. */
+  readonly reviewer?: () => ReviewerFacts | undefined;
   /** The keychain to probe — defaults to the real OS keychain; a test injects an in-memory / faulting store. */
   readonly keychain?: KeychainStore;
 }
@@ -68,7 +71,11 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
   const instructions = inputs.instructions;
   const home = inputs.operatorHomeDir;
   const confinement = inputs.confinement;
+  const reviewer = inputs.reviewer;
   return {
+    ...(reviewer === undefined
+      ? {}
+      : { reviewer: (deep: boolean) => reviewerDoctorChecks(reviewer(), deep) }),
     ...(confinement === undefined
       ? {}
       : {

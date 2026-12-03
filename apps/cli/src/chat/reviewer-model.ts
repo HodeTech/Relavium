@@ -1,0 +1,137 @@
+/**
+ * Whether a model can be the reviewer ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
+ * section 9): the closed reasons `/doctor` and `/permissions` show, and the request facts the call needs.
+ *
+ * Run when the chat is built and again on every reseat. It reads plain values the host supplies (the catalog row, whether a key is present, where
+ * the session's model came from) and returns a result, never throws: an unavailable reviewer is a state, not a fault.
+ */
+import { canDisableReasoning, catalogModel, modelAccepts, type CatalogModel } from '@relavium/llm';
+import { reviewerRequestParams, type ReviewerRequestParams } from '@relavium/core';
+
+import {
+  REVIEWER_BOUNDS,
+  REVIEWER_SESSION_MODEL,
+  type LlmProviderId,
+  type ReviewerUnavailableReason,
+} from '@relavium/shared';
+
+import { DEFAULT_CHAT_AGENT_ID } from './default-agent.js';
+
+/** Who chose the session's model and provider: the operator's layers (global config, a `/models` pick, an invocation) or a repository's. */
+export type ModelOrigin = 'operator' | 'repository';
+
+/**
+ * Where the session's model came from, read from what the host knows (ADR-0158 section 9). An authored agent is the repository's until proven
+ * otherwise (its file may have come with a clone); the built-in agent's model is the repository's only when a project or workspace layer set the
+ * chat's default model and the session still runs exactly that one. A model the operator picked (`/models`) or that no layer set is the operator's.
+ */
+export function modelOriginOf(
+  agent: { readonly id: string; readonly model: string },
+  chat: {
+    readonly defaultModel?: string | undefined;
+    readonly defaultModelSource?: 'project' | 'workspace' | 'global' | 'none' | undefined;
+  },
+): ModelOrigin {
+  if (agent.id !== DEFAULT_CHAT_AGENT_ID) return 'repository';
+  const fromRepository =
+    chat.defaultModelSource === 'project' || chat.defaultModelSource === 'workspace';
+  return fromRepository && agent.model === chat.defaultModel ? 'repository' : 'operator';
+}
+
+export interface ReviewerModelInput {
+  /** `[reviewer].model`: `session` or a catalog id. */
+  readonly configured: string;
+  /** The session's own provider and model, now. */
+  readonly session: { readonly provider: LlmProviderId; readonly model: string };
+  readonly origin: ModelOrigin;
+  /** Whether the provider has a usable key (a boolean, never the key). */
+  readonly hasKey: (provider: LlmProviderId) => boolean;
+  /** The catalog lookup; the shipped catalog by default. */
+  readonly lookup?: (modelId: string) => CatalogModel | undefined;
+  /** Whether the model accepts a `temperature`; the catalog's answer by default. */
+  readonly acceptsTemperature?: (modelId: string) => boolean;
+}
+
+export type ReviewerModelResult =
+  | {
+      readonly ok: true;
+      readonly provider: LlmProviderId;
+      readonly model: string;
+      readonly request: ReviewerRequestParams;
+    }
+  | { readonly ok: false; readonly reason: ReviewerUnavailableReason };
+
+const unavailable = (reason: ReviewerUnavailableReason): ReviewerModelResult => ({
+  ok: false,
+  reason,
+});
+
+function reasoningOf(row: CatalogModel): 'none' | 'can_disable' | 'required' {
+  if (row.reasoning === undefined) return 'none';
+  return canDisableReasoning(row.provider, row.reasoning) ? 'can_disable' : 'required';
+}
+
+/** A chat model: it writes text, and it can say the reviewer's whole answer. Absent modality data is read as text, like every other consumer of it. */
+function writesText(row: CatalogModel): boolean {
+  if (row.outputModalities !== undefined && !row.outputModalities.includes('text')) return false;
+  return row.maxOutputTokens >= REVIEWER_BOUNDS.maxOutputTokens;
+}
+
+function hasPrice(row: CatalogModel): boolean {
+  return (
+    Number.isFinite(row.inputPerMtokMicrocents) &&
+    Number.isFinite(row.outputPerMtokMicrocents) &&
+    row.inputPerMtokMicrocents > 0 &&
+    row.outputPerMtokMicrocents > 0
+  );
+}
+
+/** Decide whether `input.configured` can serve as the reviewer, in the order of the closed list of reasons. */
+export function validateReviewerModel(input: ReviewerModelInput): ReviewerModelResult {
+  const lookup = input.lookup ?? catalogModel;
+  const model =
+    input.configured === REVIEWER_SESSION_MODEL ? input.session.model : input.configured;
+  const row = lookup(model);
+  if (row === undefined) return unavailable('model_unknown');
+  if (!writesText(row)) return unavailable('not_chat');
+  if (!hasPrice(row)) return unavailable('unpriced');
+  // The words go to the provider the session already uses and nowhere else: no second provider, no fallback.
+  if (row.provider !== input.session.provider) return unavailable('provider_differs');
+  if (!input.hasKey(row.provider)) return unavailable('no_key');
+  // A model or provider a repository chose never reads the person's words for the reviewer (ADR-0158 section 9).
+  if (input.origin !== 'operator') return unavailable('model_not_operator');
+  const request = reviewerRequestParams({
+    acceptsTemperature: (input.acceptsTemperature ?? ((id) => modelAccepts(id, 'temperature')))(
+      model,
+    ),
+    reasoning: reasoningOf(row),
+  });
+  if (!request.ok) return unavailable(request.reason);
+  return { ok: true, provider: row.provider, model, request: request.params };
+}
+
+/**
+ * Whether a model is large for this job (ADR-0158 section 12): it is priced at or above $2 per million input tokens (200,000,000 micro-cents), the
+ * range of the mid-size and large models, where the words of up to eight messages and a cap of fifty calls are real money and a slower answer.
+ * A small, fast model is the better reviewer; `/doctor` says so.
+ */
+export const LARGE_REVIEWER_INPUT_MICROCENTS = 200_000_000;
+
+export function isLargeReviewerModel(
+  model: string,
+  lookup: (modelId: string) => CatalogModel | undefined = catalogModel,
+): boolean {
+  const row = lookup(model);
+  return row !== undefined && row.inputPerMtokMicrocents >= LARGE_REVIEWER_INPUT_MICROCENTS;
+}
+
+/** One closed phrase per reason, for `/doctor` and `/permissions`. Fixed text: no model, repository or provider word reaches it. */
+export const REVIEWER_UNAVAILABLE_TEXT: Readonly<Record<ReviewerUnavailableReason, string>> = {
+  model_unknown: 'its model is not in the catalog',
+  not_chat: 'its model is not a chat model',
+  unpriced: 'its model has no price, so its cost cannot be counted',
+  provider_differs: 'its model belongs to another provider than this chat',
+  no_key: 'the provider has no key',
+  model_not_operator: 'this chat’s model was chosen by the repository, not by you',
+  reasoning_required: 'its model reasons and cannot turn that off · choose a small, fast model',
+};

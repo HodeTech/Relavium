@@ -1,6 +1,7 @@
 import {
   NoteDraftMarkers,
   hasLossyNoteInput,
+  isUnmarkedBulkInput,
   oversizedNotePaste,
   type SubmittedNoteSource,
 } from '../../notes/quote-sources.js';
@@ -3138,7 +3139,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const action = reduceChatKey(char, key, editorRef.current.text, isRunning);
     switch (action.kind) {
       case 'append':
-        if (hasLossyNoteInput(char, action.char)) noteEvidenceIneligible.current = true;
+        if (hasLossyNoteInput(char, action.char) || isUnmarkedBulkInput(char))
+          noteEvidenceIneligible.current = true;
         applyEditor((current) => applyEditorAction(current, action));
         return;
       case 'backspace':

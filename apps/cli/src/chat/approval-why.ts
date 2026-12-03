@@ -1,3 +1,5 @@
+import type { CommandStop } from './command-classifier.js';
+
 /** ADR-0154's closed presentation vocabulary. Model-supplied text cannot choose a reason. */
 export const APPROVAL_WHY = {
   protected_path: 'names a protected path: once only',
@@ -21,6 +23,24 @@ export const APPROVAL_WHY = {
 } as const;
 
 export type ApprovalWhy = keyof typeof APPROVAL_WHY;
+
+/** The reason a hard stop gives, one per stop: the words a card carries when the stop is why it asked. */
+export const STOP_WHY: Readonly<Record<CommandStop, ApprovalWhy>> = {
+  privilege: 'stop_privilege',
+  remote: 'stop_remote',
+  outside: 'stop_outside',
+  discard: 'stop_discard',
+};
+
+/**
+ * The words of a card's `Asked because` row. A reviewer's abstention keeps the stop's own words in front (`changes something outside this
+ * machine · the reviewer was not sure`): the person still sees why the command is a stop, and that a second model looked and did not decide
+ * ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) section 10).
+ */
+export function approvalReasonWords(why: ApprovalWhy, stop: CommandStop | undefined): string {
+  if (why !== 'reviewer_abstained' || stop === undefined) return APPROVAL_WHY[why];
+  return `${APPROVAL_WHY[STOP_WHY[stop]]} · ${APPROVAL_WHY.reviewer_abstained}`;
+}
 
 /**
  * What the model reads of an action a run with no person refused (ADR-0174 §3.5): one fixed phrase per stop, a protected path and an instruction file.

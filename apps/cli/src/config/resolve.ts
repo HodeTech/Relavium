@@ -4,10 +4,12 @@ import {
   NOTE_DEFAULTS,
   SKILL_DEFAULTS,
   UNDO_DEFAULTS,
+  resolveReviewerSettings,
   type ChatLimitKey,
   type ChatMode,
   type GlobalConfig,
   type ProjectConfig,
+  type ReviewerSettings,
 } from '@relavium/shared';
 
 import { CliError } from '../process/errors.js';
@@ -48,6 +50,10 @@ export interface ResolvedChatConfig {
    *  built-in default chat agent skips id inference. Resolves like `default_model` (project → workspace → global
    *  `[preferences].default_provider`). Absent ⇒ inference from the id. */
   readonly defaultProvider: ChatConfig['default_provider'];
+  /** `[reviewer]` (ADR-0158 §9), global-only: the optional second model that may approve what `auto` would ask about. Off by default; absent keys take their defaults here, in code. Optional only so a hand-built config of a test stays constructible; the resolver always sets it. */
+  readonly reviewer?: ReviewerSettings | undefined;
+  /** Which layer set {@link ResolvedChatConfig.defaultModel}: a repository layer (`project`, `workspace`) or the operator's own (`global`); `none` when no layer sets one. The reviewer reads it (ADR-0158 §9). */
+  readonly defaultModelSource?: 'project' | 'workspace' | 'global' | 'none' | undefined;
   /** `[chat].fs_scope` — the filesystem permission tier for chat tool dispatch (same tiers as workflows). */
   readonly fsScope: ChatConfig['fs_scope'];
   /** Optional selectors inside the invocation's independently admitted grants (ADR-0105). */
@@ -368,15 +374,19 @@ function resolveChat(
   // `[preferences]`. This is the same coupling `allowed_commands`/`allowed_command_globs` get just above.
   let defaultModel: ChatConfig['default_model'];
   let defaultProvider: ChatConfig['default_provider'];
+  let defaultModelSource: ResolvedChatConfig['defaultModelSource'] = 'none';
   if (p?.default_model !== undefined) {
     defaultModel = p.default_model;
     defaultProvider = p.default_provider;
+    defaultModelSource = 'project';
   } else if (w?.default_model !== undefined) {
     defaultModel = w.default_model;
     defaultProvider = w.default_provider;
+    defaultModelSource = 'workspace';
   } else if (global?.preferences?.default_model !== undefined) {
     defaultModel = global.preferences.default_model;
     defaultProvider = global.preferences.default_provider;
+    defaultModelSource = 'global';
   } else {
     // No layer sets a MODEL — so no layer's provider is coupled to one. A stray global `default_provider` (a
     // hand-edited config; the picker/wizard always write the pair) must NOT pair with the built-in DEFAULT model.
@@ -388,6 +398,8 @@ function resolveChat(
   return {
     defaultModel,
     defaultProvider,
+    defaultModelSource,
+    reviewer: resolveReviewerSettings(global?.reviewer),
     defaultMode: resolveChatStartingMode(p, w, global),
     defaultModeSource: startingModeSource(p, w, global),
     ...(cacheMode === undefined && cacheTtl === undefined

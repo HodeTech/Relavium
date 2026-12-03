@@ -1,5 +1,10 @@
 import type { NoteEvidence } from '@relavium/core';
-import { sanitizeModelBoundText, utf8ByteLength, type NoteSource } from '@relavium/shared';
+import {
+  REVIEWER_BOUNDS,
+  sanitizeModelBoundText,
+  utf8ByteLength,
+  type NoteSource,
+} from '@relavium/shared';
 
 const MAX_PASTE = 200;
 const MAX_ENTRIES = 50;
@@ -19,6 +24,21 @@ export function oversizedNotePaste(text: string): boolean {
   for (let index = 0; index < text.length; index += 1) {
     if (++points > MAX_PASTE) return true;
     if ((text.codePointAt(index) ?? 0) > 0xffff) index += 1;
+  }
+  return false;
+}
+
+/**
+ * One chunk of keyboard input longer than the reviewer's bound that did not arrive as a bracketed paste: typing delivers a few characters at a
+ * time, so a long chunk is a paste the terminal did not mark, and the message that holds it is not the person's typed words
+ * ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) section 4).
+ */
+export function isUnmarkedBulkInput(raw: string): boolean {
+  if (raw.length <= REVIEWER_BOUNDS.chunkCodePoints) return false;
+  let points = 0;
+  for (let index = 0; index < raw.length; index += 1) {
+    if (++points > REVIEWER_BOUNDS.chunkCodePoints) return true;
+    if ((raw.codePointAt(index) ?? 0) > 0xffff) index += 1;
   }
   return false;
 }

@@ -186,7 +186,8 @@ function samePath(a: string, b: string): boolean {
   return relative(a, b) === '';
 }
 
-function temporaryRoots(facts: StopFacts): readonly string[] {
+/** The temporary directories the stops treat as inside the project (the system one, its other spellings and `/tmp`). */
+export function temporaryRoots(facts: StopFacts): readonly string[] {
   const roots = facts.tempDir === undefined ? [] : [resolve(facts.tempDir)];
   for (const alias of facts.tempAliases ?? []) roots.push(resolve(alias));
   if (sep === '/' && facts.slashTmp !== false) roots.push('/tmp');
@@ -509,6 +510,23 @@ function gitCommand(args: readonly string[]): {
   return { verb: undefined, rest: [] };
 }
 
+/** `git config --global` and `--system` write a file outside the project: the machine-wide half of the `git config` row. */
+function gitConfigIsMachineWide(args: readonly string[]): boolean {
+  const { verb, rest } = gitCommand(args);
+  if (verb !== 'config') return false;
+  const flags = parseArgs(rest).flags;
+  return hasLong(flags, '--global', 4) || hasLong(flags, '--system', 4);
+}
+
+/** `npm config set` and `delete` (and the `pnpm` and `yarn` forms) write the operator's own configuration. */
+function packageConfigWrites(program: string, parsed: Parsed): boolean {
+  return (
+    CONFIG_MANAGERS.has(program) &&
+    parsed.words[0] === 'config' &&
+    (parsed.words[1] === 'set' || parsed.words[1] === 'delete')
+  );
+}
+
 function outsideRow(program: string, args: readonly string[], facts: StopFacts): boolean {
   if (REMOVERS.has(program)) {
     const spec =
@@ -608,12 +626,8 @@ function outsideRow(program: string, args: readonly string[], facts: StopFacts):
         verbInWindow(parsed.words, names(STOP_TABLES.systemctlVerbs), 3)
       );
     }
-    case 'git': {
-      const { verb, rest } = gitCommand(args);
-      if (verb !== 'config') return false;
-      const flags = parseArgs(rest).flags;
-      return hasLong(flags, '--global', 4) || hasLong(flags, '--system', 4);
-    }
+    case 'git':
+      return gitConfigIsMachineWide(args);
     default:
   }
   if (PACKAGE_MANAGERS.has(program)) {
@@ -622,12 +636,7 @@ function outsideRow(program: string, args: readonly string[], facts: StopFacts):
       const at = parsed.words.slice(0, 3).indexOf('global');
       if (at >= 0 && parsed.words.length > at + 1) return true;
     }
-    if (
-      CONFIG_MANAGERS.has(program) &&
-      parsed.words[0] === 'config' &&
-      (parsed.words[1] === 'set' || parsed.words[1] === 'delete')
-    )
-      return true;
+    if (packageConfigWrites(program, parsed)) return true;
     return packageGlobal(parsed) && verbInWindow(parsed.words, GLOBAL_PACKAGE_VERBS, 3);
   }
   if (GLOBAL_TOOL_PROGRAMS.has(program))
@@ -1489,6 +1498,49 @@ export function collectCommands(argv: readonly string[]): readonly (readonly str
 /* The stop of a line                                                                                                                   */
 /* ------------------------------------------------------------------------------------------------------------------------------------ */
 
+/**
+ * The operands a plain remover deletes (`rm`, `rmdir`), as the argv gives them, or `undefined` for any other program. `shred` and `truncate`
+ * read option values as paths and so are not plain; the reviewer is never shown them (ADR-0158 section 3, condition 4).
+ */
+export function plainRemoverOperands(argv: readonly string[]): readonly string[] | undefined {
+  const [first, ...args] = argv;
+  if (first === undefined) return undefined;
+  const program = stopProgramName(first);
+  return program === 'rm' || program === 'rmdir' ? parseArgs(args).words : undefined;
+}
+
+/**
+ * The machine-wide effects of `stop_outside` that no typed sentence bounds (ADR-0158 section 2): `killall`, `pkill`, `kill -1` and `kill 0`,
+ * `git config --global` and `--system`, a package manager's `config set`, `crontab`, `launchctl` and `systemctl`. The reviewer is never consulted
+ * about them, whatever the person typed.
+ */
+export function machineWideEffect(argv: readonly string[]): boolean {
+  const [first, ...args] = argv;
+  if (first === undefined) return false;
+  const program = stopProgramName(first);
+  if (MACHINE_WIDE_KILLERS.has(program)) return true;
+  switch (program) {
+    case 'kill':
+      return killsEveryone(args);
+    case 'crontab':
+    case 'launchctl':
+    case 'systemctl':
+      return true;
+    case 'git':
+      return gitConfigIsMachineWide(args);
+    default:
+      return packageConfigWrites(program, parseArgs(args, packageSpec(program)));
+  }
+}
+
+/** `git push --mirror`, abbreviations included: it replaces every ref of the remote, which no sentence about one branch covers. */
+export function pushesMirror(argv: readonly string[]): boolean {
+  const [first, ...args] = argv;
+  if (first === undefined || stopProgramName(first) !== 'git') return false;
+  const { verb, rest } = gitCommand(args);
+  return verb === 'push' && hasLong(parseArgs(rest, GIT_PUSH_SPEC).flags, '--mirror');
+}
+
 function layerStops(command: readonly string[], facts: StopFacts): ReadonlySet<CommandStop> {
   const [first, ...args] = command;
   const found = new Set<CommandStop>();
@@ -1519,24 +1571,42 @@ function layerFacts(
   return { facts: layer.chdirs.length === 0 ? facts : { ...facts, cwd }, moved };
 }
 
+/** One command a line runs, with the facts it is read against and the hard stops it names (a directory move out of the project counts as `outside`). */
+export interface StopLayer {
+  readonly argv: readonly string[];
+  readonly facts: StopFacts;
+  readonly stops: ReadonlySet<CommandStop>;
+  /** A wrapper moved this command to another directory (`env -C DIR cmd`), so its operands resolve against it. */
+  readonly moved: boolean;
+}
+
+/**
+ * Every command a line runs, wrappers read through, with the stops each names. `truncated` is set when the line has more commands than are read:
+ * what was not read cannot be vouched for, so it counts as an `outside` stop at the least.
+ */
+export function readStopLayers(
+  argv: readonly string[],
+  facts: StopFacts,
+): { readonly layers: readonly StopLayer[]; readonly truncated: boolean } {
+  const { layers, truncated } = readCommands(argv);
+  return {
+    truncated,
+    layers: layers.map((layer) => {
+      const read = layerFacts(layer, facts);
+      const stops = new Set(layerStops(layer.argv, read.facts));
+      if (read.moved) stops.add('outside');
+      return { argv: layer.argv, facts: read.facts, stops, moved: read.moved };
+    }),
+  };
+}
+
 /**
  * The hard stop of a command line, or `undefined`: the strongest stop of any command in it, wrappers included. Pure and total. A line
  * with more commands than are read ({@link MAX_COMMANDS}) is an `outside` stop at the least: what was not read cannot be vouched for.
  */
 export function commandStop(argv: readonly string[], facts: StopFacts): CommandStop | undefined {
-  const { layers, truncated } = readCommands(argv);
-  let strongest: CommandStop | undefined = truncated ? 'outside' : undefined;
-  for (const layer of layers) {
-    const read = layerFacts(layer, facts);
-    const found = new Set(layerStops(layer.argv, read.facts));
-    if (read.moved) found.add('outside');
-    for (const stop of STOP_ORDER) {
-      if (!found.has(stop)) continue;
-      if (strongest === undefined || STOP_ORDER.indexOf(stop) < STOP_ORDER.indexOf(strongest))
-        strongest = stop;
-      break;
-    }
-    if (strongest === 'privilege') break;
-  }
-  return strongest;
+  const { layers, truncated } = readStopLayers(argv, facts);
+  const found = new Set<CommandStop>(truncated ? ['outside'] : []);
+  for (const layer of layers) for (const stop of layer.stops) found.add(stop);
+  return STOP_ORDER.find((stop) => found.has(stop));
 }

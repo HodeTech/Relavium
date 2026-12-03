@@ -1994,6 +1994,7 @@ describe('chatCommand', () => {
           applyChatMode(
             makeChatModeEnv({
               commandPaths: undefined,
+              reviewer: undefined,
               instructionFloor: undefined,
               session: built.session,
               tools: built.tools,
@@ -2149,6 +2150,7 @@ describe('chatCommand', () => {
             applyChatMode(
               makeChatModeEnv({
                 commandPaths: undefined,
+                reviewer: undefined,
                 instructionFloor: undefined,
                 session: built.session,
                 tools: built.tools,
@@ -2318,6 +2320,7 @@ describe('chatCommand', () => {
             applyChatMode(
               makeChatModeEnv({
                 commandPaths: undefined,
+                reviewer: undefined,
                 instructionFloor: undefined,
                 session: built.session,
                 tools: built.tools,

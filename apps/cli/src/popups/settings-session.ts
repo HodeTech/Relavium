@@ -97,6 +97,7 @@ function modeFacts(member: ModeSettingsPort): ModeListFacts | undefined {
     startup,
     undoAvailable: member.undoAvailable?.(),
     autoAccepted: member.autoRisks.accepted(),
+    reviewerOn: member.reviewerOn?.(),
   };
 }
 

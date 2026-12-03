@@ -235,6 +235,7 @@ describe('instruction writes stay a single decision over existing grants', () =>
         governed: governedToolIds(BUILTIN_TOOLS),
         autoAccepted: () => true,
         commandPaths: undefined,
+        reviewer: undefined,
         commandProject: TEST_COMMAND_PROJECT,
         decisionLog: undefined,
         instructionFloor: floor(),

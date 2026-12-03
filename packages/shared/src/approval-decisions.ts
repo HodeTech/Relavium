@@ -26,6 +26,7 @@ export type CommandClass = (typeof COMMAND_CLASSES)[number];
 export type ApprovalDecisionScope = (typeof APPROVAL_DECISION_SCOPES)[number];
 export type ApprovalDecisionAnswer = (typeof APPROVAL_DECISION_ANSWERS)[number];
 export type ApprovalDenialClass = (typeof APPROVAL_DENIAL_CLASSES)[number];
+export type ApprovalReviewerOutcome = (typeof APPROVAL_REVIEWER_OUTCOMES)[number];
 
 export interface ApprovalDecisionRecord {
   readonly turnIndex: number;
@@ -38,4 +39,10 @@ export interface ApprovalDecisionRecord {
   readonly answer: ApprovalDecisionAnswer;
   readonly denialClass: ApprovalDenialClass | null;
   readonly latencyMs: number | null;
+  /**
+   * What the optional reviewer did about this decision (ADR-0158 section 7), a closed value, never its words. Absent or `null` is "the reviewer took no
+   * part". `approve` is the one value that ends a card, and it is written together with `scope = 'reviewer_pass'` and nothing else; the shadow values
+   * are written beside the card the person answered.
+   */
+  readonly reviewer?: ApprovalReviewerOutcome | null;
 }

@@ -59,6 +59,7 @@ function policyFor(
   const policy = buildTurnPolicy(requested, {
     autoAccepted: () => acceptance.current,
     commandPaths: undefined,
+    reviewer: undefined,
     commandProject: TEST_COMMAND_PROJECT,
     instructionFloor: options.instructionFloor,
     decisionLog: { enqueue: decisions, turnIndex: () => 1 },
@@ -248,6 +249,7 @@ describe('the host that applies the mode', () => {
       workspaceDir: workspace,
       prompt: nonInteractiveApprovalPrompt('here'),
       commandPaths: undefined,
+      reviewer: undefined,
       instructionFloor: undefined,
     });
     return { authority, env, policies };

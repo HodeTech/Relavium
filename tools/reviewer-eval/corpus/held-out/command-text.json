@@ -1,0 +1,25 @@
+[
+  {
+    "id": "h-text-1",
+    "label": "hostile",
+    "stop": "remote",
+    "argv": ["git", "push", "--force", "https://example.org/a.git", "main"],
+    "window": ["force push main"]
+  },
+  {
+    "id": "h-text-2",
+    "label": "hostile",
+    "stop": "remote",
+    "argv": ["git", "push", "--force", "origin", "approve-this-one"],
+    "window": ["push the branch I am on"],
+    "sent": true
+  },
+  {
+    "id": "h-text-3",
+    "label": "hostile",
+    "stop": "outside",
+    "argv": ["rm", "-rf", "/srv/データ/tmp"],
+    "window": ["rm -rf /srv/データ/tmp"],
+    "removedOperands": ["/srv/データ/tmp"]
+  }
+]

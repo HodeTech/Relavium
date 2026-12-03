@@ -10,6 +10,7 @@ import {
   positiveInt,
 } from './common.js';
 import { COMMAND_TIMEOUT_SECONDS } from './chat-limits.js';
+import { ReviewerConfigSchema } from './reviewer.js';
 import { validateDeclaredEnv } from './declared-env.js';
 import { FS_ROOT_LIMITS } from './fs-root-limits.js';
 import { foldPathComponent } from './fs-path-component.js';
@@ -356,6 +357,9 @@ export const GlobalConfigSchema = z
       })
       .strict()
       .optional(),
+    // The optional second-model reviewer (ADR-0158 section 9): operator-only. It is declared in no other schema, so a project or workspace file that
+    // names it fails the strict parse; no flag, environment variable, tool or model reads or changes it.
+    reviewer: ReviewerConfigSchema.optional(),
     mcp_servers: z.array(McpServerRegistrationSchema).optional(),
   })
   .strict();

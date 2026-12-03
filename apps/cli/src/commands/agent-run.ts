@@ -492,6 +492,7 @@ async function runOneShotTurn(
       workspaceDir: built.context.workingDir,
       // No card is drawn in a one-shot, so there is no path to shorten.
       commandPaths: undefined,
+      reviewer: undefined,
       instructionFloor: undefined,
       decisionLog: undefined,
       ...(built.fsPolicy === undefined ? {} : { fsPolicy: built.fsPolicy }),

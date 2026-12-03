@@ -32,6 +32,7 @@ function rig(confinement: {
   const policy = buildTurnPolicy('auto', {
     autoAccepted: () => true,
     commandPaths: undefined,
+    reviewer: undefined,
     commandProject: TEST_COMMAND_PROJECT,
     instructionFloor: undefined,
     decisionLog: undefined,

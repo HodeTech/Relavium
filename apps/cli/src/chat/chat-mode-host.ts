@@ -59,6 +59,10 @@ export interface ChatModeEnv {
   readonly verifyScripts?: readonly string[];
   readonly decisionLog?: TurnPolicyDeps['decisionLog'];
   readonly instructionFloor: TurnPolicyDeps['instructionFloor'];
+  /** The optional reviewer (ADR-0158), or `undefined` when the host has none. A required key: see {@link TurnPolicyDeps.reviewer}. */
+  readonly reviewer: TurnPolicyDeps['reviewer'];
+  /** Called when the reviewer's approval let a command run, so its row can say so (see {@link TurnPolicyDeps.onReviewed}). */
+  readonly onReviewed?: TurnPolicyDeps['onReviewed'];
   /** The directory a command runs in (the session workspace), shown on its card and the anchor of its protected-path check. */
   readonly commandCwd: string;
   /** What the hard stops measure "outside the project" against (see {@link TurnPolicyDeps.commandProject}). */
@@ -96,6 +100,10 @@ export interface MakeChatModeEnvOptions {
   readonly verifyScripts?: readonly string[];
   readonly decisionLog?: TurnPolicyDeps['decisionLog'];
   readonly instructionFloor: TurnPolicyDeps['instructionFloor'];
+  /** The optional reviewer (ADR-0158), or `undefined` when the host has none. A required key: see {@link TurnPolicyDeps.reviewer}. */
+  readonly reviewer: TurnPolicyDeps['reviewer'];
+  /** Called when the reviewer's approval let a command run, so its row can say so (see {@link TurnPolicyDeps.onReviewed}). */
+  readonly onReviewed?: TurnPolicyDeps['onReviewed'];
   /** Where a note for the person goes (a notice such as a paused verify kind). */
   readonly notify?: (message: string) => void;
   /** Moves the chat out of `auto` when a decision finds the acceptance gone (see {@link TurnPolicyDeps.onAutoLost}). */
@@ -182,6 +190,8 @@ export function makeChatModeEnv(opts: MakeChatModeEnvOptions): ChatModeEnv {
     ...(opts.verifyScripts === undefined ? {} : { verifyScripts: [...opts.verifyScripts] }),
     decisionLog: opts.decisionLog,
     instructionFloor: opts.instructionFloor,
+    reviewer: opts.reviewer,
+    ...(opts.onReviewed === undefined ? {} : { onReviewed: opts.onReviewed }),
     ...(opts.confinement === undefined ? {} : { confinement: opts.confinement }),
     commandCwd: opts.workspaceDir,
     commandProject: commandProjectOf(opts.workspaceDir, opts.fsPolicy),
@@ -268,6 +278,8 @@ export function applyChatMode(
     commandProject: env.commandProject,
     commandPaths: env.commandPaths,
     instructionFloor: env.instructionFloor,
+    reviewer: env.reviewer,
+    ...(env.onReviewed === undefined ? {} : { onReviewed: env.onReviewed }),
     ...(env.notify === undefined ? {} : { notify: env.notify }),
     ...(env.onAutoLost === undefined ? {} : { onAutoLost: env.onAutoLost }),
     canAsk: interactive, // no TTY / no approver ⇒ the governed tools are hidden, as in plan

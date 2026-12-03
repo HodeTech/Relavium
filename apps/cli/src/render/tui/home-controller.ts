@@ -1,6 +1,7 @@
 import {
   NoteDraftMarkers,
   hasLossyNoteInput,
+  isUnmarkedBulkInput,
   oversizedNotePaste,
   type SubmittedNoteSource,
 } from '../../notes/quote-sources.js';
@@ -2527,6 +2528,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         // session continues the SAME sessionId (its persister adopted the row at build time).
         tearingDown = old;
         const carried = carryPausedQueue(old.store, next.store);
+        // What the reviewer remembers of the conversation continues under the new model (ADR-0158 section 11).
+        next.store.reviewerState.adopt(old.store.reviewerState);
         const td = old.teardown();
         activeTeardown = td;
         void boundTeardown(td)
@@ -4756,7 +4759,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       case 'backspace':
       case 'newline':
       case 'kill': {
-        if (action.kind === 'append' && hasLossyNoteInput(raw, action.char))
+        if (
+          action.kind === 'append' &&
+          (hasLossyNoteInput(raw, action.char) || isUnmarkedBulkInput(raw))
+        )
           noteEvidenceIneligible = true;
         const next = applyEditorAction(state.input, action);
         if (next === state.input) return; // a no-op edit must not reset the history draft or re-render
@@ -5002,7 +5008,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         // applyEditorAction — the Home prompt is a first-class line editor too (2.5.D step 2). A NO-OP motion (a
         // cursor key at a boundary — applyEditorAction returns the SAME reference) must not clear a visible notice
         // the person is reading; only a real change does (the first real edit means the user has moved on).
-        if (action.kind === 'append' && hasLossyNoteInput(input, action.char))
+        if (
+          action.kind === 'append' &&
+          (hasLossyNoteInput(input, action.char) || isUnmarkedBulkInput(input))
+        )
           noteEvidenceIneligible = true;
         const next = applyEditorAction(state.input, action);
         if (next === state.input) return;

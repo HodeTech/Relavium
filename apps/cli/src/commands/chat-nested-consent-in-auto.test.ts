@@ -432,6 +432,7 @@ describe('a turn that never sent', () => {
               {
                 signal: new AbortController().signal,
                 noteSources: [],
+                typedSources: [],
                 begin: () => false,
                 commit: () => true,
                 refuse: () => undefined,
@@ -507,6 +508,7 @@ describe('a turn that never sent', () => {
               {
                 signal: withdrawn.signal,
                 noteSources: [],
+                typedSources: [],
                 begin: () => true,
                 commit: () => true,
                 refuse: () => undefined,

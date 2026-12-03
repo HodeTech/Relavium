@@ -3,6 +3,7 @@ import { scrubSecrets } from '@relavium/llm/scrub-secrets';
 import type { ApprovalDecisionRecord } from '@relavium/shared';
 
 import type { SessionCommandApproval } from '../chat/chat-mode.js';
+import type { ReviewerFacts } from '../chat/reviewer-surfaces.js';
 import type { SessionApprovalDecisions } from '../chat/approval-decision-log.js';
 import { cardScopePhrase } from '../render/tui/tool-review-card.js';
 
@@ -43,6 +44,8 @@ export interface PermissionsDeps {
    */
   readonly allowlist?: (() => RepoAllowlistSource) | undefined;
   readonly decisions?: Pick<SessionApprovalDecisions, 'recent' | 'dropped'>;
+  /** This chat's reviewer, read when the popup opens and after a withdrawal; `undefined` result while it is `off` (ADR-0158 section 12). */
+  readonly reviewer?: () => ReviewerFacts | undefined;
 }
 
 /** A command approved for this session as the sheet lists it: held by its exact argv, shown scrubbed. */
@@ -118,6 +121,8 @@ export interface PermissionsSnapshot {
   readonly allowlist?: RepoAllowlist | undefined;
   readonly kindGrant?: KindGrantRow;
   readonly toolGrants?: readonly ToolGrantRow[];
+  /** The reviewer's state, while it is `shadow` or `on`: absent while it is `off`, so the popup says nothing of it. */
+  readonly reviewer?: ReviewerFacts;
   readonly decisions?: {
     readonly rows: readonly ApprovalDecisionRecord[];
     readonly total: number;
@@ -164,8 +169,10 @@ export function readPermissions(deps: PermissionsDeps): PermissionsSnapshot {
   );
   const verify = deps.session?.verifyKind?.();
   const tools = deps.session?.alwaysTools?.();
+  const reviewer = deps.reviewer?.();
   return {
     session,
+    ...(reviewer === undefined ? {} : { reviewer }),
     ...(deps.allowlist === undefined ? {} : { allowlist: readAllowlist(deps.allowlist) }),
     ...(verify === undefined || verify === 'none'
       ? {}

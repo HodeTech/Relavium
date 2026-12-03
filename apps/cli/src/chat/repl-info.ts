@@ -52,6 +52,8 @@ export interface CostPresentation {
   readonly notesTokens?: number;
   readonly memoryNone?: boolean;
   readonly longCacheTtlRequested?: boolean;
+  /** The reviewer's line (ADR-0158 section 12), built by the host from counts: absent while it is off or has made no call. */
+  readonly reviewerLine?: string;
 }
 
 function percentOf(part: number, whole: number): string {
@@ -101,6 +103,7 @@ function costContextLines(rows: readonly SessionCostRow[], opts: CostPresentatio
         `Notes: ~${opts.notesTokens} of ~${totalTokens} tok in the last request (${percentOf(opts.notesTokens, totalTokens)}%)`,
       );
   }
+  if (opts.reviewerLine !== undefined) lines.push(opts.reviewerLine);
   return lines;
 }
 

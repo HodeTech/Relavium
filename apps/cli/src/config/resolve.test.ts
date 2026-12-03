@@ -32,6 +32,9 @@ describe('resolveConfig', () => {
         strictCostCap: false, // ADR-0071 §K7: default off — the cost cap degrades to allow on an unpriced model
         allowedCommands: undefined,
         allowedCommandGlobs: undefined,
+        defaultModelSource: 'none',
+        // ADR-0158 §9: off unless the operator turned it on; a missing key takes its default here, in code.
+        reviewer: { mode: 'off', model: 'session', timeoutMs: 8_000, maxCalls: 50 },
       },
       instructions: {
         enabled: true,

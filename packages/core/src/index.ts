@@ -342,6 +342,9 @@ export type {
   CompactionResult,
   MemoryPolicyRefusal,
   TrimResult,
+  // One tool-less auxiliary model call made through the session's own accounted path (the reviewer, ADR-0158 section 10).
+  AuxiliaryRequestInput,
+  AuxiliaryRequestResult,
 } from './engine/agent-session.js';
 // Session checkpoint/resume (1.Y) — reconstruct the in-flight state from a persisted transcript (1.X) so a
 // session continues after a restart; the host loads via the @relavium/db SessionStore and hands the result
@@ -584,3 +587,6 @@ export {
   type SkillCatalog,
   type SkillCatalogEntry,
 } from './skills/catalog.js';
+
+// The reviewer's pure modules (ADR-0158 section 11): the gate, the fit grammar, the frame, the parser and the request parameters.
+export * from './reviewer/index.js';

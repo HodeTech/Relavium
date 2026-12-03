@@ -12,9 +12,11 @@ import type {
 import { receiptLabel } from '@relavium/core';
 import {
   CHAT_MODES,
+  quoteCommandLine,
   type AbortSignalLike,
   type ApprovalDecisionRecord,
   type ApprovalDecisionScope,
+  type ApprovalReviewerOutcome,
   type ChatMode,
 } from '@relavium/shared';
 
@@ -28,10 +30,10 @@ import {
   DEFAULT_VERIFY_SCRIPTS,
   type CommandClassification,
   type CommandProject,
-  type CommandStop,
 } from './command-classifier.js';
 import { MODE_EFFECT } from './mode-effects.js';
-import { unattendedStopWords, type ApprovalWhy } from './approval-why.js';
+import { STOP_WHY, unattendedStopWords, type ApprovalWhy } from './approval-why.js';
+import type { ReviewerPort, ReviewerQuestion, ShadowHandle } from './reviewer-port.js';
 
 export { CHAT_MODES } from '@relavium/shared';
 export type { ChatMode } from '@relavium/shared';
@@ -160,6 +162,8 @@ interface DecisionTrace {
   answeredAt: number | undefined;
   readonly mode: ChatMode;
   readonly classification: CommandClassification | undefined;
+  /** What the optional reviewer did about this command, for the decision row (ADR-0158 section 7); absent when it was not consulted. */
+  reviewer: ApprovalReviewerOutcome | undefined;
 }
 
 async function promptDecision(
@@ -177,13 +181,23 @@ async function promptDecision(
     actsAlone(trace, deps) && deps.canAsk === false ? unattendedStopWords(why) : undefined;
   if (words !== undefined)
     return { outcome: 'reject', reason: words, denialClass: 'unavailable', unattendedStop: true };
-  const answer = await deps.prompt(request, cacheable, signal, live, facts, {
-    why,
-    onShown: () => {
-      if (trace.shownAt === undefined) trace.shownAt = performance.now();
-    },
-  });
+  let answer: ApprovalAnswer;
+  try {
+    answer = await deps.prompt(request, cacheable, signal, live, facts, {
+      why,
+      onShown: () => {
+        if (trace.shownAt === undefined) trace.shownAt = performance.now();
+      },
+    });
+  } catch (error) {
+    // `Esc` or `Ctrl+C` at a card stops the turn: the person's words so far are spent, as for a plain refusal.
+    deps.reviewer?.personRejected(commandArgv(request));
+    throw error;
+  }
   if (trace.shownAt !== undefined) trace.answeredAt = performance.now();
+  // A person's refusal at any card (`Ctrl+N`, `Ctrl+R`) closes the reviewer's window for this turn and remembers a command's argv as denied.
+  if (answer.outcome === 'reject' && (answer.denialClass ?? 'user') === 'user')
+    deps.reviewer?.personRejected(commandArgv(request));
   return answer;
 }
 
@@ -196,13 +210,6 @@ function actsAlone(trace: DecisionTrace, deps: TurnPolicyDeps): boolean {
 function modeWhy(mode: ChatMode): ApprovalWhy {
   return mode === 'accept-edits' ? 'mode_accept_edits' : 'mode_ask';
 }
-
-const STOP_WHY: Readonly<Record<CommandStop, ApprovalWhy>> = {
-  privilege: 'stop_privilege',
-  remote: 'stop_remote',
-  outside: 'stop_outside',
-  discard: 'stop_discard',
-};
 
 function basicWhy(
   trace: DecisionTrace,
@@ -438,6 +445,14 @@ export interface TurnPolicyDeps {
   readonly commandPaths: DisplayPathRoots | undefined;
   readonly decisionLog: ApprovalDecisionLog | undefined;
   readonly instructionFloor: InstructionWriteFloor | undefined;
+  /**
+   * The optional second model that may approve a reviewable hard stop of an interactive `auto` chat, and never refuse or grant (ADR-0158). A REQUIRED
+   * key, `undefined` when the host has none (the reviewer is off, or this is the one-shot `agent run` or the print path): a host that forgot it would
+   * silently never consult it, with nothing to say so, so each host says it.
+   */
+  readonly reviewer: ReviewerPort | undefined;
+  /** Called with the call's id when the reviewer's approval let a command run: its row then ends `· reviewed`. */
+  readonly onReviewed?: (callId: string) => void;
   /** Where a note for the person goes (a notice such as a paused verify kind). Never given a command. */
   readonly notify?: (message: string) => void;
   /**
@@ -678,6 +693,92 @@ async function autoCommand(
   };
 }
 
+/** What the reviewer did before the card: nothing, a verdict that stands, a verdict that did not approve, or a shadow call running beside the card. */
+type ReviewerAsked =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'approve' }
+  | { readonly kind: 'not_approved' }
+  | { readonly kind: 'shadow'; readonly handle: ShadowHandle };
+
+/**
+ * Consult the optional reviewer for this command, when the conditions the hook itself can read hold (the full gate runs inside the port). An approval is
+ * recorded as the reviewer's, never as a person's answer: `reviewer_pass`, no latency, no remembered grant (ADR-0158 section 8). Every other outcome
+ * is the ordinary card, and a consulted-but-not-approved one says so.
+ */
+function askReviewer(
+  request: ToolApprovalRequest,
+  argv: readonly string[],
+  classification: CommandClassification,
+  deps: TurnPolicyDeps,
+  trace: DecisionTrace,
+  cwd: string,
+  instructionPath: boolean,
+  context: {
+    readonly signal: AbortSignalLike | undefined;
+    readonly live: ToolApprovalLiveContext | undefined;
+  },
+): ReviewerAsked | Promise<ReviewerAsked> {
+  const reviewer = deps.reviewer;
+  const { signal, live } = context;
+  if (
+    reviewer === undefined ||
+    !actsAlone(trace, deps) ||
+    deps.canAsk === false ||
+    live?.preview.kind === 'saved-result' ||
+    classification.stop === undefined ||
+    // Admin rights are never put to the reviewer (ADR-0158 section 3): the port's gate says so too, and this is the first of the two.
+    classification.stop === 'privilege' ||
+    classification.protectedPath ||
+    instructionPath
+  )
+    return { kind: 'none' };
+  const facts = () => ({
+    stop: commandClassification(request, argv, deps).stop,
+    protectedPath: commandClassification(request, argv, deps).protectedPath,
+    instructionPath: deps.instructionFloor?.namesCommand(argv, cwd, signal) === true,
+  });
+  const question: ReviewerQuestion = {
+    argv,
+    preview: request.preview.command ?? '',
+    // The preview is the whole command when nothing was masked or shortened: it is exactly the argv, quoted.
+    previewIsWhole: request.preview.command === quoteCommandLine(argv),
+    executableTrusted: request.preparedCommand?.executableTrusted ?? false,
+    cwd,
+    project: deps.commandProject,
+    facts: {
+      stop: classification.stop,
+      protectedPath: classification.protectedPath,
+      instructionPath,
+    },
+  };
+  const state = {
+    chatMode: () => trace.mode,
+    acceptanceCurrent: () => deps.autoAccepted(),
+    argv: () => commandArgv(request) ?? [],
+    facts,
+  };
+  if (reviewer.mode === 'shadow') {
+    const handle = reviewer.shadow(question, state, signal);
+    return handle === undefined ? { kind: 'none' } : { kind: 'shadow', handle };
+  }
+  return (async (): Promise<ReviewerAsked> => {
+    const outcome = await reviewer.consult(question, state, signal);
+    // The person's `Esc` or `Ctrl+C` while the call ran: the turn stops as it does anywhere else.
+    if (outcome.kind === 'cancelled') throwIfAborted(signal);
+    if (outcome.kind === 'approve') {
+      trace.scope = 'reviewer_pass';
+      trace.reviewer = 'approve';
+      if (live !== undefined) deps.onReviewed?.(live.callId);
+      return { kind: 'approve' };
+    }
+    if (outcome.kind === 'not_approved') {
+      trace.reviewer = outcome.record;
+      return { kind: 'not_approved' };
+    }
+    return { kind: 'none' };
+  })();
+}
+
 /**
  * Ask the person about a command. The session cache is keyed by the exact argv, never by tool id. The card is given the facts
  * ADR-0118 §1 lists (standing, a code carrier, a protected path, the directory) and the answers it may offer, and the answer
@@ -705,6 +806,14 @@ async function askAboutCommand(
     classification.stop === undefined
   )
     return autoCommand(request, argv, classification, deps, trace, cwd, signal);
+  // The one place the reviewer is asked (ADR-0158 section 11): a reviewable hard stop of an interactive `auto` chat, immediately before its card.
+  const pending = askReviewer(request, argv, classification, deps, trace, cwd, instructionPath, {
+    signal,
+    live,
+  });
+  // A chat with no reviewer, and a command it is never asked about, go straight to the card: no tick passes first.
+  const asked = pending instanceof Promise ? await pending : pending;
+  if (asked.kind === 'approve') return { outcome: 'approve' };
   const prior =
     actsOnItsOwn || savedResult || instructionPath
       ? undefined
@@ -726,17 +835,28 @@ async function askAboutCommand(
   });
   const why = instructionPath
     ? 'instruction_file'
-    : commandWhy(trace, classification, deps.cache, savedResult);
-  const answer = await promptDecision(
-    deps,
-    trace,
-    why,
-    request,
-    facts.offers.session || facts.offers.kind !== undefined,
-    signal,
-    live,
-    facts,
-  );
+    : asked.kind === 'not_approved'
+      ? 'reviewer_abstained'
+      : commandWhy(trace, classification, deps.cache, savedResult);
+  let answer: ApprovalAnswer;
+  try {
+    answer = await promptDecision(
+      deps,
+      trace,
+      why,
+      request,
+      facts.offers.session || facts.offers.kind !== undefined,
+      signal,
+      live,
+      facts,
+    );
+  } finally {
+    // A shadow verdict that arrived before the person answered is recorded; the call is aborted and anything later is dropped.
+    if (asked.kind === 'shadow') {
+      trace.reviewer = asked.handle.peek() ?? trace.reviewer;
+      asked.handle.cancel();
+    }
+  }
   if (answer.outcome === 'reject') {
     const decision = toDecision(answer, request, deps.cache, false);
     return decision.outcome === 'reject' && classification.class === 'F'
@@ -803,6 +923,7 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       answeredAt: undefined,
       mode,
       classification: argv === undefined ? undefined : commandClassification(request, argv, deps),
+      reviewer: undefined,
     };
     let decision = await modeDecision(request, deps, trace, argv, signal, live);
     // Deciding a call can take a while (a command's confinement and its availability are looked up first). An approval `auto` gave
@@ -815,7 +936,14 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       !deps.autoAccepted()
     ) {
       deps.onAutoLost?.();
-      trace = { ...trace, scope: 'once', mode: 'ask', shownAt: undefined, answeredAt: undefined };
+      trace = {
+        ...trace,
+        scope: 'once',
+        mode: 'ask',
+        shownAt: undefined,
+        answeredAt: undefined,
+        reviewer: undefined,
+      };
       decision = await modeDecision(request, deps, trace, argv, signal, live);
     }
     if (
@@ -869,6 +997,7 @@ function recordDecision(
           trace.shownAt === undefined || trace.answeredAt === undefined
             ? null
             : Math.floor(Math.max(0, trace.answeredAt - trace.shownAt)),
+        ...(trace.reviewer === undefined ? {} : { reviewer: trace.reviewer }),
       });
     } catch {
       // A measurement port is advisory. Its failure cannot alter a settled approval.

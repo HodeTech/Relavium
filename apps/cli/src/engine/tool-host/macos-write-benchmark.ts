@@ -30,6 +30,7 @@ const policy = buildTurnPolicy('auto', {
   cache: new ApprovalCache(),
   autoAccepted: () => true,
   commandPaths: undefined,
+  reviewer: undefined,
   commandProject: { workRoot: root, authorisedRoots: [root], tempDir: undefined },
   instructionFloor: undefined,
   decisionLog: undefined,

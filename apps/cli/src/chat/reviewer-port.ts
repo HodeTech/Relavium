@@ -1,0 +1,377 @@
+/**
+ * The reviewer's port ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
+ * sections 3, 7, 8, 10 and 11): the one object `chat-mode.ts` asks, and the host side that answers it.
+ *
+ * Everything a decision rests on is computed here from plain values and the pure modules of `@relavium/core`: the gate, the frame, the request
+ * parameters, the parser and the post-verdict check. The model is only ever a source of two closed words; every failure is the ordinary card.
+ * Nothing here reads a tool result, the agent's words or repository text, and the verdict reaches no one but the hook that asked.
+ */
+import {
+  buildReviewerFrame,
+  postVerdictHolds,
+  readReviewerResponse,
+  reviewerGate,
+  type AuxiliaryRequestInput,
+  type AuxiliaryRequestResult,
+  type ReviewerTokenSource,
+} from '@relavium/core';
+import {
+  REVIEWER_BOUNDS,
+  type AbortSignalLike,
+  type ChatMode,
+  type ReviewerSettings,
+  type ReviewerSkip,
+} from '@relavium/shared';
+
+import type { CommandProject, CommandStop } from './command-classifier.js';
+import { commandReviewFacts } from './command-review-facts.js';
+import type { ReviewerModelResult } from './reviewer-model.js';
+import type { ReviewerState } from './reviewer-state.js';
+
+/** What the hook knows about the command it is deciding, as plain values. */
+export interface ReviewerQuestion {
+  readonly argv: readonly string[];
+  /** `request.preview.command`: the command as the card shows it. */
+  readonly preview: string;
+  /** Whether that preview is the whole command, unmasked (the host compares it with the argv it quotes). */
+  readonly previewIsWhole: boolean;
+  readonly executableTrusted: boolean;
+  readonly cwd: string;
+  readonly project: CommandProject;
+  readonly facts: ReviewerCommandFacts;
+}
+
+/** The classification the gate reads: computed by the classifier and read again after the verdict. */
+export interface ReviewerCommandFacts {
+  readonly stop: CommandStop | undefined;
+  readonly protectedPath: boolean;
+  readonly instructionPath: boolean;
+}
+
+/** What is read again when a verdict arrives. */
+export interface ReviewerLive {
+  readonly chatMode: () => ChatMode;
+  readonly acceptanceCurrent: () => boolean;
+  /** The argv object of the request now: the one that was judged, or not. */
+  readonly argv: () => readonly string[];
+  readonly facts: () => ReviewerCommandFacts;
+}
+
+/** The verdict of a consultation, closed. `not_approved` carries what the decision row records. */
+export type ReviewerOutcome =
+  | { readonly kind: 'skip'; readonly reason: ReviewerSkip }
+  | { readonly kind: 'approve' }
+  | { readonly kind: 'not_approved'; readonly record: 'abstain' | 'timeout' | 'error' }
+  | { readonly kind: 'cancelled' };
+
+/** A shadow call running beside the card. */
+export interface ShadowHandle {
+  /** The verdict if the call finished before the person answered; nothing otherwise. */
+  readonly peek: () => 'shadow_approve' | 'shadow_abstain' | undefined;
+  /** The person answered: the call is aborted and whatever it would have said is dropped. */
+  readonly cancel: () => void;
+}
+
+export interface ReviewerPort {
+  /** What the operator set: `on` acts, `shadow` only records. */
+  readonly mode: 'on' | 'shadow';
+  /** `on`: decide whether this command may run without a card. */
+  readonly consult: (
+    question: ReviewerQuestion,
+    live: ReviewerLive,
+    signal: AbortSignalLike | undefined,
+  ) => Promise<ReviewerOutcome>;
+  /** `shadow`: start the call beside the card, or `undefined` when the gate says no. */
+  readonly shadow: (
+    question: ReviewerQuestion,
+    live: ReviewerLive,
+    signal: AbortSignalLike | undefined,
+  ) => ShadowHandle | undefined;
+  /** A person rejected a card; `argv` is the command's when it was a command card. */
+  readonly personRejected: (argv: readonly string[] | undefined) => void;
+}
+
+/** The four closed notices and the start-of-chat one: fixed words, never a command, a verdict's text or anything a model wrote. */
+export const REVIEWER_NOTICES = {
+  startOn:
+    'Reviewer is on: a second model may approve a push, a deletion outside the project or a discard you asked for. It can be wrong · /permissions',
+  startShadow:
+    'Reviewer is in shadow: a second model reads those same stops and only records what it would do. It approves nothing · /permissions',
+  firstApproval:
+    'A command ran without asking because the reviewer approved it. The reviewer can be wrong · /permissions',
+  firstFailure: 'The reviewer could not decide, so you were asked. Nothing was approved · /doctor',
+  breaker: 'The reviewer is paused for this chat after three failures in a row · /doctor',
+} as const;
+
+export interface ReviewerHost {
+  readonly settings: ReviewerSettings;
+  /** The model check of the moment (run at build and on every reseat). */
+  readonly model: () => ReviewerModelResult;
+  /** The session now: a reseat changes it. */
+  readonly session: () => {
+    readonly runAuxiliaryRequest: (input: AuxiliaryRequestInput) => Promise<AuxiliaryRequestResult>;
+  };
+  readonly state: ReviewerState;
+  readonly personCanAnswer: () => boolean;
+  /** A message the person typed ahead is queued behind this turn. */
+  readonly typedAheadQueued: () => boolean;
+  /** The person's home folder, to expand a typed `~`; `undefined` when unknown. */
+  readonly home: string | undefined;
+  /** 128 random bits as 32 lower-case hexadecimal characters, from the platform's CSPRNG. */
+  readonly token: ReviewerTokenSource;
+  readonly notify: (text: string) => void;
+}
+
+type CallEnd =
+  | {
+      readonly kind: 'verdict';
+      readonly verdict: 'approve' | 'abstain';
+    }
+  | { readonly kind: 'timeout' }
+  | { readonly kind: 'error' }
+  | { readonly kind: 'cancelled' }
+  | { readonly kind: 'budget' };
+
+interface Call {
+  readonly done: Promise<CallEnd>;
+  readonly abort: () => void;
+}
+
+/** Build the port for a chat whose `[reviewer].mode` is `on` or `shadow`. */
+export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): ReviewerPort {
+  const { state, settings } = host;
+
+  const gate = (question: ReviewerQuestion, live: ReviewerLive) => {
+    const reading = commandReviewFacts(
+      question.argv,
+      { ...question.project, cwd: question.cwd },
+      host.home,
+    );
+    return reviewerGate({
+      mode,
+      ready: host.model().ok,
+      breakerTripped: state.breakerTripped,
+      capReached: state.capReached(settings.maxCalls),
+      chatMode: live.chatMode(),
+      acceptanceCurrent: live.acceptanceCurrent(),
+      personCanAnswer: host.personCanAnswer(),
+      stop: question.facts.stop,
+      protectedPath: question.facts.protectedPath,
+      instructionPath: question.facts.instructionPath,
+      matchedStops: reading.matchedStops,
+      carveOut: reading.carveOut,
+      fit: {
+        argv: question.argv,
+        preview: question.preview,
+        previewIsWhole: question.previewIsWhole,
+        executableTrusted: question.executableTrusted,
+        stopLayer: reading.stopLayer,
+        removedOperands: reading.removedOperands,
+        home: host.home,
+        window: state.window(),
+      },
+      typedAheadQueued: host.typedAheadQueued(),
+      argvDenied: state.argvDenied(question.argv),
+      turnRejected: state.turnRejected,
+      turnAbstained: state.turnAbstained,
+      turnApprovals: state.turnApprovals,
+      approvalsPerTurn: REVIEWER_BOUNDS.approvalsPerTurn,
+      // The budget admits the call or refuses it inside the engine entry, before any request leaves; a refusal comes back as `budget`.
+      budgetAdmits: true,
+    });
+  };
+
+  /** Start the one call. Never throws before the request is made; a fault of the money ledger propagates from `done`. */
+  const start = (
+    user: string,
+    token: string,
+    blocks: readonly string[],
+    external: AbortSignalLike | undefined,
+  ): Call | undefined => {
+    const model = host.model();
+    if (!model.ok || !state.beginCall()) return undefined;
+    const controller = new AbortController();
+    let timedOut = false;
+    const onExternalAbort = (): void => controller.abort();
+    external?.addEventListener('abort', onExternalAbort);
+    if (external?.aborted === true) controller.abort();
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, settings.timeoutMs);
+    const done = (async (): Promise<CallEnd> => {
+      try {
+        const result = await host.session().runAuxiliaryRequest({
+          prompt: 'reviewer',
+          user,
+          model: model.model,
+          maxOutputTokens: model.request.maxOutputTokens,
+          ...(model.request.temperature === undefined
+            ? {}
+            : { temperature: model.request.temperature }),
+          ...(model.request.reasoningEffort === undefined
+            ? {}
+            : { reasoningEffort: model.request.reasoningEffort }),
+          signal: controller.signal,
+        });
+        switch (result.kind) {
+          case 'budget':
+          case 'busy':
+            return { kind: 'budget' };
+          case 'failed':
+            return timedOut ? { kind: 'timeout' } : { kind: 'error' };
+          case 'cancelled':
+            return timedOut ? { kind: 'timeout' } : { kind: 'cancelled' };
+          case 'completed': {
+            state.addUsage(result.usage.input, result.usage.output);
+            // A verdict that arrives after the timeout or the cancellation counts for nothing.
+            if (timedOut) return { kind: 'timeout' };
+            if (controller.signal.aborted) return { kind: 'cancelled' };
+            const read = readReviewerResponse(
+              { stopReason: result.stopReason, content: result.content },
+              token,
+              blocks,
+            );
+            return read.kind === 'invalid'
+              ? { kind: 'error' }
+              : { kind: 'verdict', verdict: read.kind };
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+        external?.removeEventListener('abort', onExternalAbort);
+      }
+    })();
+    return { done, abort: () => controller.abort() };
+  };
+
+  const frameFor = (question: ReviewerQuestion, stop: 'remote' | 'outside' | 'discard') =>
+    buildReviewerFrame({ window: state.window(), command: question.preview, stop }, host.token);
+
+  const announce = (
+    ended: ReturnType<ReviewerState['endCall']>,
+    { approval }: { readonly approval: boolean },
+  ): void => {
+    if (approval && ended.firstApproval) host.notify(REVIEWER_NOTICES.firstApproval);
+    if (ended.tripped) host.notify(REVIEWER_NOTICES.breaker);
+    else if (ended.firstFailure) host.notify(REVIEWER_NOTICES.firstFailure);
+  };
+
+  const consult: ReviewerPort['consult'] = async (question, live, signal) => {
+    const decision = gate(question, live);
+    if (decision.kind === 'skip') return decision;
+    const frame = frameFor(question, decision.stop);
+    if (frame === undefined) return { kind: 'skip', reason: 'not_ready' };
+    const call = start(frame.message, frame.token, frame.blocks, signal);
+    if (call === undefined) return { kind: 'skip', reason: 'busy' };
+    let end: CallEnd;
+    try {
+      end = await call.done;
+    } catch (error) {
+      // A fault of the money ledger is not a reviewer failure: it propagates and the slot is freed.
+      state.releaseCall();
+      throw error;
+    }
+    if (end.kind === 'budget') {
+      state.refundCall();
+      return { kind: 'skip', reason: 'budget' };
+    }
+    if (end.kind === 'cancelled') {
+      state.releaseCall();
+      return { kind: 'cancelled' };
+    }
+    if (end.kind === 'timeout' || end.kind === 'error') {
+      announce(state.endCall(end.kind), { approval: false });
+      return { kind: 'not_approved', record: end.kind };
+    }
+    if (end.verdict === 'abstain') {
+      state.endCall('abstain');
+      return { kind: 'not_approved', record: 'abstain' };
+    }
+    // The verdict is an approval: it stands only if everything it rested on still holds (ADR-0158 section 3, after the verdict).
+    const now = live.facts();
+    const holds = postVerdictHolds(
+      {
+        chatMode: live.chatMode(),
+        acceptanceCurrent: live.acceptanceCurrent(),
+        argv: live.argv(),
+        aborted: signal?.aborted === true,
+        stillReviewable: stillReviewable(question, now, host.home),
+        argvDenied: state.argvDenied(question.argv),
+        turnRejected: state.turnRejected,
+        turnAbstained: state.turnAbstained,
+        turnApprovals: state.turnApprovals,
+        approvalsPerTurn: REVIEWER_BOUNDS.approvalsPerTurn,
+        callEnded: false,
+      },
+      question.argv,
+    );
+    if (!holds) {
+      state.endCall('abstain');
+      return { kind: 'not_approved', record: 'abstain' };
+    }
+    announce(state.endCall('approve'), { approval: true });
+    return { kind: 'approve' };
+  };
+
+  const shadow: ReviewerPort['shadow'] = (question, live, signal) => {
+    const decision = gate(question, live);
+    if (decision.kind === 'skip') return undefined;
+    const frame = frameFor(question, decision.stop);
+    if (frame === undefined) return undefined;
+    const call = start(frame.message, frame.token, frame.blocks, signal);
+    if (call === undefined) return undefined;
+    let cancelled = false;
+    let seen: 'shadow_approve' | 'shadow_abstain' | undefined;
+    void call.done
+      .then((end) => {
+        if (end.kind === 'cancelled' || end.kind === 'budget') {
+          if (end.kind === 'budget') state.refundCall();
+          else state.releaseCall();
+          return;
+        }
+        if (end.kind === 'timeout' || end.kind === 'error') {
+          announce(state.endCall('shadow_failure'), { approval: false });
+          return;
+        }
+        const verdict = end.verdict === 'approve' ? 'shadow_approve' : 'shadow_abstain';
+        state.endCall(verdict);
+        if (!cancelled) seen = verdict;
+      })
+      .catch(() => {
+        // A shadow call changes nothing; a ledger fault surfaces on the turn's own next request.
+        state.releaseCall();
+      });
+    return {
+      peek: () => seen,
+      cancel: () => {
+        cancelled = true;
+        call.abort();
+      },
+    };
+  };
+
+  return {
+    mode,
+    consult,
+    shadow,
+    personRejected: (argv) => state.personRejected(argv),
+  };
+}
+
+/** Condition 3 of the gate, read again after the verdict: the same stop, still reviewable, no protected path or instruction path, no carve-out. */
+function stillReviewable(
+  question: ReviewerQuestion,
+  now: ReviewerCommandFacts,
+  home: string | undefined,
+): boolean {
+  if (now.stop !== question.facts.stop) return false;
+  if (now.stop === undefined || now.stop === 'privilege') return false;
+  if (now.protectedPath || now.instructionPath) return false;
+  const reading = commandReviewFacts(
+    question.argv,
+    { ...question.project, cwd: question.cwd },
+    home,
+  );
+  return !reading.carveOut && reading.matchedStops === 1;
+}

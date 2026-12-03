@@ -55,6 +55,7 @@ export interface RealModeControl {
       }
     | undefined;
   readonly workspace: string;
+  readonly built: Awaited<ReturnType<typeof buildChatSession>>;
   /** What the control announced on its host's notification channel (`announce`), in order: the texts, whatever their topic. */
   readonly announced: readonly string[];
   readonly dispose: () => Promise<void>;
@@ -74,12 +75,14 @@ export async function realModeControl(options?: {
   readonly announce?: false;
   /** The operator's acceptance of `auto`'s risks (ADR-0174 §3); by default the current text is accepted, so a test of a mode change can reach `auto`. */
   readonly autoAcceptance?: AutoAcceptance;
+  /** Chat settings laid over the defaults (the reviewer's `[reviewer]` section, for one). */
+  readonly chat?: Partial<ReturnType<typeof resolveConfig>['chat']>;
 }): Promise<RealModeControl> {
   const workspace = mkdtempSync(join(tmpdir(), 'relavium-mode-control-'));
   const built = await buildChatSession({
     requestContext: 'none',
     instructions: noInstructions,
-    chat: resolveConfig({}).chat,
+    chat: { ...resolveConfig({}).chat, ...options?.chat },
     operatorHomeDir: workspace,
     outputStoreFactory: () => Promise.resolve(undefined),
     agentRef: undefined,
@@ -113,6 +116,7 @@ export async function realModeControl(options?: {
     policyPushes: () => pushes.mock.calls.length,
     policy: () => pushes.mock.calls.at(-1)?.[0],
     workspace,
+    built,
     announced,
     dispose: async () => {
       built.session.cancel();

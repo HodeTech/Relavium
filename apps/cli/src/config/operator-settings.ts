@@ -297,6 +297,7 @@ export const OTHER_OPERATOR_SETTINGS = {
   'undo.max_store_mb': 'File-only store quota',
   update_channel: 'File-only pending update-channel work',
   mcp_servers: 'File-only structured registrations',
+  reviewer: 'File-only table; Permissions shows its state (ADR-0158 §9)',
 };
 
 export function settingId(row: OperatorSetting): string {

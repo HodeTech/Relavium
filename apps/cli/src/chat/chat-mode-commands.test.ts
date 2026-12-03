@@ -54,6 +54,7 @@ function rig(
   const policy = buildTurnPolicy(mode, {
     autoAccepted: () => true,
     commandPaths: undefined,
+    reviewer: undefined,
     commandProject: TEST_COMMAND_PROJECT,
     instructionFloor: undefined,
     decisionLog: undefined,
@@ -378,6 +379,7 @@ describe('the command card: facts and offers (ADR-0118 §1)', () => {
     const policy = buildTurnPolicy(options.mode ?? 'ask', {
       autoAccepted: () => true,
       commandPaths: undefined,
+      reviewer: undefined,
       commandProject: TEST_COMMAND_PROJECT,
       instructionFloor: undefined,
       decisionLog: undefined,
@@ -506,6 +508,7 @@ describe('the command card hook: what reaches the prompt', () => {
     const policy = buildTurnPolicy('ask', {
       autoAccepted: () => true,
       commandPaths: undefined,
+      reviewer: undefined,
       commandProject: TEST_COMMAND_PROJECT,
       instructionFloor: undefined,
       decisionLog: undefined,
@@ -570,6 +573,7 @@ describe('a session approval and the protected path of the directory this chat r
     const policy = buildTurnPolicy(mode, {
       autoAccepted: () => true,
       commandPaths: undefined,
+      reviewer: undefined,
       commandProject: TEST_COMMAND_PROJECT,
       instructionFloor: undefined,
       decisionLog: undefined,

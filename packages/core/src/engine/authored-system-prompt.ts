@@ -19,6 +19,7 @@
 import type { Agent } from '@relavium/shared';
 
 import type { AgentPlanConfig } from '../run-plan.js';
+import { REVIEWER_SYSTEM_PROMPT } from '../reviewer/prompt.js';
 
 /** The planned agent vertex, whose `system_prompt_append` is the only other authored source. */
 type AgentNode = AgentPlanConfig['node'];
@@ -36,7 +37,7 @@ export type AuthoredSystemPrompt = string & { readonly [AUTHORED]: true };
  * arm taking an arbitrary string would be the escape hatch the whole design forbids, so it takes a closed
  * union of identities and resolves each to an engine-owned constant.
  */
-export type EngineAuthoredPrompt = 'compaction';
+export type EngineAuthoredPrompt = 'compaction' | 'reviewer';
 
 /** Where an authored system prompt may come from — a closed set, deliberately. */
 export type AuthoredSystemPromptSource =
@@ -65,6 +66,8 @@ const COMPACTION_SYSTEM_PROMPT =
 
 const ENGINE_PROMPTS: Readonly<Record<EngineAuthoredPrompt, string>> = {
   compaction: COMPACTION_SYSTEM_PROMPT,
+  // The reviewer's rule and worked examples (ADR-0158 section 5); the person's words, the command and the stop ride a USER message, never this field.
+  reviewer: REVIEWER_SYSTEM_PROMPT,
 };
 
 /**

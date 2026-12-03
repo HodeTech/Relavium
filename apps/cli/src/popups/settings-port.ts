@@ -104,6 +104,8 @@ export interface ChatModeMember extends StartupDefaultMember {
   /** The mode the session is in now (the status line's). */
   readonly current: () => ChatMode;
   readonly undoAvailable?: () => boolean;
+  /** The chat's reviewer is `on`: the list says so under `auto` (ADR-0158 section 12). */
+  readonly reviewerOn?: () => boolean;
   /**
    * Apply `mode` to THIS chat through the session's one mode setter (`ChatModeControl.onModeChange`): it records the change, refuses a
    * widening whose record could not be written, and says what it did on the host's channel itself (a change into `accept-edits` or `auto`,

@@ -39,6 +39,7 @@ async function reasonFor(mode: ChatMode, request: ToolApprovalRequest) {
   const policy = buildTurnPolicy(mode, {
     autoAccepted: () => true,
     commandPaths: undefined,
+    reviewer: undefined,
     commandProject: PROJECT,
     instructionFloor: undefined,
     decisionLog: undefined,

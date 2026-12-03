@@ -8,5 +8,7 @@ export interface ToolDisplay {
   readonly stats?: ToolFileDiff['stats'];
   readonly document?: ReviewDocument;
   readonly summary?: string;
+  /** The reviewer approved this command in place of a card (ADR-0158 section 10): the row says so. */
+  readonly reviewed?: true;
   readonly undoUncovered?: Extract<UndoCoverage, { state: 'uncovered' }>['reason'];
 }

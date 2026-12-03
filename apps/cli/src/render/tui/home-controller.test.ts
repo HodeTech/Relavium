@@ -2813,4 +2813,40 @@ describe('the lines the controller writes into a chat itself follow `plainGlyphs
     expect(call?.[1]).toBe('modelSwitch');
     await c.teardownActive();
   });
+
+  it('a reseat continues the conversation, so what the reviewer remembers of it moves to the new session (ADR-0158 §11)', async () => {
+    const sessionA = makeSession({ sessionId: 'sess-A', onSetEffort: vi.fn() });
+    sessionA.session.store.reviewerState.beginTurn(['push my branch']);
+    const sessionB = makeSession({ sessionId: 'sess-A' });
+    expect(sessionB.session.store.reviewerState.window(), 'the new store starts empty').toEqual([]);
+    const { port } = makeModelsPort({
+      entries: [pickerEntry({ modelId: 'claude-opus-4-8', provider: 'anthropic' })],
+    });
+    let opened: SettingsPort | undefined;
+    const c = createHomeController({
+      startChat: () =>
+        Promise.resolve({
+          ...sessionA.session,
+          settings: { surface: 'home-chat', announce: vi.fn() },
+        }),
+      reseatChat: () => Promise.resolve(sessionB.session),
+      models: port,
+      openSettings: ({ chat }) => {
+        opened = chat;
+      },
+      homeStore,
+      onExit: vi.fn(),
+      onError: vi.fn(),
+    });
+    type(c, 'hi');
+    c.handleKey('', ENTER);
+    await flush();
+    c.handleKey('/', {});
+    type(c, 'models');
+    c.handleKey('', ENTER);
+    opened?.models?.switchModel?.({ modelId: 'claude-opus-4-8', provider: 'anthropic' });
+    await flush();
+    expect(sessionB.session.store.reviewerState.window()).toEqual(['push my branch']);
+    await c.teardownActive();
+  });
 });

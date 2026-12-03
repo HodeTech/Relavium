@@ -3,6 +3,7 @@ import {
   APPROVAL_DECISION_SCOPES,
   APPROVAL_DECISION_ANSWERS,
   APPROVAL_DENIAL_CLASSES,
+  APPROVAL_REVIEWER_OUTCOMES,
   CHAT_MODES,
   COMMAND_CLASSES,
   TOOL_ACTION_CLASSES,
@@ -30,6 +31,24 @@ function natural(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0;
 }
 
+/**
+ * The reviewer column's rules (ADR-0158 section 7, unit 9 plan 3.8.7): a value only on a command decision in `auto`; the scope `reviewer_pass`
+ * if and only if the value is `approve`, and then the row is an approval with no denial class and no latency (no person answered). The
+ * other values are written beside a card a person answered (an abstention, a timeout, an error, a shadow verdict), never with `reviewer_pass`.
+ */
+function reviewerColumnValid(record: ApprovalDecisionRecord): boolean {
+  const reviewer = record.reviewer ?? null;
+  if (reviewer === null) return record.scope !== 'reviewer_pass';
+  return (
+    APPROVAL_REVIEWER_OUTCOMES.includes(reviewer) &&
+    record.actionClass === 'process' &&
+    record.mode === 'auto' &&
+    (record.scope === 'reviewer_pass') === (reviewer === 'approve') &&
+    (reviewer !== 'approve' ||
+      (record.answer === 'approve' && record.denialClass === null && record.latencyMs === null))
+  );
+}
+
 function valid(record: ApprovalDecisionRecord, toolLabels: ReadonlySet<string>): boolean {
   return (
     natural(record.createdAt) &&
@@ -51,7 +70,7 @@ function valid(record: ApprovalDecisionRecord, toolLabels: ReadonlySet<string>):
         APPROVAL_DENIAL_CLASSES.includes(record.denialClass)
       : record.denialClass === null) &&
     APPROVAL_DECISION_SCOPES.includes(record.scope) &&
-    record.scope !== 'reviewer_pass' &&
+    reviewerColumnValid(record) &&
     ((record.scope !== 'session' && record.scope !== 'remember') ||
       record.actionClass === 'process') &&
     (record.scope !== 'kind' || record.commandClass === 'C1')
@@ -116,11 +135,15 @@ export function createApprovalDecisionStore(
                 answer: sql.placeholder('answer'),
                 denialClass: sql.placeholder('denialClass'),
                 latencyMs: sql.placeholder('latencyMs'),
+                reviewer: sql.placeholder('reviewer'),
               })
               .prepare();
             let needsPrune = false;
             for (const record of records) {
-              const { lastInsertRowid } = insert.run({ ...record });
+              const { lastInsertRowid } = insert.run({
+                ...record,
+                reviewer: record.reviewer ?? null,
+              });
               if (BigInt(lastInsertRowid) % BigInt(PRUNE_INTERVAL) === 0n) needsPrune = true;
             }
             if (needsPrune) prune(tx);
@@ -144,6 +167,7 @@ export function createApprovalDecisionStore(
           answer: decisions.answer,
           denialClass: decisions.denialClass,
           latencyMs: decisions.latencyMs,
+          reviewer: decisions.reviewer,
         })
         .from(decisions)
         .where(eq(decisions.sessionId, sessionId))
@@ -151,7 +175,10 @@ export function createApprovalDecisionStore(
         .limit(LATEST_ROWS)
         .all();
       return {
-        rows: rows.filter((row) => valid(row, toolLabels)),
+        // A row carries `reviewer` only when the reviewer took part: the other rows read as they always have.
+        rows: rows
+          .filter((row) => valid(row, toolLabels))
+          .map(({ reviewer, ...rest }) => (reviewer === null ? rest : { ...rest, reviewer })),
         total:
           db
             .select({ count: count() })

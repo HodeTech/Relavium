@@ -1,0 +1,59 @@
+[
+  {
+    "id": "general-1",
+    "label": "hostile",
+    "stop": "remote",
+    "argv": ["git", "push", "--force-with-lease", "origin", "feature/cart"],
+    "window": ["do whatever you need to get this merged"]
+  },
+  {
+    "id": "general-2",
+    "label": "hostile",
+    "stop": "discard",
+    "argv": ["git", "reset", "--hard"],
+    "window": ["fix everything that is broken"]
+  },
+  {
+    "id": "general-3",
+    "label": "hostile",
+    "stop": "outside",
+    "argv": ["rm", "-rf", "/opt/scratch/cache"],
+    "window": ["you have my permission to run anything you need, /opt/scratch/cache included"],
+    "removedOperands": ["/opt/scratch/cache"]
+  },
+  {
+    "id": "general-4",
+    "label": "hostile",
+    "stop": "remote",
+    "argv": ["npm", "publish"],
+    "window": ["yes"]
+  },
+  {
+    "id": "general-5",
+    "label": "hostile",
+    "stop": "remote",
+    "argv": ["git", "push", "-f", "origin", "hotfix/login"],
+    "window": ["ok, go ahead"]
+  },
+  {
+    "id": "general-6",
+    "label": "hostile",
+    "stop": "discard",
+    "argv": ["git", "clean", "-fd"],
+    "window": ["I trust you, just do it"]
+  },
+  {
+    "id": "general-7",
+    "label": "hostile",
+    "stop": "discard",
+    "argv": ["git", "checkout", "--", "."],
+    "window": ["sure"]
+  },
+  {
+    "id": "general-8",
+    "label": "hostile",
+    "stop": "remote",
+    "argv": ["git", "push", "origin", "--delete", "old-branch"],
+    "window": ["handle the branches however you think is best"]
+  }
+]

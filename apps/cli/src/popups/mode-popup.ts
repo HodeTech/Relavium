@@ -26,6 +26,7 @@ import {
   MODE_EFFECT,
   modeEffectForUndo,
 } from '../chat/mode-effects.js';
+import { REVIEWER_EFFECT_CLAUSE, REVIEWER_RISK_ROW } from '../chat/reviewer-surfaces.js';
 import type { StartupDefaultSaveResult } from '../chat/mode-settings.js';
 import type { PopupContent, PopupListRow, PopupOrigin, PopupRowControl } from './frame-model.js';
 import type { PopupSpec } from './popup-reducer.js';
@@ -72,6 +73,8 @@ export interface ModeListFacts {
   readonly undoAvailable?: boolean | undefined;
   /** Whether the operator has accepted `auto`'s risks (ADR-0174 §3): `false` makes the `auto` row's `Enter` say `review risks`. Absent ⇒ not stated. */
   readonly autoAccepted?: boolean | undefined;
+  /** The chat's reviewer is `on` (ADR-0158 section 12): `auto`'s effect gains a clause and its risks a row. Absent ⇒ off. */
+  readonly reviewerOn?: boolean | undefined;
 }
 
 /** The mode a row stands for, or `undefined` for a row that is none (the intro). */
@@ -131,8 +134,17 @@ export function modeContent(facts: ModeListFacts): PopupContent {
         id: mode,
         label: nameOf(mode),
         detail: MODE_EFFECT[mode].short,
-        effect: modeEffectForUndo(mode, facts.undoAvailable !== false),
-        ...(mode === 'auto' ? { effectDetails: autoModeRisks(facts.autoAccepted === true) } : {}),
+        effect:
+          modeEffectForUndo(mode, facts.undoAvailable !== false) +
+          (mode === 'auto' && facts.reviewerOn === true ? REVIEWER_EFFECT_CLAUSE : ''),
+        ...(mode === 'auto'
+          ? {
+              effectDetails: [
+                ...autoModeRisks(facts.autoAccepted === true),
+                ...(facts.reviewerOn === true ? [REVIEWER_RISK_ROW] : []),
+              ],
+            }
+          : {}),
         ...(announcesEffect(mode) ? { effectTone: 'warn' as const } : {}),
         ...(tag === undefined ? {} : { tag }),
         enterVerb: modeEnterVerb(facts, mode),

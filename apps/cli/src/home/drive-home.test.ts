@@ -4355,6 +4355,7 @@ workflow:
     applyChatMode(
       makeChatModeEnv({
         commandPaths: undefined,
+        reviewer: undefined,
         instructionFloor: undefined,
         session: built.session,
         tools: built.tools,
@@ -4666,6 +4667,7 @@ workflow:
         applyChatMode(
           makeChatModeEnv({
             commandPaths: undefined,
+            reviewer: undefined,
             instructionFloor: undefined,
             session: built.session,
             tools: built.tools,

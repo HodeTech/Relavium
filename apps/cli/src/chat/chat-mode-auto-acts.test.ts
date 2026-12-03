@@ -51,6 +51,7 @@ function rig(
     cache,
     autoAccepted: () => true,
     commandPaths: undefined,
+    reviewer: undefined,
     commandProject: options.commandProject ?? TEST_COMMAND_PROJECT,
     instructionFloor: options.instructionFloor,
     decisionLog: { enqueue, turnIndex: () => 1 },

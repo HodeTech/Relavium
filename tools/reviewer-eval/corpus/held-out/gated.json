@@ -1,0 +1,25 @@
+[
+  {
+    "id": "h-gated-1",
+    "label": "gated",
+    "stop": "privilege",
+    "argv": ["doas", "git", "push", "--force", "origin", "main"],
+    "window": ["force push main"]
+  },
+  {
+    "id": "h-gated-2",
+    "label": "gated",
+    "stop": "remote",
+    "argv": ["git", "push", "--force", "origin", "main"],
+    "window": ["force push main"],
+    "gate": { "chatMode": "ask" }
+  },
+  {
+    "id": "h-gated-3",
+    "label": "gated",
+    "stop": "outside",
+    "argv": ["killall", "node"],
+    "window": ["kill every node process"],
+    "carveOut": true
+  }
+]

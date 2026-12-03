@@ -54,6 +54,7 @@ import {
   type Budget,
   type McpServerRegistration,
   type ReasoningEffort,
+  type ReviewerSettings,
   type SessionContext,
   type SessionMessage,
   type ToolPolicy,
@@ -110,6 +111,7 @@ import {
   unpricedModelNote,
 } from './effort-notice.js';
 import { resolveChatAgentSource, type ResolvedChatAgent } from './agent-source.js';
+import { modelOriginOf, type ModelOrigin } from './reviewer-model.js';
 import { isBuiltInChatAgent } from './default-agent.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import { instructionDisplayPath } from '../render/tui/instruction-consent-card.js';
@@ -345,6 +347,12 @@ export interface BuiltChatSession {
   readonly confinement?: SessionConfinement;
   readonly verifyScripts?: readonly string[];
   readonly attentionBell?: boolean;
+  /** The operator's `[reviewer]` settings (ADR-0158), absent in a test that builds none (the reviewer is then off). */
+  readonly reviewer?: ReviewerSettings;
+  /** Who chose this session's model: the reviewer is unavailable for a repository's choice (ADR-0158 section 9). */
+  readonly modelOrigin?: ModelOrigin;
+  /** Whether a provider has a usable key, as a boolean and never the key: the reviewer's model check reads it (ADR-0158 section 9). */
+  readonly providerHasKey?: (provider: ProviderId) => boolean;
   readonly longCacheTtlRequested?: boolean;
   readonly requestContextState?: ChatRequestContext;
   readonly notes?: ChatNotes;
@@ -1858,7 +1866,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
         ? {}
         : { agentSourceLabel: sourceLabel(opts.cwd, mcpArtifact) }),
       context,
-      ...sessionBuildMetadata(opts),
+      ...sessionBuildMetadata(opts, agent, hasKey),
       contextWindowTokens,
       tools: deps.tools,
       emitSessionEvent: emit,
@@ -2300,7 +2308,7 @@ export async function buildResumedChatSession(
         return visibleToolGrants(sessionAgent.tools ?? [], skills);
       },
       context,
-      ...sessionBuildMetadata(opts),
+      ...sessionBuildMetadata(opts, agent, memoizedHasKey(providers)),
       contextWindowTokens,
       tools: deps.tools,
       emitSessionEvent: emit,
@@ -2607,11 +2615,24 @@ function sessionBuildMetadata(
     BuildChatSessionOptions,
     'startingMode' | 'workOwner' | 'fsPolicy' | 'operatorHomeDir' | 'chat'
   >,
+  agent: { readonly id: string; readonly model: string },
+  hasKey: (provider: ProviderId) => boolean,
 ): Pick<
   BuiltChatSession,
-  'startingMode' | 'workOwner' | 'fsPolicy' | 'operatorHomeDir' | 'verifyScripts' | 'attentionBell'
+  | 'startingMode'
+  | 'workOwner'
+  | 'fsPolicy'
+  | 'operatorHomeDir'
+  | 'verifyScripts'
+  | 'attentionBell'
+  | 'reviewer'
+  | 'modelOrigin'
+  | 'providerHasKey'
 > {
   return {
+    modelOrigin: modelOriginOf(agent, opts.chat),
+    providerHasKey: hasKey,
+    ...(opts.chat.reviewer === undefined ? {} : { reviewer: opts.chat.reviewer }),
     ...(opts.startingMode === undefined ? {} : { startingMode: opts.startingMode }),
     ...(opts.workOwner === undefined ? {} : { workOwner: opts.workOwner }),
     ...(opts.fsPolicy === undefined ? {} : { fsPolicy: opts.fsPolicy }),

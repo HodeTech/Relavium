@@ -28,6 +28,7 @@ import type {
   Memory,
   AbortSignalLike,
   AgentApprovalRequestedEvent,
+  ContentPart,
   ErrorCode,
   ReasoningEffort,
   OptionalTurnLimitKey,
@@ -181,6 +182,43 @@ export interface MemoryPolicyRefusal {
   readonly memory: 'none' | 'window';
   readonly message: string;
 }
+
+/**
+ * One auxiliary request: a single, tool-less model call the HOST needs from the session's own accounted path while the session is busy (today only the
+ * optional reviewer, [ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) section 10).
+ * The prompt is named by identity, never passed as text (ADR-0081); `user` is the only dynamic input and rides a user message.
+ */
+export interface AuxiliaryRequestInput {
+  readonly prompt: 'reviewer';
+  /** The user message: framed data, never instruction. */
+  readonly user: string;
+  /** A model of the session's own provider. */
+  readonly model: string;
+  readonly maxOutputTokens: number;
+  /** Sent only where the caller knows the model accepts it. */
+  readonly temperature?: number;
+  /** `off` where the caller knows the model reasons and the catalog says it can be disabled. */
+  readonly reasoningEffort?: 'off';
+  /** The turn's abort composed with the call's own timeout: the entry arms no controller of its own. */
+  readonly signal: AbortSignalLike;
+}
+
+/**
+ * The closed result of an auxiliary request. `budget` is a refusal before any egress and `busy` means another auxiliary call of this session is in
+ * flight (never started beside it). Nothing here carries a provider message: `failed` has a secret-free reason.
+ */
+export type AuxiliaryRequestResult =
+  | {
+      readonly kind: 'completed';
+      readonly stopReason: string;
+      readonly content: readonly ContentPart[];
+      readonly text: string;
+      readonly usage: { readonly input: number; readonly output: number };
+    }
+  | { readonly kind: 'budget' }
+  | { readonly kind: 'busy' }
+  | { readonly kind: 'cancelled' }
+  | { readonly kind: 'failed'; readonly message: string };
 
 /**
  * The classified result of a {@link AgentSession.compact} (ADR-0062). `compacted` carries inspectable
@@ -723,6 +761,8 @@ export class AgentSession {
    * `session:turn_completed{stopReason:'aborted'}` and keep the session alive (→ `idle`). Cleared each turn.
    */
   #abortingTurn = false;
+  /** An auxiliary request of this session is in flight: another never starts beside it (ADR-0158 section 10). */
+  #auxiliaryInFlight = false;
   /** Monotonic counter for the synthetic `run_command` tool-call id of a `!`-shell dispatch ({@link runUserCommand}). */
   #userCommandSeq = 0;
   readonly #maxTokensEstimate: number | undefined;
@@ -1804,6 +1844,80 @@ export class AgentSession {
     }
   }
 
+  /**
+   * Make one auxiliary request ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
+   * section 10). Unlike {@link compact} it is callable WHILE a tool dispatch awaits its hook: it does not assert an idle session and does not arm
+   * the turn controller (the caller's signal is the only abort), and it never starts beside another auxiliary request of this session.
+   *
+   * It is not a copy of `compact`'s plan: it builds its OWN single entry, one attempt, no fallback chain, no authentication-error callback and no
+   * per-attempt timeout of the chain, so the person's words never go to another provider or model and a failed call is not retried. It is admitted by
+   * the session's pre-egress gate, priced and folded into the session's cost like any other spend, and announced by an ordinary `cost:updated` (the
+   * only event it forwards). It sends no tools and no history, and never touches the transcript, the pending message, the turn totals or the
+   * effect journal. After a call it awaits the shared money port like a primary call does, so what was billed is durable before the verdict is read;
+   * a ledger durability failure is NOT a reviewer failure and propagates (ADR-0074).
+   */
+  async runAuxiliaryRequest(input: AuxiliaryRequestInput): Promise<AuxiliaryRequestResult> {
+    if (this.#statusIs('cancelled') || input.signal.aborted) return { kind: 'cancelled' };
+    if (this.#auxiliaryInFlight) return { kind: 'busy' };
+    const provider = this.#deps.resolveProvider(this.#agent.provider);
+    if (provider === undefined)
+      return { kind: 'failed', message: `no provider wired for '${this.#agent.provider}'` };
+    const deps = this.#deps;
+    // The one-entry plan, one attempt: no fallback, no retry, no authentication-error callback, no per-attempt timeout of the chain (so this is
+    // NOT `#chainCapabilities()`, which carries both).
+    const capabilities: ChainCapabilities = {
+      keyFor: deps.keyFor,
+      sleep: deps.sleep,
+      ...(deps.now === undefined ? {} : { now: deps.now }),
+      ...(deps.setTimer === undefined
+        ? {}
+        : { newAbortController: deps.newAbortController, setTimer: deps.setTimer }),
+    };
+    const params: AgentTurnParams = {
+      system: authoredSystemPrompt({ kind: 'engine', prompt: input.prompt }),
+      messages: [{ role: 'user', content: [{ type: 'text', text: input.user }] }],
+      planEntries: [{ provider, model: input.model, maxAttempts: 1 }],
+      chainCapabilities: capabilities,
+      ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
+      ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
+      nodeId: this.#agentRef,
+      maxTokens: input.maxOutputTokens,
+      ...(input.temperature === undefined ? {} : { temperature: input.temperature }),
+      ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
+      // Only the cost reaches the session's accounting; nothing else a request emits is forwarded.
+      emit: (event) => {
+        if (event.type === 'cost:updated') this.#onTurnEmit(event);
+      },
+      ...(this.#deps.whenReady === undefined ? {} : { whenReady: this.#deps.whenReady }),
+      signal: input.signal,
+      registry: this.#deps.registry,
+      dispatchContext: this.#buildDispatchContext(new Set(), undefined),
+      limits: withoutCheckpoint(this.#limits),
+      ...(this.#deps.preEgress === undefined ? {} : { preEgress: this.#deps.preEgress }),
+      ...(this.#deps.resolvePrice === undefined ? {} : { resolvePrice: this.#deps.resolvePrice }),
+    };
+    this.#auxiliaryInFlight = true;
+    try {
+      const outcome = await captureAgentTurnOutcome(params);
+      // What was billed is durable before the verdict is read, exactly as a primary call's (the shared money port; ADR-0074 section 2).
+      await this.#deps.money?.join();
+      await this.#deps.flushBudgetCommitments?.();
+      if (outcome.kind === 'succeeded') {
+        const { result } = outcome;
+        return {
+          kind: 'completed',
+          stopReason: result.stopReason,
+          content: result.content,
+          text: result.text,
+          usage: result.usage,
+        };
+      }
+      return classifyAuxiliaryFailure(outcome.error, input.signal);
+    } finally {
+      this.#auxiliaryInFlight = false;
+    }
+  }
+
   /** Keep the latest proven completed exchange, following legacy context and the explicit pending user. */
   #splitFoldable(): { foldable: LlmMessage[]; kept: LlmMessage[] } | undefined {
     const pending =
@@ -2603,6 +2717,17 @@ export class AgentSession {
       ...(deps.attemptTimeoutMs === undefined ? {} : { attemptTimeoutMs: deps.attemptTimeoutMs }),
     };
   }
+}
+
+/** Map a failed auxiliary call to its closed result: a budget refusal, a cancellation, or a secret-free reason. */
+function classifyAuxiliaryFailure(error: unknown, signal: AbortSignalLike): AuxiliaryRequestResult {
+  // Read by the stable `code` discriminant, never by `instanceof` across a bundle seam (budget-governor.ts).
+  const code: unknown =
+    typeof error === 'object' && error !== null ? Reflect.get(error, 'code') : undefined;
+  if (code === 'budget_exceeded' || code === 'budget_paused') return { kind: 'budget' };
+  if (code === 'cancelled' || signal.aborted) return { kind: 'cancelled' };
+  if (error instanceof AgentTurnError) return { kind: 'failed', message: error.message };
+  return { kind: 'failed', message: 'the request failed' };
 }
 
 /**

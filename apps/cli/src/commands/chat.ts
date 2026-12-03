@@ -135,6 +135,12 @@ import {
 } from '../chat/chat-mode.js';
 import { applyChatMode, makeChatModeEnv } from '../chat/chat-mode-host.js';
 import {
+  createReviewerControl,
+  reviewerFactsOf,
+  type ReviewerControl,
+} from '../chat/reviewer-control.js';
+import { reviewerCostLine } from '../chat/reviewer-surfaces.js';
+import {
   AUTO_NEEDS_ACCEPTANCE_NOTICE,
   AUTO_UNREADABLE_NOTICE,
   AUTO_WITHDRAWN_NOTICE,
@@ -2014,6 +2020,8 @@ export interface ChatModeControl {
   /** The commands approved for this session (the exact-argv memory of the mode policy), for `/permissions` (ADR-0118 §2). */
   readonly commandApprovals: SessionCommandApprovals;
   readonly noteUndoWrite: () => void;
+  /** The chat's reviewer (ADR-0158): its settings, model check and state, for the surfaces and the typed-window feed. */
+  readonly reviewer: ReviewerControl;
 }
 
 /**
@@ -2102,6 +2110,10 @@ export function createChatModeControl(
     | 'confinement'
     | 'notes'
     | 'instructions'
+    | 'reviewer'
+    | 'modelOrigin'
+    | 'providerHasKey'
+    | 'operatorHomeDir'
   >,
   store: ChatStoreController,
   opts: {
@@ -2143,6 +2155,7 @@ export function createChatModeControl(
   const prompt: ApprovalPrompt = interactive
     ? store.requestApproval
     : nonInteractiveApprovalPrompt('on this non-interactive driver');
+  const reviewer = createReviewerControl({ built, store, interactive });
   const modeEnv = makeChatModeEnv({
     interactive,
     ...(built.startingMode === undefined
@@ -2153,6 +2166,10 @@ export function createChatModeControl(
     tools: built.tools,
     workspaceDir: built.context.workingDir,
     commandPaths: opts.commandPaths,
+    reviewer: reviewer.port,
+    onReviewed: (callId) => {
+      store.markReviewed(callId);
+    },
     instructionFloor: built.instructionFloor,
     ...(built.confinement === undefined ? {} : { confinement: built.confinement }),
     decisionLog: opts.decisionLog,
@@ -2248,6 +2265,7 @@ export function createChatModeControl(
     );
   }
   return {
+    reviewer,
     commandApprovals: modeEnv.cache,
     noteUndoWrite: () => {
       // In `auto` no command asks for its class: the kind is paused all the same, and the note would be false.
@@ -2439,6 +2457,7 @@ function chatModeSettings(
   startup: ChatReplDeps['readStartupDefault'],
   autoRisks: ChatReplDeps['autoRisks'],
   undoAvailable: () => boolean,
+  reviewerOn: () => boolean,
 ): SettingsMembers['mode'] {
   if (save === undefined || autoRisks === undefined) return undefined;
   return {
@@ -2449,6 +2468,7 @@ function chatModeSettings(
       return store.getSnapshot().mode;
     },
     undoAvailable,
+    reviewerOn,
     apply: (mode) => control.onModeChange(mode),
     startup: startup ?? (() => undefined),
     autoRisks,
@@ -2640,11 +2660,13 @@ export function createChatLineHandler(
   const costPresentation = (): CostPresentation => {
     const composition = built.session.lastRequestComposition?.();
     const notesTokens = built.requestContextState?.lastSentNotesTokens();
+    const reviewerLine = reviewerCostLine(modeControl.reviewer.facts());
     return {
       ...(composition === undefined ? {} : { composition }),
       ...(notesTokens === undefined ? {} : { notesTokens }),
       memoryNone: built.session.memoryPolicy?.type === 'none',
       longCacheTtlRequested: built.longCacheTtlRequested === true,
+      ...(reviewerLine === undefined ? {} : { reviewerLine }),
     };
   };
   const releaseHeldCommitments = (): ReturnType<typeof releaseHeldEstimates> =>
@@ -3231,10 +3253,15 @@ export function createChatLineHandler(
         committed = true;
         stopWatchingDispatch?.();
         showUser();
+        // A queued group is typed messages only: a skill arrives by its own slash line, never with an admission.
+        modeControl.reviewer.typedTurn(admit.typedSources);
       };
       if (admit === undefined) {
         if (source !== undefined) built.notes?.recordSubmitted(source);
+        // The reviewer reads only what the person typed: a skill's expansion is not their words, and a message that was not eligible
+        // evidence has no source at all (either one ends the words before it, ADR-0158 section 4).
         showUser();
+        modeControl.reviewer.typedTurn([skillName === undefined ? source : undefined]);
       } else {
         stopWatchingDispatch = store.observeQueuedTurn(observeDispatch);
       }
@@ -3423,6 +3450,7 @@ export function createChatLineHandler(
     onSetEffort: modeControl.onSetEffort,
     commandApprovals: modeControl.commandApprovals,
     noteUndoWrite: modeControl.noteUndoWrite,
+    reviewer: modeControl.reviewer,
     boundAgent,
     // The report popups' members (ADR-0148 §10): interactive only, where there is a popup host to open them on.
     reports: interactive
@@ -3590,13 +3618,18 @@ export function createChatLineHandler(
             deps.readStartupDefault,
             deps.autoRisks,
             () => built.undo?.describe().available === true,
+            () => modeControl.reviewer.facts()?.mode === 'on',
           ),
           // `/permissions` (ADR-0137 §2, as a popup: ADR-0148 §10): this session's approvals over the cache this chat holds, read when the popup
           // opens and again after a withdrawal; the note above them reads the mode now.
           // The session's ONE permissions port: nothing else of the handler builds one (the retired sheet's field is gone).
           permissions: {
             port: createPermissionsPort(
-              { session: modeControl.commandApprovals, decisions },
+              {
+                session: modeControl.commandApprovals,
+                decisions,
+                reviewer: modeControl.reviewer.facts,
+              },
               'chat',
             ),
             mode: () => store.getSnapshot().mode,
@@ -3806,6 +3839,7 @@ async function buildFreshChatWiring(
     agentMcpServers: built.agent.mcp_servers ?? [],
     mcpSkipped: built.mcpSkipped,
     confinement: built.confinement,
+    reviewer: () => reviewerFactsOf(built, store.reviewerState),
   });
   return {
     startingModes: deps.startingModes,
@@ -4161,6 +4195,7 @@ async function buildReseatWiring(
     agentMcpServers: resumed.agent.mcp_servers ?? [],
     mcpSkipped: resumed.mcpSkipped,
     confinement: resumed.confinement,
+    reviewer: () => reviewerFactsOf(resumed, seeded.store.reviewerState),
   });
   // The notice that opens the reseated session names the old model; it is built here, where `loaded.session.agentSnapshot` is narrowed.
   const fromModel = loaded.session.agentSnapshot.model;
@@ -5180,10 +5215,13 @@ export async function runReplLoop(
             // alt buffer would discard it (the recovery hint with the resumable session id — Step-4b-3 Opus review).
             try {
               const oldUndo = current.built.undo;
+              const oldReviewer = current.store.reviewerState;
               const hasUndo = (oldUndo?.describe().files ?? 0) > 0;
               const nextWiring = await next();
               if (oldUndo !== nextWiring.built.undo) await oldUndo?.abandonReseat();
               current = nextWiring;
+              // A `/models` reseat continues the conversation, so what the reviewer remembers of it continues (ADR-0158 section 11); a `/clear` is a new chat.
+              if (outcome.kind === 'reseat') current.store.reviewerState.adopt(oldReviewer);
               const pending = outcome.carriedQueue;
               if (pending !== undefined) {
                 if (outcome.kind === 'clear')

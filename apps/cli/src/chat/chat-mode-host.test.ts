@@ -42,6 +42,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
       workspaceDir: workspace,
       prompt,
       commandPaths: undefined,
+      reviewer: undefined,
       instructionFloor: undefined,
     });
     applyChatMode(env, 'plan');
@@ -60,6 +61,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
       workspaceDir: workspace,
       prompt,
       commandPaths: undefined,
+      reviewer: undefined,
       instructionFloor: undefined,
     });
     applyChatMode(env, 'ask');
@@ -75,6 +77,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
       workspaceDir: workspace,
       prompt,
       commandPaths: undefined,
+      reviewer: undefined,
       instructionFloor: undefined,
     });
     applyChatMode(env, 'ask');
@@ -92,6 +95,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
       workspaceDir: workspace,
       prompt,
       commandPaths: undefined,
+      reviewer: undefined,
       instructionFloor: undefined,
     });
     applyChatMode(env, 'accept-edits');
@@ -120,6 +124,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
       workspaceDir: workspace,
       prompt,
       commandPaths: undefined,
+      reviewer: undefined,
       instructionFloor: undefined,
     });
     expect(env.isProtectedTarget(req({ path: '.git/config' }))).toBe(true);
@@ -137,6 +142,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
       workspaceDir: workspace,
       prompt,
       commandPaths: undefined,
+      reviewer: undefined,
       instructionFloor: undefined,
     });
     // Exactly the collapse a whole-string scrub produces on this path: the display copy has lost its `.ssh`
@@ -157,6 +163,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
     const promptSpy = vi.fn<ApprovalPrompt>(() => Promise.resolve({ outcome: 'reject' }));
     const env = makeChatModeEnv({
       commandPaths: undefined,
+      reviewer: undefined,
       instructionFloor: undefined,
       session,
       tools: BUILTIN_TOOLS,
@@ -182,6 +189,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
     const promptSpy = vi.fn<ApprovalPrompt>(() => Promise.resolve({ outcome: 'reject' }));
     const env = makeChatModeEnv({
       commandPaths: undefined,
+      reviewer: undefined,
       instructionFloor: undefined,
       session,
       tools: BUILTIN_TOOLS,
@@ -202,6 +210,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
     const { session, policies } = fakeSession();
     const env = makeChatModeEnv({
       commandPaths: undefined,
+      reviewer: undefined,
       instructionFloor: undefined,
       session,
       tools: BUILTIN_TOOLS,
@@ -217,6 +226,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
     const stub = acceptanceStub();
     const env = makeChatModeEnv({
       commandPaths: undefined,
+      reviewer: undefined,
       instructionFloor: undefined,
       session,
       tools: BUILTIN_TOOLS,
@@ -237,6 +247,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
       const { session, policies } = fakeSession();
       const env = makeChatModeEnv({
         commandPaths: undefined,
+        reviewer: undefined,
         instructionFloor: undefined,
         session,
         tools: BUILTIN_TOOLS,

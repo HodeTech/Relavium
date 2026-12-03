@@ -1074,7 +1074,9 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
     display?.undoUncovered === undefined
       ? ''
       : ` · not undoable · ${UNDO_REASON[display.undoUncovered]}`;
-  return `${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)))} ${marks[outcome]}${target}${stats}${undo}`;
+  // A fixed word, never a command or a verdict's text: the reviewer approved this one in place of a card (ADR-0158 section 10).
+  const reviewed = display?.reviewed === true ? ' · reviewed' : '';
+  return `${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)))} ${marks[outcome]}${target}${stats}${undo}${reviewed}`;
 }
 
 function legacyToolOutcome(call: ToolCallView): NonNullable<ToolCallView['outcome']> | 'running' {

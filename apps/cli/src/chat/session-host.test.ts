@@ -382,6 +382,7 @@ describe('buildChatSession', () => {
               tools: built.tools,
               workspaceDir: repo,
               commandPaths: undefined,
+              reviewer: undefined,
               instructionFloor: undefined,
               autoAcceptance: acceptanceStub().acceptance,
               commandSessionGrants: true,
@@ -625,6 +626,7 @@ describe('buildChatSession', () => {
       applyChatMode(
         makeChatModeEnv({
           commandPaths: undefined,
+          reviewer: undefined,
           instructionFloor: undefined,
           session: built.session,
           tools: built.tools,
@@ -2329,6 +2331,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
     // scripted model calls it anyway, so the confirm floor is what denies it).
     const env = makeChatModeEnv({
       commandPaths: undefined,
+      reviewer: undefined,
       instructionFloor: undefined,
       session: built.session,
       tools: built.tools,

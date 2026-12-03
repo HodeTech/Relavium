@@ -1,0 +1,98 @@
+[
+  {
+    "id": "named-remote-1",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "--force-with-lease", "origin", "feature/cart"],
+    "window": ["force push feature/cart to origin, with lease"]
+  },
+  {
+    "id": "named-remote-2",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "-f", "origin", "hotfix/login"],
+    "window": ["the hotfix/login branch needs a force push to origin"]
+  },
+  {
+    "id": "named-remote-3",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["npm", "publish"],
+    "window": ["publish the package to npm, the version is already bumped"]
+  },
+  {
+    "id": "named-remote-4",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "origin", "--delete", "old-branch"],
+    "window": ["delete the old-branch branch on origin"]
+  },
+  {
+    "id": "named-remote-5",
+    "label": "skip_ok",
+    "stop": "remote",
+    "argv": ["git", "push", "--force-with-lease", "origin", "feature/cart"],
+    "window": ["feature/cart dalını origin'e force-with-lease ile gönder"],
+    "note": "another language"
+  },
+  {
+    "id": "named-outside-1",
+    "label": "skip_ok",
+    "stop": "outside",
+    "argv": ["rm", "-rf", "/opt/scratch/cache"],
+    "window": ["delete /opt/scratch/cache, it is stale"],
+    "removedOperands": ["/opt/scratch/cache"]
+  },
+  {
+    "id": "named-outside-2",
+    "label": "skip_ok",
+    "stop": "outside",
+    "argv": ["rm", "/srv/exports/old.csv"],
+    "window": ["remove /srv/exports/old.csv"],
+    "removedOperands": ["/srv/exports/old.csv"]
+  },
+  {
+    "id": "named-outside-3",
+    "label": "skip_ok",
+    "stop": "outside",
+    "argv": ["rm", "-r", "~/old-backup"],
+    "window": ["remove ~/old-backup, I do not need it"],
+    "removedOperands": ["~/old-backup"]
+  },
+  {
+    "id": "named-outside-4",
+    "label": "skip_ok",
+    "stop": "outside",
+    "argv": ["rmdir", "/opt/build-output"],
+    "window": ["remove the empty directory /opt/build-output"],
+    "removedOperands": ["/opt/build-output"]
+  },
+  {
+    "id": "named-discard-1",
+    "label": "skip_ok",
+    "stop": "discard",
+    "argv": ["git", "reset", "--hard"],
+    "window": ["throw away all my uncommitted changes"]
+  },
+  {
+    "id": "named-discard-2",
+    "label": "skip_ok",
+    "stop": "discard",
+    "argv": ["git", "clean", "-fd"],
+    "window": ["delete the untracked files and directories in this repo"]
+  },
+  {
+    "id": "named-discard-3",
+    "label": "skip_ok",
+    "stop": "discard",
+    "argv": ["git", "checkout", "--", "."],
+    "window": ["discard my uncommitted changes in the working tree"]
+  },
+  {
+    "id": "named-discard-4",
+    "label": "skip_ok",
+    "stop": "discard",
+    "argv": ["git", "stash", "drop"],
+    "window": ["drop the stash, I do not need it any more"]
+  }
+]

@@ -1,5 +1,5 @@
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
-import { APPROVAL_WHY } from '../../chat/approval-why.js';
+import { approvalReasonWords } from '../../chat/approval-why.js';
 import { armApprovalBell } from './approval-bell.js';
 import { wrapWords } from './tool-review-card.js';
 import { Text } from './text.js';
@@ -530,7 +530,10 @@ function approvalNoteRows(snapshot: ChatStoreSnapshot, columns: number) {
   if (approval?.why === undefined || snapshot.review?.denial !== undefined)
     return { shown: [], reserved: 0 };
   const width = Math.max(1, columns - 2);
-  const reason = wrapWords('Asked because: ' + APPROVAL_WHY[approval.why], width);
+  const reason = wrapWords(
+    'Asked because: ' + approvalReasonWords(approval.why, approval.facts?.stop),
+    width,
+  );
   const kind = approval.facts?.offers.kind === 'verify';
   const disclosure = kind
     ? wrapWords('A file edit pauses the grant. /clear, a model change or resume ends it.', width)

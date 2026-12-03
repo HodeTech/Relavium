@@ -25,6 +25,11 @@
  */
 
 import { MODE_EFFECT } from '../chat/mode-effects.js';
+import {
+  reviewerPermissionsBody,
+  reviewerPermissionsHeading,
+  type ReviewerFacts,
+} from '../chat/reviewer-surfaces.js';
 import { unavailableDetail, type ConfinementState } from '../engine/tool-host/confinement/state.js';
 import { AUTO_RISKS_VERSION, type ChatMode } from '@relavium/shared';
 
@@ -215,6 +220,17 @@ function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
   }
 }
 
+/** The reviewer's heading and its dim body, while it is `shadow` or `on` (ADR-0158 section 12); nothing while it is `off`. */
+function reviewerRows(reviewer: ReviewerFacts | undefined): PopupListRow[] {
+  if (reviewer === undefined) return [];
+  return [
+    section('reviewer', reviewerPermissionsHeading(reviewer, permissionText(reviewer.modelLabel))),
+    ...reviewerPermissionsBody(reviewer).flatMap((line, at) =>
+      sentence(`reviewer-body:${String(at)}`, line),
+    ),
+  ];
+}
+
 /** What a withdrawal said that the list alone does not show (a note, a failure), above the lists; nothing for one that was done. */
 function resultRows(result: WithdrawAnswer | undefined): PopupListRow[] {
   if (result === undefined || result.tone === 'done') return [];
@@ -333,7 +349,7 @@ export function permissionsContent(
   autoAccepted?: boolean,
 ): PopupContent {
   const entries = permissionEntries(snapshot);
-  const protection = confinementRows(confinement);
+  const protection = [...confinementRows(confinement), ...reviewerRows(snapshot.reviewer)];
   if (
     entries.length === 0 &&
     (snapshot.decisions?.rows.length ?? 0) === 0 &&
