@@ -197,19 +197,16 @@ function pathCandidates(argument: string): readonly string[] {
 }
 
 /** Where a command stands before the person answers. A command approved earlier this session never reaches a card. */
-export type CommandStanding = 'allowlisted' | 'remembered' | 'not-pre-approved';
+export type CommandStanding = 'allowlisted' | 'not-pre-approved';
 
-/** Where a command stands: the person's own grant first, then the repository's allowlist, else neither. */
-function commandStanding(remembered: boolean, commandAdmitted: boolean): CommandStanding {
-  if (remembered) return 'remembered';
+/** Where a command stands: on the repository's allowlist (which pre-approves nothing), else on no list. */
+function commandStanding(commandAdmitted: boolean): CommandStanding {
   return commandAdmitted ? 'allowlisted' : 'not-pre-approved';
 }
 
 export interface CommandOffers {
   /** `Ctrl+G`, Enter: this exact argv for the rest of this session (in memory). */
   readonly session: boolean;
-  /** `Ctrl+O`, Enter: this exact argv for this project, kept in the operator's grants file. */
-  readonly remember: boolean;
   readonly kind?: 'verify';
 }
 
@@ -233,19 +230,7 @@ type ConfinementEscalationReason = 'network' | 'elevated rights' | 'write access
 export interface CommandCardFacts {
   readonly commandClass?: CommandClassification['class'];
   readonly standing: CommandStanding;
-  /**
-   * The command is remembered but asks anyway in `auto`, because this session has approved a file write since (ADR-0118 §2): the
-   * write may have changed what it does. Only the card's standing row says so.
-   */
-  readonly filesChanged?: boolean | undefined;
-  /**
-   * The command is remembered but asks anyway in `auto`, because a file write was recorded for this project after the grant was made
-   * (ADR-0138), in this chat or an earlier one. Remember renews it.
-   */
-  readonly grantOutdated?: boolean | undefined;
-  readonly grantPending?: true;
-  readonly grantUnavailable?: true;
-  /** The command is a code carrier: its card says it runs code, and Remember is not offered. */
+  /** The command is a code carrier: its card says it runs code. */
   readonly runsCode: boolean;
   /** An argument names a protected path: its card says so and the only answer that approves is Once. */
   readonly protectedPath: boolean;
@@ -264,27 +249,16 @@ export interface CommandFactsInput {
   readonly classification?: CommandClassification;
   readonly argv: readonly string[];
   readonly commandAdmitted: boolean;
-  readonly remembered: boolean;
-  /** `auto` asks about a remembered command because this session has approved a file write. */
-  readonly filesChanged?: boolean;
-  /** The remembered grant is older than the last file write recorded for this project (ADR-0138). */
-  readonly grantOutdated?: boolean;
-  readonly grantPending?: boolean;
-  readonly grantUnavailable?: boolean;
-  /** The mode is `auto`, the only one that consults a grant: an outdated grant is only a reason the card asks there. */
-  readonly autoAsks?: boolean;
   readonly cwd: string;
   /** The roots the card shortens `cwd` against; absent ⇒ the card draws it as it is. */
   readonly paths?: DisplayPathRoots | undefined;
   /** Whether the host offers a session answer at all (a delivered saved result, a blank preview or the headless path do not). */
   readonly sessionOffered: boolean;
-  /** Whether the grants store can write a grant right now (it is usable, has room, and is not a headless surface's). */
-  readonly rememberAvailable: boolean;
 }
 
 /**
- * The facts and the answers a card offers: Once always; Session unless the command names a protected path (Once only there);
- * Remember only when the store can write, the command is not a code carrier and it names no protected path.
+ * The facts and the answers a card offers: Once always; Session unless the command names a protected path (Once only there); the verify
+ * kind for a test, lint or build command.
  */
 export function commandCardFacts(input: CommandFactsInput): CommandCardFacts {
   const runsCode = codeCarrier(input.argv) !== undefined;
@@ -295,17 +269,7 @@ export function commandCardFacts(input: CommandFactsInput): CommandCardFacts {
   const verificationOffer = input.sessionOffered && !onceOnly && commandClass === 'C1';
   return {
     ...(commandClass === undefined ? {} : { commandClass }),
-    // The person's own grant outranks the repository's allowlist on the standing row: it is the stronger fact, and the one `auto`
-    // acts on (the allowlist pre-approves nothing there).
-    standing: commandStanding(input.remembered, input.commandAdmitted),
-    filesChanged: input.filesChanged === true && input.remembered,
-    grantOutdated: input.grantOutdated === true && input.remembered && input.autoAsks === true,
-    ...(input.grantPending === true && input.remembered && input.autoAsks === true
-      ? { grantPending: true }
-      : {}),
-    ...(input.grantUnavailable === true && input.remembered && input.autoAsks === true
-      ? { grantUnavailable: true }
-      : {}),
+    standing: commandStanding(input.commandAdmitted),
     runsCode,
     protectedPath,
     cwd: input.cwd,
@@ -313,14 +277,6 @@ export function commandCardFacts(input: CommandFactsInput): CommandCardFacts {
     offers: {
       session: input.sessionOffered && !onceOnly && !verificationOffer,
       ...(verificationOffer ? { kind: 'verify' as const } : {}),
-      // Remember is for a command no grant of the person's covers: an unremembered one (a listed command included: the allowlist is the
-      // repository's say and `auto` does not run it unasked, so a grant is what the person adds) or a grant a later file write has
-      // outdated (renewing it). A grant that stands needs nothing.
-      remember:
-        input.rememberAvailable &&
-        !runsCode &&
-        !onceOnly &&
-        (!input.remembered || input.grantOutdated === true),
     },
   };
 }

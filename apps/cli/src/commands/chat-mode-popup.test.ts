@@ -46,7 +46,6 @@ import { openSettingsPopup } from '../popups/settings-session.js';
 import { createChordHistory } from '../render/tui/chord-guard.js';
 import type { ChatStoreController } from '../render/tui/chat-store.js';
 import { APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
-import type { KeychainStore } from '../secrets/keychain.js';
 import { captureIo } from '../test-support.js';
 import {
   chatCommand,
@@ -71,7 +70,6 @@ const inertTerminal = {
     suspendSelf: (): void => undefined,
   },
 } as const;
-const keychain: KeychainStore = { get: () => null, set: () => undefined, delete: () => false };
 
 /** No key flag set: what a native card is handed with the one that is. */
 const NONE: Key = {
@@ -141,7 +139,6 @@ function deps(drive: ChatDriver, interactive = true): ChatCommandDeps {
   let id = 0;
   return {
     ...inertTerminal,
-    keychain,
     io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
     global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
     providers: scriptedResolver([]),

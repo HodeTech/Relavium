@@ -1,4 +1,5 @@
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   mkdirSync,
@@ -11,15 +12,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   COMMAND_GRANTS_KEY_ACCOUNT,
+  canonicalRoot,
   commandGrantsPath,
-  createCommandGrantStore,
-  type CommandGrantStore,
 } from '../permissions/command-grants.js';
+import { grantLine } from '../permissions/command-grants.test-support.js';
 import { CliError } from '../process/cli-error.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
@@ -33,9 +33,10 @@ import {
 } from './permissions.js';
 import { buildPermissionsRevokeArgs } from './permissions-input.js';
 
-beforeAll(preparePermissionState);
-
-/** `relavium permissions list|revoke` (ADR-0118 §2): the keychain is an in-memory fake, the file system a real temp tree. */
+/**
+ * `relavium permissions list|revoke` over what an older version left behind (ADR-0118 §2; Remember is retired, ADR-0174): the
+ * keychain is an in-memory fake, the file system a real temp tree, and every entry is SEEDED, because nothing writes one any more.
+ */
 class FakeKeychain implements KeychainStore {
   readonly entries = new Map<string, string>();
   locked = false;
@@ -92,17 +93,24 @@ function deps(
   };
 }
 
-/** A grant store for `root`, sharing the fake keychain and the home: what a chat session would have written. */
-function storeFor(root: string): CommandGrantStore {
-  return createCommandGrantStore({
-    homeDir: home,
-    projectRoot: root,
-    keychain,
-    now: () => new Date('2026-11-19T12:00:00.000Z'),
-    newId: () => `grant-${String(++counter)}`,
-    findProgram: (name) =>
-      Promise.resolve(['npm', 'git', 'curl'].includes(name) ? name : undefined),
-  });
+const KEY = Buffer.alloc(32, 5);
+const REMEMBERED_AT = '2026-11-19T12:00:00.000Z';
+
+/**
+ * One entry for the project `root`, as an older version's chat would have left it: the digest key in the keychain and a grant line
+ * in the file. Its program is named only for the programs that version's PATH lookup would have found.
+ */
+function remembered(root: string, argv: readonly string[]): string {
+  const id = `grant-${String(++counter)}`;
+  const first = argv[0];
+  const program = first !== undefined && ['npm', 'git', 'curl'].includes(first) ? first : undefined;
+  keychain.entries.set(COMMAND_GRANTS_KEY_ACCOUNT, KEY.toString('base64'));
+  mkdirSync(dirname(file()), { recursive: true });
+  appendFileSync(
+    file(),
+    `\n${grantLine(KEY, canonicalRoot(root), argv, id, { ...(program === undefined ? {} : { program }), at: REMEMBERED_AT })}\n`,
+  );
+  return id;
 }
 
 function refusal(action: () => unknown): CliError {
@@ -124,11 +132,10 @@ describe('relavium permissions list', () => {
     expect(existsSync(file())).toBe(false);
   });
 
-  it('lists this project’s grants by number, program name, argument count and date, and nothing else', async () => {
-    const grants = storeFor(project);
-    await grants.remember(['npm', 'test']);
-    await grants.remember(['git', 'status', '--short']);
-    await grants.remember(['git']);
+  it('lists this project’s entries by number, program name, argument count and date, says they have no effect, and says nothing else', () => {
+    remembered(project, ['npm', 'test']);
+    remembered(project, ['git', 'status', '--short']);
+    remembered(project, ['git']);
     const run = deps();
     expect(permissionsListCommand(run.deps)).toBe(EXIT_CODES.success);
     expect(run.out()).toBe(
@@ -136,33 +143,30 @@ describe('relavium permissions list', () => {
         '  1. npm  (1 argument)  remembered 2026-11-19T12:00:00.000Z\n' +
         '  2. git  (2 arguments)  remembered 2026-11-19T12:00:00.000Z\n' +
         '  3. git  (0 arguments)  remembered 2026-11-19T12:00:00.000Z\n' +
-        'Revoke one with `relavium permissions revoke <number>`, or all of them with `relavium permissions revoke --all`.\n',
+        'They have no effect any more: no command runs unasked because of them. They are listed only so you can delete them.\n' +
+        'Revoke one with `relavium permissions revoke <number>`, or delete all of them, and the key, with `relavium permissions revoke --all`.\n',
     );
   });
 
-  it('never prints a command, an argument or a digest: a credential in an argument stays out of the listing', async () => {
+  it('never prints a command, an argument or a digest: only the label, in both forms', () => {
     const secret = 'sk-live-CANARY-0123456789';
-    await storeFor(project).remember([
-      'curl',
-      '-H',
-      `Authorization: Bearer ${secret}`,
-      'https://x',
-    ]);
-    await storeFor(project).remember([`./deploy-${secret}`, '--token', secret]);
+    remembered(project, ['curl', '-H', `Authorization: Bearer ${secret}`, 'https://x']);
+    remembered(project, [`./deploy-${secret}`, '--token', secret]);
     for (const json of [false, true]) {
       const run = deps(project, json);
       permissionsListCommand(run.deps);
       expect(run.out()).not.toContain(secret);
       expect(run.out()).not.toContain('Bearer');
       expect(run.out()).not.toContain('https://x');
+      // The file holds three keyed digests per entry; none of them is something to show.
       expect(run.out()).not.toMatch(/[0-9a-f]{64}/u);
       expect(run.out()).toContain('(unnamed program)');
     }
   });
 
-  it('shows another project’s grants nowhere: the listing is for the project it is run in', async () => {
-    await storeFor(project).remember(['npm', 'test']);
-    await storeFor(other).remember(['git', 'push']);
+  it('shows another project’s entries nowhere: the listing is for the project it is run in', () => {
+    remembered(project, ['npm', 'test']);
+    remembered(other, ['git', 'push']);
     const run = deps(other);
     permissionsListCommand(run.deps);
     expect(run.out()).toContain('git');
@@ -170,22 +174,22 @@ describe('relavium permissions list', () => {
     expect(deps(project).deps.global.cwd).toBe(project);
   });
 
-  it('keys a subdirectory of the project to the project, as the chat does', async () => {
+  it('keys a subdirectory of the project to the project, as the chat did', () => {
     mkdirSync(join(project, '.relavium'));
     const subdirectory = join(project, 'packages', 'app');
     mkdirSync(subdirectory, { recursive: true });
-    await storeFor(project).remember(['npm', 'test']);
+    remembered(project, ['npm', 'test']);
     const run = deps(subdirectory);
     permissionsListCommand(run.deps);
     expect(run.out()).toContain('1. npm');
   });
 
-  it('--json writes one record per grant with exactly the listed fields, and nothing for an empty list', async () => {
+  it('--json writes one record per entry with exactly the listed fields, and nothing for an empty list', () => {
     const empty = deps(project, true);
     expect(permissionsListCommand(empty.deps)).toBe(EXIT_CODES.success);
     expect(empty.out()).toBe('');
-    await storeFor(project).remember(['npm', 'test']);
-    await storeFor(project).remember(['git', 'status']);
+    remembered(project, ['npm', 'test']);
+    remembered(project, ['git', 'status']);
     const run = deps(project, true);
     permissionsListCommand(run.deps);
     expect(parseNdjson(run.out())).toEqual([
@@ -194,8 +198,8 @@ describe('relavium permissions list', () => {
     ]);
   });
 
-  it('a hand-edited time carrying a newline or an escape makes the file unreadable: nothing of it is ever printed', async () => {
-    await storeFor(project).remember(['npm', 'test']);
+  it('a hand-edited time carrying a newline or an escape makes the file unreadable: nothing of it is ever printed', () => {
+    remembered(project, ['npm', 'test']);
     writeFileSync(
       file(),
       readFileSync(file(), 'utf8').replace(
@@ -213,8 +217,8 @@ describe('relavium permissions list', () => {
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     'a directory that cannot be inspected is an unreadable store (exit 2), never an empty list',
-    async () => {
-      await storeFor(project).remember(['npm', 'test']);
+    () => {
+      remembered(project, ['npm', 'test']);
       chmodSync(dirname(file()), 0o000);
       try {
         const failure = refusal(() => permissionsListCommand(deps().deps));
@@ -226,8 +230,8 @@ describe('relavium permissions list', () => {
     },
   );
 
-  it('a record this installation’s key did not make is ignored and SAID so on stderr, so a reset keychain is not mistaken for an empty list', async () => {
-    await storeFor(project).remember(['npm', 'test']);
+  it('a record this installation’s key did not make is ignored and SAID so on stderr, so a reset keychain is not mistaken for an empty list', () => {
+    remembered(project, ['npm', 'test']);
     // The keychain was reset (or the file came from another machine): the record no longer verifies.
     keychain.entries.set(
       'relavium-internal:command-grants-digest-key',
@@ -245,26 +249,28 @@ describe('relavium permissions list', () => {
     expect(json.err()).toContain('were not made with this installation');
   });
 
-  it('a locked keychain is a clean exit-2 refusal that names the way out and leaks nothing', () => {
+  it('a locked keychain is a clean exit-2 refusal that says they have no effect, names the way out and leaks nothing', () => {
     keychain.locked = true;
     const failure = refusal(() => permissionsListCommand(deps().deps));
     expect(failure.exitCode).toBe(EXIT_CODES.invalidInvocation);
     expect(failure.message).toContain('keychain');
+    expect(failure.message).toContain('no effect');
     expect(failure.message).toContain('relavium permissions revoke --all');
   });
 
-  it('an unreadable file is a config error that names the file and the recovery', async () => {
-    await storeFor(project).remember(['npm', 'test']);
+  it('an unreadable file is a config error that names the file, says its entries have no effect and names the recovery', () => {
+    remembered(project, ['npm', 'test']);
     writeFileSync(file(), `${readFileSync(file(), 'utf8')}not json\n`);
     const failure = refusal(() => permissionsListCommand(deps().deps));
     expect(failure.code).toBe('config_error');
     expect(failure.exitCode).toBe(EXIT_CODES.invalidInvocation);
     expect(failure.message).toContain(file());
+    expect(failure.message).toContain('no effect');
     expect(failure.message).toContain('relavium permissions revoke --all');
   });
 
-  it('output that cannot be delivered is output_unavailable, never a silent success', async () => {
-    await storeFor(project).remember(['npm', 'test']); // an empty --json listing writes nothing, so there must be a record to lose
+  it('output that cannot be delivered is output_unavailable, never a silent success', () => {
+    remembered(project, ['npm', 'test']); // an empty --json listing writes nothing, so there must be a record to lose
     const broken: CliIo = {
       ...captureIo().io,
       writeOut: () => {
@@ -281,25 +287,28 @@ describe('relavium permissions list', () => {
 });
 
 describe('relavium permissions revoke', () => {
-  it('revokes the numbered grant: it stops matching, the others stay, and the numbers close up', async () => {
-    const grants = storeFor(project);
-    await grants.remember(['npm', 'test']);
-    await grants.remember(['git', 'status']);
+  /** What `permissions list` prints for this project, so a test can see what a revoke left. */
+  function listing(cwd = project): string {
+    const run = deps(cwd);
+    permissionsListCommand(run.deps);
+    return run.out();
+  }
+
+  it('revokes the numbered entry, says it had no effect, leaves the others, and the numbers close up', () => {
+    remembered(project, ['npm', 'test']);
+    remembered(project, ['git', 'status']);
     const run = deps();
     expect(permissionsRevokeCommand({ all: false, index: 1 }, run.deps)).toBe(EXIT_CODES.success);
     expect(run.out()).toBe(
-      'Revoked remembered command 1: npm, 1 argument. It asks again the next time it is needed; a chat that is already open keeps a session approval of it until you withdraw that row in its /permissions popup. The numbers have changed: `relavium permissions list` shows them.\n',
+      'Revoked remembered command 1: npm, 1 argument. It had no effect any more; this only deletes the entry. The numbers have changed: `relavium permissions list` shows them.\n',
     );
-    const fresh = storeFor(project);
-    expect(fresh.matches(['npm', 'test'])).toBe(false);
-    expect(fresh.matches(['git', 'status'])).toBe(true);
-    const listing = deps();
-    permissionsListCommand(listing.deps);
-    expect(listing.out()).toContain('1. git');
+    const after = listing();
+    expect(after).toContain('1. git');
+    expect(after).not.toContain('npm');
   });
 
-  it('a number that names nothing is exit 2 and changes nothing; the refusal does not echo it', async () => {
-    await storeFor(project).remember(['npm', 'test']);
+  it('a number that names nothing is exit 2 and changes nothing; the refusal does not echo it', () => {
+    remembered(project, ['npm', 'test']);
     const before = readFileSync(file(), 'utf8');
     const failure = refusal(() => permissionsRevokeCommand({ all: false, index: 2 }, deps().deps));
     expect(failure.exitCode).toBe(EXIT_CODES.invalidInvocation);
@@ -308,38 +317,38 @@ describe('relavium permissions revoke', () => {
     expect(readFileSync(file(), 'utf8')).toBe(before);
   });
 
-  it('cannot reach another project’s grant by number', async () => {
-    await storeFor(other).remember(['git', 'push']);
+  it('cannot reach another project’s entry by number', () => {
+    remembered(other, ['git', 'push']);
     const failure = refusal(() => permissionsRevokeCommand({ all: false, index: 1 }, deps().deps));
     expect(failure.exitCode).toBe(EXIT_CODES.invalidInvocation);
-    expect(storeFor(other).matches(['git', 'push'])).toBe(true);
+    expect(listing(other)).toContain('1. git');
   });
 
-  it('--all removes the file for every project, says so, and says so honestly the second time', async () => {
-    await storeFor(project).remember(['npm', 'test']);
-    await storeFor(other).remember(['git', 'push']);
+  it('--all removes the file for every project, says they had no effect, and says so honestly the second time', () => {
+    remembered(project, ['npm', 'test']);
+    remembered(other, ['git', 'push']);
     const first = deps();
     expect(permissionsRevokeCommand({ all: true }, first.deps)).toBe(EXIT_CODES.success);
     expect(first.out()).toBe(
-      'Removed every remembered command, for every project. A chat that is already open keeps the session approvals a Remember gave it until it withdraws those rows in its /permissions popup.\n',
+      'Removed every remembered command, for every project, and the key that verified them. They had no effect any more; this only deletes what was on disk.\n',
     );
     expect(existsSync(file())).toBe(false);
-    expect(storeFor(other).matches(['git', 'push'])).toBe(false);
+    expect(listing(other)).toBe('No remembered commands for this project.\n');
     const second = deps();
     permissionsRevokeCommand({ all: true }, second.deps);
     expect(second.out()).toBe('There were no remembered commands to remove.\n');
   });
 
-  it('--all works with a locked keychain and with an unreadable file: it is the recovery', async () => {
-    await storeFor(project).remember(['npm', 'test']);
+  it('--all works with a locked keychain and with an unreadable file: it is the recovery', () => {
+    remembered(project, ['npm', 'test']);
     writeFileSync(file(), `${readFileSync(file(), 'utf8')}not json\n`);
     keychain.locked = true;
     expect(permissionsRevokeCommand({ all: true }, deps().deps)).toBe(EXIT_CODES.success);
     expect(existsSync(file())).toBe(false);
   });
 
-  it('a numbered revoke with a locked keychain is a clean refusal, not a crash', async () => {
-    await storeFor(project).remember(['npm', 'test']);
+  it('a numbered revoke with a locked keychain is a clean refusal, not a crash', () => {
+    remembered(project, ['npm', 'test']);
     keychain.locked = true;
     const failure = refusal(() => permissionsRevokeCommand({ all: false, index: 1 }, deps().deps));
     expect(failure.exitCode).toBe(EXIT_CODES.invalidInvocation);
@@ -348,8 +357,8 @@ describe('relavium permissions revoke', () => {
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     '--all that cannot remove the file is a storage failure, never "no remembered commands"',
-    async () => {
-      await storeFor(project).remember(['npm', 'test']);
+    () => {
+      remembered(project, ['npm', 'test']);
       chmodSync(dirname(file()), 0o500);
       try {
         const failure = refusal(() => permissionsRevokeCommand({ all: true }, deps().deps));
@@ -364,8 +373,8 @@ describe('relavium permissions revoke', () => {
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     'a numbered revoke whose tombstone cannot be written is a storage failure (exit 1), never success and never “no such command”',
-    async () => {
-      await storeFor(project).remember(['npm', 'test']);
+    () => {
+      remembered(project, ['npm', 'test']);
       chmodSync(file(), 0o400);
       try {
         const failure = refusal(() =>
@@ -373,18 +382,15 @@ describe('relavium permissions revoke', () => {
         );
         expect(failure.code).toBe('storage_unavailable');
         expect(failure.exitCode).toBe(EXIT_CODES.workflowFailed);
-        expect(
-          storeFor(project).matches(['npm', 'test']),
-          'the grant is still live, and the exit said so',
-        ).toBe(true);
+        expect(listing(), 'the entry is still listed, and the exit said so').toContain('1. npm');
       } finally {
         chmodSync(file(), 0o600);
       }
     },
   );
 
-  it('a revoke the file has no room to record names the way out (exit 2) and changes nothing', async () => {
-    await storeFor(project).remember(['npm', 'test']);
+  it('a revoke the file has no room to record names the way out (exit 2) and changes nothing', () => {
+    remembered(project, ['npm', 'test']);
     const filler = Array.from({ length: 8191 }, (_, i) =>
       JSON.stringify({ v: 1, revoked: `filler-${String(i)}`, at: '2026-11-19T00:00:00.000Z' }),
     ).join('\n');
@@ -397,8 +403,8 @@ describe('relavium permissions revoke', () => {
     expect(readFileSync(file(), 'utf8')).toBe(before);
   });
 
-  it('--all opens no keychain and needs no project root: it works where neither can be had', async () => {
-    await storeFor(project).remember(['npm', 'test']);
+  it('--all opens no keychain and needs no project root: it works where neither can be had', () => {
+    remembered(project, ['npm', 'test']);
     const touched = vi.spyOn(keychain, 'get');
     const run = deps(project);
     // A working directory that does not exist has no project root to find; the recovery must not care.
@@ -418,15 +424,15 @@ describe('relavium permissions revoke', () => {
     expect(existsSync(file())).toBe(false);
   });
 
-  it('--all forgets the digest key as well; with a locked keychain it still works and the key stays', async () => {
-    await storeFor(project).remember(['npm', 'test']);
+  it('--all forgets the digest key as well; with a locked keychain it still works and the key stays', () => {
+    remembered(project, ['npm', 'test']);
     expect(keychain.entries.size).toBe(1);
     expect(permissionsRevokeCommand({ all: true }, deps().deps)).toBe(EXIT_CODES.success);
     expect(
       keychain.entries.size,
       'the key went with the file, so a restored copy would not verify',
     ).toBe(0);
-    await storeFor(project).remember(['npm', 'test']);
+    remembered(project, ['npm', 'test']);
     const key = keychain.entries.get(COMMAND_GRANTS_KEY_ACCOUNT);
     expect(key, 'a key exists to be kept').toBeDefined();
     keychain.locked = true;
@@ -438,7 +444,7 @@ describe('relavium permissions revoke', () => {
       'the locked keychain refused the delete: the key stays, as command-permissions.md says',
     ).toBe(key);
     expect(run.out(), 'and the command reports what it did, not the keychain failure').toMatch(
-      /^Removed every remembered command, for every project\./,
+      /^Removed every remembered command, for every project/,
     );
     expect(run.err(), 'the failure of the key is ignored, not printed').toBe('');
   });
@@ -461,8 +467,8 @@ describe('relavium permissions revoke', () => {
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     '--all removes a read-only file from a writable directory, and with no file in an unwritable directory there is nothing to remove',
-    async () => {
-      await storeFor(project).remember(['npm', 'test']);
+    () => {
+      remembered(project, ['npm', 'test']);
       chmodSync(file(), 0o400);
       expect(permissionsRevokeCommand({ all: true }, deps().deps)).toBe(EXIT_CODES.success);
       expect(existsSync(file())).toBe(false);
@@ -477,10 +483,9 @@ describe('relavium permissions revoke', () => {
     },
   );
 
-  it('the revoke confirmation names what was withdrawn, with the right plural and for a program it could not name', async () => {
-    const grants = storeFor(project);
-    await grants.remember(['npm']);
-    await grants.remember(['./deploy.sh', '--prod', '--force']);
+  it('the revoke confirmation names what was withdrawn, with the right plural and for a program it could not name', () => {
+    remembered(project, ['npm']);
+    remembered(project, ['./deploy.sh', '--prod', '--force']);
     const second = deps();
     permissionsRevokeCommand({ all: false, index: 2 }, second.deps);
     expect(second.out()).toContain(': (unnamed program), 2 arguments.');
@@ -489,8 +494,8 @@ describe('relavium permissions revoke', () => {
     expect(first.out()).toContain(': npm, 0 arguments.');
   });
 
-  it('--json answers with one record naming what was done', async () => {
-    await storeFor(project).remember(['npm', 'test']);
+  it('--json answers with one record naming what was done', () => {
+    remembered(project, ['npm', 'test']);
     const numbered = deps(project, true);
     permissionsRevokeCommand({ all: false, index: 1 }, numbered.deps);
     expect(parseNdjson(numbered.out())).toEqual([
@@ -501,8 +506,8 @@ describe('relavium permissions revoke', () => {
     expect(parseNdjson(everything.out())).toEqual([{ action: 'revoke-all', removed: true }]);
   });
 
-  it('output that cannot be delivered after a revoke is output_unavailable (the revoke itself already happened)', async () => {
-    await storeFor(project).remember(['npm', 'test']);
+  it('output that cannot be delivered after a revoke is output_unavailable (the revoke itself already happened)', () => {
+    remembered(project, ['npm', 'test']);
     const broken: CliIo = {
       ...captureIo().io,
       writeOut: () => {
@@ -514,7 +519,7 @@ describe('relavium permissions revoke', () => {
         permissionsRevokeCommand({ all: false, index: 1 }, deps(project, false, broken).deps),
       ).code,
     ).toBe('output_unavailable');
-    expect(storeFor(project).matches(['npm', 'test'])).toBe(false);
+    expect(listing()).toBe('No remembered commands for this project.\n');
   });
 });
 

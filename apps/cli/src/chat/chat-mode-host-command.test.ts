@@ -2,11 +2,11 @@ import type { ToolApprovalRequest } from '@relavium/core';
 import { describe, expect, it, vi } from 'vitest';
 
 import { applyChatMode, makeChatModeEnv } from './chat-mode-host.js';
-import type { ApprovalAnswer, ApprovalPrompt, CommandGrantsPort } from './chat-mode.js';
+import type { ApprovalAnswer, ApprovalPrompt } from './chat-mode.js';
 
 /**
- * The host glue (ADR-0118 §1): the working directory a command runs in, the "session / remember" offer and the channel a failed
- * Remember is reported on reach the turn policy that decides a command, through `makeChatModeEnv` and `applyChatMode`.
+ * The host glue (ADR-0118 §1): the working directory a command runs in, the session offer and the channel a notice is reported on
+ * reach the turn policy that decides a command, through `makeChatModeEnv` and `applyChatMode`.
  */
 const REQUEST: ToolApprovalRequest = {
   toolId: 'run_command',
@@ -19,7 +19,6 @@ const REQUEST: ToolApprovalRequest = {
 
 function wire(options: {
   readonly answer: ApprovalAnswer;
-  readonly commandGrants?: CommandGrantsPort;
   readonly commandSessionGrants?: boolean;
 }) {
   const prompt = vi.fn<ApprovalPrompt>(() => Promise.resolve(options.answer));
@@ -33,14 +32,13 @@ function wire(options: {
     workspaceDir: '/work/project',
     prompt,
     notify: (message) => notes.push(message),
-    ...(options.commandGrants === undefined ? {} : { commandGrants: options.commandGrants }),
     ...(options.commandSessionGrants === undefined
       ? {}
       : { commandSessionGrants: options.commandSessionGrants }),
   });
   applyChatMode(env, 'ask');
   const policy = policies.at(-1) as { confirm: (request: ToolApprovalRequest) => Promise<unknown> };
-  return { prompt, notes, confirm: policy.confirm };
+  return { prompt, notes, confirm: policy.confirm, cache: env.cache };
 }
 
 describe('the chat-mode host passes the command card its context', () => {
@@ -56,32 +54,22 @@ describe('the chat-mode host passes the command card its context', () => {
     expect(w.prompt.mock.calls[0]?.[4]?.protectedPath).toBe(true);
   });
 
-  it('without the session offer a command card offers neither Session nor Remember', async () => {
-    const w = wire({
-      answer: { outcome: 'approve', scope: 'once' },
-      commandGrants: {
-        matches: () => false,
-        canRemember: () => ({ ok: true }),
-        remember: () => Promise.resolve({ ok: true }),
-      },
-    });
+  it('without the session offer a command card offers no Session answer', async () => {
+    const w = wire({ answer: { outcome: 'approve', scope: 'once' } });
     await w.confirm(REQUEST);
-    expect(w.prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false, remember: false });
+    expect(w.prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false });
   });
 
-  it('a Remember that cannot be written is reported on the notice channel it was given', async () => {
-    const w = wire({
-      answer: { outcome: 'approve', scope: 'remember' },
-      commandSessionGrants: true,
-      commandGrants: {
-        matches: () => false,
-        canRemember: () => ({ ok: true }),
-        remember: () => Promise.resolve({ ok: false, reason: 'unwritable' }),
-      },
+  it('a notice the policy makes is reported on the channel the host was given: a file write pausing the verify kind', async () => {
+    const w = wire({ answer: { outcome: 'approve', scope: 'once' } });
+    w.cache.allowVerify(w.cache.writeEpoch);
+    await w.confirm({
+      toolId: 'write_file',
+      action: 'fs_write',
+      preview: { path: 'notes.md' },
+      unredactedPreview: { path: 'notes.md' },
     });
-    await w.confirm(REQUEST);
-    expect(w.notes).toHaveLength(1);
-    expect(w.notes[0]).toContain('could not be written');
+    expect(w.notes).toEqual(['A file was written: verify commands ask again in this chat.']);
   });
 });
 

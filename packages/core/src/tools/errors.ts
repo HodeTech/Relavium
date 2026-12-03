@@ -282,7 +282,6 @@ export type ToolPreparationReason =
   | 'diff_limit'
   | 'undo_capture_failed'
   | 'structural_in_use'
-  | 'permission_state_unavailable'
   | 'confinement_start_failed'
   | 'confinement_start_cancelled'
   | 'confinement_release_declined'
@@ -306,13 +305,11 @@ export class ToolPreparationError extends RelaviumError {
               ? 'The command was denied by the user before it ran.'
               : reason === 'confinement_release_preparation_failed'
                 ? 'The approved command could not be prepared to run outside OS confinement.'
-                : reason === 'permission_state_unavailable'
-                  ? 'The operation was not applied: the permission store could not protect the file change.'
-                  : reason === 'structural_in_use'
-                    ? 'The filesystem refused the operation because the target is in use or access is restricted.'
-                    : reason === 'structural_unavailable'
-                      ? 'The filesystem does not support this checked operation.'
-                      : `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
+                : reason === 'structural_in_use'
+                  ? 'The filesystem refused the operation because the target is in use or access is restricted.'
+                  : reason === 'structural_unavailable'
+                    ? 'The filesystem does not support this checked operation.'
+                    : `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
       options,
     );
   }

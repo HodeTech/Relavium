@@ -39,11 +39,8 @@ import type { Announce } from '../popups/notifications.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import type { QueuedTurnAdmission } from '../render/tui/queue-host.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
-import type { KeychainStore } from '../secrets/keychain.js';
 import { captureIo } from '../test-support.js';
 import { createChatLineHandler, createChatModeControl, type ChatLineHandler } from './chat.js';
-
-const keychain: KeychainStore = { get: () => null, set: () => undefined, delete: () => false };
 
 let cwd: string;
 let home: string;
@@ -337,7 +334,6 @@ describe('the send site: the chat’s line handler over a real session, store an
         autoAcceptance: accept.acceptance,
       },
       {
-        keychain,
         io: { ...io, stdoutIsTty: true, stdinIsTty: true },
         global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
         // The `/mode` popup's member exists only where the startup default can be saved and the acceptance is shown.

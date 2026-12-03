@@ -32,9 +32,8 @@ describe('keyTone — a legend stretch, coloured by its role', () => {
       cacheable: true,
       scope: 'file writes',
       command: true,
-      remember: true,
     });
-    expect(colours(grants)).toEqual(['[Ctrl+Y]=green', '[Ctrl+G]=green', '[Ctrl+O]=green']);
+    expect(colours(grants)).toEqual(['[Ctrl+Y]=green', '[Ctrl+G]=green']);
     expect(colours(refusals)).toEqual(['[Ctrl+N]=red', '[Ctrl+R]=cyan', '[v]=cyan', 'Esc=yellow']);
     expect(colours(FULL_DENY_LEGEND)).toEqual([
       '[Ctrl+N]=red',

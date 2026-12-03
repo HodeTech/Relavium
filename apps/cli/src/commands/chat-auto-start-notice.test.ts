@@ -23,7 +23,6 @@ import { buildChatSession } from '../chat/session-host.js';
 import { STARTED_IN_ASK_NEVER } from '../chat/starting-mode.js';
 import { scriptedResolver, textTurn } from '../chat/test-support.js';
 import type { ChatStoreController } from '../render/tui/chat-store.js';
-import type { KeychainStore } from '../secrets/keychain.js';
 import { captureIo } from '../test-support.js';
 import { chatCommand, type ChatCommandDeps, type ChatDriver } from './chat.js';
 
@@ -43,7 +42,6 @@ const inertTerminal = {
     suspendSelf: (): void => undefined,
   },
 } as const;
-const keychain: KeychainStore = { get: () => null, set: () => undefined, delete: () => false };
 
 let cwd: string;
 let home: string;
@@ -102,7 +100,6 @@ function chatDeps(drive: ChatDriver, turns: number) {
   let lastPush: () => SessionTurnPolicy | undefined = () => undefined;
   const deps: ChatCommandDeps = {
     ...inertTerminal,
-    keychain,
     io: { ...io, stdoutIsTty: true, stdinIsTty: true },
     global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
     providers: scriptedResolver(Array.from({ length: turns }, () => textTurn('ok'))),

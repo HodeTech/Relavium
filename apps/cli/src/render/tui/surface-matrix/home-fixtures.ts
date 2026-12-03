@@ -227,17 +227,10 @@ export const AGENTS_PORT: AgentsPort = {
   }),
 };
 
-/** The project's permissions, read-only at the bare Home. */
+/** The repository's allowlist, read-only at the bare Home (nothing is remembered, and nothing is approved outside a chat). */
 export const PROJECT_PERMISSIONS_PORT: PermissionsPort = {
   surface: 'project',
   load: () => ({
-    project: {
-      ok: true,
-      rows: [
-        { id: 'a', label: 'npm, 1 argument', remembered: '2026-11-19 12:00Z' },
-        { id: 'b', label: 'node, 1 argument', remembered: '2026-11-18 09:30Z' },
-      ],
-    },
     session: undefined,
     allowlist: { ok: true, commands: ['git status', 'npm test'], globs: ['git *'], omitted: 0 },
   }),

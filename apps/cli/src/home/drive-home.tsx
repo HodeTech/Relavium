@@ -150,11 +150,7 @@ import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import { findProjectConfigDir } from '../config/paths.js';
 import { createPermissionsPort } from '../permissions/chat-permissions.js';
-import {
-  commandGrantRoot,
-  createCommandGrantStore,
-  type CommandGrantStore,
-} from '../permissions/command-grants.js';
+import { commandGrantRoot } from '../permissions/command-grants.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import { askUserOption, createAskUserPort } from '../chat/ask-user-port.js';
@@ -1399,7 +1395,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 },
               }),
           // ADR-0148 §3, §6: the settings popups (`/mode`, `/effort`, `/models`, `/permissions`: ADR-0137 §2 as a popup, over this session's
-          // own remembered commands and approvals) open over THIS session, applying through its own setters and announcing on the Home's
+          // own approvals) open over THIS session, applying through its own setters and announcing on the Home's
           // channel.
           ...(settings === undefined
             ? {}
@@ -2129,22 +2125,6 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             .catch((cause: unknown) => ownership?.surface.work.failure(cause));
         resolve(EXIT_CODES.success);
       };
-      const openHomeGrants = (): CommandGrantStore => {
-        // The project directory is found again every time, as a chat finds it when it is built (`openCommandGrants`): a `.relavium/` that
-        // appeared (a checkout, a pull, another terminal's `relavium init`) or went away since this Home started changes the root a chat
-        // keys its grants by, and a sheet that kept the old one would list nothing while the chat's grant runs unasked.
-        let currentConfigDir: string | undefined;
-        try {
-          currentConfigDir = findProjectConfigDir(deps.global.cwd, homeDir);
-        } catch {
-          // A home that cannot be resolved safely: grants then key by the working directory, as in a chat.
-        }
-        return createCommandGrantStore({
-          homeDir,
-          projectRoot: commandGrantRoot(deps.global.cwd, currentConfigDir),
-          keychain,
-        });
-      };
       // `/run`: the picker, the form and the confirmation on the native prompt flow, then the host's single-flight start
       // (ADR-0139 §2, §7). The catalog finds the project directory afresh, so a `/init` in this Home is seen at once.
       const launchCatalog = createProjectCatalog({
@@ -2508,20 +2488,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             { host: hostedRuns, flow: promptFlow, assertAdmitting: assertHomeAdmitting },
             runId,
           ),
-        // The bare Home's `/permissions` (ADR-0137 §3, ADR-0140 §3): its popup. The project's remembered commands,
-        // over the very store a chat and `relavium permissions` read, and the repository's `[chat]` allowlist as a chat started now would
-        // resolve it (read again from disk, like the `/models` readers above), listed read-only. Nothing is read until the popup opens,
-        // and it is read again every time it does.
+        // The bare Home's `/permissions` (ADR-0137 §3, ADR-0140 §3): its popup. The repository's `[chat]` allowlist as a chat started now
+        // would resolve it (read again from disk, like the `/models` readers above), listed read-only; nothing is remembered, so there is
+        // no store to read. Nothing is read until the popup opens, and it is read again every time it does.
         permissions: createPermissionsPort(
           {
             allowlist: () => {
               const chat = readEffectiveChat();
               return { commands: chat.allowedCommands, globs: chat.allowedCommandGlobs };
-            },
-            grants: {
-              list: () => openHomeGrants().list(),
-              revokeById: (id) => openHomeGrants().revokeById(id),
-              matches: (argv) => openHomeGrants().matches(argv),
             },
             session: undefined,
           },

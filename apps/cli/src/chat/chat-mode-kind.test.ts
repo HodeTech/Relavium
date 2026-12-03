@@ -120,7 +120,7 @@ describe('ADR-0154 verify grant', () => {
     expect(cache.verifyKind()).toBe('live');
   });
 
-  it('never uses a standing grant for C3, F or a protected operand', async () => {
+  it('never uses a session approval or the verify kind for C3, F or a protected operand', async () => {
     const cache = new ApprovalCache();
     cache.allowVerify(cache.writeEpoch);
     const candidates = [
@@ -129,7 +129,6 @@ describe('ADR-0154 verify grant', () => {
       ['pnpm', 'test', '.env'],
     ];
     for (const argv of candidates) cache.rememberAlwaysCommand(argv);
-    const matches = vi.fn(() => true);
     const prompt = vi.fn<ApprovalPrompt>(() =>
       Promise.resolve({ outcome: 'approve', scope: 'always' }),
     );
@@ -140,14 +139,12 @@ describe('ADR-0154 verify grant', () => {
       autoAccepted: () => true,
       commandPaths: undefined,
       instructionFloor: undefined,
-      commandGrants: { matches },
       decisionLog: undefined,
       commandSessionGrants: true,
     });
     for (const argv of candidates) finish(await auto.confirm?.(processRequest(argv)));
-    expect(matches).not.toHaveBeenCalled();
     expect(prompt.mock.calls.map((call) => call[4]?.offers)).toEqual(
-      candidates.map(() => ({ session: false, remember: false })),
+      candidates.map(() => ({ session: false })),
     );
     expect(prompt.mock.calls.map((call) => call[5]?.why)).toEqual([
       'c3_network',

@@ -4,8 +4,8 @@
  * what each key does and what a confirmed withdrawal does. Loaded with the settings popups (`settings-session.ts`); its words are
  * `permissions-popup.ts`.
  *
- * **Reading.** The lists are read when the popup opens and again after each withdrawal, synchronously (the grants file and the session's
- * approvals are both in this process, as they were for the sheet), through the chat's own port (`createPermissionsPort`, which never throws and
+ * **Reading.** The lists are read when the popup opens and again after each withdrawal, synchronously (the session's approvals are in this
+ * process, as they were for the sheet), through the chat's own port (`createPermissionsPort`, which never throws and
  * says what it could not read in a sentence). A port that throws anyway is a defect: the step says so and offers nothing; it never shows a list
  * it could not read.
  *
@@ -13,12 +13,12 @@
  * withdrawing it changes, and is answered by `Enter` through the popup host's guard and by nothing else (`chord.key: 'enter'`: its frame seen
  * at least 800 ms before, at most 10 s before, no key typed since `[d]`, nothing typed before `[d]` since the last arrow key; the guard's numbers
  * and rules are the host's, not this module's). At the answer, and only then, this module withdraws the row it armed, by its identity (a
- * remembered grant's id, a session approval's exact argv), reads the lists again, goes back to them and announces the result on the HOST's
+ * session approval's exact argv, the verify kind, a tool's id), reads the lists again, goes back to them and announces the result on the HOST's
  * channel (`SettingsPort.announce`), which outlives the popup. Nothing is written into the transcript or a Home notice.
  *
- * **Narrowing only.** A withdrawal removes a remembered grant or a session approval; it can make the chat ask more, never less. The one write
- * is the project's grants file, through the port's store (`revokeById`); a failed write says so on the host channel, and a port that threw
- * says its code only.
+ * **Narrowing only.** A withdrawal removes a session approval, the verify kind or a tool approval; it can make the chat ask more, never less.
+ * It writes nothing to disk: the cache is in memory. A port that threw says its code only on the host channel. The bare Home has no session,
+ * so its popup is a read-only report with no row to withdraw.
  */
 
 import type {
@@ -34,8 +34,6 @@ import {
   PERMISSIONS_UNREADABLE_AGAIN_CONTENT,
   PERMISSIONS_UNREADABLE_CONTENT,
   homePermissionsContent,
-  homePermissionText,
-  permissionText,
   permissionsContent,
   permissionsControls,
   permissionsSpec,
@@ -63,9 +61,8 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
   let snapshot: PermissionsSnapshot | undefined;
   /** The entry the line was armed for, while it is up. */
   let armed: PermissionEntry | undefined;
-  /** The bare Home has no chat: a `project` port draws the Home's lists, with the Home's row scrub for every stored word on them and on its line. */
+  /** The bare Home has no chat: a `project` port draws the Home's read-only report (the repository's allowlist), which has no row and no key. */
   const forHome = permissions.port.surface === 'project';
-  const draw = forHome ? homePermissionText : permissionText;
 
   /** The lists read now, or `undefined` when the port threw (a defect: nothing it could not read is shown). */
   const read = (): PermissionsSnapshot | undefined => {
@@ -91,10 +88,10 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
     }
     context.setContent(
       PERMISSIONS_STEP.list,
-      // The bare Home has no chat: a `project` port (the remembered commands and the repository's allowlist, no session) draws the Home's
-      // lists, which name no mode; a chat's port draws the chat's, as it always did.
+      // The bare Home has no chat: a `project` port (the repository's allowlist, no session) draws the Home's report, which names no mode and
+      // has nothing to withdraw, so no key; a chat's port draws the chat's lists, as it always did.
       forHome
-        ? homePermissionsContent(snapshot, result, permissions.confinement?.peek())
+        ? homePermissionsContent(snapshot, permissions.confinement?.peek())
         : permissionsContent(
             snapshot,
             permissions.mode?.() ?? 'ask',
@@ -102,7 +99,7 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
             permissions.confinement?.peek(),
             permissions.autoAccepted?.(),
           ),
-      permissionsControls(snapshot),
+      forHome ? [] : permissionsControls(snapshot),
     );
   };
 
@@ -118,7 +115,7 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
       const entry = snapshot === undefined ? undefined : entryOfRow(snapshot, row);
       if (entry === undefined) return;
       armed = entry;
-      context.setContent(PERMISSIONS_STEP.withdraw, withdrawLineContent(entry, draw));
+      context.setContent(PERMISSIONS_STEP.withdraw, withdrawLineContent(entry));
       context.goToStep(PERMISSIONS_STEP.withdraw);
     },
     chord: (context) => {
@@ -136,7 +133,7 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
       // The lists read again, then back to them, then the result: on the host's channel, once the line (which holds it) is gone.
       land(context, answer);
       context.goToStep(PERMISSIONS_STEP.list);
-      port.announce(withdrawnAnnouncement(entry, answer, code, draw));
+      port.announce(withdrawnAnnouncement(entry, answer, code));
     },
     // However it closed (never an answer): a bare `relavium permissions` ends with it, which is the opener's to know.
     closed: () => {

@@ -1,6 +1,6 @@
 /**
  * The command card, mounted for real in both hosts that draw it (ADR-0118 Â§1): the standing and the directory sit with the
- * warnings, the grants are worded for THIS command, `Ctrl+O` then Enter remembers it, a code carrier or a protected path has
+ * warnings, the grants are worded for THIS command, `Ctrl+O` is no answer at all, a code carrier or a protected path has
  * fewer answers, and a command too long to show keeps every approving answer locked until it has been read.
  */
 import { render } from 'ink';
@@ -57,7 +57,7 @@ const facts = (change: Partial<CommandCardFacts> = {}): CommandCardFacts => ({
   runsCode: false,
   protectedPath: false,
   cwd: '/work/project',
-  offers: { session: true, remember: true },
+  offers: { session: true },
   ...change,
 });
 
@@ -252,9 +252,8 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     const frame = await shown(f);
     expect(frame).toContain('Run npm test');
     expect(frame).toContain('Standing: not pre-approved \u00b7 Runs in: /work/project');
-    expect(frame).toContain(
-      '[Ctrl+Y] Allow once Â· [Ctrl+G] Allow this session Â· [Ctrl+O] Allow + remember',
-    );
+    expect(frame).toContain('[Ctrl+Y] Allow once Â· [Ctrl+G] Allow this session');
+    expect(frame, 'no answer remembers a command').not.toContain('[Ctrl+O]');
     expect(frame).toContain('[v] full view');
     expect(frame).not.toContain('Allow all');
     expect(frame, 'a command card has no tool-identity row').not.toMatch(/^run_command/mu);
@@ -264,30 +263,21 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
   it('a command on the projectâ€™s allowlist says whose list it is', async () => {
     const f = fast();
     await f.ready();
-    open(
-      f,
-      ['npm', 'test'],
-      facts({ standing: 'allowlisted', offers: { session: true, remember: false } }),
-    );
+    open(f, ['npm', 'test'], facts({ standing: 'allowlisted' }));
     expect(await shown(f)).toContain('Standing: on this project\u2019s allowlist');
   });
 
-  it('Ctrl+O then Enter remembers, under the productâ€™s real guards: the answer reaches the hook as the remember scope', async () => {
+  it('Ctrl+O then Enter answers nothing on a command card, under the productâ€™s real guards: it is a key the card has no use for', async () => {
     const f = fixture(host, true, false);
     await f.ready();
     const answers = open(f, ['npm', 'test'], facts());
-    await vi.waitFor(() => expect(f.text()).toContain('[Ctrl+O] Allow + remember'));
+    await vi.waitFor(() => expect(f.text()).toContain('[Ctrl+G] Allow this session'));
     await settle();
-    f.input.push(CTRL_O);
-    await vi.waitFor(() =>
-      expect(f.text()).toContain(
-        'Press Enter to allow this exact command now and remember it for this project',
-      ),
-    );
-    expect(answers).toEqual([]);
-    await confirmWindow();
-    f.input.push('\r');
-    await vi.waitFor(() => expect(answers).toEqual([{ outcome: 'approve', scope: 'remember' }]));
+    await chordThenEnter(f, CTRL_O);
+    expect(f.text(), 'Ctrl+O opened no question').not.toContain('Press Enter to allow');
+    expect(f.text()).not.toContain('remember');
+    expect(answers, 'the Enter after it confirmed nothing').toEqual([]);
+    expect(f.store.getSnapshot().approval, 'the card is still open').toBeDefined();
     expect(f.errors).toEqual([]);
   });
 
@@ -297,9 +287,9 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     const answers = open(f, ['npm', 'test'], facts());
     await shown(f);
     await seen();
-    f.input.push(CTRL_O);
+    f.input.push(CTRL_G);
     await vi.waitFor(() =>
-      expect(f.text()).toContain('Press Enter to allow this exact command now'),
+      expect(f.text()).toContain('Press Enter to allow this exact command for this session'),
     );
     await wait(200); // inside the 800 ms floor
     f.input.push('\r');
@@ -308,7 +298,7 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     expect(f.lastFrameWith('nothing was allowed')).toContain('[Ctrl+Y] Allow once');
   });
 
-  it('Esc while the Remember question waits on the commandâ€™s full view cancels it, grants nothing and steps back to the card (ADR-0137 Â§4)', async () => {
+  it('Esc while the session question waits on the commandâ€™s full view cancels it, grants nothing and steps back to the card (ADR-0137 Â§4)', async () => {
     const f = fast();
     await f.ready();
     const answers = open(f, ['npm', 'test'], facts());
@@ -317,11 +307,9 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     f.input.push('v');
     await vi.waitFor(() => expect(f.store.getSnapshot().review?.screen).toBe('full'));
     await seen();
-    f.input.push(CTRL_O);
+    f.input.push(CTRL_G);
     await vi.waitFor(() =>
-      expect(f.text()).toContain(
-        'Press Enter to allow this exact command now and remember it for this project',
-      ),
+      expect(f.text()).toContain('Press Enter to allow this exact command for this session'),
     );
     // The full view's own second row: Esc steps back here (the card's "Esc stops the turn" would be false), Ctrl+C stops.
     await vi.waitFor(() =>
@@ -376,7 +364,7 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
         {
           ...facts(),
           commandClass: 'C1',
-          offers: { session: false, kind: 'verify', remember: true },
+          offers: { session: false, kind: 'verify' },
         },
         { why: 'auto_first_verify', onShown: () => undefined },
       )
@@ -397,18 +385,14 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     await vi.waitFor(() => expect(answers).toEqual([{ outcome: 'approve', scope: 'kind' }]));
   });
 
-  it('a code carrier says it runs code and has no Remember: the chord and its Enter answer nothing, and Once still works', async () => {
+  it('a code carrier says it runs code and offers Once: Ctrl+O and its Enter answer nothing, and Once still works', async () => {
     const f = fast();
     await f.ready();
-    const answers = open(
-      f,
-      ['bash', '-c', 'make deploy'],
-      facts({ runsCode: true, offers: { session: true, remember: false } }),
-    );
+    const answers = open(f, ['bash', '-c', 'make deploy'], facts({ runsCode: true }));
     const frame = await shown(f);
     expect(frame).toContain('Runs code');
     expect(frame).not.toContain('[Ctrl+O]');
-    expect(frame).toContain('Remember is not offered');
+    expect(frame).not.toContain('Remember');
     await seen();
     await chordThenEnter(f, CTRL_O);
     expect(f.text()).not.toContain('remember it for this project');
@@ -417,13 +401,13 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     await vi.waitFor(() => expect(answers).toEqual([{ outcome: 'approve', scope: 'once' }]));
   });
 
-  it('a command that names a protected path is answered Once only, and says so: Session and Remember answer nothing', async () => {
+  it('a command that names a protected path is answered Once only, and says so: Session and Ctrl+O answer nothing', async () => {
     const f = fast();
     await f.ready();
     const answers = open(
       f,
       ['cat', '.env'],
-      facts({ protectedPath: true, offers: { session: false, remember: false } }),
+      facts({ protectedPath: true, offers: { session: false } }),
     );
     const frame = await shown(f);
     expect(frame).toContain('Names a protected path');
@@ -440,14 +424,14 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     await vi.waitFor(() => expect(answers).toEqual([{ outcome: 'approve', scope: 'once' }]));
   });
 
-  it('a realistic command of six elements keeps all three answers on the card at 80x24, and a refusal note does not take them away', async () => {
+  it('a realistic command of six elements keeps both answers on the card at 80x24, and a refusal note does not take them away', async () => {
     const f = fast();
     await f.ready();
     const argv = ['npm', 'run', 'test', '--', '--coverage', '--reporter=verbose'];
     open(f, argv, facts());
     const frame = await shown(f);
     for (const argument of argv) expect(frame, argument).toContain(`  ${argument}\n`);
-    const keys = '[Ctrl+Y] Allow once Â· [Ctrl+G] Allow this session Â· [Ctrl+O] Allow + remember';
+    const keys = '[Ctrl+Y] Allow once Â· [Ctrl+G] Allow this session';
     expect(frame).toContain(keys);
     expect(frame).not.toMatch(/more lines|not shown/u);
     // A key typed just before an answer is refused with a note; the note takes the row kept for it, not a row of the command.
@@ -462,7 +446,7 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     expect(noted).not.toMatch(/not shown/u);
   });
 
-  it('a longer command offers only Once on the card, says why, and offers every answer in the full view, where Remember then asks', async () => {
+  it('a longer command offers only Once on the card, says why, and offers every answer in the full view, where the session answer then asks', async () => {
     const f = fast();
     await f.ready();
     const argv = [
@@ -489,22 +473,21 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     expect(full).toContain('/work/project');
     for (const argument of ['--silent', '--coverage'])
       expect(full, argument).toContain(`  ${argument}\n`);
-    expect(full).toContain(
-      '[Ctrl+Y] Allow once Â· [Ctrl+G] Allow this session Â· [Ctrl+O] Allow + remember',
-    );
+    expect(full).toContain('[Ctrl+Y] Allow once Â· [Ctrl+G] Allow this session');
+    expect(full).not.toContain('[Ctrl+O]');
     expect(full, 'a command is not held to the file toolsâ€™ path rules, and says so').toContain(
       'Approving runs exactly this command; file-tool path rules do not limit it.',
     );
     expect(full).not.toContain('cannot override protected-path');
     await wait(APPROVAL_TYPEAHEAD_MS + 300); // `v` is a foreign key: the typeahead window
-    f.input.push(CTRL_O);
+    f.input.push(CTRL_G);
     await vi.waitFor(() =>
-      expect(f.text()).toContain('Press Enter to allow this exact command now'),
+      expect(f.text()).toContain('Press Enter to allow this exact command for this session'),
     );
     expect(answers).toEqual([]);
     await confirmWindow();
     f.input.push('\r');
-    await vi.waitFor(() => expect(answers).toEqual([{ outcome: 'approve', scope: 'remember' }]));
+    await vi.waitFor(() => expect(answers).toEqual([{ outcome: 'approve', scope: 'always' }]));
   });
 
   it('a credential-shaped argument must be revealed first: the card says so, no approving answer counts, and revealing it unlocks Once', async () => {
@@ -594,11 +577,7 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
   it('while the reason box is open the card drops its plain fact rows and keeps its warnings, inside the dock', async () => {
     const f = fast();
     await f.ready();
-    const answers = open(
-      f,
-      ['bash', '-c', 'make deploy'],
-      facts({ runsCode: true, offers: { session: true, remember: false } }),
-    );
+    const answers = open(f, ['bash', '-c', 'make deploy'], facts({ runsCode: true }));
     await shown(f);
     await seen();
     f.input.push(CTRL_R);

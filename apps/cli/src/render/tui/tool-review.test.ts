@@ -1741,7 +1741,6 @@ describe('reviewAnswerKey — the answer keys are Ctrl chords, never a bare lett
     expect(reviewAnswerKey('g', CTRL)).toBe('always');
     expect(reviewAnswerKey('n', CTRL)).toBe('deny');
     expect(reviewAnswerKey('r', CTRL)).toBe('reason');
-    expect(reviewAnswerKey('o', CTRL), 'a command card’s Remember').toBe('remember');
   });
 
   it('answers nothing for a bare printable character — not y, g, n, r, a, c, a digit or an upper-case letter', () => {
@@ -1764,10 +1763,10 @@ describe('reviewAnswerKey — the answer keys are Ctrl chords, never a bare lett
 
   it('answers nothing for any other Ctrl letter or character (Ctrl+A/E/S/T/W/Z and the rest)', () => {
     for (const input of PRINTABLE) {
-      if ('ygnor'.includes(input)) continue;
+      if ('ygnr'.includes(input)) continue;
       expect(reviewAnswerKey(input, CTRL), `ctrl+${JSON.stringify(input)}`).toBeUndefined();
     }
-    for (const input of ['a', 'e', 's', 't', 'w', 'z', 'c'])
+    for (const input of ['a', 'e', 's', 't', 'w', 'z', 'c', 'o'])
       expect(reviewAnswerKey(input, CTRL), `ctrl+${input}`).toBeUndefined();
     // Only the exact one-letter chord Ink derives from the control byte: nothing empty, coalesced or upper-case.
     for (const input of ['', 'yy', 'ny', 'Y', 'N', 'G', 'R', 'O'])
@@ -2108,13 +2107,13 @@ describe('isAffirmativeReviewKey — only the Ctrl+Y / Ctrl+G chords are affirma
     }
   });
 
-  it('counts Ctrl+O as affirmative on a command card only; anywhere else it is a foreign key like any other', () => {
+  it('never counts Ctrl+O as affirmative, on a command card or anywhere else: it is a foreign key like any other', () => {
     const facts = {
       standing: 'not-pre-approved',
       runsCode: false,
       protectedPath: false,
       cwd: '/work',
-      offers: { session: true, remember: true },
+      offers: { session: true },
     } as const;
     const command = initialToolReview(
       'approval',
@@ -2122,8 +2121,10 @@ describe('isAffirmativeReviewKey — only the Ctrl+Y / Ctrl+G chords are affirma
       createReviewDocument(editedFilePreview(8, { 4: 'four' })),
       facts,
     );
-    for (const state of [command, { ...command, screen: 'full' as const }])
-      expect(isAffirmativeReviewKey(state, 'o', CTRL)).toBe(true);
+    for (const state of [command, { ...command, screen: 'full' as const }]) {
+      expect(isAffirmativeReviewKey(state, 'o', CTRL)).toBe(false);
+      expect(isAffirmativeReviewKey(state, 'g', CTRL), 'Ctrl+G still is').toBe(true);
+    }
     expect(isAffirmativeReviewKey(card(), 'o', CTRL)).toBe(false);
   });
 

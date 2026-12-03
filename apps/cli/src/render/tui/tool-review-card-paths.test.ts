@@ -18,7 +18,7 @@ const facts = (cwd: string): CommandCardFacts => ({
   runsCode: false,
   protectedPath: false,
   cwd,
-  offers: { session: true, remember: true },
+  offers: { session: true },
 });
 
 const CASES = [

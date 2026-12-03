@@ -661,17 +661,17 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     rejectHint: `Open /permissions and press ${keyToken('d')} on a row to withdraw it.`,
     run: (ctx) => ctx.managePermissions(),
     placements: {
-      // The bare Home's `/permissions` (ADR-0137 §3, MVP-11 unit 8): a popup with the project's remembered commands and the repository's allowlist.
+      // The bare Home's `/permissions` (ADR-0137 §3, MVP-11 unit 8): a popup with the repository's allowlist and the recent decisions.
       home: {
         group: 'setup',
         rank: 40,
-        description: `Remembered commands for this project; ${keyToken('d')} withdraws one.`,
+        description: 'What the repository allows without asking, and the recent decisions.',
         surface: 'popup',
       },
       ...inChats({
         group: 'model',
         rank: 50,
-        description: `See the commands remembered for this project and approved for this session; ${keyToken('d')} withdraws one.`,
+        description: `See what this session approved and what the repository allows; ${keyToken('d')} withdraws an approval.`,
         surface: 'popup',
       }),
     },

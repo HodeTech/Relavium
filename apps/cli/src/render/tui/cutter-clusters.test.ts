@@ -179,7 +179,7 @@ describe('the command card’s `Runs in:` row (review round 6, R6-S-2)', () => {
     runsCode: false,
     protectedPath: false,
     cwd,
-    offers: { session: true, remember: true },
+    offers: { session: true },
     paths: { cwd: '/Users/x/other', home: '/Users/x' },
   });
   const c = (...codes: readonly number[]): string => String.fromCodePoint(...codes);

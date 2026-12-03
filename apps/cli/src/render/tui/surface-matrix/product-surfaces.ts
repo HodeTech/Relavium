@@ -25,12 +25,9 @@ const CHAT_ROWS: readonly (readonly [string, string])[] = [
     'settings-models-apply',
     'the /models popup’s second step: the effort, where it applies and where the conversation goes',
   ],
-  [
-    'permissions-list',
-    'the /permissions popup: the remembered commands and the session’s approvals',
-  ],
+  ['permissions-list', 'the /permissions popup: the session’s approvals'],
   ['permissions-armed', 'the /permissions popup: a withdrawal’s line, answered by Enter'],
-  ['permissions-empty', 'the /permissions popup: nothing remembered and nothing approved'],
+  ['permissions-empty', 'the /permissions popup: nothing approved in this session'],
   [
     'mode-confirm',
     'the /mode popup’s `[s]` over the chat: the confirmation of the startup default, the Ctrl+Y chord step',
@@ -142,7 +139,7 @@ export const PRODUCT_SURFACES: readonly ProductSurface[] = [
   row('home.agents-unreadable', 'the /agents popup: a catalogue that could not be listed'),
   row(
     'home.permissions-popup',
-    'the /permissions popup on the Home: the remembered commands and the allowlist',
+    'the /permissions popup on the Home: a read-only report with the allowlist',
   ),
   row('home.notice', 'a command’s one-line answer as the Home’s notice'),
   row('home.settings-operator', 'the /settings popup on the Home: the resolved startup limits'),

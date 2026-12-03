@@ -5,7 +5,6 @@ export interface UndoPort {
   readonly session: ChatUndo;
   readonly canSendNotice?: true;
   readonly markMutation: () => void;
-  readonly beginPublication?: () => (changed: boolean) => void;
   readonly applied: (result: UndoResult) => void;
   readonly needsInspection: () => void;
 }

@@ -134,54 +134,42 @@ describe('the facts and the answers a command card offers', () => {
   const base: CommandFactsInput = {
     argv: ['npm', 'test'],
     commandAdmitted: false,
-    remembered: false,
     cwd: '/work/project',
     sessionOffered: true,
-    rememberAvailable: true,
   };
 
-  it('an ordinary unknown command: Once, Session and Remember', () => {
+  it('an ordinary unknown command: Once and Session', () => {
     expect(commandCardFacts(base)).toEqual({
       standing: 'not-pre-approved',
-      filesChanged: false,
-      grantOutdated: false,
       runsCode: false,
       protectedPath: false,
       cwd: '/work/project',
-      offers: { session: true, remember: true },
+      offers: { session: true },
     });
   });
 
   it.each([
     [{ commandAdmitted: true }, 'allowlisted'],
-    [{ remembered: true }, 'remembered'],
-    // The person's own grant outranks the repository's allowlist on the row (ADR-0138).
-    [{ commandAdmitted: true, remembered: true }, 'remembered'],
     [{}, 'not-pre-approved'],
   ] as const)('standing for %j is %s', (change, standing) => {
     expect(commandCardFacts({ ...base, ...change }).standing).toBe(standing);
   });
 
-  it('a code carrier is answered Once or Session: Remember is not offered', () => {
+  it('a code carrier is answered Once or Session', () => {
     const facts = commandCardFacts({ ...base, argv: ['bash', '-c', 'make deploy'] });
     expect(facts.runsCode).toBe(true);
-    expect(facts.offers).toEqual({ session: true, remember: false });
+    expect(facts.offers).toEqual({ session: true });
   });
 
   it('a command that names a protected path is answered Once only', () => {
     const facts = commandCardFacts({ ...base, argv: ['cat', '.env'] });
     expect(facts.protectedPath).toBe(true);
-    expect(facts.offers).toEqual({ session: false, remember: false });
+    expect(facts.offers).toEqual({ session: false });
   });
 
-  it('Remember is not offered when the store cannot write one, and Session when the host does not offer it', () => {
-    expect(commandCardFacts({ ...base, rememberAvailable: false }).offers).toEqual({
-      session: true,
-      remember: false,
-    });
+  it('Session is not offered when the host does not offer it', () => {
     expect(commandCardFacts({ ...base, sessionOffered: false }).offers).toEqual({
       session: false,
-      remember: true,
     });
   });
 });
@@ -315,69 +303,21 @@ describe('a Windows spelling of a program name does not hide a shell (round 1 se
   });
 });
 
-describe('what a command card offers by where the command stands (ADR-0118 §1, ADR-0138)', () => {
+describe('what a command card offers by where the command stands (ADR-0118 §1)', () => {
   const base = {
     argv: ['npm', 'test'],
     commandAdmitted: false,
-    remembered: false,
     cwd: '/work/project',
     sessionOffered: true,
-    rememberAvailable: true,
   };
-  it('an unknown command, and a listed one: Remember is offered for both (the allowlist is the repository’s say, and auto does not run it unasked)', () => {
-    expect(commandCardFacts(base).offers).toEqual({ session: true, remember: true });
+  it('an unknown command and a listed one are offered the same: Session (the allowlist is the repository’s say and pre-approves nothing)', () => {
+    expect(commandCardFacts(base).offers).toEqual({ session: true });
     const listed = commandCardFacts({ ...base, commandAdmitted: true });
     expect(listed.standing).toBe('allowlisted');
-    expect(listed.offers).toEqual({ session: true, remember: true });
+    expect(listed.offers).toEqual({ session: true });
   });
-  it('a grant that stands needs no Remember; one a later file write has outdated is renewed by it', () => {
-    expect(commandCardFacts({ ...base, remembered: true }).offers).toEqual({
-      session: true,
-      remember: false,
-    });
-    const outdated = commandCardFacts({
-      ...base,
-      remembered: true,
-      grantOutdated: true,
-      autoAsks: true,
-    });
-    expect(outdated.standing).toBe('remembered');
-    expect(outdated.grantOutdated).toBe(true);
-    expect(outdated.offers).toEqual({ session: true, remember: true });
-    // Outside `auto` a grant is not consulted, so the card does not say it asks because of one; Remember still renews it.
-    const elsewhere = commandCardFacts({ ...base, remembered: true, grantOutdated: true });
-    expect(elsewhere.grantOutdated).toBe(false);
-    expect(elsewhere.offers).toEqual({ session: true, remember: true });
-    // Outdated says nothing about a command no grant covers.
-    expect(commandCardFacts({ ...base, grantOutdated: true }).grantOutdated).toBe(false);
-  });
-  it('the person’s grant outranks the allowlist on the standing row, so a listed and remembered command still says why it asks after a write', () => {
-    const both = commandCardFacts({
-      ...base,
-      commandAdmitted: true,
-      remembered: true,
-      filesChanged: true,
-    });
-    expect(both.standing).toBe('remembered');
-    expect(both.filesChanged).toBe(true);
-    const later = commandCardFacts({
-      ...base,
-      commandAdmitted: true,
-      remembered: true,
-      grantOutdated: true,
-      autoAsks: true,
-    });
-    expect(later.standing).toBe('remembered');
-    expect(later.grantOutdated).toBe(true);
-  });
-  it('a code carrier and a protected path are never offered Remember, whatever the standing', () => {
-    expect(
-      commandCardFacts({ ...base, argv: ['bash', '-c', 'x'], commandAdmitted: true }).offers
-        .remember,
-    ).toBe(false);
-    expect(
-      commandCardFacts({ ...base, argv: ['cat', '.env'], remembered: true, grantOutdated: true })
-        .offers.remember,
-    ).toBe(false);
+  it('a card has no standing for anything the person kept: the facts carry no remembered, outdated or pending state', () => {
+    const keys = Object.keys(commandCardFacts({ ...base, commandAdmitted: true })).sort();
+    expect(keys).toEqual(['cwd', 'offers', 'protectedPath', 'runsCode', 'standing']);
   });
 });

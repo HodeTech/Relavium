@@ -118,7 +118,7 @@ describe('attempt-bound confinement in auto', () => {
     const later = required(await confirm(request(VERIFY)));
     await expect(later.offerToolchainRelease?.()).resolves.toBe('unavailable');
     expect(prompt).toHaveBeenCalledTimes(1);
-    expect(prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false, remember: false });
+    expect(prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false });
     expect(prompt.mock.calls[0]?.[5]?.why).toBe('auto_unverified_toolchain');
     expect(enqueue.mock.calls.map(([entry]) => entry.answer)).toEqual([
       'approve',
@@ -166,7 +166,7 @@ describe('attempt-bound confinement in auto', () => {
     const disposition = required(await confirm(request(VERIFY)));
     await expect(disposition.offerToolchainRelease?.('workspace')).resolves.toBe('approve');
     expect(prompt.mock.calls[0]?.[4]).toMatchObject({
-      offers: { session: false, remember: false },
+      offers: { session: false },
       confinementEscalation: { phase: 'before', reason: 'unverified workspace' },
     });
     expect(prompt.mock.calls[0]?.[5]?.why).toBe('auto_no_confinement');
@@ -181,7 +181,7 @@ describe('attempt-bound confinement in auto', () => {
     const later = required(await confirm(request(COMMAND)));
     await expect(later.offerRelease?.(refused)).resolves.toBe(false);
     expect(prompt).toHaveBeenCalledTimes(1);
-    expect(prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false, remember: false });
+    expect(prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false });
     expect(prompt.mock.calls[0]?.[4]?.confinementEscalation).toEqual({
       phase: 'after',
       reason: 'write access',
@@ -231,7 +231,7 @@ describe('attempt-bound confinement in auto', () => {
       );
       await expect(link.offerRelease?.(refused)).resolves.toBe(true);
       expect(prompt.mock.calls[0]?.[4]).toMatchObject({
-        offers: { session: false, remember: false },
+        offers: { session: false },
         confinementEscalation: { phase: 'after', reason: 'write access', exitCode: 1 },
       });
     },

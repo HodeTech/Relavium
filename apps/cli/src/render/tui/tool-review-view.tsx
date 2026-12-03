@@ -438,28 +438,13 @@ export function reviewScreen(
   };
 }
 
-/**
- * What a command card adds to its answer rows (ADR-0118 §1): the grants are worded for THIS exact command, `Ctrl+O` is offered
- * when the store can write one (and the page shows everything it would remember), and its question has its own sentence.
- */
-function commandKeys(
-  snapshot: ChatStoreSnapshot,
-  review: ToolReviewState,
-  page: ReviewPage | undefined,
-): {
-  command?: true;
-  kind?: 'verify';
-  remember?: boolean;
-  confirmRemember?: boolean;
-} {
+/** What a command card adds to its answer rows (ADR-0118 §1): the grants are worded for THIS exact command, and its question has its own sentence. */
+function commandKeys(review: ToolReviewState): { command?: true; kind?: 'verify' } {
   const facts = review.facts;
   if (facts === undefined) return {};
-  const remember = reviewOffersAlways(review, page, facts.offers.remember);
   return {
     command: true,
     ...(facts.offers.kind === undefined ? {} : { kind: facts.offers.kind }),
-    remember,
-    confirmRemember: snapshot.rememberConfirm && remember,
   };
 }
 
@@ -501,7 +486,7 @@ function buildFullChrome(
           cacheable,
           scope: escaped(cardScopePhrase(snapshot.approval?.request.toolId ?? '')),
           confirmAlways: snapshot.alwaysConfirm && cacheable,
-          ...commandKeys(snapshot, review, page),
+          ...commandKeys(review),
           locked,
           columns: Math.max(1, columns - 2),
         }
@@ -551,8 +536,7 @@ function approvalNoteRows(snapshot: ChatStoreSnapshot, columns: number) {
     ? wrapWords('A file edit pauses the grant. /clear, a model change or resume ends it.', width)
     : [];
   let shown: readonly string[] = reason;
-  if (snapshot.alwaysConfirm || snapshot.rememberConfirm)
-    shown = snapshot.alwaysConfirm && kind ? disclosure : [];
+  if (snapshot.alwaysConfirm) shown = snapshot.alwaysConfirm && kind ? disclosure : [];
   return { shown, reserved: Math.max(reason.length, disclosure.length) };
 }
 
@@ -848,12 +832,12 @@ function ReviewCardBody({
     confirmAlways:
       snapshot.alwaysConfirm &&
       reviewOffersAlways(review, page, snapshot.approval?.cacheable === true),
-    ...commandKeys(snapshot, review, page),
+    ...commandKeys(review),
     locked,
     columns: Math.max(1, columns - 2),
   };
   const keys = cardKeyLegend(keyInput);
-  const questionOpen = keyInput.confirmAlways || keyInput.confirmRemember === true;
+  const questionOpen = keyInput.confirmAlways;
   const cut = (page?.hiddenLines ?? 0) > 0;
   // The title line (ADR-0147 §1): what it is on the left, the numbers on the right, when the first title row has room for them beside it; else
   // they stay on the summary row. The row count is the same either way (the summary row carries the tool's identity regardless).

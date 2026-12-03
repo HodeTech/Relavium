@@ -61,14 +61,9 @@ import {
 import { createConsentGate, type ConsentSubject } from '../engine/mcp-consent-gate.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import { findProjectConfigDir } from '../config/paths.js';
-import type { KeychainStore } from '../secrets/keychain.js';
-import {
-  commandGrantRoot,
-  createCommandGrantStore,
-  type CommandGrantStore,
-} from '../permissions/command-grants.js';
+import { commandGrantRoot } from '../permissions/command-grants.js';
 import type { ChatStoreController } from '../render/tui/chat-store.js';
-import { APPROVAL_CONFIRM_MIN_MS, APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
+import { APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
 import { reconcileInterruptedRuns } from '../history/reconcile.js';
 import { terminalOutboxPath } from '../history/open.js';
 import { createFileTerminalOutbox } from '../engine/terminal-outbox.js';
@@ -109,8 +104,6 @@ vi.setConfig({ testTimeout: 30_000 });
 
 /** The one named bound of every `vi.waitFor` in this file: a wait that needs it is a defect, not a slow machine. */
 const WAIT_MS = 30_000;
-/** The slack a real-clock dwell is waited past its constant, so a key pressed at the edge lands inside the window it needs. */
-const SETTLE_MARGIN_MS = 200;
 
 /**
  * The lines of the report popup the Home has open once it has opened (`/agent`, `/cost`, `/workflows`, `/help`; ADR-0148 §10): the popup is
@@ -1807,8 +1800,6 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     });
     const permissions = props.controller.getSnapshot().session?.settings?.permissions?.port;
     expect(permissions?.surface, 'the session carries the port').toBe('chat');
-    // The port reads the real store through the mocked keychain: no key was ever written, so the project's list is empty and readable.
-    expect(permissions?.load().project).toEqual({ ok: true, rows: [] });
     expect(permissions?.load().session).toEqual([]);
 
     type(props, '/permissions');
@@ -3323,186 +3314,33 @@ workflow:
     });
   });
 
-  describe('ADR-0137 §3 as a popup (MVP-11 unit 8): the bare Home’s `/permissions` reads the project’s own store, afresh every time', () => {
-    const memoryKeychain = (): KeychainStore => {
-      const entries = new Map<string, string>();
-      return {
-        get: (account) => entries.get(account) ?? null,
-        set: (account, secret) => void entries.set(account, secret),
-        delete: (account) => entries.delete(account),
-      };
-    };
-    /** The store a chat and `relavium permissions` would open for this working directory: the same root, home and key. */
-    const projectStore = (keychain: KeychainStore): CommandGrantStore =>
-      createCommandGrantStore({
-        homeDir: testHomeDir,
-        projectRoot: commandGrantRoot(global.cwd, findProjectConfigDir(global.cwd, testHomeDir)),
-        keychain,
-        findProgram: (name) => Promise.resolve(`/usr/bin/${name}`),
-      });
+  describe('ADR-0137 §3 as a popup (MVP-11 unit 8): the bare Home’s `/permissions` is a read-only report', () => {
     const hostOf = (props: RootAppProps): PopupHost => {
       if (props.popups === undefined) throw new Error('the Home was rendered without a popup host');
       return props.popups;
     };
-    const contentOf = (popups: PopupHost) => {
-      const frame = popups.getSnapshot().frame;
-      return frame?.steps[frame.stepIndex]?.content;
-    };
-    /** The remembered commands the popup lists, as its rows say them. */
-    const rowLabelsOf = (popups: PopupHost): readonly string[] => {
-      const content = contentOf(popups);
-      return content?.kind === 'list'
-        ? content.rows.filter((row) => row.id.startsWith('entry:')).map((row) => row.label.trim())
-        : [];
-    };
-    /**
-     * The popup is on the Home's host. No Home root is mounted, so the test is the popup slot: the frame is on screen, and the opening guard's
-     * settle (real time) is waited out, as the other popups of this file do.
-     */
-    async function settledPopup(popups: PopupHost): Promise<void> {
+
+    it('opens without any selectable row: nothing is approved outside a chat, and no store is read', async () => {
+      let captured: RootAppProps | undefined;
+      const { deps } = makeDeps((p) => (captured = p));
+      const drivePromise = driveHome({ ...deps, openPermissions: true });
+      const props = captured;
+      if (props === undefined) throw new Error('the injected render was never invoked');
+      const popups = hostOf(props);
       await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('permissions'), {
         timeout: WAIT_MS,
       });
-      popups.bindVisibility(() => true);
-      popups.bindPageRows(() => 17);
-      popups.bindInnerWidth(() => 66);
-      popups.shown(popups.getSnapshot());
-      await new Promise<void>((resolve) => setTimeout(resolve, POPUP_SELECT_SETTLE_MS + 100));
-    }
-    const openFromPalette = (props: RootAppProps): void => {
-      props.controller.handleKey('/', {});
-      for (const ch of 'permissions') props.controller.handleKey(ch, {});
-      props.controller.handleKey('', ENTER);
-    };
-
-    it('lists the grants remembered for THIS project under THIS home: a wrong root or home would list nothing, silently', async () => {
-      const keychain = memoryKeychain();
-      await projectStore(keychain).remember(['npm', 'test']);
-      let captured: RootAppProps | undefined;
-      const { deps } = makeDeps((p) => (captured = p), { keychain });
-      const drivePromise = driveHome({ ...deps, openPermissions: true });
-      const props = captured;
-      if (props === undefined) throw new Error('the injected render was never invoked');
-      const popups = hostOf(props);
-      await settledPopup(popups);
-      expect(rowLabelsOf(popups)).toEqual(['npm, 1 argument']);
-      popups.input('', { escape: true });
-      expect(await drivePromise).toBe(EXIT_CODES.success);
-    });
-
-    it('reads a new store on every open: a key another terminal replaced does not leave the long-lived Home listing nothing', async () => {
-      const keychain = memoryKeychain();
-      await projectStore(keychain).remember(['npm', 'test']);
-      let captured: RootAppProps | undefined;
-      const { deps } = makeDeps((p) => (captured = p), { keychain });
-      const drivePromise = driveHome(deps);
-      const props = captured;
-      if (props === undefined) throw new Error('the injected render was never invoked');
-      const popups = hostOf(props);
-      openFromPalette(props);
-      await settledPopup(popups);
-      expect(rowLabelsOf(popups)).toEqual(['npm, 1 argument']);
-      popups.input('', { escape: true });
-      expect(popups.getSnapshot().open).toBe(false);
-      // Another terminal: `relavium permissions revoke --all` (the file and the digest key go), then a chat remembers something new.
-      projectStore(keychain).revokeAll();
-      await projectStore(keychain).remember(['node', '--version']);
-      openFromPalette(props);
-      await settledPopup(popups);
-      expect(rowLabelsOf(popups)).toEqual(['node, 1 argument']);
-      popups.input('', { escape: true });
-      props.controller.handleKey('c', CTRL_C);
-      props.controller.handleKey('c', CTRL_C);
-      expect(await drivePromise).toBe(EXIT_CODES.success);
-    });
-
-    it('withdraws through the Home’s own wrapper, end to end: `d`, then `Enter`, removes the grant from the store a chat reads', async () => {
-      const keychain = memoryKeychain();
-      await projectStore(keychain).remember(['npm', 'test']);
-      expect(projectStore(keychain).list()).toMatchObject({
-        ok: true,
-        grants: [{ program: 'npm' }],
-      });
-      let captured: RootAppProps | undefined;
-      const { deps } = makeDeps((p) => (captured = p), { keychain });
-      const drivePromise = driveHome({ ...deps, openPermissions: true });
-      const props = captured;
-      if (props === undefined) throw new Error('the injected render was never invoked');
-      const popups = hostOf(props);
-      await settledPopup(popups);
-      expect(rowLabelsOf(popups)).toEqual(['npm, 1 argument']);
-      // The controller runs on the real clock here. `[d]` arms the line of its own step; the line counts an `Enter` only on its exact frame
-      // seen on screen, after the confirmation's dwell (800 ms), so the test is the slot that says the frame is on screen and waits it out.
+      const frame = popups.getSnapshot().frame;
+      const content = frame?.steps[frame.stepIndex]?.content;
+      expect(content?.kind).toBe('report');
+      expect(
+        content?.kind === 'report' ? content.lines.join('\n') : '',
+        'the note says where approvals live',
+      ).toContain('Nothing is approved here. Commands are approved in a chat.');
       popups.input('d', {});
-      expect(popups.getSnapshot().frame?.stepIndex, '[d] arms the withdrawal line').toBe(1);
-      popups.shown(popups.getSnapshot());
-      await new Promise((resolve) =>
-        setTimeout(resolve, APPROVAL_CONFIRM_MIN_MS + SETTLE_MARGIN_MS),
+      expect(popups.getSnapshot().frame?.stepIndex, 'a read-only report arms no withdrawal').toBe(
+        0,
       );
-      popups.input('', ENTER);
-      expect(projectStore(keychain).list()).toEqual({ ok: true, grants: [] });
-      expect(popups.getSnapshot().frame?.stepIndex, 'back on the list').toBe(0);
-      expect(rowLabelsOf(popups)).toEqual([]);
-      expect(props.notifications?.getSnapshot().current?.text).toBe('Withdrawn: npm, 1 argument');
-      popups.input('', { escape: true });
-      expect(await drivePromise).toBe(EXIT_CODES.success);
-    });
-
-    it('finds the project directory again on every read, as a chat does: a `.relavium/` that appeared since the Home started changes the root', async () => {
-      const keychain = memoryKeychain();
-      const sub = join(cwd, 'sub');
-      mkdirSync(sub);
-      let captured: RootAppProps | undefined;
-      const { deps } = makeDeps((p) => (captured = p), {
-        keychain,
-        global: { ...global, cwd: sub },
-      });
-      const drivePromise = driveHome(deps);
-      const props = captured;
-      if (props === undefined) throw new Error('the injected render was never invoked');
-      // While the Home runs a project directory appears above its working directory (a checkout, a pull, another terminal's `init`); a
-      // chat built from this Home would key its grants by that root, so a grant remembered there is what the Home must list.
-      mkdirSync(join(cwd, '.relavium'));
-      await createCommandGrantStore({
-        homeDir: testHomeDir,
-        projectRoot: commandGrantRoot(sub, findProjectConfigDir(sub, testHomeDir)),
-        keychain,
-        findProgram: (name) => Promise.resolve(`/usr/bin/${name}`),
-      }).remember(['npm', 'test']);
-      const popups = hostOf(props);
-      openFromPalette(props);
-      await settledPopup(popups);
-      expect(rowLabelsOf(popups)).toEqual(['npm, 1 argument']);
-      popups.input('', { escape: true });
-      props.controller.handleKey('c', CTRL_C);
-      props.controller.handleKey('c', CTRL_C);
-      expect(await drivePromise).toBe(EXIT_CODES.success);
-    });
-
-    it('is not a first run: a bare `relavium permissions` on a Home with no provider key opens no setup card over the popup', async () => {
-      const keylessResolver: ProviderResolver = {
-        resolveProvider: () => undefined,
-        keyFor: () => {
-          throw new Error('no key');
-        },
-      };
-      const capture: { props?: RootAppProps } = {};
-      const { deps } = makeDeps(
-        (p) => {
-          capture.props = p;
-        },
-        { providers: keylessResolver, keychain: memoryKeychain() },
-      );
-      // The production setup is the in-Home popup, started when the renderer is ready, unless the embedding turns it off: take that out.
-      const { firstRunSetup, ...production } = deps;
-      void firstRunSetup;
-      const drivePromise = driveHome({ ...production, openPermissions: true });
-      const props = capture.props;
-      if (props === undefined) throw new Error('the injected render was never invoked');
-      const popups = hostOf(props);
-      await settledPopup(popups);
-      expect(props.nativePrompt?.getSnapshot().active, 'no card over the popup').toBe(false);
-      expect(popups.getSnapshot().frame?.spec.id).toBe('permissions');
       popups.input('', { escape: true });
       expect(await drivePromise).toBe(EXIT_CODES.success);
     });

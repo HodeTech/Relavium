@@ -465,8 +465,6 @@ export interface ToolHostCallOptions {
   readonly retainWork?: <T>(factory: () => Promise<T>) => Promise<T>;
   /** Report checked structural publication before a durable receipt or result is emitted. */
   readonly onCheckedMutation?: () => void;
-  /** Admit a possible native change and return its whole-operation completion hook. */
-  readonly beginCheckedMutation?: () => (changed: boolean) => void;
 }
 
 export interface EgressCapability {
@@ -692,7 +690,6 @@ export type ToolApprovalDecision =
       readonly onDispatchSucceeded?: () => void;
       /** Invalidate host authority after a checked structural effect even when delivery fails. */
       readonly onMutation?: () => void;
-      readonly beginMutation?: () => (changed: boolean) => void;
     }
   | {
       readonly outcome: 'reject';

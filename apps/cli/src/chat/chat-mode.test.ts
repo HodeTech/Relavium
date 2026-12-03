@@ -392,7 +392,7 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
       undefined,
       expect.objectContaining({
         standing: 'not-pre-approved',
-        offers: { session: true, remember: false },
+        offers: { session: true },
       }),
       expect.objectContaining({ why: 'mode_ask' }),
     ); // cacheable: the exact-argv session answer

@@ -217,15 +217,20 @@ describe('the fit rule: the marks never push a row past its width', () => {
     cacheable: true,
     scope: 'run_command calls',
     command: true,
-    remember: true,
   } as const;
 
-  it('a command card at 80 columns keeps Allow once and This session waiting, and drops Remember until the lock opens', () => {
+  it('a command card at 80 columns keeps Allow once and This session waiting, and shows them plain once the lock opens', () => {
     expect(cardKeyLegend({ ...command, locked: true, columns: 78 })[0].text).toBe(
       '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Allow this session (wait)',
     );
     expect(cardKeyLegend({ ...command, locked: false, columns: 78 })[0].text).toBe(
-      '[Ctrl+Y] Allow once · [Ctrl+G] Allow this session · [Ctrl+O] Allow + remember',
+      '[Ctrl+Y] Allow once · [Ctrl+G] Allow this session',
+    );
+  });
+
+  it('a command card too narrow for the marks on both grants drops This session and keeps Allow once waiting', () => {
+    expect(cardKeyLegend({ ...command, locked: true, columns: 50 })[0].text).toBe(
+      '[Ctrl+Y] Allow once (wait)',
     );
   });
 
@@ -237,13 +242,13 @@ describe('the fit rule: the marks never push a row past its width', () => {
 
   it('a row that fits keeps every grant waiting', () => {
     expect(cardKeyLegend({ ...command, locked: true, columns: 120 })[0].text).toBe(
-      '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Allow this session (wait) · [Ctrl+O] Allow + remember (wait)',
+      '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Allow this session (wait)',
     );
   });
 });
 
 describe('the host hands the fit rule the card’s own width', () => {
-  it('a command card with every grant, held by the lockout, at 80 columns: Remember is dropped from the grants row and no row is cut', async () => {
+  it('a command card with every grant, held by the lockout, at 80 columns: both grants wait and no row is cut', async () => {
     const m = mount();
     await pause(40);
     m.open('a');
@@ -258,7 +263,7 @@ describe('the host hands the fit rule the card’s own width', () => {
       runsCode: false,
       protectedPath: false,
       cwd: '/work/project',
-      offers: { session: true, remember: true },
+      offers: { session: true },
     };
     void m.store
       .requestApproval(
@@ -292,7 +297,7 @@ describe('the host hands the fit rule the card’s own width', () => {
     expect(grants.trimEnd()).toBe(
       '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Allow this session (wait)',
     );
-    expect(m.frame()).not.toContain('Allow + remember');
+    expect(m.frame()).not.toContain('Ctrl+O');
   });
 });
 
@@ -324,7 +329,7 @@ describe('the inspection popup’s grants row says (wait) too', () => {
 });
 
 describe('the inspection popup hands the fit rule its own width (unit 8 fix wave, M-7: B14)', () => {
-  it('the full view of a command card held by the lockout, at 80 columns: Remember gives way in its grants row too, and no row is cut', async () => {
+  it('the full view of a command card held by the lockout, at 80 columns: both grants wait in its grants row too, and no row is cut', async () => {
     const m = mount();
     await pause(40);
     m.open('a');
@@ -359,7 +364,7 @@ describe('the inspection popup hands the fit rule its own width (unit 8 fix wave
           runsCode: false,
           protectedPath: false,
           cwd: '/work/project',
-          offers: { session: true, remember: true },
+          offers: { session: true },
         },
       )
       .catch(() => undefined);
@@ -376,7 +381,7 @@ describe('the inspection popup hands the fit rule its own width (unit 8 fix wave
     await vi.waitFor(() => expect(popup().join('\n')).toContain('Allow once (wait)'));
     const grants = popup().find((row) => row.includes('Allow once (wait)')) ?? '';
     expect(grants.trim()).toBe('[Ctrl+Y] Allow once (wait) · [Ctrl+G] Allow this session (wait)');
-    expect(popup().join('\n')).not.toContain('Allow + remember');
+    expect(popup().join('\n')).not.toContain('Ctrl+O');
     expect(popup().join('\n')).not.toContain('…');
   });
 });

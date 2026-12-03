@@ -1,0 +1,202 @@
+/**
+ * Nothing is remembered across chats ([ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md),
+ * OD-U9-38): the stand-alone chat opens no grants store, so a grants file or a write-marks file an earlier release left in the
+ * operator's home pre-approves nothing in `auto`, is never written when a file is written, and cannot end a turn when it is unreadable.
+ *
+ * The files below are bait: whatever they hold, the chat must not read them to decide a command or write them when a file changes. The
+ * test runs the production path end to end (`chatCommand` → `createChatLineHandler`, the real mode control and tool host).
+ */
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { createClient, createSessionStore, runMigrations, type DbClient } from '@relavium/db';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { scriptedResolver, textTurn, toolUseTurn } from '../chat/test-support.js';
+import { toolReviewPage } from '../render/tui/tool-review-model.js';
+import { captureIo } from '../test-support.js';
+import { chatCommand, type ChatCommandDeps, type ChatDriver } from './chat.js';
+
+const inertTerminal = {
+  writeControl: (): void => undefined,
+  lifecycle: {
+    onProcessExit: (): (() => void) => () => undefined,
+    onTerminationSignal: (): (() => void) => () => undefined,
+    onInterrupt: (): (() => void) => () => undefined,
+    setRawMode: (): void => undefined,
+    exit: (): void => undefined,
+  },
+  jobControlLifecycle: {
+    supported: false,
+    onSuspend: (): (() => void) => () => undefined,
+    onContinue: (): (() => void) => () => undefined,
+    suspendSelf: (): void => undefined,
+  },
+} as const;
+
+const GRANTS = 'command-grants.ndjson';
+const MARKS = 'command-write-marks.json';
+const BAIT_GRANTS = '{"bait":"a grants line the chat must never read"}\n';
+const BAIT_MARKS = '{"bait":"a marks file the chat must never write"}\n';
+
+let cwd: string;
+let home: string;
+let client: DbClient;
+const saved = new Map<string, string | undefined>();
+beforeEach(() => {
+  cwd = realpathSync(mkdtempSync(join(tmpdir(), 'relavium-no-grants-work-')));
+  home = realpathSync(mkdtempSync(join(tmpdir(), 'relavium-no-grants-home-')));
+  // Never the operator's real home: the chat reads its config from here.
+  for (const key of ['HOME', 'USERPROFILE']) {
+    saved.set(key, process.env[key]);
+    process.env[key] = home;
+  }
+  client = createClient(':memory:');
+  runMigrations(client.db);
+});
+afterEach(() => {
+  client.sqlite.close();
+  for (const [key, value] of saved) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  rmSync(cwd, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
+  vi.restoreAllMocks();
+});
+
+const operatorDir = (): string => join(home, '.relavium');
+
+/** The operator has accepted auto's risks and starts in `auto`; the old release's files are planted as `kind`. */
+function plantOperatorHome(kind: 'files' | 'directories'): void {
+  mkdirSync(operatorDir(), { recursive: true });
+  writeFileSync(
+    join(operatorDir(), 'config.toml'),
+    '[preferences]\nauto_risks_accepted = 1\ndefault_mode = "auto"\n',
+  );
+  if (kind === 'files') {
+    writeFileSync(join(operatorDir(), GRANTS), BAIT_GRANTS);
+    writeFileSync(join(operatorDir(), MARKS), BAIT_MARKS);
+  } else {
+    // Unreadable as files: a store that opened them would fail here, and the old one ended the turn's decision with a notice.
+    mkdirSync(join(operatorDir(), GRANTS));
+    mkdirSync(join(operatorDir(), MARKS));
+  }
+}
+
+function use(id: string, name: string, args: object) {
+  const chunks = toolUseTurn(id, name);
+  chunks.splice(1, 0, { type: 'tool_call_delta', id, argsJsonDelta: JSON.stringify(args) });
+  return chunks;
+}
+
+function deps(drive: ChatDriver): ChatCommandDeps {
+  const { io } = captureIo();
+  const store = createSessionStore(client.db);
+  let id = 0;
+  return {
+    ...inertTerminal,
+    io: { ...io, stdoutIsTty: true, stdinIsTty: true },
+    global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
+    providers: scriptedResolver([
+      // The model writes a file (auto approves it unasked) and then runs a command (auto asks), then finishes.
+      use('write', 'write_file', { path: 'notes.txt', content: 'hello' }),
+      use('run', 'run_command', { command: process.execPath, args: ['--version'] }),
+      textTurn('Done.'),
+    ]),
+    openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
+    uuid: () => `no-grants-${String(id++)}`,
+    drive,
+  };
+}
+
+interface Observed {
+  mode: string | undefined;
+  card:
+    | { readonly argv: readonly string[] | undefined; readonly standing: string | undefined }
+    | undefined;
+  readonly notices: string[];
+  /** What the assistant said once the turn was over: the turn ran to its end. */
+  final: string | undefined;
+}
+
+/** One chat that writes a file and runs a command in `auto`, answering the command's card with Once. */
+async function runSession(): Promise<Observed> {
+  const observed: Observed = { mode: undefined, card: undefined, notices: [], final: undefined };
+  await chatCommand(
+    { agent: undefined },
+    deps(async (ctx) => {
+      const off = ctx.handle.subscribe((event) => ctx.store.apply(event));
+      try {
+        ctx.startSession();
+        await ctx.onActivated?.(() => !ctx.shouldStop());
+        observed.mode = ctx.store.getSnapshot().mode;
+        const turn = ctx.processLine('Write a note, then check the node version');
+        await vi.waitFor(() => expect(ctx.store.getSnapshot().approval).toBeDefined());
+        const approval = ctx.store.getSnapshot().approval;
+        observed.card = { argv: approval?.request.argv, standing: approval?.facts?.standing };
+        const review = ctx.store.getSnapshot().review;
+        if (review === undefined) throw new Error('Expected the approval card');
+        ctx.store.acknowledgeReviewFrame(review, toolReviewPage(review, 80, 24));
+        ctx.store.answerApproval({ outcome: 'approve', scope: 'once' });
+        await turn;
+        const transcript = ctx.store.getSnapshot().state.transcript;
+        observed.notices.push(
+          ...transcript.flatMap((entry) => (entry.role === 'notice' ? [entry.text] : [])),
+        );
+        observed.final = transcript.findLast((entry) => entry.role === 'assistant')?.text;
+        return { kind: 'exit' };
+      } finally {
+        off();
+      }
+    }),
+  );
+  return observed;
+}
+
+describe('the chat leaves the operator’s earlier grants and write marks alone', () => {
+  it('a grants file on disk pre-approves nothing in auto: the command asks, as any other, and nothing is written when a file is', async () => {
+    plantOperatorHome('files');
+    const observed = await runSession();
+
+    expect(observed.mode).toBe('auto');
+    expect(observed.card, 'the command raised a card').toEqual({
+      argv: [process.execPath, '--version'],
+      standing: 'not-pre-approved',
+    });
+    expect(readFileSync(join(cwd, 'notes.txt'), 'utf8'), 'the file write did happen').toBe('hello');
+    expect(readFileSync(join(operatorDir(), GRANTS), 'utf8')).toBe(BAIT_GRANTS);
+    expect(readFileSync(join(operatorDir(), MARKS), 'utf8'), 'a write records no mark').toBe(
+      BAIT_MARKS,
+    );
+    expect(
+      readdirSync(operatorDir())
+        .filter((name) => name.startsWith('command-'))
+        .sort(),
+      'no sibling of the two files was made',
+    ).toEqual([GRANTS, MARKS]);
+  });
+
+  it('files the chat could not read cannot end the turn or say anything: the command still asks and the turn completes', async () => {
+    plantOperatorHome('directories');
+
+    const observed = await runSession();
+
+    expect(observed.card?.standing).toBe('not-pre-approved');
+    expect(existsSync(join(cwd, 'notes.txt'))).toBe(true);
+    expect(observed.final, 'the turn ran to its end').toBe('Done.');
+    expect(observed.notices.join('\n')).not.toMatch(/remember|grants|could not be read/iu);
+    expect(readdirSync(join(operatorDir(), GRANTS)), 'still the empty directory').toEqual([]);
+    expect(readdirSync(join(operatorDir(), MARKS))).toEqual([]);
+  });
+});

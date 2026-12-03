@@ -731,8 +731,8 @@ export interface HomeControllerDeps {
   /** The `/models` catalog port (2.5.G S7, ADR-0064) — absent ⇒ `/models` degrades to an honest "unavailable"
    *  notice (a test may omit it). Production (`driveHome`) always wires the real db-backed port. */
   readonly models?: HomeModelsPort;
-  /** The bare Home's permissions port (ADR-0137 §3, ADR-0140 §3): the project's remembered commands only, there being no chat, and the
-   *  repository's allowlist, read again every time the `/permissions` popup opens. Absent ⇒ the Home has no popup to open (a test may omit
+  /** The bare Home's permissions port (ADR-0137 §3, ADR-0140 §3): the repository's allowlist only, there being no chat and nothing
+   *  remembered, read again every time the `/permissions` popup opens. Absent ⇒ the Home has no popup to open (a test may omit
    *  it); a live chat's `/permissions` is a popup over its own port (`HomeChatSession.settings`). */
   readonly permissions?: PermissionsPort;
   /**
@@ -3350,7 +3350,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         argsNotice: '/permissions accepts no arguments.',
         unavailable: () =>
           deps.permissions === undefined || homeSettings() === undefined
-            ? 'Remembered commands are not available here.'
+            ? '/permissions is not available here.'
             : undefined,
         open: () => {
           openLandingSetting('/permissions');
@@ -3849,8 +3849,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const startupMode = deps.startupMode;
     const members: Pick<SettingsPort, 'models' | 'mode' | 'permissions' | 'operator'> = {
       operator: deps.operatorSettings,
-      // `/permissions` on the bare Home (MVP-11 unit 8, OD-24): the project's remembered commands and the repository's allowlist, over the
-      // project's port (no session, so no mode: the popup draws the Home's lists).
+      // `/permissions` on the bare Home (MVP-11 unit 8, OD-24): the repository's allowlist, over the project's port (no session, so no
+      // mode: the popup draws the Home's read-only report).
       ...(deps.permissions === undefined
         ? {}
         : {
@@ -5328,7 +5328,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       // The popup is the run's whole job: it ends with it, whichever way it closes. A popup that could not open leaves the Home as it is, with the
       // reason on its own channel (the host's gate says one sentence).
       if (!openLandingSetting('/permissions', () => requestExit()))
-        set({ notice: 'Remembered commands are not available here.' });
+        set({ notice: '/permissions is not available here.' });
     },
     reconsiderQueue() {
       scheduleQueue();

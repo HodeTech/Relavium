@@ -28,13 +28,10 @@ import { resolveConfig } from '../config/resolve.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import { MODE_CHANGE_RUNNING_NOTICE } from '../render/tui/chat-input.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
-import type { KeychainStore } from '../secrets/keychain.js';
 import { captureIo } from '../test-support.js';
 import { TURN_COMPLETED, TURN_STARTED } from './chat-mode-control.test-support.js';
 import { acceptanceStub } from '../chat/auto-acceptance.test-support.js';
 import { createChatLineHandler, type ChatLineHandler } from './chat.js';
-
-const keychain: KeychainStore = { get: () => null, set: () => undefined, delete: () => false };
 
 let cwd: string;
 let home: string;
@@ -129,7 +126,6 @@ async function made(): Promise<Rig> {
       autoAcceptance: acceptanceStub().acceptance,
     },
     {
-      keychain,
       io: { ...io, stdoutIsTty: true, stdinIsTty: true },
       global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
     },

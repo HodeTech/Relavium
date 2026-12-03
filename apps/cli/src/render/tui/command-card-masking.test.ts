@@ -34,7 +34,7 @@ const FACTS: CommandCardFacts = {
   runsCode: false,
   protectedPath: false,
   cwd: '/work/project',
-  offers: { session: true, remember: true },
+  offers: { session: true },
 };
 
 /** What `run_command`'s own preview produces: the whole quoted line as the target and one bare value per argument. */

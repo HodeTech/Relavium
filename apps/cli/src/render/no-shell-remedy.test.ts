@@ -230,15 +230,9 @@ const ALLOWANCES: readonly Allowance[] = [
       "a stored custom base URL that the SSRF gate refused can only be changed by `provider add --base-url`; no TUI form edits an endpoint (the refusal is a chat turn's error)",
   },
   {
-    file: 'permissions/chat-permissions.ts',
-    includes: 'relavium permissions revoke --all',
-    reason:
-      'the /permissions sheet withdraws one remembered command at a time (`d`) and cannot act on a file it cannot read or write; only `revoke --all` removes the file and its key',
-  },
-  {
     file: 'permissions/command-grants.ts',
     includes: '`relavium permissions revoke --all`',
-    reason: 'the same file-level removal, in the store notices the sheet and the shell both show',
+    reason: 'the same file-level removal, in the store notices the shell shows',
   },
   {
     file: 'render/tui/run-card-model.ts',

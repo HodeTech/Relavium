@@ -6,12 +6,12 @@ import { join } from 'node:path';
 
 import type {
   SessionStreamHandleEvent,
+  ToolApprovalDecision,
   ToolApprovalLiveContext,
   ToolApprovalRequest,
 } from '@relavium/core';
 import { vi } from 'vitest';
 
-import type { CommandGrantsPort } from '../chat/chat-mode.js';
 import type { AutoAcceptance } from '../chat/auto-acceptance.js';
 import { acceptanceStub } from '../chat/auto-acceptance.test-support.js';
 import { buildChatSession } from '../chat/session-host.js';
@@ -51,7 +51,7 @@ export interface RealModeControl {
           request: ToolApprovalRequest,
           signal?: undefined,
           live?: ToolApprovalLiveContext,
-        ) => Promise<unknown>;
+        ) => Promise<ToolApprovalDecision>;
       }
     | undefined;
   readonly workspace: string;
@@ -65,7 +65,6 @@ export interface RealModeControl {
  * Shift+Tab and observe the footer mode, the turn policy the session received and the notice — not a stub of them.
  */
 export async function realModeControl(options?: {
-  readonly commandGrants?: CommandGrantsPort;
   /**
    * What the command card shortens the session workspace against (the project and the home), as the chat handler passes it; a function
    * when the roots depend on the workspace, which the helper creates.
@@ -102,7 +101,6 @@ export async function realModeControl(options?: {
             announced.push(text);
           },
         }),
-    ...(options?.commandGrants === undefined ? {} : { commandGrants: options.commandGrants }),
     autoAcceptance: options?.autoAcceptance ?? acceptanceStub().acceptance,
     commandPaths:
       typeof options?.commandPaths === 'function'

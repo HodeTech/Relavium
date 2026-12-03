@@ -2,9 +2,9 @@ import { timingSafeEqual } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 
 /**
- * The file primitives the operator's two permission files share (the grants file and the write-mark file, ADR-0118 §2,
- * ADR-0138): the same refusal of a symbolic link, a FIFO, a device and a directory, the same bounded read, the same
- * constant-time digest comparison. One copy, so the two files cannot drift apart in what they refuse.
+ * The file primitives the operator-owned permission and consent files share (the grants file, the instruction and MCP consent
+ * records): the same refusal of a symbolic link, a FIFO, a device and a directory, the same bounded read, the same
+ * constant-time digest comparison. One copy, so the files cannot drift apart in what they refuse.
  */
 
 export const HEX_DIGEST = /^[0-9a-f]{64}$/u;

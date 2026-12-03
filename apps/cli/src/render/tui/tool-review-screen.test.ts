@@ -1475,19 +1475,18 @@ describe('fullAnswerRows — the card’s two rows, without the keys only the ca
     });
 
     it('never tells the full view that Esc stops the turn: it steps back there, and the stop key Ctrl+C stays named', () => {
-      for (const confirm of [{ confirmAlways: true }, { confirmRemember: true }] as const)
-        for (const command of [true, false]) {
-          const rows = fullAnswerRows({
-            inspected: true,
-            cacheable: true,
-            scope: 'file writes',
-            ...(command ? { command: true } : {}),
-            ...confirm,
-          });
-          expect(rows[1], JSON.stringify({ confirm, command })).not.toContain('Esc stops');
-          expect(rows[1]).toContain('Esc back');
-          expect(rows[1]).toContain('[Ctrl+C] stops the turn');
-        }
+      for (const command of [true, false]) {
+        const rows = fullAnswerRows({
+          inspected: true,
+          cacheable: true,
+          scope: 'file writes',
+          ...(command ? { command: true } : {}),
+          confirmAlways: true,
+        });
+        expect(rows[1], JSON.stringify({ command })).not.toContain('Esc stops');
+        expect(rows[1]).toContain('Esc back');
+        expect(rows[1]).toContain('[Ctrl+C] stops the turn');
+      }
       // an Enter confirms a command's question, and any key a tool's
       expect(
         fullAnswerRows({
@@ -1499,13 +1498,23 @@ describe('fullAnswerRows — the card’s two rows, without the keys only the ca
         })[1],
       ).toBe(FULL_CONFIRM_ENTER_ROW);
       expect(
-        fullAnswerRows({ inspected: true, cacheable: true, scope: 'x', confirmRemember: true })[1],
+        fullAnswerRows({
+          inspected: true,
+          cacheable: true,
+          scope: 'x',
+          command: true,
+          kind: 'verify',
+          confirmAlways: true,
+        })[1],
       ).toBe(FULL_CONFIRM_ENTER_ROW);
+      expect(
+        fullAnswerRows({ inspected: true, cacheable: true, scope: 'x', confirmAlways: true })[1],
+      ).toBe(FULL_CONFIRM_ANY_ROW);
     });
 
     it('fits each row in 78 columns for the longest scope phrase, so "any other key cancels" is never cut off', () => {
       const scope = cardScopePhrase('mcp:a-very-long-server:and-a-very-long-tool-name');
-      for (const extra of [{}, { command: true }, { confirmRemember: true, confirmAlways: false }])
+      for (const extra of [{}, { command: true }, { command: true, kind: 'verify' as const }])
         for (const row of fullAnswerRows({
           inspected: true,
           cacheable: true,

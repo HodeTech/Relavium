@@ -61,7 +61,7 @@ const COMMAND_FACTS: CommandCardFacts = {
   runsCode: false,
   protectedPath: false,
   cwd: '/work/project',
-  offers: { session: true, remember: true },
+  offers: { session: true },
 };
 const QUESTION: AskUserRequest = {
   questions: [

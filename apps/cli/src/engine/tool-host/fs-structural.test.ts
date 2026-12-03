@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { ToolPreparationError } from '@relavium/core';
 import { existsSync } from 'node:fs';
 import {
   chmod,
@@ -85,13 +84,17 @@ describe('checked structural file tools', () => {
       .mockResolvedValue(rejected);
     try {
       const requested = await prepare({ kind: 'mkdir', path: 'refused' });
-      const finish = vi.fn<(changed: boolean) => void>();
+      const mutated = vi.fn<() => void>();
       try {
         await expect(
-          requested.execute(undefined, { beginCheckedMutation: () => finish }),
+          requested.execute(undefined, { onCheckedMutation: mutated }),
         ).rejects.toMatchObject({ reason: 'stale_file' });
         expect(existsSync(join(workspace, 'refused'))).toBe(false);
-        expect(finish.mock.calls).toEqual([[false]]);
+        expect(
+          mutated,
+          'a refusal that changed nothing reports no mutation',
+        ).not.toHaveBeenCalled();
+        expect(requested.didMutate?.()).toBe(false);
         expect(undo.readOnlyIndex.entries.get(1)?.settled).toBe('void');
       } finally {
         await requested.release();
@@ -119,15 +122,19 @@ describe('checked structural file tools', () => {
     const mock = vi
       .spyOn(nativeMetadata, 'loadNativeMetadataWriteAdapter')
       .mockResolvedValue(unverified);
-    const settle = vi.fn<(changed: boolean) => void>();
+    const mutated = vi.fn<() => void>();
     try {
       const requested = await prepare({ kind: 'mkdir', path: 'exists-without-witness' });
       try {
         await expect(
-          requested.execute(undefined, { beginCheckedMutation: () => settle }),
+          requested.execute(undefined, { onCheckedMutation: mutated }),
         ).rejects.toMatchObject({ runErrorCode: 'effect_needs_attention' });
         expect(existsSync(join(workspace, 'exists-without-witness'))).toBe(true);
-        expect(settle.mock.calls).toEqual([[true]]);
+        expect(
+          mutated,
+          'the host is told once that the project may have changed',
+        ).toHaveBeenCalledOnce();
+        expect(requested.didMutate?.()).toBe(true);
         expect(undo.readOnlyIndex.entries.get(1)?.settled).toBeUndefined();
       } finally {
         await requested.release();
@@ -138,7 +145,7 @@ describe('checked structural file tools', () => {
     }
   });
 
-  it('protects a directory-only undo and writes no empty revert on a permission refusal', async () => {
+  it('undoes a call that only created a directory by removing it, and reports the change once', async () => {
     const { session, undo, workspace, prepare, undoWorkspace } = await fixture();
     const release = session.bind(undoWorkspace);
     try {
@@ -147,28 +154,18 @@ describe('checked structural file tools', () => {
       await create.release();
       const plan = await session.preview(1);
       const target = join(workspace, 'empty');
-      await expect(
-        session.revert(plan, undefined, () => {
-          throw new ToolPreparationError('permission_state_unavailable');
-        }),
-      ).rejects.toMatchObject({ reason: 'permission_state_unavailable' });
       expect(existsSync(target)).toBe(true);
-      expect(undo.readOnlyIndex.reverts.size).toBe(0);
-      const complete = vi.fn<(changed: boolean) => void>();
-      const begin = vi.fn(() => {
-        expect(existsSync(target)).toBe(true);
-        return complete;
-      });
-      expect(await session.revert(plan, undefined, begin)).toMatchObject({ deleted: 1 });
+      const mutated = vi.fn<() => void>();
+      expect(await session.revert(plan, mutated)).toMatchObject({ deleted: 1 });
       expect(existsSync(target)).toBe(false);
-      expect(begin).toHaveBeenCalledOnce();
-      expect(complete.mock.calls).toEqual([[true]]);
+      expect(mutated).toHaveBeenCalledOnce();
+      expect(undo.readOnlyIndex.reverts.size).toBe(1);
     } finally {
       await release();
     }
   });
 
-  it('keeps a file when the final Undo host preflight refuses without acquiring a permission record', async () => {
+  it('keeps a file when the final Undo host preflight refuses, and reports no change', async () => {
     const { session, workspace, prepare, undoWorkspace } = await fixture();
     const release = session.bind(undoWorkspace);
     try {
@@ -184,16 +181,14 @@ describe('checked structural file tools', () => {
         .spyOn(nativeMetadata, 'loadNativeMetadataWriteAdapter')
         .mockRejectedValueOnce(new Error('Native host preflight unavailable.'));
       const mutate = vi.fn();
-      const begin = vi.fn(() => vi.fn());
       try {
-        expect(await session.revert(plan, mutate, begin)).toMatchObject({
+        expect(await session.revert(plan, mutate)).toMatchObject({
           restored: 0,
           skipped: 1,
           needsInspection: false,
           rows: [{ status: 'kept', why: 'unreadable now' }],
         });
         expect(mutate).not.toHaveBeenCalled();
-        expect(begin).not.toHaveBeenCalled();
         expect(await readFile(join(workspace, 'after'), 'utf8')).toBe('original');
       } finally {
         load.mockRestore();
@@ -203,46 +198,20 @@ describe('checked structural file tools', () => {
     }
   });
 
-  it('refuses before native publication if the permission record cannot be made durable', async () => {
-    const { undo, workspace, prepare } = await fixture();
-    await writeFile(join(workspace, 'original'), 'file contents');
-    const move = await prepare({ kind: 'move', from: 'original', to: 'new-name' });
-    try {
-      await expect(
-        move.execute(undefined, {
-          beginCheckedMutation: () => {
-            throw new ToolPreparationError('permission_state_unavailable');
-          },
-        }),
-      ).rejects.toMatchObject({ reason: 'permission_state_unavailable' });
-      expect(await readFile(join(workspace, 'original'), 'utf8')).toBe('file contents');
-      expect(existsSync(join(workspace, 'new-name'))).toBe(false);
-      expect(move.didMutate?.()).toBe(false);
-    } finally {
-      await move.release();
-      await undo.close();
-    }
-  });
-
-  it('holds one permission record for all directories and skips it for a verified no-op', async () => {
-    const { undo, workspace, prepare } = await fixture();
-    const complete = vi.fn<(changed: boolean) => void>();
-    const begin = vi.fn(() => {
-      expect(existsSync(join(workspace, 'outer'))).toBe(false);
-      return complete;
-    });
+  it('reports one mutation for nested directories created together, and none for a verified no-op', async () => {
+    const { undo, prepare } = await fixture();
+    const mutated = vi.fn<() => void>();
     const request = { kind: 'mkdir', path: 'outer/inner' } as const;
     try {
       const first = await prepare(request);
-      await first.execute(undefined, { beginCheckedMutation: begin });
+      await first.execute(undefined, { onCheckedMutation: mutated });
       await first.release();
-      expect(begin).toHaveBeenCalledOnce();
-      expect(complete.mock.calls).toEqual([[true]]);
+      expect(mutated, 'two directories, one report').toHaveBeenCalledOnce();
       const second = await prepare(request);
-      await second.execute(undefined, { beginCheckedMutation: begin });
+      await second.execute(undefined, { onCheckedMutation: mutated });
+      expect(second.didMutate?.()).toBe(false);
       await second.release();
-      expect(begin).toHaveBeenCalledOnce();
-      expect(complete).toHaveBeenCalledOnce();
+      expect(mutated, 'the existing directory changed nothing').toHaveBeenCalledOnce();
     } finally {
       await undo.close();
     }
@@ -341,11 +310,10 @@ describe('checked structural file tools', () => {
     },
     60_000,
   );
-  it('finishes a checked partial folder creation for later undo', async () => {
+  it('keeps a checked partial folder creation for later undo', async () => {
     const { undo, prepare, undoWorkspace, workspace } = await fixture();
     const operation = await prepare({ kind: 'mkdir', path: 'outer/inner' });
-    const complete = vi.fn<(changed: boolean) => void>();
-    const begin = vi.fn(() => complete);
+    const mutated = vi.fn<() => void>();
     await expect(
       operation.execute(
         {
@@ -355,12 +323,11 @@ describe('checked structural file tools', () => {
           addEventListener() {},
           removeEventListener() {},
         },
-        { beginCheckedMutation: begin },
+        { onCheckedMutation: mutated },
       ),
     ).rejects.toThrow();
     await operation.release();
-    expect(begin).toHaveBeenCalledOnce();
-    expect(complete.mock.calls).toEqual([[true]]);
+    expect(mutated, 'a partly made folder still counts as a change').toHaveBeenCalledOnce();
     expect(await readdir(join(workspace, 'outer'))).toEqual([]);
     const plan = await planUndo(undo.readOnlyIndex, 1, undoWorkspace);
     expect(plan.rows[0]?.directories.map((dir) => dir.path)).toEqual([join(workspace, 'outer')]);

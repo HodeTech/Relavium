@@ -739,7 +739,7 @@ describe('`[h]` and `Enter` on a last run open the Runs screen', () => {
 describe('/permissions on the Home', () => {
   const PORT: PermissionsPort = {
     surface: 'project',
-    load: () => ({ project: { ok: true, rows: [] }, session: undefined }),
+    load: () => ({ session: undefined }),
     withdraw: () => ({ tone: 'done', text: 'Withdrawn.' }),
   };
 
@@ -752,12 +752,12 @@ describe('/permissions on the Home', () => {
     expect(controller.getSnapshot().notice).toBeUndefined();
   });
 
-  it('says the remembered commands are not available when the Home has no port', async () => {
+  it('says /permissions is not available when the Home has no port', async () => {
     const { controller, settingsOpened } = mount({});
     submit(controller, '/permissions');
     await flush();
     expect(settingsOpened).toEqual([]);
-    expect(controller.getSnapshot().notice).toBe('Remembered commands are not available here.');
+    expect(controller.getSnapshot().notice).toBe('/permissions is not available here.');
   });
 
   it('a bare `relavium permissions` opens the popup as the whole job of the run: it ends with the popup, however it closes', () => {

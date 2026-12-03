@@ -1441,13 +1441,6 @@ mutations.push({
 const nativeIdentityCli = 'apps/cli/src/engine/tool-host/native-identity.test.ts';
 const nativeIdentityMedia = 'packages/db/src/media-store-native-identity.test.ts';
 const undoNativeCli = 'apps/cli/src/engine/tool-host/fs-undo-capture.test.ts';
-const publicationPermissions = 'apps/cli/src/permissions/write-marks.test.ts';
-const publicationPermissionTests = 46;
-const undoPublicationPermissions = 'apps/cli/src/permissions/write-publication-process.test.ts';
-const publicationChild = (parent) => ({
-  parent,
-  program: 'apps/cli/src/permissions/fixtures/publication-crash-worker.ts',
-});
 mutations.push(
   mediaControl(
     'UNDO_CAPTURE',
@@ -1458,50 +1451,6 @@ mutations.push(
     undoNativeCli,
     'FS_CAUSAL_UNDO_CAPTURE: the durable capture precedes prepared publication',
     1,
-  ),
-  mediaControl(
-    'PUBLICATION_PERMISSION',
-    'apps/cli/src/engine/tool-host/fs.ts',
-    'throwIfAborted(current);\n        beginPublication();',
-    'throwIfAborted(current);',
-    'FS_CAUSAL_PUBLICATION_PERMISSION',
-    publicationPermissions,
-    'checks a remembered grant after a real move process stops at after-native',
-    publicationPermissionTests,
-    publicationChild(publicationPermissions),
-  ),
-  mediaControl(
-    'PUBLICATION_RETIREMENT',
-    'apps/cli/src/permissions/write-marks.ts',
-    'publishMarks(folder, path, changed ? markApplied(raw, identity, now()) : raw, true);',
-    'void changed;\n          publishMarks(folder, path, raw, true);',
-    'FS_CAUSAL_PUBLICATION_PERMISSION',
-    publicationPermissions,
-    'checks a remembered grant after a real move process stops at after-mark',
-    publicationPermissionTests,
-    publicationChild(publicationPermissions),
-  ),
-  mediaControl(
-    'UNDO_PUBLICATION_PERMISSION',
-    'apps/cli/src/undo/revert.ts',
-    '          beforeEffect?.();\n          await beforeIntent?.();',
-    '          void beforeEffect;\n          await beforeIntent?.();',
-    'FS_CAUSAL_UNDO_PUBLICATION_PERMISSION',
-    undoPublicationPermissions,
-    'checks remembered standing after real Undo stops at after-native',
-    8,
-    publicationChild(undoPublicationPermissions),
-  ),
-  mediaControl(
-    'UNDO_STAGED_PUBLICATION_PERMISSION',
-    'apps/cli/src/engine/tool-host/fs.ts',
-    '          beforePublish,\n          ...(profile === undefined ? {} : { undoProfile: profile }),',
-    '          ...(profile === undefined ? {} : { undoProfile: profile }),',
-    'FS_CAUSAL_UNDO_STAGED_PUBLICATION',
-    undoPublicationPermissions,
-    'invalidates a remembered grant when a real restore is published before an Undo process stops',
-    8,
-    publicationChild(undoPublicationPermissions),
   ),
   mediaControl(
     'FS_ROOT_IDENTITY_PRECISION',

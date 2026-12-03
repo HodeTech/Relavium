@@ -693,22 +693,14 @@ describe('ToolRegistry — per-tool approval (ADR-0057 EA3)', () => {
       { state: 'uncovered', reason: 'store_full' },
     ] as const) {
       const order: string[] = [];
-      const finish = vi.fn<(changed: boolean) => void>();
-      const beginMutation = vi.fn(() => {
-        order.push('claim');
-        return finish;
-      });
       const prepareStructural = vi.fn<NonNullable<FsCapability['prepareStructural']>>(() =>
         Promise.resolve({
           preview: { kind: 'operation' as const, fields: [] },
           coverage,
           targets: ['/checked/source', '/checked/destination'],
           execute: (_signal, checked) => {
-            const complete = checked?.beginCheckedMutation?.();
-            if (complete === undefined) throw new Error('Missing publication authority.');
             order.push('effect');
             checked?.onCheckedMutation?.();
-            complete(true);
             return Promise.resolve({ from: 'source', to: 'destination', bytes: 1 });
           },
           release: () => undefined,
@@ -725,7 +717,6 @@ describe('ToolRegistry — per-tool approval (ADR-0057 EA3)', () => {
         order.push('approve');
         return Promise.resolve({
           outcome: 'approve',
-          beginMutation,
           onMutation: () => {
             order.push('observe');
           },
@@ -742,8 +733,7 @@ describe('ToolRegistry — per-tool approval (ADR-0057 EA3)', () => {
         coverage,
         targets: ['./source', './destination', '/checked/source', '/checked/destination'],
       });
-      expect(order).toEqual(['approve', 'claim', 'effect', 'observe']);
-      expect(finish.mock.calls).toEqual([[true]]);
+      expect(order).toEqual(['approve', 'effect', 'observe']);
     }
   });
 

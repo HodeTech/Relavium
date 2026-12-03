@@ -160,27 +160,10 @@ export class ChatUndo {
     return planUndo(this.journal.readOnlyIndex, turn, this.#workspace, signal);
   }
 
-  async revert(
-    plan: UndoPlan,
-    onMutation?: () => void,
-    beginPublication?: () => (changed: boolean) => void,
-  ): Promise<UndoResult> {
+  async revert(plan: UndoPlan, onMutation?: () => void): Promise<UndoResult> {
     if (this.#workspace === undefined || !this.enabled || this.busy)
       throw new Error('Undo is unavailable.');
-    let finishPublication: ((changed: boolean) => void) | undefined;
-    let changed = false;
-    const applying = applyUndo(
-      this.journal,
-      plan,
-      this.#workspace,
-      () => {
-        changed = true;
-        onMutation?.();
-      },
-      () => {
-        finishPublication ??= beginPublication?.();
-      },
-    ).finally(() => finishPublication?.(changed));
+    const applying = applyUndo(this.journal, plan, this.#workspace, onMutation);
     this.#applying = applying;
     try {
       return await applying;

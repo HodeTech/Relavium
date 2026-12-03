@@ -142,7 +142,7 @@ function previewHoldsNothing(preview: ToolPreview | undefined): boolean {
 }
 
 /** A pending per-tool approval the REPL renders as the docked approval card (ADR-0057, EA3/EA5; ADR-0129): `Ctrl+Y` allow,
- *  `Ctrl+G` allow for the session, `Ctrl+O` (a command only) remember it for the project, `Ctrl+N` deny, `Ctrl+R` deny with a
+ *  `Ctrl+G` allow for the session, `Ctrl+N` deny, `Ctrl+R` deny with a
  *  reason (a reject carrying WHY, via the `ToolApprovalDecision.reject.reason` seam), and `Esc`/`Ctrl+C`, which reject and stop
  *  the turn (ADR-0115 §2; `Esc` on the full view only steps back to the card, ADR-0137 §4). */
 export interface PendingApproval {
@@ -184,8 +184,6 @@ export interface ChatStoreSnapshot {
    * card — a new review object — or five seconds ends it without any bookkeeping at those places.
    */
   readonly alwaysConfirm: boolean;
-  /** The first `Ctrl+O` was pressed and the card is waiting for ENTER to remember the command. */
-  readonly rememberConfirm: boolean;
   /**
    * The open `ask_user` card ([ADR-0132](../../../../../docs/decisions/0132-the-model-can-ask-the-user-a-structured-question.md)), if the
    * model asked the person a question. A NEW object on every change, so the measured-frame acknowledgement can tell one frame
@@ -533,12 +531,12 @@ export function createChatStore(
   // on the Home, with the chord cards, so a key typed into a popup is seen by the guards of a card that opens next. Its own when none is given.
   const keyHistory: ChordHistory = options?.history ?? createChordHistory();
   // The session-wide grant is a two-step answer: the review the first `Ctrl+G` was pressed on and when. ENTER confirms it.
-  // The card offers a session or kind grant on `Ctrl+G`, or a project grant on `Ctrl+O`.
+  // The card offers a session or kind grant on `Ctrl+G`.
   let alwaysAsk:
     | {
         readonly review: ToolReviewState;
         readonly at: number;
-        readonly scope: 'always' | 'remember' | 'kind';
+        readonly scope: 'always' | 'kind';
       }
     | undefined;
   let attentionBell = true;
@@ -568,7 +566,7 @@ export function createChatStore(
     checkpoint !== undefined ||
     instructionConsent !== undefined;
   // The frame last flushed still asks the confirmation of a wider grant, which lapses with time: the tick repaints until it is gone.
-  const confirmationShown = (): boolean => snapshot.alwaysConfirm || snapshot.rememberConfirm;
+  const confirmationShown = (): boolean => snapshot.alwaysConfirm;
   let toolDisplays = new Map<string, ToolDisplay>();
   let sealed = false;
   let reviewVisible: (() => boolean) | undefined;
@@ -588,7 +586,6 @@ export function createChatStore(
     approval,
     review,
     alwaysConfirm: false,
-    rememberConfirm: false,
     question,
     questionFrame,
     checkpoint,
@@ -633,10 +630,7 @@ export function createChatStore(
       reasoningVisible,
       approval,
       review,
-      alwaysConfirm:
-        alwaysAsked(performance.now()) &&
-        (alwaysAsk?.scope === 'always' || alwaysAsk?.scope === 'kind'),
-      rememberConfirm: alwaysAsked(performance.now()) && alwaysAsk?.scope === 'remember',
+      alwaysConfirm: alwaysAsked(performance.now()),
       question:
         question !== undefined && questionTypingPending(performance.now())
           ? { ...question, hint: 'Typed keys are ignored for a moment' }
@@ -1228,7 +1222,6 @@ export function createChatStore(
       }
       const calls = [...toolDisplays.values()];
       const cacheable = approval?.cacheable === true;
-      const rememberOffered = approval?.facts?.offers.remember === true;
       const visible = reviewVisible?.() === true;
       const action = reduceToolReviewKey(
         review,
@@ -1238,7 +1231,6 @@ export function createChatStore(
         reviewPage,
         cacheable,
         calls.length,
-        rememberOffered,
       );
       // What the guard compares THIS key against is what happened before it.
       const priorForeignKeyAt = keyHistory.lastForeignKeyAt;
@@ -1252,17 +1244,15 @@ export function createChatStore(
         asked !== undefined &&
         isAlwaysConfirmKey(review, key) &&
         now - asked.at >= APPROVAL_CONFIRM_MIN_MS;
-      const confirmChord = asked?.scope === 'remember' ? 'o' : 'g';
       const grant = mayConfirm
         ? reduceToolReviewKey(
             review,
-            confirmChord,
+            'g',
             { ctrl: true },
             visible,
             reviewPage,
             cacheable,
             calls.length,
-            rememberOffered,
           )
         : undefined;
       const confirmed =
@@ -1287,16 +1277,8 @@ export function createChatStore(
             // A key the card would act on once its frame is visible is the person using the card, not typing at it.
             (visible ||
               noteOnly(review, action) ||
-              reduceToolReviewKey(
-                review,
-                input,
-                key,
-                true,
-                reviewPage,
-                cacheable,
-                calls.length,
-                rememberOffered,
-              ).kind === 'none')))
+              reduceToolReviewKey(review, input, key, true, reviewPage, cacheable, calls.length)
+                .kind === 'none')))
       )
         keyHistory.lastForeignKeyAt = now;
       // A held key goes on being held: an affirmative key that arrives inside the lockout restarts it, so the key must be
@@ -1371,7 +1353,7 @@ export function createChatStore(
           flush();
           break;
         case 'approve': {
-          // A `Ctrl+G` or `Ctrl+O` that arrives while the question is open is the key that CANCELS it (above): it neither grants nor
+          // A `Ctrl+G` that arrives while the question is open is the key that CANCELS it (above): it neither grants nor
           // asks again, so a held or repeated chord never keeps a confirmation alive for an Enter to land on.
           if (asked !== undefined && action.scope !== 'once') break;
           // A key that is not a deliberate answer changes nothing and is consumed (never composer text).
@@ -1387,7 +1369,7 @@ export function createChatStore(
             break;
           }
           if (action.scope !== 'once' && approvalGuard.confirmAlways) {
-            // A grant that outlasts this call (the session-wide one, or remembering a command) takes two presses: this one only
+            // A grant that outlasts this call (the session-wide one) takes two presses: this one only
             // asks; ENTER, no other key between, grants.
             alwaysAsk = { review, at: now, scope: action.scope };
             flush();

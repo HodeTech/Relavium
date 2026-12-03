@@ -27,7 +27,7 @@ const FACTS: CommandCardFacts = {
   runsCode: false,
   protectedPath: false,
   cwd: '/work/project',
-  offers: { session: true, remember: true },
+  offers: { session: true },
 };
 
 describe('a command is one row per argument', () => {
@@ -133,7 +133,7 @@ describe('every masked span of a command is a requirement (security sitting, MVP
     expect(inspectionPending(review).masks).toBe(document.required.length);
   });
 
-  it('while a mask is unrevealed the card is locked: Allow, Session and Remember are all withheld', () => {
+  it('while a mask is unrevealed the card is locked: Allow and Session are both withheld', () => {
     const document = createReviewDocument(withSecret(['curl', `--token=${SECRET}`]), {
       requireAllMasks: true,
     });
@@ -160,7 +160,7 @@ describe('every masked span of a command is a requirement (security sitting, MVP
   });
 });
 
-describe('the full view of a command carries its facts and the Remember question', () => {
+describe('the full view of a command carries its facts and the Session question', () => {
   it('opens with the standing and the directory, then any warning, as the card does', () => {
     const rows = fullWarnings({
       kind: 'approval',
@@ -196,17 +196,16 @@ describe('the full view of a command carries its facts and the Remember question
     ).toEqual([]);
   });
 
-  it('while the Remember question is open its legend keeps the cancel row, as the session question does', () => {
+  it('while the Session question is open its legend keeps the cancel row', () => {
     const keys = {
       inspected: true,
       cacheable: true,
       scope: 's',
       command: true,
-      remember: true,
-      confirmRemember: true,
+      confirmAlways: true,
     };
     expect(fullAnswerRows(keys)).toEqual([
-      'Press Enter to allow this exact command now and remember it for this project',
+      'Press Enter to allow this exact command for this session',
       // The full view's own row (ADR-0137 §4): `Esc` cancels the question and steps back here, and `Ctrl+C` is the stop key.
       'Enter confirm · any other key cancels · [Ctrl+C] stops the turn · Esc back',
     ]);

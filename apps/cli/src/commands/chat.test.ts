@@ -47,7 +47,6 @@ import { createElement } from 'react';
 
 import { applyChatMode, makeChatModeEnv } from '../chat/chat-mode-host.js';
 import { DEFAULT_CHAT_MODEL } from '../chat/default-agent.js';
-import { createCommandGrantStore } from '../permissions/command-grants.js';
 import { NOT_WIRED_MARK } from '../render/tui/agent-sheet.js';
 import type { DoctorProbes } from '../chat/doctor.js';
 import {
@@ -1459,14 +1458,14 @@ describe('chatCommand', () => {
     });
   });
 
-  it('/permissions on a headless chat says remembered commands are not available, never ends the session, and takes no argument (ADR-0137 §2)', async () => {
+  it('/permissions on a headless chat says permissions are not available, never ends the session, and takes no argument (ADR-0137 §2)', async () => {
     const { d, err, store, sessionId } = deps(
       ['/permissions', '/permissions --revoke 1', 'hello', '/exit'],
       [textTurn('hi')],
     );
     await chatCommand({ agent: undefined }, d);
     const out = err();
-    expect(out).toContain('Remembered commands are not available in this chat.');
+    expect(out).toContain('Permissions are not available in this chat.');
     expect(
       out,
       'the typed forms are gone: the dispatch rejects the token and says where the job went',
@@ -1476,20 +1475,7 @@ describe('chatCommand', () => {
     expect(store.loadFull(sessionId)?.messages).toHaveLength(2); // read-only: only the 'hello' turn persisted
   });
 
-  it('an interactive chat hands the driver a /permissions port over the real session approvals and remembered commands (ADR-0137 §2)', async () => {
-    const entries = new Map<string, string>();
-    const keychain = {
-      get: (account: string) => entries.get(account) ?? null,
-      set: (account: string, secret: string) => void entries.set(account, secret),
-      delete: (account: string) => entries.delete(account),
-    };
-    const seed = createCommandGrantStore({
-      homeDir: home,
-      projectRoot: cwd,
-      keychain,
-      findProgram: (name) => Promise.resolve(name === 'npm' ? '/usr/bin/npm' : undefined),
-    });
-    expect((await seed.remember(['npm', 'test'])).ok).toBe(true);
+  it('an interactive chat hands the driver a /permissions port over the real session approvals (ADR-0137 §2)', async () => {
     const { d } = deps(
       [],
       [
@@ -1511,7 +1497,6 @@ describe('chatCommand', () => {
       {
         ...d,
         ...INERT_HOIST,
-        keychain,
         io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
         drive: async (ctx) => {
           const off = ctx.handle.subscribe((event) => ctx.store.apply(event));
@@ -1524,11 +1509,8 @@ describe('chatCommand', () => {
             expect(port.surface).toBe('chat');
             const turn = ctx.processLine('Run node --version');
             await vi.waitFor(() => expect(ctx.store.getSnapshot().approval).toBeDefined());
-            // The card names the session workspace and offers every answer (this is the production mode control).
-            expect(ctx.store.getSnapshot().approval?.facts?.offers).toEqual({
-              session: true,
-              remember: true,
-            });
+            // The card names the session workspace and offers Once and Session, nothing more (this is the production mode control).
+            expect(ctx.store.getSnapshot().approval?.facts?.offers).toEqual({ session: true });
             const review = ctx.store.getSnapshot().review;
             if (review === undefined) throw new Error('Expected the approval card');
             ctx.store.acknowledgeReviewFrame(review, toolReviewPage(review, 80, 24));
@@ -1551,108 +1533,15 @@ describe('chatCommand', () => {
             const listed = port.load();
             expect(listed.decisions?.rows[0]?.latencyMs).toBeTypeOf('number');
             expect(JSON.stringify(listed.decisions)).not.toMatch(/--version|Run node/);
-            expect(listed.project).toMatchObject({
-              ok: true,
-              rows: [{ label: 'npm, 1 argument' }],
-            });
-            expect(listed.session?.map((row) => [row.argv, row.alsoRemembered])).toEqual([
-              [[process.execPath, '--version'], false],
+            expect(listed.session?.map((row) => row.argv)).toEqual([
+              [process.execPath, '--version'],
             ]);
-            // Withdraw the session approval by its argv, then the remembered command by its id: both reach their stores.
+            // Withdraw the session approval by its argv: it reaches the cache this chat holds.
             const sessionRow = listed.session?.[0];
             if (sessionRow === undefined) throw new Error('expected the session approval');
             expect(port.withdraw({ kind: 'session', row: sessionRow })).toEqual({
               tone: 'done',
               text: 'Session approval withdrawn.',
-            });
-            const grantRow = listed.project.ok ? listed.project.rows[0] : undefined;
-            if (grantRow === undefined) throw new Error('expected the remembered command');
-            expect(port.withdraw({ kind: 'project', row: grantRow })).toEqual({
-              tone: 'done',
-              text: 'Remembered command withdrawn.',
-            });
-            expect(port.withdraw({ kind: 'project', row: grantRow })).toEqual({
-              tone: 'note',
-              text: 'That row was already withdrawn.',
-            });
-            const after = port.load();
-            expect(after.session).toEqual([]);
-            expect(after.project).toEqual({ ok: true, rows: [] });
-            await ctx.processLine('/exit');
-            return { kind: 'exit' };
-          } finally {
-            off();
-          }
-        },
-      },
-    );
-    expect(
-      createCommandGrantStore({ homeDir: home, projectRoot: cwd, keychain }).matches([
-        'npm',
-        'test',
-      ]),
-      'the withdrawal reached the file',
-    ).toBe(false);
-  });
-
-  it('a Remember answered on the real card writes the grant and a linked session approval, and withdrawing the grant from the port takes both (ADR-0137 §2)', async () => {
-    const entries = new Map<string, string>();
-    const keychain = {
-      get: (account: string) => entries.get(account) ?? null,
-      set: (account: string, secret: string) => void entries.set(account, secret),
-      delete: (account: string) => entries.delete(account),
-    };
-    const { d } = deps(
-      [],
-      [
-        [
-          { type: 'tool_call_start', id: 'call-1', name: 'run_command' },
-          {
-            type: 'tool_call_delta',
-            id: 'call-1',
-            argsJsonDelta: JSON.stringify({ command: process.execPath, args: ['--version'] }),
-          },
-          { type: 'tool_call_end', id: 'call-1' },
-          stop('tool_use'),
-        ],
-        textTurn('Done.'),
-      ],
-    );
-    let notices: () => string[] = () => [];
-    await chatCommand(
-      { agent: undefined },
-      {
-        ...d,
-        ...INERT_HOIST,
-        keychain,
-        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
-        drive: async (ctx) => {
-          notices = () =>
-            ctx.store
-              .getSnapshot()
-              .state.transcript.filter((entry) => entry.role === 'notice')
-              .map((entry) => entry.text);
-          const off = ctx.handle.subscribe((event) => ctx.store.apply(event));
-          try {
-            ctx.startSession();
-            await ctx.onActivated?.(() => !ctx.shouldStop());
-            const port = ctx.settings?.permissions?.port;
-            if (port === undefined)
-              throw new Error('an interactive chat opens the /permissions popup');
-            const turn = ctx.processLine('Run node --version');
-            await vi.waitFor(() => expect(ctx.store.getSnapshot().approval).toBeDefined());
-            ctx.store.answerApproval({ outcome: 'approve', scope: 'remember' });
-            await turn;
-            expect(notices().join('\n')).toContain('Allowed now and remembered for this project.');
-            const listed = port.load();
-            expect(listed.project.ok && listed.project.rows).toHaveLength(1);
-            expect(listed.session, 'the Remember also approved it for the session').toHaveLength(1);
-            expect(listed.session?.[0]?.alsoRemembered, 'and the row says so').toBe(true);
-            const grantRow = listed.project.ok ? listed.project.rows[0] : undefined;
-            if (grantRow === undefined) throw new Error('expected the remembered command');
-            expect(port.withdraw({ kind: 'project', row: grantRow })).toEqual({
-              tone: 'done',
-              text: 'Remembered command and its session approval withdrawn.',
             });
             expect(port.load().session).toEqual([]);
             await ctx.processLine('/exit');
@@ -1663,10 +1552,6 @@ describe('chatCommand', () => {
         },
       },
     );
-    expect(
-      createCommandGrantStore({ homeDir: home, projectRoot: cwd, keychain }).list(),
-      'the withdrawal reached the file',
-    ).toMatchObject({ ok: true, grants: [] });
   });
 
   it('/permissions refuses a stray word at the dispatch, like every other command', async () => {

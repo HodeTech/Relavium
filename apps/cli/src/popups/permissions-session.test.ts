@@ -1,10 +1,10 @@
 /**
  * The `/permissions` popup's state machine through the settings opener and a real popup host on a manual clock
  * ([ADR-0137](../../../../docs/decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md) §2 as a popup, ADR-0148 §3, §6,
- * §10; MVP-11 step 5c): it opens on the lists read now; `[d]` (or `Del`) arms the highlighted row's withdrawal; `Enter` withdraws exactly
- * that row, by its identity, only through the host's guard (800 ms after the line's frame was seen, not after 10 s); the lists are read again
- * and the result is announced on the HOST's channel; `Esc` keeps the row, `Ctrl+C` closes; a failed write and a port that throws say so with
- * no path; nothing ever reaches anywhere but the popup and the host's channel.
+ * §10; MVP-11 step 5c; Remember retired, ADR-0174): it opens on the lists read now; `[d]` (or `Del`) arms the highlighted row's withdrawal;
+ * `Enter` withdraws exactly that row, by its identity, only through the host's guard (800 ms after the line's frame was seen, not after 10 s);
+ * the lists are read again and the result is announced on the HOST's channel; `Esc` keeps the row, `Ctrl+C` closes; a failed withdrawal and a
+ * port that throws say so with no path; nothing ever reaches anywhere but the popup and the host's channel.
  */
 import { describe, expect, it, vi } from 'vitest';
 
@@ -20,17 +20,14 @@ import { currentStep, visibleRows } from './popup-reducer.js';
 import { DOWN, ENTER, ESC, settingsRig } from './settings.test-support.js';
 
 const FULL: PermissionsSnapshot = {
-  project: {
-    ok: true,
-    rows: [
-      { id: 'a', label: 'npm, 1 argument', remembered: '2026-11-20 09:12Z' },
-      { id: 'b', label: 'pnpm, 2 arguments', remembered: '2026-11-21 16:40Z' },
-    ],
-  },
-  session: [{ argv: ['git', 'status'], text: 'git status', alsoRemembered: false }],
+  session: [
+    { argv: ['git', 'status'], text: 'git status' },
+    { argv: ['pnpm', 'test'], text: 'pnpm test' },
+    { argv: ['npm', 'run', 'build'], text: 'npm run build' },
+  ],
 };
 
-/** A port over `initial` whose withdrawal removes the row it names (or answers `answer`), every call recorded. */
+/** A port over `initial` whose withdrawal removes the approval it names (or answers `answer`), every call recorded. */
 function fakePort(
   initial: PermissionsSnapshot = FULL,
   answer?: (entry: PermissionEntry) => WithdrawAnswer,
@@ -38,17 +35,12 @@ function fakePort(
   let current = initial;
   const withdraw = vi.fn((entry: PermissionEntry): WithdrawAnswer => {
     if (answer !== undefined) return answer(entry);
-    if (entry.kind === 'project' && current.project.ok)
-      current = {
-        ...current,
-        project: { ok: true, rows: current.project.rows.filter((row) => row.id !== entry.row.id) },
-      };
     if (entry.kind === 'session')
       current = {
         ...current,
         session: (current.session ?? []).filter((row) => row.text !== entry.row.text),
       };
-    return { tone: 'done', text: 'Remembered command withdrawn.' };
+    return { tone: 'done', text: 'Session approval withdrawn.' };
   });
   const load = vi.fn(() => current);
   const port: PermissionsPort = { surface: 'chat', load, withdraw };
@@ -137,7 +129,7 @@ describe('opening', () => {
     expect(r.host.getSnapshot().frame?.stepIndex).toBe(PERMISSIONS_STEP.withdraw);
   });
 
-  it('opens on the lists read now, the first remembered command highlighted, `[d]` offered', () => {
+  it('opens on the lists read now, the first session approval highlighted, `[d]` offered', () => {
     const { port, load } = fakePort();
     const p = opened(port);
     expect(load).toHaveBeenCalledTimes(1);
@@ -154,7 +146,7 @@ describe('opening', () => {
     const p = opened({
       ...port,
       load: () => {
-        throw new Error('/home/someone/.relavium/grants: EACCES');
+        throw new Error('/home/someone/.relavium/history.db: EACCES');
       },
     });
     expect(p.content()).toMatchObject({ kind: 'error', what: 'Could not read the permissions.' });
@@ -166,7 +158,7 @@ describe('opening', () => {
   });
 
   it('nothing to withdraw: the empty state, no `[d]` (a `d` arms nothing)', () => {
-    const { port, withdraw } = fakePort({ project: { ok: true, rows: [] }, session: [] });
+    const { port, withdraw } = fakePort({ session: [] });
     const p = opened(port);
     expect(p.content()?.kind).toBe('empty');
     p.press('d');
@@ -177,10 +169,9 @@ describe('opening', () => {
 
 describe('recent approval decisions', () => {
   it.each([{ session: [] }, { session: FULL.session ?? [] }])(
-    'opens a scrollable report independently of the grants ($session)',
+    'opens a scrollable report independently of the approvals ($session)',
     ({ session }) => {
       const { port, withdraw } = fakePort({
-        project: { ok: true, rows: [] },
         session,
         decisions: {
           rows: Array.from({ length: 20 }, (_, index) => ({
@@ -230,40 +221,34 @@ describe('a withdrawal: [d], then Enter through the host’s guard', () => {
     p.arm();
     expect(p.step()).toBe(PERMISSIONS_STEP.withdraw);
     const line = p.content();
-    expect(line?.kind === 'report' ? line.lines[1] : '').toBe(
-      '  npm, 1 argument (remembered 2026-11-20 09:12Z)',
-    );
+    expect(line?.kind === 'report' ? line.lines[1] : '').toBe('  git status');
     expect(withdraw, 'arming withdraws nothing').not.toHaveBeenCalled();
     p.clock.advance(800);
     p.press('', ENTER);
     expect(withdraw).toHaveBeenCalledTimes(1);
-    expect(withdraw.mock.calls[0]?.[0]).toEqual({
-      kind: 'project',
-      row: FULL.project.ok ? FULL.project.rows[0] : undefined,
-    });
+    expect(withdraw.mock.calls[0]?.[0]).toEqual({ kind: 'session', row: FULL.session?.[0] });
     // The lists read again: the row is gone, the popup is back on them, and the result is the host's announcement.
     expect(load).toHaveBeenCalledTimes(2);
     expect(p.step()).toBe(PERMISSIONS_STEP.list);
     const labels = p.content()?.kind === 'list' ? JSON.stringify(p.content()) : '';
-    expect(labels).toContain('This project · remembered (1)');
-    expect(labels).not.toContain('npm, 1 argument');
-    expect(p.announced).toEqual(['Withdrawn: npm, 1 argument']);
-    expect(p.notice()).toBe('Withdrawn: npm, 1 argument');
+    expect(labels).toContain('This session · approved (2)');
+    expect(labels).not.toContain('git status');
+    expect(p.announced).toEqual(['Withdrawn: git status']);
+    expect(p.notice()).toBe('Withdrawn: git status');
     expect(p.host.getSnapshot().open, 'the popup stays open on the refreshed lists').toBe(true);
   });
 
-  it('the Delete key arms it too; ↓ to the session approval withdraws that one by its exact argv', () => {
+  it('the Delete key arms it too; ↓ to the next approval withdraws that one by its exact argv', () => {
     const { port, withdraw } = fakePort();
     const p = opened(port);
     p.press('', DOWN);
-    p.press('', DOWN);
-    expect(p.highlighted()).toBe('entry:2');
+    expect(p.highlighted()).toBe('entry:1');
     p.arm('Del');
     expect(p.step()).toBe(PERMISSIONS_STEP.withdraw);
     p.clock.advance(900);
     p.press('', ENTER);
-    expect(withdraw.mock.calls[0]?.[0]).toEqual({ kind: 'session', row: FULL.session?.[0] });
-    expect(p.announced).toEqual(['Withdrawn: git status']);
+    expect(withdraw.mock.calls[0]?.[0]).toEqual({ kind: 'session', row: FULL.session?.[1] });
+    expect(p.announced).toEqual(['Withdrawn: pnpm test']);
   });
 
   it('an Enter 799 ms after the line was seen withdraws nothing: the line is gone and the popup says why', () => {
@@ -393,7 +378,10 @@ describe('the floor the sheet’s tests held, kept for the popup that replaced i
     patient.clock.advance(400);
     patient.press('', ENTER);
     expect(slow.withdraw).toHaveBeenCalledTimes(1);
-    expect(slow.withdraw.mock.calls[0]?.[0]).toMatchObject({ kind: 'project', row: { id: 'a' } });
+    expect(slow.withdraw.mock.calls[0]?.[0]).toMatchObject({
+      kind: 'session',
+      row: { argv: ['git', 'status'] },
+    });
   });
 
   it('a terminal that shrinks below the floor while the line is up closes the popup: the Enter that follows withdraws nothing', () => {
@@ -545,7 +533,9 @@ describe('after a withdrawal the highlight stays where the row was (review round
     const { before, after, p } = afterWithdrawing(1);
     expect(before).toBe('entry:1');
     expect(after).toBe('entry:1');
-    expect(JSON.stringify(p.content())).toContain('git status');
+    // The row that was below is the one under the highlight now.
+    expect(JSON.stringify(p.content())).toContain('npm run build');
+    expect(JSON.stringify(p.content())).not.toContain('pnpm test');
   });
 
   it('the FIRST row withdrawn: the highlight stays on the first, which is the next row now', () => {
@@ -565,21 +555,15 @@ describe('what a withdrawal says', () => {
     return p;
   };
 
-  it('a note (the row was already gone; a session approval of it remains) is above the lists, and announced as withdrawn with a note', () => {
+  it('a note (the row was already gone) is above the lists, and announced as withdrawn with a note', () => {
     const p = withdrawFirst(
-      answerOf({
-        tone: 'note',
-        text: 'Withdrawn, but a session approval of it remains: it is still approved here.',
-      }).port,
+      answerOf({ tone: 'note', text: 'That row was already withdrawn.' }).port,
     );
-    expect(JSON.stringify(p.content())).toContain(
-      'Note: Withdrawn, but a session approval of it remains: it is',
-    );
-    expect(JSON.stringify(p.content())).toContain('still approved here.');
-    expect(p.announced).toEqual(['Withdrawn, with a note: npm, 1 argument']);
+    expect(JSON.stringify(p.content())).toContain('Note: That row was already withdrawn.');
+    expect(p.announced).toEqual(['Withdrawn, with a note: git status']);
   });
 
-  it('a failed write of the grants file: the lists say why (a fixed sentence, no path), the host says it was not withdrawn', () => {
+  it('a withdrawal that failed: the lists say why (a fixed sentence, no path), the host says it was not withdrawn', () => {
     const p = withdrawFirst(
       answerOf({ tone: 'failed', text: 'Could not write the withdrawal; nothing changed.' }).port,
     );
@@ -587,12 +571,12 @@ describe('what a withdrawal says', () => {
     expect(JSON.stringify(p.content())).toContain(
       'Not withdrawn: Could not write the withdrawal; nothing changed.',
     );
-    expect(p.announced).toEqual(['Not withdrawn: npm, 1 argument']);
+    expect(p.announced).toEqual(['Not withdrawn: git status']);
   });
 
   it('a port that throws says its CODE only on the host’s channel (never its message, which can carry a path)', () => {
     for (const [cause, code] of [
-      [new Error('EACCES: /home/someone/.relavium/grants.json'), 'unexpected error'],
+      [new Error('EACCES: /home/someone/.relavium/history.db'), 'unexpected error'],
       [
         new CliError('storage_unavailable', 'the store at /home/someone is gone'),
         'storage_unavailable',
@@ -632,15 +616,12 @@ describe('what a withdrawal says', () => {
     });
     p.press('d');
     expect(p.step()).toBe(PERMISSIONS_STEP.list);
-    expect(p.announced).toEqual(['Withdrawn: npm, 1 argument']);
+    expect(p.announced).toEqual(['Withdrawn: git status']);
   });
 
   it('the last row withdrawn leaves the empty state; the note reads the mode at each read', () => {
     let mode: 'ask' | 'auto' = 'ask';
-    const { port } = fakePort({
-      project: { ok: true, rows: [{ id: 'a', label: 'npm, 1 argument', remembered: 'x' }] },
-      session: [],
-    });
+    const { port } = fakePort({ session: [{ argv: ['npm', 'test'], text: 'npm test' }] });
     const p = opened(port, () => mode);
     expect(JSON.stringify(p.content())).toContain('ask mode · ');
     mode = 'auto';

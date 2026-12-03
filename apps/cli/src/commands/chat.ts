@@ -2,18 +2,11 @@ import { unavailableDetail, type ConfinementState } from '../engine/tool-host/co
 import { homedir } from 'node:os';
 import type { NotesExportAttention } from '../notes/notices.js';
 import type { SubmittedNoteSource } from '../notes/quote-sources.js';
-import { createOsKeychainStore } from '../secrets/os-keychain.js';
-import type { KeychainStore } from '../secrets/keychain.js';
 import {
   createPermissionsPort,
   NOT_AVAILABLE as PERMISSIONS_NOT_AVAILABLE,
   type SessionCommandApprovals,
 } from '../permissions/chat-permissions.js';
-import {
-  commandGrantRoot,
-  createCommandGrantStore,
-  type CommandGrantStore,
-} from '../permissions/command-grants.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { boundAgentView, type BoundAgentView } from '../chat/bound-agent-view.js';
 import { ownSessionOutput, ownSessionSubscriber } from '../chat/session-presentation.js';
@@ -132,7 +125,6 @@ import {
 } from './repl-commands.js';
 import {
   CHAT_MODES,
-  filePublicationFor,
   MODE_DESCRIPTION,
   MODE_LABEL,
   nextMode,
@@ -141,7 +133,6 @@ import {
   type ApprovalPrompt,
   type ApprovalDecisionLog,
   type ChatMode,
-  type CommandGrantsPort,
 } from '../chat/chat-mode.js';
 import { applyChatMode, makeChatModeEnv } from '../chat/chat-mode-host.js';
 import {
@@ -180,7 +171,6 @@ import type { ChatUndo } from '../undo/session.js';
 import { faultForTranscript } from '../config/config-error-text.js';
 import { loadResolvedConfig, resolveHomeDir, type LoadedConfig } from '../config/load.js';
 import { chatTurnLimitFields } from '../config/resolve.js';
-import { findProjectConfigDir } from '../config/paths.js';
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
 import {
   createStartingModeRuntime,
@@ -621,8 +611,6 @@ export interface ChatResolvedKeys {
 }
 
 export interface ChatCommandDeps {
-  /** The OS keychain seam for the remembered-command digest key (ADR-0118 §2); default the real one. A test injects a fake. */
-  readonly keychain?: KeychainStore;
   /** The original bootstrap invocation, shared across clear and reseat. */
   readonly invocation?: CliInvocation;
   readonly io: CliIo;
@@ -669,8 +657,6 @@ export interface ChatResumeCommandArgs extends InstructionFlags {
 }
 
 export interface ChatResumeCommandDeps {
-  /** The OS keychain seam for the remembered-command digest key (ADR-0118 §2); default the real one. A test injects a fake. */
-  readonly keychain?: KeychainStore;
   /** The original bootstrap invocation, shared across clear and reseat. */
   readonly invocation?: CliInvocation;
   readonly io: CliIo;
@@ -720,8 +706,6 @@ interface ChatReplDeps {
    * plain, `--json` and one-shot drivers print, byte for byte as before.
    */
   readonly surface?: CommandListSurface;
-  /** The OS keychain seam for the remembered-command digest key (ADR-0118 §2); default the real one. A test injects a fake. */
-  readonly keychain?: KeychainStore;
   /**
    * Save `mode` as the global startup default on this chat's native prompt, framed as the `/mode` popup's confirmation (`mode-confirm.ts`): what
    * the popup's `[s]` hands off to (ADR-0148 §3, §6; MVP-11 unit 8, OD-25). `inChat` is the mode in force in this chat, which the confirmation
@@ -2091,8 +2075,6 @@ export function createChatModeControl(
   opts: {
     readonly interactive?: boolean;
     readonly decisionLog?: ApprovalDecisionLog;
-    /** The remembered command grants of this project root (ADR-0118 §2); absent ⇒ nothing is remembered. */
-    readonly commandGrants?: CommandGrantsPort;
     /**
      * What a command's card shortens its directory against (the project and the home, ADR-0145 §8); `undefined` ⇒ the card draws it as it is.
      * A required key, so that a host that forgets it does not silently draw the absolute path.
@@ -2148,12 +2130,8 @@ export function createChatModeControl(
       narrowAuto();
     },
     prompt,
-    // Remembered grants only mean something where a person can answer: a headless surface degrades `auto` to `ask` and refuses.
-    ...(interactive && opts?.commandGrants !== undefined
-      ? { commandGrants: opts.commandGrants }
-      : {}),
-    // The command card words "this exact command" for the session and for the project (ADR-0118 §1), so both are offered wherever
-    // a person can answer; a headless surface answers nothing and never reaches a card.
+    // The command card words "this exact command" for the session (ADR-0118 §1), so it is offered wherever a person can answer; a headless
+    // surface answers nothing and never reaches a card.
     ...(interactive
       ? {
           commandSessionGrants: true,
@@ -2235,8 +2213,6 @@ export function createChatModeControl(
     noteUndoWrite: () => {
       if (modeEnv.cache.noteWrite())
         store.notice('Files were reverted: verify commands ask again in this chat.');
-      if (opts.commandGrants?.beginFilePublication === undefined)
-        opts.commandGrants?.noteFileWrite?.();
     },
     onAbort: () => {
       built.session.abort(); // void-returning: block body so it never forwards abort()'s return value
@@ -2350,7 +2326,7 @@ export interface ChatLineHandler extends ChatModeControl {
   readonly reports: ReportMembers | undefined;
   /**
    * What the settings popups read and apply from this session (ADR-0148 §3, §6; MVP-11 step 5): the members of `/mode`, `/effort`, `/models`
-   * (where the catalog is wired) and `/permissions` (its one port over this session's remembered commands and approvals), and the announcement
+   * (where the catalog is wired) and `/permissions` (its one port over this session's approvals and the repository's allowlist), and the announcement
    * this handler routes to the host's channel ({@link setAnnouncer}). Present on an interactive session only; the host adds the surface and the
    * owner.
    */
@@ -2397,50 +2373,6 @@ function validateSlashTokens(command: ReplCommand, tokens: readonly string[]): s
     return `/${command.name}: takes a single ${positional.name} value (got ${nonFlag.length}).${validHint}`;
   }
   return undefined;
-}
-
-/** The OS keychain, opened on first use: building a session must not touch it (a session that never asks about a command never does). */
-function lazyOsKeychain(): KeychainStore {
-  let opened: KeychainStore | undefined;
-  const store = (): KeychainStore => (opened ??= createOsKeychainStore());
-  return {
-    get: (account) => store().get(account),
-    set: (account, secret) => {
-      store().set(account, secret);
-    },
-    delete: (account) => store().delete(account),
-  };
-}
-
-/**
- * The remembered command grants for this session's project root (ADR-0118 §2), or `undefined` when the surface cannot ask or the
- * session has no operator home to keep them in. Lazy by construction: nothing touches the keychain or the file until a command asks to be matched. The
- * project root is the directory that holds the nearest `.relavium/` (else the working directory), resolved to its real path by the
- * store, so two paths to one tree share grants and a fresh clone elsewhere shares none.
- */
-export function openCommandGrants(
-  interactive: boolean,
-  built: Pick<BuiltChatSession, 'operatorHomeDir'>,
-  deps: Pick<ChatReplDeps, 'global' | 'keychain'>,
-  store: Pick<ChatStoreController, 'notice'>,
-): CommandGrantStore | undefined {
-  // A plain, `--json` or one-shot surface has no one who can answer a card, so it never reads or writes the store.
-  const homeDir = built.operatorHomeDir;
-  if (!interactive || homeDir === undefined) return undefined;
-  // The same discovery `relavium permissions` runs, and nothing else: no config is re-read here (a re-read can disturb the
-  // starting-mode authority), and the project directory is found by walking up from the working directory.
-  let projectConfigDir: string | undefined;
-  try {
-    projectConfigDir = findProjectConfigDir(deps.global.cwd, homeDir);
-  } catch {
-    // A home that cannot be resolved safely fails its own load elsewhere; grants then key by the working directory.
-  }
-  return createCommandGrantStore({
-    homeDir,
-    projectRoot: commandGrantRoot(deps.global.cwd, projectConfigDir),
-    keychain: deps.keychain ?? lazyOsKeychain(),
-    notify: (message) => store.notice(message),
-  });
 }
 
 /** The text of an `/export` fault: the person-facing message when a work owner tracks the session, else the thrown error's own message. */
@@ -2575,8 +2507,6 @@ export function createChatLineHandler(
   // The reseat-less mode system (ADR-0057) — created HERE so both the `/mode` command (below) and the driver's
   // keys (Shift+Tab / Esc) drive the SAME control. It applies the resolved starting mode immediately, so the
   // full-capability host is never live without the approval regime (unconfigured/headless `ask` denies governed).
-  const commandGrants = openCommandGrants(interactive, built, deps, store);
-  const undoPublication = filePublicationFor(commandGrants);
   // The host's own notification channel (ADR-0148 §2), bound by the host through `setAnnouncer`; nothing is announced until it is, and
   // nothing after this invocation stopped publishing output.
   let announcer: Announce | undefined;
@@ -2587,7 +2517,6 @@ export function createChatLineHandler(
   const modeControl = createChatModeControl(built, store, {
     interactive,
     decisionLog: decisions,
-    ...(commandGrants === undefined ? {} : { commandGrants }),
     // The roots the command card names its directory against (ADR-0145 §8): the same for the stand-alone chat and the one the Home hosts,
     // which both build their handler here.
     commandPaths: displayRoots(deps.global.cwd, built.operatorHomeDir),
@@ -2835,7 +2764,7 @@ export function createChatLineHandler(
     showAgent: () => {
       emitOutput(agentNotice(boundAgent()));
     },
-    // `/permissions` (ADR-0118 §2): the project's remembered commands and this session's approvals, and withdrawing one.
+    // `/permissions` (ADR-0118 §2): this session's approvals and the repository's allowlist, and withdrawing an approval.
     // `/permissions` reaches here only where no popup opens (a plain, `--json` or one-shot chat): the interactive hosts open the popup
     // before dispatch (ADR-0137 §2, ADR-0148 §10), so this is the sentence a surface with no one to ask gives.
     managePermissions: () => {
@@ -3456,7 +3385,6 @@ export function createChatLineHandler(
                   session: built.undo,
                   ...(built.requestContextState === undefined ? {} : { canSendNotice: true }),
                   markMutation: modeControl.noteUndoWrite,
-                  ...(undoPublication === undefined ? {} : { beginPublication: undoPublication }),
                   applied: ({ turn, files, restored, deleted, skipped }) => {
                     if (restored + deleted === 0) return;
                     built.emitSessionEvent({
@@ -3586,12 +3514,12 @@ export function createChatLineHandler(
             () => built.undo?.describe().available === true,
             built.confinement?.peek,
           ),
-          // `/permissions` (ADR-0137 §2, as a popup: ADR-0148 §10): the project's remembered commands and this session's approvals over the
-          // store and the cache this chat holds, read when the popup opens and again after a withdrawal; the note above them reads the mode now.
+          // `/permissions` (ADR-0137 §2, as a popup: ADR-0148 §10): this session's approvals over the cache this chat holds, read when the popup
+          // opens and again after a withdrawal; the note above them reads the mode now.
           // The session's ONE permissions port: nothing else of the handler builds one (the retired sheet's field is gone).
           permissions: {
             port: createPermissionsPort(
-              { grants: commandGrants, session: modeControl.commandApprovals, decisions },
+              { session: modeControl.commandApprovals, decisions },
               'chat',
             ),
             mode: () => store.getSnapshot().mode,

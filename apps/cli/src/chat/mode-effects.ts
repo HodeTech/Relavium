@@ -5,12 +5,11 @@
  * same thing and none of them skips the risk text.
  *
  * The wording follows what the policy actually does ([ADR-0130](../../../../docs/decisions/0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md),
- * [ADR-0118](../../../../docs/decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md),
- * [ADR-0138](../../../../docs/decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md)): in `plan` the agent cannot
+ * [ADR-0118](../../../../docs/decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md)): in `plan` the agent cannot
  * write, run a command or use the network (nothing here makes it draft a plan); in `accept-edits` a file edit is applied without a card while a
  * command, the network and an ambient OS action (the clipboard, a notification) still ask, and a protected path is refused; in `auto` a file edit,
- * a network call and any other granted action are approved without a card, but a command still asks unless the operator approved it in this chat or
- * remembered it since the last file write (never because the repository's allowlist names it), and the scope and protected-path rules hold in
+ * a network call and any other granted action are approved without a card, but a command still asks unless the operator approved it in this chat
+ * (never because the repository's allowlist names it), and the scope and protected-path rules hold in
  * every mode. The one canonical table of this is [chat-session.md](../../../../docs/reference/cli/chat-session.md#chat-modes--per-tool-approval-25e-adr-0057);
  * the bare `/mode` list and the startup-default choice read the sentences below (`MODE_DESCRIPTION` is not a second copy), and the model's own
  * prompt (`default-agent.ts`) says the same of the modes it can meet. `mode-effects.test.ts` pins each claim to what the policy does.
@@ -56,7 +55,7 @@ export const MODE_EFFECT: Readonly<Record<ChatMode, ModeEffect>> = {
     short: 'files are edited without asking',
   },
   auto: {
-    full: `Edits, network, granted OS and MCP run unasked. ${UNDO_APPROVAL_EFFECT} Verify asks per kind until a file edit. Other commands ask unless approved here or remembered since the last write. Protected paths are refused.`,
+    full: `Edits, network, granted OS and MCP run unasked. ${UNDO_APPROVAL_EFFECT} Verify asks per kind until a file edit. Other commands ask unless approved here. Protected paths are refused.`,
     short: 'commands ask; granted actions run unasked',
   },
 };

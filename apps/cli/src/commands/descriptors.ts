@@ -1170,7 +1170,8 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
   {
     path: ['permissions'],
     label: 'Permissions',
-    description: 'Review and revoke the commands remembered for this project.',
+    description:
+      'List and delete the commands an earlier version remembered; they have no effect any more.',
     effect: 'read',
     availability: 'implemented',
     aliases: [],
@@ -1181,7 +1182,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     path: ['permissions', 'list'],
     label: 'List remembered commands',
     description:
-      'List the commands remembered for this project: program name, argument count and date, never the command itself.',
+      'List the commands an earlier version remembered for this project: program name, argument count and date, never the command itself. They have no effect any more.',
     effect: 'read',
     availability: 'implemented',
     aliases: [],
@@ -1194,7 +1195,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     path: ['permissions', 'revoke'],
     label: 'Revoke remembered commands',
     description:
-      'Stop trusting one remembered command by its number in the list, or every remembered command with --all.',
+      'Delete one remembered command by its number in the list, or every remembered command with --all. They have no effect any more.',
     effect: 'destructive',
     availability: 'implemented',
     aliases: [],
@@ -1218,7 +1219,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         repetition: 'single',
         negated: false,
         required: false,
-        description: 'forget every remembered command, for every project',
+        description: 'delete every remembered command and the key, for every project',
         conflicts: [],
       },
     ],

@@ -205,17 +205,8 @@ export interface CardWarningInput {
 export function commandStandingRow(facts: CommandCardFacts): string {
   switch (facts.standing) {
     case 'allowlisted':
-      // The allowlist is the project's file, not the person's: `auto` asks about such a command all the same.
+      // The allowlist is the project's file, not the person's: no mode runs such a command without a card.
       return 'Standing: on this project’s allowlist';
-    case 'remembered':
-      if (facts.grantPending === true || facts.grantUnavailable === true)
-        return 'Standing: remembered for this project';
-      if (facts.filesChanged === true) {
-        return 'Standing: remembered for this project; asks because files changed this session';
-      }
-      return facts.grantOutdated === true
-        ? 'Standing: remembered for this project; asks because files changed since'
-        : 'Standing: remembered for this project';
     default:
       return 'Standing: not pre-approved';
   }
@@ -290,9 +281,7 @@ export function commandFactRows(
   } else if (escalation === undefined && facts.commandClass === 'C3')
     rows.push(`${glyph('warning')} Allow once only. This command always asks.`);
   else if (escalation === undefined && facts.runsCode)
-    rows.push(
-      `${glyph('warning')} Runs code: a shell, an inline script or a wrapper. Remember is not offered.`,
-    );
+    rows.push(`${glyph('warning')} Runs code: a shell, an inline script or a wrapper.`);
   if (facts.protectedPath)
     rows.push(
       `${glyph('warning')} Names a protected path (its output goes to the model). Allow once only.`,
@@ -422,10 +411,6 @@ export interface CardKeyInput {
   readonly command?: boolean;
   /** The kind offered by `Ctrl+G` on a verify card. */
   readonly kind?: 'verify';
-  /** Whether `Ctrl+O` (remember this exact command for this project) is offered. */
-  readonly remember?: boolean;
-  /** The first `Ctrl+O` was pressed and the card is waiting for ENTER. */
-  readonly confirmRemember?: boolean;
   /**
    * The answer lockout holds the grants now (the store's `answerLock`, a display value): each reads dim with `(wait)` (ADR-0145 §3) until it
    * opens. Absent: free.
@@ -439,9 +424,7 @@ export interface CardKeyInput {
 function commandRowsOfferNote(offers: CommandCardFacts['offers']): string {
   if (offers.kind !== undefined)
     return '; Kind grants are offered only while every row is on screen.';
-  return offers.session || offers.remember
-    ? '; This session and Remember are offered only while every row is on screen.'
-    : '.';
+  return offers.session ? '; This session is offered only while every row is on screen.' : '.';
 }
 
 /** What the key that stops a turn does, said the same on every card that has one. */
@@ -470,7 +453,6 @@ function allowItems(input: CardKeyInput): readonly LegendItem[] {
             : `Allow all ${input.scope} this session`,
       role: 'ok',
     });
-  if (input.remember === true) items.push({ keys: 'Ctrl+O', verb: 'Allow + remember', role: 'ok' });
   return items;
 }
 
@@ -508,13 +490,6 @@ function lockedAllowRow(command: boolean): LegendRender {
 export function cardKeyLegend(input: CardKeyInput): readonly [LegendRender, LegendRender] {
   const stop = exitKey.decide(STOPS_THE_TURN);
   const enter = keyToken('Enter');
-  if (input.confirmRemember === true)
-    return [
-      sentenceRow(
-        `Press ${enter} to allow this exact command now and remember it for this project`,
-      ),
-      exitRow(COMMAND_CONFIRM_ITEMS, stop),
-    ];
   if (input.confirmAlways === true && input.kind === 'verify')
     return [
       sentenceRow(`Press ${enter} to allow verify commands for this session`),

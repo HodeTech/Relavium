@@ -16,7 +16,6 @@ import {
   buildTurnPolicy,
   governedToolIds,
   type ApprovalPrompt,
-  type CommandGrantsPort,
   type ChatMode,
   type TurnPolicyDeps,
 } from './chat-mode.js';
@@ -51,11 +50,8 @@ export interface ChatModeEnv {
   readonly prompt: ApprovalPrompt;
   /** Whether an approval REQUEST targets a protected path — `auto` then falls back to a prompt (ADR-0057). */
   readonly isProtectedTarget: (request: ToolApprovalRequest) => boolean;
-  /** The remembered command grants of this project root (ADR-0118 §2): a command they cover is pre-approved, which is what lets
-   *  `auto` run it without a card. Absent ⇒ nothing is remembered. */
-  readonly commandGrants?: CommandGrantsPort;
   readonly confinement?: TurnPolicyDeps['confinement'];
-  /** Whether a command's card offers "this exact command for the session" and "remember it" (see {@link TurnPolicyDeps.commandSessionGrants}). */
+  /** Whether a command's card offers "this exact command for the session" (see {@link TurnPolicyDeps.commandSessionGrants}). */
   readonly commandSessionGrants?: boolean;
   readonly verifyScripts?: readonly string[];
   readonly decisionLog?: TurnPolicyDeps['decisionLog'];
@@ -64,7 +60,7 @@ export interface ChatModeEnv {
   readonly commandCwd: string;
   /** What the card shortens that directory against (the project and the home); `undefined` ⇒ the card draws it as it is. A required key: see {@link TurnPolicyDeps.commandPaths}. */
   readonly commandPaths: DisplayPathRoots | undefined;
-  /** Where a note for the person goes (a Remember that could not be written). */
+  /** Where a note for the person goes (a notice such as a paused verify kind). */
   readonly notify?: (message: string) => void;
   /** Moves the chat out of `auto` when a decision finds the acceptance gone (see {@link TurnPolicyDeps.onAutoLost}). */
   readonly onAutoLost?: () => void;
@@ -89,15 +85,13 @@ export interface MakeChatModeEnvOptions {
   readonly fsPolicy?: FsPathPolicy;
   /** The REPL's interactive approval prompt. */
   readonly prompt: ApprovalPrompt;
-  /** The remembered command grants of this project root (ADR-0118 §2). */
-  readonly commandGrants?: CommandGrantsPort;
   readonly confinement?: TurnPolicyDeps['confinement'];
-  /** Whether a command's card offers "this exact command for the session" and "remember it". */
+  /** Whether a command's card offers "this exact command for the session". */
   readonly commandSessionGrants?: boolean;
   readonly verifyScripts?: readonly string[];
   readonly decisionLog?: TurnPolicyDeps['decisionLog'];
   readonly instructionFloor: TurnPolicyDeps['instructionFloor'];
-  /** Where a note for the person goes (a Remember that could not be written). */
+  /** Where a note for the person goes (a notice such as a paused verify kind). */
   readonly notify?: (message: string) => void;
   /** Moves the chat out of `auto` when a decision finds the acceptance gone (see {@link TurnPolicyDeps.onAutoLost}). */
   readonly onAutoLost?: () => void;
@@ -117,7 +111,6 @@ export function makeChatModeEnv(opts: MakeChatModeEnvOptions): ChatModeEnv {
       opts.startingModeAuthority?.acceptance ?? opts.autoAcceptance ?? AUTO_NEVER_ACCEPTED,
     cache: new ApprovalCache(),
     prompt: opts.prompt,
-    ...(opts.commandGrants === undefined ? {} : { commandGrants: opts.commandGrants }),
     ...(opts.commandSessionGrants === undefined
       ? {}
       : { commandSessionGrants: opts.commandSessionGrants }),
@@ -195,7 +188,6 @@ export function applyChatMode(
     prompt: env.prompt,
     cache: env.cache,
     isProtectedTarget: env.isProtectedTarget,
-    ...(env.commandGrants === undefined ? {} : { commandGrants: env.commandGrants }),
     ...(env.commandSessionGrants === undefined
       ? {}
       : { commandSessionGrants: env.commandSessionGrants }),

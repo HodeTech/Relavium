@@ -57,7 +57,7 @@ export const APPROVAL_PRODUCERS: readonly Producer[] = [
     id: 'approval-card-keys',
     file: 'render/tui/tool-review-card.ts',
     describe:
-      'the card’s two key rows (grants, then refusals and Esc) by kind x locked x cacheable x remember x confirmation',
+      'the card’s two key rows (grants, then refusals and Esc) by kind x locked x cacheable x confirmation',
   },
   {
     id: 'approval-card-notes',
@@ -117,35 +117,28 @@ export const APPROVAL_PRODUCERS: readonly Producer[] = [
 
 const SCOPES = [cardScopePhrase('write_file'), cardScopePhrase('a_tool_with_a_very_long_name')];
 
-type Confirm = 'none' | 'always' | 'remember';
+type Confirm = 'none' | 'always';
 
-/** Every `CardKeyInput` a card can be in: remember is a command's, and each confirmation needs the key that asks it. */
+/** Every `CardKeyInput` a card can be in: a command's is worded for its exact argv, and each confirmation needs the key that asks it. */
 function keyInputs(): { state: string; input: CardKeyInput }[] {
   const out: { state: string; input: CardKeyInput }[] = [];
   for (const command of [false, true]) {
     for (const inspected of [true, false]) {
       for (const cacheable of [true, false]) {
-        for (const remember of command ? [false, true] : [false]) {
-          const confirms: readonly Confirm[] = [
-            'none',
-            ...(cacheable ? (['always'] as const) : []),
-            ...(remember ? (['remember'] as const) : []),
-          ];
-          for (const confirm of confirms) {
-            for (const scope of SCOPES) {
-              if (command && scope !== SCOPES[0]) continue;
-              out.push({
-                state: label({ command, inspected, cacheable, remember, confirm, scope }),
-                input: {
-                  inspected,
-                  cacheable,
-                  scope,
-                  ...(command ? { command: true, remember } : {}),
-                  confirmAlways: confirm === 'always',
-                  ...(command ? { confirmRemember: confirm === 'remember' } : {}),
-                },
-              });
-            }
+        const confirms: readonly Confirm[] = ['none', ...(cacheable ? (['always'] as const) : [])];
+        for (const confirm of confirms) {
+          for (const scope of SCOPES) {
+            if (command && scope !== SCOPES[0]) continue;
+            out.push({
+              state: label({ command, inspected, cacheable, confirm, scope }),
+              input: {
+                inspected,
+                cacheable,
+                scope,
+                ...(command ? { command: true } : {}),
+                confirmAlways: confirm === 'always',
+              },
+            });
           }
         }
       }
@@ -229,7 +222,7 @@ const FACTS: CommandCardFacts = {
   runsCode: false,
   protectedPath: false,
   cwd: '/work/project',
-  offers: { session: true, remember: true },
+  offers: { session: true },
 };
 
 const warnings: Recorder = () => {
@@ -301,8 +294,8 @@ const warnings: Recorder = () => {
       }),
     );
     for (const [offers, text] of [
-      [{ session: true, remember: true }, 'session and remember offered'],
-      [{ session: false, remember: false }, 'nothing to withhold'],
+      [{ session: true }, 'session offered'],
+      [{ session: false }, 'nothing to withhold'],
     ] as const) {
       out[label({ cause: 'rows of a command not shown', count, offers: text })] = sentences(
         cardWarnings({
@@ -459,13 +452,6 @@ const keyRoles: Recorder = () => {
       cacheable: true,
       scope: SCOPES[0] ?? '',
     })[1],
-    'card, command, remember': cardKeyLegend({
-      inspected: true,
-      cacheable: true,
-      scope: '',
-      command: true,
-      remember: true,
-    })[0],
     'full view, nav (all keys)': fullNavRows({
       columns: 100,
       hasChanges: true,
@@ -612,7 +598,7 @@ interface Scenario {
   readonly oneSentence?: boolean;
   /** Rows drawn above the host: enough of them and the card does not fit the terminal. */
   readonly above?: number;
-  /** The guard the store runs with; absent ⇒ every layer off, except the Enter that confirms a session or remember grant. */
+  /** The guard the store runs with; absent ⇒ every layer off, except the Enter that confirms a session grant. */
   readonly guard?: ApprovalGuard;
   readonly drive: (host: Host) => Promise<void>;
 }
@@ -640,12 +626,12 @@ const SCENARIOS: readonly Scenario[] = [
     },
   },
   {
-    state: 'card: a command that runs code (no remember)',
+    state: 'card: a command that runs code',
     drive: async (host) => {
       openCall(host, COMMAND_REQUEST, COMMAND_PREVIEW, {
         ...FACTS,
         runsCode: true,
-        offers: { session: true, remember: false },
+        offers: { session: true },
       });
       await settle(host);
     },
@@ -673,17 +659,6 @@ const SCENARIOS: readonly Scenario[] = [
     },
   },
   {
-    state: 'card: a command, remembering it is waiting for Enter',
-    guard: { ...NO_GUARD, confirmAlways: true },
-    drive: async (host) => {
-      openCall(host, COMMAND_REQUEST, COMMAND_PREVIEW, FACTS);
-      await settle(host);
-      acknowledge(host);
-      press(host.store, 'o', { ctrl: true });
-      await settle(host);
-    },
-  },
-  {
     state: 'full view: the session grant is waiting for Enter',
     guard: { ...NO_GUARD, confirmAlways: true },
     drive: async (host) => {
@@ -698,7 +673,7 @@ const SCENARIOS: readonly Scenario[] = [
     },
   },
   {
-    state: 'full view: a command, remembering it is waiting for Enter',
+    state: 'full view: a command, the session grant is waiting for Enter',
     guard: { ...NO_GUARD, confirmAlways: true },
     drive: async (host) => {
       openCall(host, COMMAND_REQUEST, COMMAND_PREVIEW, FACTS);
@@ -707,7 +682,7 @@ const SCENARIOS: readonly Scenario[] = [
       press(host.store, 'v');
       await settle(host);
       acknowledge(host);
-      press(host.store, 'o', { ctrl: true });
+      press(host.store, 'g', { ctrl: true });
       await settle(host);
     },
   },

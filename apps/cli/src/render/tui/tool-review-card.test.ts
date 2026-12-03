@@ -471,7 +471,7 @@ describe('the command card chrome (ADR-0118 §1)', () => {
     runsCode: false,
     protectedPath: false,
     cwd: '/work/project',
-    offers: { session: true, remember: true },
+    offers: { session: true },
     ...change,
   });
   const warningInput = {
@@ -487,27 +487,9 @@ describe('the command card chrome (ADR-0118 §1)', () => {
     expect(commandStandingRow(facts({ standing: 'allowlisted' }))).toBe(
       'Standing: on this project’s allowlist',
     );
-    expect(commandStandingRow(facts({ standing: 'remembered', filesChanged: true }))).toBe(
-      'Standing: remembered for this project; asks because files changed this session',
-    );
-    expect(commandStandingRow(facts({ standing: 'remembered' }))).toBe(
-      'Standing: remembered for this project',
-    );
-    // A grant a later file write outdated (ADR-0138): it asks until it is renewed, and the row says why. A write of this very
-    // session is the nearer reason and keeps its own words when both hold.
-    expect(commandStandingRow(facts({ standing: 'remembered', grantOutdated: true }))).toBe(
-      'Standing: remembered for this project; asks because files changed since',
-    );
-    expect(
-      commandStandingRow(
-        facts({ standing: 'remembered', grantOutdated: true, filesChanged: true }),
-      ),
-    ).toBe('Standing: remembered for this project; asks because files changed this session');
     expect(commandStandingRow(facts())).toBe('Standing: not pre-approved');
     // The longest standing row still fits the narrowest card the sheet and the card are drawn for.
-    expect(
-      commandStandingRow(facts({ standing: 'remembered', filesChanged: true })).length,
-    ).toBeLessThanOrEqual(78);
+    expect(commandStandingRow(facts({ standing: 'allowlisted' })).length).toBeLessThanOrEqual(78);
   });
 
   it('shows the standing and the directory, and the two warnings only when they apply', () => {
@@ -517,7 +499,7 @@ describe('the command card chrome (ADR-0118 §1)', () => {
     const both = commandFactRows(facts({ runsCode: true, protectedPath: true }));
     expect(both).toHaveLength(3);
     expect(both[1]).toContain('Runs code');
-    expect(both[1]).toContain('Remember is not offered');
+    expect(both[1]).not.toContain('Remember');
     expect(both[2]).toContain('Names a protected path');
     expect(both[2]).toContain('Allow once only');
     // Each is one row at the card's width: a row spared is a row of the command.
@@ -551,8 +533,8 @@ describe('the command card chrome (ADR-0118 §1)', () => {
   });
 
   it('falls back to two rows when the directory would have no room to say where it is', () => {
-    expect(commandFactRows(facts({ standing: 'remembered', filesChanged: true }), 78)).toEqual([
-      'Standing: remembered for this project; asks because files changed this session',
+    expect(commandFactRows(facts({ standing: 'allowlisted' }), 60)).toEqual([
+      'Standing: on this project’s allowlist',
       'Runs in: /work/project',
     ]);
   });
@@ -602,18 +584,13 @@ describe('the command card chrome (ADR-0118 §1)', () => {
     for (const row of rows) expect(row.length).toBeLessThanOrEqual(40);
   });
 
-  it('words the grants for THIS exact command, and offers Ctrl+O only when it is offered', () => {
+  it('words the grants for THIS exact command: allow once, and allow this session', () => {
     const base = { inspected: true, cacheable: true, scope: 'run_command calls', command: true };
-    expect(cardKeyRows({ ...base, remember: true })).toEqual([
-      '[Ctrl+Y] Allow once · [Ctrl+G] Allow this session · [Ctrl+O] Allow + remember',
+    expect(cardKeyRows(base)).toEqual([
+      '[Ctrl+Y] Allow once · [Ctrl+G] Allow this session',
       '[Ctrl+N] Deny · [Ctrl+R] Deny + reason · [v] full view · Esc stops the turn',
     ]);
-    expect(cardKeyRows({ ...base, remember: false })[0]).toBe(
-      '[Ctrl+Y] Allow once · [Ctrl+G] Allow this session',
-    );
-    expect(cardKeyRows({ ...base, cacheable: false, remember: false })[0]).toBe(
-      '[Ctrl+Y] Allow once',
-    );
+    expect(cardKeyRows({ ...base, cacheable: false })[0]).toBe('[Ctrl+Y] Allow once');
   });
 
   it('asks the two questions in their own words, and keeps the cancel hint on the second row', () => {
@@ -635,11 +612,11 @@ describe('the command card chrome (ADR-0118 §1)', () => {
         cacheable: true,
         scope: 's',
         command: true,
-        remember: true,
-        confirmRemember: true,
+        kind: 'verify',
+        confirmAlways: true,
       }),
     ).toEqual([
-      'Press Enter to allow this exact command now and remember it for this project',
+      'Press Enter to allow verify commands for this session',
       'Enter confirm · any other key cancels, allowing nothing · Esc stops the turn',
     ]);
   });
@@ -651,12 +628,11 @@ describe('the command card chrome (ADR-0118 §1)', () => {
         cacheable: true,
         scope: 's',
         command: true,
-        remember: true,
       })[0],
     ).toBe('(Allow is locked until you read the whole command)');
   });
 
-  it('keeps a non-command card exactly as it was: no Ctrl+O, the tool’s own grant words, full diff', () => {
+  it('keeps a non-command card exactly as it was: the tool’s own grant words, full diff', () => {
     expect(cardKeyRows({ inspected: true, cacheable: true, scope: 'file writes' })).toEqual([
       '[Ctrl+Y] Allow · [Ctrl+G] Allow all file writes this session',
       '[Ctrl+N] Deny · [Ctrl+R] Deny + reason · [v] full diff · Esc stops the turn',
@@ -664,14 +640,15 @@ describe('the command card chrome (ADR-0118 §1)', () => {
   });
 
   it('every key row fits 80 columns with the longest command wording', () => {
-    for (const row of cardKeyRows({
-      inspected: true,
-      cacheable: true,
-      scope: 'x',
-      command: true,
-      remember: true,
-    }))
-      expect(row.length).toBeLessThanOrEqual(78);
+    for (const kind of [undefined, 'verify'] as const)
+      for (const row of cardKeyRows({
+        inspected: true,
+        cacheable: true,
+        scope: 'x',
+        command: true,
+        ...(kind === undefined ? {} : { kind }),
+      }))
+        expect(row.length).toBeLessThanOrEqual(78);
   });
 });
 
@@ -701,23 +678,24 @@ describe('a command whose rows are not all on screen says what that costs (the r
       },
     }).find((row) => row.includes('not shown'));
 
-  it('names the two grants that are offered only while every row is on screen, whichever of them the card offers', () => {
-    const note = '; This session and Remember are offered only while every row is on screen.';
-    for (const offers of [
-      { session: true, remember: false },
-      { session: false, remember: true },
-      { session: true, remember: true },
-    ])
-      expect(rowsWarning(offers), JSON.stringify(offers)).toBe(
-        `${WARN} 3 rows of this command are not shown ${DASH} press [v]${note}`,
-      );
+  it('names the session grant as offered only while every row is on screen', () => {
+    const note = '; This session is offered only while every row is on screen.';
+    expect(rowsWarning({ session: true })).toBe(
+      `${WARN} 3 rows of this command are not shown ${DASH} press [v]${note}`,
+    );
   });
 
-  it('names nothing when the card offers neither grant, and counts the rows in the singular for one', () => {
-    expect(rowsWarning({ session: false, remember: false })).toBe(
+  it('names the verify kind in its own words when the card offers it', () => {
+    expect(rowsWarning({ session: false, kind: 'verify' })).toBe(
+      `${WARN} 3 rows of this command are not shown ${DASH} press [v]; Kind grants are offered only while every row is on screen.`,
+    );
+  });
+
+  it('names nothing when the card offers no grant, and counts the rows in the singular for one', () => {
+    expect(rowsWarning({ session: false })).toBe(
       `${WARN} 3 rows of this command are not shown ${DASH} press [v].`,
     );
-    expect(rowsWarning({ session: false, remember: false }, 1)).toBe(
+    expect(rowsWarning({ session: false }, 1)).toBe(
       `${WARN} 1 row of this command is not shown ${DASH} press [v].`,
     );
   });

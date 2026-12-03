@@ -230,8 +230,8 @@ describe('what is drawn: the grid', () => {
     expect(trimmed(drawn(chat('ask', 'ask'), 'auto')).slice(7, -2)).toEqual([
       ' Edits, network, granted OS and MCP run unasked. Moves, deletes and',
       ' new folders ask unless undo covers them. Verify asks per kind',
-      ' until a file edit. Other commands ask unless approved here or',
-      ' remembered since the last write. Protected paths are refused.',
+      ' until a file edit. Other commands ask unless approved here.',
+      ' Protected paths are refused.',
       ' Risk: network, MCP and OS grants run unasked, even on queued turns',
       ' Risk: approved commands may run changed code outside confinement',
     ]);

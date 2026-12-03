@@ -19,7 +19,6 @@ import {
   type NativePromptFlow,
 } from '../render/tui/native-prompt-channel.js';
 import { displayWidth } from '../render/tui/viewport.js';
-import type { GrantStanding } from '../permissions/command-grants.js';
 import {
   ApprovalCache,
   buildTurnPolicy,
@@ -39,7 +38,7 @@ import { runModeSettings } from './mode-settings.js';
 import { createStartingModeRuntime } from './starting-mode.js';
 
 describe('the effects', () => {
-  it('say what the policy does: plan cannot write, run a command or use the network; accept-edits edits files but still asks for commands, network and OS actions and refuses protected paths; auto still asks for a command nobody approved or remembered since the last file write', () => {
+  it('say what the policy does: plan cannot write, run a command or use the network; accept-edits edits files but still asks for commands, network and OS actions and refuses protected paths; auto still asks for a command nobody approved in this chat', () => {
     expect(MODE_EFFECT.ask.full).toBe(
       'Writes, commands, network calls and OS actions ask first. Session approvals and a live verify grant still apply.',
     );
@@ -50,7 +49,7 @@ describe('the effects', () => {
       'Edits apply without asking. Moves, deletes and new folders ask unless undo covers them. Commands, network and OS ask unless approved here or by live verify. Protected paths refused.',
     );
     expect(MODE_EFFECT.auto.full).toBe(
-      'Edits, network, granted OS and MCP run unasked. Moves, deletes and new folders ask unless undo covers them. Verify asks per kind until a file edit. Other commands ask unless approved here or remembered since the last write. Protected paths are refused.',
+      'Edits, network, granted OS and MCP run unasked. Moves, deletes and new folders ask unless undo covers them. Verify asks per kind until a file edit. Other commands ask unless approved here. Protected paths are refused.',
     );
   });
 
@@ -124,14 +123,10 @@ const ACTION: Readonly<
 async function outcomeOf(
   mode: ChatMode,
   request: ToolApprovalRequest,
-  setup: {
-    readonly standing?: GrantStanding;
-    readonly cache?: (cache: ApprovalCache) => void;
-  } = {},
+  setup: { readonly cache?: (cache: ApprovalCache) => void } = {},
 ): Promise<Outcome> {
   const cache = new ApprovalCache();
   setup.cache?.(cache);
-  const standing = setup.standing ?? 'none';
   const prompt = vi.fn<ApprovalPrompt>(() =>
     Promise.resolve({ outcome: 'approve', scope: 'once' }),
   );
@@ -143,7 +138,6 @@ async function outcomeOf(
     commandPaths: undefined,
     instructionFloor: undefined,
     decisionLog: undefined,
-    commandGrants: { matches: () => standing !== 'none', standing: () => standing },
   });
   if (policy.confirm === undefined) throw new Error('a policy always has a confirm hook');
   const decision = await policy.confirm(request);
@@ -199,19 +193,11 @@ describe('the sentences follow the policy: each class of action, through the rea
     expect(MODE_EFFECT.auto.full).toContain('Other commands ask unless');
   });
 
-  it('auto: a command asks unless the person approved it in this chat or remembered it since the last file write (the allowlist never counts)', async () => {
+  it('auto: a command asks unless the person approved it in this chat (the allowlist never counts, and nothing is kept from an earlier chat)', async () => {
     const command = ACTION.command;
-    // listed on the allowlist, never remembered or approved: a card
+    // listed on the allowlist, never approved: a card
     expect(await outcomeOf('auto', command)).toBe('card');
-    // a remembered grant no file write has outdated: no card
-    expect(await outcomeOf('auto', command, { standing: 'fresh' })).toBe('no card');
-    // a remembered grant a later file write outdated (ADR-0138): a card again
-    expect(await outcomeOf('auto', command, { standing: 'stale' })).toBe('card');
-    // a remembered grant, but this chat has applied a file write since: a card again
-    expect(
-      await outcomeOf('auto', command, { standing: 'fresh', cache: (cache) => cache.noteWrite() }),
-    ).toBe('card');
-    // approved for the session by the person (the exact argv): no card, write or not
+    // approved for the session by the person (the exact argv): no card, a file write since or not
     expect(
       await outcomeOf('auto', command, {
         cache: (cache) => {
@@ -220,6 +206,12 @@ describe('the sentences follow the policy: each class of action, through the rea
         },
       }),
     ).toBe('no card');
+    // a session approval of ANOTHER argv covers nothing here
+    expect(
+      await outcomeOf('auto', command, {
+        cache: (cache) => cache.rememberAlwaysCommand(['ls', '-l']),
+      }),
+    ).toBe('card');
   });
 });
 

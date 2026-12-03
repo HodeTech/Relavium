@@ -44,14 +44,14 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
         id: 'permissions.list',
         label: 'List remembered commands',
         description:
-          'List the commands remembered for this project: program name, argument count and date, never the command itself.',
+          'List the commands an earlier version remembered for this project: program name, argument count and date, never the command itself. They have no effect any more.',
         effect: 'read',
       },
       {
         id: 'permissions.revoke',
         label: 'Revoke remembered commands',
         description:
-          'Stop trusting one remembered command by its number in the list, or every remembered command with --all.',
+          'Delete one remembered command by its number in the list, or every remembered command with --all. They have no effect any more.',
         args: [
           {
             name: 'number',
@@ -61,7 +61,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
           {
             name: 'all',
             type: 'boolean',
-            description: 'forget every remembered command, for every project',
+            description: 'delete every remembered command and the key, for every project',
           },
         ],
         effect: 'destructive',

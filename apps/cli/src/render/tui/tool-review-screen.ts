@@ -313,13 +313,8 @@ export const FULL_DENY_ROW = FULL_DENY_LEGEND.text;
 /** The grants row the card shows, then the refusals: the same words, minus the keys that only exist on the card, plus the way back. */
 export function fullAnswerLegend(input: CardKeyInput): readonly [LegendRender, LegendRender] {
   const rows = cardKeyLegend(input);
-  if (input.confirmAlways === true || input.confirmRemember === true)
-    return [
-      rows[0],
-      input.confirmRemember === true || input.command === true
-        ? FULL_CONFIRM_ENTER_LEGEND
-        : FULL_CONFIRM_ANY_LEGEND,
-    ];
+  if (input.confirmAlways === true)
+    return [rows[0], input.command === true ? FULL_CONFIRM_ENTER_LEGEND : FULL_CONFIRM_ANY_LEGEND];
   // The full view names what is owed in its warning row; the row here only says that Allow is off, not the card's generic cause.
   return [
     input.inspected ? rows[0] : sentenceRow('(Allow is locked — see the warning above)'),

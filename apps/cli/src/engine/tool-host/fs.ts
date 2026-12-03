@@ -1616,11 +1616,6 @@ async function prepareStructural(
   let coverage: UndoCoverage = { state: 'uncovered', reason: 'undo_off' };
   let mutated = false;
   let notifyMutation: (() => void) | undefined;
-  let acquirePublication: ToolHostCallOptions['beginCheckedMutation'];
-  let finishPublication: ((changed: boolean) => void) | undefined;
-  const beginPublication = () => {
-    finishPublication ??= acquirePublication?.();
-  };
   const markMutation = () => {
     if (mutated) return;
     mutated = true;
@@ -1732,7 +1727,6 @@ async function prepareStructural(
             parentIdentity,
             current,
             () => {
-              beginPublication();
               nativeInvoked = true;
             },
           );
@@ -1882,7 +1876,6 @@ async function prepareStructural(
           : await captureEntry(entry, entry.op === 'delete' ? before.bytes : undefined);
       try {
         throwIfAborted(current);
-        beginPublication();
       } catch (error) {
         await held?.voidBeforeEffect();
         throw error;
@@ -1948,9 +1941,8 @@ async function prepareStructural(
         return Promise.reject(new ToolUnavailableError(toolId, 'prepared operation'));
       started = true;
       notifyMutation = options?.onCheckedMutation;
-      acquirePublication = options?.beginCheckedMutation;
       const run = () => {
-        const work = guarded(() => execute(current)).finally(() => finishPublication?.(mutated));
+        const work = guarded(() => execute(current));
         pending = work;
         return work;
       };

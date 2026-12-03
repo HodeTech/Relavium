@@ -7,7 +7,7 @@ import type { SheetGeometry, SheetLine } from '../../sheet-frame.js';
 import { isHintShaped } from '../hint-shape.js';
 import { label, type Producer, type Recorder, type StateRows } from '../golden.js';
 import {
-  emptyProjectText,
+  emptyNextText,
   EMPTY_SESSION_TEXT,
   grantNote,
   permissionsContent,
@@ -161,28 +161,21 @@ const homeNotice: Recorder = () => {
 };
 
 /**
- * The chat's `/permissions` popup (ADR-0137 §2 as a popup, MVP-11 step 5c): the legend row of its lists, of the withdrawal's line (a remembered
- * command and a long session approval), of nothing to withdraw and of lists that could not be read, drawn by the frame model at 80×24 with
- * colour off and on; and the sentence each refusal of the line says (`[d] asks again`, or after typing `↑/↓, then [d]`).
+ * The chat's `/permissions` popup (ADR-0137 §2 as a popup, MVP-11 step 5c; Remember retired, ADR-0174): the legend row of its lists, of the
+ * withdrawal's line (a short and a long session approval), of nothing to withdraw and of lists that could not be read, drawn by the frame model
+ * at 80×24 with colour off and on; and the sentence each refusal of the line says (`[d] asks again`, or after typing `↑/↓, then [d]`).
  */
 const permissionsPopup: Recorder = () => {
   const full: PermissionsSnapshot = {
-    project: {
-      ok: true,
-      rows: [
-        { id: 'a', label: 'npm, 1 argument', remembered: '2026-11-20 09:12Z' },
-        { id: 'b', label: 'pnpm, 2 arguments', remembered: '2026-11-21 16:40Z' },
-      ],
-    },
     session: [
+      { argv: ['git', 'status'], text: 'git status' },
       {
         argv: ['pnpm'],
         text: `pnpm test ${'--filter @acme/billing '.repeat(12)}`,
-        alsoRemembered: false,
       },
     ],
   };
-  const empty: PermissionsSnapshot = { project: { ok: true, rows: [] }, session: [] };
+  const empty: PermissionsSnapshot = { session: [] };
   const lists = (snapshot: PermissionsSnapshot): PopupFrame =>
     openFrame(
       permissionsSpec('chat', permissionsContent(snapshot, 'ask'), permissionsControls(snapshot)),
@@ -196,19 +189,10 @@ const permissionsPopup: Recorder = () => {
     );
   const frames: readonly (readonly [string, PopupFrame])[] = [
     ['lists', lists(full)],
-    [
-      'armed-remembered',
-      armed({
-        kind: 'project',
-        row: { id: 'a', label: 'npm, 1 argument', remembered: '2026-11-20 09:12Z' },
-      }),
-    ],
+    ['armed-session', armed({ kind: 'session', row: full.session?.[0] ?? { argv: [], text: '' } })],
     [
       'armed-session-long',
-      armed({
-        kind: 'session',
-        row: full.session?.[0] ?? { argv: [], text: '', alsoRemembered: false },
-      }),
+      armed({ kind: 'session', row: full.session?.[1] ?? { argv: [], text: '' } }),
     ],
     ['empty', lists(empty)],
     ['unreadable', openFrame(permissionsSpec('chat', PERMISSIONS_UNREADABLE_CONTENT, []), 1)],
@@ -222,23 +206,10 @@ const permissionsPopup: Recorder = () => {
   for (const reason of ['unseen', 'early', 'expired', 'typed', 'cut'] satisfies ChordRefusal[])
     out[label({ refusal: reason })] = withdrawRefusedText(reason);
   // The sentences the lists say through their own builders: what withdrawing a row does (the highlighted row's effect, by the row's kind),
-  // what an empty list says (by the chat's mode, and on the Home, which names a card), and the note on what a grant is worth in each mode.
-  const remembered = { id: 'a', label: 'npm, 1 argument', remembered: '2026-11-20 09:12Z' };
-  out[label({ effect: 'withdraw', row: 'project' })] = withdrawHint({
-    kind: 'project',
-    row: remembered,
-  });
-  out[label({ effect: 'withdraw', row: 'project once-only' })] = withdrawHint({
-    kind: 'project',
-    row: { ...remembered, onceOnly: 'network' },
-  });
+  // what an empty list says to do (by the chat's mode), and the note on what an approval is worth in each mode (and on the Home).
   out[label({ effect: 'withdraw', row: 'session' })] = withdrawHint({
     kind: 'session',
-    row: { argv: ['git', 'status'], text: 'git status', alsoRemembered: false },
-  });
-  out[label({ effect: 'withdraw', row: 'session also-remembered' })] = withdrawHint({
-    kind: 'session',
-    row: { argv: ['npm', 'test'], text: 'npm test', alsoRemembered: true },
+    row: { argv: ['git', 'status'], text: 'git status' },
   });
   out[label({ effect: 'withdraw', row: 'verify kind' })] = withdrawHint({
     kind: 'kind-grant',
@@ -248,9 +219,8 @@ const permissionsPopup: Recorder = () => {
     kind: 'tool',
     row: { toolId: 'read_file', text: 'read_file' },
   });
-  out[label({ empty: 'project', mode: 'ask' })] = emptyProjectText('ask');
-  out[label({ empty: 'project', mode: 'plan' })] = emptyProjectText('plan');
-  out[label({ empty: 'project', mode: 'none (the Home)' })] = emptyProjectText(undefined);
+  out[label({ empty: 'next', mode: 'ask' })] = emptyNextText('ask');
+  out[label({ empty: 'next', mode: 'plan' })] = emptyNextText('plan');
   out['empty=session'] = EMPTY_SESSION_TEXT;
   for (const mode of ['ask', 'accept-edits', 'auto', 'plan'] as const)
     out[label({ note: 'grant', mode })] = grantNote(mode);
@@ -263,7 +233,7 @@ export const SHEETS_PRODUCERS: readonly Producer[] = [
     id: 'permissions-popup',
     file: 'popups/permissions-popup.ts',
     describe:
-      'The /permissions popup: the legend of its lists (`[d] / Del withdraw (then Enter)`), of a withdrawal’s line answered by Enter (`Enter withdraw · Esc keep`), of nothing to withdraw and of lists that could not be read, colour off and on; what each refusal of the line says; the effect of withdrawing each kind of row, the empty-list sentences (by mode, and the Home’s) and the note on what a grant is worth in each mode.',
+      'The /permissions popup: the legend of its lists (`[d] / Del withdraw (then Enter)`), of a withdrawal’s line answered by Enter (`Enter withdraw · Esc keep`), of nothing to withdraw and of lists that could not be read, colour off and on; what each refusal of the line says; the effect of withdrawing each kind of row, the empty-list sentences (by mode) and the note on what an approval is worth in each mode and on the Home.',
   },
   {
     id: 'home-notice',

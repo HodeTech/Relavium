@@ -50,7 +50,7 @@ const IDLE_FACTS: CommandCardFacts = {
   runsCode: false,
   protectedPath: false,
   cwd: '/work/project',
-  offers: { session: true, remember: true },
+  offers: { session: true },
 };
 
 /** A review whose frame has been acknowledged: Allow is unlocked and the page is the one the handler reads. */
@@ -74,7 +74,7 @@ function press(
   at: Reviewed,
   input: string,
   key: ChatKey,
-  options: { cacheable?: boolean; rememberOffered?: boolean; callCount?: number } = {},
+  options: { cacheable?: boolean; callCount?: number } = {},
 ): ReviewKeyAction {
   return reduceToolReviewKey(
     at.state,
@@ -84,7 +84,6 @@ function press(
     at.page,
     options.cacheable ?? true,
     options.callCount ?? 0,
-    options.rememberOffered ?? false,
   );
 }
 
@@ -138,11 +137,6 @@ const CARD_EFFECTS: Readonly<Record<string, (at: Reviewed) => void>> = {
     expect(press(at, 'g', CTRL)).toEqual({ kind: 'approve', scope: 'always' }),
   '[Ctrl+G] Allow this session': (at) =>
     expect(press(at, 'g', CTRL)).toEqual({ kind: 'approve', scope: 'always' }),
-  '[Ctrl+O] Allow + remember': (at) =>
-    expect(press(at, 'o', CTRL, { rememberOffered: true })).toEqual({
-      kind: 'approve',
-      scope: 'remember',
-    }),
   '[Ctrl+N] Deny': (at) => expect(press(at, 'n', CTRL)).toEqual({ kind: 'deny' }),
   '[Ctrl+R] Deny + reason': (at) => expect(nextState(press(at, 'r', CTRL)).denial).toBe(''),
   '[v] full diff': (at) => expect(nextState(press(at, 'v', {})).screen).toBe('full'),
@@ -209,18 +203,14 @@ describe('the approval card: every key its legend names does what it says (ADR-0
     expect(() => everyKeyDoesWhatItSays(built, at, CARD_EFFECTS)).toThrow(/no checked effect/u);
   });
 
-  it('names Ctrl+O only for a command that may be remembered, and then it asks to remember it', () => {
-    const [grants] = cardKeyLegend({ ...input, command: true, remember: true });
-    expect(keysOf(grants)).toEqual(['[Ctrl+Y]', '[Ctrl+G]', '[Ctrl+O]']);
+  it('names Ctrl+Y and Ctrl+G for a command, in its own words, and each does what its word says', () => {
+    const [grants] = cardKeyLegend({ ...input, command: true });
+    expect(keysOf(grants)).toEqual(['[Ctrl+Y]', '[Ctrl+G]']);
     const at = review(SMALL, {}, 'approval', IDLE_FACTS);
     expect(everyKeyDoesWhatItSays(grants, at, CARD_EFFECTS)).toEqual([
       '[Ctrl+Y] Allow once',
       '[Ctrl+G] Allow this session',
-      '[Ctrl+O] Allow + remember',
     ]);
-    expect(keysOf(cardKeyLegend({ ...input, command: true, remember: false })[0])).not.toContain(
-      '[Ctrl+O]',
-    );
   });
 
   it('names no Allow while it is locked, and Ctrl+Y then answers nothing, as the legend says', () => {
@@ -278,7 +268,7 @@ describe('the full view of an approval: every key its answer rows name does what
     expect(refusals.text).toMatch(/Esc back$/u);
   });
 
-  it('says the same of the two rows that ask a session-wide or remember question', () => {
+  it('says the same of the two rows that ask a session-wide question', () => {
     const at = review(SMALL, { screen: 'full' });
     for (const row of [FULL_CONFIRM_ENTER_LEGEND, FULL_CONFIRM_ANY_LEGEND]) {
       const keys = keysOf(row);

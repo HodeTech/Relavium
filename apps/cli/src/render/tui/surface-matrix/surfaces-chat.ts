@@ -167,7 +167,7 @@ const COMMAND_FACTS: CommandCardFacts = {
   runsCode: false,
   protectedPath: false,
   cwd: '/work/project',
-  offers: { session: true, remember: true },
+  offers: { session: true },
 };
 
 const QUESTION: AskUserRequest = {
@@ -462,7 +462,7 @@ function chatPermissionsSurface(state: PermissionsState, title: string): ChatSur
     exitKey: 'Esc',
     landmark: PERMISSIONS_LANDMARKS[state],
     legendRow: PERMISSIONS_LEGEND_ROW[state],
-    ...(state === 'list' ? { selectedRow: 'npm, 1 argument' } : {}),
+    ...(state === 'list' ? { selectedRow: 'npm test' } : {}),
     belowFloor: /too small for this popup/iu,
     popup: settingsPopupBox,
     setup: () => ({
@@ -607,17 +607,14 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
     'form',
     'The /models popup’s second step over the chat: the effort, where it applies, where the conversation goes',
   ),
-  chatPermissionsSurface(
-    'list',
-    'The /permissions popup over the chat: the remembered commands and the session’s approvals',
-  ),
+  chatPermissionsSurface('list', 'The /permissions popup over the chat: the session’s approvals'),
   chatPermissionsSurface(
     'armed',
     'The /permissions popup over the chat: a withdrawal’s line, answered by Enter',
   ),
   chatPermissionsSurface(
     'empty',
-    'The /permissions popup over the chat: nothing remembered and nothing approved',
+    'The /permissions popup over the chat: nothing approved in this session',
   ),
   chatModeSaveSurface(
     'mode-confirm',

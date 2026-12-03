@@ -11,14 +11,14 @@ import type { SettingsPort, SettingsSurface } from '../../../popups/settings-por
 /**
  * The chat's `/permissions` popup in the surface matrix ([ADR-0137](../../../../../../docs/decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md)
  * §2 as a popup, ADR-0148 §10), in the manner of `settings-fixture.ts`: a settings port whose only member is `/permissions`, over a fake port
- * (two remembered commands and one session approval, as `popup-permissions-chat-80x24.png` draws them, or nothing at all), opened the way a
+ * (two session approvals, or nothing at all; nothing is remembered any more, ADR-0174), opened the way a
  * person opens it (the command typed, the chat host's own routing). Its box is the frame the host has open (`settingsPopupBox`).
  */
 
 /** What each permissions surface shows once it is open. */
 export const PERMISSIONS_LANDMARKS = {
-  list: 'This project · remembered (2)',
-  armed: 'Withdraw this remembered command?',
+  list: 'This session · approved (2)',
+  armed: 'Withdraw this session approval?',
   empty: 'Nothing is approved for this session.',
 } as const;
 
@@ -35,23 +35,14 @@ export const PERMISSIONS_LEGEND_ROW: Readonly<
 };
 
 const FULL: PermissionsSnapshot = {
-  project: {
-    ok: true,
-    rows: [
-      { id: 'a', label: 'npm, 1 argument', remembered: '2026-11-20 09:12Z' },
-      { id: 'b', label: 'pnpm, 2 arguments', remembered: '2026-11-21 16:40Z' },
-    ],
-  },
   session: [
-    {
-      argv: ['pnpm', 'test', '--filter', '@acme/billing'],
-      text: 'pnpm test --filter @acme/billing',
-      alsoRemembered: false,
-    },
+    { argv: ['npm', 'test'], text: 'npm test' },
+    // Its words must not contain the selected row's (`npm test`): the matrix finds the selected row by the LAST row that has its words.
+    { argv: ['cargo', 'test', '--workspace'], text: 'cargo test --workspace' },
   ],
 };
 
-const EMPTY: PermissionsSnapshot = { project: { ok: true, rows: [] }, session: [] };
+const EMPTY: PermissionsSnapshot = { session: [] };
 
 /** A settings port for one cell: `/permissions` only, in `ask` mode, over the lists of `state` (a withdrawal says it was made, and changes nothing). */
 export function permissionsSettingsPortFor(
@@ -61,7 +52,7 @@ export function permissionsSettingsPortFor(
   const port: PermissionsPort = {
     surface: 'chat',
     load: () => (state === 'empty' ? EMPTY : FULL),
-    withdraw: () => ({ tone: 'done', text: 'Withdrawn. Auto mode asks about it again.' }),
+    withdraw: () => ({ tone: 'done', text: 'Session approval withdrawn.' }),
   };
   return { surface, announce: () => {}, permissions: { port, mode: () => 'ask' } };
 }

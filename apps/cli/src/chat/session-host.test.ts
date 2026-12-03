@@ -1696,19 +1696,14 @@ describe('buildResumedChatSession (2.N)', () => {
 
   describe('commands through the real session and mode control (ADR-0118 §1)', () => {
     const ran = { exitCode: 0, stdout: 'ok', stderr: '', durationMs: 1 };
-    async function sessionWith(
-      mode: 'ask' | 'auto',
-      options: { allowedCommands?: string[]; remembered?: readonly (readonly string[])[] } = {},
-    ) {
+    async function sessionWith(mode: 'ask' | 'auto', options: { allowedCommands?: string[] } = {}) {
       const spawn = vi.fn(() => Promise.resolve(ran));
       const built = await build({
         chat: { ...EMPTY_CHAT, allowedCommands: options.allowedCommands ?? [] },
         toolHost: { process: { spawn } },
       });
       const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
-      const remembered = new Set((options.remembered ?? []).map((argv) => JSON.stringify(argv)));
       const control = createChatModeControl(built, store, {
-        commandGrants: { matches: (argv) => remembered.has(JSON.stringify(argv)) },
         commandPaths: undefined,
         autoAcceptance: acceptanceStub().acceptance,
       });
@@ -1717,12 +1712,22 @@ describe('buildResumedChatSession (2.N)', () => {
       return { built, store, spawn };
     }
 
-    it('auto: a remembered command runs WITHOUT a card', async () => {
-      const { built, store, spawn } = await sessionWith('auto', { remembered: [['echo', 'hi']] });
-      const outcome = await built.session.runUserCommand('echo', ['hi']);
-      expect(outcome.kind).toBe('ran');
-      expect(spawn).toHaveBeenCalledTimes(1);
+    it('auto: a command the person approved for this session runs WITHOUT a card the next time, and only that exact one', async () => {
+      const { built, store, spawn } = await sessionWith('auto');
+      const first = built.session.runUserCommand('echo', ['hi']);
+      await vi.waitFor(() => expect(store.getSnapshot().approval).toBeDefined());
+      store.answerApproval({ outcome: 'approve', scope: 'always' }); // "this session"
+      expect((await first).kind).toBe('ran');
+      expect(store.getSnapshot().approval).toBeUndefined();
+      const again = await built.session.runUserCommand('echo', ['hi']);
+      expect(again.kind).toBe('ran');
+      expect(spawn, 'the second run needed no card').toHaveBeenCalledTimes(2);
       expect(store.getSnapshot().approval, 'no card was published').toBeUndefined();
+      const other = built.session.runUserCommand('echo', ['hello']);
+      await vi.waitFor(() => expect(store.getSnapshot().approval).toBeDefined());
+      store.answerApproval({ outcome: 'reject' });
+      expect((await other).kind).toBe('denied');
+      expect(spawn).toHaveBeenCalledTimes(2);
     });
 
     it('auto: a command only the repository’s allowlist admits STILL raises a card, and the card says where it stands', async () => {
@@ -1762,17 +1767,6 @@ describe('buildResumedChatSession (2.N)', () => {
       store.answerApproval({ outcome: 'approve', scope: 'once' });
       expect((await pending).kind).toBe('ran');
       expect(spawn).toHaveBeenCalledTimes(1);
-    });
-
-    it('a remembered grant for a different argv does not cover this one', async () => {
-      const { built, store, spawn } = await sessionWith('auto', {
-        remembered: [['echo', 'hello']],
-      });
-      const pending = built.session.runUserCommand('echo', ['hi']);
-      await vi.waitFor(() => expect(store.getSnapshot().approval).toBeDefined());
-      store.answerApproval({ outcome: 'reject' });
-      await pending;
-      expect(spawn).not.toHaveBeenCalled();
     });
   });
 

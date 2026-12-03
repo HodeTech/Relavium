@@ -26,6 +26,7 @@ import {
   modeEnterVerb,
 } from './mode-popup.js';
 import { autoRisksLine, permissionsContent } from './permissions-popup.js';
+import type { PermissionsSnapshot } from '../permissions/chat-permissions.js';
 
 const TARGET = '~/.relavium/config.toml';
 
@@ -111,13 +112,8 @@ describe('the confirmation that writes the acceptance with the startup default',
 });
 
 describe('`/permissions` says whether `auto`’s risks are accepted', () => {
-  const snapshot = {
-    project: {
-      ok: true,
-      rows: [{ id: 'a', label: 'npm, 1 argument', remembered: '2026-11-20 09:12Z' }],
-    },
-    session: [],
-  } as const;
+  // One approval, so the popup is a list (an empty chat has no rows to hang the line on and shows its own empty state).
+  const snapshot: PermissionsSnapshot = { session: [{ argv: ['npm', 'test'], text: 'npm test' }] };
   const lineOf = (autoAccepted: boolean | undefined): string => {
     const content = permissionsContent(snapshot, 'ask', undefined, undefined, autoAccepted);
     if (content.kind !== 'list') throw new Error(`a list, not ${content.kind}`);

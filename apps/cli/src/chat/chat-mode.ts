@@ -10,7 +10,7 @@ import type {
   ToolApprovalLiveContext,
   ToolLiveObserver,
 } from '@relavium/core';
-import { receiptLabel, ToolPreparationError } from '@relavium/core';
+import { receiptLabel } from '@relavium/core';
 import {
   CHAT_MODES,
   type AbortSignalLike,
@@ -20,7 +20,6 @@ import {
 } from '@relavium/shared';
 
 import type { ConfinementAvailability } from '../engine/tool-host/confinement/state.js';
-import type { GrantStanding } from '../permissions/command-grants.js';
 import { stripTerminalControls } from '../render/sanitize.js';
 
 import type { DisplayPathRoots } from '../render/notation.js';
@@ -58,7 +57,7 @@ export type { ChatMode } from '@relavium/shared';
  * RETURNS to the model (ADR-0117), so the turn continues; `accept-edits` applies file edits (inside the
  * workspace or a root the operator authorised) without a card (the write is never silent — its row keeps the target and diff stats) but still
  * prompts for commands, network and ambient OS actions; `auto` approves file edits, network calls and ambient OS actions without a card, but a
- * command still asks unless the operator approved it in this chat or remembered it (ADR-0118, ADR-0138; the repository's allowlist never counts).
+ * command still asks unless the operator approved it in this chat (ADR-0118; the repository's allowlist never counts).
  * A protected path is not a prompt in any mode: the fs layer refuses it while the write is being prepared,
  * before any card exists — the floor beneath every mode. The protected-target branches in {@link confirmFor}
  * (a prompt that is never offered "always") are a defensive fallback behind that refusal, not a path a
@@ -117,12 +116,11 @@ function isChatMode(value: string): value is ChatMode {
 /**
  * The REPL's interactive answer to an approval prompt — RICHER than the engine's approve/reject because it
  * carries the SCOPE (the engine only needs the final approve/reject). `always` is remembered for the tool id for the rest of the
- * session instance — for a command, for that exact argv; `once` approves just this invocation; `remember` (a command only, ADR-0118
- * §1) records a keyed digest of the exact argv in the project's grants file (the file never holds the command) and also acts as
- * `always` for this session.
+ * session instance — for a command, for that exact argv; `once` approves just this invocation; `kind` (a verify command only) allows the
+ * test, lint and build kind until the next file write.
  */
 export type ApprovalAnswer =
-  | { readonly outcome: 'approve'; readonly scope: 'once' | 'always' | 'remember' | 'kind' }
+  | { readonly outcome: 'approve'; readonly scope: 'once' | 'always' | 'kind' }
   | {
       readonly outcome: 'reject';
       readonly reason?: string;
@@ -138,7 +136,7 @@ export type ApprovalAnswer =
  * the `toDecision` floor still enforces the same rule if a prompt returns `always` anyway.
  *
  * For a command, `facts` is what its card says and offers (ADR-0118 §1): `always` then means THIS exact command for the
- * session and `remember` means this exact command for this project; the hook narrows any answer the card did not offer.
+ * session; the hook narrows any answer the card did not offer.
  */
 export type ApprovalPrompt = (
   request: ToolApprovalRequest,
@@ -225,7 +223,7 @@ export function nonInteractiveApprovalPrompt(context: string): ApprovalPrompt {
 export class ApprovalCache {
   readonly #always = new Set<string>();
   /** Commands approved for the rest of this session, keyed by their exact argv (see {@link isAlwaysCommand}). */
-  readonly #commands = new Map<string, string | undefined>();
+  readonly #commands = new Set<string>();
   readonly #deniedEscalations = new Set<string>();
   #escalationTurn: number | undefined;
   #escalations = 0;
@@ -256,7 +254,6 @@ export class ApprovalCache {
     if (this.#deniedEscalations.size < 256) this.#deniedEscalations.add(JSON.stringify(argv));
   }
 
-  #wrote = false;
   #writeEpoch = 0;
   #verifyEpoch: number | undefined;
   #pausedAt: number | undefined;
@@ -311,30 +308,17 @@ export class ApprovalCache {
   isAlwaysCommand(argv: readonly string[]): boolean {
     return this.#commands.has(JSON.stringify(argv));
   }
-  /** Remember one exact argv for the remainder of this session instance. */
-  rememberAlwaysCommand(argv: readonly string[], grantId?: string): void {
-    this.#commands.set(JSON.stringify(argv), grantId);
-  }
-  /**
-   * Take back the session approvals that a *Remember* created for the remembered grant `grantId`, so withdrawing that grant makes the
-   * command ask again in THIS chat too (the session approval a Remember adds would otherwise keep it running). The number withdrawn.
-   */
-  forgetCommandsByGrant(grantId: string): number {
-    let removed = 0;
-    for (const [key, id] of this.#commands) {
-      if (id !== grantId) continue;
-      this.#commands.delete(key);
-      removed += 1;
-    }
-    return removed;
+  /** Allow one exact argv for the remainder of this session instance. */
+  rememberAlwaysCommand(argv: readonly string[]): void {
+    this.#commands.add(JSON.stringify(argv));
   }
   /** The commands approved for this session, in the order they were approved (the `/permissions` popup lists them so). */
   commandApprovals(): readonly SessionCommandApproval[] {
     const approvals: SessionCommandApproval[] = [];
-    for (const [key, grantId] of this.#commands) {
+    for (const key of this.#commands) {
       const parsed: unknown = JSON.parse(key);
       if (Array.isArray(parsed) && parsed.every((element) => typeof element === 'string'))
-        approvals.push({ argv: parsed, remembered: grantId !== undefined });
+        approvals.push({ argv: parsed });
     }
     return approvals;
   }
@@ -344,18 +328,15 @@ export class ApprovalCache {
    */
   forgetCommandApproval(argv: readonly string[]): SessionCommandApproval | undefined {
     const key = JSON.stringify(argv);
-    if (!this.#commands.has(key)) return undefined;
-    const grantId = this.#commands.get(key);
-    this.#commands.delete(key);
-    return { argv: [...argv], remembered: grantId !== undefined };
+    if (!this.#commands.delete(key)) return undefined;
+    return { argv: [...argv] };
   }
   /**
-   * Note that this session approved a file write (ADR-0118 §2, the security sitting's ruling): from then on a REMEMBERED command no
-   * longer runs unasked in `auto`, because the write may have changed what the command does (`package.json`'s `test` script, a
-   * Makefile). A session approval of the exact argv, which the person gave knowingly, is not affected.
+   * Note that this session approved a file write: the verify kind pauses, because the write may have changed what a test, lint or build
+   * command does (`package.json`'s `test` script, a Makefile). A session approval of the exact argv, which the person gave knowingly, is
+   * not affected. Returns whether a live verify kind was paused.
    */
   noteWrite(pauseVerify = true): boolean {
-    this.#wrote = true;
     if (!pauseVerify) return false;
     const wasLive = this.verifyKind() === 'live';
     this.#writeEpoch += 1;
@@ -363,16 +344,11 @@ export class ApprovalCache {
     if (wasLive) this.#pausedAt = this.#lastWriteAt;
     return wasLive;
   }
-  /** Whether {@link noteWrite} has been called in this session. */
-  get wrote(): boolean {
-    return this.#wrote;
-  }
 }
 
-/** A command approved for the rest of this session; `remembered` when a *Remember* made it (the project's grant also covers it). */
+/** A command approved for the rest of this session. */
 export interface SessionCommandApproval {
   readonly argv: readonly string[];
-  readonly remembered: boolean;
 }
 
 /**
@@ -401,25 +377,6 @@ export function governedToolIds(defs: readonly ToolDef[]): ReadonlySet<string> {
     if (isGovernedTool(def)) out.add(def.id);
   }
   return out;
-}
-
-/** What the command rows need of the remembered-grants store: matching always, and writing when the card may offer Remember. */
-export interface CommandGrantsPort {
-  readonly prepare?: () => Promise<void> | undefined;
-  readonly matches: (argv: readonly string[]) => boolean;
-  /**
-   * Where a remembered grant stands against the file writes recorded for this project (ADR-0138). A port without it treats a
-   * grant it matches as standing, which is the rule before the writes were recorded.
-   */
-  readonly standing?: (argv: readonly string[]) => GrantStanding;
-  /** Record that a file write was applied, so a grant made before it asks again in `auto` (ADR-0138). */
-  readonly noteFileWrite?: () => boolean;
-  readonly beginFilePublication?: () => ((changed: boolean) => void) | undefined;
-  /** Whether Remember can be offered for this command (the argv matters: renewing a grant needs no new slot). */
-  readonly canRemember?: (argv?: readonly string[]) => { readonly ok: boolean };
-  readonly remember?: (
-    argv: readonly string[],
-  ) => Promise<{ readonly ok: boolean; readonly reason?: string; readonly id?: string }>;
 }
 
 /** The inputs {@link buildTurnPolicy} needs beyond the mode itself — the session-scoped consent machinery. */
@@ -451,14 +408,9 @@ export interface TurnPolicyDeps {
   readonly onAutoLost?: () => void;
   /** The session once/always memory. */
   readonly cache: ApprovalCache;
-  /**
-   * The remembered command grants for this project root (ADR-0118 §2): a command that matches one is PRE-APPROVED, which is what
-   * lets `auto` run it without a card. Absent ⇒ nothing is remembered. A store that cannot answer says `false`.
-   */
-  readonly commandGrants?: CommandGrantsPort;
   readonly confinement?: ConfinementAvailability;
   /**
-   * Whether the card offers "this exact command for the session" and "remember it" (ADR-0118 §1 "Session", "Remember"). `false` ⇒
+   * Whether the card offers "this exact command for the session" (ADR-0118 §1 "Session"). `false` ⇒
    * a command's card offers Once and Deny only. Switched on together with the command card that words them truthfully: a card
    * that did not would read a session answer as "all `run_command` calls", which it must not.
    */
@@ -474,7 +426,7 @@ export interface TurnPolicyDeps {
   readonly commandPaths: DisplayPathRoots | undefined;
   readonly decisionLog: ApprovalDecisionLog | undefined;
   readonly instructionFloor: InstructionWriteFloor | undefined;
-  /** Where a note for the person goes (a Remember that could not be written). Never given a command. */
+  /** Where a note for the person goes (a notice such as a paused verify kind). Never given a command. */
   readonly notify?: (message: string) => void;
   /**
    * Whether the approval REQUEST targets a protected path, so `auto` falls back to a prompt rather than
@@ -610,23 +562,12 @@ function commandArgv(request: ToolApprovalRequest): readonly string[] | undefine
   return request.action === 'process' ? request.argv : undefined;
 }
 
-/** Where the person's grant for this argv stands: the port's own answer, or `fresh` when it only matches. */
-function grantStanding(
-  grants: CommandGrantsPort | undefined,
-  argv: readonly string[],
-): GrantStanding {
-  if (grants === undefined) return 'none';
-  return grants.standing?.(argv) ?? (grants.matches(argv) ? 'fresh' : 'none');
-}
-
 /**
- * A command runs unasked in `auto` only when the OPERATOR pre-approved it: a FRESH remembered grant covers its exact argv (no file
- * write was recorded for the project after the grant was made, ADR-0138) and this chat has applied no file write either (see
- * {@link ApprovalCache.noteWrite}). The repository's own `[chat]` allowlist is not that (security sitting, MVP-4 step 4 round 2, ruled
- * by the maintainer): a cloned repository could write `allowed_command_globs = ["*"]`, and a prompt-injected default agent would then
- * run anything unasked. A listed command shows its card, with the standing "on this project's allowlist". `ask` and `accept-edits` ask
- * for every command either way. An exact argv approved earlier in THIS session is honoured by {@link askAboutCommand} in every mode,
- * which is what removes the card there.
+ * Classify a command from its prepared form. A command runs unasked only when THIS chat's person approved it: an exact argv for the session,
+ * or the verify kind (see {@link personCommandApproval}). The repository's own `[chat]` allowlist is never that (security sitting, MVP-4
+ * step 4 round 2, ruled by the maintainer): a cloned repository could write `allowed_command_globs = ["*"]`, and a prompt-injected default
+ * agent would then run anything unasked. A listed command shows its card, with the standing "on this project's allowlist". An exact argv
+ * approved earlier in THIS session is honoured by {@link askAboutCommand} in every mode, which is what removes the card there.
  */
 function commandClassification(
   request: ToolApprovalRequest,
@@ -647,18 +588,15 @@ function forcesOnce(classification: CommandClassification): boolean {
   );
 }
 
-/** A current person's approval. Callers classify first, including before any store lookup. */
+/** A current person's approval of this chat: the exact argv for the session, or the live verify kind. Callers classify first. */
 export function personCommandApproval(
   classification: CommandClassification,
   argv: readonly string[],
   deps: TurnPolicyDeps,
-  inAuto: boolean,
-  standingForCommand = (): GrantStanding => grantStanding(deps.commandGrants, argv),
-): 'session' | 'kind' | 'remember' | undefined {
+): 'session' | 'kind' | undefined {
   if (forcesOnce(classification) || deps.canAsk === false) return undefined;
   if (deps.cache.isAlwaysCommand(argv)) return 'session';
   if (classification.class === 'C1' && deps.cache.verifyKind() === 'live') return 'kind';
-  if (inAuto && !deps.cache.wrote && standingForCommand() === 'fresh') return 'remember';
   return undefined;
 }
 
@@ -670,69 +608,10 @@ function throwIfAborted(signal: AbortSignalLike | undefined): void {
   }
 }
 
-/** What a person is told when a Remember could not be written; fixed text, never a command, a path or a keychain message. */
-const REMEMBER_FAILURES: Readonly<Record<string, string>> = {
-  'no-key': 'the OS keychain is not available',
-  unreadable: 'the remembered-commands file could not be read',
-  unwritable: 'the remembered-commands file could not be written',
-  full: 'the remembered-commands file is full',
-  pending: 'a file change may still be pending',
-  'recent-write': 'the latest file change still makes that approval stale',
-};
-
-export function filePublicationFor(
-  grants: CommandGrantsPort | undefined,
-): (() => (changed: boolean) => void) | undefined {
-  if (grants?.beginFilePublication === undefined) return undefined;
-  return () => {
-    const finish = grants.beginFilePublication?.();
-    if (finish === undefined) throw new ToolPreparationError('permission_state_unavailable');
-    return finish;
-  };
-}
-
-/**
- * What a *Remember* answer comes to: the grant written for this exact argv and the scope `Session` too (`always`), or `once` when the card did
- * not offer it or the grant could not be written (said once, in fixed words). A call cancelled while the person was answering (Esc, Ctrl+C)
- * leaves no standing grant behind: the registry reads a throw under an aborted signal as the cancellation it is.
- */
-async function rememberCommand(
-  argv: readonly string[],
-  offered: boolean,
-  deps: TurnPolicyDeps,
-  signal: AbortSignalLike | undefined,
-): Promise<{ readonly scope: 'once' | 'always'; readonly grantId: string | undefined }> {
-  const grants = deps.commandGrants;
-  if (!offered || grants?.remember === undefined) return { scope: 'once', grantId: undefined };
-  throwIfAborted(signal);
-  const written = await grants.remember(argv);
-  if (written.ok && signal?.aborted === true) {
-    // The write finished as the call was cancelled: the grant stands, so say so instead of the success notice.
-    deps.notify?.(
-      'Remembered for this project, but the call was cancelled. /permissions lists it and takes it back.',
-    );
-    return { scope: 'always', grantId: written.id };
-  }
-  if (written.ok) {
-    deps.notify?.(
-      'Allowed now and remembered for this project. This chat will not ask about it again; later chats ask in ask mode and run it unasked in auto mode until a file write changes the project. /permissions lists it and takes it back.',
-    );
-    // remembered for the project, and for the rest of this session too
-    return { scope: 'always', grantId: written.id };
-  }
-  const why = REMEMBER_FAILURES[written.reason ?? ''] ?? 'it could not be written';
-  deps.notify?.(`Allowed once, but not remembered: ${why}.`);
-  return { scope: 'once', grantId: undefined };
-}
-
 /**
  * Ask the person about a command. The session cache is keyed by the exact argv, never by tool id. The card is given the facts
  * ADR-0118 §1 lists (standing, a code carrier, a protected path, the directory) and the answers it may offer, and the answer
  * is narrowed to what was offered: a prompt that returns an answer the card did not offer gets Once, never more.
- *
- * *Remember* writes the grant at the moment of the answer (it is the person's consent to this exact command, not to its
- * outcome) and then behaves as *Session* too, so the same command does not ask again in this session. A grant that cannot be
- * written approves this call only and says why.
  */
 async function askAboutCommand(
   request: ToolApprovalRequest,
@@ -745,23 +624,11 @@ async function askAboutCommand(
   const classification = trace.classification ?? commandClassification(request, argv, deps);
   const savedResult = live?.preview.kind === 'saved-result';
   const inAuto = trace.mode === 'auto';
-  const filesChanged = inAuto && deps.cache.wrote;
   const cwd = request.preparedCommand?.cwd ?? deps.commandCwd ?? '';
   const instructionPath = deps.instructionFloor?.namesCommand(argv, cwd, signal) === true;
-  const grants = deps.commandGrants;
   const onceOnly = instructionPath || forcesOnce(classification);
-  const preparation = onceOnly ? undefined : grants?.prepare?.();
-  if (preparation !== undefined) {
-    await preparation;
-    throwIfAborted(signal);
-  }
-  let observedStanding: GrantStanding | undefined;
-  const standingForCommand = () =>
-    (observedStanding ??= onceOnly ? 'none' : grantStanding(grants, argv));
   const prior =
-    savedResult || instructionPath
-      ? undefined
-      : personCommandApproval(classification, argv, deps, inAuto, standingForCommand);
+    savedResult || instructionPath ? undefined : personCommandApproval(classification, argv, deps);
   if (prior !== undefined) {
     trace.scope = prior;
     return { outcome: 'approve' };
@@ -790,9 +657,7 @@ async function askAboutCommand(
         cwd,
         paths: deps.commandPaths,
         commandAdmitted: request.commandAdmitted === true,
-        remembered: false,
         sessionOffered: false,
-        rememberAvailable: false,
       });
     return {
       outcome: 'approve',
@@ -878,31 +743,15 @@ async function askAboutCommand(
       },
     };
   }
-  const standingNow = standingForCommand();
   // The same rule `askPerson` has (#W15-12): no remembered answer over a preview reduced to redaction markers or a delivered saved result.
   const shown = live?.preview.kind !== 'saved-result' && !isBlankPreview(request.preview);
   const facts = commandCardFacts({
     argv,
     classification,
     commandAdmitted: request.commandAdmitted === true,
-    remembered: standingNow !== 'none',
-    grantOutdated: standingNow === 'stale',
-    grantPending: standingNow === 'pending',
-    grantUnavailable: standingNow === 'unavailable',
-    // Only `auto` consults a grant, so only there does an outdated one say why it asks; `ask` and `accept-edits` ask about everything.
-    autoAsks: inAuto,
-    filesChanged,
     cwd,
     ...(deps.commandPaths === undefined ? {} : { paths: deps.commandPaths }),
     sessionOffered: !instructionPath && deps.commandSessionGrants === true && shown,
-    rememberAvailable:
-      !onceOnly &&
-      standingNow !== 'pending' &&
-      standingNow !== 'unavailable' &&
-      deps.commandSessionGrants === true &&
-      shown &&
-      grants?.remember !== undefined &&
-      grants.canRemember?.(argv).ok === true,
   });
   const baseWhy = commandWhy(trace, classification, deps.cache, facts, savedResult);
   let why = baseWhy;
@@ -932,7 +781,7 @@ async function askAboutCommand(
       ? { ...decision, steer: 'file_ops_use_typed_tools' }
       : decision;
   }
-  let scope = answer.scope;
+  const scope = answer.scope;
   if (scope === 'kind') {
     if (facts.offers.kind !== 'verify') return { outcome: 'approve' };
     const epoch = deps.cache.writeEpoch;
@@ -945,23 +794,9 @@ async function askAboutCommand(
       },
     };
   }
-  let grantId: string | undefined;
   // A session answer the card did not offer is floored to Once by `toDecision` (it caches only when `offers.session`).
-  if (scope === 'remember') {
-    const remembered = await rememberCommand(argv, facts.offers.remember, deps, signal);
-    scope = remembered.scope;
-    grantId = remembered.grantId;
-    if (scope === 'always') trace.scope = 'remember';
-  }
-  if (trace.scope !== 'remember' && scope === 'always' && facts.offers.session)
-    trace.scope = 'session';
-  return toDecision(
-    { outcome: 'approve', scope },
-    request,
-    deps.cache,
-    facts.offers.session || trace.scope === 'remember',
-    grantId,
-  );
+  if (scope === 'always' && facts.offers.session) trace.scope = 'session';
+  return toDecision({ outcome: 'approve', scope }, request, deps.cache, facts.offers.session);
 }
 
 function confinementFailure(
@@ -1031,12 +866,9 @@ function commandWhy(
   if (classification.class === 'C3') return `c3_${classification.c3Reason}`;
   if (savedResult) return 'saved_result';
   if (classification.class === 'F') return 'file_op';
-  if (facts.grantPending === true) return 'auto_remembered_pending';
-  if (facts.grantUnavailable === true) return 'auto_remembered_unavailable';
   if (classification.class === 'C1' && cache.verifyKind() === 'paused')
     return 'kind_paused_by_edit';
   if (trace.mode === 'auto') {
-    if (facts.filesChanged === true || facts.grantOutdated === true) return 'auto_remembered_stale';
     if (facts.standing === 'allowlisted') return 'auto_repo_allowlist';
     if (classification.class === 'C1') return 'auto_first_verify';
   }
@@ -1071,7 +903,7 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
     };
     let decision = await modeDecision(request, deps, trace, argv, signal, live);
     // Deciding a call can take a while (a command's grants, its confinement and its availability are looked up first). An approval `auto` gave
-    // without showing a card (a pass, or a remembered command) is therefore confirmed against the record once more: withdrawn meanwhile, the
+    // without showing a card (a pass, or a session-approved command) is therefore confirmed against the record once more: withdrawn meanwhile, the
     // call is decided again as `ask`. An answer a person gave at a card is theirs and stands.
     if (
       trace.mode === 'auto' &&
@@ -1094,28 +926,18 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       decision = { ...decision, commandDisposition: { kind: 'release' } };
     }
     if (decision.outcome === 'approve' && request.action === 'fs_write') {
-      const beginMutation = structuralWrite(request)
-        ? filePublicationFor(deps.commandGrants)
-        : undefined;
       const noteWrite = () => {
         if (deps.cache.noteWrite(live?.preview.kind !== 'saved-result'))
           deps.notify?.('A file was written: verify commands ask again in this chat.');
-        if (beginMutation === undefined) deps.commandGrants?.noteFileWrite?.();
       };
       if (structuralWrite(request)) {
         if (live?.preview.kind !== 'saved-result')
-          decision = {
-            ...decision,
-            onMutation: noteWrite,
-            ...(beginMutation === undefined ? {} : { beginMutation }),
-          };
+          decision = { ...decision, onMutation: noteWrite };
       } else {
         noteWrite();
       }
     }
     recordDecision(deps, request, trace, decision);
-    // A committed Remember remains a settled decision even when the call is cancelled.
-    if (trace.scope === 'remember') throwIfAborted(signal);
     return decision;
   };
 }
@@ -1210,7 +1032,6 @@ function toDecision(
   request: ToolApprovalRequest,
   cache: ApprovalCache,
   allowAlwaysCache: boolean,
-  grantId?: string,
 ): ToolApprovalDecision {
   if (answer.outcome === 'reject') {
     return {
@@ -1228,7 +1049,7 @@ function toDecision(
       ? { outcome: 'approve' }
       : {
           outcome: 'approve',
-          onDispatchSucceeded: () => cache.rememberAlwaysCommand(argv, grantId),
+          onDispatchSucceeded: () => cache.rememberAlwaysCommand(argv),
         };
   }
   return { outcome: 'approve', onDispatchSucceeded: () => cache.rememberAlways(request.toolId) };

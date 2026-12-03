@@ -39,7 +39,6 @@ import { invocationFixture } from '../process/invocation.test-support.js';
 import { MODE_CHANGE_RUNNING_NOTICE } from '../render/tui/chat-input.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
-import type { KeychainStore } from '../secrets/keychain.js';
 import { captureIo } from '../test-support.js';
 import { TURN_COMPLETED, TURN_STARTED } from './chat-mode-control.test-support.js';
 import {
@@ -66,7 +65,6 @@ const inertTerminal = {
     suspendSelf: (): void => undefined,
   },
 } as const;
-const keychain: KeychainStore = { get: () => null, set: () => undefined, delete: () => false };
 
 let cwd: string;
 let home: string;
@@ -127,7 +125,6 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
     let id = 0;
     return {
       ...inertTerminal,
-      keychain,
       io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
       global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
       providers: scriptedResolver(Array.from({ length: turns }, () => textTurn('ok'))),
@@ -559,7 +556,6 @@ describe('createChatLineHandler over a real session, store and persister: what t
         autoAcceptance: acceptanceStub().acceptance,
       },
       {
-        keychain,
         io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
         global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
       },

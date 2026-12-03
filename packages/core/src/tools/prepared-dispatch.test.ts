@@ -348,7 +348,7 @@ describe('prepared filesystem dispatch and retained delivery', () => {
       },
     });
     const mutationGrant = vi.fn();
-    const beginMutation = vi.fn(() => vi.fn());
+    const onMutation = vi.fn();
     let liveContext: ToolApprovalLiveContext | undefined;
     const outcome = await f.registry.dispatch(
       f.call,
@@ -361,7 +361,7 @@ describe('prepared filesystem dispatch and retained delivery', () => {
           confirm: async (_req, _signal, live) => {
             await Promise.resolve();
             liveContext = live;
-            return { outcome: 'approve', onDispatchSucceeded: mutationGrant, beginMutation };
+            return { outcome: 'approve', onDispatchSucceeded: mutationGrant, onMutation };
           },
         },
       }),
@@ -374,7 +374,7 @@ describe('prepared filesystem dispatch and retained delivery', () => {
     expect(effects.settle).not.toHaveBeenCalled();
     expect(effects.discard).not.toHaveBeenCalled();
     expect(mutationGrant).not.toHaveBeenCalled();
-    expect(beginMutation).not.toHaveBeenCalled();
+    expect(onMutation).not.toHaveBeenCalled();
   });
   it.each([
     undefined,
@@ -407,7 +407,7 @@ describe('prepared filesystem dispatch and retained delivery', () => {
       },
     });
     const grant = vi.fn();
-    const beginMutation = vi.fn(() => vi.fn());
+    const onMutation = vi.fn();
     const kinds: string[] = [];
     const events: ToolLiveEvent[] = [];
     await f.registry.dispatch(
@@ -419,7 +419,7 @@ describe('prepared filesystem dispatch and retained delivery', () => {
           confirm: async (_req, _signal, live) => {
             await Promise.resolve();
             kinds.push(live?.preview.kind ?? 'missing');
-            return { outcome: 'approve', onDispatchSucceeded: grant, beginMutation };
+            return { outcome: 'approve', onDispatchSucceeded: grant, onMutation };
           },
         },
       }),
@@ -428,7 +428,7 @@ describe('prepared filesystem dispatch and retained delivery', () => {
     expect(f.release).toHaveBeenCalledOnce();
     expect(f.execute).not.toHaveBeenCalled();
     expect(grant).not.toHaveBeenCalled();
-    expect(beginMutation).not.toHaveBeenCalled();
+    expect(onMutation).not.toHaveBeenCalled();
     expect(effects.settle).not.toHaveBeenCalled();
     expect(
       events.filter((event) => event.phase === 'preview').map((event) => event.preview.kind),

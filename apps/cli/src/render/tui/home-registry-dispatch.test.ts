@@ -144,7 +144,7 @@ describe('every command the registry places on the Home is handled by the Homeâ€
     providers: { notified: 'Provider setup is unavailable in this session.' },
     models: { notice: '/models is unavailable here.' },
     mode: { notice: 'Startup mode settings are unavailable here.' },
-    permissions: { notice: 'Remembered commands are not available here.' },
+    permissions: { notice: '/permissions is not available here.' },
     settings: { notified: 'Settings are not available here.' },
     pricing: { notice: 'Model pricing is not available here.' },
     init: { notice: 'Project initialization is unavailable in this session.' },
