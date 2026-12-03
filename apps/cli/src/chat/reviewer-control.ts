@@ -48,7 +48,13 @@ export interface ReviewerControl {
 export type ReviewerControlInput = {
   readonly built: Pick<
     BuiltChatSession,
-    'session' | 'agent' | 'reviewer' | 'modelOrigin' | 'providerHasKey' | 'operatorHomeDir'
+    | 'session'
+    | 'agent'
+    | 'reviewer'
+    | 'modelOrigin'
+    | 'providerHasKey'
+    | 'providerEndpointKind'
+    | 'operatorHomeDir'
   >;
   readonly store: Pick<ChatStoreController, 'reviewerState' | 'getSnapshot' | 'notice'>;
   /** A person can answer a card on this surface. */
@@ -123,7 +129,8 @@ function factsOf(
     cap: settings.maxCalls,
     capReached: state.capReached(settings.maxCalls),
     large: model.ok && isLargeReviewerModel(model.model),
-    checked: model.ok && isChecked(model),
+    checked:
+      model.ok && built.providerEndpointKind?.(model.provider) === 'official' && isChecked(model),
     tally: state.tally(),
   };
 }

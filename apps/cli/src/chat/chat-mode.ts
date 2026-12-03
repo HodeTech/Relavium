@@ -160,7 +160,7 @@ interface DecisionTrace {
   scope: ApprovalDecisionScope;
   shownAt: number | undefined;
   answeredAt: number | undefined;
-  readonly mode: ChatMode;
+  mode: ChatMode;
   readonly classification: CommandClassification | undefined;
   /** What the optional reviewer did about this command, for the decision row (ADR-0158 section 7); absent when it was not consulted. */
   reviewer: ApprovalReviewerOutcome | undefined;
@@ -806,7 +806,7 @@ async function askAboutCommand(
   // A command with no pinned directory runs in the work root (never `''`): the card, the protected-path check and the stops read the same directory.
   const cwd = request.preparedCommand?.cwd ?? deps.commandCwd ?? deps.commandProject.workRoot;
   const instructionPath = deps.instructionFloor?.namesCommand(argv, cwd, signal) === true;
-  const actsOnItsOwn = actsAlone(trace, deps);
+  let actsOnItsOwn = actsAlone(trace, deps);
   if (
     actsOnItsOwn &&
     !instructionPath &&
@@ -820,7 +820,22 @@ async function askAboutCommand(
     live,
   });
   // A chat with no reviewer, and a command it is never asked about, go straight to the card: no tick passes first.
-  const asked = pending instanceof Promise ? await pending : pending;
+  let asked = pending instanceof Promise ? await pending : pending;
+  if (
+    (pending instanceof Promise || asked.kind === 'shadow') &&
+    trace.mode === 'auto' &&
+    !deps.autoAccepted()
+  ) {
+    if (asked.kind === 'shadow') asked.handle.cancel();
+    trace.settleReviewer?.(false);
+    delete trace.settleReviewer;
+    trace.reviewer = undefined;
+    trace.scope = 'once';
+    trace.mode = 'ask';
+    actsOnItsOwn = false;
+    asked = { kind: 'none' };
+    deps.onAutoLost?.();
+  }
   if (asked.kind === 'approve') return { outcome: 'approve' };
   const prior =
     actsOnItsOwn || savedResult || instructionPath

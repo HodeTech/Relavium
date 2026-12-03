@@ -355,6 +355,7 @@ export interface BuiltChatSession {
   readonly modelOrigin?: ModelOrigin;
   /** Whether a provider has a usable key, as a boolean and never the key: the reviewer's model check reads it (ADR-0158 section 9). */
   readonly providerHasKey?: (provider: ProviderId) => boolean;
+  readonly providerEndpointKind?: ProviderResolver['endpointKind'];
   readonly longCacheTtlRequested?: boolean;
   readonly requestContextState?: ChatRequestContext;
   readonly notes?: ChatNotes;
@@ -1868,7 +1869,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
         ? {}
         : { agentSourceLabel: sourceLabel(opts.cwd, mcpArtifact) }),
       context,
-      ...sessionBuildMetadata(opts, agent, hasKey, 'fresh'),
+      ...sessionBuildMetadata(opts, agent, hasKey, 'fresh', providers.endpointKind),
       ...(opts.agent === undefined && artifact === undefined
         ? {}
         : { modelOrigin: opts.boundModelOrigin ?? 'repository' }),
@@ -2323,6 +2324,7 @@ export async function buildResumedChatSession(
         agent,
         memoizedHasKey(providers),
         opts.reseated === true ? 'reseat' : 'resumed',
+        providers.endpointKind,
       ),
       contextWindowTokens,
       tools: deps.tools,
@@ -2634,6 +2636,7 @@ function sessionBuildMetadata(
   hasKey: (provider: ProviderId) => boolean,
   // Stated by each builder, never defaulted: a resumed chat's model origin is read by a stricter rule, a reseated one by a looser (ADR-0158 section 9).
   build: ModelBuild,
+  providerEndpointKind: ProviderResolver['endpointKind'],
 ): Pick<
   BuiltChatSession,
   | 'startingMode'
@@ -2645,10 +2648,12 @@ function sessionBuildMetadata(
   | 'reviewer'
   | 'modelOrigin'
   | 'providerHasKey'
+  | 'providerEndpointKind'
 > {
   return {
     modelOrigin: isBuiltInChatAgent(agent) ? modelOriginOf(agent, opts.chat, build) : 'repository',
     providerHasKey: hasKey,
+    ...(providerEndpointKind === undefined ? {} : { providerEndpointKind }),
     ...(opts.chat.reviewer === undefined ? {} : { reviewer: opts.chat.reviewer }),
     ...(opts.startingMode === undefined ? {} : { startingMode: opts.startingMode }),
     ...(opts.workOwner === undefined ? {} : { workOwner: opts.workOwner }),

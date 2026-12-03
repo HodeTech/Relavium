@@ -3194,6 +3194,7 @@ export function createChatLineHandler(
     if (cancelled() || (await built.instructions?.ready()) === false || cancelled()) return;
     await built.undo?.journal.openExisting();
     if (cancelled()) return;
+    modeControl.beforeTurn();
     built.notes?.ready();
     built.notes?.setMode(store.getSnapshot().mode);
     built.notes?.setNotice((message) => {

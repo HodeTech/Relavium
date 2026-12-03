@@ -52,6 +52,7 @@ function rig(
     readonly answer?: Awaited<ReturnType<ApprovalPrompt>>;
     readonly canAsk?: boolean;
     readonly instructionFloor?: InstructionWriteFloor;
+    readonly autoAccepted?: () => boolean;
   } = {},
 ) {
   const prompt = vi.fn<ApprovalPrompt>(() =>
@@ -59,11 +60,13 @@ function rig(
   );
   const enqueue = vi.fn<(record: ApprovalDecisionRecord) => void>();
   const onReviewed = vi.fn<(callId: string) => void>();
+  const onAutoLost = vi.fn();
   const policy = buildTurnPolicy(options.mode ?? 'auto', {
     governed: new Set(['run_command']),
     prompt,
     cache: new ApprovalCache(),
-    autoAccepted: () => true,
+    autoAccepted: options.autoAccepted ?? (() => true),
+    onAutoLost,
     commandPaths: undefined,
     reviewer,
     onReviewed,
@@ -75,7 +78,7 @@ function rig(
     isProtectedTarget: () => false,
   });
   if (policy.confirm === undefined) throw new Error('Expected an approval hook.');
-  return { confirm: policy.confirm, prompt, enqueue, onReviewed };
+  return { confirm: policy.confirm, prompt, enqueue, onReviewed, onAutoLost };
 }
 
 describe.skipIf(!posix)('an approval by the reviewer', () => {
@@ -105,6 +108,23 @@ describe.skipIf(!posix)('an approval by the reviewer', () => {
 });
 
 describe.skipIf(!posix)('a consultation that does not approve', () => {
+  it('narrows before opening the single card if consent is withdrawn during the reviewer request', async () => {
+    let accepted = true;
+    const reviewer = port({ kind: 'not_approved', record: 'abstain' });
+    reviewer.consult.mockImplementationOnce(async () => {
+      await Promise.resolve();
+      accepted = false;
+      return { kind: 'not_approved', record: 'abstain' };
+    });
+    const { confirm, enqueue, prompt, onAutoLost } = rig(reviewer.port, {
+      autoAccepted: () => accepted,
+      answer: { outcome: 'reject' },
+    });
+    expect(await confirm(command(PUSH), undefined, LIVE)).toMatchObject({ outcome: 'reject' });
+    expect(onAutoLost).toHaveBeenCalledOnce();
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(enqueue.mock.calls[0]?.[0]).toMatchObject({ mode: 'ask', answer: 'reject' });
+  });
   it.each(['abstain', 'timeout', 'error'] as const)(
     'is the ordinary card for %s: Once only, "reviewer was not sure", the outcome on the record',
     async (record) => {

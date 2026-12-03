@@ -79,6 +79,7 @@ import {
 } from './session-host.js';
 import {
   collectSubscribedSessionEvents,
+  scriptedProvider,
   scriptedResolver,
   stop,
   textTurn,
@@ -1709,6 +1710,73 @@ describe('buildResumedChatSession (2.N)', () => {
 
   describe('commands through the real session and mode control (ADR-0118 §1)', () => {
     const ran = { exitCode: 0, stdout: 'ok', stderr: '', durationMs: 1 };
+    it.skipIf(process.platform === 'win32')(
+      'sends the same next primary request after Allow once and reviewer approval',
+      async () => {
+        const words = 'Please force-push the example branch to origin.';
+        async function continuation(mode: 'off' | 'on') {
+          const requests: string[] = [];
+          const provider: LlmProvider = {
+            ...scriptedProvider(
+              [
+                callWithArgs('c1', 'run_command', {
+                  command: 'git',
+                  args: ['push', '--force', 'origin', 'example'],
+                }),
+                textTurn('done'),
+              ],
+              'anthropic',
+              (request) => requests.push(JSON.stringify({ ...request, signal: undefined })),
+            ),
+            generate: () =>
+              Promise.resolve({
+                stopReason: 'stop',
+                content: [{ type: 'text', text: '{"verdict":"approve","code":"serves_request"}' }],
+                usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 5 } },
+              }),
+          };
+          const dispatch = vi.fn(() => Promise.resolve(ran));
+          const built = await build({
+            chat: {
+              ...EMPTY_CHAT,
+              defaultProvider: 'anthropic',
+              defaultModel: 'claude-sonnet-4-6',
+              reviewer: { mode, model: 'claude-haiku-5-5', timeoutMs: 2_000, maxCalls: 5 },
+            },
+            providers: { resolveProvider: () => provider, keyFor: () => 'fixture' },
+            toolHost: {
+              process: {
+                spawn: () => Promise.reject(new Error('expected prepared command')),
+                prepareCommand: () =>
+                  Promise.resolve({
+                    facts: { cwd: '/workspace', executableTrusted: true, operands: 'admitted' },
+                    dispatch,
+                  }),
+              },
+            },
+          });
+          const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+          const control = createChatModeControl(built, store, {
+            commandPaths: undefined,
+            autoAcceptance: acceptanceStub().acceptance,
+          });
+          control.onModeChange('auto');
+          control.reviewer.typedTurn([{ text: words }]);
+          built.session.start();
+          const pending = built.session.sendMessage(words);
+          if (mode === 'off') {
+            await vi.waitFor(() => expect(store.getSnapshot().approval).toBeDefined());
+            store.answerApproval({ outcome: 'approve', scope: 'once' });
+          }
+          await pending;
+          expect(dispatch).toHaveBeenCalledOnce();
+          expect(control.reviewer.state.tally().approvals).toBe(mode === 'on' ? 1 : 0);
+          expect(requests).toHaveLength(2);
+          return requests[1];
+        }
+        expect(await continuation('on')).toBe(await continuation('off'));
+      },
+    );
     async function sessionWith(mode: 'ask' | 'auto', options: { allowedCommands?: string[] } = {}) {
       const spawn = vi.fn(() => Promise.resolve(ran));
       const built = await build({
