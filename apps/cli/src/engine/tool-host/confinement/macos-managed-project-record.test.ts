@@ -1,0 +1,53 @@
+import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
+
+import {
+  withMacosManagedProjectRecord,
+  type MacosManagedProjectRecord,
+} from './macos-managed-project-record.js';
+
+const fixed = {
+  source: '/disposable/source',
+  revision: '1'.repeat(40),
+  imageIdentity: '1:2:3',
+  volumeUuid: 'd89a035a-02d7-4ea0-b266-818f3651973d',
+};
+
+it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_VOLUME'] !== '1')(
+  'publishes and reopens only the enrolled project identity under its directory claim',
+  async () => {
+    const home = await mkdtemp(join(await realpath(tmpdir()), 'relavium-project-record-'));
+    let prior: MacosManagedProjectRecord | undefined;
+    try {
+      await expect(
+        withMacosManagedProjectRecord(home, 'demo', false, () => Promise.resolve(true)),
+      ).resolves.toBeUndefined();
+      const directory = await withMacosManagedProjectRecord(home, 'demo', true, async (record) => {
+        prior = record;
+        expect(await record.read()).toBeUndefined();
+        await record.enroll(fixed);
+        await expect(record.enroll(fixed)).rejects.toThrow('enrollment is unavailable');
+        expect(await record.read()).toMatchObject(fixed);
+        return record.directory;
+      });
+      expect(directory).toBeDefined();
+      if (directory === undefined || prior === undefined)
+        throw new Error('Project record unavailable');
+      await expect(prior.read()).rejects.toThrow('enrollment is unavailable');
+      const saved = await withMacosManagedProjectRecord(home, 'demo', false, (record) =>
+        record.read(),
+      );
+      expect(saved).toMatchObject(fixed);
+      await rename(directory, directory + '-old');
+      await mkdir(directory, { mode: 0o700 });
+      await writeFile(join(directory, 'enrollment.json'), JSON.stringify(saved), { mode: 0o600 });
+      await expect(
+        withMacosManagedProjectRecord(home, 'demo', false, (record) => record.read()),
+      ).rejects.toThrow('enrollment is unavailable');
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);
