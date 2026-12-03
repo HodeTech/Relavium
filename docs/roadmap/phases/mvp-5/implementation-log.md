@@ -2931,6 +2931,34 @@ The final metadata hardening added an explicit executable-mode refusal
 for text outputs. The focused managed-dispatch and process/metadata
 suite passed after that addition.
 
+### macOS native managed volume custody
+
+**2026-12-03.** The maintainer accepted [ADR-0178](../../../decisions/0178-managed-macos-admission-retains-native-descriptors.md).
+The first increment, `3ef0ba24`, retains the backing image and directory
+descriptors for the fixture's independently matched APFS attachment.
+The [native metadata reference](../../../reference/cli/native-filesystem-metadata.md#macos-managed-volume-admission)
+owns the host-private contract.
+
+Two independent review rounds and the separate D64 sitting led to
+`cc6f8d9c` and `4417db42`. The corrections enforce the private ACL,
+extended attribute and ownership policy, join native workers before
+descriptor release, bind every traversed filesystem, check the
+cooperative deadline during route inspection, and verify the managed
+adapter revision independently of the existing protocol version.
+
+The disposable APFS test on ARM64 Darwin 27.0.0 build `26A434` covered
+a present synthetic configuration file, a newly created protected path,
+an intermediate directory ACL, extended attributes, a replacement
+mount, an incompatible adapter, and release while a recheck was active.
+The focused command and metadata suite passed 47 tests. The previous
+reviewed revision passed 830 host tests and 84 native tests. The focused
+paired dispatch fixture measured 14.75 ms p95 added startup in a local
+run with native verification during preparation.
+
+The route lease is available to the disposable fixture. The managed
+source and view receipt, host enrollment, runtime and publication
+binding, and exact-profile production qualification remain open.
+
 ### U7 design acceptance
 
 The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)

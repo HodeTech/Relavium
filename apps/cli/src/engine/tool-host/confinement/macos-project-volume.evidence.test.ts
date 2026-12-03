@@ -340,7 +340,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         const version = addon.macosManagedAdmissionVersion;
         if (version === undefined) throw new Error('The native admission revision is missing.');
         try {
-          addon.macosManagedAdmissionVersion = () => undefined;
+          delete addon.macosManagedAdmissionVersion;
           expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
           addon.macosManagedAdmissionVersion = () => 2;
           expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
