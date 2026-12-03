@@ -176,7 +176,9 @@ describe('a message queued behind the turn', () => {
   });
 
   it('does not change the verdict when there is none (the control)', async () => {
-    expect(await consult('never')).toEqual({ kind: 'approve' });
+    const outcome = await consult('never');
+    expect(outcome.kind).toBe('approve');
+    expect(outcome.kind === 'approve' && typeof outcome.settle).toBe('function');
   });
 
   it('is not asked about at all when it was queued before the question', async () => {

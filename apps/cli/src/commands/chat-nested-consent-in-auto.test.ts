@@ -111,6 +111,7 @@ interface Observed {
 async function runSession(
   via: 'tool' | 'attachment' = 'tool',
   ending: 'answer' | 'stop' = 'answer',
+  beforeTurn?: () => void,
 ): Promise<Observed> {
   const observed: Observed = {
     mode: undefined,
@@ -148,6 +149,7 @@ async function runSession(
         ctx.startSession();
         await ctx.onActivated?.(() => !ctx.shouldStop());
         observed.mode = ctx.store.getSnapshot().mode;
+        beforeTurn?.();
         const turn =
           via === 'tool'
             ? ctx.processLine('Read the account component')
@@ -312,6 +314,21 @@ describe('a nested instruction file that needs approval, read in a turn', () => 
     expect(observed.askedInTheTurn).toBe(false);
     expect(observed.askedAfterTheAnswer).toBe(true);
     expect(observed.notices.filter((text) => text === NOTICE)).toHaveLength(1);
+  });
+
+  it('uses the ask-mode consent card for a fresh attachment after auto acceptance is withdrawn', async () => {
+    startIn('auto');
+    const observed = await runSession('attachment', 'answer', () => {
+      writeFileSync(
+        join(home, '.relavium', 'config.toml'),
+        '[preferences]\ndefault_mode = "auto"\n',
+      );
+    });
+    expect(observed.mode).toBe('auto');
+    expect(observed.askedInTheTurn).toBe(true);
+    expect(observed.askedAfterTheAnswer).toBe(false);
+    expect(observed.notices).not.toContain(NOTICE);
+    expect(observed.final).toBe('Done.');
   });
 
   it('in auto, a turn the person stops is not followed by the question', async () => {

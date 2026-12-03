@@ -160,10 +160,12 @@ describe('opening', () => {
     expect(p.host.getSnapshot().open).toBe(false);
   });
 
-  it('nothing to withdraw: the empty state, no `[d]` (a `d` arms nothing)', () => {
+  it('keeps status visible and offers no withdrawal when there are no approvals', () => {
     const { port, withdraw } = fakePort({ session: [] });
     const p = opened(port);
-    expect(p.content()?.kind).toBe('empty');
+    const content = p.content();
+    expect(content?.kind).toBe('report');
+    expect(content?.kind === 'report' && content.lines).toContain('Reviewer: off');
     p.press('d');
     expect(p.step()).toBe(PERMISSIONS_STEP.list);
     expect(withdraw).not.toHaveBeenCalled();
@@ -622,7 +624,7 @@ describe('what a withdrawal says', () => {
     expect(p.announced).toEqual(['Withdrawn: git status']);
   });
 
-  it('the last row withdrawn leaves the empty state; the note reads the mode at each read', () => {
+  it('the last withdrawal leaves the status report with the current mode', () => {
     let mode: 'ask' | 'auto' = 'ask';
     const { port } = fakePort({ session: [{ argv: ['npm', 'test'], text: 'npm test' }] });
     const p = opened(port, () => mode);
@@ -631,6 +633,10 @@ describe('what a withdrawal says', () => {
     p.arm();
     p.clock.advance(900);
     p.press('', ENTER);
-    expect(p.content()?.kind).toBe('empty');
+    const content = p.content();
+    expect(content?.kind).toBe('report');
+    const lines = content?.kind === 'report' ? content.lines : [];
+    expect(lines).toContain('Reviewer: off');
+    expect(lines).toContain('Nothing is listed in auto: a hard stop allows once only.');
   });
 });

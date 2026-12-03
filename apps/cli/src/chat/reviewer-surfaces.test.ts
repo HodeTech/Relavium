@@ -83,13 +83,11 @@ describe('/permissions', () => {
         ? [...content.lines]
         : [];
 
-  it('shows the section in the list while the reviewer is not off, and nothing while it is off', () => {
+  it('shows the reviewer status even when it is off', () => {
     expect(labels(permissionsContent(snapshot(facts()), 'auto'))).toContain(
       'Reviewer: on · small-model',
     );
-    expect(labels(permissionsContent(snapshot(undefined), 'auto')).join(' ')).not.toContain(
-      'Reviewer',
-    );
+    expect(labels(permissionsContent(snapshot(undefined), 'auto'))).toContain('Reviewer: off');
   });
 
   it('shows it in the empty state too, where it is the only thing to say', () => {
