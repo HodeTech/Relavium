@@ -1538,8 +1538,12 @@ and independent review remain required.
 [ADR-0178](../../decisions/0178-managed-macos-admission-retains-native-descriptors.md)
 adds an optional, host-private Darwin capability under protocol version 1.
 The host supplies canonical absolute backing-image and mount paths after it
-checks the owned image's association with the attached APFS volume. It passes
-the exact BSD device and the image and mount identity strings. Each identity
+checks the owned image's association with the attached APFS volume. The host
+verification requires the fresh receipt from the owner that attached the
+enrolled image under exclusive custody. Its expected image, exact BSD device,
+mount identity and volume UUID must match the OS observations before and
+after native acquisition. A pathname in the DiskImages registry alone
+provides no backing-file provenance. Each identity string
 contains the decimal device, inode and birth timestamp in nanoseconds,
 separated by colons. The checkout and view are relative to the mount and
 must designate disjoint directories. The host supplies the complete
@@ -1567,6 +1571,8 @@ Invalid facts, ambiguous paths or inspection failures produce a closed host
 error. A refused recheck invalidates the host lease. Release waits for the
 outstanding recheck before closing the descriptors. The owner awaits release
 before detaching the attachment, after all consumers have finished.
+If release is unconfirmed, ownership of the native lease returns to the
+attachment owner. The owner retains the attachment until release succeeds.
 The managed content receipt compares the checkout and private view through
 the retained roots. The comparison covers names, file bytes, ownership,
 ordinary mode and the admitted attribute profile. The checkout's root

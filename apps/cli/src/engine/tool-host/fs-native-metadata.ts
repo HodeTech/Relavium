@@ -265,6 +265,7 @@ export async function openMacosManagedAdmission(
     const handle = await open.call(addon, request);
     let pending: { check: MacosCheck; result: Promise<boolean> } | undefined;
     let disposal: Promise<void> | undefined;
+    let closing = false;
     let valid = true;
     const verify = async (check: MacosCheck) => {
       let verified: boolean;
@@ -277,10 +278,10 @@ export async function openMacosManagedAdmission(
         verified = false;
       }
       if (check === 'routes' && !verified) valid = false;
-      return verified && disposal === undefined;
+      return verified && !closing;
     };
     const run = (check: MacosCheck) => {
-      if (disposal !== undefined || !valid) return Promise.resolve(false);
+      if (closing || !valid) return Promise.resolve(false);
       if (pending !== undefined)
         return pending.check === check ? pending.result : Promise.resolve(false);
       const result = verify(check).finally(() => {
@@ -294,13 +295,15 @@ export async function openMacosManagedAdmission(
       prepareInputs: () => run('prepare'),
       recheckInputs: (scope) => run(scope),
       release() {
-        disposal ??= Promise.resolve(pending?.result).then(() => {
-          try {
+        closing = true;
+        disposal ??= Promise.resolve(pending?.result)
+          .then(() => {
             if (release.call(addon, handle) !== true) throw unavailable();
-          } catch {
+          })
+          .catch(() => {
+            disposal = undefined;
             throw unavailable();
-          }
-        });
+          });
         return disposal;
       },
     };

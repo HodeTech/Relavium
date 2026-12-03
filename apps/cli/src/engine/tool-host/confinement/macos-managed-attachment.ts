@@ -33,18 +33,25 @@ const volumeInfo = z.object({
   VolumeUUID: volumeUuid,
 });
 
-/** State from an explicit managed enrollment, already opened under the project's owner. */
-export interface ManagedMacosAttachmentRecord {
+/**
+ * Fresh receipt from the owner that attached the enrolled image. The caller
+ * holds exclusive attachment custody and must never reconstruct this receipt
+ * by observing an attachment it did not create.
+ */
+export interface OwnedMacosAttachment {
   readonly imagePath: string;
   readonly imageIdentity: string;
   readonly mountPath: string;
   readonly volumeUuid: string;
+  readonly mountedDevice: string;
+  readonly mountIdentity: string;
 }
 
 /** Decoded output of the host's bounded hdiutil and diskutil observations. */
 export interface MacosAttachmentInspector {
-  images(): Promise<unknown>;
-  volume(mountPath: string): Promise<unknown>;
+  /** Observe using the signal and join the owned utility before returning. */
+  images(signal: AbortSignal): Promise<unknown>;
+  volume(mountPath: string, signal: AbortSignal): Promise<unknown>;
 }
 
 export function macosAttachmentIdentity(value: Pick<BigIntStats, 'dev' | 'ino' | 'birthtimeNs'>) {
@@ -53,6 +60,13 @@ export function macosAttachmentIdentity(value: Pick<BigIntStats, 'dev' | 'ino' |
 
 function refused(): HostDeniedError {
   return new HostDeniedError('managed macOS project attachment is unavailable');
+}
+
+/** The attachment owner keeps custody until disposing this handle has succeeded. */
+export class MacosAttachmentReleaseUnconfirmed extends HostDeniedError {
+  constructor(readonly admission: MacosManagedAdmission) {
+    super('managed macOS project attachment release is unconfirmed');
+  }
 }
 
 function canonicalPath(path: string): boolean {
@@ -66,20 +80,20 @@ function canonicalPath(path: string): boolean {
 }
 
 async function observe(
-  record: ManagedMacosAttachmentRecord,
+  origin: OwnedMacosAttachment,
   inspector: MacosAttachmentInspector,
-  signal: AbortSignal | undefined,
+  signal: AbortSignal,
 ) {
-  signal?.throwIfAborted();
-  const images = await inspector.images();
-  signal?.throwIfAborted();
-  const rawVolume = await inspector.volume(record.mountPath);
-  signal?.throwIfAborted();
-  const image = await lstat(record.imagePath, { bigint: true });
-  const mount = await lstat(record.mountPath, { bigint: true });
-  signal?.throwIfAborted();
+  signal.throwIfAborted();
+  const images = await inspector.images(signal);
+  signal.throwIfAborted();
+  const rawVolume = await inspector.volume(origin.mountPath, signal);
+  signal.throwIfAborted();
+  const image = await lstat(origin.imagePath, { bigint: true });
+  const mount = await lstat(origin.mountPath, { bigint: true });
+  signal.throwIfAborted();
   const registry = imageRegistry.parse(images).images;
-  const matches = registry.filter((row) => row['image-path'] === record.imagePath);
+  const matches = registry.filter((row) => row['image-path'] === origin.imagePath);
   const matched = matches[0];
   if (matches.length !== 1 || matched === undefined) throw refused();
   const mounted = matched['system-entities'].filter((row) => row['mount-point'] !== undefined);
@@ -88,29 +102,30 @@ async function observe(
   const device = `/dev/${volume.DeviceIdentifier}`;
   const claims = registry.flatMap((row) =>
     row['system-entities'].filter(
-      (entry) => entry['mount-point'] === record.mountPath || entry['dev-entry'] === device,
+      (entry) => entry['mount-point'] === origin.mountPath || entry['dev-entry'] === device,
     ),
   );
   if (
     mounted.length !== 1 ||
     claims.length !== 1 ||
-    entity?.['mount-point'] !== record.mountPath ||
+    entity?.['mount-point'] !== origin.mountPath ||
     entity['dev-entry'] !== device ||
-    volume.MountPoint !== record.mountPath ||
-    volume.VolumeUUID.toLowerCase() !== record.volumeUuid.toLowerCase() ||
-    macosAttachmentIdentity(image) !== record.imageIdentity ||
+    device !== origin.mountedDevice ||
+    volume.MountPoint !== origin.mountPath ||
+    volume.VolumeUUID.toLowerCase() !== origin.volumeUuid.toLowerCase() ||
+    macosAttachmentIdentity(image) !== origin.imageIdentity ||
+    macosAttachmentIdentity(mount) !== origin.mountIdentity ||
     !image.isFile() ||
     image.nlink !== 1n ||
     !mount.isDirectory() ||
     image.dev === mount.dev
   )
     throw refused();
-  return { device, mountIdentity: macosAttachmentIdentity(mount) };
 }
 
 /** Verify the OS mapping on both sides of native acquisition. The caller still owns the attachment. */
 export async function openVerifiedMacosManagedAdmission(
-  record: ManagedMacosAttachmentRecord,
+  origin: OwnedMacosAttachment,
   paths: {
     readonly checkout: string;
     readonly view: string;
@@ -120,7 +135,8 @@ export async function openVerifiedMacosManagedAdmission(
   signal?: AbortSignal,
 ): Promise<MacosManagedAdmission | undefined> {
   if (process.platform !== 'darwin') return undefined;
-  const expected = { ...record };
+  signal?.throwIfAborted();
+  const expected = { ...origin };
   if (
     !canonicalPath(expected.imagePath) ||
     !canonicalPath(expected.mountPath) ||
@@ -128,30 +144,34 @@ export async function openVerifiedMacosManagedAdmission(
   )
     throw refused();
   let native: MacosManagedAdmission | undefined;
+  const deadline = AbortSignal.timeout(3_000);
+  const work = signal === undefined ? deadline : AbortSignal.any([signal, deadline]);
   try {
-    const before = await observe(expected, inspector, signal);
+    await observe(expected, inspector, work);
     native = await openMacosManagedAdmission({
       imagePath: expected.imagePath,
       imageIdentity: expected.imageIdentity,
       mountPath: expected.mountPath,
-      mountedDevice: before.device,
-      mountIdentity: before.mountIdentity,
+      mountedDevice: expected.mountedDevice,
+      mountIdentity: expected.mountIdentity,
       checkout: paths.checkout,
       view: paths.view,
       protectedPaths: paths.protected,
     });
+    work.throwIfAborted();
     if (native === undefined) return undefined;
-    const after = await observe(expected, inspector, signal);
-    if (
-      before.device !== after.device ||
-      before.mountIdentity !== after.mountIdentity ||
-      !(await native.recheck())
-    )
-      throw refused();
-    signal?.throwIfAborted();
+    await observe(expected, inspector, work);
+    if (!(await native.recheck())) throw refused();
+    work.throwIfAborted();
     return native;
   } catch {
-    await native?.release();
+    if (native !== undefined) {
+      try {
+        await native.release();
+      } catch {
+        throw new MacosAttachmentReleaseUnconfirmed(native);
+      }
+    }
     signal?.throwIfAborted();
     throw refused();
   }

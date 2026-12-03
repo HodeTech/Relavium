@@ -34,6 +34,7 @@ import {
 } from '../fs-native-metadata.js';
 import {
   macosAttachmentIdentity as identity,
+  MacosAttachmentReleaseUnconfirmed,
   openVerifiedMacosManagedAdmission,
 } from './macos-managed-attachment.js';
 import { exerciseManagedDispatch } from './macos-managed-dispatch.test-support.js';
@@ -161,9 +162,14 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
     const inspectMount = () =>
       volumeInfo.parse(decodePlist(run('/usr/sbin/diskutil', ['info', '-plist', mountpoint])));
     const inspector = {
-      images: () => Promise.resolve(decodePlist(hdiutil('info', '-plist'))),
-      volume: (path: string) =>
-        Promise.resolve(decodePlist(run('/usr/sbin/diskutil', ['info', '-plist', path]))),
+      images: (probeSignal: AbortSignal) => {
+        probeSignal.throwIfAborted();
+        return Promise.resolve(decodePlist(hdiutil('info', '-plist')));
+      },
+      volume: (path: string, probeSignal: AbortSignal) => {
+        probeSignal.throwIfAborted();
+        return Promise.resolve(decodePlist(run('/usr/sbin/diskutil', ['info', '-plist', path])));
+      },
     };
     const attachedImages = () =>
       imageList
@@ -347,32 +353,94 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           imageIdentity: backing,
           mountPath: mountpoint,
           volumeUuid: attached.facts.VolumeUUID,
+          mountedDevice: nativeRequest.mountedDevice,
+          mountIdentity: nativeRequest.mountIdentity,
         };
         const admittedPaths = {
           checkout: nativeRequest.checkout,
           view: nativeRequest.view,
           protected: nativeRequest.protectedPaths,
         };
-        let attachmentReads = 0;
-        await expect(
-          openVerifiedMacosManagedAdmission(
-            attachment,
-            admittedPaths,
-            {
-              ...inspector,
-              async images() {
-                const snapshot = imageList.parse(await inspector.images());
-                if (++attachmentReads === 1) return snapshot;
-                const owned = snapshot.images.find((row) => row['image-path'] === image);
-                if (owned === undefined) throw new Error('Expected the owned fixture image.');
-                return { images: [...snapshot.images, { ...owned, 'image-path': secondImage }] };
-              },
-            },
-            signal,
-          ),
-        ).rejects.toThrow('managed macOS project attachment is unavailable');
-        expect(attachmentReads).toBe(2);
+        const expectAttachmentRefusal = async (
+          openAttachment: () => ReturnType<typeof openVerifiedMacosManagedAdmission>,
+          cancelled?: Error,
+        ) => {
+          let unexpected: Awaited<ReturnType<typeof openVerifiedMacosManagedAdmission>>;
+          try {
+            unexpected = await openAttachment();
+          } catch (error) {
+            if (error instanceof MacosAttachmentReleaseUnconfirmed) throw error;
+            if (cancelled !== undefined) expect(error).toBe(cancelled);
+            else
+              expect(error).toMatchObject({
+                message: 'managed macOS project attachment is unavailable',
+              });
+            return;
+          }
+          await unexpected?.release();
+          throw new Error('Expected the managed attachment to refuse.');
+        };
         const addon = await loadNativeMetadataProtocol();
+        const releaseNative = addon.releaseMacosManagedAdmission;
+        if (releaseNative === undefined) throw new Error('The native release is missing.');
+        let attachmentReads = 0;
+        let attachmentReleases = 0;
+        addon.releaseMacosManagedAdmission = (handle) => {
+          attachmentReleases++;
+          return releaseNative.call(addon, handle);
+        };
+        try {
+          await expectAttachmentRefusal(() =>
+            openVerifiedMacosManagedAdmission(
+              attachment,
+              admittedPaths,
+              {
+                ...inspector,
+                async images(probeSignal) {
+                  const snapshot = imageList.parse(await inspector.images(probeSignal));
+                  if (++attachmentReads === 1) return snapshot;
+                  const owned = snapshot.images.find((row) => row['image-path'] === image);
+                  if (owned === undefined) throw new Error('Expected the owned fixture image.');
+                  return { images: [...snapshot.images, { ...owned, 'image-path': secondImage }] };
+                },
+              },
+              signal,
+            ),
+          );
+          expect(attachmentReads).toBe(2);
+          expect(attachmentReleases).toBe(1);
+          const controller = new AbortController();
+          const cancelled = new Error('Fixture attachment cancelled.');
+          let cancellationReads = 0;
+          await expectAttachmentRefusal(
+            () =>
+              openVerifiedMacosManagedAdmission(
+                attachment,
+                admittedPaths,
+                {
+                  ...inspector,
+                  async images(probeSignal) {
+                    if (++cancellationReads === 2) controller.abort(cancelled);
+                    return await inspector.images(probeSignal);
+                  },
+                },
+                controller.signal,
+              ),
+            cancelled,
+          );
+          expect(cancellationReads).toBe(2);
+          expect(attachmentReleases).toBe(2);
+        } finally {
+          addon.releaseMacosManagedAdmission = releaseNative;
+        }
+        for (const invalidAttachment of [
+          { ...attachment, mountIdentity: '0:0:0' },
+          { ...attachment, volumeUuid: '00000000-0000-4000-8000-000000000000' },
+        ]) {
+          await expectAttachmentRefusal(() =>
+            openVerifiedMacosManagedAdmission(invalidAttachment, admittedPaths, inspector, signal),
+          );
+        }
         const version = addon.macosManagedAdmissionVersion;
         if (version === undefined) throw new Error('The native admission revision is missing.');
         try {
@@ -914,9 +982,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         try {
           expect(await different.recheck()).toBe(true);
           await expectNativeRefusal(nativeRequest);
-          await expect(
+          await expectAttachmentRefusal(() =>
             openVerifiedMacosManagedAdmission(attachment, admittedPaths, inspector, signal),
-          ).rejects.toThrow('managed macOS project attachment is unavailable');
+          );
           const inFlight = different.recheck();
           await different.release();
           expect(await inFlight).toBe(false);
@@ -962,6 +1030,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
     }
     await releasePins().catch((error: unknown) => failures.push(error));
     try {
+      if (failures.some((error) => error instanceof MacosAttachmentReleaseUnconfirmed))
+        throw new Error('Preserving the fixture attachment while native release is unconfirmed.');
       await detach();
       await rmdir(mountpoint);
       await rm(root, { recursive: true, force: true });
