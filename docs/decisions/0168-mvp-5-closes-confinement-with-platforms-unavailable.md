@@ -23,6 +23,10 @@ a retained gate for any future activation.
 
 ## Decision
 
+> Amended 2026-12-03 by [ADR-0175](0175-automatic-confinement-is-qualified-by-macos-profile.md).
+> Activation after the Unit 8 close-out proceeds independently for each
+> macOS profile that satisfies the applicable evidence and review gates.
+
 **Close the MVP-5 Unit 8 implementation with macOS and Linux unavailable
 for automatic confinement in this release.** Keep the empty qualification
 list and the ordinary approval flow. The CLI continues to report the

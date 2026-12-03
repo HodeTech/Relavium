@@ -381,7 +381,7 @@ What the first probes must settle (each is a line in the results): the last-matc
 
 **Results template.** One JSON file per leg, uploaded as a CI artifact and summarised in ADR-0156's evidence section: `{ leg, os, kernel, tool, toolVersion, userns: {unprivilegedClone, apparmorRestrict}, startedAt, corpora: { hostile: [{ id, class, controlOk, observed, expected, pass, durationMs, note }], verify: [{ id, identical, exitCodes: [a, b], filesDiff, durationMs: [a, b], note }], lifecycle: [{ id, pass, note }] }, overhead: { ...table columns }, detection: { states: [{ scenario, state, reason, ms }] } }` plus a Markdown rendering of the tables above. A row with `controlOk: false` is invalid and fails the leg.
 
-**Go and no-go criteria** (evaluated per platform family, macOS and Linux separately; the numbers are the targets the spike must meet, not measurements)
+**Go and no-go criteria.** Under [ADR-0175](../../../decisions/0175-automatic-confinement-is-qualified-by-macos-profile.md), evaluate each macOS profile independently. The family-wide wording below applies to Linux. Apply each applicable criterion and its threshold to the exact macOS profile before activation.
 
 | Gate | Criterion |
 |---|---|

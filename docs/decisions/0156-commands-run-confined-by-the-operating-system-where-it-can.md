@@ -188,6 +188,10 @@ Plain, `--json` and one-shot chats print the doctor line in the same words and h
 
 ### 9. Hosted preflight and final platform evidence
 
+> Amended 2026-12-03 by [ADR-0175](0175-automatic-confinement-is-qualified-by-macos-profile.md).
+> Each exact macOS profile must satisfy the applicable evidence and gates
+> before activation. Linux qualification is evaluated by platform family.
+
 **2026-12-01 maintainer ruling.** Run the [short hosted preflight](../roadmap/phases/mvp-5/unit-8-os-confinement.md#31-phase-0--the-spike) first. Record what macOS 15 ARM64 and Ubuntu 24.04 ARM64 actually support. The maintainer can then accept the implementation direction for viable families. The preflight uses disposable fixtures. The [preflight record](../roadmap/phases/mvp-5/implementation-log.md#u8-hosted-preflight) records the macOS 15 ARM64 and Ubuntu 22.04 x64 passes, and Ubuntu 24.04’s `userns-denied` results on stock x64 and ARM64 runners. The implementation keeps each pending family unavailable to users until its final evidence is complete.
 
 The integrated code then runs the full unit 8 platform matrix on one pinned commit. Unit 8 §3.1 owns the corpora and gates: containment (each M row blocked with a valid control and each K observation recorded), the 20-command verify corpus, the lifecycle cases, and G1–G6. The evidence record gives the result, date, runner and commit. Each failure is fixed and rerun or recorded under the applicable outcome below.
