@@ -235,11 +235,20 @@ export async function claimMacosProjectDirectory(
   try {
     if (directory.length > 4096 || Buffer.byteLength(directory) > 4096) throw unavailable();
     const addon = await loadNativeMetadataProtocol();
-    if (addon.macosManagedAdmissionVersion?.() !== 1) return undefined;
+    if (
+      typeof addon.macosManagedAdmissionVersion !== 'function' ||
+      addon.macosManagedAdmissionVersion() !== 1
+    )
+      return undefined;
     const claim = addon.claimMacosProjectDirectory;
     const recheck = addon.recheckMacosProjectDirectory;
     const release = addon.releaseMacosProjectDirectory;
-    if (claim === undefined || recheck === undefined || release === undefined) return undefined;
+    if (
+      typeof claim !== 'function' ||
+      typeof recheck !== 'function' ||
+      typeof release !== 'function'
+    )
+      return undefined;
     const handle = await claim.call(addon, directory);
     let pending: Promise<boolean> | undefined;
     let disposal: Promise<void> | undefined;

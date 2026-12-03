@@ -1,12 +1,34 @@
+import { execFile as launch } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, realpath, rename, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 
 import {
   claimMacosProjectDirectory,
   type MacosProjectDirectoryLease,
 } from '../fs-native-metadata.js';
+
+const execFile = promisify(launch);
+const loader = fileURLToPath(
+  new URL('../../../../native/fs-metadata/runtime/loader.cjs', import.meta.url),
+);
+
+async function claimFromAnotherProcess(directory: string): Promise<string> {
+  const { stdout } = await execFile(
+    process.execPath,
+    [
+      '--eval',
+      'const addon = require(process.argv[1]).loadFsMetadataAddon(); addon.claimMacosProjectDirectory(process.argv[2]).then((lease) => console.log(addon.releaseMacosProjectDirectory(lease) ? "claimed" : "release-failed"), () => console.log("refused"));',
+      loader,
+      directory,
+    ],
+    { timeout: 5_000, maxBuffer: 4096, cwd: directory, env: { PATH: '/usr/bin:/bin' } },
+  );
+  return stdout.trim();
+}
 
 it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_VOLUME'] !== '1')(
   'holds one native directory claim, joins its release, and refuses changed paths and permissions',
@@ -27,11 +49,13 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       const first = await claim();
       expect(await first.recheck()).toBe(true);
       await expect(claim()).rejects.toThrow('project custody is unavailable');
+      expect(await claimFromAnotherProcess(directory)).toBe('refused');
       const checking = first.recheck();
       const releasing = first.release();
       expect(await checking).toBe(false);
       await releasing;
       expect(await first.recheck()).toBe(false);
+      expect(await claimFromAnotherProcess(directory)).toBe('claimed');
 
       const second = await claim();
       await chmod(directory, 0o750);

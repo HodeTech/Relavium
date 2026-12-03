@@ -6,10 +6,15 @@ pub struct ProjectLeaseHandle(Arc<Mutex<Option<ProjectLease>>>);
 struct ProjectLease {
     graph: Graph,
     project: usize,
+    provenance: Option<Vec<u8>>,
     valid: bool,
 }
 
-fn verify_private_route(graph: &Graph, project: usize, deadline: Instant) -> Result<()> {
+fn verify_private_route(
+    graph: &Graph,
+    project: usize,
+    deadline: Instant,
+) -> Result<Option<Vec<u8>>> {
     let user = unsafe { libc::geteuid() };
     for (index, directory) in graph.dirs.iter().enumerate() {
         check_deadline(deadline)?;
@@ -36,9 +41,10 @@ fn verify_private_route(graph: &Graph, project: usize, deadline: Instant) -> Res
     if directory.binding.uid != user || directory.binding.mode & 0o7777 != 0o700 {
         return Err(refused());
     }
-    private_metadata(&directory.file)?;
+    let provenance = private_metadata(&directory.file)?;
     graph.recheck(deadline)?;
-    check_deadline(deadline)
+    check_deadline(deadline)?;
+    Ok(provenance)
 }
 
 pub struct OpenProjectLease {
@@ -55,13 +61,16 @@ impl Task for OpenProjectLease {
         let path = path_parts(&self.directory, true)?;
         let mut graph = Graph::new()?;
         let project = graph.open_path(0, &path, self.deadline)?;
-        verify_private_route(&graph, project, self.deadline)?;
+        let provenance = verify_private_route(&graph, project, self.deadline)?;
         crate::stage_index::lock(&graph.dirs[project].file).map_err(|_| refused())?;
-        verify_private_route(&graph, project, self.deadline)?;
+        if verify_private_route(&graph, project, self.deadline)? != provenance {
+            return Err(refused());
+        }
         Ok(ProjectLeaseHandle(Arc::new(Mutex::new(Some(
             ProjectLease {
                 graph,
                 project,
+                provenance,
                 valid: true,
             },
         )))))
@@ -95,8 +104,8 @@ impl Task for RecheckProjectLease {
                 return false;
             };
             if lease.valid {
-                lease.valid =
-                    verify_private_route(&lease.graph, lease.project, self.deadline).is_ok();
+                lease.valid = verify_private_route(&lease.graph, lease.project, self.deadline)
+                    .is_ok_and(|provenance| provenance == lease.provenance);
             }
             lease.valid
         }))
