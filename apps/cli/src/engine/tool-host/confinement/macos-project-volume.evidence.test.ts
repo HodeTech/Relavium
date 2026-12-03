@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { createNativeProcessController } from '../../../process/native-process-owner.js';
 import { HostDeniedError } from '../errors.js';
 import { createNodeFsCapability } from '../fs.js';
 import {
@@ -33,6 +34,7 @@ import {
   type MacosManagedAdmission,
   type MacosManagedAdmissionRequest,
 } from '../fs-native-metadata.js';
+import { createMacosAttachmentInspector } from './macos-attachment-inspector.js';
 import {
   macosAttachmentIdentity as identity,
   MacosAttachmentReleaseUnconfirmed,
@@ -172,16 +174,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       JSON.parse(run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '--', '-'], root, input));
     const inspectMount = () =>
       volumeInfo.parse(decodePlist(run('/usr/sbin/diskutil', ['info', '-plist', mountpoint])));
-    const inspector = {
-      images: (probeSignal: AbortSignal) => {
-        probeSignal.throwIfAborted();
-        return Promise.resolve(decodePlist(hdiutil('info', '-plist')));
-      },
-      volume: (path: string, probeSignal: AbortSignal) => {
-        probeSignal.throwIfAborted();
-        return Promise.resolve(decodePlist(run('/usr/sbin/diskutil', ['info', '-plist', path])));
-      },
-    };
+    const inspectionProcesses = createNativeProcessController();
+    const inspector = createMacosAttachmentInspector(inspectionProcesses);
     const attachedImages = () =>
       imageList
         .parse(decodePlist(hdiutil('info', '-plist')))
@@ -273,6 +267,30 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
     await mkdir(mountpoint, { mode: 0o700 });
     const failures: unknown[] = [];
     try {
+      const observation = new AbortController();
+      const observationCancelled = new Error('Fixture stopped an active OS observer.');
+      let observationClosed = false;
+      const interruptedInspector = createMacosAttachmentInspector({
+        ...inspectionProcesses,
+        async reserve(kind) {
+          const reservation = await inspectionProcesses.reserve(kind);
+          return {
+            ...reservation,
+            bindChild(child) {
+              reservation.bindChild(child);
+              child.on('close', () => {
+                observationClosed = true;
+              });
+              observation.abort(observationCancelled);
+            },
+          };
+        },
+      });
+      await expect(interruptedInspector.images(observation.signal)).rejects.toBe(
+        observationCancelled,
+      );
+      expect(observationClosed).toBe(true);
+
       await mkdir(home, { mode: 0o700 });
       await mkdir(seed, { mode: 0o700 });
       const source = join(root, 'observe-mount.c');
