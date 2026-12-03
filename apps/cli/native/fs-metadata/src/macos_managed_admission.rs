@@ -12,6 +12,8 @@ use napi::bindgen_prelude::{AsyncTask, External};
 use napi::{Env, Error, Result, Status, Task};
 use napi_derive::napi;
 
+#[path = "macos_managed_image_owner.rs"]
+mod image_owner;
 #[path = "macos_managed_inputs.rs"]
 mod inputs;
 #[path = "macos_managed_project_lease.rs"]
@@ -641,7 +643,7 @@ impl Task for OpenManagedAdmission {
 
 #[napi]
 pub fn macos_managed_admission_version() -> u32 {
-    1
+    2
 }
 
 #[napi]

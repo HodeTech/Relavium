@@ -10,6 +10,7 @@ import {
   readFile,
   readdir,
   realpath,
+  rename,
   rm,
   rmdir,
   symlink,
@@ -41,9 +42,13 @@ import {
   attachEnrolledMacosProject,
   macosAttachmentIdentity as identity,
   MacosAttachmentReleaseUnconfirmed,
+  MacosManagedAttachmentUnconfirmed,
+  MANAGED_MACOS_IMAGE,
+  MANAGED_MACOS_MOUNT,
   openVerifiedMacosManagedAdmission,
 } from './macos-managed-attachment.js';
 import { exerciseManagedDispatch } from './macos-managed-dispatch.test-support.js';
+import { withMacosManagedProjectRecord } from './macos-managed-project-record.js';
 
 // Fixed, disposable workload. This profile and fixture never receive a user command or path.
 const seatbelt = `
@@ -574,8 +579,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         try {
           delete addon.macosManagedAdmissionVersion;
           expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
-          addon.macosManagedAdmissionVersion = () => 2;
+          addon.macosManagedAdmissionVersion = () => 1;
           expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
+          expect(await claimMacosProjectDirectory(root, attachment.imageIdentity)).toBeUndefined();
         } finally {
           addon.macosManagedAdmissionVersion = version;
         }
@@ -1126,40 +1132,37 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         await expect(assertIdentity()).rejects.toThrow('The project volume identity changed.');
         await expect(bindMount(image)).rejects.toThrow('The mounted device does not belong');
         await detach();
-        const projectIdentity = identity(await lstat(root, { bigint: true }));
-        const lease = await claimMacosProjectDirectory(root, projectIdentity);
-        if (lease === undefined) throw new Error('Expected project directory custody.');
-        try {
-          const reopened = await attachEnrolledMacosProject(
-            {
-              directory: root,
-              async verify() {
-                if (!(await lease.recheck())) throw new Error('Project directory custody changed.');
-              },
-              read: () =>
-                Promise.resolve({
-                  source: seed,
-                  revision: git(seed, 'rev-parse', 'HEAD'),
-                  imageIdentity: backing,
-                  volumeUuid: attached.facts.VolumeUUID,
-                  version: 1,
-                  projectIdentity,
-                }),
-              enroll: () => Promise.reject(new Error('The fixture is already enrolled.')),
-            },
-            inspectionProcesses,
-            signal,
-          );
+        const name = 'fixture';
+        const enrolled = await withMacosManagedProjectRecord(home, name, true, async (record) => {
+          const registeredImage = join(record.directory, MANAGED_MACOS_IMAGE);
+          const registeredMount = join(record.directory, MANAGED_MACOS_MOUNT);
+          await mkdir(registeredMount, { mode: 0o700 });
+          await rename(image, registeredImage);
+          ownedImages.delete(image);
+          ownedImages.set(registeredImage, backing);
+          await record.enroll({
+            source: seed,
+            revision: git(seed, 'rev-parse', 'HEAD'),
+            imageIdentity: backing,
+            volumeUuid: attached.facts.VolumeUUID,
+          });
+          return registeredImage;
+        });
+        if (enrolled === undefined) throw new Error('Expected the fixture enrollment.');
+        const reopening = await withMacosManagedProjectRecord(home, name, false, async (record) => {
+          const reopened = await attachEnrolledMacosProject(record, inspectionProcesses, signal);
           try {
             expect(reopened.attachment.volumeUuid).toBe(attached.facts.VolumeUUID);
-            expect(identity(await lstat(image, { bigint: true }))).toBe(backing);
-            expect(await readFile(target, 'utf8')).toBe('operator edit\n');
+            expect(identity(await lstat(enrolled, { bigint: true }))).toBe(backing);
+            expect(
+              await readFile(join(reopened.attachment.mountPath, 'checkout', 'result.txt'), 'utf8'),
+            ).toBe('operator edit\n');
           } finally {
             await reopened.close();
           }
-        } finally {
-          await lease.release();
-        }
+          return true;
+        });
+        expect(reopening).toBe(true);
 
         console.log(
           JSON.stringify({
@@ -1191,7 +1194,13 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
     }
     await releasePins().catch((error: unknown) => failures.push(error));
     try {
-      if (failures.some((error) => error instanceof MacosAttachmentReleaseUnconfirmed))
+      if (
+        failures.some(
+          (error) =>
+            error instanceof MacosAttachmentReleaseUnconfirmed ||
+            error instanceof MacosManagedAttachmentUnconfirmed,
+        )
+      )
         throw new Error('Preserving the fixture attachment while native release is unconfirmed.');
       await detach();
       await rmdir(mountpoint);

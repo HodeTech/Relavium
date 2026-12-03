@@ -69,6 +69,7 @@ interface NativeMetadataProtocol {
   linuxOverlayEntryHasNoAttributes?: (fd: number) => unknown;
   linuxOverlayBookkeepingAttributesSupported?: (fd: number, role: number) => unknown;
   macosManagedAdmissionVersion?: () => unknown;
+  checkMacosImageBacking?: (fd: number, pid: number) => unknown;
   openMacosManagedAdmission?: (request: MacosManagedAdmissionRequest) => Promise<unknown>;
   recheckMacosManagedAdmission?: (handle: unknown) => unknown;
   checkMacosManagedInputs?: (handle: unknown, phase: number) => unknown;
@@ -226,6 +227,26 @@ export interface MacosProjectDirectoryLease {
   release(): Promise<void>;
 }
 
+/** Verify the OS-owned image process against a backing descriptor held by the host. */
+export async function checkMacosImageBacking(fd: number, pid: number): Promise<string | undefined> {
+  if (process.platform !== 'darwin') return undefined;
+  try {
+    const addon = await loadNativeMetadataProtocol();
+    if (
+      typeof addon.macosManagedAdmissionVersion !== 'function' ||
+      addon.macosManagedAdmissionVersion() !== 2 ||
+      typeof addon.checkMacosImageBacking !== 'function'
+    )
+      return undefined;
+    const proof = addon.checkMacosImageBacking(fd, pid);
+    return typeof proof === 'string' && /^\d{1,10}:\d{1,20}:\d{1,6}$/u.test(proof)
+      ? proof
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Own the verified project directory before the host opens enrollment records or an image. */
 export async function claimMacosProjectDirectory(
   directory: string,
@@ -238,7 +259,7 @@ export async function claimMacosProjectDirectory(
     const addon = await loadNativeMetadataProtocol();
     if (
       typeof addon.macosManagedAdmissionVersion !== 'function' ||
-      addon.macosManagedAdmissionVersion() !== 1
+      addon.macosManagedAdmissionVersion() !== 2
     )
       return undefined;
     const claim = addon.claimMacosProjectDirectory;
@@ -318,7 +339,7 @@ export async function openMacosManagedAdmission(
     const addon = await loadNativeMetadataProtocol();
     if (
       typeof addon.macosManagedAdmissionVersion !== 'function' ||
-      addon.macosManagedAdmissionVersion() !== 1
+      addon.macosManagedAdmissionVersion() !== 2
     )
       return undefined;
     const open = addon.openMacosManagedAdmission;

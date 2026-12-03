@@ -1,5 +1,5 @@
 import { constants, type BigIntStats } from 'node:fs';
-import { lstat, open, opendir } from 'node:fs/promises';
+import { lstat, open, opendir, type FileHandle } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 
@@ -7,6 +7,7 @@ import type { NativeProcessController } from '../../../process/native-process-ow
 import { HostDeniedError } from '../errors.js';
 import {
   checkedPermissionStateSync,
+  checkMacosImageBacking,
   openMacosManagedAdmission,
   type MacosManagedAdmission,
 } from '../fs-native-metadata.js';
@@ -37,7 +38,10 @@ const attachmentEntities = z.object({
     ),
   ),
 });
-const attachedImage = attachmentEntities.extend({ 'image-path': z.string().max(4096) });
+const attachedImage = attachmentEntities.extend({
+  'image-path': z.string().max(4096),
+  'hdid-pid': z.number().int().positive().max(2_147_483_647).optional(),
+});
 const imageRegistry = z.object({ images: boundedArray(128).pipe(z.array(attachedImage)) });
 const volumeInfo = z.object({
   DeviceIdentifier: diskIdentifier,
@@ -75,10 +79,23 @@ function refused(): HostDeniedError {
   return new HostDeniedError('managed macOS project attachment is unavailable');
 }
 
+async function assertBackingOwner(image: FileHandle, pid: number | undefined): Promise<string> {
+  const proof = pid === undefined ? undefined : await checkMacosImageBacking(image.fd, pid);
+  if (proof === undefined) throw refused();
+  return proof;
+}
+
 /** The attachment owner keeps custody until disposing this handle has succeeded. */
 export class MacosAttachmentReleaseUnconfirmed extends HostDeniedError {
   constructor(readonly admission: MacosManagedAdmission) {
     super('managed macOS project attachment release is unconfirmed');
+  }
+}
+
+/** The OS may have attached the image. A fresh observation must precede any cleanup. */
+export class MacosManagedAttachmentUnconfirmed extends HostDeniedError {
+  constructor(readonly attachment: OwnedMacosAttachment | undefined) {
+    super('managed macOS project attachment could not be confirmed');
   }
 }
 
@@ -148,6 +165,7 @@ async function observe(
     image.dev === mount.dev
   )
     throw refused();
+  return matched['hdid-pid'];
 }
 
 export const MANAGED_MACOS_IMAGE = 'project.sparseimage';
@@ -163,8 +181,10 @@ export interface MountedMacosManagedProject {
 export async function attachEnrolledMacosProject(
   record: MacosManagedProjectRecord,
   native: NativeProcessController,
-  signal: AbortSignal,
+  callerSignal: AbortSignal,
 ): Promise<MountedMacosManagedProject> {
+  const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(8_000)]);
+  signal.throwIfAborted();
   const saved = await record.read();
   if (saved === undefined || process.platform !== 'darwin') throw refused();
   const imagePath = join(record.directory, MANAGED_MACOS_IMAGE);
@@ -175,9 +195,14 @@ export async function attachEnrolledMacosProject(
   const image = await open(
     imagePath,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  );
+  ).catch(() => {
+    callerSignal.throwIfAborted();
+    throw new HostDeniedError('managed macOS project backing image is unavailable');
+  });
   const inspector = createMacosAttachmentInspector(native);
   let phase = 'backing';
+  let attaching = false;
+  let observed: OwnedMacosAttachment | undefined;
   const fileIdentity = async () => {
     const current = await image.stat({ bigint: true });
     if (
@@ -227,7 +252,8 @@ export async function attachEnrolledMacosProject(
       macosAttachmentIdentity(mountBefore)
     )
       throw refused();
-    phase = 'attachment operation';
+    signal.throwIfAborted();
+    attaching = true;
     const attached = attachmentEntities.parse(
       await attachMacosManagedImage(native, imagePath, mountPath, signal),
     );
@@ -245,8 +271,9 @@ export async function attachEnrolledMacosProject(
       mountedDevice: entity['dev-entry'],
       mountIdentity: macosAttachmentIdentity(mountNow),
     });
-    phase = 'attachment verification';
-    await observe(attachment, inspector, signal);
+    observed = attachment;
+    const openedBy = await observe(attachment, inspector, signal);
+    const backingOwner = await assertBackingOwner(image, openedBy);
     await fileIdentity();
     await record.verify();
 
@@ -268,7 +295,12 @@ export async function attachEnrolledMacosProject(
         );
       };
       if (await stillAttached()) {
-        await observe(attachment, inspector, deadline);
+        const currentOwner = await observe(attachment, inspector, deadline);
+        if (
+          currentOwner !== openedBy ||
+          (await assertBackingOwner(image, currentOwner)) !== backingOwner
+        )
+          throw refused();
         await record.verify();
         await detachMacosManagedImage(native, attachment.mountedDevice, deadline);
       }
@@ -293,8 +325,9 @@ export async function attachEnrolledMacosProject(
     };
   } catch {
     // A failed attach may still have left an image attached. Only a later verified recovery may detach it.
-    await image.close();
-    signal.throwIfAborted();
+    await image.close().catch(() => undefined);
+    if (attaching) throw new MacosManagedAttachmentUnconfirmed(observed);
+    callerSignal.throwIfAborted();
     throw new HostDeniedError(`managed macOS project ${phase} is unavailable`);
   }
 }
@@ -326,8 +359,15 @@ export async function openVerifiedMacosManagedAdmission(
   let native: MacosManagedAdmission | undefined;
   const deadline = AbortSignal.timeout(3_000);
   const work = signal === undefined ? deadline : AbortSignal.any([signal, deadline]);
+  let image: FileHandle | undefined;
   try {
-    await observe(expected, inspector, work);
+    image = await open(
+      expected.imagePath,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    if (macosAttachmentIdentity(await image.stat({ bigint: true })) !== expected.imageIdentity)
+      throw refused();
+    const originalOwner = await assertBackingOwner(image, await observe(expected, inspector, work));
     const acquired = await openMacosManagedAdmission({
       imagePath: expected.imagePath,
       imageIdentity: expected.imageIdentity,
@@ -341,7 +381,8 @@ export async function openVerifiedMacosManagedAdmission(
     native = acquired === undefined ? undefined : withAttachmentCustody(acquired);
     work.throwIfAborted();
     if (native === undefined) return undefined;
-    await observe(expected, inspector, work);
+    const currentOwner = await assertBackingOwner(image, await observe(expected, inspector, work));
+    if (currentOwner !== originalOwner) throw refused();
     if (!(await native.recheck())) throw refused();
     work.throwIfAborted();
     return native;
@@ -349,5 +390,7 @@ export async function openVerifiedMacosManagedAdmission(
     await native?.release();
     signal?.throwIfAborted();
     throw refused();
+  } finally {
+    await image?.close().catch(() => undefined);
   }
 }

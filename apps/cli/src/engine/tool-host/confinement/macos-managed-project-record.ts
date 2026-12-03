@@ -86,10 +86,11 @@ export async function withMacosManagedProjectRecord<T>(
   if (process.platform !== 'darwin') return undefined;
   if (!projectName.safeParse(name).success) throw refused();
   await preparePermissionState();
+  const canonicalHome = realpathSync.native(home);
   const check = permissionCheck();
   const verifyDirectory = (fd: number, path: string): void => check(fd, path, false);
   const flushDirectory = (fd: number, path: string): void => check(fd, path, true);
-  const state = instructionStateDirectory(home, create, undefined, true, verifyDirectory);
+  const state = instructionStateDirectory(canonicalHome, create, undefined, true, verifyDirectory);
   if (state === undefined) return undefined;
   const records = instructionStateChild(state, PROJECTS_DIRECTORY, create);
   if (records === undefined) return undefined;
@@ -103,6 +104,7 @@ export async function withMacosManagedProjectRecord<T>(
   const verify = async (): Promise<void> => {
     if (!available || !(await lease.recheck())) throw refused();
   };
+  let result: { readonly value: T } | { readonly error: unknown };
 
   try {
     syncStateDirectory(project, verifyDirectory);
@@ -130,7 +132,7 @@ export async function withMacosManagedProjectRecord<T>(
       return saved;
     };
 
-    return await use({
+    const value = await use({
       directory: project.path,
       verify,
       read,
@@ -156,19 +158,23 @@ export async function withMacosManagedProjectRecord<T>(
         };
         const stageMask = await mask();
         const owner = normalizeNodeFsIdentity(project.stat);
-        const prepared = await adapter.preparePrivateNewMetadata(
-          join(project.path, ENROLLMENT_NAME),
-          stageMask,
-          owner.dev.toString(),
-          owner.ino.toString(),
-        );
+        const prepared = await adapter
+          .preparePrivateNewMetadata(
+            join(project.path, ENROLLMENT_NAME),
+            stageMask,
+            owner.dev.toString(),
+            owner.ino.toString(),
+          )
+          .catch(() => {
+            throw refused();
+          });
         try {
           await runNativeStage({
             adapter,
             prepared,
             before: null,
             after: bytes,
-            home: realpathSync.native(home),
+            home: canonicalHome,
             nonce: randomUUID().replaceAll('-', ''),
             stageMask,
             creationMask: mask,
@@ -183,8 +189,18 @@ export async function withMacosManagedProjectRecord<T>(
         }
       },
     });
+    result = { value };
+  } catch (error) {
+    result = { error };
   } finally {
     available = false;
-    await lease.release();
   }
+  try {
+    await lease.release();
+  } catch {
+    if ('error' in result) throw result.error;
+    throw new MacosEnrollmentUnconfirmed();
+  }
+  if ('error' in result) throw result.error;
+  return result.value;
 }
