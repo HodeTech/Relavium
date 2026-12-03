@@ -9,6 +9,7 @@ on:
       - 'apps/cli/src/chat/chat-mode*.ts'
       - 'packages/core/src/tools/**'
       - 'tools/confinement-spike/linux-workspace.mjs'
+      - 'tools/confinement-spike/macos-workspace.mjs'
       - 'tools/confinement-spike/workload-fixtures/**'
   workflow_dispatch:
 
@@ -45,6 +46,22 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      - name: Check macOS workspace view capability
+        id: macos-workspace
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          node tools/confinement-spike/macos-workspace.mjs > "$RUNNER_TEMP/confinement-macos-workspace.json"
+          cat "$RUNNER_TEMP/confinement-macos-workspace.json"
+      - name: Upload the macOS workspace capability report
+        if: steps.macos-workspace.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: confinement-macos-workspace-${{ matrix.runner }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/confinement-macos-workspace.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Install Ubuntu's bubblewrap
         if: runner.os == 'Linux'
         run: |
