@@ -20,16 +20,14 @@ import { ToolPreparationError } from '@relavium/core';
 
 import { createNodeProcessCapability } from '../process.js';
 import { createMacDeveloperToolVerifier } from './macos-developer-tools.js';
+import {
+  macosLauncherWorkloads as workloads,
+  macosMakeFixture,
+} from './macos-workload-fixtures.test-support.js';
 import { createSessionConfinement } from './provider.js';
 import { ConfinementToolchainUnavailableError } from './state.js';
 
 vi.mock('node:child_process', { spy: true });
-
-const workloads = [
-  { id: 'V18', program: 'make', args: ['test'] },
-  { id: 'V19', program: 'git', args: ['--no-optional-locks', 'status', '--porcelain'] },
-  { id: 'V20', program: 'git', args: ['log', '-1', '--stat'] },
-] as const;
 
 interface Sample {
   readonly exitCode: number | null;
@@ -139,14 +137,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVI
           env: { HOME: home, PATH: '/usr/bin:/bin', GIT_CONFIG_NOSYSTEM: '1' },
           timeout: 10_000,
         });
-      await writeFile(
-        join(seed, 'fixture.c'),
-        '#include <stdio.h>\nint main(void) { puts("fixture"); return 0; }\n',
-      );
-      await writeFile(
-        join(seed, 'Makefile'),
-        'test:\n\t$(CC) fixture.c -o fixture-program\n\t./fixture-program\n',
-      );
+      for (const [name, contents] of Object.entries(macosMakeFixture))
+        await writeFile(join(seed, name), contents);
       git('init', '-q', '--template=');
       git('add', 'fixture.c');
       git(
