@@ -190,6 +190,13 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
     await oai.generate({ model: 'luna', messages, reasoningEffort: 'high' }, 'k');
     expect(bodies).toHaveLength(3); // exactly one more fetch, not two
     expect(bodies[2]).not.toHaveProperty('reasoning_effort');
+
+    // A fixed auxiliary call keeps its authored control and makes only one native attempt.
+    await expect(
+      oai.generate({ model: 'luna', messages, reasoningEffort: 'high', exactOneShot: true }, 'k'),
+    ).rejects.toBeInstanceOf(LlmProviderError);
+    expect(bodies).toHaveLength(4);
+    expect(bodies[3]?.['reasoning_effort']).toBe('high');
   });
 
   it('a 400 blaming a NON-droppable param (e.g. model) is NOT retried — it surfaces as a real error', async () => {
@@ -2601,3 +2608,26 @@ describe('OpenAI-compatible adapter — Sora async video (generateMedia + pollMe
     expect(status).toMatchObject({ state: 'failed' });
   });
 });
+
+it.each([
+  ['stop', 'stop'],
+  [null, 'error'],
+  ['unknown', 'error'],
+] as const)(
+  'uses explicit OpenAI-compatible completion for exact one-shot responses (%s)',
+  async (end, expected) => {
+    const adapter = createOpenAiAdapter({
+      fetch: () =>
+        Promise.resolve(
+          Response.json({
+            id: 'm',
+            choices: [{ message: { role: 'assistant', content: 'answer' }, finish_reason: end }],
+            usage: { prompt_tokens: 1, completion_tokens: 1 },
+          }),
+        ),
+    });
+    await expect(
+      adapter.generate({ model: 'gpt-4.1-mini', messages: [], exactOneShot: true }, 'fixture'),
+    ).resolves.toMatchObject({ stopReason: expected });
+  },
+);

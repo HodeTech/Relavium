@@ -325,6 +325,8 @@ export const LlmRequestSchema = z.object({
   // thinking on/off). Absent ⇒ provider default. On a COLLISION with a providerOptions key the adapter's mapping
   // wins (canonical last in `{...providerOptions, ...body}`). A non-reasoning model never receives it (host-gated).
   reasoningEffort: z.enum(REASONING_EFFORTS).optional(),
+  /** Auxiliary calls require one native request with their authored controls and an explicit normal completion. */
+  exactOneShot: z.literal(true).optional(),
   stopSequences: z.array(z.string()).optional(),
   signal: abortSignalLikeSchema.optional(),
   providerOptions: z.record(z.string(), z.unknown()).optional(), // typed escape hatch

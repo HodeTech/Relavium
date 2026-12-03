@@ -1569,3 +1569,29 @@ describe('toAnthropicMessage — adjacent same-role merge (parallel tool results
     expect(body).toContain('c2');
   });
 });
+
+it.each([
+  ['end_turn', 'stop'],
+  [null, 'error'],
+  ['pause_turn', 'error'],
+] as const)(
+  'uses explicit Anthropic completion for exact one-shot responses (%s)',
+  async (end, expected) => {
+    const adapter = createAnthropicAdapter({
+      fetch: () =>
+        Promise.resolve(
+          Response.json({
+            id: 'm',
+            type: 'message',
+            role: 'assistant',
+            content: [{ type: 'text', text: 'answer' }],
+            stop_reason: end,
+            usage: { input_tokens: 1, output_tokens: 1 },
+          }),
+        ),
+    });
+    await expect(
+      adapter.generate({ model: 'claude-sonnet-4-6', messages: [], exactOneShot: true }, 'fixture'),
+    ).resolves.toMatchObject({ stopReason: expected });
+  },
+);

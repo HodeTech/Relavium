@@ -1013,7 +1013,12 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
       req = owned.request;
       assertSupported(PROVIDER, SUPPORTS, req); // fail fast, never silently drop an unsupported feature
       assertMediaCapabilities(PROVIDER, SUPPORTS, req); // per-modality input/output gate (ADR-0031, 1.AE)
-      const client = createClient(key, undefined, undefined, chatDispatchObserver(options));
+      const client = createClient(
+        key,
+        req.exactOneShot === true ? 0 : undefined,
+        undefined,
+        chatDispatchObserver(options),
+      );
       let message: Anthropic.Message;
       try {
         const working = mutableOwnedRequest(req);
@@ -1030,9 +1035,18 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
         throw new LlmProviderError(nativeContextOverflow(usage));
       }
       try {
+        const unexpected =
+          req.exactOneShot === true &&
+          (message.stop_reason !== 'end_turn' ||
+            message.content.some(
+              (block) =>
+                block.type !== 'text' &&
+                block.type !== 'thinking' &&
+                block.type !== 'redacted_thinking',
+            ));
         return {
           content: mapContent(message.content),
-          stopReason: mapStopReason(message.stop_reason),
+          stopReason: unexpected ? 'error' : mapStopReason(message.stop_reason),
           usage,
           raw: message,
         };

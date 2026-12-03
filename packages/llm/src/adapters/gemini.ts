@@ -1350,11 +1350,24 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
         // A blocked prompt yields no candidate but a promptFeedback.blockReason — normalize it to
         // content_filter, not a clean stop that masks the block as an empty success.
         const blocked = candidate === undefined && isPromptBlocked(response.promptFeedback);
+        const unexpectedEnd =
+          req.exactOneShot === true &&
+          (response.candidates?.length !== 1 ||
+            candidate?.finishReason !== 'STOP' ||
+            candidate.content?.parts?.every(
+              (part) =>
+                typeof part.text === 'string' &&
+                Object.keys(part).every(
+                  (name) => name === 'text' || name === 'thought' || name === 'thoughtSignature',
+                ),
+            ) !== true);
         return {
           content,
           stopReason: blocked
             ? 'content_filter'
-            : mapStopReason(candidate?.finishReason, hasToolCalls),
+            : unexpectedEnd
+              ? 'error'
+              : mapStopReason(candidate?.finishReason, hasToolCalls),
           usage,
           raw: response,
         };
