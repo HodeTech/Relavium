@@ -19,9 +19,12 @@ describe('[preferences].command_timeout_seconds', () => {
     expect(global(value).success).toBe(true);
   });
 
-  it.each([9, 601, 0, -1, 1.5, '120', null])('rejects %s instead of clamping it', (value) => {
-    expect(global(value).success).toBe(false);
-  });
+  it.each([9, 601, 0, -1, 1.5, 10.5, 120.5, '120', null])(
+    'rejects %s instead of clamping it',
+    (value) => {
+      expect(global(value).success).toBe(false);
+    },
+  );
 
   it('is optional, so an absent key stays absent', () => {
     const parsed = GlobalConfigSchema.safeParse({ preferences: {} });

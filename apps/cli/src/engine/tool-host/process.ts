@@ -124,10 +124,11 @@ export interface NodeProcessCapabilityConfig {
 export class ProcessCapabilityError extends HostCapabilityError {}
 
 /**
- * A command that ran past its time limit (`timed_out`) or could not be started (`start_failed`). It keeps the reason-only
- * message of a {@link ProcessCapabilityError} for every caller that reads only that (the Git profile, the confinement tests),
- * and carries what the model needs: the output the command had written and the limit in seconds. The model's own command
- * (`spawn` and a prepared command's dispatch) turns it into the registry's {@link ToolCommandStoppedError}.
+ * A command of the model's that ran past its time limit (`timed_out`), could not be started (`start_failed`) or ran under
+ * confinement without a verifiable outcome (`unverified`). It is a {@link ProcessCapabilityError} with the same reason-only
+ * message, and carries what the model needs: the output the command had written and the limit in seconds. `spawn` and a
+ * prepared command's dispatch turn it into the registry's {@link ToolCommandStoppedError}. Only those callers get it: the Git
+ * read profile keeps its reason-only errors (see {@link commandStop}).
  */
 export class ProcessStoppedError extends ProcessCapabilityError {
   readonly kind: 'timed_out' | 'start_failed' | 'unverified';
@@ -164,10 +165,11 @@ async function asModelCommand<T>(run: () => Promise<T>): Promise<T> {
 }
 
 /** What a stopped command had written, as the model reads it: each stream under its own heading, an empty one left out. */
-function stoppedOutput(stdout: string, stderr: string): string {
+function stoppedOutput(stdout: string, stderr: string, trailer?: string): string {
   return [
     ...(stdout === '' ? [] : [`stdout:\n${stdout}`]),
     ...(stderr === '' ? [] : [`stderr:\n${stderr}`]),
+    ...(trailer === undefined ? [] : [trailer]),
   ].join('\n');
 }
 
@@ -345,6 +347,7 @@ export function createNodeProcessCapability(
               signal,
               nativeProcesses,
               recheck,
+              modelCommand: true,
             };
             const confinement = config.confinement;
             if (disposition?.kind !== 'require') {
@@ -430,6 +433,7 @@ export function createNodeProcessCapability(
           maxBufferBytes,
           signal,
           nativeProcesses,
+          modelCommand: true,
         }),
       );
     },
@@ -534,6 +538,29 @@ interface RunChildOptions {
   readonly reportToolchainRefusal?: boolean;
   /** A verified refusal occurred before the confined command could start. */
   readonly toolchainRelease?: boolean;
+  /**
+   * The command is the model's own (`spawn`, a prepared command's dispatch): a stop is a {@link ProcessStoppedError} that
+   * carries what it wrote. Any other caller (the Git read profile) keeps the errors it always had.
+   */
+  readonly modelCommand?: boolean;
+}
+
+/**
+ * The error for a command that ran past its limit, could not be started, or ran under confinement without a verifiable outcome.
+ * The model's own command gets a {@link ProcessStoppedError} (ADR-0174 §3.6). Every other caller keeps the reason-only errors it
+ * had before: a timeout or a spawn fault is transient, an unverifiable confined outcome is a denial (fatal, never recovered), and
+ * none of them carries the captured output.
+ */
+export function commandStop(
+  modelCommand: boolean | undefined,
+  kind: 'timed_out' | 'start_failed' | 'unverified',
+  message: string,
+  detail?: () => { readonly output: string; readonly limitSeconds: number },
+): Error {
+  if (modelCommand === true) return new ProcessStoppedError(message, kind, detail?.());
+  return kind === 'unverified'
+    ? new ProcessDeniedError(message)
+    : new ProcessCapabilityError(message);
 }
 
 interface CapturedProcessResult {
@@ -736,7 +763,8 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
         reject(new ToolPreparationError('confinement_start_failed'));
       } else if (opts.toolchainRelease === true) {
         reject(new ToolPreparationError('confinement_release_preparation_failed', { cause }));
-      } else reject(new ProcessStoppedError('the command could not be started', 'start_failed'));
+      } else
+        reject(commandStop(opts.modelCommand, 'start_failed', 'the command could not be started'));
       return;
     }
     native.bindChild(child);
@@ -832,26 +860,33 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
               opts.confinement.startFailed();
               reject(
                 spawned
-                  ? new ProcessStoppedError(CONFINEMENT_UNKNOWN_OUTCOME, 'unverified')
+                  ? commandStop(opts.modelCommand, 'unverified', CONFINEMENT_UNKNOWN_OUTCOME)
                   : new ToolPreparationError('confinement_start_failed'),
               );
             } else
               reject(
                 spawned
                   ? new ProcessCapabilityError('the command failed to run')
-                  : new ProcessStoppedError('the command failed to run', 'start_failed'),
+                  : commandStop(opts.modelCommand, 'start_failed', 'the command failed to run'),
               );
           } else if (timedOut && (code === null || (process.platform === 'win32' && code !== 0))) {
             reject(
-              new ProcessStoppedError(
-                `the command timed out after ${opts.timeoutMs}ms`,
+              commandStop(
+                opts.modelCommand,
                 'timed_out',
-                {
-                  output: stoppedOutput(stdout.text(), stderr.text()),
+                `the command timed out after ${opts.timeoutMs}ms`,
+                () => ({
+                  // A confined command that was stopped carries the same trailer as one that exited: the model must learn that
+                  // the network was off and writes were fenced whichever way the run ended.
+                  output: stoppedOutput(
+                    stdout.text(),
+                    stderr.text(),
+                    opts.confinement === undefined ? undefined : CONFINEMENT_TRAILER,
+                  ),
                   // The limit is the whole budget the session set: it runs from the start of the launch, so the time a
                   // confined launch spent preparing is inside it.
                   limitSeconds: Math.max(1, Math.round(opts.timeoutMs / 1000)),
-                },
+                }),
               ),
             );
           } else if (
@@ -870,7 +905,7 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
             (receipt === undefined || !confinedCompletion(mechanism, receipt, code ?? 1))
           ) {
             opts.confinement?.outcomeUnverified?.();
-            reject(new ProcessStoppedError(CONFINEMENT_UNKNOWN_OUTCOME, 'unverified'));
+            reject(commandStop(opts.modelCommand, 'unverified', CONFINEMENT_UNKNOWN_OUTCOME));
           } else if (runtimeProof !== undefined && runtimeProof.text() !== 'ready') {
             if (
               (runtimeProof.text() === 'refused' || runtimeProof.text() === 'workspace') &&
@@ -889,7 +924,7 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
               );
             } else {
               opts.confinement?.outcomeUnverified?.();
-              reject(new ProcessStoppedError(CONFINEMENT_UNKNOWN_OUTCOME, 'unverified'));
+              reject(commandStop(opts.modelCommand, 'unverified', CONFINEMENT_UNKNOWN_OUTCOME));
             }
           } else {
             // Native ownership has joined close and its final group/helper attempt before publication.

@@ -10,6 +10,8 @@ const chatWith = (seconds: number | undefined) =>
   resolveConfig({
     global: { preferences: seconds === undefined ? {} : { command_timeout_seconds: seconds } },
   }).chat;
+const chatCorrecting = (corrections: number) =>
+  resolveConfig({ global: { preferences: { max_tool_corrections: corrections } } }).chat;
 
 describe('the fields a new chat reads again', () => {
   it('carry the command time limit over the one the process started with', () => {
@@ -22,5 +24,11 @@ describe('the fields a new chat reads again', () => {
     const startup = chatWith(45);
     const reset = chatWith(undefined);
     expect({ ...startup, ...chatTurnLimitFields(reset) }.commandTimeoutSeconds).toBeUndefined();
+  });
+
+  it('carry the correction budget over the one the process started with', () => {
+    const startup = chatCorrecting(5);
+    const now = chatCorrecting(7);
+    expect({ ...startup, ...chatTurnLimitFields(now) }.maxToolCorrections).toBe(7);
   });
 });

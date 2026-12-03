@@ -4826,12 +4826,12 @@ describe('runAgentTurn — a stopped command returns to the model (ADR-0174 §3.
   });
 
   it('a round beside a stopped one that ran does not start the count again: the pair is not the round with no stop that does', async () => {
-    // stop+ok x4, then a round with only an ok, then stop+ok x5: the lone ok starts the count again, so the second run of five is allowed.
+    // stop+ok x3, then a round with only an ok, then stop+ok x5: the lone ok starts the count again, so the second run of five is
+    // allowed (the eight stopped commands are the turn's ceiling). Without the restart the run would be eight in a row.
     const rounds = [
       paired('a1'),
       paired('a2'),
       paired('a3'),
-      paired('a4'),
       callOf('lone'),
       paired('b1'),
       paired('b2'),
@@ -4845,6 +4845,122 @@ describe('runAgentTurn — a stopped command returns to the model (ADR-0174 §3.
       baseParams(provider, { registry: registryStopping(stopsTheFirst), limits: chatLimits }),
     );
     expect(result.text).toBe('done');
+  });
+
+  it.each([
+    ['timed_out', 40],
+    ['unverified', 40],
+    ['start_failed', undefined],
+  ] as const)(
+    'a stopped command that %s has the duration of its run on the result, and one that never started has none',
+    async (kind, expected) => {
+      let clock = 100;
+      const { provider } = recordingProvider([callOf('c1'), done]);
+      const params = baseParams(provider, {
+        registry: registryStopping(() => {
+          clock += 40;
+          return new ToolCommandStoppedError('echo', kind, { limitSeconds: 120 });
+        }),
+        limits: chatLimits,
+        elapsedMs: () => clock,
+      });
+      await runAgentTurn(params);
+      const result = eventsOf(params).find((event) => event.type === 'agent:tool_result');
+      expect(result).toMatchObject({ toolId: 'echo', success: false });
+      if (expected === undefined) expect(result).not.toHaveProperty('durationMs');
+      else expect(result).toMatchObject({ durationMs: expected });
+    },
+  );
+
+  /** One round of `count` calls, every one stopped. */
+  const manyCalls = (id: string, count: number): StreamChunk[] => [
+    ...Array.from({ length: count }, (_, index): StreamChunk[] => [
+      { type: 'tool_call_start', id: `${id}-${String(index)}`, name: 'echo' },
+      { type: 'tool_call_end', id: `${id}-${String(index)}` },
+    ]).flat(),
+    STOP('tool_use'),
+  ];
+
+  it('counts every stopped call, not every round: eight stopped commands in one response are the most a turn may have', async () => {
+    const eight = recordingProvider([manyCalls('r', 8), done]);
+    const survived = await runAgentTurn(
+      baseParams(eight.provider, {
+        registry: registryStopping(() => timedOut()),
+        limits: chatLimits,
+      }),
+    );
+    expect(survived.text).toBe('done');
+
+    const nine = recordingProvider([manyCalls('r', 9), done]);
+    await expect(
+      runAgentTurn(
+        baseParams(nine.provider, {
+          registry: registryStopping(() => timedOut()),
+          limits: chatLimits,
+        }),
+      ),
+    ).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof AgentTurnError &&
+        error.code === 'tool_failed' &&
+        error.message.includes('commands stopped'),
+    );
+  });
+
+  it('progress between stopped commands does not clear the turn total: a stop, a success, a stop never ends and never runs on', async () => {
+    // Each stop is followed by a round that only succeeds, so no two stopped rounds are in a row and the consecutive count and the
+    // correction budget are cleared every time. The eighth stopped command is the last allowed; the ninth ends the turn.
+    const alternating = (stops: number): StreamChunk[][] => [
+      ...Array.from({ length: stops }, (_, index) => [
+        callOf(`stop-${String(index)}`),
+        callOf(`ok-${String(index)}`),
+      ]).flat(),
+      done,
+    ];
+    const stopsTheStops = (call: ToolCallPart): ToolCommandStoppedError | undefined =>
+      call.id.startsWith('stop-') ? timedOut() : undefined;
+
+    const eight = recordingProvider(alternating(8));
+    const survived = await runAgentTurn(
+      baseParams(eight.provider, {
+        registry: registryStopping(stopsTheStops),
+        limits: chatLimits,
+      }),
+    );
+    expect(survived.text).toBe('done');
+
+    const nine = recordingProvider(alternating(9));
+    await expect(
+      runAgentTurn(
+        baseParams(nine.provider, {
+          registry: registryStopping(stopsTheStops),
+          limits: chatLimits,
+        }),
+      ),
+    ).rejects.toMatchObject({ code: 'tool_failed' });
+  });
+
+  it('the third stopped round in a row spends the budget with whatever fails after it: three stops then three ordinary failures end the turn', async () => {
+    // maxToolCorrections is 3. The first two stops are free and the third counts as one; the three failures after it are the
+    // second, third and fourth correction. If the third stop were free too, the three failures would only reach the third.
+    let n = 0;
+    const { provider } = recordingProvider([
+      callOf('c1'),
+      callOf('c2'),
+      callOf('c3'),
+      callOf('c4'),
+      callOf('c5'),
+      callOf('c6'),
+      done,
+    ]);
+    const registry = registryStopping(() => {
+      n += 1;
+      if (n <= 3) return timedOut();
+      throw new UnknownToolError('nope', ['echo']);
+    });
+    await expect(
+      runAgentTurn(baseParams(provider, { registry, limits: chatLimits })),
+    ).rejects.toMatchObject({ code: 'tool_failed' });
   });
 
   it('a round that also holds an ordinary failure counts as the correction it is, so stops are not a way around the budget', async () => {

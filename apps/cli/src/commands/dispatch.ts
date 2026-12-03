@@ -197,8 +197,8 @@ function oneShotModeArgs(
   const mode = optString(input.options['mode']);
   const accept = optString(input.options['acceptAutoRisks']);
   if (mode === undefined && accept === undefined) return {};
-  // The acceptance flag's own shape is checked first (the reference's table lists it before the mode's): a flag that names
-  // a risk acknowledgement must never be answered with a message about another flag.
+  // The acceptance flag's own shape is checked first: a flag that names a risk acknowledgement must never be answered with a
+  // message about another flag.
   if (accept !== undefined && (!printing || mode !== 'auto'))
     throw new CliError(
       'invalid_invocation',

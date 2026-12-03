@@ -546,6 +546,39 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
     expect(await parse(['list', '--agents', '--runs'])).toBe(0);
   });
 
+  it.each([
+    ['list', '--mode', 'auto'],
+    ['list', '--accept-auto-risks', '1'],
+    ['export', 'x', '--mode', 'auto'],
+    ['resume', 'x', '--accept-auto-risks', '1'],
+    ['list', '--model', 'm'],
+  ])(
+    'refuses a chat start option beside the chat subcommand (chat %s %s) before the subcommand runs',
+    async (...argv) => {
+      const { io } = capture();
+      const execute = vi.fn(() => Promise.resolve(0 as const));
+      const context = {
+        io,
+        global: {
+          json: false,
+          color: false,
+          cwd: '/test',
+          configPath: undefined,
+          verbosity: 'normal' as const,
+        },
+        result: {},
+      };
+      const program = buildProgram(io, { context, execute });
+      program.exitOverride();
+      await expect(program.parseAsync(['node', 'relavium', 'chat', ...argv])).rejects.toMatchObject(
+        {
+          message: 'Chat start options cannot be combined with a chat subcommand.',
+        },
+      );
+      expect(execute).not.toHaveBeenCalled();
+    },
+  );
+
   it('dispatches explicit init through its implemented descriptor', async () => {
     const execute = vi.fn(() => Promise.resolve(0 as const));
     const { io } = capture();

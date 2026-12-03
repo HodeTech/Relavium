@@ -21,6 +21,8 @@ import { resolveWorkRoot } from '../config/work-root.js';
 import { createInstructionSession, nestedDeferredNotice } from './instruction-session.js';
 import { createChatRequestContext } from './request-context-port.js';
 
+const NOTHING_OFFERED = { activated: [], notices: [] };
+
 let directory: string;
 let cwd: string;
 let home: string;
@@ -56,15 +58,36 @@ function approvedParentWithInclude(name = 'billing'): string {
   return join(folder, 'index.ts');
 }
 
+/** Approved nested sources that all include one shared file, and the files that touch them. */
+function approvedParentsSharingAnInclude(names: readonly string[]): string[] {
+  mkdirSync(join(cwd, 'components'), { recursive: true });
+  writeFileSync(join(cwd, 'components', 'shared.md'), 'The shared guide.\n');
+  return names.map((name) => {
+    const folder = join(cwd, 'components', name);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'AGENTS.md'), `Guidance of ${name}.\n@include ../shared.md\n`);
+    const parent = readNestedInstruction(
+      resolveWorkRoot(cwd, home),
+      home,
+      `components/${name}/AGENTS.md`,
+      [],
+    );
+    if (parent === undefined) throw new Error('The fixture has no nested source.');
+    expect(new InstructionLedger(home).approve([parent], 'sheet')).toBe('saved');
+    return join(folder, 'index.ts');
+  });
+}
+
 async function open(
   answer: 'approve' | 'skip' = 'approve',
   mode: 'interactive' | 'headless' = 'interactive',
+  maxTokens = 8000,
 ) {
   const confirm = vi.fn<InstructionConsentDelegate>(() => Promise.resolve(answer));
   const context = createChatRequestContext(cwd, () => 0, home, 'UTC');
   const actor = new ChatSkills(
     'deferred-offers',
-    { maxFileTokens: 4000, maxTokens: 8000 },
+    { maxFileTokens: 4000, maxTokens },
     500,
     context.frameSkill,
   );
@@ -118,13 +141,13 @@ describe('a nested instruction source that needs approval', () => {
     session.setDeferNested(() => true);
     await session.touchFile(nested('account'), true);
     session.setDeferNested(() => false);
-    const activated = await session.offerDeferred();
+    const { activated } = await session.offerDeferred();
     expect(confirm).toHaveBeenCalledOnce();
     expect(activated).toMatchObject([
       { kind: 'instructions', path: 'components/account/AGENTS.md' },
     ]);
     // The offer is spent: nothing is asked twice.
-    expect(await session.offerDeferred()).toEqual([]);
+    expect(await session.offerDeferred()).toEqual(NOTHING_OFFERED);
     expect(confirm).toHaveBeenCalledOnce();
   });
 
@@ -161,10 +184,10 @@ describe('a nested instruction source that needs approval', () => {
     session.setDeferNested(() => true);
     const file = nested('account');
     await session.touchFile(file, true);
-    expect(await session.offerDeferred()).toEqual([]);
+    expect(await session.offerDeferred()).toEqual(NOTHING_OFFERED);
     expect(confirm).toHaveBeenCalledOnce();
     await session.touchFile(file, true);
-    expect(await session.offerDeferred()).toEqual([]);
+    expect(await session.offerDeferred()).toEqual(NOTHING_OFFERED);
     expect(confirm).toHaveBeenCalledOnce();
   });
 
@@ -173,7 +196,7 @@ describe('a nested instruction source that needs approval', () => {
     session.setDeferNested(() => true);
     await session.touchFile(nested('account'), true);
     session.dropDeferred();
-    expect(await session.offerDeferred()).toEqual([]);
+    expect(await session.offerDeferred()).toEqual(NOTHING_OFFERED);
     expect(confirm).not.toHaveBeenCalled();
   });
 
@@ -209,7 +232,7 @@ describe('a nested instruction source that needs approval', () => {
     actor.commitIdle(1);
     actor.prepareTurn();
     session.setDeferNested(() => false);
-    const activated = await session.offerDeferred();
+    const { activated } = await session.offerDeferred();
     expect(confirm).toHaveBeenCalledOnce();
     // The approval takes effect: the source that was active without the include is built again with it.
     expect(activated).toMatchObject([
@@ -244,7 +267,7 @@ describe('a nested instruction source that needs approval', () => {
     session.setDeferNested(() => true);
     const touched = await session.touchFile(nested('account'), true);
     expect(touched).toMatchObject({ deferred: [], activated: [], skipped: 1 });
-    expect(await session.offerDeferred()).toEqual([]);
+    expect(await session.offerDeferred()).toEqual(NOTHING_OFFERED);
     expect(confirm).not.toHaveBeenCalled();
   });
 
@@ -259,14 +282,7 @@ describe('a nested instruction source that needs approval', () => {
     await session.offerDeferred();
     actor.commitIdle(2);
     actor.prepareTurn();
-    const parent = readNestedInstruction(
-      resolveWorkRoot(cwd, home),
-      home,
-      'components/billing/AGENTS.md',
-      [],
-    );
-    if (parent === undefined) throw new Error('The fixture has no nested source.');
-    expect(actor.refreshNested(parent)).toBe('already_active');
+    expect(actor.refreshNested()).toEqual({ refreshed: [], limited: [] });
   });
 
   it('does not rebuild a source whose include the person declined', async () => {
@@ -276,7 +292,7 @@ describe('a nested instruction source that needs approval', () => {
     await session.touchFile(file, true);
     actor.commitIdle(1);
     actor.prepareTurn();
-    expect(await session.offerDeferred()).toEqual([]);
+    expect(await session.offerDeferred()).toEqual(NOTHING_OFFERED);
     actor.commitIdle(2);
     expect(
       actor.projection().find(({ relPath }) => relPath === 'components/billing/AGENTS.md')
@@ -292,6 +308,109 @@ describe('a nested instruction source that needs approval', () => {
     session.dropDeferred();
     await session.offerDeferred();
     expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('applies one approved include to every active source that includes it, not to the first alone', async () => {
+    const [first, second] = approvedParentsSharingAnInclude(['billing', 'invoicing']);
+    if (first === undefined || second === undefined) throw new Error('The fixture has no sources.');
+    const { session, confirm, actor } = await open();
+    session.setDeferNested(() => true);
+    const touched = [await session.touchFile(first, true), await session.touchFile(second, true)];
+    expect(confirm).not.toHaveBeenCalled();
+    // The shared file is named once for the turn, and queued once.
+    expect(touched.flatMap((outcome) => outcome?.deferred ?? [])).toEqual([
+      { path: 'components/shared.md', queued: true },
+    ]);
+    actor.commitIdle(1);
+    actor.prepareTurn();
+    session.setDeferNested(() => false);
+    const { activated, notices } = await session.offerDeferred();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(notices).toEqual([]);
+    expect(activated.map(({ path }) => path).sort()).toEqual([
+      'components/billing/AGENTS.md',
+      'components/invoicing/AGENTS.md',
+    ]);
+    actor.commitIdle(2);
+    for (const name of ['billing', 'invoicing'])
+      expect(
+        actor
+          .projection()
+          .find(({ relPath }) => relPath === `components/${name}/AGENTS.md`)
+          ?.included.map(({ text }) => text.trim()),
+      ).toEqual(['The shared guide.']);
+  });
+
+  it('does not ask again, in this session, about an include the person approved: another source that includes it gets it at once', async () => {
+    const [first, second] = approvedParentsSharingAnInclude(['billing', 'invoicing']);
+    if (first === undefined || second === undefined) throw new Error('The fixture has no sources.');
+    const { session, confirm, actor } = await open();
+    session.setDeferNested(() => true);
+    await session.touchFile(first, true);
+    actor.commitIdle(1);
+    actor.prepareTurn();
+    session.setDeferNested(() => false);
+    await session.offerDeferred();
+    expect(confirm).toHaveBeenCalledOnce();
+    actor.commitIdle(2);
+    actor.prepareTurn();
+    session.setDeferNested(() => true);
+    const touched = await session.touchFile(second, true);
+    expect(touched?.deferred).toEqual([]);
+    expect(touched?.activated).toMatchObject([
+      { kind: 'instructions', path: 'components/invoicing/AGENTS.md' },
+    ]);
+    expect(confirm).toHaveBeenCalledOnce();
+  });
+
+  it('never activates a source by approving its include: only sources already active are built again', async () => {
+    const { actor } = await open();
+    expect(actor.refreshNested()).toEqual({ refreshed: [], limited: [] });
+    expect(actor.projection()).toEqual([]);
+  });
+
+  it('says so when an approved include does not fit the active context, and keeps the earlier text', async () => {
+    const [file] = approvedParentsSharingAnInclude(['billing']);
+    if (file === undefined) throw new Error('The fixture has no source.');
+    // The include is large: the source fits alone, and does not fit with it.
+    writeFileSync(join(cwd, 'components', 'shared.md'), `${'The shared guide. '.repeat(400)}\n`);
+    const { session, actor } = await open('approve', 'interactive', 300);
+    session.setDeferNested(() => true);
+    await session.touchFile(file, true);
+    actor.commitIdle(1);
+    actor.prepareTurn();
+    session.setDeferNested(() => false);
+    const { activated, notices } = await session.offerDeferred();
+    expect(activated).toEqual([]);
+    expect(notices).toEqual([
+      'Active context is full: components/billing/AGENTS.md keeps its earlier text, without the include you approved · /context',
+    ]);
+    actor.commitIdle(2);
+    expect(
+      actor.projection().find(({ relPath }) => relPath === 'components/billing/AGENTS.md')
+        ?.included,
+    ).toEqual([]);
+  });
+
+  it('says when a source approved after the turn did not fit the activation limits', async () => {
+    const { session, actor } = await open('approve', 'interactive', 1);
+    session.setDeferNested(() => true);
+    await session.touchFile(nested('account'), true);
+    actor.commitIdle(1);
+    actor.prepareTurn();
+    session.setDeferNested(() => false);
+    const { activated, notices } = await session.offerDeferred();
+    expect(activated).toEqual([]);
+    expect(notices).toEqual(['1 workspace context sources did not fit the activation limits.']);
+  });
+
+  it('reports whether a stopped turn left anything to take back, and only once', async () => {
+    const { session } = await open();
+    expect(session.dropDeferred()).toBe(false);
+    session.setDeferNested(() => true);
+    await session.touchFile(nested('account'), true);
+    expect(session.dropDeferred()).toBe(true);
+    expect(session.dropDeferred()).toBe(false);
   });
 
   it('says what it did not load in one sentence, and says so when it will not be offered', () => {

@@ -337,11 +337,23 @@ export class ChatSkills implements SkillSessionPort {
   }
 
   /**
-   * Build an active nested source again and stage it in place of the one held, when what it includes has changed since (an include
-   * the person approved after the turn that left it out, ADR-0174 §3.6). The same version with the same includes is `already_active`.
+   * Build every ACTIVE nested instruction source again and stage the ones whose includes have changed since, in place of the body
+   * held (an include the person approved after the turn that left it out, ADR-0174 §3.6: it is projected when its source's body is
+   * built, and any number of active sources may include the same file). A source that is not active is never activated by this, and
+   * the same version with the same includes stays as it is. Returns the paths of the sources staged and of those that did not fit.
    */
-  refreshNested(source: InstructionSource): ActivateResult {
-    return this.#stageBody(this.#nestedBody(source), false, true);
+  refreshNested(): { readonly refreshed: readonly string[]; readonly limited: readonly string[] } {
+    const refreshed: string[] = [];
+    const limited: string[] = [];
+    for (const row of this.#rows) {
+      if (row.kind !== 'nested_instruction' || row.state !== 'active') continue;
+      const source = this.#restoreNested?.(row);
+      if (source === undefined || !sameActiveVersion(row, source)) continue;
+      const outcome = this.#stageBody(this.#nestedBody(source), false, true);
+      if (outcome === 'active') refreshed.push(source.path);
+      else if (outcome === 'limit') limited.push(source.path);
+    }
+    return { refreshed, limited };
   }
 
   #stageBody(body: ActiveBody, sameTurn: boolean, refresh = false): ActivateResult {

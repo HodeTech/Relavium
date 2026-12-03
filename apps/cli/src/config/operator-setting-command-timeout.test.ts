@@ -26,7 +26,7 @@ describe('the command time limit setting', () => {
     expect(row !== undefined && settingValueFits(row, value)).toBe(true);
   });
 
-  it.each([0, 9, 601, 1.5, '120', true])('refuses %s', (value) => {
+  it.each([0, 9, 601, 1.5, 10.5, 120.5, '120', true])('refuses %s', (value) => {
     expect(row !== undefined && settingValueFits(row, value)).toBe(false);
   });
 });

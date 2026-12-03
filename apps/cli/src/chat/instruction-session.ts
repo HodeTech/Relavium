@@ -66,6 +66,18 @@ export function nestedDeferredNotice(path: string, queued = true): string {
     : `Not loaded: ${safePath(path)} needs your approval. It will not be offered after this turn: read a file in its folder again to be asked.`;
 }
 
+/** The retraction of {@link nestedDeferredNotice}'s promise: the turn that named the sources did not finish, so nothing is offered. */
+export const NESTED_NOT_OFFERED_NOTICE =
+  'Instruction sources named in this turn will not be offered: the turn did not finish. Read a file in their folder again to be asked.';
+
+/** What the offer after a turn made of the sources and includes it left unasked. */
+export interface DeferredOffer {
+  /** Sources that became active, from the next turn. */
+  readonly activated: readonly TouchActivation[];
+  /** What the person should be told besides: sources that did not fit, or an approved include a full context could not take. */
+  readonly notices: readonly string[];
+}
+
 /** Per-surface custody of a loader and its current model projection. The loader itself can be reseated. */
 export function createInstructionSession(opts: InstructionSessionOptions) {
   const { option, context, signal } = opts;
@@ -87,10 +99,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
   // after the turn (ADR-0174 §3.6). The chat sets this before each turn from the mode it is in.
   let deferNested: () => boolean = () => false;
   const deferredTouches = new Set<string>();
-  const deferredIncludes = new Map<
-    string,
-    { readonly include: InstructionSource; readonly owner: InstructionSource | undefined }
-  >();
+  const deferredIncludes = new Map<string, InstructionSource>();
   // A source is named once in the turn, however many files in its folder the model touches.
   const named = new Set<string>();
   if (option.mode === 'off') context.fitInstructions(undefined, undefined);
@@ -179,7 +188,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
       touches = new SkillTouches(current.root, opts.home ?? homedir(), option.config.extraFiles);
       touchBySnapshot.set(current, touches);
     }
-    const deferred: DeferredAdmission = { sources: [], includes: [], owners: new Map() };
+    const deferred: DeferredAdmission = { sources: [], includes: [] };
     const result = await touches.touch(
       actor,
       canonical,
@@ -199,7 +208,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
     for (const include of deferred.includes) {
       const key = `${include.path}\0${include.sha256}`;
       const queued = deferredIncludes.has(key) || deferredOffers() < MAX_DEFERRED_OFFERS;
-      if (queued) deferredIncludes.set(key, { include, owner: deferred.owners.get(key) });
+      if (queued) deferredIncludes.set(key, include);
       left.push({ path: include.path, queued });
     }
     const fresh = left.filter(({ path }) => !named.has(path));
@@ -233,44 +242,49 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
       deferNested = when;
     },
     /** Offer what a turn left unasked, one sheet per touched file, and say which sources became active (from the next turn). */
-    offerDeferred: async (callerSignal?: AbortSignal): Promise<readonly TouchActivation[]> => {
+    offerDeferred: async (callerSignal?: AbortSignal): Promise<DeferredOffer> => {
       const paths = [...deferredTouches];
       const includes = [...deferredIncludes.values()];
       deferredTouches.clear();
       deferredIncludes.clear();
       named.clear();
       const activated: TouchActivation[] = [];
+      const notices: string[] = [];
       for (const path of paths) {
-        if (signal.aborted || callerSignal?.aborted === true) return activated;
+        if (signal.aborted || callerSignal?.aborted === true) return { activated, notices };
         const outcome = await touchSources(path, false, callerSignal, false);
         activated.push(...(outcome?.activated ?? []));
+        if (outcome !== undefined && outcome.limited > 0)
+          notices.push(
+            `${outcome.limited} workspace context sources did not fit the activation limits.`,
+          );
       }
       if (includes.length > 0 && !signal.aborted && callerSignal?.aborted !== true) {
         const active =
           callerSignal === undefined ? signal : AbortSignal.any([signal, callerSignal]);
-        const admitted = await loader.admitIncludes(
-          includes.map(({ include }) => include),
-          option,
-          active,
-        );
-        // An include is projected when its source's body is built, and the source is already active without it: the approved
-        // include takes effect by building that source's body again, from the next turn.
-        const approved = new Set([...admitted].map(({ path, sha256 }) => `${path}\0${sha256}`));
-        const owners = new Map<string, InstructionSource>();
-        for (const { include, owner } of includes)
-          if (owner !== undefined && approved.has(`${include.path}\0${include.sha256}`))
-            owners.set(`${owner.path}\0${owner.sha256}`, owner);
-        for (const owner of owners.values())
-          if (context.skills?.refreshNested(owner) === 'active')
-            activated.push({ kind: 'instructions', path: owner.path });
+        const admitted = await loader.admitIncludes(includes, option, active);
+        // An include is projected when its source's body is built, and a source that includes it is already active without it: an
+        // approved include takes effect by building every active nested source again, from the next turn (any number of them may
+        // include the same file, and a source that is not active stays as it is).
+        if (admitted.size > 0) {
+          const refresh = context.skills?.refreshNested();
+          for (const path of refresh?.refreshed ?? [])
+            activated.push({ kind: 'instructions', path });
+          for (const path of refresh?.limited ?? [])
+            notices.push(
+              `Active context is full: ${safePath(path)} keeps its earlier text, without the include you approved · /context`,
+            );
+        }
       }
-      return activated;
+      return { activated, notices };
     },
     /** Forget what a turn left unasked (the turn was stopped: its offers do not outlive it). */
-    dropDeferred: (): void => {
+    dropDeferred: (): boolean => {
+      const dropped = deferredOffers() > 0;
       deferredTouches.clear();
       deferredIncludes.clear();
       named.clear();
+      return dropped;
     },
     get environmentBody() {
       return context.environmentBody;

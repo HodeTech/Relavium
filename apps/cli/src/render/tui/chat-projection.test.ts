@@ -186,6 +186,22 @@ describe('chat-projection', () => {
       expect(line).not.toContain('x'.repeat(41));
     });
 
+    it('names the time limit, not a path, when a command was one of the calls that ended the turn', () => {
+      const line = formatTurnSummary({
+        stopReason: 'error',
+        tokensUsed: { input: 0, output: 0 },
+        errorCode: 'tool_failed',
+        errorMessage: 'must not be shown',
+        failedTools: [{ toolId: 'run_command', count: 4 }],
+      });
+      expect(line).toContain('failed calls ended the turn: run_command \u00d74');
+      expect(line).toContain(
+        'a command may have run past its time limit: /settings > Command time limit',
+      );
+      expect(line).not.toContain("outside this session's workspace");
+      expect(line).not.toContain('must not be shown');
+    });
+
     it('falls back to the generic hint when no failed tool is known (a restored or legacy summary)', () => {
       const line = formatTurnSummary({
         stopReason: 'error',

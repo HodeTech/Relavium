@@ -3,6 +3,10 @@
  * through `resolveConfig` and `buildChatSession` to `assembleToolEnv`, and 120 s where the operator sets none. A field that is parsed and never
  * read would pass every test of its own file, so this asks the one place that builds the session's tool host.
  */
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { noInstructions } from '../instructions/options.js';
@@ -15,9 +19,19 @@ import {
 } from './session-host.js';
 import { scriptedResolver, textTurn } from './test-support.js';
 
+const directories: string[] = [];
 afterEach(() => {
   vi.restoreAllMocks();
+  for (const directory of directories.splice(0))
+    rmSync(directory, { recursive: true, force: true });
 });
+
+/** A directory of its own for each session built: nothing of the real temporary root is the session's workspace. */
+function workspace(): string {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'relavium-command-timeout-')));
+  directories.push(directory);
+  return directory;
+}
 
 function optionsWith(
   preferences: Record<string, number> | undefined,
@@ -28,7 +42,7 @@ function optionsWith(
     instructions: noInstructions,
     chat: resolveConfig(preferences === undefined ? {} : { global: { preferences } }).chat,
     agentRef: undefined,
-    cwd: '/tmp',
+    cwd: workspace(),
     projectConfigDir: undefined,
     now: () => Date.parse('2026-12-03T00:00:00Z'),
     uuid: () => 'timeout-session',
@@ -45,7 +59,9 @@ async function limitOf(
   const spy = vi.spyOn(assemble, 'assembleToolEnv');
   await buildChatSession(optionsWith(preferences, extra));
   const call = spy.mock.calls.find(([opts]) => opts.profile === 'chat-read-write');
-  return call?.[0].commandTimeoutMs;
+  // A spy that matched nothing would answer `undefined` for every case, and a test of "no limit" would pass for the wrong reason.
+  if (call === undefined) throw new Error('The session did not build its chat tool host.');
+  return call[0].commandTimeoutMs;
 }
 
 describe('the command time limit of a chat session', () => {

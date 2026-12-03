@@ -242,8 +242,6 @@ function scanSources(scan: SkillsScan | undefined): InstructionSource[] {
 export interface DeferredAdmission {
   readonly sources: InstructionSource[];
   readonly includes: InstructionSource[];
-  /** The approved source each left-out include belongs to, by the include's `path` and `sha256`: approving it re-stages that source. */
-  readonly owners: Map<string, InstructionSource>;
 }
 
 export class InstructionLoader {
@@ -426,10 +424,7 @@ export class InstructionLoader {
     const budget = newIncludeBudget();
     const targets = [...allowed].flatMap((source) => {
       const tree = discoverIncludes(source, source.normalizedText, root, this.home, budget);
-      const children = tree === undefined ? [] : includedSources(tree);
-      if (deferred !== undefined)
-        for (const child of children) deferred.owners.set(`${child.path}\0${child.sha256}`, source);
-      return children;
+      return tree === undefined ? [] : includedSources(tree);
     });
     this.observeAdditionalPaths(budget.paths);
     const admitted = await this.admitAdditional(targets, option, signal, true, deferred?.includes);

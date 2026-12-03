@@ -823,6 +823,23 @@ describe('session confinement admission', () => {
       await expect(dispatch("process.kill(process.pid, 'SIGTERM')")).resolves.toMatchObject({
         exitCode: 1,
       });
+      // A confined command that is stopped at its limit carries the same trailer as one that exited, after what it wrote.
+      const slow = await host.prepareCommand?.(
+        process.execPath,
+        ['-e', "process.stdout.write('before'); setTimeout(() => {}, 60000)"],
+        {},
+        { timeoutMs: 6000 },
+        signal,
+      );
+      if (slow === undefined) throw new Error('Expected prepared lifecycle command.');
+      const stopped: unknown = await slow
+        .dispatch(signal, { kind: 'require' })
+        .catch((cause: unknown) => cause);
+      expect(stopped).toMatchObject({ code: 'timed_out' });
+      expect(stopped).toHaveProperty('output');
+      expect(String((stopped as { output: unknown }).output)).toMatch(
+        /^stdout:\nbefore\n\[host: this command ran with OS confinement:/u,
+      );
       // P07: Drain the stream while bounding the retained result to the default cap.
       const output = await dispatch(`
         const data = Buffer.alloc(1024 * 1024, 'x');
@@ -1213,8 +1230,12 @@ describe('session confinement admission', () => {
           const outcome = await completion;
           expect(outcome).toHaveProperty(
             'error.message',
-            stop === 'abort' ? 'the command was aborted' : 'the command timed out after 3000ms',
+            stop === 'abort'
+              ? 'the command was aborted'
+              : 'the command did not finish within 3 s and was stopped',
           );
+          // A timeout of the model's own command is a stop that returns to the model, never an engine failure.
+          if (stop === 'timeout') expect(outcome).toHaveProperty('error.code', 'timed_out');
           await vi.waitFor(
             () => {
               for (const pid of pids) {

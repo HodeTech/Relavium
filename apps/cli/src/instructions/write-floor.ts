@@ -117,6 +117,26 @@ function commandRoute(absolute: string, root: string): string | FloorView {
   return current;
 }
 
+/**
+ * The real path a name that does not exist yet would have: its nearest existing ancestor resolved through links, then the names
+ * below it, which cannot be links because they do not exist. This is what `write_file` with `createDirs` into a new folder needs.
+ * A dangling link, a file where a folder should be, or a path with no existing ancestor within the step bound throws, and the
+ * caller reads that as unknown (the floor then names the path).
+ */
+function resolveMissing(absolute: string): string {
+  const missing: string[] = [];
+  let current = absolute;
+  for (let step = 0; step <= MAX_ROUTE_STEPS; step += 1) {
+    if (lstatSync(current, { throwIfNoEntry: false }) !== undefined)
+      return join(realpathSync.native(current), ...missing.reverse());
+    const parent = dirname(current);
+    if (parent === current) break;
+    missing.push(basename(current));
+    current = parent;
+  }
+  throw new Error('no existing ancestor');
+}
+
 function probe(absolute: string, includeMissing: boolean, commandRoot?: string): FloorView {
   try {
     if (commandRoot !== undefined) {
@@ -127,10 +147,7 @@ function probe(absolute: string, includeMissing: boolean, commandRoot?: string):
     const visible = lstatSync(absolute, { bigint: true, throwIfNoEntry: false });
     if (visible === undefined)
       return includeMissing
-        ? {
-            kind: 'checked',
-            real: join(realpathSync.native(dirname(absolute)), basename(absolute)),
-          }
+        ? { kind: 'checked', real: resolveMissing(absolute) }
         : { kind: 'absent' };
     const real = realpathSync.native(absolute);
     if (commandRoot !== undefined && !isWithinFsRoot(commandRoot, real)) return { kind: 'failed' };

@@ -136,6 +136,58 @@ describe('write approval uses each independently checked path', () => {
     }
   });
 
+  it('a new file in folders that do not exist yet is an ordinary write, not a name the floor cannot read', () => {
+    const temporary = mkdtempSync(join(tmpdir(), 'relavium-floor-missing-'));
+    try {
+      const cwd = realpathSync.native(temporary);
+      mkdirSync(join(cwd, 'docs'));
+      const policy = check(cwd);
+      expect(policy.namesWrite(write('docs/new/deeper/out.md'), undefined, undefined)).toBe(false);
+      expect(policy.namesWrite(write('fresh/out.md'), undefined, undefined)).toBe(false);
+    } finally {
+      rmSync(temporary, { recursive: true, force: true });
+    }
+  });
+
+  it('a new file in a missing folder under a link is judged by where the link leads', () => {
+    const temporary = mkdtempSync(join(tmpdir(), 'relavium-floor-missing-link-'));
+    try {
+      const cwd = realpathSync.native(temporary);
+      mkdirSync(join(cwd, 'skills', 'review'), { recursive: true });
+      symlinkSync(join(cwd, 'skills'), join(cwd, 'alias'), 'junction');
+      const policy = createInstructionWriteFloor({
+        cwd,
+        home: tmpdir(),
+        extras: [],
+        discovery: () => ({
+          root: { root: cwd, cwd, via: 'cwd', key: 'root' },
+          paths: [],
+          skillFolders: [join(cwd, 'skills')],
+        }),
+      });
+      expect(policy.namesWrite(write('alias/new/step.md'), undefined, undefined)).toBe(true);
+      expect(policy.namesWrite(write('plain/new/step.md'), undefined, undefined)).toBe(false);
+    } finally {
+      rmSync(temporary, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'a new file under a link that leads nowhere is still named: the floor cannot read where it would land',
+    () => {
+      const temporary = mkdtempSync(join(tmpdir(), 'relavium-floor-dangling-'));
+      try {
+        const cwd = realpathSync.native(temporary);
+        symlinkSync(join(cwd, 'nowhere'), join(cwd, 'dangling'));
+        expect(check(cwd).namesWrite(write('dangling/new/step.md'), undefined, undefined)).toBe(
+          true,
+        );
+      } finally {
+        rmSync(temporary, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('peels named command arguments, excludes unrelated paths and has a hard probe budget', () => {
     const probe = vi.fn<InstructionFloorProbe>(() => ({ kind: 'absent' }));
     const policy = floor(probe);

@@ -144,7 +144,13 @@ export interface AgentTurnLimits {
    * before dispatch. Configured continue checkpoints cannot exceed it.
    */
   readonly maxToolTurns?: number | undefined;
-  /** Max model-correctable tool-error rounds (`unknown_tool` / `invalid_args`) before escalating. */
+  /**
+   * Max consecutive tool rounds in which nothing ran to a result and the model must correct itself (`unknown_tool` /
+   * `invalid_args`, and on a `recoverToolFailures` surface a recoverable failure) before the turn ends. Zero ends the turn at the
+   * first such round. A round whose only failures are stopped commands is exempt for its first {@link STOPPED_ROUNDS_EXEMPT}
+   * rounds in a row and is bounded by {@link STOPPED_CALLS_PER_TURN} for the whole turn, so with zero here a turn still
+   * survives two timed-out rounds (ADR-0174 §3.6).
+   */
   readonly maxToolCorrections: number;
   /**
    * Where a person can answer ([ADR-0136](../../../../docs/decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md)):
@@ -485,6 +491,9 @@ export function codeForLlmError(error: LlmError): ErrorCode {
  * stays fatal: a governed/side-effecting execution failure (a half-run command — a re-execution hazard), and a
  * user / guardrail / SSRF / **confidentiality** / process denial + `tool_unavailable` / `cancelled` (a security /
  * cancel boundary — re-issuing re-denies or would leak a probe oracle), all carry `recoverable=false`.
+ *
+ * A stopped command (`ToolCommandStoppedError`) is the one governed failure that returns to the model on those surfaces
+ * (ADR-0174 §3.6), unless {@link AgentTurnLimits.stoppedCommandEndsTurn} is set (one-shot `agent run`).
  */
 function isRecoverableToolError(err: ToolDispatchError, limits: AgentTurnLimits): boolean {
   if (err.code === 'unknown_tool' || err.code === 'invalid_args') return true;
@@ -1385,12 +1394,14 @@ function announceToolStart(params: AgentTurnParams, call: ToolCallPart): void {
 }
 
 /**
- * Whether a failed dispatch RAN: the registry handed the call to the tool and the tool threw (`execution_failed`).
- * Every other failure is a refusal decided before the tool ran — an unknown tool, invalid arguments, a grant, policy
- * or user denial, a missing capability, a held effect identity — and has no span worth reporting. A failure that
- * ends the turn never emits a result, so only the first kind reaches an `agent:tool_result` at all.
+ * Whether a failed dispatch RAN: the registry handed the call to the tool and the tool threw (`execution_failed`), or a
+ * command started and was stopped (`timed_out`, `unverified`). Every other failure is a refusal decided before the tool ran
+ * — an unknown tool, invalid arguments, a grant, policy or user denial, a missing capability, a held effect identity, a
+ * command that could not be started (`start_failed`) — and has no span worth reporting. A failure that ends the turn never
+ * emits a result, so only the first kind reaches an `agent:tool_result` at all.
  */
 function dispatchRanAndThrew(err: unknown): boolean {
+  if (err instanceof ToolCommandStoppedError) return err.code !== 'start_failed';
   return err instanceof ToolDispatchError && err.code === 'execution_failed';
 }
 
@@ -1809,12 +1820,6 @@ async function resolveRoundLimit(
 }
 
 /**
- * Append a tool-use assistant turn, dispatch its tool calls, append the results to `messages`, and return
- * the updated correction count. Throws a classified {@link AgentTurnError} on a protocol anomaly (a
- * `tool_use` stop with no tool call) or once the model-correction budget is exhausted. Extracted from the
- * turn loop to keep {@link runAgentTurn} within its cognitive-complexity budget.
- */
-/**
  * What the model-correction budget carries from one tool round to the next (ADR-0131, ADR-0174 §3.6): the consecutive
  * rounds without progress, and how many of the latest consecutive rounds contained a stopped command.
  */
@@ -1822,17 +1827,33 @@ interface CorrectionBudget {
   readonly corrections: number;
   /** The latest consecutive rounds that contained a stopped command, whatever else those rounds did. */
   readonly stoppedRounds: number;
+  /** Every stopped command of this turn, however many rounds apart: no round that made progress clears it. */
+  readonly stoppedCalls: number;
 }
 
 /**
  * The first and second consecutive round whose only failure was a stopped command do not count against the budget; the
  * third does, so a model that re-runs a server in a loop still ends the turn. A round that pairs the stopped command with a
  * call that succeeded resets the correction budget as any progress does, but is still a round that stopped a command: the
- * consecutive count does not reset, and the turn ends once it passes the exemption plus the budget (a pair per round must not
- * keep a server running for as long as the round ceiling lasts).
+ * consecutive count does not reset, and the turn ends once it passes the exemption plus the budget. A round with no stopped
+ * command does reset the consecutive count, so {@link STOPPED_CALLS_PER_TURN} bounds the turn as a whole.
  */
 const STOPPED_ROUNDS_EXEMPT = 2;
 
+/**
+ * The most commands one turn may have stopped, in any rounds and with any progress between them. Each one cost the operator
+ * its whole time limit (up to ten minutes), so a model that alternates a command that never exits with a call that succeeds,
+ * or sends many such calls in one response, still ends the turn: the consecutive-round count above is reset by progress and
+ * counts a round once however many of its calls were stopped.
+ */
+const STOPPED_CALLS_PER_TURN = 8;
+
+/**
+ * Append a tool-use assistant turn, dispatch its tool calls, append the results to `messages`, and return
+ * the updated correction budget. Throws a classified {@link AgentTurnError} on a protocol anomaly (a
+ * `tool_use` stop with no tool call) or once the model-correction budget is exhausted. Extracted from the
+ * turn loop to keep {@link runAgentTurn} within its cognitive-complexity budget.
+ */
 async function dispatchToolUseTurn(
   turnContent: ContentPart[],
   messages: LlmMessage[],
@@ -1885,6 +1906,7 @@ async function dispatchToolUseTurn(
   // its fourth unrelated slip. This budget remains independent of the total round limit.
   let next = budget.corrections;
   const stoppedRounds = dispatched.stopped > 0 ? budget.stoppedRounds + 1 : 0;
+  const stoppedCalls = budget.stoppedCalls + dispatched.stopped;
   const exhausted = (): AgentTurnError =>
     new AgentTurnError(
       'tool_failed',
@@ -1901,9 +1923,18 @@ async function dispatchToolUseTurn(
     if (next > params.limits.maxToolCorrections) throw exhausted();
   }
   if (stoppedRounds > STOPPED_ROUNDS_EXEMPT + params.limits.maxToolCorrections) throw exhausted();
+  if (stoppedCalls > STOPPED_CALLS_PER_TURN)
+    throw new AgentTurnError(
+      'tool_failed',
+      `agent had more than ${STOPPED_CALLS_PER_TURN} commands stopped in one turn`,
+      false,
+    );
   messages.push(...dispatched.messages);
   // The base advances by THIS response's call count, so the next round's slots continue rather than restart.
-  return { budget: { corrections: next, stoppedRounds }, slotBase: slotBase + toolCalls.length };
+  return {
+    budget: { corrections: next, stoppedRounds, stoppedCalls },
+    slotBase: slotBase + toolCalls.length,
+  };
 }
 
 /** Internal outcome carrier; the public turn API still rethrows the exact original failure. */
@@ -2774,7 +2805,7 @@ async function driveAgentTurn(
       };
     }
 
-    let budget: CorrectionBudget = { corrections: 0, stoppedRounds: 0 };
+    let budget: CorrectionBudget = { corrections: 0, stoppedRounds: 0, stoppedCalls: 0 };
     // Runs across the WHOLE turn, not per model response — see `dispatchToolUseTurn`'s `slotBase`.
     let slotBase = 0;
     const toolHistory: SessionToolHistoryEntry[] = [];

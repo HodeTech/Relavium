@@ -261,7 +261,7 @@ import { createMentionReader, type MentionReader } from '../render/tui/mention.j
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import { sanitizeUntrustedInline, stringifyJsonLine } from '../render/sanitize.js';
 import { instructionDisplayPath } from '../render/tui/instruction-consent-card.js';
-import { nestedDeferredNotice } from '../chat/instruction-session.js';
+import { NESTED_NOT_OFFERED_NOTICE, nestedDeferredNotice } from '../chat/instruction-session.js';
 import {
   createEffectJournalPort,
   createEffectJournalStore,
@@ -699,6 +699,8 @@ export interface ChatResumeCommandDeps {
 interface ChatReplDeps {
   readonly interactive?: boolean;
   readonly printPrompt?: string;
+  /** What a one-shot run says on stderr when it starts (the flag notice of `--accept-auto-risks`). */
+  readonly printNotice?: string;
   /**
    * The identity the `/doctor` popup keeps its state under for this process (ADR-0148 §8): a completed deep result and a deep run in flight
    * outlive a `/clear` or a reseat, which mount a new chat. Absent ⇒ each session has its own.
@@ -943,18 +945,12 @@ export function chatCommand(args: ChatCommandArgs, deps: ChatCommandDeps): Promi
 /** What a one-shot `--mode auto` run says when the operator's acceptance is missing: a usage error, exit 2, before anything starts. */
 export const AUTO_ONE_SHOT_NEEDS_ACCEPTANCE = `chat: --mode auto needs your acceptance: run relavium, open /mode and choose auto, or pass --accept-auto-risks ${String(AUTO_RISKS_VERSION)} for this run.`;
 
-/** The one notice of a run that carried the flag: the acceptance is this run's argument, and nothing was saved. */
+/** The one notice of a run that carried the flag: the acceptance is this run's argument, and nothing was saved. It is said when the run starts, not before a prompt or a key that may still be missing. */
 export const AUTO_ONE_SHOT_FLAG_NOTICE = `auto risks (version ${String(AUTO_RISKS_VERSION)}) accepted for this run by --accept-auto-risks.`;
 
-function admitUnattendedAuto(
-  startingModes: StartingModeRuntime,
-  args: ChatCommandArgs,
-  deps: ChatCommandDeps,
-): void {
+function admitUnattendedAuto(startingModes: StartingModeRuntime): void {
   if (!startingModes.authority.acceptance.reread())
     throw new CliError('invalid_invocation', AUTO_ONE_SHOT_NEEDS_ACCEPTANCE);
-  if (args.acceptAutoRisks !== undefined && deps.global.verbosity !== 'quiet')
-    deps.io.writeErr(`${AUTO_ONE_SHOT_FLAG_NOTICE}\n`);
 }
 
 async function chatCommandBody(
@@ -988,7 +984,7 @@ async function chatCommandBody(
     interactive,
     unattendedAuto ? { acceptedByFlag: args.acceptAutoRisks !== undefined } : undefined,
   );
-  if (unattendedAuto) admitUnattendedAuto(startingModes, args, deps);
+  if (unattendedAuto) admitUnattendedAuto(startingModes);
   // The prompt is read after the admission: a refused run must not wait on, or consume, a piped stdin.
   const printPrompt =
     args.print === undefined
@@ -1345,6 +1341,11 @@ async function chatCommandBody(
         ...deps,
         interactive,
         ...(printPrompt === undefined ? {} : { printPrompt }),
+        ...(unattendedAuto &&
+        args.acceptAutoRisks !== undefined &&
+        deps.global.verbosity !== 'quiet'
+          ? { printNotice: AUTO_ONE_SHOT_FLAG_NOTICE }
+          : {}),
         effectAttention,
         ...(ownership === undefined ? {} : { chatLifetime: ownership }),
       },
@@ -2255,7 +2256,7 @@ export function createChatModeControl(
     },
     onAbort: () => {
       // A turn the person stopped leaves no offers behind: the sheet would open on the screen they just took back.
-      built.instructions?.dropDeferred();
+      if (built.instructions?.dropDeferred() === true) store.notice(NESTED_NOT_OFFERED_NOTICE);
       built.session.abort(); // void-returning: block body so it never forwards abort()'s return value
     },
     beforeTurn: narrowAuto,
@@ -3173,6 +3174,9 @@ export function createChatLineHandler(
     // `display` is the COMPACT transcript form (prose + chip note) when a message carried `@`/`!` attachments; the
     // model + the durable transcript get the full framed `line` (resume fidelity), the live transcript the compact one.
     built.skills?.prepareTurn();
+    // Whether the person has been shown this turn (and with it any notice that a source was left out): a turn withdrawn before it
+    // began showed nothing, so there is no promise of an offer to take back.
+    let userShown = false;
     try {
       if (skillName !== undefined) {
         const result = built.skills?.requireSkill(skillName);
@@ -3210,6 +3214,7 @@ export function createChatLineHandler(
       }
       if (cancelled() || (admit !== undefined && !admit.begin())) return;
       const showUser = (): void => {
+        userShown = true;
         for (const notice of pendingNotices) emitOutput(notice);
         if (skippedContext > 0 && built.instructions?.option.mode === 'headless')
           emitOutput(`Workspace sources skipped without approval: ${skippedContext} · /context`);
@@ -3258,8 +3263,9 @@ export function createChatLineHandler(
     } finally {
       built.skills?.discardTurn();
       // What the turn left unasked is offered above, and the offer clears it; a turn that threw, was stopped or never sent
-      // leaves no offers behind for a later, unrelated turn.
-      built.instructions?.dropDeferred();
+      // leaves no offers behind for a later, unrelated turn, and the notice that promised one is taken back.
+      if (built.instructions?.dropDeferred() === true && userShown)
+        emitOutput(NESTED_NOT_OFFERED_NOTICE);
     }
   }
 
@@ -3273,7 +3279,8 @@ export function createChatLineHandler(
     if (instructions === undefined || actor === undefined) return;
     actor.prepareTurn();
     try {
-      const activated = await instructions.offerDeferred(signal);
+      const { activated, notices } = await instructions.offerDeferred(signal);
+      for (const notice of notices) emitOutput(notice);
       if (activated.length === 0) return;
       persister.withRecordSlot(
         (slot) => actor.commitIdle(slot.sequenceNumber),
@@ -4520,6 +4527,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
     liveSessionNotice = liveNoticeSinkFor(interactive, store);
     if (deps.printPrompt !== undefined) {
       const prompt = deps.printPrompt;
+      if (deps.printNotice !== undefined) deps.io.writeErr(`${deps.printNotice}\n`);
       const printExitCode = await drivePrint({
         handle: built.handle,
         start: startSession,

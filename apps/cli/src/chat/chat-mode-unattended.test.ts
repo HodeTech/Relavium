@@ -189,10 +189,13 @@ describe('buildTurnPolicy with no one to ask, in a one-shot auto run', () => {
 
 describe('the same host, where the marker must not apply', () => {
   it.each<ChatMode>(['accept-edits', 'ask', 'plan'])(
-    '%s with no one to ask is not widened by the marker: the governed tools stay hidden',
-    (mode) => {
-      const { policy } = policyFor(mode, { canAsk: false, unattended: true });
+    '%s with no one to ask is not widened by the marker: the governed tools stay hidden and a named one is refused',
+    async (mode) => {
+      const { policy, prompt } = policyFor(mode, { canAsk: false, unattended: true });
       expect(policy.advertise?.('run_command')).toBe(false);
+      expect(await decide(policy, write('src/a.ts'))).toMatchObject({ outcome: 'reject' });
+      expect(await decide(policy, command(['ls']))).toMatchObject({ outcome: 'reject' });
+      expect(prompt).not.toHaveBeenCalled();
     },
   );
 

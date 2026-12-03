@@ -165,6 +165,17 @@ describe('admission of a one-shot --mode auto run', () => {
     expect(existsSync(join(home, '.relavium', 'config.toml'))).toBe(false);
   });
 
+  it('with the flag, a run that cannot start (an empty prompt on stdin) does not claim an acceptance for it', async () => {
+    const { deps, err } = rig([textTurn('never asked')]);
+    await expect(
+      run(
+        { mode: 'auto', print: '-', acceptAutoRisks: AUTO_RISKS_VERSION },
+        { ...deps, io: { ...deps.io, stdin: Readable.from(['  \n']) } },
+      ),
+    ).rejects.toMatchObject({ code: 'invalid_invocation' });
+    expect(err()).not.toContain('accepted for this run');
+  });
+
   it('with the acceptance on record: acts on its own, and does not print the flag notice', async () => {
     recordAcceptance(AUTO_RISKS_VERSION);
     const { deps, err } = rig([
@@ -202,7 +213,7 @@ describe('admission of a one-shot --mode auto run', () => {
 });
 
 describe('what the model is given in a one-shot auto run', () => {
-  it('every granted tool, except ask_user and the Notes tools', async () => {
+  it('is offered the governed tools (a command, a write, an edit) and not ask_user or the Notes tools', async () => {
     const { deps, requests } = rig([textTurn('done')]);
     await run({ mode: 'auto', acceptAutoRisks: AUTO_RISKS_VERSION }, deps);
     const names = toolNames(requests[0]);

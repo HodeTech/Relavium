@@ -139,10 +139,14 @@ export function formatTurnSummary(summary: TurnSummary): string {
         return count > 1 ? `${name} \u00d7${count}` : name;
       })
       .filter((entry) => entry.length > 0);
+    // A command that kept running ends the turn with the same code (ADR-0174 §3.6): its cause is the time limit, not a path.
+    const cause = (summary.failedTools ?? []).some(({ toolId }) => toolId === 'run_command')
+      ? 'a command may have run past its time limit: /settings > Command time limit'
+      : "a path may be outside this session's workspace, or the target was unavailable";
     head =
       failed.length === 0
-        ? "error: tool_failed — a tool call failed (a path may be outside this session's workspace, or the target was unavailable)"
-        : `error: tool_failed — failed calls ended the turn: ${failed.join(', ')} (a path may be outside this session's workspace, or the target was unavailable)`;
+        ? `error: tool_failed — a tool call failed (${cause})`
+        : `error: tool_failed — failed calls ended the turn: ${failed.join(', ')} (${cause})`;
   } else {
     head = `error: ${summary.errorCode}`;
   }

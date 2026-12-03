@@ -35,6 +35,7 @@ function rig(
     readonly instructionFloor?: InstructionWriteFloor;
     readonly commandProject?: CommandProject;
     readonly canAsk?: boolean;
+    readonly unattendedAuto?: boolean;
     readonly prompt?: ApprovalPrompt;
     readonly protectedTargets?: readonly string[];
   } = {},
@@ -55,6 +56,7 @@ function rig(
     decisionLog: { enqueue, turnIndex: () => 1 },
     commandSessionGrants: true,
     ...(options.canAsk === undefined ? {} : { canAsk: options.canAsk }),
+    ...(options.unattendedAuto === undefined ? {} : { unattendedAuto: options.unattendedAuto }),
     isProtectedTarget: (request) =>
       (options.protectedTargets ?? []).includes(request.preview.path ?? ''),
   });
@@ -79,6 +81,43 @@ describe.skipIf(!posix)('auto runs what it is not stopped at, and says why when 
       Array.from({ length: 4 }, () => ['auto', 'auto_pass']),
     );
   });
+
+  const egress: ToolApprovalRequest = {
+    toolId: 'http_request',
+    action: 'egress',
+    preview: { host: 'api.example.com' },
+  };
+  const osAction: ToolApprovalRequest = { toolId: 'notify', action: 'os', preview: {} };
+
+  it('passes an egress or an OS action with no card, recording the pass, where a person is there to ask and in a one-shot run where none is', async () => {
+    for (const options of [{ canAsk: true }, { canAsk: false, unattendedAuto: true }]) {
+      const { confirm, prompt, enqueue } = rig('auto', options);
+      expect(await confirm(egress)).toEqual({ outcome: 'approve' });
+      expect(await confirm(osAction)).toEqual({ outcome: 'approve' });
+      expect(prompt).not.toHaveBeenCalled();
+      expect(enqueue.mock.calls.map(([record]) => record.scope)).toEqual([
+        'auto_pass',
+        'auto_pass',
+      ]);
+    }
+  });
+
+  it('control: auto with no one to ask and no one-shot authority is not a pass: it is decided as ask decides', async () => {
+    const { confirm, prompt, enqueue } = rig('auto', { canAsk: false });
+    await confirm(egress);
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(enqueue.mock.calls.map(([record]) => record.scope)).not.toContain('auto_pass');
+  });
+
+  it.each(['ask', 'accept-edits'] as const)(
+    'control: %s asks about the same egress and OS actions',
+    async (mode) => {
+      const { confirm, prompt } = rig(mode);
+      await confirm(egress);
+      await confirm(osAction);
+      expect(prompt).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it.each([
     [['sudo', 'ls'], 'stop_privilege'],
