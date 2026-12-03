@@ -335,12 +335,13 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         const expectNativeRefusal = async (request: MacosManagedAdmissionRequest) => {
           // Release even if an unexpected success would fail the assertion.
           const unexpected = await openMacosManagedAdmission(request);
-          unexpected?.release();
+          await unexpected?.release();
         };
         for (const request of [
           { ...nativeRequest, mountIdentity: '0:0:0' },
           { ...nativeRequest, imageIdentity: '0:0:0' },
           { ...nativeRequest, protectedPaths: [join(view, 'missing')] },
+          { ...nativeRequest, protectedPaths: Array<string>(129).fill(home) },
           { ...nativeRequest, view: 'checkout' },
         ]) {
           await expect(expectNativeRefusal(request)).rejects.toThrow(
@@ -351,15 +352,39 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         if (invalidated === undefined)
           throw new Error('The native admission adapter is unavailable.');
         try {
-          expect(invalidated.recheck()).toBe(true);
+          expect(await invalidated.recheck()).toBe(true);
           await writeFile(missingConfig, '{}\n', { flag: 'wx', mode: 0o600 });
-          expect(invalidated.recheck()).toBe(false);
+          expect(await invalidated.recheck()).toBe(false);
           await rm(missingConfig);
-          expect(invalidated.recheck()).toBe(false);
+          expect(await invalidated.recheck()).toBe(false);
         } finally {
-          invalidated.release();
+          await invalidated.release();
         }
-        expect(invalidated.recheck()).toBe(false);
+        expect(await invalidated.recheck()).toBe(false);
+        const aclLease = await openMacosManagedAdmission(nativeRequest);
+        if (aclLease === undefined) throw new Error('The native admission adapter is unavailable.');
+        try {
+          expect(await aclLease.recheck()).toBe(true);
+          run('/bin/chmod', ['+a', 'everyone deny delete', view]);
+          expect(await aclLease.recheck()).toBe(false);
+          await expect(expectNativeRefusal(nativeRequest)).rejects.toThrow(
+            'managed macOS project admission is unavailable',
+          );
+        } finally {
+          await aclLease.release();
+          run('/bin/chmod', ['-N', view]);
+        }
+        const attributeLease = await openMacosManagedAdmission(nativeRequest);
+        if (attributeLease === undefined)
+          throw new Error('The native admission adapter is unavailable.');
+        const fixtureAttribute = 'dev.relavium.fixture';
+        try {
+          run('/usr/bin/xattr', ['-w', fixtureAttribute, 'fixture metadata', view]);
+          expect(await attributeLease.recheck()).toBe(false);
+        } finally {
+          await attributeLease.release();
+          run('/usr/bin/xattr', ['-d', fixtureAttribute, view]);
+        }
         const pin = async (path: string, directory: boolean) => {
           const handle = await open(
             path,
@@ -482,8 +507,10 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               device: mountRoot.dev,
               expectedInput: fixtureInput,
               signal,
+              verifyAdmission: async () => {
+                expect(await native.recheck()).toBe(true);
+              },
               verifyImage: () => {
-                expect(native.recheck()).toBe(true);
                 expect(identity(fstatSync(imageHandle.fd, { bigint: true }))).toBe(backing);
                 expect(identity(lstatSync(image, { bigint: true }))).toBe(backing);
                 expect(identity(fstatSync(mountHandle.fd, { bigint: true }))).toBe(
@@ -511,7 +538,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               },
             });
           } finally {
-            native.release();
+            await native.release();
           }
           expect(admit()).toEqual({ entries: 1, bytes: fixtureInput.length });
           refuseAdmission('filesystem-separation', viewHandle.fd);
@@ -740,6 +767,29 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         await createImage(secondImage);
         const replacementMount = await attach(secondImage);
         expect(replacementMount.facts.VolumeUUID).not.toBe(attached.facts.VolumeUUID);
+        await mkdir(checkout, { mode: 0o755 });
+        await mkdir(view, { mode: 0o700 });
+        const different = await openMacosManagedAdmission({
+          ...nativeRequest,
+          imagePath: secondImage,
+          imageIdentity: identity(await lstat(secondImage, { bigint: true })),
+          mountIdentity: identity(replacementMount.directory),
+          mountedDevice: `/dev/${replacementMount.facts.DeviceIdentifier}`,
+        });
+        if (different === undefined)
+          throw new Error('The native admission adapter is unavailable.');
+        try {
+          expect(await different.recheck()).toBe(true);
+          await expect(expectNativeRefusal(nativeRequest)).rejects.toThrow(
+            'managed macOS project admission is unavailable',
+          );
+          const inFlight = different.recheck();
+          await different.release();
+          expect(await inFlight).toBe(false);
+          expect(await different.recheck()).toBe(false);
+        } finally {
+          await different.release();
+        }
         await expect(assertIdentity()).rejects.toThrow('The project volume identity changed.');
         await expect(bindMount(image)).rejects.toThrow('The mounted device does not belong');
         await detach();

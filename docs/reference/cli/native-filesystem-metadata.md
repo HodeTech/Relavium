@@ -1532,3 +1532,37 @@ set of observed kernel bookkeeping names for each role. The query bounds the
 name list to 128 bytes and reads no attribute values. The result cannot authorize
 publication or prove merged-view equivalence. The source-bound native inventory
 and independent review remain required.
+
+## macOS managed volume admission
+
+[ADR-0178](../../decisions/0178-managed-macos-admission-retains-native-descriptors.md)
+adds an optional, host-private Darwin capability under protocol version 1.
+The host supplies canonical absolute backing-image and mount paths after it
+checks the owned image's association with the attached APFS volume. It passes
+the exact BSD device and the image and mount identity strings. Each identity
+contains the decimal device, inode and birth timestamp in nanoseconds,
+separated by colons. The checkout and view are relative to the mount and
+must designate disjoint directories. The host supplies the complete
+protected route list for the selected workspace and operator.
+
+The adapter opens directory components relative to held descriptors. It
+checks filesystem and named-entry identity, verifies that the project and
+image filesystems enforce ownership, and checks owner, mode and the absence
+of extended ACLs on the image and directories that hold the private paths.
+The private profile accepts no extended attributes beyond up to 128 bytes
+of OS provenance, which are bound to the observed object.
+The protected route walk reads names and metadata only. An absent protected
+entry binds its last verified parent and the absent name. The adapter
+retains at most 128 descriptors and 512 observed names for one admission.
+
+The host bounds the request before the native bridge decodes it. Open and
+recheck use native workers and refuse work beyond a three-second cooperative
+deadline. The deadline is checked between filesystem operations.
+
+An older addon without the optional exports leaves the capability unavailable.
+Invalid facts, ambiguous paths or inspection failures produce a closed host
+error. A refused recheck invalidates the host lease. Release waits for the
+outstanding recheck before closing the descriptors. The owner awaits release
+before detaching the attachment, after all consumers have finished.
+The route lease covers filesystem custody. Content receipts, process
+admission and platform qualification each require their own evidence.

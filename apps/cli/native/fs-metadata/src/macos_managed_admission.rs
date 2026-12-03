@@ -5,7 +5,8 @@ use std::fs::File;
 use std::io;
 use std::mem::MaybeUninit;
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use napi::bindgen_prelude::{AsyncTask, External};
 use napi::{Env, Error, Result, Status, Task};
@@ -13,15 +14,24 @@ use napi_derive::napi;
 
 const MAX_PATH: usize = 4096;
 const MAX_DEPTH: usize = 32;
-const MAX_DIRECTORIES: usize = 128;
+// The remaining descriptor belongs to the image itself.
+const MAX_DIRECTORIES: usize = 127;
 const MAX_PROTECTED_PATHS: usize = 128;
 const MAX_ROUTES: usize = 512;
+const MAX_WORK_TIME: Duration = Duration::from_secs(3);
 const DIR_FLAGS: libc::c_int =
     libc::O_RDONLY | libc::O_CLOEXEC | libc::O_DIRECTORY | libc::O_NOFOLLOW;
 const METADATA_FLAGS: libc::c_int = libc::O_EVTONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW;
 
 fn refused() -> Error {
     Error::new(Status::GenericFailure, "managed macOS admission refused")
+}
+
+fn check_deadline(deadline: Instant) -> Result<()> {
+    if Instant::now() >= deadline {
+        return Err(refused());
+    }
+    Ok(())
 }
 
 fn path_parts(path: &str, absolute: bool) -> Result<Vec<CString>> {
@@ -110,6 +120,45 @@ fn open_at(parent: &File, name: &CString, flags: libc::c_int) -> Result<File> {
         return Err(refused());
     }
     Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+fn private_metadata(file: &File) -> Result<Option<Vec<u8>>> {
+    let fd = file.as_raw_fd();
+    if !matches!(crate::macos::capture_acl(fd), Ok(None)) {
+        return Err(refused());
+    }
+    // The OS can add provenance to an otherwise ordinary managed file or directory.
+    // Refuse other attribute profiles and bind the bytes of any observed provenance.
+    let provenance = c"com.apple.provenance";
+    let spelling = provenance.to_bytes_with_nul();
+    let mut names = [0; c"com.apple.provenance".to_bytes_with_nul().len()];
+    let count = unsafe {
+        libc::flistxattr(
+            fd,
+            names.as_mut_ptr().cast(),
+            names.len(),
+            libc::XATTR_SHOWCOMPRESSION,
+        )
+    };
+    if count == 0 {
+        return Ok(None);
+    }
+    if count != spelling.len() as isize || names != spelling {
+        return Err(refused());
+    }
+    let mut bytes = [0; 128];
+    let count = unsafe {
+        libc::fgetxattr(
+            fd,
+            provenance.as_ptr(),
+            bytes.as_mut_ptr().cast(),
+            bytes.len(),
+            0,
+            0,
+        )
+    };
+    let length = usize::try_from(count).map_err(|_| refused())?;
+    Ok(Some(bytes.get(..length).ok_or_else(refused)?.to_vec()))
 }
 
 #[derive(PartialEq, Eq)]
@@ -234,13 +283,15 @@ impl Graph {
             .try_fold(anchor, |parent, name| self.open_directory(parent, name))
     }
 
-    fn recheck(&self) -> Result<()> {
+    fn recheck(&self, deadline: Instant) -> Result<()> {
         for directory in &self.dirs {
+            check_deadline(deadline)?;
             if Binding::new(&file_stat(&directory.file)?) != directory.binding {
                 return Err(refused());
             }
         }
         for ((parent, name), route) in &self.routes {
+            check_deadline(deadline)?;
             if entry(&self.dirs[*parent].file, name)? != route.expected {
                 return Err(refused());
             }
@@ -304,28 +355,47 @@ struct Admission {
     graph: Graph,
     image: File,
     image_binding: Binding,
+    image_filesystem: Filesystem,
+    image_parent: usize,
+    image_metadata: Option<Vec<u8>>,
     mount_index: usize,
     mount: DirectoryIdentity,
     protected: HashMap<usize, Filesystem>,
+    private_routes: Vec<(usize, Option<Vec<u8>>)>,
 }
 
 impl Admission {
-    fn recheck(&self) -> Result<()> {
-        self.graph.recheck()?;
+    fn recheck(&self, deadline: Instant) -> Result<()> {
+        self.graph.recheck(deadline)?;
         let current = file_stat(&self.image)?;
         if Binding::new(&current) != self.image_binding || current.st_nlink != 1 {
             return Err(refused());
+        }
+        if filesystem(&self.image)? != self.image_filesystem
+            || filesystem(&self.graph.dirs[self.image_parent].file)? != self.image_filesystem
+        {
+            return Err(refused());
+        }
+        if private_metadata(&self.image)? != self.image_metadata {
+            return Err(refused());
+        }
+        for (index, expected) in &self.private_routes {
+            check_deadline(deadline)?;
+            if private_metadata(&self.graph.dirs[*index].file)? != *expected {
+                return Err(refused());
+            }
         }
         let mounted = &self.graph.dirs[self.mount_index];
         if filesystem(&mounted.file)? != self.mount.filesystem {
             return Err(refused());
         }
         for (&index, expected) in &self.protected {
+            check_deadline(deadline)?;
             if filesystem(&self.graph.dirs[index].file)? != *expected {
                 return Err(refused());
             }
         }
-        Ok(())
+        check_deadline(deadline)
     }
 }
 
@@ -345,10 +415,11 @@ pub struct MacosManagedAdmissionRequest {
 
 pub struct OpenManagedAdmission {
     request: MacosManagedAdmissionRequest,
+    deadline: Instant,
 }
 
 /// Owns the descriptors for a single attachment. Only the CLI stores this handle.
-pub struct ManagedAdmissionHandle(Mutex<Option<Admission>>);
+pub struct ManagedAdmissionHandle(Arc<Mutex<Option<Admission>>>);
 
 fn matches_identity(binding: Binding, expected: &str) -> bool {
     expected.len() <= 100
@@ -372,7 +443,8 @@ fn is_mounted_device(device: &str) -> bool {
         })
 }
 
-fn capture(request: &MacosManagedAdmissionRequest) -> Result<Admission> {
+fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<Admission> {
+    check_deadline(deadline)?;
     if request.protected_paths.is_empty()
         || request.protected_paths.len() > MAX_PROTECTED_PATHS
         || !is_mounted_device(&request.mounted_device)
@@ -390,6 +462,10 @@ fn capture(request: &MacosManagedAdmissionRequest) -> Result<Admission> {
     let mut graph = Graph::new()?;
     let image_name = image_parts.last().ok_or_else(refused)?;
     let image_parent = graph.open_path(0, &image_parts[..image_parts.len() - 1])?;
+    let owner = graph.dirs[image_parent].binding;
+    if owner.uid != uid || owner.mode & 0o7077 != 0 {
+        return Err(refused());
+    }
     let image_binding = graph
         .observe(image_parent, image_name)?
         .ok_or_else(refused)?;
@@ -401,6 +477,12 @@ fn capture(request: &MacosManagedAdmissionRequest) -> Result<Admission> {
         return Err(refused());
     }
     let image = open_at(&graph.dirs[image_parent].file, image_name, METADATA_FLAGS)?;
+    let image_filesystem = filesystem(&image)?;
+    if image_filesystem.flags & libc::MNT_IGNORE_OWNERSHIP as u32 != 0
+        || filesystem(&graph.dirs[image_parent].file)? != image_filesystem
+    {
+        return Err(refused());
+    }
     let mount_index = graph.open_path(0, &mount_parts)?;
     let mounted = &graph.dirs[mount_index];
     let mount = DirectoryIdentity {
@@ -413,7 +495,7 @@ fn capture(request: &MacosManagedAdmissionRequest) -> Result<Admission> {
         || mount.filesystem.source != request.mounted_device.as_bytes()
         || mount.filesystem.flags & (libc::MNT_IGNORE_OWNERSHIP | libc::MNT_RDONLY) as u32 != 0
         || mount.device == image_binding.device
-        || filesystem(&graph.dirs[image_parent].file)?.id == mount.filesystem.id
+        || image_filesystem.id == mount.filesystem.id
     {
         return Err(refused());
     }
@@ -429,15 +511,32 @@ fn capture(request: &MacosManagedAdmissionRequest) -> Result<Admission> {
         || view_route
             .iter()
             .any(|&index| graph.dirs[index].binding == checkout)
-        || checkout.uid != uid
-        || checkout.mode & 0o7022 != 0
-        || view.uid != uid
         || view.mode & 0o7077 != 0
     {
         return Err(refused());
     }
+    let mut private_routes = checkout_route;
+    private_routes.extend(view_route);
+    private_routes.push(mount_index);
+    private_routes.sort_unstable();
+    private_routes.dedup();
+    for &index in &private_routes {
+        let binding = graph.dirs[index].binding;
+        if binding.uid != uid || binding.mode & 0o7022 != 0 {
+            return Err(refused());
+        }
+    }
+    private_routes.push(image_parent);
+    let private_routes = private_routes
+        .into_iter()
+        .map(|index| {
+            check_deadline(deadline)?;
+            Ok((index, private_metadata(&graph.dirs[index].file)?))
+        })
+        .collect::<Result<_>>()?;
     let mut protected = HashMap::new();
     for path in &request.protected_paths {
+        check_deadline(deadline)?;
         let index = graph.protect(&path_parts(path, true)?, &mount)?;
         if let std::collections::hash_map::Entry::Vacant(slot) = protected.entry(index) {
             let directory = &graph.dirs[index];
@@ -448,15 +547,20 @@ fn capture(request: &MacosManagedAdmissionRequest) -> Result<Admission> {
             slot.insert(observed);
         }
     }
+    let image_metadata = private_metadata(&image)?;
     let lease = Admission {
         graph,
         image,
         image_binding,
+        image_filesystem,
+        image_parent,
+        image_metadata,
         mount_index,
         mount,
         protected,
+        private_routes,
     };
-    lease.recheck()?;
+    lease.recheck(deadline)?;
     Ok(lease)
 }
 
@@ -465,9 +569,10 @@ impl Task for OpenManagedAdmission {
     type JsValue = External<ManagedAdmissionHandle>;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(ManagedAdmissionHandle(Mutex::new(Some(capture(
+        Ok(ManagedAdmissionHandle(Arc::new(Mutex::new(Some(capture(
             &self.request,
-        )?))))
+            self.deadline,
+        )?)))))
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -479,14 +584,40 @@ impl Task for OpenManagedAdmission {
 pub fn open_macos_managed_admission(
     request: MacosManagedAdmissionRequest,
 ) -> AsyncTask<OpenManagedAdmission> {
-    AsyncTask::new(OpenManagedAdmission { request })
+    AsyncTask::new(OpenManagedAdmission {
+        request,
+        deadline: Instant::now() + MAX_WORK_TIME,
+    })
+}
+
+pub struct RecheckManagedAdmission {
+    held: Arc<Mutex<Option<Admission>>>,
+    deadline: Instant,
+}
+
+impl Task for RecheckManagedAdmission {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(self.held.try_lock().ok().is_some_and(|held| {
+            held.as_ref()
+                .is_some_and(|admission| admission.recheck(self.deadline).is_ok())
+        }))
+    }
+
+    fn resolve(&mut self, _env: Env, valid: Self::Output) -> Result<Self::JsValue> {
+        Ok(valid)
+    }
 }
 
 #[napi]
-pub fn recheck_macos_managed_admission(handle: External<ManagedAdmissionHandle>) -> bool {
-    handle.0.try_lock().ok().is_some_and(|held| {
-        held.as_ref()
-            .is_some_and(|admission| admission.recheck().is_ok())
+pub fn recheck_macos_managed_admission(
+    handle: External<ManagedAdmissionHandle>,
+) -> AsyncTask<RecheckManagedAdmission> {
+    AsyncTask::new(RecheckManagedAdmission {
+        held: Arc::clone(&handle.0),
+        deadline: Instant::now() + MAX_WORK_TIME,
     })
 }
 

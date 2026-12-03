@@ -210,8 +210,24 @@ export interface MacosManagedAdmissionRequest {
 }
 
 export interface MacosManagedAdmission {
-  recheck(): boolean;
-  release(): void;
+  recheck(): Promise<boolean>;
+  release(): Promise<void>;
+}
+
+function boundedMacosAdmissionRequest(request: MacosManagedAdmissionRequest): boolean {
+  const bounded = (value: string, limit: number) =>
+    value.length > 0 && value.length <= limit && Buffer.byteLength(value) <= limit;
+  return (
+    request.protectedPaths.length > 0 &&
+    request.protectedPaths.length <= 128 &&
+    bounded(request.mountedDevice, 64) &&
+    bounded(request.imageIdentity, 100) &&
+    bounded(request.mountIdentity, 100) &&
+    [request.imagePath, request.mountPath, request.checkout, request.view].every((path) =>
+      bounded(path, 4096),
+    ) &&
+    request.protectedPaths.every((path) => bounded(path, 4096))
+  );
 }
 
 /** Open only after the host has checked the owned image and the OS attachment. */
@@ -231,27 +247,36 @@ export async function openMacosManagedAdmission(
       typeof release !== 'function'
     )
       return undefined;
+    if (!boundedMacosAdmissionRequest(request)) throw unavailable();
     const handle = await open.call(addon, request);
-    let released = false;
+    let pending: Promise<boolean> | undefined;
+    let disposal: Promise<void> | undefined;
     let valid = true;
+    const verify = async () => {
+      try {
+        valid = (await recheck.call(addon, handle)) === true;
+      } catch {
+        valid = false;
+      }
+      return valid && disposal === undefined;
+    };
     return {
       recheck() {
-        if (released || !valid) return false;
-        try {
-          valid = recheck.call(addon, handle) === true;
-        } catch {
-          valid = false;
-        }
-        return valid;
+        if (disposal !== undefined || !valid) return Promise.resolve(false);
+        pending ??= verify().finally(() => {
+          pending = undefined;
+        });
+        return pending;
       },
       release() {
-        if (released) return;
-        try {
-          if (release.call(addon, handle) !== true) throw unavailable();
-          released = true;
-        } catch {
-          throw unavailable();
-        }
+        disposal ??= Promise.resolve(pending).then(() => {
+          try {
+            if (release.call(addon, handle) !== true) throw unavailable();
+          } catch {
+            throw unavailable();
+          }
+        });
+        return disposal;
       },
     };
   } catch {
