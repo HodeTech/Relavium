@@ -37,7 +37,8 @@ fn verify_private_route(graph: &Graph, project: usize, deadline: Instant) -> Res
         return Err(refused());
     }
     private_metadata(&directory.file)?;
-    graph.recheck(deadline)
+    graph.recheck(deadline)?;
+    check_deadline(deadline)
 }
 
 pub struct OpenProjectLease {
@@ -50,6 +51,7 @@ impl Task for OpenProjectLease {
     type JsValue = External<ProjectLeaseHandle>;
 
     fn compute(&mut self) -> Result<Self::Output> {
+        check_deadline(self.deadline)?;
         let path = path_parts(&self.directory, true)?;
         let mut graph = Graph::new()?;
         let project = graph.open_path(0, &path, self.deadline)?;
@@ -92,7 +94,10 @@ impl Task for RecheckProjectLease {
             let Some(lease) = lease.as_mut() else {
                 return false;
             };
-            lease.valid &= verify_private_route(&lease.graph, lease.project, self.deadline).is_ok();
+            if lease.valid {
+                lease.valid =
+                    verify_private_route(&lease.graph, lease.project, self.deadline).is_ok();
+            }
             lease.valid
         }))
     }

@@ -244,12 +244,17 @@ export async function claimMacosProjectDirectory(
     let pending: Promise<boolean> | undefined;
     let disposal: Promise<void> | undefined;
     let closing = false;
+    let valid = true;
     return {
       recheck() {
-        if (closing) return Promise.resolve(false);
+        if (closing || !valid) return Promise.resolve(false);
         pending ??= Promise.resolve()
-          .then(async () => (await recheck.call(addon, handle)) === true && !closing)
+          .then(async () => (await recheck.call(addon, handle)) === true)
           .catch(() => false)
+          .then((verified) => {
+            valid = verified;
+            return verified && !closing;
+          })
           .finally(() => {
             pending = undefined;
           });
