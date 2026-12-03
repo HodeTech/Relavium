@@ -27,6 +27,8 @@ export interface CommandProject {
   readonly tempDir: string | undefined;
   /** The other spelling of it (the lexical one next to the real one), when there is one. */
   readonly tempAliases?: readonly string[];
+  /** `false` when `/tmp` must not count as a temporary directory because the person's home lives under it; absent: it counts (POSIX). */
+  readonly slashTmp?: boolean;
 }
 
 export interface CommandClassifyContext extends CommandProject {
@@ -384,6 +386,7 @@ export function classifyCommand(
     authorisedRoots: context.authorisedRoots,
     tempDir: context.tempDir,
     ...(context.tempAliases === undefined ? {} : { tempAliases: context.tempAliases }),
+    ...(context.slashTmp === undefined ? {} : { slashTmp: context.slashTmp }),
   });
   const protectedPath = context.operands === 'protected' || namesProtectedPath(argv, context.cwd);
   const named = { protectedPath, ...(stop === undefined ? {} : { stop }) };

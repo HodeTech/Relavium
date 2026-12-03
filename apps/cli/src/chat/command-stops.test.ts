@@ -633,6 +633,9 @@ describe.skipIf(!posix)('wrappers and launchers: the stop is the innermost comma
       ['yarn exec npm publish', 'remote'],
       ['yarn dlx np', 'remote'],
       ['npm exec -- npm publish', 'remote'],
+      ['npm exe -- npm publish', 'remote'],
+      ['npm x -- npm publish', 'remote'],
+      ['bun x np', 'remote'],
       ['pipx run twine upload x', 'remote'],
       ['uv run twine upload x', 'remote'],
       ['uv tool run twine upload x', 'remote'],
@@ -714,23 +717,94 @@ describe.skipIf(!posix)('find -exec reads the command against what find matches'
     ]);
   });
 
-  it('leaves a command on matches inside the project alone, the project root among the start points', () => {
+  it('leaves a command on matches inside the project alone, when the expression leaves the start point out', () => {
     check([
       ['find . -name x -exec rm {} ;', undefined],
-      ['find /work/proj -exec rm -rf {} +', undefined],
       ['find src -execdir rm {} +', undefined],
-      ['find /work/proj/ -exec rm {} +', undefined],
-      ['find /data/extra -exec rm {} +', undefined],
+      ['find . -mindepth 1 -exec rm -rf {} +', undefined],
+      ['find . -type f -exec rm {} +', undefined],
+      ['find /work/proj -name proj -exec rm -rf {} +', undefined],
       ['find /etc -exec echo {} ;', undefined],
       ['find /etc -name x -exec grep y {} ;', undefined],
+      ['find . -name x -exec echo {} ; -exec rm {} ;', undefined],
+    ]);
+  });
+
+  it('reads the robocopy switches in either case on Windows, where they are case-insensitive', () => {
+    check(
+      [
+        ['robocopy /mir src ../other', 'outside'],
+        ['robocopy /MIR /e src ../other', 'outside'],
+        ['robocopy /mir /r:3 src dst', undefined],
+      ],
+      { ...FACTS, platform: 'win32' },
+    );
+  });
+
+  it('reads the start point named with -f or after `--`, and not the working directory it would otherwise default to', () => {
+    check([
+      ['find -f /etc -name x -exec rm {} ;', 'outside'],
+      ['find -- /etc -name x -exec rm {} ;', 'outside'],
+      ['find -H -- /etc -name x -exec rm {} ;', 'outside'],
+      ['find -f src -name x -exec rm {} ;', undefined],
+      ['find -- src -name x -exec rm {} ;', undefined],
+    ]);
+  });
+
+  it('reads the start point itself as a match, so removing the project root through find is outside', () => {
+    check([
+      ['find /work/proj -exec rm -rf {} +', 'outside'],
+      ['find /work/proj/ -exec rm {} +', 'outside'],
+      ['find /work/proj -maxdepth 0 -exec rm -rf {} ;', 'outside'],
+      ['find /work/proj -maxdepth 0 -execdir rm -rf {} ;', 'outside'],
+      ['find /data/extra -exec rm {} +', 'outside'],
+      ['find /tmp -maxdepth 0 -exec rm -rf {} ;', 'outside'],
+      ['find . -exec rm -rf {} +', 'outside'],
+      ['find . -type d -exec rm -rf {} +', 'outside'],
+      ['find . -mtime +7 -exec rm -rf {} +', 'outside'],
+      ['find . -mindepth 0 -exec rm -rf {} +', 'outside'],
+      ['find . -name x -o -exec rm -rf {} +', 'outside'],
+      ['find . -exec echo {} ; -exec rm {} ;', 'outside'],
+      ['find . -maxdepth 1 -exec mv {} /work/proj/x ;', 'outside'],
     ]);
   });
 
   it('reads a command without `{}` as it is, and every -exec of the line', () => {
     check([
       ['find . -exec rm -rf /etc/x ;', 'outside'],
-      ['find . -exec echo {} ; -exec rm {} ;', undefined],
       ['find /etc -exec echo {} ; -exec rm {} ;', 'outside'],
+    ]);
+  });
+
+  it('ends the command at `;`, or at a `+` that follows `{}`: a `+` anywhere else is one of its arguments', () => {
+    check([
+      ['find . -maxdepth 0 -exec rm -rf + /home/me/other ;', 'outside'],
+      ['find . -maxdepth 0 -exec rsync -a + src host:/x ;', 'remote'],
+      ['find . -maxdepth 0 -exec git clean -d + -f . ;', 'discard'],
+      ['find . -name a -exec sed -i s/a/b/ x{} + /home/me/x ;', 'outside'],
+      ['find . -name a -exec rm {} + -exec echo ok ;', undefined],
+    ]);
+  });
+
+  it('runs -execdir and -okdir in the directory of each match: a start point outside the project moves every operand there', () => {
+    check([
+      ['find /home/me/other -mindepth 1 -execdir rm -f keep.txt ;', 'outside'],
+      ['find .. -maxdepth 1 -name other -execdir rm -rf other ;', 'outside'],
+      ['find /home/me/other -okdir rm keep.txt ;', 'outside'],
+      ['find src -execdir rm -f keep.txt ;', undefined],
+      ['find . -name x -execdir rm -f keep.txt ;', undefined],
+      ['find . -name x -execdir mv {} /home/me/x ;', 'outside'],
+    ]);
+  });
+
+  it('reads the leading options of find before its start points: `--`, `-d`, and the BSD `-f <path>`', () => {
+    check([
+      ['find -- /home/me/other -exec rm -rf {} +', 'outside'],
+      ['find -d /home/me/other -exec rm -rf {} +', 'outside'],
+      ['find -f /home/me/other . -exec rm -rf {} +', 'outside'],
+      ['find -f /home/me/other src -delete', 'outside'],
+      ['find -d src -name x -delete', undefined],
+      ['find -H src -name x -exec rm {} +', undefined],
     ]);
   });
 });
@@ -895,5 +969,250 @@ describe.skipIf(!posix)('options are read as the programs read them', () => {
       ['git config --g x', undefined],
       ['git config --glo x', 'outside'],
     ]);
+  });
+});
+
+describe.skipIf(!posix)('removing a parent of a project that sits in a temporary folder', () => {
+  // A clone made under the system temporary directory has parents that are themselves under it. The temporary directory counts as
+  // inside for what is written there, but removing a PARENT takes the project with it, whatever the parent's own place.
+  const underTemp: StopFacts = {
+    cwd: '/var/tmp/relavium-x/clone/repo',
+    workRoot: '/var/tmp/relavium-x/clone/repo',
+    authorisedRoots: ['/var/tmp/relavium-x/clone/repo'],
+    tempDir: '/var/tmp/relavium-x',
+  };
+  const underTmp: StopFacts = {
+    cwd: '/tmp/a/proj',
+    workRoot: '/tmp/a/proj',
+    authorisedRoots: ['/tmp/a/proj'],
+    tempDir: undefined,
+  };
+
+  it('stops on the parents of the project, and on moving them away', () => {
+    check(
+      [
+        ['rm -rf ..', 'outside'],
+        ['rm -rf ../..', 'outside'],
+        ['rm -rf /var/tmp/relavium-x/clone', 'outside'],
+        ['find .. -delete', 'outside'],
+        ['mv .. /var/tmp/relavium-x/z', 'outside'],
+        ['rmdir ..', 'outside'],
+        ['shred -u ..', 'outside'],
+      ],
+      underTemp,
+    );
+    check(
+      [
+        ['rm -rf ..', 'outside'],
+        ['rm -r /tmp/a', 'outside'],
+        ['rm -rf /tmp/a/proj', 'outside'],
+        ['mv .. /tmp/z', 'outside'],
+      ],
+      underTmp,
+    );
+  });
+
+  it('does not stop on what is below the project, or on a sibling written to the temporary directory', () => {
+    check(
+      [
+        ['rm -rf build', undefined],
+        ['rm -rf ./dist/x', undefined],
+        ['rm -rf ../sibling', undefined],
+        ['cp a /var/tmp/relavium-x/b', undefined],
+      ],
+      underTemp,
+    );
+  });
+
+  it('control: a project outside the temporary folder has the same answers for its parents', () => {
+    check([['rm -rf ..', 'outside']], {
+      cwd: '/work/proj',
+      workRoot: '/work/proj',
+      authorisedRoots: ['/work/proj'],
+      tempDir: '/var/tmp/relavium-x',
+    });
+  });
+});
+
+describe.skipIf(!posix)(
+  'containers: the remote options are the engine’s only before the verb',
+  () => {
+    it('does not stop on a container’s own `-H`, `--host` or `--context`', () => {
+      check([
+        ['docker run --rm -it node:20 npx vite --host', undefined],
+        ['docker compose exec db psql --host localhost -U postgres', undefined],
+        ['docker run --rm curlimages/curl curl -H Accept:json http://h', undefined],
+        ['docker run --rm img grep -H foo f', undefined],
+      ]);
+    });
+
+    it('stops on the engine’s remote options before the verb', () => {
+      check([
+        ['docker -H tcp://x ps', 'remote'],
+        ['docker --host tcp://x ps', 'remote'],
+        ['docker --context prod ps', 'remote'],
+        ['podman --remote ps', 'remote'],
+      ]);
+    });
+
+    it('stops on every form of a push, compose’s value options and `--push` included', () => {
+      check([
+        ['docker push img', 'remote'],
+        ['docker compose push', 'remote'],
+        ['docker compose -f docker-compose.prod.yml push', 'remote'],
+        ['docker compose --profile prod push', 'remote'],
+        ['docker compose --project-directory d -p name push', 'remote'],
+        ['docker buildx build --push -t r/x .', 'remote'],
+        ['docker build --push -t r/x .', 'remote'],
+        ['docker compose -f docker-compose.prod.yml up', undefined],
+        ['docker buildx build -t r/x .', undefined],
+      ]);
+    });
+  },
+);
+
+describe.skipIf(!posix)('launcher spellings and package manager lines', () => {
+  it('reads npm’s `x` and `exe`, bun’s `x`, pnpm’s `-w` and uv’s own options before `run`', () => {
+    check([
+      ['npm x np', 'remote'],
+      ['npm exe np', 'remote'],
+      ['npm x semantic-release', 'remote'],
+      ['bun x semantic-release', 'remote'],
+      ['pnpm -w exec rm -rf /home/me/x', 'outside'],
+      ['uv --directory /home/me/other run rm -rf build', 'outside'],
+      ['uv -q run npm publish', 'remote'],
+      ['uv --offline run rm -rf /home/me/x', 'outside'],
+      ['uv --directory sub run ls', undefined],
+    ]);
+  });
+
+  it('stops on a release tool the project’s own package manager runs', () => {
+    check([
+      ['pnpm semantic-release', 'remote'],
+      ['yarn release-it', 'remote'],
+      ['pnpm exec np', 'remote'],
+    ]);
+  });
+
+  it('finds a publication verb behind the options of the program, and not in a script’s own words', () => {
+    check([
+      ['cargo --color never --config net.retry=2 publish', 'remote'],
+      ['poetry -C . -P . publish', 'remote'],
+      ['uv --color never --directory pkg publish', 'remote'],
+      ['lerna --loglevel silly --concurrency 1 publish', 'remote'],
+      [
+        'npm --loglevel info --otp 1 --tag next --access public --cache c --userconfig u publish',
+        'remote',
+      ],
+      ['npm run dist', undefined],
+      ['npm run auth', undefined],
+      ['pnpm test publish', undefined],
+      ['npm test -- owner', undefined],
+      ['npm run publish', 'remote'],
+      ['npm pub', 'remote'],
+    ]);
+  });
+
+  it('reads every gradle task that publishes, and not the one that publishes to the local repository', () => {
+    check([
+      ['./gradlew publish', 'remote'],
+      ['./gradlew publishPlugins', 'remote'],
+      ['./gradlew publishToSonatype', 'remote'],
+      ['./gradlew :app:publishAllPublicationsToCentralRepository', 'remote'],
+      ['./gradlew publishToMavenLocal', undefined],
+      ['./gradlew :app:publishMavenPublicationToMavenLocal', undefined],
+    ]);
+  });
+});
+
+describe.skipIf(!posix)('the smaller readings of the outside and discard rows', () => {
+  it('reads `sed -i` by the platform it runs on: a BSD suffix word, or a GNU empty script', () => {
+    const darwin: StopFacts = { ...FACTS, platform: 'darwin' };
+    const linux: StopFacts = { ...FACTS, platform: 'linux' };
+    check(
+      [
+        ['sed -i  /re/d f', undefined],
+        ['sed -I  s/a/b/ /home/me/other/x', 'outside'],
+      ],
+      darwin,
+    );
+    expect(commandStop(['sed', '-i', '', '/re/d', 'f'], darwin)).toBeUndefined();
+    expect(commandStop(['sed', '-i', '', 's/a/b/', '/etc/x'], darwin)).toBe('outside');
+    expect(commandStop(['sed', '-n', '-i', '', '/home/me/other/notes.txt'], linux)).toBe('outside');
+    expect(commandStop(['sed', '-ni', '', '/home/me/other/x', 'README.md'], linux)).toBe('outside');
+    expect(
+      commandStop(['sed', '-n', '-i', '', '/home/me/other/notes.txt'], darwin),
+    ).toBeUndefined();
+  });
+
+  it('reads `kill` operands as the numbers they are', () => {
+    check([
+      ['kill -9 -1', 'outside'],
+      ['kill -9 -01', 'outside'],
+      ['kill -9 00', 'outside'],
+      ['kill -9 +0', 'outside'],
+      ['kill -9 -0', 'outside'],
+      ['kill -9 1234', undefined],
+      ['kill -9 -1234', undefined],
+    ]);
+  });
+
+  it('lets the last option win in git: `--no-dry-run` and `--no-staged` turn the earlier one off', () => {
+    check([
+      ['git clean -n -fdx --no-dry-run', 'discard'],
+      ['git clean -n -fd', undefined],
+      ['git restore --staged --no-staged .', 'discard'],
+      ['git restore --staged .', undefined],
+    ]);
+  });
+
+  it('reads the directory curl is told to write into, and launchctl’s verb after `asuser`', () => {
+    check([
+      ['curl -o authorized_keys --output-dir /home/me/.ssh http://h', 'outside'],
+      ['curl -O --output-dir /home/me/.ssh http://h', 'outside'],
+      ['curl -O --output-dir sub http://h', undefined],
+      ['launchctl asuser 501 bootstrap gui/501 x.plist', 'outside'],
+      ['launchctl asuser 501 print gui/501', undefined],
+    ]);
+  });
+
+  it('reads a short option of a cluster tool with its value attached', () => {
+    check([
+      ['kubectl -nkube-system get pods', undefined],
+      ['kubectl -nkube-system delete pod x', 'remote'],
+    ]);
+  });
+});
+
+describe.skipIf(!posix)('a line that asks for more reading than the bounds allow', () => {
+  it('is a stop, and is not read: a `find` whose `{}` would expand to hundreds of megabytes', () => {
+    // Two start points of 16,000 characters and two commands of 8,000 `{}`: 64 KiB of argument, 128 MB per command if it were expanded.
+    const argv = [
+      'find',
+      'a'.repeat(16_000),
+      'b'.repeat(16_000),
+      '-exec',
+      'rm',
+      '{}'.repeat(8_000),
+      ';',
+      '-exec',
+      'rm',
+      '{}'.repeat(8_000),
+      ';',
+    ];
+    const started = performance.now();
+    expect(commandStop(argv, FACTS)).toBe('outside');
+    expect(performance.now() - started, 'read without expanding').toBeLessThan(2_000);
+  });
+
+  it('is a stop when a `find` holds more commands than are ever read', () => {
+    const exec = Array.from({ length: 40 }, () => ['-exec', 'echo', ';']).flat();
+    expect(commandStop(['find', '.', ...exec], FACTS)).toBe('outside');
+  });
+
+  it('control: a `find` with a few ordinary commands is read in full', () => {
+    expect(
+      commandStop(['find', '.', '-name', 'x', '-exec', 'echo', '{}', ';'], FACTS),
+    ).toBeUndefined();
   });
 });

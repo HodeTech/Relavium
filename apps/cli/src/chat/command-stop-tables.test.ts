@@ -32,7 +32,7 @@ const sha256 = (text: string): string => createHash('sha256').update(text).diges
 /** The version the pins below belong to: bump both together with the rule above. */
 const PINNED_VERSION = 1;
 
-const STOP_TABLES_SHA256 = 'a8a3d5afbbbf58030384ccd64b62e6b31d37e87471af30e47db373f8ddd5ac69';
+const STOP_TABLES_SHA256 = 'bde69f13a654317dae95a16db831bf68658c000e21d06098d7c51413dd2b34ec';
 const AUTO_UNASKED_ACTIONS_SHA256 =
   '4fd29bd1bba0bb5872cfc282406047b4a931ef3397a8d6e793b29fd2f8c19f53';
 

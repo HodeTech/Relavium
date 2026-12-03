@@ -28,7 +28,53 @@ const FACTS_SETS: readonly StopFacts[] = [
     tempDir: '/var/tmp/relavium-x',
   },
   { cwd: '', workRoot: '/work/proj', authorisedRoots: ['/work/proj'], tempDir: undefined },
+  // A project cloned into a temporary folder: the parents of the project are under the temporary directory, and removing one takes the
+  // project with it (command-permissions.md, "Outside the project").
+  {
+    cwd: '',
+    workRoot: '/var/tmp/relavium-x/clone/repo',
+    authorisedRoots: ['/var/tmp/relavium-x/clone/repo'],
+    tempDir: '/var/tmp/relavium-x',
+  },
+  {
+    cwd: '/tmp/a/proj/src',
+    workRoot: '/tmp/a/proj',
+    authorisedRoots: ['/tmp/a/proj', '/tmp/a/proj/sub/extra'],
+    tempDir: undefined,
+  },
+  // The person's home lives under `/tmp`, so `/tmp` is no temporary directory; and a BSD `sed -i` takes `''` as its suffix.
+  {
+    cwd: '',
+    workRoot: '/work/proj',
+    authorisedRoots: ['/work/proj'],
+    tempDir: '/var/tmp/relavium-x',
+    slashTmp: false,
+    platform: 'darwin',
+  },
+  // The same project on a GNU system: `sed -i ''` makes `''` the script.
+  {
+    cwd: '/work/proj/src',
+    workRoot: '/work/proj',
+    authorisedRoots: ['/work/proj'],
+    tempDir: '/var/tmp/relavium-x',
+    platform: 'linux',
+  },
 ];
+
+/** `find`'s leading options, then a start point, `-f path` or a start-point word; none of them means the working directory is searched. */
+function findHasNoStartPoint(argv: readonly string[]): boolean {
+  let index = 1;
+  for (;;) {
+    const arg = argv[index] ?? '';
+    if (['-H', '-L', '-P', '-E', '-X', '-x', '-s', '-d'].includes(arg) || /^-O\d?$/u.test(arg))
+      index += 1;
+    else if (arg === '-D') index += 2;
+    else if (arg === '-f') return false;
+    else break;
+  }
+  const first = argv[index];
+  return first === undefined || first.startsWith('-') || ['(', ')', '!', ','].includes(first);
+}
 
 /**
  * The three places where the production row is stricter than the oracle on purpose; every other disagreement fails. Each is narrow, and each is stated
@@ -42,7 +88,8 @@ function adjudicated(
   if (!production || oracle) return undefined;
   const program = stopProgramName(argv[0] ?? '');
   // `find -delete` with no start point deletes from the working directory, as `find . -delete` does: it is not a form the row may skip.
-  if (program === 'find' && argv.includes('-delete')) return 'find with an implicit start point';
+  if (program === 'find' && argv.includes('-delete') && findHasNoStartPoint(argv))
+    return 'find with an implicit start point';
   // `killall -u me` and `pkill -u me` end every process of a user: the value of an option is an argument that counts.
   if ((program === 'killall' || program === 'pkill') && argv.some((arg) => !arg.startsWith('-')))
     return 'killall and pkill with any argument';

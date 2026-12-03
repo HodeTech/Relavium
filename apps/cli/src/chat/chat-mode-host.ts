@@ -115,24 +115,38 @@ export function usableTempDir(path: string, home: string): boolean {
   return !homeIsUnder;
 }
 
+/** The real path of `path`, or `undefined` when it cannot be resolved. */
+function realOrUndefined(path: string): string | undefined {
+  try {
+    return realpathSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The host's system temporary directory in its real spelling, and the lexical one as an alias when it differs (macOS: `$TMPDIR` is
- * `/var/folders/…` and its real path `/private/var/folders/…`). Either is dropped when it is not {@link usableTempDir}; `undefined` when
- * none is left (the stops then treat only `/tmp` as one, on POSIX).
+ * `/var/folders/…` and its real path `/private/var/folders/…`). The decision is made on the REAL path: a `TMPDIR` that is a link to the
+ * home, or to `/`, is neither of them in its lexical spelling, so dropping only the real spelling would let the link back in. Neither
+ * spelling is kept when the real one is not {@link usableTempDir} against the home in either of its spellings; `undefined` when none is
+ * left (the stops then treat only `/tmp` as one, on POSIX, unless the home lives under `/tmp` as well: `slashTmp` is then `false`).
  */
-function systemTempDirs(): Pick<CommandProject, 'tempDir' | 'tempAliases'> {
+function systemTempDirs(): Pick<CommandProject, 'tempDir' | 'tempAliases' | 'slashTmp'> {
   const lexical = tmpdir();
-  let real: string | undefined;
-  try {
-    real = realpathSync(lexical);
-  } catch {
-    real = undefined;
-  }
+  const real = realOrUndefined(lexical);
+  const home = homedir();
+  const homes = [...new Set([home, realOrUndefined(home)])].filter(
+    (path): path is string => path !== undefined,
+  );
+  const usable = (path: string): boolean => homes.every((place) => usableTempDir(path, place));
+  // `/tmp` is a temporary directory for the stops unless the person's home lives under it (`HOME=/tmp/home`).
+  const slashTmp = usable('/tmp') ? {} : { slashTmp: false };
+  if (real !== undefined && !usable(real)) return { tempDir: undefined, ...slashTmp };
   const spellings = [...new Set([real, lexical])].filter(
-    (path): path is string => path !== undefined && usableTempDir(path, homedir()),
+    (path): path is string => path !== undefined && usable(path),
   );
   const [tempDir, ...aliases] = spellings;
-  return { tempDir, ...(aliases.length === 0 ? {} : { tempAliases: aliases }) };
+  return { tempDir, ...(aliases.length === 0 ? {} : { tempAliases: aliases }), ...slashTmp };
 }
 
 /** The project the hard stops measure against: the policy's roots, or the workspace alone when the host has no policy. */

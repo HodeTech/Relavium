@@ -128,9 +128,10 @@ describe('the words the lists are made of (the sheet’s tests, kept: review rou
   it('says what to do when nothing is approved, by the mode, and promises no key and no remembered command', () => {
     expect(EMPTY_SESSION_TEXT).toBe('Nothing is approved for this session.');
     expect(emptyNextText('ask')).toBe('Approve a command from its card to list it here.');
-    expect(emptyNextText('auto')).toBe(
-      'Nothing is listed in auto: the card of a hard stop allows once only.',
-    );
+    expect(emptyNextText('auto')).toBe('Nothing is listed in auto: a hard stop allows once only.');
+    // The empty report path cuts a line at 66 columns: the sentence must fit it whole.
+    for (const mode of ['ask', 'auto', 'accept-edits', 'plan'] as const)
+      expect(emptyNextText(mode).length, mode).toBeLessThanOrEqual(64);
     expect(emptyNextText('accept-edits')).toBe(emptyNextText('ask'));
     // `plan` has no cards, so it has nothing to point at.
     expect(emptyNextText('plan')).toBe('Plan mode has no command cards, so none can be approved.');

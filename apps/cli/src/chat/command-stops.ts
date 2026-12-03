@@ -42,7 +42,19 @@ export interface StopFacts {
   readonly tempDir: string | undefined;
   /** Other spellings of the same directory (`/var/folders/…` for `/private/var/folders/…` on macOS): a path the model reads from `$TMPDIR`. */
   readonly tempAliases?: readonly string[];
+  /** Whether `/tmp` counts as a temporary directory on POSIX (the default): `false` when the person's home lives under it. */
+  readonly slashTmp?: boolean;
+  /** The platform the command runs on; it decides how `sed -i ''` reads (a BSD suffix, or a GNU empty script). Absent: this process's. */
+  readonly platform?: NodeJS.Platform;
 }
+
+/** The platforms whose `sed -i` takes a backup suffix as a separate word (`sed -i '' SCRIPT FILE`); on GNU the empty word is the script. */
+const BSD_SED_PLATFORMS: ReadonlySet<NodeJS.Platform> = new Set([
+  'darwin',
+  'freebsd',
+  'openbsd',
+  'netbsd',
+]);
 
 const MAX_DEPTH = 4;
 const MAX_COMMANDS = 32;
@@ -177,21 +189,22 @@ function samePath(a: string, b: string): boolean {
 function temporaryRoots(facts: StopFacts): readonly string[] {
   const roots = facts.tempDir === undefined ? [] : [resolve(facts.tempDir)];
   for (const alias of facts.tempAliases ?? []) roots.push(resolve(alias));
-  if (sep === '/') roots.push('/tmp');
+  if (sep === '/' && facts.slashTmp !== false) roots.push('/tmp');
   return roots;
 }
 
 /**
  * Whether an operand is outside the project: after the lexical resolution against the pinned working directory (or the work root), it is
  * in no authorised root, or it starts with `~`. For an operand that is `removed`, a root itself counts as outside (it takes the whole
- * project), as does any ancestor (those are in no root already). The system temporary directory counts as inside, except itself.
+ * project), as does any ancestor of a root, even one that sits under the system temporary directory (a project cloned into a
+ * temporary folder is taken with its parent). The system temporary directory counts as inside, except itself.
  */
 function outsideProject(operand: string, facts: StopFacts, removed: boolean): boolean {
   if (operand.startsWith('~')) return true;
   if (!removed && DISCARD_DEVICES.has(operand)) return false;
   const absolute = resolve(facts.cwd === '' ? facts.workRoot : facts.cwd, operand);
   const roots = [facts.workRoot, ...facts.authorisedRoots].map((root) => resolve(root));
-  if (removed && roots.some((root) => samePath(root, absolute))) return true;
+  if (removed && roots.some((root) => within(absolute, root))) return true;
   if (roots.some((root) => within(root, absolute))) return false;
   return !temporaryRoots(facts).some((root) => !samePath(root, absolute) && within(root, absolute));
 }
@@ -268,7 +281,7 @@ const RSYNC_SPEC: OptionSpec = {
 };
 const CURL_SPEC: OptionSpec = {
   shortValue: 'AbcCdDeEFHKmoPrTuUwxXyYzQt',
-  longValue: names(['--output']),
+  longValue: names(['--output', '--output-dir']),
 };
 const WGET_SPEC: OptionSpec = {
   shortValue: 'OPoaeitTwlQUBIXDAR',
@@ -289,6 +302,21 @@ function packageSpec(program: string): OptionSpec {
   return { ...PACKAGE_SPEC, shortValue: PACKAGE_SHORT_VALUES[program] ?? '' };
 }
 
+/** The options of `docker compose` that take a value and may stand between `compose` and its verb. */
+const COMPOSE_SPEC: OptionSpec = {
+  shortValue: 'fp',
+  longValue: names([
+    '--file',
+    '--project-name',
+    '--profile',
+    '--env-file',
+    '--project-directory',
+    '--ansi',
+    '--parallel',
+    '--progress',
+  ]),
+};
+
 const PACKAGE_SPEC: OptionSpec = {
   longValue: names([
     '--workspace',
@@ -298,14 +326,39 @@ const PACKAGE_SPEC: OptionSpec = {
     '--cwd',
     '--location',
     '--registry',
+    '--otp',
+    '--tag',
+    '--access',
+    '--loglevel',
+    '--userconfig',
+    '--globalconfig',
+    '--cache',
+    '--scope',
+    '--color',
   ]),
 };
 
-/** The robocopy switches (`/MIR`, `/E`, `/R:3`, `/XD`) are upper case; a lower-case `/etc` is a path. */
+/**
+ * The robocopy switches (`/MIR`, `/E`, `/R:3`, `/XD`). On Windows they are case-insensitive (`/mir` is `/MIR`) and a path has a drive or
+ * backslashes; elsewhere robocopy is not a program, and a lower-case `/etc` is a path.
+ */
 const ROBOCOPY_SWITCH = /^\/[A-Z?]{1,8}(?::.*)?$/u;
+const ROBOCOPY_SWITCH_ANY_CASE = /^\/[A-Za-z?]{1,8}(?::.*)?$/u;
 
-function findStartPoints(args: readonly string[]): readonly string[] {
+/** What `find` searches, and where its expression begins in the arguments. */
+interface FindReading {
+  readonly points: readonly string[];
+  /** The index of the first word of the expression (a primary, a `(` or a `!`), or the length of the arguments when there is none. */
+  readonly expression: number;
+}
+
+/**
+ * The start points of a `find`, read as `find` reads them: after its leading options (`-H -L -P -E -X -x -s -d -O<n>`, `-D <debug>`, the BSD
+ * `-f <path>` which names a start point, and `--`), the words up to the first primary. None given is `.`.
+ */
+function findStartPoints(args: readonly string[]): FindReading {
   let index = 0;
+  const points: string[] = [];
   while (index < args.length) {
     const arg = args[index] ?? '';
     if (
@@ -316,24 +369,31 @@ function findStartPoints(args: readonly string[]): readonly string[] {
       arg === '-X' ||
       arg === '-x' ||
       arg === '-s' ||
+      arg === '-d' ||
       /^-O\d?$/u.test(arg)
     ) {
       index += 1;
-    } else if (arg === '-D' || arg === '-f') {
+    } else if (arg === '-D') {
       index += 2;
+    } else if (arg === '-f') {
+      const path = args[index + 1];
+      if (path !== undefined) points.push(path);
+      index += 2;
+    } else if (arg === '--') {
+      index += 1;
+      break;
     } else break;
   }
-  const points: string[] = [];
   for (; index < args.length; index += 1) {
     const arg = args[index] ?? '';
     if (arg.startsWith('-') || arg === '(' || arg === ')' || arg === '!' || arg === ',') break;
     points.push(arg);
   }
-  return points.length === 0 ? ['.'] : points;
+  return { points: points.length === 0 ? ['.'] : points, expression: index };
 }
 
 /** `sed` edits files in place: `-i`, a cluster holding it before a value-taking letter, `--in-place[=SUFFIX]`. */
-function sedFiles(args: readonly string[]): readonly string[] | undefined {
+function sedFiles(args: readonly string[], bsd: boolean): readonly string[] | undefined {
   let inPlace = false;
   let scriptGiven = false;
   const words: string[] = [];
@@ -361,10 +421,10 @@ function sedFiles(args: readonly string[]): readonly string[] | undefined {
     if (arg.length > 1 && arg.startsWith('-')) {
       for (let at = 1; at < arg.length; at += 1) {
         const letter = arg.charAt(at);
-        if (letter === 'i') {
+        if (letter === 'i' || letter === 'I') {
           inPlace = true;
-          // BSD `sed -i '' SCRIPT FILE`: the empty word is the suffix, no script and no file.
-          if (at === arg.length - 1 && args[index + 1] === '') index += 1;
+          // BSD `sed -i '' SCRIPT FILE`: the empty word is the suffix, no script and no file. On GNU it is the script, and the next word a file.
+          if (bsd && at === arg.length - 1 && args[index + 1] === '') index += 1;
           break;
         }
         if (letter === 'e' || letter === 'f' || letter === 'l') {
@@ -421,7 +481,12 @@ function killsEveryone(args: readonly string[]): boolean {
   else if (/^-(?:\d+|[A-Za-z][A-Za-z0-9]*)$/u.test(first)) index = 1;
   const operands = args.slice(index);
   const afterDashes = operands[0] === '--' ? operands.slice(1) : operands;
-  return afterDashes.some((operand) => operand === '-1' || operand === '0');
+  // `kill` reads `-01`, `+0` and `-0` as the numbers they are: -1 is every process the user may signal, 0 every one of the group.
+  return afterDashes.some((operand) => {
+    if (!/^[+-]?\d+$/u.test(operand)) return false;
+    const pid = Number(operand);
+    return pid === -1 || pid === 0;
+  });
 }
 
 /** The git command: its global options skipped, its verb, and what follows the verb. */
@@ -456,7 +521,7 @@ function outsideRow(program: string, args: readonly string[], facts: StopFacts):
   if (MACHINE_WIDE_KILLERS.has(program)) return args.some((arg) => !arg.startsWith('-'));
   switch (program) {
     case 'find':
-      return args.includes('-delete') && anyOutside(findStartPoints(args), facts, true);
+      return args.includes('-delete') && anyOutside(findStartPoints(args).points, facts, true);
     case 'mv': {
       const parsed = parseArgs(args, MOVE_SPEC);
       const target = anyValue(parsed, '-t', '--target-directory');
@@ -487,7 +552,11 @@ function outsideRow(program: string, args: readonly string[], facts: StopFacts):
         false,
       );
     case 'robocopy': {
-      const words = args.filter((arg) => !ROBOCOPY_SWITCH.test(arg));
+      const switchPattern =
+        (facts.platform ?? process.platform) === 'win32'
+          ? ROBOCOPY_SWITCH_ANY_CASE
+          : ROBOCOPY_SWITCH;
+      const words = args.filter((arg) => !switchPattern.test(arg));
       const destination = words[1];
       return destination !== undefined && anyOutside([destination], facts, false);
     }
@@ -500,11 +569,15 @@ function outsideRow(program: string, args: readonly string[], facts: StopFacts):
     case 'tee':
       return anyOutside(parseArgs(args).words, facts, false);
     case 'sed': {
-      const files = sedFiles(args);
+      const files = sedFiles(args, BSD_SED_PLATFORMS.has(facts.platform ?? process.platform));
       return files !== undefined && anyOutside(files, facts, false);
     }
     case 'curl':
-      return anyOutside(anyValue(parseArgs(args, CURL_SPEC), '-o', '--output'), facts, false);
+      return anyOutside(
+        anyValue(parseArgs(args, CURL_SPEC), '-o', '--output', '--output-dir'),
+        facts,
+        false,
+      );
     case 'wget':
       return anyOutside(
         anyValue(parseArgs(args, WGET_SPEC), '-O', '--output-document', '-P', '--directory-prefix'),
@@ -519,8 +592,15 @@ function outsideRow(program: string, args: readonly string[], facts: StopFacts):
       return killsEveryone(args);
     case 'crontab':
       return true;
-    case 'launchctl':
-      return verbInWindow(parseArgs(args).words, names(STOP_TABLES.launchctlVerbs), 1);
+    case 'launchctl': {
+      // `launchctl asuser UID <verb>` runs the verb as another session's user: the verb follows the user id.
+      const words = parseArgs(args).words;
+      return verbInWindow(
+        words[0] === 'asuser' ? words.slice(2) : words,
+        names(STOP_TABLES.launchctlVerbs),
+        1,
+      );
+    }
     case 'systemctl': {
       const parsed = parseArgs(args);
       return (
@@ -716,6 +796,8 @@ function clusterStop(
       if (!arg.includes('=')) index += 1;
       continue;
     }
+    // A short option with its value attached (`kubectl -nkube-system get pods`).
+    if (!arg.startsWith('--') && arg.length > 2 && valueOptions.has(arg.slice(0, 2))) continue;
     return true;
   }
   return false;
@@ -765,23 +847,56 @@ function gitPushStop(rest: readonly string[]): boolean {
   return parsed.words.slice(1).some((word) => word.startsWith('+') || word.startsWith(':'));
 }
 
+/** The commands of a package manager that run a script or a program, whose later words are theirs and no verb of the manager. */
+const SCRIPT_COMMANDS = names(['test', 'tst', 't', 'start', 'stop', 'restart', 'exec', 'x', 'dlx']);
+const SCRIPT_NAME_COMMANDS = names(['run', 'run-script', 'rum', 'urn']);
+
+/**
+ * The words of a package manager line that can hold a publication verb: after a command that runs a script or a program, the words are the
+ * script's own (`pnpm test publish` filters tests; `npm test -- owner` passes `owner` on), except the name of the script `run` runs
+ * (`npm run publish` may publish).
+ */
+function scriptWords(program: string, words: readonly string[]): readonly string[] {
+  if (!PACKAGE_MANAGERS.has(program)) return words;
+  const first = words[0] ?? '';
+  if (SCRIPT_COMMANDS.has(first)) return words.slice(0, 1);
+  if (SCRIPT_NAME_COMMANDS.has(first)) return words.slice(0, 2);
+  return words;
+}
+
 /** `npm` reads any unique prefix of a command (`npm pub`, `npm unpubl`, `npm depr`): a word of three or more letters that starts a verb of the row. */
 function abbreviatesNpmVerb(word: string, verbs: readonly string[]): boolean {
   return word.length >= 3 && verbs.some((verb) => verb.startsWith(word));
 }
 
+/** `publish`, and every task that starts with it (`publishPlugins`, `publishToSonatype`) except the ones that publish to the local repository only. */
+function isGradlePublishTask(task: string): boolean {
+  return (
+    task === STOP_TABLES.buildToolPublish.gradle ||
+    (task.startsWith(STOP_TABLES.buildToolPublish.gradle) && !task.endsWith('ToMavenLocal'))
+  );
+}
+
 function remoteRow(program: string, args: readonly string[]): boolean {
   for (const row of STOP_TABLES.publication) {
     if (!row.programs.includes(program)) continue;
-    const words = parseArgs(args, packageSpec(program)).words.filter(
-      (word) => !word.startsWith('+'),
-    );
+    const all = parseArgs(args, packageSpec(program)).words.filter((word) => !word.startsWith('+'));
+    const words = scriptWords(program, all);
     const verbs = names(row.verbs);
     if (verbInWindow(words, verbs, row.window)) return true;
-    if (program === 'npm' && words.slice(0, 3).some((word) => abbreviatesNpmVerb(word, row.verbs)))
+    // `npm` abbreviates its command word (`npm pub`), and only that: the word after `run` or in an argument is no verb.
+    if (program === 'npm' && words.slice(0, 1).some((word) => abbreviatesNpmVerb(word, row.verbs)))
       return true;
   }
   if (RELEASE_TOOLS.has(program)) return true;
+  // `pnpm semantic-release` and `yarn release-it` run a release tool the project has installed.
+  if (
+    PACKAGE_MANAGERS.has(program) &&
+    parseArgs(args, packageSpec(program))
+      .words.slice(0, 2)
+      .some((word) => RELEASE_TOOLS.has(word))
+  )
+    return true;
   switch (program) {
     case 'dotnet': {
       const words = parseArgs(args).words;
@@ -795,8 +910,8 @@ function remoteRow(program: string, args: readonly string[]): boolean {
           word.startsWith(`${STOP_TABLES.buildToolPublish.mvn}:`),
       );
     case 'gradle':
-      return parseArgs(args).words.some(
-        (word) => word.split(':').at(-1) === STOP_TABLES.buildToolPublish.gradle,
+      return parseArgs(args).words.some((word) =>
+        isGradlePublishTask(word.split(':').at(-1) ?? ''),
       );
     case 'git': {
       const { verb, rest } = gitCommand(args);
@@ -813,10 +928,22 @@ function remoteRow(program: string, args: readonly string[]): boolean {
       shortValue: 'Hcl',
       longValue: names(['--host', '--context', '--config', '--log-level']),
     });
+    // The remote options are the engine's own only before the verb: after it they belong to the container's command (`docker run img grep -H`,
+    // `docker run -c 512`).
+    const remote = [
+      ...STOP_TABLES.containerRemoteOptions,
+      ...STOP_TABLES.containerRemoteGlobalOptions,
+    ].some((option) => parsed.leading.has(option));
+    if (remote) return true;
+    // `docker compose -f file push`: compose's own value options come between the verb and `push`.
+    const words =
+      parsed.words[0] === 'compose'
+        ? ['compose', ...parseArgs(args.slice(args.indexOf('compose') + 1), COMPOSE_SPEC).words]
+        : parsed.words;
     return (
-      STOP_TABLES.containerRemoteOptions.some((option) => parsed.flags.has(option)) ||
-      STOP_TABLES.containerRemoteGlobalOptions.some((option) => parsed.leading.has(option)) ||
-      verbInWindow(parsed.words, names(['push']), 2)
+      verbInWindow(words, names(['push']), 2) ||
+      (['build', 'buildx', 'bake'].some((verb) => parsed.words.slice(0, 2).includes(verb)) &&
+        hasLong(parsed.flags, '--push'))
     );
   }
   if (KUBE_TOOLS.has(program))
@@ -847,7 +974,9 @@ function discardRow(program: string, args: readonly string[]): boolean {
     case 'clean': {
       const flags = parseArgs(rest, { shortValue: 'e', longValue: names(['--exclude']) }).flags;
       const force = flags.has('-f') || hasLong(flags, '--force');
-      const dry = flags.has('-n') || hasLong(flags, '--dry-run');
+      // The last option wins, and `--no-dry-run` turns a dry run off wherever it stands, so it cancels any `-n` before it.
+      const dry =
+        (flags.has('-n') || hasLong(flags, '--dry-run')) && !hasLong(flags, '--no-dry-run');
       return force && !dry;
     }
     case 'checkout': {
@@ -869,7 +998,8 @@ function discardRow(program: string, args: readonly string[]): boolean {
         shortValue: 's',
         longValue: names(['--source', '--pathspec-from-file']),
       }).flags;
-      const staged = flags.has('-S') || hasLong(flags, '--staged', 5);
+      const staged =
+        (flags.has('-S') || hasLong(flags, '--staged', 5)) && !hasLong(flags, '--no-staged', 5);
       const worktree = flags.has('-W') || hasLong(flags, '--worktree');
       return !staged || worktree;
     }
@@ -1049,6 +1179,11 @@ const LAUNCHER_VALUES = names([
   '--dir',
 ]);
 const LAUNCHER_GRAMMAR: WrapperGrammar = { flags: LAUNCHER_FLAGS, values: LAUNCHER_VALUES };
+/** `pnpm`'s own flags before its verb: `-w` (the workspace root) and `-r` (every package) take no value. */
+const PNPM_GRAMMAR: WrapperGrammar = {
+  flags: new Set([...LAUNCHER_FLAGS, '-w', '--workspace-root', '-r', '--recursive']),
+  values: LAUNCHER_VALUES,
+};
 
 /** The word that follows the launcher words (`pnpm exec`, `uv tool run`), or the first operand of `npx`-like programs. */
 function launcherCommand(program: string, args: readonly string[]): number | undefined {
@@ -1060,13 +1195,17 @@ function launcherCommand(program: string, args: readonly string[]): number | und
       return commandStart(args, LAUNCHER_GRAMMAR);
     case 'pnpm':
     case 'yarn':
-    case 'npm': {
-      const at = commandStart(args, LAUNCHER_GRAMMAR);
+    case 'npm':
+    case 'bun': {
+      const grammar = program === 'pnpm' ? PNPM_GRAMMAR : LAUNCHER_GRAMMAR;
+      const at = commandStart(args, grammar);
       const verb = at === undefined ? undefined : args[at];
       if (at === undefined || verb === undefined) return undefined;
-      const wanted = program === 'npm' ? ['exec'] : ['exec', 'dlx'];
+      // `npm x` and `npm exe` are `npm exec`; `bun x` is `bunx`.
+      const wanted =
+        program === 'npm' ? ['exec', 'exe', 'x'] : program === 'bun' ? ['x'] : ['exec', 'dlx'];
       if (!wanted.includes(verb)) return undefined;
-      const inner = commandStart(args.slice(at + 1), LAUNCHER_GRAMMAR);
+      const inner = commandStart(args.slice(at + 1), grammar);
       return inner === undefined ? undefined : at + 1 + inner;
     }
     case 'pipx': {
@@ -1075,7 +1214,15 @@ function launcherCommand(program: string, args: readonly string[]): number | und
       return inner === undefined ? undefined : 1 + inner;
     }
     case 'uv': {
-      const skip = args[0] === 'run' ? 1 : args[0] === 'tool' && args[1] === 'run' ? 2 : 0;
+      // `uv` takes its own options (`--directory DIR`, `-q`) before the verb.
+      const head = commandStart(args, LAUNCHER_GRAMMAR);
+      if (head === undefined) return undefined;
+      const skip =
+        args[head] === 'run'
+          ? head + 1
+          : args[head] === 'tool' && args[head + 1] === 'run'
+            ? head + 2
+            : 0;
       if (skip === 0) return undefined;
       const inner = commandStart(args.slice(skip), LAUNCHER_GRAMMAR);
       return inner === undefined ? undefined : skip + inner;
@@ -1090,52 +1237,155 @@ function launcherCommand(program: string, args: readonly string[]): number | und
   }
 }
 
+/**
+ * The most characters one `find` may expand its `{}` into, over all its start points and `-exec` commands. A word with many `{}` and a long
+ * start point multiplies out (8,000 `{}` and a 16 KB start point are 128 MB), so the expansion is measured BEFORE it is made and a `find`
+ * over the bound is not read: it is a stop, as a line with too many commands is (see {@link ReadingTooLarge}).
+ */
+const MAX_EXPANDED_CHARS = 256 * 1024;
+
+/** The line asks for more reading than the bounds allow. It is never read in part: {@link readCommands} makes it a stop. */
+class ReadingTooLarge extends Error {}
+
 const FIND_EXEC = names(['-exec', '-execdir', '-ok', '-okdir']);
+/** The forms that run the command in the directory of the file they matched, not in the directory `find` was started in. */
+const FIND_EXEC_IN_DIRECTORY = names(['-execdir', '-okdir']);
+/** The primaries that match a file by its name or path: a start point such as `.` or the project's own directory is not matched by a pattern for something else. */
+const FIND_NAME_TESTS = names([
+  '-name',
+  '-iname',
+  '-path',
+  '-ipath',
+  '-wholename',
+  '-iwholename',
+  '-regex',
+  '-iregex',
+  '-lname',
+  '-ilname',
+]);
+/** The words that make an expression too involved to say what it leaves out. */
+const FIND_COMBINATORS = names(['-o', '-or', ',', '(', '\\(', '!', '-not']);
 
 /**
- * The commands one `find -exec` runs. `find` replaces `{}` by each path it matched, and a match is always at or below a start point, so
- * the command is read once for each start point with `{}` replaced by a child of it: `find /etc -exec rm {} +` is `rm /etc/_`, and
- * `find .. -exec rm {} +` is `rm ../_`, both outside; `find . -exec rm {} +` is `rm ./_`, inside. A command with no `{}` is read as it is.
+ * Whether the expression before an `-exec` can leave the start point itself out of what the command runs on. Only a name test, a `-mindepth` of
+ * 1 or more, or a `-type` that is not `d` does so; any other expression (`-maxdepth`, `-mtime`, none) matches the start point, and an expression
+ * with `-o`, `!` or a group is not reasoned about.
+ */
+function expressionSkipsStartPoint(expression: readonly string[]): boolean {
+  if (expression.some((word) => FIND_COMBINATORS.has(word))) return false;
+  return expression.some((word, index) => {
+    if (FIND_NAME_TESTS.has(word)) return true;
+    if (word === '-mindepth') return Number(expression[index + 1]) >= 1;
+    if (word === '-type') return !(expression[index + 1] ?? '').includes('d');
+    return false;
+  });
+}
+
+/** One command a wrapper, a launcher or a `find` runs, and the directories it is moved to first (beyond those of the wrapper's own options). */
+interface Inner {
+  readonly argv: readonly string[];
+  readonly chdirs: readonly string[];
+}
+
+const plain = (argv: readonly string[]): Inner => ({ argv, chdirs: [] });
+
+/** The last path component of `path`, or `undefined` for `.`, `..`, a root or nothing (`find` then runs in the start point itself). */
+function baseName(path: string): string | undefined {
+  const trimmed = path.replace(/\/+$/u, '');
+  const name = trimmed.slice(trimmed.lastIndexOf('/') + 1);
+  return name === '' || name === '.' || name === '..' ? undefined : name;
+}
+
+/**
+ * The commands one `find -exec` runs. `find` replaces `{}` by each path it matched, and a match is the start point itself or something below
+ * it, so the command is read for each start point with `{}` replaced by a child of it: `find /etc -exec rm {} +` is `rm /etc/_`, and
+ * `find .. -exec rm {} +` is `rm ../_`, both outside; `find . -exec rm {} +` is `rm ./_`, inside. Unless the expression before the `-exec`
+ * leaves it out ({@link expressionSkipsStartPoint}) the command is read on the start point itself as well: `find /work/proj -exec rm -rf {} +` is
+ * `rm -rf /work/proj`, the removal of a root. A command with no `{}` is read as it is.
+ *
+ * `-execdir` and `-okdir` run the command in the directory of each match, with `{}` as `./name`: the command is read there, so a start point
+ * outside the project moves every operand outside, whether or not the command names the match. `budget.chars` is what is left of {@link MAX_EXPANDED_CHARS}; spending past it throws
+ * {@link ReadingTooLarge}.
  */
 function findExecCommands(
   command: readonly string[],
   points: readonly string[],
-): readonly (readonly string[])[] {
-  if (!command.some((word) => word.includes('{}'))) return [command];
-  return points.map((point) => {
-    const child = point.endsWith('/') ? `${point}_` : `${point}/_`;
-    return command.map((word) => word.replaceAll('{}', child));
+  budget: { chars: number },
+  options: { readonly inDirectory: boolean; readonly startPoint: boolean },
+): readonly Inner[] {
+  // Run where `find` was started, a command that names no match is the same for every one of them.
+  if (!options.inDirectory && !command.some((word) => word.includes('{}'))) return [plain(command)];
+  const variants: { readonly replacement: string; readonly chdirs: readonly string[] }[] = [];
+  for (const point of points) {
+    const child = options.inDirectory ? './_' : point.endsWith('/') ? `${point}_` : `${point}/_`;
+    variants.push({ replacement: child, chdirs: options.inDirectory ? [point] : [] });
+    if (!options.startPoint) continue;
+    if (options.inDirectory) {
+      const name = baseName(point);
+      variants.push(
+        name === undefined
+          ? { replacement: './.', chdirs: [point] }
+          : {
+              replacement: `./${name}`,
+              chdirs: [point.endsWith('/') ? `${point}..` : `${point}/..`],
+            },
+      );
+    } else variants.push({ replacement: point, chdirs: [] });
+  }
+  return variants.map(({ replacement, chdirs }) => {
+    for (const word of command) {
+      const holes = word.split('{}').length - 1;
+      budget.chars -= word.length + holes * replacement.length;
+      if (budget.chars < 0) throw new ReadingTooLarge();
+    }
+    return { argv: command.map((word) => word.replaceAll('{}', replacement)), chdirs };
   });
 }
 
 /** The commands a command runs, when it is a wrapper or launcher (empty otherwise, and when the form cannot be finished). */
-function innerCommands(argv: readonly string[]): readonly (readonly string[])[] {
+function innerCommands(argv: readonly string[]): readonly Inner[] {
   const [first, ...args] = argv;
   if (first === undefined) return [];
   const program = stopProgramName(first);
   if (program === 'find') {
-    const inner: (readonly string[])[] = [];
-    const points = findStartPoints(args);
-    for (let index = 0; index < args.length; index += 1) {
-      if (!FIND_EXEC.has(args[index] ?? '')) continue;
+    const inner: Inner[] = [];
+    const { points, expression } = findStartPoints(args);
+    const budget = { chars: MAX_EXPANDED_CHARS };
+    for (let index = expression; index < args.length; index += 1) {
+      const primary = args[index] ?? '';
+      if (!FIND_EXEC.has(primary)) continue;
+      // The command ends at `;`, or at a `+` that follows `{}`: a `+` anywhere else is one of its arguments.
       let end = index + 1;
-      while (end < args.length && args[end] !== ';' && args[end] !== '+') end += 1;
-      if (end > index + 1) inner.push(...findExecCommands(args.slice(index + 1, end), points));
+      while (
+        end < args.length &&
+        args[end] !== ';' &&
+        !(args[end] === '+' && args[end - 1] === '{}')
+      )
+        end += 1;
+      if (end > index + 1)
+        inner.push(
+          ...findExecCommands(args.slice(index + 1, end), points, budget, {
+            inDirectory: FIND_EXEC_IN_DIRECTORY.has(primary),
+            startPoint: !expressionSkipsStartPoint(args.slice(expression, index)),
+          }),
+        );
+      // More commands than are ever read: no need to build the rest.
+      if (inner.length > MAX_COMMANDS) throw new ReadingTooLarge();
       index = end;
     }
     return inner;
   }
   if (program === 'busybox' || program === 'toybox')
-    return args.length > 0 && !(args[0] ?? '').startsWith('-') ? [args] : [];
+    return args.length > 0 && !(args[0] ?? '').startsWith('-') ? [plain(args)] : [];
   if (program === 'command') {
     // `command -v npm` and `command -V npm` only look a program up: `-v` is no option the grammar knows, so the form cannot be finished.
     const at = commandStart(args, { flags: names(['-p']) });
-    return at === undefined ? [] : [args.slice(at)];
+    return at === undefined ? [] : [plain(args.slice(at))];
   }
   const grammar = WRAPPERS[program];
   if (grammar !== undefined) {
     const at = commandStart(args, grammar);
-    return at === undefined || at >= args.length ? [] : [args.slice(at)];
+    return at === undefined || at >= args.length ? [] : [plain(args.slice(at))];
   }
   // `timeout` runs the word after its duration.
   if (program === 'timeout') {
@@ -1143,10 +1393,10 @@ function innerCommands(argv: readonly string[]): readonly (readonly string[])[] 
       flags: names(['-v', '--verbose', '--foreground', '--preserve-status']),
       values: names(['-s', '--signal', '-k', '--kill-after']),
     });
-    return at === undefined || at + 1 >= args.length ? [] : [args.slice(at + 1)];
+    return at === undefined || at + 1 >= args.length ? [] : [plain(args.slice(at + 1))];
   }
   const at = launcherCommand(program, args);
-  return at === undefined || at >= args.length ? [] : [args.slice(at)];
+  return at === undefined || at >= args.length ? [] : [plain(args.slice(at))];
 }
 
 function dropAssignments(argv: readonly string[]): readonly string[] {
@@ -1191,7 +1441,7 @@ interface Layer {
 
 interface CommandReading {
   readonly layers: readonly Layer[];
-  /** More than {@link MAX_COMMANDS} commands were found: the rest of the line was not read. */
+  /** More than {@link MAX_COMMANDS} commands were found, or the line asked for more reading than the bounds allow: the rest was not read. */
   readonly truncated: boolean;
 }
 
@@ -1208,9 +1458,17 @@ function readCommands(argv: readonly string[]): CommandReading {
     out.push({ argv: command, chdirs });
     if (depth >= MAX_DEPTH) return;
     const program = stopProgramName(command[0] ?? '');
-    for (const inner of innerCommands(command)) {
-      const head = command.slice(1, Math.max(1, command.length - inner.length));
-      visit(inner, depth + 1, [...chdirs, ...chdirValues(program, head)]);
+    let inners: readonly Inner[];
+    try {
+      inners = innerCommands(command);
+    } catch (error) {
+      if (!(error instanceof ReadingTooLarge)) throw error;
+      truncated = true;
+      return;
+    }
+    for (const inner of inners) {
+      const head = command.slice(1, Math.max(1, command.length - inner.argv.length));
+      visit(inner.argv, depth + 1, [...chdirs, ...chdirValues(program, head), ...inner.chdirs]);
     }
   };
   visit(argv, 0, []);

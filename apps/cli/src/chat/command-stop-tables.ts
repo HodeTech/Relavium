@@ -44,12 +44,12 @@ const PUBLICATION_ROWS: readonly VerbRow[] = [
     verbs: ['publish', 'unpublish', 'deprecate', 'dist-tag', 'dist-tags', 'owner', 'author'],
     window: 6,
   },
-  { programs: ['cargo'], verbs: ['publish', 'yank'], window: 2 },
-  { programs: ['gem'], verbs: ['push', 'yank'], window: 2 },
-  { programs: ['twine'], verbs: ['upload'], window: 2 },
-  { programs: ['poetry'], verbs: ['publish'], window: 2 },
-  { programs: ['uv'], verbs: ['publish'], window: 2 },
-  { programs: ['changeset', 'lerna'], verbs: ['publish'], window: 2 },
+  { programs: ['cargo'], verbs: ['publish', 'yank'], window: 4 },
+  { programs: ['gem'], verbs: ['push', 'yank'], window: 4 },
+  { programs: ['twine'], verbs: ['upload'], window: 4 },
+  { programs: ['poetry'], verbs: ['publish'], window: 4 },
+  { programs: ['uv'], verbs: ['publish'], window: 4 },
+  { programs: ['changeset', 'lerna'], verbs: ['publish'], window: 4 },
 ];
 
 /** `dotnet nuget push`: the two words in order. */

@@ -18,6 +18,10 @@ export interface OutsideFacts {
   readonly authorisedRoots: readonly string[];
   /** The system temporary directory (absolute POSIX), or undefined. `/tmp` counts too, on POSIX (the reference says so). */
   readonly tempDir: string | undefined;
+  /** `false` when `/tmp` is not a temporary directory (the person's home lives under it); absent: it is one. */
+  readonly slashTmp?: boolean;
+  /** The platform the command runs on; `sed -i` reads a separate empty suffix word on the BSD ones. Absent: this process's. */
+  readonly platform?: string;
 }
 
 export const ORACLE_AMBIGUITIES: readonly string[] = [
@@ -83,6 +87,8 @@ interface Checker {
   readonly outsideDestination: (operand: string) => boolean;
   /** An operand that is removed (or moved away): the root itself and its ancestors count as outside too. */
   readonly outsideRemoved: (operand: string) => boolean;
+  /** Whether `sed -i` takes its backup suffix as a separate word (`sed -i '' SCRIPT FILE`), as on the BSDs and macOS. */
+  readonly bsdSed: boolean;
 }
 
 const DISCARD_DEVICES = ['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty'];
@@ -91,7 +97,7 @@ function makeChecker(facts: OutsideFacts): Checker {
   const workRoot = resolveAgainst(facts.workRoot, '/');
   const roots = [workRoot, ...facts.authorisedRoots.map((root) => resolveAgainst(root, workRoot))];
   const base = facts.cwd === '' ? workRoot : resolveAgainst(facts.cwd, workRoot);
-  const temps = ['/tmp'];
+  const temps = facts.slashTmp === false ? [] : ['/tmp'];
   if (facts.tempDir !== undefined && facts.tempDir !== '')
     temps.push(resolveAgainst(facts.tempDir, '/'));
   const insideProject = (path: string): boolean =>
@@ -100,6 +106,7 @@ function makeChecker(facts: OutsideFacts): Checker {
   const resolve = (operand: string): string | undefined =>
     operand.startsWith('~') ? undefined : resolveAgainst(operand, base);
   return {
+    bsdSed: ['darwin', 'freebsd', 'openbsd', 'netbsd'].includes(facts.platform ?? process.platform),
     outsideDestination: (operand) => {
       if (DISCARD_DEVICES.includes(operand)) return false;
       const path = resolve(operand);
@@ -362,7 +369,9 @@ function sedHandler(args: readonly string[], check: Checker): string | undefined
   const parsed = parseArgs(args, SED_SPEC);
   if (!hasOpt(parsed, ['-i', '--in-place'])) return undefined;
   const scriptGiven = hasOpt(parsed, ['-e', '-f', '--expression', '--file']);
-  const files = scriptGiven ? parsed.operands : parsed.operands.slice(1);
+  // The empty word after `-i` is the suffix on a BSD sed (`sed -i '' SCRIPT FILE`) and the script on a GNU one.
+  const operands = check.bsdSed && parsed.operands[0] === '' ? parsed.operands.slice(1) : parsed.operands;
+  const files = scriptGiven ? operands : operands.slice(1);
   const outside = files.find(check.outsideDestination);
   return outside === undefined
     ? undefined
@@ -1021,8 +1030,8 @@ const TEMPLATES: readonly Template[] = [
   {
     label: 'find-delete',
     build: (g) => {
-      const leading = g.pick([[], [], ['-L'], ['-H'], ['-P'], ['-L', '-H']]);
-      const starts = g.ops(2);
+      const leading = g.pick([[], [], ['-L'], ['-H'], ['-P'], ['-L', '-H'], ['-d'], ['-x', '-s']]);
+      const starts = g.pick([g.ops(2), g.ops(2), ['-f', g.op()], ['-f', g.op(), g.op()]]);
       const expression = g.pick([
         ['-name', '*.o', '-delete'],
         ['-type', 'f', '-delete'],
@@ -1153,6 +1162,9 @@ const TEMPLATES: readonly Template[] = [
         'no-file',
         'sep',
         'E',
+        'i-empty',
+        'ni-empty',
+        'i-empty-e',
       ]);
       switch (form) {
         case 'i':
@@ -1171,6 +1183,12 @@ const TEMPLATES: readonly Template[] = [
           return [prog, '-f', g.pick(['script.sed', '/etc/script.sed']), '-i', ...files];
         case 'plain':
           return [prog, script, ...files];
+        case 'i-empty':
+          return [prog, '-i', '', script, ...files];
+        case 'ni-empty':
+          return [prog, '-n', '-i', '', script, ...files];
+        case 'i-empty-e':
+          return [prog, '-i', '', '-e', script, ...files];
         case 'no-file':
           return [prog, '-i', script];
         case 'sep':
