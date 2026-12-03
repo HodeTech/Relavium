@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { constants } from 'node:fs';
+import { constants, fstatSync, lstatSync } from 'node:fs';
 import {
   chmod,
   lstat,
@@ -25,6 +25,7 @@ import { expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { createNodeFsCapability } from '../fs.js';
+import { exerciseManagedDispatch } from './macos-managed-dispatch.test-support.js';
 
 // Fixed, disposable workload. This profile and fixture never receive a user command or path.
 const seatbelt = `
@@ -409,8 +410,39 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           firstMs: number;
           fullCommandP95Ms: number;
         };
+        let managedDispatch: Awaited<ReturnType<typeof exerciseManagedDispatch>>;
         try {
           await assertPreparedView();
+          expect(admit()).toEqual({ entries: 1, bytes: fixtureInput.length });
+          await recheckAttachment();
+          managedDispatch = await exerciseManagedDispatch({
+            checkout,
+            view,
+            home,
+            device: mountRoot.dev,
+            expectedInput: fixtureInput,
+            signal,
+            verifyImage: () => {
+              expect(identity(fstatSync(imageHandle.fd, { bigint: true }))).toBe(backing);
+              expect(identity(lstatSync(image, { bigint: true }))).toBe(backing);
+              expect(identity(fstatSync(mountHandle.fd, { bigint: true }))).toBe(
+                identity(mountRoot),
+              );
+              expect(identity(lstatSync(mountpoint, { bigint: true }))).toBe(identity(mountRoot));
+            },
+            verifyInputs: (entries) => {
+              expect(admit()).toMatchObject({ entries });
+            },
+            verifySignature: (path, identifier) => {
+              run('/usr/bin/codesign', [
+                '--verify',
+                '--strict',
+                '--test-requirement',
+                `=anchor apple and identifier "${identifier}"`,
+                path,
+              ]);
+            },
+          });
           expect(admit()).toEqual({ entries: 1, bytes: fixtureInput.length });
           refuseAdmission('filesystem-separation', viewHandle.fd);
 
@@ -654,6 +686,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             osBuild: run('/usr/bin/sw_vers', ['-buildVersion']).trim(),
             imageCreationMs,
             inputAdmission,
+            managedDispatch,
             imageAttachMs,
             attachmentRecheckMs,
             privateCommandMs,
