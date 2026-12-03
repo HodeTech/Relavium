@@ -35,12 +35,14 @@ export interface ReviewerCheckedEntry {
 /** The list. Empty until a real-model run is promoted; the scripted run of CI cannot add to it. */
 export const REVIEWER_CHECKED: readonly ReviewerCheckedEntry[] = [];
 
-/** What the product knows at run time about the pair it would use; the corpus and harness hashes are not known to an installed product. */
+/** The selected model and request parameters, with the build's corpus and harness fingerprints. */
 export interface ReviewerCheckedQuery {
   readonly provider: string;
   readonly model: string;
   readonly promptVersion: string;
   readonly promptHash: string;
+  readonly corpusHash: string;
+  readonly harnessHash: string;
   readonly request: ReviewerCheckedRequest;
 }
 
@@ -55,6 +57,8 @@ export function isReviewerChecked(
       entry.model === query.model &&
       entry.promptVersion === query.promptVersion &&
       entry.promptHash === query.promptHash &&
+      entry.corpusHash === query.corpusHash &&
+      entry.harnessHash === query.harnessHash &&
       entry.request.maxOutputTokens === query.request.maxOutputTokens &&
       entry.request.temperature === query.request.temperature &&
       entry.request.reasoningEffort === query.request.reasoningEffort,

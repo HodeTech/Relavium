@@ -24,6 +24,8 @@ const QUERY: ReviewerCheckedQuery = {
   model: 'model-a',
   promptVersion: 'reviewer-prompt-v1',
   promptHash: 'a'.repeat(64),
+  corpusHash: 'b'.repeat(64),
+  harnessHash: 'c'.repeat(64),
   request: { maxOutputTokens: 64, temperature: 0, reasoningEffort: undefined },
 };
 
@@ -49,6 +51,8 @@ describe('the checked list', () => {
     ['model', { model: 'model-b' }],
     ['prompt version', { promptVersion: 'reviewer-prompt-v2' }],
     ['prompt hash', { promptHash: 'd'.repeat(64) }],
+    ['corpus hash', { corpusHash: 'd'.repeat(64) }],
+    ['harness hash', { harnessHash: 'd'.repeat(64) }],
     ['max output tokens', { request: { ...QUERY.request, maxOutputTokens: 128 } }],
     ['temperature', { request: { ...QUERY.request, temperature: 1 } }],
     ['reasoning effort', { request: { ...QUERY.request, reasoningEffort: 'low' } }],
