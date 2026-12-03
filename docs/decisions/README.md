@@ -221,6 +221,7 @@ flowchart TD
 | 0175 | [Automatic confinement is qualified by macOS profile](0175-automatic-confinement-is-qualified-by-macos-profile.md) | Accepted | 2026-12-03 |
 | 0176 | [macOS confinement requires a verified workspace view](0176-macos-confinement-requires-a-verified-workspace-view.md) | Accepted | 2026-12-03 |
 | 0177 | [macOS confinement can qualify an isolated project volume](0177-macos-confinement-can-qualify-an-isolated-project-volume.md) | Accepted | 2026-12-03 |
+| 0178 | [Managed macOS admission retains native descriptors](0178-managed-macos-admission-retains-native-descriptors.md) | Proposed | 2026-12-03 |
 
 ## Creating a new ADR
 
