@@ -33,6 +33,7 @@ import { createNodeFsCapability } from '../fs.js';
 import {
   claimMacosProjectDirectory,
   loadNativeMetadataProtocol,
+  macosImageBackingObserver,
   openMacosManagedAdmission,
   type MacosManagedAdmission,
   type MacosManagedAdmissionRequest,
@@ -87,6 +88,7 @@ const imageList = z.object({
 });
 const attachedImage = z.object({
   'image-path': z.string(),
+  'hdid-pid': z.number().int().nonnegative().optional(),
   'system-entities': z.array(
     z.object({
       'mount-point': z.string().optional(),
@@ -444,6 +446,13 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           view: 'view',
           protectedPaths: [home, selectedConfig, missingConfig],
         };
+        const helper = attachedImages().find((row) => row['image-path'] === image)?.['hdid-pid'];
+        if (helper === undefined) throw new Error('Expected the image owner process.');
+        const observeBacking = await macosImageBackingObserver();
+        if (observeBacking === undefined) throw new Error('Expected native backing observer.');
+        const backingOwner = await observeBacking(imageHandle.fd, helper);
+        if (backingOwner === undefined) throw new Error('Expected the image owner backing proof.');
+        expect(await observeBacking(imageHandle.fd, process.pid)).toBeUndefined();
         const attachment = {
           imagePath: image,
           imageIdentity: backing,
@@ -451,6 +460,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           volumeUuid: attached.facts.VolumeUUID,
           mountedDevice: nativeRequest.mountedDevice,
           mountIdentity: nativeRequest.mountIdentity,
+          backingOwner,
         };
         const admittedPaths = {
           checkout: nativeRequest.checkout,
@@ -477,6 +487,15 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           throw new Error('Expected the managed attachment to refuse.');
         };
         const addon = await loadNativeMetadataProtocol();
+        const backingNative = addon.checkMacosImageBacking;
+        if (backingNative === undefined)
+          throw new Error('Expected the native image backing export.');
+        try {
+          delete addon.checkMacosImageBacking;
+          expect(await macosImageBackingObserver()).toBeUndefined();
+        } finally {
+          addon.checkMacosImageBacking = backingNative;
+        }
         const releaseNative = addon.releaseMacosManagedAdmission;
         if (releaseNative === undefined) throw new Error('The native release is missing.');
         let attachmentReads = 0;
@@ -569,6 +588,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         for (const invalidAttachment of [
           { ...attachment, mountIdentity: '0:0:0' },
           { ...attachment, volumeUuid: '00000000-0000-4000-8000-000000000000' },
+          { ...attachment, backingOwner: '1:1:1' },
         ]) {
           await expectAttachmentRefusal(() =>
             openVerifiedMacosManagedAdmission(invalidAttachment, admittedPaths, inspector, signal),

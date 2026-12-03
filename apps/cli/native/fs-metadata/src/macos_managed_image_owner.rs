@@ -4,6 +4,8 @@ use std::mem::{size_of, MaybeUninit};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::time::Instant;
 
+use napi::bindgen_prelude::AsyncTask;
+use napi::{Env, Result, Task};
 use napi_derive::napi;
 
 use super::check_deadline;
@@ -121,14 +123,8 @@ fn has_backing_descriptor(pid: i32, backing: &libc::stat, deadline: Instant) -> 
     Some(false)
 }
 
-fn prove_backing(fd: RawFd, pid: i32) -> Option<String> {
-    let deadline = Instant::now() + super::MAX_WORK_TIME;
-    // Duplicate before observing or sending the descriptor's identity to another OS API.
-    let duplicate = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
-    if duplicate < 0 {
-        return None;
-    }
-    let backing = unsafe { OwnedFd::from_raw_fd(duplicate) };
+fn prove_backing(backing: &OwnedFd, pid: i32, deadline: Instant) -> Option<String> {
+    check_deadline(deadline).ok()?;
     let initial = descriptor_stat(backing.as_raw_fd())?;
     let operator = unsafe { libc::geteuid() };
     if initial.st_uid != operator
@@ -153,7 +149,36 @@ fn prove_backing(fd: RawFd, pid: i32) -> Option<String> {
     Some(format!("{pid}:{}:{}", start.0, start.1))
 }
 
+pub struct ObserveImageOwner {
+    backing: Option<OwnedFd>,
+    pid: i32,
+    deadline: Instant,
+}
+
+impl Task for ObserveImageOwner {
+    type Output = Option<String>;
+    type JsValue = Option<String>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(self
+            .backing
+            .take()
+            .and_then(|file| prove_backing(&file, self.pid, self.deadline)))
+    }
+
+    fn resolve(&mut self, _env: Env, proof: Self::Output) -> Result<Self::JsValue> {
+        Ok(proof)
+    }
+}
+
 #[napi]
-pub fn check_macos_image_backing(fd: i32, pid: i32) -> Option<String> {
-    prove_backing(fd, pid)
+pub fn check_macos_image_backing(fd: i32, pid: i32) -> AsyncTask<ObserveImageOwner> {
+    // Duplicate on the caller's thread before the worker can outlive the original descriptor.
+    let duplicate = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
+    let backing = (duplicate >= 0).then(|| unsafe { OwnedFd::from_raw_fd(duplicate) });
+    AsyncTask::new(ObserveImageOwner {
+        backing,
+        pid,
+        deadline: Instant::now() + super::MAX_WORK_TIME,
+    })
 }

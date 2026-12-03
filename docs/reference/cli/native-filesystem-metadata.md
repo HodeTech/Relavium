@@ -1536,14 +1536,17 @@ and independent review remain required.
 ## macOS managed volume admission
 
 [ADR-0178](../../decisions/0178-managed-macos-admission-retains-native-descriptors.md)
-adds an optional, host-private Darwin capability under protocol version 1.
+adds an optional, host-private Darwin capability, currently at managed version 2.
 The host supplies canonical absolute backing-image and mount paths after it
 checks the owned image's association with the attached APFS volume. The host
 verification requires the fresh receipt from the owner that attached the
 enrolled image under exclusive custody. Its expected image, exact BSD device,
-mount identity and volume UUID must match the OS observations before and
-after native acquisition. A pathname in the DiskImages registry alone
-provides no backing-file provenance. Each identity string
+mount identity, volume UUID and image helper instance must match the OS
+observations before and after native acquisition. The read-only native backing
+check compares the held image descriptor with vnode metadata from Apple's
+registered helper process. It bounds the descriptor list and checks the
+helper's executable, owner and start timestamp before and after the lookup.
+Each filesystem identity string
 contains the decimal device, inode and birth timestamp in nanoseconds,
 separated by colons. The checkout and view are relative to the mount and
 must designate disjoint directories. The host supplies the complete
@@ -1572,14 +1575,15 @@ recheck use native workers with a three-second cooperative deadline. The
 adapter checks it at each path component and recheck step. An in-progress
 filesystem call can still run past the deadline.
 
-The managed-admission capability has a separate revision check. An addon
-without the expected revision or the complete optional exports leaves it unavailable.
+The managed-admission capability has a separate revision check. Version 2 also
+requires expected-identity support when the host claims an enrolled project
+directory. An older or incomplete addon leaves this capability unavailable.
 Invalid facts, ambiguous paths or inspection failures produce a closed host
 error. A refused recheck invalidates the host lease. Release waits for the
 outstanding recheck before closing the descriptors. The owner awaits release
 before detaching the attachment, after all consumers have finished.
-If release is unconfirmed, ownership of the native lease returns to the
-attachment owner. The owner retains the attachment until release succeeds.
+An unconfirmed native release retains the admission handle for retry. Full
+production mount recovery and identity-bound teardown are still pending.
 The managed content receipt compares the checkout and private view through
 the retained roots. The comparison covers names, file bytes, ownership,
 ordinary mode and the admitted attribute profile. The checkout's root

@@ -69,7 +69,7 @@ interface NativeMetadataProtocol {
   linuxOverlayEntryHasNoAttributes?: (fd: number) => unknown;
   linuxOverlayBookkeepingAttributesSupported?: (fd: number, role: number) => unknown;
   macosManagedAdmissionVersion?: () => unknown;
-  checkMacosImageBacking?: (fd: number, pid: number) => unknown;
+  checkMacosImageBacking?: (fd: number, pid: number) => Promise<unknown>;
   openMacosManagedAdmission?: (request: MacosManagedAdmissionRequest) => Promise<unknown>;
   recheckMacosManagedAdmission?: (handle: unknown) => unknown;
   checkMacosManagedInputs?: (handle: unknown, phase: number) => unknown;
@@ -227,21 +227,30 @@ export interface MacosProjectDirectoryLease {
   release(): Promise<void>;
 }
 
-/** Verify the OS-owned image process against a backing descriptor held by the host. */
-export async function checkMacosImageBacking(fd: number, pid: number): Promise<string | undefined> {
+/** An incomplete native artifact cannot start the managed attachment operation. */
+export async function macosImageBackingObserver(): Promise<
+  ((fd: number, pid: number) => Promise<string | undefined>) | undefined
+> {
   if (process.platform !== 'darwin') return undefined;
   try {
     const addon = await loadNativeMetadataProtocol();
     if (
       typeof addon.macosManagedAdmissionVersion !== 'function' ||
       addon.macosManagedAdmissionVersion() !== 2 ||
-      typeof addon.checkMacosImageBacking !== 'function'
+      typeof addon.checkMacosImageBacking !== 'function' ||
+      typeof addon.openMacosManagedAdmission !== 'function' ||
+      typeof addon.recheckMacosManagedAdmission !== 'function' ||
+      typeof addon.checkMacosManagedInputs !== 'function' ||
+      typeof addon.releaseMacosManagedAdmission !== 'function'
     )
       return undefined;
-    const proof = addon.checkMacosImageBacking(fd, pid);
-    return typeof proof === 'string' && /^\d{1,10}:\d{1,20}:\d{1,6}$/u.test(proof)
-      ? proof
-      : undefined;
+    const observe = addon.checkMacosImageBacking.bind(addon);
+    return async (fd, pid) => {
+      const proof = await observe(fd, pid);
+      return typeof proof === 'string' && /^\d{1,10}:\d{1,20}:\d{1,6}$/u.test(proof)
+        ? proof
+        : undefined;
+    };
   } catch {
     return undefined;
   }
