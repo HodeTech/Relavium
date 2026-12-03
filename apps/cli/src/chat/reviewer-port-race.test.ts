@@ -66,8 +66,17 @@ function rig(
     },
     notify: () => undefined,
   };
+  const port = createReviewerPort(host, mode);
   return {
-    port: createReviewerPort(host, mode),
+    port: {
+      ...port,
+      async consult(...args: Parameters<typeof port.consult>) {
+        const result = await port.consult(...args);
+        if (result.kind !== 'approve') return result;
+        result.settle?.(true);
+        return { kind: 'approve' } as const;
+      },
+    },
     state,
     flags,
     question: {
@@ -126,18 +135,15 @@ describe.skipIf(!posix)('a verdict that arrives after the person spoke', () => {
 });
 
 describe.skipIf(!posix)('a call that nothing can stop', () => {
-  it('is a timeout once its time and a short grace are up, whatever the adapter does with the abort', async () => {
+  it('is a timeout at the configured deadline, whatever the adapter does with the abort', async () => {
     const t = rig(() => new Promise<AuxiliaryRequestResult>(() => undefined));
     let end: unknown;
     void t.port.consult(t.question, t.live, undefined).then((value) => {
       end = value;
     });
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(
-      end,
-      'the engine entry has had its own time and was given a moment to answer',
-    ).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(600);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(end).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
     expect(end).toEqual({ kind: 'not_approved', record: 'timeout' });
     expect(t.state.tally().failures).toBe(1);
   });

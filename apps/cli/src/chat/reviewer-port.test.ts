@@ -38,6 +38,7 @@ const completed = (text: string, usage = { input: 120, output: 12 }): AuxiliaryR
 type Script = (input: AuxiliaryRequestInput) => Promise<AuxiliaryRequestResult>;
 
 interface Rig {
+  readonly rawPort: ReviewerPort;
   readonly port: ReviewerPort;
   readonly state: ReviewerState;
   readonly notices: string[];
@@ -83,7 +84,16 @@ function rig(script: Script, mode: 'on' | 'shadow' = 'on', typed: string | null 
   };
   const port = createReviewerPort(host, mode);
   return {
-    port,
+    rawPort: port,
+    port: {
+      ...port,
+      async consult(...args: Parameters<typeof port.consult>) {
+        const result = await port.consult(...args);
+        if (result.kind !== 'approve') return result;
+        result.settle?.(true);
+        return { kind: 'approve' } as const;
+      },
+    },
     state,
     notices,
     requests,
@@ -121,6 +131,18 @@ afterEach(() => {
 });
 
 describe.skipIf(!posix)('a consultation', () => {
+  it('does not count or announce an approval that final consent discarded', async () => {
+    const t = rig(answers(APPROVE));
+    const outcome = await t.rawPort.consult(t.question(), t.live(), undefined);
+    if (outcome.kind !== 'approve') throw new Error('expected a pending reviewer approval');
+    expect(t.state.inFlight).toBe(true);
+    expect(t.state.tally().approvals).toBe(0);
+    outcome.settle?.(false);
+    outcome.settle?.(true);
+    expect(t.state.inFlight).toBe(false);
+    expect(t.state.tally().approvals).toBe(0);
+    expect(t.notices).toEqual([]);
+  });
   it('approves what the person’s words ask for, once, and counts it', async () => {
     const t = rig(answers(APPROVE));
     expect(await t.port.consult(t.question(), t.live(), undefined)).toEqual({ kind: 'approve' });
@@ -474,7 +496,7 @@ describe.skipIf(!posix)('shadow', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(handle?.peek()).toBe('shadow_approve');
     expect(t.state.tally()).toMatchObject({ calls: 1, shadowApprovals: 1, approvals: 0 });
-    expect(t.state.turnApprovals, 'shadow approves nothing').toBe(0);
+    expect(t.state.turnApprovals, 'the hypothetical approval counts against the gate').toBe(1);
   });
 
   it('records an abstention the same way', async () => {
@@ -482,6 +504,7 @@ describe.skipIf(!posix)('shadow', () => {
     const handle = t.port.shadow(t.question(), t.live(), undefined);
     await vi.advanceTimersByTimeAsync(0);
     expect(handle?.peek()).toBe('shadow_abstain');
+    expect(t.port.shadow(t.question(), t.live(), undefined)).toBeUndefined();
   });
 
   it('drops a verdict that arrives after the person answered, and aborts the call', async () => {
@@ -509,11 +532,13 @@ describe.skipIf(!posix)('shadow', () => {
     expect(t.requests).toEqual([]);
   });
 
-  it('a failure of a shadow call counts toward the breaker but pauses no turn', async () => {
+  it('a failure of a shadow call pauses that turn and counts toward the breaker', async () => {
     const t = rig(() => Promise.resolve({ kind: 'failed', message: 'x' }), 'shadow');
     for (let at = 0; at < 3; at += 1) {
+      t.state.beginTurn(['Please force-push my branch']);
       t.port.shadow(t.question(), t.live(), undefined);
       await vi.advanceTimersByTimeAsync(0);
+      expect(t.state.turnAbstained).toBe(true);
     }
     expect(t.state.breakerTripped).toBe(true);
     expect(t.notices).toEqual([REVIEWER_NOTICES.firstFailureShadow, REVIEWER_NOTICES.breaker]);

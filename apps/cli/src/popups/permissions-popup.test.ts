@@ -238,13 +238,22 @@ describe('the lists (the sheet’s content, in a popup)', () => {
 
   it('with nothing to withdraw it is the empty state, and `[d]` is offered only while there is a row', () => {
     expect(permissionsContent(EMPTY, 'ask')).toEqual({
-      kind: 'empty',
-      what: 'Nothing is approved for this session.',
-      next: 'Approve a command from its card to list it here.',
+      kind: 'report',
+      lines: [
+        'Reviewer: off',
+        '',
+        'Nothing is approved for this session.',
+        'Approve a command from its card to list it here.',
+      ],
     });
     expect(permissionsContent(EMPTY, 'plan')).toMatchObject({
-      what: 'Nothing is approved for this session.',
-      next: 'Plan mode has no command cards, so none can be approved.',
+      kind: 'report',
+      lines: [
+        'Reviewer: off',
+        '',
+        'Nothing is approved for this session.',
+        'Plan mode has no command cards, so none can be approved.',
+      ],
     });
     expect(permissionsControls(EMPTY)).toEqual([]);
     expect(permissionsControls(FULL)).toEqual([WITHDRAW_CONTROL]);
@@ -276,6 +285,7 @@ describe('the lists (the sheet’s content, in a popup)', () => {
       lines: [
         'Confinement · off',
         'Turned off in your settings. Commands run unconfined.',
+        'Reviewer: off',
         '',
         'Nothing is approved for this session.',
         'Approve a command from its card to list it here.',

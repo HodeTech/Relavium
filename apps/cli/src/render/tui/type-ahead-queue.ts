@@ -17,6 +17,7 @@ export interface QueuedDraft {
   readonly text: string;
   readonly attachments: readonly QueuedAttachment[];
   readonly noteEligible: boolean;
+  readonly reviewerEligible?: false;
 }
 
 export interface QueuedMessage extends QueuedDraft {
@@ -90,6 +91,7 @@ export function enqueueDraft(
   text: string,
   attachments: readonly PendingAttachment[],
   noteEligible: boolean,
+  reviewerEligible?: false,
 ): QueueState | QueueRefusal {
   const line = text.trim();
   if (line.length === 0) return state;
@@ -122,7 +124,14 @@ export function enqueueDraft(
   if (bytes > MAX_MESSAGE_BYTES) return 'too-long';
   if (retained.reduce((total, item) => total + item.bytes, bytes) > MAX_QUEUE_BYTES)
     return whileOpening ? 'opening-turn' : 'total-limit';
-  return { ...state, items: [...state.items, { text, attachments: refs, noteEligible, bytes }] };
+  const item = {
+    text,
+    attachments: refs,
+    noteEligible,
+    bytes,
+    ...(reviewerEligible === false ? { reviewerEligible } : {}),
+  };
+  return { ...state, items: [...state.items, item] };
 }
 
 export function pauseQueue(state: QueueState): QueueState {

@@ -251,6 +251,7 @@ export interface ChatStoreController extends ChatStore {
    * the next session (`reviewerState.adopt`); `/clear`, a resume and a new process build a new store and so a new one.
    */
   readonly reviewerState: ReviewerState;
+  adoptReviewer: (from: Pick<ChatStoreController, 'reviewerState' | 'getSnapshot'>) => void;
   /** A command ran without a card because the reviewer approved it: its row says so (`· reviewed`). */
   markReviewed: (callId: string) => void;
   sealToolPreviews: () => void;
@@ -981,6 +982,18 @@ export function createChatStore(
     keyHistory,
     answerLock,
     reviewerState,
+    adoptReviewer(from) {
+      reviewerState.adopt(from.reviewerState);
+      const next = new Map(toolDisplays);
+      for (const [id, display] of from.getSnapshot().toolDisplays) {
+        if (display.reviewed !== true) continue;
+        const { callId, toolId, outcome } = display;
+        next.set(id, { callId, toolId, outcome, ...next.get(id), reviewed: true });
+      }
+      toolDisplays = next;
+      retainToolDisplays();
+      flush();
+    },
     markReviewed: (callId) => {
       if (sealed) return;
       const previous = toolDisplays.get(callId);
@@ -1199,6 +1212,7 @@ export function createChatStore(
         }
         switch (action.kind) {
           case 'stop': {
+            reviewerState.personSpoke();
             const paused = pauseQueue(queue);
             if (queue !== paused) {
               queue = paused;

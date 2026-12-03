@@ -24,6 +24,7 @@ import { scrubPopupText } from './popup-text.js';
 
 /** The id of the row that stands for `session` (a NUL no model id holds, so it is never mistaken for one). */
 export const REVIEWER_SESSION_ROW = '\u0000session';
+export const KEEP_REVIEWER_MODEL_ROW = '\u0000keep-reviewer';
 
 export interface ReviewerModelPickerInput {
   /** The merged catalog as the `/models` popup reads it. */
@@ -123,7 +124,15 @@ export function reviewerModelPicker(input: ReviewerModelPickerInput): ReviewerMo
     enterVerb: 'choose',
   };
 
+  const keepConfigured = marked !== undefined && !usable.some((row) => row.id === marked);
   const rows: PopupListRow[] = [session, ...usable];
+  if (keepConfigured)
+    rows.unshift({
+      id: KEEP_REVIEWER_MODEL_ROW,
+      label: 'Keep configured model',
+      detail: `${scrubPopupText(marked)} · unavailable with this provider or key`,
+      enterVerb: 'keep',
+    });
   if (unusable.length > 0)
     rows.push(
       { id: 'unavailable-section', label: 'Cannot be the reviewer', section: true, enabled: false },
@@ -132,9 +141,6 @@ export function reviewerModelPicker(input: ReviewerModelPickerInput): ReviewerMo
   return {
     rows,
     lead: `${scrubPopupText(input.providerName(provider))} models · the reviewer reads your last messages through the same provider`,
-    initialRow:
-      marked !== undefined && usable.some((row) => row.id === marked)
-        ? marked
-        : REVIEWER_SESSION_ROW,
+    initialRow: keepConfigured ? KEEP_REVIEWER_MODEL_ROW : (marked ?? REVIEWER_SESSION_ROW),
   };
 }

@@ -44,10 +44,11 @@ export function queueDraft(
   text: string,
   attachments: readonly PendingAttachment[],
   noteEligible: boolean,
+  reviewerEligible?: false,
 ): boolean {
   store.noteClaimedEnter();
   const before = store.getSnapshot().queue;
-  const next = enqueueDraft(before, text, attachments, noteEligible);
+  const next = enqueueDraft(before, text, attachments, noteEligible, reviewerEligible);
   if (typeof next === 'string') {
     store.note(QUEUE_NOTICE[next]);
     return false;
@@ -145,6 +146,7 @@ export function releaseQueuedDrafts(args: {
       if (item.noteEligible) {
         const source: SubmittedNoteSource = {
           text: item.text,
+          ...(item.reviewerEligible === false ? { reviewerEligible: item.reviewerEligible } : {}),
           fileMarkers: outbound.consumed.flatMap((attachment) =>
             attachment.kind === 'file' ? [mentionMarker(attachment.path)] : [],
           ),

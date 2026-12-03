@@ -13,6 +13,8 @@ const MAX_BYTES = 65_536;
 /** The source is the editor text before attachment expansion. */
 export interface SubmittedNoteSource {
   readonly text: string;
+  /** A bulk terminal input can reach Notes without being eligible for a reviewer request. */
+  readonly reviewerEligible?: false;
   readonly fileMarkers?: readonly string[];
   /** Host-private canonical paths of the file attachments that were sent. */
   readonly fileTouches?: readonly string[];

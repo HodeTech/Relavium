@@ -16,7 +16,7 @@ import { eligibleNoteSegments, type SubmittedNoteSource } from '../notes/quote-s
 
 /** The submissions kept: the window shows at most {@link REVIEWER_BOUNDS.messages}, and older words are spent by the next rejection or approval anyway. */
 const KEPT_SUBMISSIONS = 16;
-/** The commands a person denied that are remembered (the oldest forgotten first). */
+/** Pause consultations for the rest of the chat when this many distinct denials are retained. */
 const KEPT_DENIED = 256;
 
 /**
@@ -25,7 +25,8 @@ const KEPT_DENIED = 256;
  * the person's words. A message is dropped whole, never trimmed to the part that is left, because the part left can mean something else.
  */
 export function typedReviewerText(source: SubmittedNoteSource | undefined): string | undefined {
-  if (source === undefined || source.text.trim() === '') return undefined;
+  if (source === undefined || source.reviewerEligible === false || source.text.trim() === '')
+    return undefined;
   const segments = eligibleNoteSegments(source);
   return segments.length === 1 && segments[0] === source.text ? source.text : undefined;
 }
@@ -72,6 +73,7 @@ export class ReviewerState {
   #seq = 0;
   #spentThrough = 0;
   #turn: TurnState = freshTurn();
+  #turnNumber = 0;
   #denied = new Set<string>();
   #inFlight = false;
   #failuresInARow = 0;
@@ -98,6 +100,7 @@ export class ReviewerState {
     const pending = this.#turn.spendAfter;
     if (pending !== undefined) this.#spentThrough = Math.max(this.#spentThrough, pending);
     this.#turn = freshTurn();
+    this.#turnNumber += 1;
     for (const text of messages) {
       this.#seq += 1;
       if (text === undefined) {
@@ -120,6 +123,7 @@ export class ReviewerState {
     this.#seq = from.#seq;
     this.#spentThrough = from.#spentThrough;
     this.#turn = { ...from.#turn };
+    this.#turnNumber = from.#turnNumber;
     this.#denied = new Set(from.#denied);
     this.#inFlight = false;
     this.#failuresInARow = from.#failuresInARow;
@@ -139,12 +143,8 @@ export class ReviewerState {
   personRejected(argv: readonly string[] | undefined): void {
     this.#spentThrough = this.#seq;
     this.#turn.rejected = true;
-    if (argv === undefined) return;
+    if (argv === undefined || this.#denied.size >= KEPT_DENIED) return;
     this.#denied.add(JSON.stringify(argv));
-    if (this.#denied.size > KEPT_DENIED) {
-      const oldest = this.#denied.values().next();
-      if (!oldest.done) this.#denied.delete(oldest.value);
-    }
   }
 
   /**
@@ -157,9 +157,12 @@ export class ReviewerState {
   }
 
   argvDenied(argv: readonly string[]): boolean {
-    return this.#denied.has(JSON.stringify(argv));
+    return this.#denied.size >= KEPT_DENIED || this.#denied.has(JSON.stringify(argv));
   }
 
+  get turnNumber(): number {
+    return this.#turnNumber;
+  }
   get turnRejected(): boolean {
     return this.#turn.rejected;
   }
@@ -219,7 +222,10 @@ export class ReviewerState {
    * A call ended. Three consecutive `timeout` or `error` outcomes trip the breaker for the chat (ADR-0158 section 7); any verdict resets the
    * count. Returns the one-time facts the host announces: the first approval, the first failure and the breaker.
    */
-  endCall(end: ReviewerCallEnd): {
+  endCall(
+    end: ReviewerCallEnd,
+    turnNumber = this.#turnNumber,
+  ): {
     readonly firstApproval: boolean;
     readonly firstFailure: boolean;
     readonly tripped: boolean;
@@ -244,17 +250,19 @@ export class ReviewerState {
         break;
       case 'shadow_approve':
         this.#tally.shadowApprovals += 1;
+        if (turnNumber === this.#turnNumber) this.#turn.approvals += 1;
         this.#failuresInARow = 0;
         break;
       case 'shadow_abstain':
         this.#tally.shadowAbstentions += 1;
+        if (turnNumber === this.#turnNumber) this.#turn.abstained = true;
         this.#failuresInARow = 0;
         break;
       case 'timeout':
       case 'error':
       case 'shadow_failure':
         this.#tally.failures += 1;
-        if (end !== 'shadow_failure') this.#turn.abstained = true;
+        if (turnNumber === this.#turnNumber) this.#turn.abstained = true;
         firstFailure = !this.#firstFailureSeen;
         this.#firstFailureSeen = true;
         this.#failuresInARow += 1;

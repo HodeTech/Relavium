@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 
 import { defineConfig } from 'tsup';
+import { reviewerFingerprints } from '../../tools/reviewer-eval/fingerprints.mjs';
 
 // Stamp the published version into the bundle at build time (see `define` below + program.ts). Read from
 // THIS package's manifest (resolved beside the config, not via cwd) so it is correct from any build entry point.
@@ -107,6 +108,7 @@ export default defineConfig({
   define: {
     __RELAVIUM_CLI_VERSION__: JSON.stringify(version),
     __RELAVIUM_CLI_NATIVE_PACKAGED__: 'true',
+    __RELAVIUM_REVIEWER_FINGERPRINTS__: JSON.stringify(reviewerFingerprints()),
   },
   // The inlined `@relavium/db` resolves its drizzle migrations via `new URL('../drizzle', import.meta.url)`,
   // which — once bundled — points beside THIS bundle, not the db package. So ship the migration set alongside

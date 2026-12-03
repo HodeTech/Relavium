@@ -2023,13 +2023,17 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // folded buffer, never a stale capture.
   const editorRef = useRef<EditorState>(emptyEditor());
   const noteEvidenceIneligible = useRef(false);
+  const reviewerBulkInput = useRef(false);
   const [noteMarkers] = useState(() => new NoteDraftMarkers());
   const applyEditor = (next: (current: EditorState) => EditorState): void => {
     const previous = editorRef.current;
     const value = next(previous);
     editorRef.current = value;
     if (!noteMarkers.edit(previous, value)) noteEvidenceIneligible.current = true;
-    if (value.text === '') noteEvidenceIneligible.current = false;
+    if (value.text === '') {
+      noteEvidenceIneligible.current = false;
+      reviewerBulkInput.current = false;
+    }
     setEditor(value);
     const pending = attachmentsRef.current;
     const kept = attachmentsAfterEdit(previous, value, pending);
@@ -3133,14 +3137,15 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         applyEditor(() => editorFromText(item.text));
         applyAttachments(restoreQueuedAttachments(item.attachments));
         noteEvidenceIneligible.current = !item.noteEligible;
+        reviewerBulkInput.current = item.reviewerEligible === false;
         return;
       }
     }
     const action = reduceChatKey(char, key, editorRef.current.text, isRunning);
     switch (action.kind) {
       case 'append':
-        if (hasLossyNoteInput(char, action.char) || isUnmarkedBulkInput(char))
-          noteEvidenceIneligible.current = true;
+        if (hasLossyNoteInput(char, action.char)) noteEvidenceIneligible.current = true;
+        if (isUnmarkedBulkInput(char)) reviewerBulkInput.current = true;
         applyEditor((current) => applyEditorAction(current, action));
         return;
       case 'backspace':
@@ -3214,6 +3219,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           ? undefined
           : {
               text: action.line,
+              ...(reviewerBulkInput.current ? { reviewerEligible: false } : {}),
               fileMarkers: attachmentsRef.current.flatMap((item) =>
                 item.kind === 'file' ? [mentionMarker(item.path)] : [],
               ),
@@ -3252,6 +3258,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             action.line,
             attachmentsRef.current,
             !noteEvidenceIneligible.current,
+            reviewerBulkInput.current ? false : undefined,
           )
         ) {
           submitGenRef.current += 1;

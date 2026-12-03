@@ -213,6 +213,7 @@ import { runMediaContinue } from './media-continue.js';
 import { readRunGates } from './run-gates.js';
 import { createNativeConsentPrompter } from './consent-card.js';
 import { resolveHomeChatAgent, type HomeAgentRequest, type HomeChatAgent } from './agent-start.js';
+import { reviewerFactsOf } from '../chat/reviewer-control.js';
 import { createAgentsPort } from './agents-port.js';
 import { createDefinedPort, createExportPort } from './defined-port.js';
 import { createPinPort } from './pin-port.js';
@@ -332,10 +333,11 @@ export const NO_USABLE_KEY_NOTICE = `This session’s provider has no usable key
 
 /** The agent a chat is built with: the session's own when it rebinds one, else the definition a `c` read (with its file for the consent prompt), else none. */
 function boundAgentOptions(
-  bound: Pick<BuiltChatSession, 'agent'> | undefined,
+  bound: Pick<BuiltChatSession, 'agent' | 'modelOrigin'> | undefined,
   resolvedAgent: HomeChatAgent | undefined,
-): Pick<BuildChatSessionOptions, 'agent' | 'mcpArtifact'> {
-  if (bound !== undefined) return { agent: bound.agent };
+): Pick<BuildChatSessionOptions, 'agent' | 'mcpArtifact' | 'boundModelOrigin'> {
+  if (bound !== undefined)
+    return { agent: bound.agent, boundModelOrigin: bound.modelOrigin ?? 'repository' };
   if (resolvedAgent === undefined) return {};
   return { agent: resolvedAgent.agent, mcpArtifact: resolvedAgent.artifact };
 }
@@ -1090,6 +1092,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             agentMcpServers: built.agent.mcp_servers ?? [],
             mcpSkipped: built.mcpSkipped,
             confinement: built.confinement,
+            reviewer: () => reviewerFactsOf(built, store.reviewerState),
           });
         // Acquire-then-guard: once the subscription + frame interval exist, a throw in the remaining wiring must
         // reclaim them — and any spawned MCP child — rather than leak the timer/subscription (chatCommand's guard).
@@ -1448,7 +1451,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     ): Promise<HomeChatSession> =>
       ownership === undefined ? factory() : ownership.hosts.construct(factory);
     const startChat = (
-      bound?: Pick<BuiltChatSession, 'agent' | 'context' | 'fsPolicy' | 'undo'>,
+      bound?: Pick<BuiltChatSession, 'agent' | 'context' | 'fsPolicy' | 'undo' | 'modelOrigin'>,
       agentRequest?: HomeAgentRequest,
     ): Promise<HomeChatSession> =>
       constructChat(async (host) => {
@@ -1493,7 +1496,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // The same rule the Home's status line reads (`nextChatSettings`), so the line says what this chat is built from.
         const effectiveChat = applyInvocationDefault(start.loaded, invocationDefault).config.chat;
         const nextChat = nextChatSettings(effectiveChat, config.chat);
-        const { defaultModel, defaultProvider } = nextChat;
+        const { defaultModel, defaultProvider, defaultModelSource } = nextChat;
         // The Home is always a terminal with a person at it: it can always ask (ADR-0132).
         const askPort = createAskUserPort();
         askPort.bind(store);
@@ -1551,6 +1554,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               ...(bound === undefined ? {} : { fsScope: bound.context.fsScopeTier }),
               defaultModel,
               defaultProvider,
+              defaultModelSource,
+              reviewer: effectiveChat.reviewer,
               reasoningEffort: nextChat.reasoningEffort,
             },
             ...(config.maxTokensEstimate === undefined
@@ -1686,7 +1691,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           noteToStore(budgetWarningText(warning));
         const build = (workOwner?: SessionWorkOwner) =>
           (deps.buildResumedSession ?? buildResumedChatSession)({
-            reseated: true,
+            reseated: target !== undefined,
             requestContext: 'chat',
             notesConfig: start.loaded.config.notes,
             undoConfig: start.loaded.config.undo,
@@ -1714,6 +1719,10 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             chat: {
               ...config.chat,
               ...chatTurnLimitFields(start.loaded.config.chat),
+              defaultModel: start.loaded.config.chat.defaultModel,
+              defaultProvider: start.loaded.config.chat.defaultProvider,
+              defaultModelSource: start.loaded.config.chat.defaultModelSource,
+              reviewer: start.loaded.config.chat.reviewer,
               defaultMode: start.loaded.config.chat.defaultMode,
               defaultModeSource: start.loaded.config.chat.defaultModeSource,
               promptCache: start.loaded.config.chat.promptCache,

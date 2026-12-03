@@ -1563,14 +1563,17 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (stripFocus !== undefined) state = { ...state, stripFocus };
   };
   let noteEvidenceIneligible = false;
+  let reviewerBulkInput = false;
   const noteMarkers = new NoteDraftMarkers();
   const set = (patch: Partial<HomeControllerState>): void => {
     const noticeRevision = state.noticeRevision + ('notice' in patch ? 1 : 0);
     const before = state;
     state = { ...state, ...patch, noticeRevision };
     if (!noteMarkers.edit(before.input, state.input)) noteEvidenceIneligible = true;
-    if (state.input.text === '') noteEvidenceIneligible = false;
-    else if (
+    if (state.input.text === '') {
+      noteEvidenceIneligible = false;
+      reviewerBulkInput = false;
+    } else if (
       patch.input !== undefined &&
       (before.mode !== state.mode || patch.session !== undefined)
     )
@@ -2529,7 +2532,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         tearingDown = old;
         const carried = carryPausedQueue(old.store, next.store);
         // What the reviewer remembers of the conversation continues under the new model (ADR-0158 section 11).
-        next.store.reviewerState.adopt(old.store.reviewerState);
+        next.store.adoptReviewer(old.store);
         const td = old.teardown();
         activeTeardown = td;
         void boundTeardown(td)
@@ -3868,9 +3871,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             models: {
               scope: 'home',
               ...catalogOf(port),
-              current: port.currentDefault,
-              // The provider of the effective default is its catalog row's (the popup reads it there).
-              currentProvider: () => undefined,
+              current: () => port.currentDefault() ?? state.status?.model,
+              currentProvider: () =>
+                port.currentDefault() === undefined
+                  ? state.status?.provider
+                  : port.currentDefaultProvider?.(),
               currentEffort: port.currentEffort,
               saveDefault: saveNextSessionDefault,
             },
@@ -4470,6 +4475,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       ? undefined
       : {
           text,
+          ...(reviewerBulkInput ? { reviewerEligible: false } : {}),
           fileMarkers: state.attachments.flatMap((item) =>
             item.kind === 'file' ? [mentionMarker(item.path)] : [],
           ),
@@ -4759,11 +4765,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       case 'backspace':
       case 'newline':
       case 'kill': {
-        if (
-          action.kind === 'append' &&
-          (hasLossyNoteInput(raw, action.char) || isUnmarkedBulkInput(raw))
-        )
-          noteEvidenceIneligible = true;
+        if (action.kind === 'append') {
+          if (hasLossyNoteInput(raw, action.char)) noteEvidenceIneligible = true;
+          if (isUnmarkedBulkInput(raw)) reviewerBulkInput = true;
+        }
         const next = applyEditorAction(state.input, action);
         if (next === state.input) return; // a no-op edit must not reset the history draft or re-render
         history = resetHistoryNav(history); // a real text edit ends history navigation
@@ -4778,7 +4783,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         return;
       case 'queue':
         pickEnter.chosen(interruptNow());
-        if (queueDraft(active.store, action.line, state.attachments, !noteEvidenceIneligible)) {
+        if (
+          queueDraft(
+            active.store,
+            action.line,
+            state.attachments,
+            !noteEvidenceIneligible,
+            reviewerBulkInput ? false : undefined,
+          )
+        ) {
           submitEpoch += 1;
           history = resetHistoryNav(history);
           set({ input: emptyEditor(), attachments: [] });
@@ -4846,6 +4859,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           attachments: restoreQueuedAttachments(item.attachments),
         });
         noteEvidenceIneligible = !item.noteEligible;
+        reviewerBulkInput = item.reviewerEligible === false;
         return;
       }
     }
@@ -5008,11 +5022,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         // applyEditorAction — the Home prompt is a first-class line editor too (2.5.D step 2). A NO-OP motion (a
         // cursor key at a boundary — applyEditorAction returns the SAME reference) must not clear a visible notice
         // the person is reading; only a real change does (the first real edit means the user has moved on).
-        if (
-          action.kind === 'append' &&
-          (hasLossyNoteInput(input, action.char) || isUnmarkedBulkInput(input))
-        )
-          noteEvidenceIneligible = true;
+        if (action.kind === 'append') {
+          if (hasLossyNoteInput(input, action.char)) noteEvidenceIneligible = true;
+          if (isUnmarkedBulkInput(input)) reviewerBulkInput = true;
+        }
         const next = applyEditorAction(state.input, action);
         if (next === state.input) return;
         set({ input: next, notice: undefined });

@@ -15,7 +15,7 @@ import {
   type ReviewerUnavailableReason,
 } from '@relavium/shared';
 
-import { DEFAULT_CHAT_AGENT_ID } from './default-agent.js';
+import { DEFAULT_CHAT_AGENT_ID, inferProviderFromModel } from './default-agent.js';
 
 /** Who chose the session's model and provider: the operator's layers (global config, a `/models` pick, an invocation) or a repository's. */
 export type ModelOrigin = 'operator' | 'repository';
@@ -34,9 +34,10 @@ export type ModelBuild = 'fresh' | 'resumed' | 'reseat';
  * nothing about it).
  */
 export function modelOriginOf(
-  agent: { readonly id: string; readonly model: string },
+  agent: { readonly id: string; readonly model: string; readonly provider?: LlmProviderId },
   chat: {
     readonly defaultModel?: string | undefined;
+    readonly defaultProvider?: LlmProviderId | undefined;
     readonly defaultModelSource?: 'project' | 'workspace' | 'global' | 'none' | undefined;
   },
   build: ModelBuild,
@@ -44,7 +45,9 @@ export function modelOriginOf(
   if (agent.id !== DEFAULT_CHAT_AGENT_ID) return 'repository';
   if (build === 'reseat') return 'operator';
   if (build === 'resumed')
-    return chat.defaultModelSource === 'global' && agent.model === chat.defaultModel
+    return chat.defaultModelSource === 'global' &&
+      agent.model === chat.defaultModel &&
+      agent.provider === (chat.defaultProvider ?? inferProviderFromModel(agent.model))
       ? 'operator'
       : 'repository';
   const fromRepository =

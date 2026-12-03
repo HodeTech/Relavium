@@ -98,14 +98,21 @@ describe('the turn', () => {
     expect(state.turnApprovals).toBe(0);
   });
 
-  it('a shadow outcome pauses nothing and counts no approval', () => {
+  it('tracks hypothetical outcomes for the active turn without spending its words', () => {
     const state = new ReviewerState();
+    state.beginTurn(['my request']);
     for (const end of ['shadow_approve', 'shadow_abstain', 'shadow_failure'] as const) {
       state.beginCall();
       state.endCall(end);
     }
+    expect(state.turnAbstained).toBe(true);
+    expect(state.turnApprovals).toBe(1);
+    expect(state.tally().approvals).toBe(0);
+    const former = state.turnNumber;
+    state.beginTurn(['another request']);
+    state.endCall('shadow_abstain', former);
     expect(state.turnAbstained).toBe(false);
-    expect(state.turnApprovals).toBe(0);
+    expect(state.window()).toEqual(['my request', 'another request']);
   });
 });
 
@@ -118,11 +125,15 @@ describe('the denied argv', () => {
     expect(state.argvDenied(['git', 'push', '--force', 'origin main'])).toBe(false);
   });
 
-  it('forgets the oldest past its bound', () => {
+  it('closes further consultations at its bound, including after a reseat', () => {
     const state = new ReviewerState();
     for (let at = 0; at < 300; at += 1) state.personRejected(['rm', `d${String(at)}`]);
-    expect(state.argvDenied(['rm', 'd0'])).toBe(false);
+    expect(state.argvDenied(['rm', 'd0'])).toBe(true);
     expect(state.argvDenied(['rm', 'd299'])).toBe(true);
+    const reseated = new ReviewerState();
+    reseated.adopt(state);
+    reseated.beginTurn(['continue']);
+    expect(reseated.argvDenied(['rm', 'new'])).toBe(true);
   });
 });
 

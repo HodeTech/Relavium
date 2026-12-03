@@ -48,7 +48,6 @@ import {
 
 import {
   BUILTIN_TOOL_IDS,
-  type AgentDefinition,
   type SessionHandle,
   type SessionStreamHandleEvent,
   type UserCommandOutcome,
@@ -1105,7 +1104,11 @@ async function chatCommandBody(
             ...chatTurnLimitFields(start.loaded.config.chat),
             ...(selected === undefined
               ? {}
-              : { defaultModel: selected.modelId, defaultProvider: selected.provider }),
+              : {
+                  defaultModel: selected.modelId,
+                  defaultProvider: selected.provider,
+                  defaultModelSource: 'none',
+                }),
             defaultMode: start.loaded.config.chat.defaultMode,
             defaultModeSource: start.loaded.config.chat.defaultModeSource,
             promptCache: start.loaded.config.chat.promptCache,
@@ -1249,6 +1252,7 @@ async function chatCommandBody(
           agentMcpServers: built.agent.mcp_servers ?? [],
           mcpSkipped: built.mcpSkipped,
           confinement: built.confinement,
+          reviewer: () => reviewerFactsOf(built, store.reviewerState),
         });
 
       // The `/clear` (ADR-0062 §7) re-drive rebuild — a FRESH session bound to the SAME agent (`built.agent`, reused
@@ -1267,7 +1271,6 @@ async function chatCommandBody(
         ...(config.maxTokensEstimate === undefined
           ? {}
           : { maxTokensEstimate: config.maxTokensEstimate }),
-        agent: built.agent,
         projectConfigDir,
         now,
         uuid,
@@ -1662,6 +1665,10 @@ async function chatResumeCommandBody(
           chat: {
             ...config.chat,
             ...chatTurnLimitFields(start.loaded.config.chat),
+            defaultModel: start.loaded.config.chat.defaultModel,
+            defaultProvider: start.loaded.config.chat.defaultProvider,
+            defaultModelSource: start.loaded.config.chat.defaultModelSource,
+            reviewer: start.loaded.config.chat.reviewer,
             defaultMode: start.loaded.config.chat.defaultMode,
             defaultModeSource: start.loaded.config.chat.defaultModeSource,
             promptCache: start.loaded.config.chat.promptCache,
@@ -1783,6 +1790,7 @@ async function chatResumeCommandBody(
         agentMcpServers: built.agent.mcp_servers ?? [],
         mcpSkipped: built.mcpSkipped,
         confinement: built.confinement,
+        reviewer: () => reviewerFactsOf(built, store.reviewerState),
       });
 
     // The `/clear` (ADR-0062 §7) re-drive rebuild: a FRESH session (NOT a re-resume) bound to the resumed agent —
@@ -1800,7 +1808,6 @@ async function chatResumeCommandBody(
       ...(config.maxTokensEstimate === undefined
         ? {}
         : { maxTokensEstimate: config.maxTokensEstimate }),
-      agent: built.agent,
       projectConfigDir,
       now,
       uuid,
@@ -3658,7 +3665,6 @@ interface FreshChatWiringDeps {
   readonly nativeProcesses?: NativeProcessController;
   readonly consentGate?: BuildChatSessionOptions['consentGate'];
   readonly maxTokensEstimate?: number;
-  readonly agent: AgentDefinition;
   readonly cwd: string;
   readonly projectConfigDir: string | undefined;
   readonly now: () => number;
@@ -3684,8 +3690,11 @@ interface FreshChatWiringDeps {
   readonly altScreen?: boolean | undefined;
 }
 
+type ClearAgentBinding = Pick<BuiltChatSession, 'agent' | 'modelOrigin'>;
+
 async function buildFreshChatWiring(
   deps: FreshChatWiringDeps,
+  binding: ClearAgentBinding,
   intro: string,
   host?: SessionHostOwner,
 ): Promise<ReplWiring> {
@@ -3723,6 +3732,7 @@ async function buildFreshChatWiring(
         defaultMode: start.loaded.config.chat.defaultMode,
         defaultModeSource: start.loaded.config.chat.defaultModeSource,
         promptCache: start.loaded.config.chat.promptCache,
+        reviewer: start.loaded.config.chat.reviewer,
       },
       ...(deps.fsPolicy === undefined ? {} : { fsPolicy: deps.fsPolicy }),
       ...(deps.nativeProcesses === undefined ? {} : { nativeProcesses: deps.nativeProcesses }),
@@ -3734,8 +3744,9 @@ async function buildFreshChatWiring(
       ...(deps.maxTokensEstimate === undefined
         ? {}
         : { maxTokensEstimate: deps.maxTokensEstimate }),
-      agent: deps.agent,
-      agentRef: deps.agent.id, // ignored when `agent` is set, but the option key is required
+      agent: binding.agent,
+      boundModelOrigin: binding.modelOrigin ?? 'repository',
+      agentRef: undefined,
       cwd: deps.cwd,
       projectConfigDir: deps.projectConfigDir,
       now: deps.now,
@@ -3881,7 +3892,6 @@ function createClearRebuild(params: {
   readonly nativeProcesses?: NativeProcessController;
   readonly consentGate?: BuildChatSessionOptions['consentGate'];
   readonly maxTokensEstimate?: number;
-  readonly agent: AgentDefinition;
   readonly projectConfigDir: string | undefined;
   readonly now: () => number;
   readonly uuid: () => string;
@@ -3894,7 +3904,7 @@ function createClearRebuild(params: {
   readonly global: GlobalOptions;
   /** `[preferences].alt_screen` (2.6.F, ADR-0068 §e) — forwarded so a `/clear` re-drive keeps the render mode. */
   readonly altScreen?: boolean | undefined;
-}): () => Promise<ReplWiring> {
+}): (binding: ClearAgentBinding) => Promise<ReplWiring> {
   const wiringDeps: FreshChatWiringDeps = {
     instructionFlags: params.instructionFlags,
     startingModes: params.startingModes,
@@ -3906,7 +3916,6 @@ function createClearRebuild(params: {
     ...(params.maxTokensEstimate === undefined
       ? {}
       : { maxTokensEstimate: params.maxTokensEstimate }),
-    agent: params.agent,
     cwd: params.global.cwd,
     projectConfigDir: params.projectConfigDir,
     now: params.now,
@@ -3927,11 +3936,11 @@ function createClearRebuild(params: {
     onListenerError: (note: string) => emitLiveNotice(params.io, note),
     onUnpriced: (note) => emitLiveNotice(params.io, note),
   };
-  return () =>
+  return (binding) =>
     params.ownership === undefined
-      ? buildFreshChatWiring(wiringDeps, clearedNotice('standalone-chat'))
+      ? buildFreshChatWiring(wiringDeps, binding, clearedNotice('standalone-chat'))
       : params.ownership.hosts.construct((host) =>
-          buildFreshChatWiring(wiringDeps, clearedNotice('standalone-chat'), host),
+          buildFreshChatWiring(wiringDeps, binding, clearedNotice('standalone-chat'), host),
         );
 }
 
@@ -4123,6 +4132,7 @@ async function buildReseatWiring(
         defaultMode: start.loaded.config.chat.defaultMode,
         defaultModeSource: start.loaded.config.chat.defaultModeSource,
         promptCache: start.loaded.config.chat.promptCache,
+        reviewer: start.loaded.config.chat.reviewer,
       },
       ...(deps.fsPolicy === undefined ? {} : { fsPolicy: deps.fsPolicy }),
       ...(deps.nativeProcesses === undefined ? {} : { nativeProcesses: deps.nativeProcesses }),
@@ -4759,7 +4769,8 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
 function resolveSwapRebuild(
   outcome: ChatDriveOutcome,
   oldSessionId: string,
-  rebuild: (() => Promise<ReplWiring>) | undefined,
+  binding: ClearAgentBinding,
+  rebuild: ((binding: ClearAgentBinding) => Promise<ReplWiring>) | undefined,
   reseatRebuild:
     | ((
         oldSessionId: string,
@@ -4776,7 +4787,7 @@ function resolveSwapRebuild(
   contextState: ChatRequestContext | undefined,
   retainedUndo: ChatUndo | undefined,
 ): (() => Promise<ReplWiring>) | undefined {
-  if (outcome.kind === 'clear' && rebuild !== undefined) return rebuild;
+  if (outcome.kind === 'clear' && rebuild !== undefined) return () => rebuild(binding);
   if (outcome.kind === 'reseat' && reseatRebuild !== undefined && outcome.target !== undefined) {
     const target = outcome.target;
     return () => reseatRebuild(oldSessionId, target, carriedTranscript, contextState, retainedUndo);
@@ -4944,7 +4955,7 @@ export function transcriptBoundFor(altActive: boolean): TranscriptBound {
 export async function runReplLoop(
   wiring: ReplWiring,
   deps: ChatReplDeps,
-  rebuild?: () => Promise<ReplWiring>,
+  rebuild?: (binding: ClearAgentBinding) => Promise<ReplWiring>,
   reseatRebuild?: (
     oldSessionId: string,
     target: ReseatTarget,
@@ -5197,6 +5208,7 @@ export async function runReplLoop(
             const next = resolveSwapRebuild(
               outcome,
               oldSessionId,
+              current.built,
               rebuild,
               reseatRebuild,
               current.store.getSnapshot().state.transcript,
@@ -5216,13 +5228,13 @@ export async function runReplLoop(
             // alt buffer would discard it (the recovery hint with the resumable session id — Step-4b-3 Opus review).
             try {
               const oldUndo = current.built.undo;
-              const oldReviewer = current.store.reviewerState;
+              const oldStore = current.store;
               const hasUndo = (oldUndo?.describe().files ?? 0) > 0;
               const nextWiring = await next();
               if (oldUndo !== nextWiring.built.undo) await oldUndo?.abandonReseat();
               current = nextWiring;
               // A `/models` reseat continues the conversation, so what the reviewer remembers of it continues (ADR-0158 section 11); a `/clear` is a new chat.
-              if (outcome.kind === 'reseat') current.store.reviewerState.adopt(oldReviewer);
+              if (outcome.kind === 'reseat') current.store.adoptReviewer(oldStore);
               const pending = outcome.carriedQueue;
               if (pending !== undefined) {
                 if (outcome.kind === 'clear')

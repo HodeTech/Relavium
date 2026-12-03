@@ -164,6 +164,7 @@ interface DecisionTrace {
   readonly classification: CommandClassification | undefined;
   /** What the optional reviewer did about this command, for the decision row (ADR-0158 section 7); absent when it was not consulted. */
   reviewer: ApprovalReviewerOutcome | undefined;
+  settleReviewer?: (used: boolean) => void;
 }
 
 async function promptDecision(
@@ -775,7 +776,7 @@ function askReviewer(
     if (outcome.kind === 'approve') {
       trace.scope = 'reviewer_pass';
       trace.reviewer = 'approve';
-      if (live !== undefined) deps.onReviewed?.(live.callId);
+      if (outcome.settle !== undefined) trace.settleReviewer = outcome.settle;
       return { kind: 'approve' };
     }
     if (outcome.kind === 'not_approved') {
@@ -942,6 +943,8 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       decision.outcome === 'approve' &&
       !deps.autoAccepted()
     ) {
+      trace.settleReviewer?.(false);
+      delete trace.settleReviewer;
       deps.onAutoLost?.();
       trace = {
         ...trace,
@@ -952,6 +955,15 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
         reviewer: undefined,
       };
       decision = await modeDecision(request, deps, trace, argv, signal, live);
+    }
+    if (trace.reviewer === 'approve' && decision.outcome === 'approve') {
+      if (signal?.aborted === true) {
+        trace.settleReviewer?.(false);
+        deps.reviewer?.personRejected(argv);
+        throwIfAborted(signal);
+      }
+      trace.settleReviewer?.(true);
+      if (live !== undefined) deps.onReviewed?.(live.callId);
     }
     if (
       decision.outcome === 'approve' &&

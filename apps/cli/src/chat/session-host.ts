@@ -209,6 +209,8 @@ export interface BuildChatSessionOptions {
    * on-disk ref) can seed a fresh `/clear` session. When set, `agentRef` is ignored. Absent ⇒ resolve `agentRef`.
    */
   readonly agent?: AgentDefinition;
+  /** Host-observed origin for the bound agent carried through `/clear`. */
+  readonly boundModelOrigin?: ModelOrigin;
   /** The session working directory (the launch cwd) — the `SessionContext.workingDir` + agent-discovery root. */
   readonly cwd: string;
   /** The resolved `.relavium/` project config dir (for bare-id `--agent` discovery), or `undefined`. */
@@ -1867,6 +1869,9 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
         : { agentSourceLabel: sourceLabel(opts.cwd, mcpArtifact) }),
       context,
       ...sessionBuildMetadata(opts, agent, hasKey, 'fresh'),
+      ...(opts.agent === undefined && artifact === undefined
+        ? {}
+        : { modelOrigin: opts.boundModelOrigin ?? 'repository' }),
       contextWindowTokens,
       tools: deps.tools,
       emitSessionEvent: emit,
@@ -2625,7 +2630,7 @@ function sessionBuildMetadata(
     BuildChatSessionOptions,
     'startingMode' | 'workOwner' | 'fsPolicy' | 'operatorHomeDir' | 'chat'
   >,
-  agent: { readonly id: string; readonly model: string },
+  agent: AgentDefinition,
   hasKey: (provider: ProviderId) => boolean,
   // Stated by each builder, never defaulted: a resumed chat's model origin is read by a stricter rule, a reseated one by a looser (ADR-0158 section 9).
   build: ModelBuild,
@@ -2642,7 +2647,7 @@ function sessionBuildMetadata(
   | 'providerHasKey'
 > {
   return {
-    modelOrigin: modelOriginOf(agent, opts.chat, build),
+    modelOrigin: isBuiltInChatAgent(agent) ? modelOriginOf(agent, opts.chat, build) : 'repository',
     providerHasKey: hasKey,
     ...(opts.chat.reviewer === undefined ? {} : { reviewer: opts.chat.reviewer }),
     ...(opts.startingMode === undefined ? {} : { startingMode: opts.startingMode }),

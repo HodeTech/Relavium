@@ -96,7 +96,7 @@ describe.skipIf(!posix)('a call the adapter does not stop, at its ceiling', () =
     const done = t.port.consult(t.question, t.live, controller.signal);
     await vi.advanceTimersByTimeAsync(500);
     controller.abort();
-    await vi.advanceTimersByTimeAsync(2100);
+    await vi.advanceTimersByTimeAsync(0);
     expect(await done).toEqual({ kind: 'cancelled' });
     expect(t.state.tally().failures, 'the breaker is for reviewers that fail').toBe(0);
   });
@@ -107,10 +107,10 @@ describe.skipIf(!posix)('a call the adapter does not stop, at its ceiling', () =
     );
     const controller = new AbortController();
     const done = t.port.consult(t.question, t.live, controller.signal);
-    await vi.advanceTimersByTimeAsync(2100);
+    await vi.advanceTimersByTimeAsync(1900);
     controller.abort();
-    await vi.advanceTimersByTimeAsync(100);
     expect(await done).toEqual({ kind: 'cancelled' });
+    await vi.advanceTimersByTimeAsync(300);
     expect(t.state.tally().failures).toBe(0);
   });
 

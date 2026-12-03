@@ -31,6 +31,17 @@ describe('where a resumed chat’s model came from', () => {
     ).toBe('repository');
   });
 
+  it('requires the global provider to match the provider bound to the saved model', () => {
+    const selected = { ...builtIn, provider: 'openai' } as const;
+    const global = { defaultModel: 'chosen', defaultModelSource: 'global' } as const;
+    expect(modelOriginOf(selected, { ...global, defaultProvider: 'openai' }, 'resumed')).toBe(
+      'operator',
+    );
+    expect(modelOriginOf(selected, { ...global, defaultProvider: 'anthropic' }, 'resumed')).toBe(
+      'repository',
+    );
+  });
+
   it('is the repository’s for a project or workspace default, as for a fresh chat', () => {
     for (const source of ['project', 'workspace'] as const)
       expect(

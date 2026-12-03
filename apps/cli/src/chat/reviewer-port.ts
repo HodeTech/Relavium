@@ -62,7 +62,7 @@ export interface ReviewerLive {
 /** The verdict of a consultation, closed. `not_approved` carries what the decision row records. */
 export type ReviewerOutcome =
   | { readonly kind: 'skip'; readonly reason: ReviewerSkip }
-  | { readonly kind: 'approve' }
+  | { readonly kind: 'approve'; readonly settle?: (used: boolean) => void }
   | { readonly kind: 'not_approved'; readonly record: 'abstain' | 'timeout' | 'error' }
   | { readonly kind: 'cancelled' };
 
@@ -140,9 +140,6 @@ interface Call {
   readonly abort: () => void;
 }
 
-/** How long past `timeout_ms` the port waits for the abort to land before it stops waiting (the hard ceiling of the call). */
-const CEILING_GRACE_MS = 500;
-
 /** Whether two windows of typed words are the same words in the same order. */
 const sameWords = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((word, index) => word === b[index]);
@@ -157,22 +154,32 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
 
   /**
    * The call's end, with a ceiling of its own. The engine entry aborts at `timeout_ms`, but a path that does not honour an abort (an adapter, a
-   * ledger wait) would hold the card back for ever; the ceiling is `timeout_ms` plus a short grace for the abort to land first, and a call that
-   * outlives it is a timeout whose late answer is dropped (ADR-0158 section 10: a hard ceiling).
+   * ledger wait) would hold the card back. A call that outlives `timeout_ms` is a timeout whose late answer is dropped (ADR-0158 section 10).
    */
-  const awaitEnd = async (call: Call): Promise<CallEnd> => {
+  const awaitEnd = async (call: Call, signal?: AbortSignalLike): Promise<CallEnd> => {
     let ceiling: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<CallEnd>((resolve) => {
       ceiling = setTimeout(() => {
         call.abort();
         resolve({ kind: 'timeout' });
-      }, settings.timeoutMs + CEILING_GRACE_MS);
+      }, settings.timeoutMs);
+    });
+    let stop = () => undefined;
+    const cancelled = new Promise<CallEnd>((resolve) => {
+      stop = () => {
+        call.abort();
+        resolve({ kind: 'cancelled' });
+        return undefined;
+      };
+      signal?.addEventListener('abort', stop);
+      if (signal?.aborted === true) stop();
     });
     try {
-      // `race` keeps a handler on both sides, so a call that fails after the ceiling is not an unhandled rejection.
-      return await Promise.race([call.done, late]);
+      // The engine owns late accounting. The stopped turn can return while the adapter finishes.
+      return await Promise.race([call.done, late, cancelled]);
     } finally {
       clearTimeout(ceiling);
+      signal?.removeEventListener('abort', stop);
     }
   };
 
@@ -249,6 +256,8 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
             : { reasoningEffort: model.request.reasoningEffort }),
           signal: controller.signal,
         });
+        if ('usage' in result && result.usage !== undefined)
+          state.addUsage(result.usage.input, result.usage.output);
         switch (result.kind) {
           case 'budget':
           case 'busy':
@@ -258,7 +267,6 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
           case 'cancelled':
             return timedOut ? { kind: 'timeout' } : { kind: 'cancelled' };
           case 'completed': {
-            state.addUsage(result.usage.input, result.usage.output);
             // A verdict that arrives after the timeout or the cancellation counts for nothing.
             if (timedOut) return { kind: 'timeout' };
             if (controller.signal.aborted) return { kind: 'cancelled' };
@@ -304,7 +312,7 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
     if (call === undefined) return { kind: 'skip', reason: 'busy' };
     let end: CallEnd;
     try {
-      end = await awaitEnd(call);
+      end = await awaitEnd(call, signal);
     } catch (error) {
       // A fault of the money ledger is not a reviewer failure: it propagates and the slot is freed. Any other exception is a failed call: the card.
       if (isLedgerFault(error)) {
@@ -355,8 +363,15 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
       state.endCall('abstain');
       return { kind: 'not_approved', record: 'abstain' };
     }
-    announce(state.endCall('approve'), { approval: true });
-    return { kind: 'approve' };
+    let settled = false;
+    return {
+      kind: 'approve',
+      settle(used) {
+        if (settled) return;
+        settled = true;
+        announce(state.endCall(used ? 'approve' : 'abstain'), { approval: used });
+      },
+    };
   };
 
   const shadow: ReviewerPort['shadow'] = (question, live, signal) => {
@@ -368,6 +383,7 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
     if (call === undefined) return undefined;
     let cancelled = false;
     let seen: 'shadow_approve' | 'shadow_abstain' | undefined;
+    const turnNumber = state.turnNumber;
     void awaitEnd(call)
       .then((end) => {
         if (end.kind === 'budget') {
@@ -379,16 +395,18 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
           return;
         }
         if (end.kind === 'timeout' || end.kind === 'error') {
-          announce(state.endCall('shadow_failure'), { approval: false, shadow: true });
+          announce(state.endCall('shadow_failure', turnNumber), { approval: false, shadow: true });
           return;
         }
         const verdict = end.verdict === 'approve' ? 'shadow_approve' : 'shadow_abstain';
-        state.endCall(verdict);
+        state.endCall(verdict, turnNumber);
         seen = verdict;
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         // A shadow call changes nothing; a ledger fault surfaces on the turn's own next request.
-        state.releaseCall();
+        if (cancelled || signal?.aborted === true || isLedgerFault(error)) state.releaseCall();
+        else
+          announce(state.endCall('shadow_failure', turnNumber), { approval: false, shadow: true });
       });
     return {
       peek: () => seen,

@@ -21,6 +21,7 @@ export function applyInvocationDefault(
         ...loaded.config.chat,
         defaultModel: binding.model,
         defaultProvider: binding.provider,
+        defaultModelSource: 'none',
       },
     },
   };

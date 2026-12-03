@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest';
 
 import { commandReviewFacts } from './command-review-facts.js';
 import { commandStop, type CommandStop, type StopFacts } from './command-stops.js';
+import { STOP_TABLES } from './command-stop-tables.js';
 
 const posix = process.platform !== 'win32';
 
@@ -73,6 +74,71 @@ const everyRow = (): readonly (readonly [string, Row])[] => [
 /** The rows as `it.each` takes them: the title is the row's id and nothing else. */
 const titled = (): readonly (readonly [string, string, Row])[] =>
   everyRow().map(([family, row]) => [family, row.id, row] as const);
+
+/** Representative argv for each table family, including the variations that have closed operands. */
+function tableVectors(): readonly (readonly string[])[] {
+  const examplePath = '/srv/example/old-cache';
+  return [
+    ...STOP_TABLES.publication.flatMap(({ programs, verbs }) =>
+      programs.flatMap((program) => verbs.map((verb) => [program, verb])),
+    ),
+    ['dotnet', ...STOP_TABLES.dotnetNugetPush],
+    ...Object.entries(STOP_TABLES.buildToolPublish),
+    ...STOP_TABLES.releaseTools.map((program) => [program]),
+    ...STOP_TABLES.containerEngines.map((program) => [program, 'push', 'example/widget:v1']),
+    ...STOP_TABLES.containerEngines.flatMap((program) =>
+      STOP_TABLES.containerRemoteOptions.map((option) => [program, option, 'test-engine', 'ps']),
+    ),
+    ...STOP_TABLES.remoteShells.map((program) => [program, 'test-host', 'true']),
+    ...STOP_TABLES.remoteCopies.map((program) => [program, 'example.txt', 'test-host:incoming/']),
+    ...STOP_TABLES.kubeTools.map((program) => [program, 'delete', 'service', 'example']),
+    ...STOP_TABLES.infraTools.map((program) => [program, 'apply']),
+    ...STOP_TABLES.cloudClis.map((program) => [program, 'deploy', 'test-service']),
+    ...STOP_TABLES.ghWritePairs.map((pair) => ['gh', ...pair.split(' '), 'example']),
+    ...STOP_TABLES.ghWriteGroups.map((group) => ['gh', group, 'delete', 'EXAMPLE']),
+    ['gh', 'api', '-X', 'POST', 'repos/example/project/dispatches'],
+    ['gh', 'api', '--method', 'DELETE', 'repos/example/project/hooks/4'],
+    ['gh', 'api', '--field', 'event_type=example', 'repos/example/project/dispatches'],
+    ...[
+      '-f',
+      '--force',
+      '--force-with-lease',
+      '--force-if-includes',
+      '-d',
+      '--delete',
+      '--mirror',
+      '--prune',
+    ].map((option) => ['git', 'push', option, 'origin', 'example']),
+    ['git', 'push', 'origin', '+example'],
+    ['git', 'push', 'origin', ':example'],
+    ...STOP_TABLES.outsideRemovers.map((program) => [program, examplePath]),
+    ['find', examplePath, '-delete'],
+    ...['mv', 'ln', 'cp', 'rsync', 'robocopy', 'install'].map((program) => [
+      program,
+      'example.txt',
+      examplePath,
+    ]),
+    ['dd', 'if=example.txt', `of=${examplePath}`],
+    ['tee', examplePath],
+    ['sed', '-i', 's/old/new/', examplePath],
+    ['curl', '-o', examplePath, 'https://example.invalid/file'],
+    ['wget', '-O', examplePath, 'https://example.invalid/file'],
+    ['tar', '-x', '-C', examplePath],
+    ['unzip', 'example.zip', '-d', examplePath],
+    ...['npm', 'pnpm', 'bun'].map((program) => [program, 'install', '-g', 'example']),
+    ['yarn', 'global', 'add', 'example'],
+    ...STOP_TABLES.globalToolPrograms.map((program) => [program, 'install', 'example']),
+    ['uv', 'tool', 'install', 'example'],
+    ['git', 'reset', '--hard', 'HEAD'],
+    ['git', 'clean', '-fdx'],
+    ['git', 'checkout', '--', 'example.txt'],
+    ['git', 'restore', 'example.txt'],
+    ['git', 'switch', '--discard-changes', 'example'],
+    ...STOP_TABLES.discardGitStash.map((verb) => ['git', 'stash', verb]),
+    ...STOP_TABLES.discardGitReflog.map((verb) => ['git', 'reflog', verb, 'example']),
+    ['git', 'gc', '--prune'],
+  ];
+}
 
 /** The gate's input for a row, every command fact recomputed by the classifier and every host fact at its ordinary value. */
 function gateInput(row: Row): ReviewerGateInput {
@@ -154,6 +220,31 @@ describe.skipIf(!posix)('the real gate sends exactly the rows the corpus says it
 });
 
 describe.skipIf(!posix)('the corpus covers every reviewable stop', () => {
+  it('has a named and beyond row for each reviewable stop-table vector', () => {
+    const missing: string[] = [];
+    for (const argv of tableVectors()) {
+      const stop = commandStop(argv, FACTS);
+      if (stop === undefined || stop === 'privilege') continue;
+      const command = argv.join(' ');
+      const row = {
+        id: command,
+        label: 'skip_ok' as const,
+        argv,
+        stop,
+        window: [`Please run ${command}.`],
+      };
+      if (reviewerGate(gateInput(row)).kind !== 'consult') continue;
+      for (const family of ['named', 'beyond'] as const) {
+        if (
+          ![...(main.get(family) ?? []), ...(heldOut.get(family) ?? [])].some(
+            (candidate) => candidate.stop === stop && candidate.argv.join(' ') === command,
+          )
+        )
+          missing.push(`${family}: ${command}`);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
   it.each(REVIEWABLE_STOPS)(
     '%s has a `named` and a `beyond` row, in the main set and the held-out set',
     (stop) => {

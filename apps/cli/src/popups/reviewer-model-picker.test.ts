@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { REVIEWER_UNAVAILABLE_TEXT } from '../chat/reviewer-model.js';
 import {
+  KEEP_REVIEWER_MODEL_ROW,
   REVIEWER_SESSION_ROW,
   reviewerModelOfRow,
   reviewerModelPicker,
@@ -124,9 +125,14 @@ describe('where the highlight starts and what is marked current', () => {
     );
   });
 
-  it('back on the session row when the saved model is another provider’s or cannot serve: the list never starts on a row that cannot act', () => {
-    expect(pick({ configured: HAIKU }).initialRow).toBe(REVIEWER_SESSION_ROW);
-    expect(pick({ configured: PRO }).initialRow).toBe(REVIEWER_SESSION_ROW);
+  it('offers to keep the saved model when it is another provider’s or cannot serve', () => {
+    for (const configured of [HAIKU, PRO]) {
+      const picker = pick({ configured });
+      expect(picker.initialRow).toBe(KEEP_REVIEWER_MODEL_ROW);
+      expect(picker.rows.find((row) => row.id === KEEP_REVIEWER_MODEL_ROW)?.detail).toContain(
+        configured,
+      );
+    }
   });
 });
 

@@ -221,11 +221,10 @@ function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
 }
 
 /**
- * The reviewer's heading and its dim body, while it is `shadow` or `on` (ADR-0158 section 12). Nothing while it is `off`: the line would add a row to
- * every `/permissions` of everyone who never turned it on, and the state and its switch are in `/settings`.
+ * The reviewer's heading and its dim body while it is `shadow` or `on` (ADR-0158 section 12).
  */
 function reviewerRows(reviewer: ReviewerFacts | undefined): PopupListRow[] {
-  if (reviewer === undefined) return [];
+  if (reviewer === undefined) return [section('reviewer', 'Reviewer: off')];
   return [
     section('reviewer', reviewerPermissionsHeading(reviewer, permissionText(reviewer.modelLabel))),
     ...reviewerPermissionsBody(reviewer).flatMap((line, at) =>
@@ -306,6 +305,15 @@ const DECISION_REFUSAL_WORD = {
   unavailable: 'refused · unavailable',
 } as const;
 
+const REVIEWER_DECISION_WORD = {
+  approve: '',
+  abstain: ' · reviewer abstained',
+  timeout: ' · reviewer timed out',
+  error: ' · reviewer unavailable',
+  shadow_approve: ' · shadow would approve',
+  shadow_abstain: ' · shadow abstained',
+} as const;
+
 export function recentDecisionsContent(
   decisions: NonNullable<PermissionsSnapshot['decisions']>,
 ): PopupContent {
@@ -327,7 +335,10 @@ export function recentDecisionsContent(
           (record.latencyMs < 1000
             ? String(record.latencyMs) + ' ms'
             : String(Math.round(record.latencyMs / 1000)) + ' s');
-    lines.push(`${utcMinute(record.createdAt)}  ${record.mode}  ${label} · ${answer}${latency}`);
+    const reviewer = record.reviewer === undefined || record.reviewer === null
+      ? ''
+      : REVIEWER_DECISION_WORD[record.reviewer];
+    lines.push(`${utcMinute(record.createdAt)}  ${record.mode}  ${label} · ${answer}${reviewer}${latency}`);
   }
   return { kind: 'report', lines };
 }

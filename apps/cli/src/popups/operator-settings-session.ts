@@ -39,7 +39,11 @@ import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js
 import { INLINE_LIST_MAX_ROWS } from './geometry.js';
 import { currentProviderOf } from './models-popup.js';
 import { scrubPopupText } from './popup-text.js';
-import { reviewerModelOfRow, reviewerModelPicker } from './reviewer-model-picker.js';
+import {
+  KEEP_REVIEWER_MODEL_ROW,
+  reviewerModelOfRow,
+  reviewerModelPicker,
+} from './reviewer-model-picker.js';
 import {
   AUTO_RISKS_ROW_ID,
   AUTO_RISKS_WITHDRAW_KEY,
@@ -935,9 +939,10 @@ export function openOperatorSettings(
           }
           context.setContent(step, pending.summary, [], false);
           context.armReviewedChord();
-        } else if (step === pickStep && draft?.row.kind === 'model' && selected !== undefined)
-          commit(context, draft, reviewerModelOfRow(selected.id) ?? null);
-        else if (step === 0 && selected !== undefined) openSection(context, selected.id);
+        } else if (step === pickStep && draft?.row.kind === 'model' && selected !== undefined) {
+          if (selected.id === KEEP_REVIEWER_MODEL_ROW) context.goToStep(draft.steps.list);
+          else commit(context, draft, reviewerModelOfRow(selected.id) ?? null);
+        } else if (step === 0 && selected !== undefined) openSection(context, selected.id);
         else if (step === 1) {
           const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === selected?.id);
           if (row !== undefined) openSection(context, row.section, settingId(row));

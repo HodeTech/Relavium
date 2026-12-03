@@ -77,6 +77,7 @@ describe('standalone starting mode construction', () => {
     const resumedModes: string[] = [];
     const selections: ChatModeSelection[] = [];
     const agentGrants: string[][] = [];
+    const modelOrigins: (string | undefined)[] = [];
     const policies: (() => SessionTurnPolicy | undefined)[] = [];
     const d: ChatCommandDeps = {
       ...inertTerminal,
@@ -91,6 +92,7 @@ describe('standalone starting mode construction', () => {
         if (options.startingMode !== undefined) selections.push(options.startingMode);
         const built = await buildChatSession(options);
         agentGrants.push([...(built.agent.tools ?? [])]);
+        modelOrigins.push(built.modelOrigin);
         const observer = vi.spyOn(built.session, 'setTurnPolicy');
         policies.push(() => observer.mock.calls.at(-1)?.[0]);
         return built;
@@ -100,12 +102,13 @@ describe('standalone starting mode construction', () => {
         if (options.startingMode !== undefined) selections.push(options.startingMode);
         const built = await buildResumedChatSession(options);
         agentGrants.push([...(built.agent.tools ?? [])]);
+        modelOrigins.push(built.modelOrigin);
         const observer = vi.spyOn(built.session, 'setTurnPolicy');
         policies.push(() => observer.mock.calls.at(-1)?.[0]);
         return built;
       },
     };
-    return { d, err, freshModes, resumedModes, policies, selections, agentGrants };
+    return { d, err, freshModes, resumedModes, policies, selections, agentGrants, modelOrigins };
   }
 
   it.each(
@@ -395,12 +398,13 @@ describe('standalone starting mode construction', () => {
       if (calls === 2) ctx.onReseat?.({ modelId: 'claude-opus-4-8', provider: 'anthropic' });
       return { kind: ctx.stopReason() };
     };
-    const { d, freshModes, resumedModes, agentGrants } = dependencies(drive);
+    const { d, freshModes, resumedModes, agentGrants, modelOrigins } = dependencies(drive);
     await chatCommand({ agent: agentPath }, d);
     expect(calls).toBe(3);
     expect(freshModes).toEqual(['plan', 'plan']);
     expect(resumedModes).toEqual(['plan']);
     expect(agentGrants).toEqual([['read_file'], ['read_file'], ['read_file']]);
+    expect(modelOrigins).toEqual(['repository', 'repository', 'repository']);
   });
 
   it('applies a fresh workspace mode when resuming an existing session', async () => {
