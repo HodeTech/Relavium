@@ -2477,6 +2477,40 @@ This checkpoint leaves the complete
 containment and lifecycle corpus, hosted workload and negative checks,
 and three same-tree full matrix runs open.
 
+#### macOS profile hardening after ADR-0175 acceptance
+
+The maintainer accepted [ADR-0175](../../../decisions/0175-automatic-confinement-is-qualified-by-macos-profile.md)
+on 2026-12-03. The macOS candidates qualify independently by architecture,
+kernel and OS build. The production list remains empty while the
+applicable acceptance checks are open.
+
+The Seatbelt changes through `5926985d` deny new
+hard links and writes to nested project metadata, bound system metadata
+queries, and refuse credential-path overlap. The configuration check covers
+an operator-selected file and the default file, including links.
+Automatic confinement requires the configuration to stay inside the
+protected operator store. The provider checks again immediately before
+spawning each confined command. The ordinary approval path applies when
+detection cannot establish protection. A stock `cp -l` refusal can offer
+one approval for the exact call under the current approval rules.
+
+On local ARM64 macOS build 26A434, 48 tests passed and five Linux-specific
+rows skipped on `5926985d`. All 17 ecosystem pairs and both stock
+Git pairs matched. Stock Make had a pre-launch refusal and matched after
+one approval. Disposable controls verified the new nested metadata and
+credential rules, new-link denial, process-group cleanup, and terminal
+inaccessibility from a PTY-hosted session. Changing the selected path or
+the default home alias stopped the prepared launch. The rejected profile
+fixture left its command marker absent, offered no release and put the
+session in `start-failed`. Its call outcome is reported as unverified,
+leaving the exact P09 call classification open.
+
+Full admission still requires filesystem identity coverage for existing
+aliases, the remaining process and native credential service checks, the
+rest of the network and lifecycle cases, and three complete runs on one
+integrated commit. The workload and local containment results here are
+scoped evidence under ADR-0175.
+
 ### U7 design acceptance
 
 The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)

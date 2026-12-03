@@ -822,7 +822,14 @@ the `/doctor` quick report reads that status on open and on `[r]`.
 | `userns-denied` | this system refuses user namespaces |
 | `windows-platform` | Windows has no supported confinement yet |
 | `workspace-extra-roots` | extra filesystem roots are unavailable inside Linux confinement |
-| `workspace-protection` | the protected workspace paths could not be checked |
+| `workspace-protection` | protected paths could not be isolated from command access |
+
+Seatbelt needs a workspace disjoint from the operator's protected
+credential paths and an operator configuration inside protected Relavium
+storage. A configuration linked to a dotfiles project can keep using the
+normal approval flow. When Seatbelt blocks a stock `cp -l` operation with
+its known denial, Auto can offer a one-time approval to run that command
+outside confinement.
 | `workspace-write-unverified` | checked workspace writes could not be verified |
 | `workspace-too-broad` | the workspace is your home folder or its ancestor |
 | `disabled` (off) | turned off in your settings |

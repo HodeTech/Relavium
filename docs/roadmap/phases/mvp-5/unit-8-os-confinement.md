@@ -463,7 +463,15 @@ The deny list is **derived from the file tools' read floor** (`SENSITIVE_READ_*`
 
 ### 3.5 macOS: the Seatbelt profile
 
-The profile text is a **pure function of constants** (no run-time input); the run-time input is `-D NAME=value` parameters only, so a path with a quote, a parenthesis or a newline cannot change the profile (H22). A test pins the text's hash. Candidate. Preliminary V19 and V20 checks established why the literal `/dev/null` write allowance is needed by the system Git launcher on macOS 27.0.1. The complete profile still needs the required platform and containment evidence:
+The [Seatbelt provider](../../../../apps/cli/src/engine/tool-host/confinement/provider.ts)
+owns the current profile. Its runtime paths enter through `-D NAME=value`
+parameters (H22). The candidate bounds system metadata reads, denies new
+hard links, and protects nested `.git` and `.relavium` directories. It
+refuses a workspace that overlaps known operator credential paths or an
+operator configuration that resolves outside protected Relavium storage.
+The original spike sketch below records the policy's starting point.
+The [qualification record](implementation-log.md#hosted-macos-platform-checkpoint)
+tracks the evidence needed for activation.
 
 ```scheme
 (version 1)
