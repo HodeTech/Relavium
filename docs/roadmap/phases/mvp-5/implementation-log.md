@@ -2691,6 +2691,41 @@ publication are being proven. Apply E6, G2, G3 and the existing verify-loop
 wall time limit before integrating the candidate. Activation still needs all
 applicable profile evidence under ADR-0175.
 
+#### macOS changed-tree refresh controls
+
+On 2026-12-03 a disposable managed APFS volume on ARM64 Darwin 27.0.0,
+build `26A434`, hosted 5,000 regular 4 KiB files in 25 directories. Each
+sample compared an unchanged prepared-view inventory and the current
+source, applied the identified changes to the inactive private view,
+then compared both inventories again. The timed interval included the
+refresh and a fixed Seatbelt `true` launch. Each case recorded 20 paired
+samples after warm-up. Values are paired added p95 in milliseconds.
+
+| Refresh control | No changes | One edit | 50 edits |
+| --- | --- | --- | --- |
+| Sequential replacement clones | 20.45 | 17.98 | 43.58 |
+| Partitioned clones and parallel inventories | 13.40 | 13.40 | 35.10 |
+| Fixed-size data update with attribute and ACL checks, run 1 | 17.05 | 16.85 | 21.31 |
+| Fixed-size data update with attribute and ACL checks, run 2 | 17.21 | 17.85 | 21.35 |
+| Fixed-size data update with attribute and ACL checks, run 3 | 33.69 | 33.75 | 52.51 |
+
+The data update control compared bytes, mode, ownership, flags, xattrs and
+ACLs for the touched regular files. It kept their source metadata and
+checked the resulting view bytes. An ordinary edit injected during a
+refresh caused the final source comparison to refuse the snapshot. A
+retained ordinary file change in the view caused admission to refuse reuse.
+The controls exercise fixed-size regular-file changes and a no-output
+command. They leave directory and dependency changes, failed refresh
+recovery, verified output publication and integrated admission outside the
+measurement. The measured variance leaves G3 open for the complete route.
+
+In two additional disposable Git controls, the privately staged Apple Git
+binary matched the direct status and log output (V19 and V20). The profile
+needed read and write access to the literal `/dev/null` endpoint and reads
+of the verified Git and system attributes paths. With the earlier Node
+controls this gives five scoped workload observations. The integrated
+20-command corpus and platform qualification still govern activation.
+
 ### U7 design acceptance
 
 The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)
