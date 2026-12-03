@@ -2,12 +2,14 @@
  * `AgentSession.runAuxiliaryRequest` ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
  * section 10): the one tool-less model call a host may make while a tool dispatch awaits its hook. Each test names a claim of that section.
  */
-import type {
-  CapabilityFlags,
-  LlmProvider,
-  LlmRequest,
-  ProviderId,
-  StreamChunk,
+import {
+  LlmProviderError,
+  makeLlmError,
+  type CapabilityFlags,
+  type LlmProvider,
+  type LlmRequest,
+  type ProviderId,
+  type StreamChunk,
 } from '@relavium/llm';
 import { AgentSchema, SessionContextSchema, type Agent } from '@relavium/shared';
 import { describe, expect, it, vi } from 'vitest';
@@ -17,6 +19,7 @@ import { createAbortController } from './execution-host.js';
 import { AgentSession, type SessionDeps, type SessionStreamEvent } from './agent-session.js';
 import { BudgetPauseError } from './budget-governor.js';
 import { noRequestContext } from './request-context.js';
+import { UnknownToolError } from '../tools/errors.js';
 import type { ToolRegistry } from '../tools/types.js';
 import type { TurnMoneyPort } from './money-durability.js';
 
@@ -373,5 +376,82 @@ describe('the auxiliary request', () => {
       kind: 'failed',
       message: "no provider wired for 'anthropic'",
     });
+  });
+});
+
+describe('the auxiliary request is one request, priced, and refused when the session is over', () => {
+  it('a RETRYABLE provider failure is not retried either: the request goes out once (a real overload, not a stand-in kind)', async () => {
+    const overloaded = new LlmProviderError(
+      makeLlmError({ provider: 'anthropic', kind: 'overloaded', message: 'busy', status: 529 }),
+    );
+    const { session, calls } = rig([overloaded, answer(REPLY), answer(REPLY)]);
+    session.start();
+    const result = await session.runAuxiliaryRequest(input());
+    expect(result.kind).toBe('failed');
+    expect(calls()).toBe(1);
+  });
+
+  it('a reply that asks for a tool is not run and not corrected: one provider call, and no verdict to read', async () => {
+    const asksForATool: StreamChunk[] = [
+      { type: 'tool_call_start', id: 'c1', name: 'not_a_tool' },
+      { type: 'tool_call_delta', id: 'c1', argsJsonDelta: '{}' },
+      { type: 'tool_call_end', id: 'c1' },
+      {
+        type: 'stop',
+        stopReason: 'tool_use',
+        usage: { kind: 'complete', usage: { inputTokens: 4, outputTokens: 2 } },
+      },
+    ];
+    // A registry that answers the unknown name the way the real one does: a correctable error, which a turn would feed back and ask again.
+    const registry: ToolRegistry = {
+      has: () => false,
+      list: () => [],
+      dispatch: () => Promise.reject(new UnknownToolError('not_a_tool', [])),
+    };
+    const { session, calls } = rig(
+      [asksForATool, asksForATool, answer(REPLY)],
+      { limits: { maxToolTurns: 10, maxToolCorrections: 5 } },
+      registry,
+    );
+    session.start();
+    const result = await session.runAuxiliaryRequest(input());
+    expect(calls(), 'the unknown tool is not an error to correct and retry').toBe(1);
+    expect(result.kind).not.toBe('completed');
+  });
+
+  it('prices the call with the session’s price overlay: the cost event of a priced model is not zero', async () => {
+    const priced = new Map([
+      [
+        'claude-haiku-5-5',
+        {
+          provider: 'anthropic' as const,
+          nativeId: 'claude-haiku-5-5',
+          displayName: 'Haiku',
+          contextWindowTokens: 200_000,
+          maxOutputTokens: 8_000,
+          inputPerMtokMicrocents: 100_000_000,
+          outputPerMtokMicrocents: 500_000_000,
+          cachedInputPerMtokMicrocents: 0,
+        },
+      ],
+    ]);
+    const withPrice = rig([answer(REPLY)], { resolvePrice: priced });
+    withPrice.session.start();
+    await withPrice.session.runAuxiliaryRequest(input());
+    const costOf = (events: readonly SessionStreamEvent[]): number =>
+      events.reduce(
+        (sum, event) => sum + (event.type === 'cost:updated' ? event.costMicrocents : 0),
+        0,
+      );
+    expect(costOf(withPrice.events)).toBeGreaterThan(0);
+  });
+
+  it('a cancelled session makes no request at all, and says so', async () => {
+    const { session, calls } = rig([answer(REPLY)]);
+    session.start();
+    session.cancel();
+    const result = await session.runAuxiliaryRequest(input());
+    expect(result).toEqual({ kind: 'cancelled' });
+    expect(calls()).toBe(0);
   });
 });

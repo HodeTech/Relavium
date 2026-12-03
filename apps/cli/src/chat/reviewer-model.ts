@@ -24,6 +24,9 @@ export type ModelOrigin = 'operator' | 'repository';
  * Where the session's model came from, read from what the host knows (ADR-0158 section 9). An authored agent is the repository's until proven
  * otherwise (its file may have come with a clone); the built-in agent's model is the repository's only when a project or workspace layer set the
  * chat's default model and the session still runs exactly that one. A model the operator picked (`/models`) or that no layer set is the operator's.
+ *
+ * A RESUMED chat keeps the model it was saved with, and nothing saved says who chose it: a repository default that has since gone would look like
+ * the operator's. So a resumed chat's model is the operator's only when the operator's own global config names it as the default now.
  */
 export function modelOriginOf(
   agent: { readonly id: string; readonly model: string },
@@ -31,8 +34,13 @@ export function modelOriginOf(
     readonly defaultModel?: string | undefined;
     readonly defaultModelSource?: 'project' | 'workspace' | 'global' | 'none' | undefined;
   },
+  resumed = false,
 ): ModelOrigin {
   if (agent.id !== DEFAULT_CHAT_AGENT_ID) return 'repository';
+  if (resumed)
+    return chat.defaultModelSource === 'global' && agent.model === chat.defaultModel
+      ? 'operator'
+      : 'repository';
   const fromRepository =
     chat.defaultModelSource === 'project' || chat.defaultModelSource === 'workspace';
   return fromRepository && agent.model === chat.defaultModel ? 'repository' : 'operator';
@@ -132,6 +140,7 @@ export const REVIEWER_UNAVAILABLE_TEXT: Readonly<Record<ReviewerUnavailableReaso
   unpriced: 'its model has no price, so its cost cannot be counted',
   provider_differs: 'its model belongs to another provider than this chat',
   no_key: 'the provider has no key',
-  model_not_operator: 'this chat’s model was chosen by the repository, not by you',
+  model_not_operator:
+    'this chat’s model is not proven to be your choice (a repository default, or a resumed chat)',
   reasoning_required: 'its model reasons and cannot turn that off · choose a small, fast model',
 };

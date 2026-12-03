@@ -1866,7 +1866,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
         ? {}
         : { agentSourceLabel: sourceLabel(opts.cwd, mcpArtifact) }),
       context,
-      ...sessionBuildMetadata(opts, agent, hasKey),
+      ...sessionBuildMetadata(opts, agent, hasKey, false),
       contextWindowTokens,
       tools: deps.tools,
       emitSessionEvent: emit,
@@ -2308,7 +2308,7 @@ export async function buildResumedChatSession(
         return visibleToolGrants(sessionAgent.tools ?? [], skills);
       },
       context,
-      ...sessionBuildMetadata(opts, agent, memoizedHasKey(providers)),
+      ...sessionBuildMetadata(opts, agent, memoizedHasKey(providers), true),
       contextWindowTokens,
       tools: deps.tools,
       emitSessionEvent: emit,
@@ -2617,6 +2617,8 @@ function sessionBuildMetadata(
   >,
   agent: { readonly id: string; readonly model: string },
   hasKey: (provider: ProviderId) => boolean,
+  // Stated by each builder, never defaulted: a resumed chat's model origin is read by a stricter rule (ADR-0158 section 9).
+  resumed: boolean,
 ): Pick<
   BuiltChatSession,
   | 'startingMode'
@@ -2630,7 +2632,7 @@ function sessionBuildMetadata(
   | 'providerHasKey'
 > {
   return {
-    modelOrigin: modelOriginOf(agent, opts.chat),
+    modelOrigin: modelOriginOf(agent, opts.chat, resumed),
     providerHasKey: hasKey,
     ...(opts.chat.reviewer === undefined ? {} : { reviewer: opts.chat.reviewer }),
     ...(opts.startingMode === undefined ? {} : { startingMode: opts.startingMode }),

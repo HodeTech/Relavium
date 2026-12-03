@@ -147,6 +147,15 @@ export class ReviewerState {
     }
   }
 
+  /**
+   * The person answered a card that is not an approval (an `ask_user` question, an instruction-file consent): their earlier words are spent, because
+   * the answer is not in the window (ADR-0158 section 4 keeps it out) and may have withdrawn them. The turn stays open to the reviewer, which then
+   * has no words to judge until the person types again.
+   */
+  personSpoke(): void {
+    this.#spentThrough = this.#seq;
+  }
+
   argvDenied(argv: readonly string[]): boolean {
     return this.#denied.has(JSON.stringify(argv));
   }

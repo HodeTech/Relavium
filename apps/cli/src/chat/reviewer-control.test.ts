@@ -1,0 +1,189 @@
+import type { AgentSession, AuxiliaryRequestResult } from '@relavium/core';
+import { resolveReviewerSettings, type ReviewerSettings } from '@relavium/shared';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
+import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
+import { enqueueDraft } from '../render/tui/type-ahead-queue.js';
+import { TEST_COMMAND_PROJECT } from './command-project.test-support.js';
+import { createReviewerControl, type ReviewerControlInput } from './reviewer-control.js';
+import type { ReviewerLive, ReviewerQuestion } from './reviewer-port.js';
+
+/**
+ * The reviewer as one chat holds it ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
+ * sections 9 and 11): a port exists only when the reviewer is on or in shadow AND a person can answer, a host that did not say where the model came
+ * from or whether the provider has a key gets the answer that keeps the reviewer unavailable, and a message queued behind the turn is read as the
+ * person typing ahead.
+ */
+const MODEL = 'claude-haiku-4-5';
+const APPROVE = '{"verdict":"approve","code":"serves_request"}';
+const ARGV: readonly string[] = ['git', 'push', '--force-with-lease', 'origin', 'feature/cart'];
+
+const store = (): ChatStoreController => createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+
+const completed = (text: string): AuxiliaryRequestResult => ({
+  kind: 'completed',
+  stopReason: 'stop',
+  content: [{ type: 'text', text }],
+  text,
+  usage: { input: 100, output: 10 },
+});
+
+// The control reads only the auxiliary entry of the session and the agent's provider and model; the rest of a built session is not under test.
+const whileAsking: { run: (() => void) | undefined } = { run: undefined };
+const session = {
+  runAuxiliaryRequest: () => {
+    whileAsking.run?.();
+    return Promise.resolve(completed(APPROVE));
+  },
+} as unknown as AgentSession;
+const agent = {
+  id: 'chat',
+  provider: 'anthropic',
+  model: MODEL,
+} as ReviewerControlInput['built']['agent'];
+
+const question: ReviewerQuestion = {
+  argv: ARGV,
+  preview: ARGV.join(' '),
+  previewIsWhole: true,
+  executableTrusted: true,
+  cwd: '/work',
+  project: TEST_COMMAND_PROJECT,
+  facts: { stop: 'remote', protectedPath: false, instructionPath: false },
+};
+const live: ReviewerLive = {
+  chatMode: () => 'auto',
+  acceptanceCurrent: () => true,
+  argv: () => ARGV,
+  facts: () => ({ stop: 'remote', protectedPath: false, instructionPath: false }),
+};
+
+function control(
+  settings: ReviewerSettings | undefined,
+  options: {
+    readonly interactive?: boolean;
+    readonly modelOrigin?: 'operator' | 'repository' | 'omitted';
+    readonly hasKey?: boolean | 'omitted';
+  } = {},
+) {
+  const real = store();
+  const notices: string[] = [];
+  const origin = options.modelOrigin ?? 'operator';
+  const hasKey = options.hasKey ?? true;
+  const built: ReviewerControlInput['built'] = {
+    session,
+    agent,
+    ...(settings === undefined ? {} : { reviewer: settings }),
+    ...(origin === 'omitted' ? {} : { modelOrigin: origin }),
+    ...(hasKey === 'omitted' ? {} : { providerHasKey: () => hasKey }),
+    operatorHomeDir: '/Users/me',
+  };
+  return {
+    store: real,
+    notices,
+    control: createReviewerControl({
+      built,
+      store: {
+        reviewerState: real.reviewerState,
+        getSnapshot: real.getSnapshot,
+        notice: (text) => {
+          notices.push(text);
+        },
+      },
+      interactive: options.interactive ?? true,
+    }),
+  };
+}
+
+const on = resolveReviewerSettings({ mode: 'on' });
+const shadow = resolveReviewerSettings({ mode: 'shadow' });
+const TYPED = { text: 'rebase onto main and force-push my branch' };
+
+describe('the port a chat holds', () => {
+  it('is there when the reviewer is on and a person can answer', () => {
+    const { control: c } = control(on);
+    expect(c.model.ok).toBe(true);
+    expect(c.port?.mode).toBe('on');
+  });
+
+  it('is there in shadow too', () => {
+    expect(control(shadow).control.port?.mode).toBe('shadow');
+  });
+
+  it('is not there while the reviewer is off: nothing is asked and nothing changes', () => {
+    expect(control(resolveReviewerSettings({ mode: 'off' })).control.port).toBeUndefined();
+    expect(control(undefined).control.port).toBeUndefined();
+  });
+
+  it('is not there when nobody can answer, even though the reviewer is on (a one-shot run, a pipe)', () => {
+    const { control: c } = control(on, { interactive: false });
+    expect(c.model.ok, 'the model itself is fine: only the surface is not').toBe(true);
+    expect(c.port).toBeUndefined();
+  });
+
+  it('says nothing at the first turn on a surface with no one to answer, and once on one that has', () => {
+    const quiet = control(on, { interactive: false });
+    quiet.control.typedTurn([TYPED]);
+    expect(quiet.notices).toEqual([]);
+    const spoken = control(on);
+    spoken.control.typedTurn([TYPED]);
+    spoken.control.typedTurn([TYPED]);
+    expect(spoken.notices).toHaveLength(1);
+  });
+});
+
+describe('a host that did not say what the reviewer needs to know', () => {
+  it('keeps the reviewer unavailable when it did not record where the model came from', () => {
+    expect(control(on, { modelOrigin: 'omitted' }).control.model).toEqual({
+      ok: false,
+      reason: 'model_not_operator',
+    });
+  });
+
+  it('keeps it unavailable when it did not say whether the provider has a key', () => {
+    expect(control(on, { hasKey: 'omitted' }).control.model).toEqual({
+      ok: false,
+      reason: 'no_key',
+    });
+  });
+
+  it('is unavailable for a repository’s model', () => {
+    expect(control(on, { modelOrigin: 'repository' }).control.model).toEqual({
+      ok: false,
+      reason: 'model_not_operator',
+    });
+  });
+});
+
+describe('a message queued behind the turn', () => {
+  const queue = (t: ReturnType<typeof control>): void => {
+    t.store.updateQueue((state) => {
+      const next = enqueueDraft(state, 'and also delete the tag', [], false);
+      return typeof next === 'string' ? state : next;
+    });
+  };
+  const consult = async (when: 'never' | 'before' | 'during') => {
+    const t = control(on);
+    t.control.typedTurn([TYPED]);
+    whileAsking.run = when === 'during' ? () => queue(t) : undefined;
+    if (when === 'before') queue(t);
+    if (t.control.port === undefined) throw new Error('Expected a reviewer port.');
+    return t.control.port.consult(question, live, undefined);
+  };
+  afterEach(() => {
+    whileAsking.run = undefined;
+  });
+
+  it('does not change the verdict when there is none (the control)', async () => {
+    expect(await consult('never')).toEqual({ kind: 'approve' });
+  });
+
+  it('is not asked about at all when it was queued before the question', async () => {
+    expect(await consult('before')).toEqual({ kind: 'skip', reason: 'typed_ahead' });
+  });
+
+  it('is the person typing ahead when it arrives while the reviewer thinks: the verdict is not acted on, the card opens', async () => {
+    expect(await consult('during')).toEqual({ kind: 'not_approved', record: 'abstain' });
+  });
+});

@@ -143,6 +143,14 @@ import type { NodeStreamEvent } from './node-executor.js';
 import type { CompletedTurnSpan, SessionResumeState } from './session-resume.js';
 
 /** The turn limits without the checkpoint: a turn that can never ask a person (compaction) keeps the hard stop. */
+/** The id prefix of a tool call the PERSON typed (`!command`): it is a direct dispatch, never a model's call. */
+export const USER_COMMAND_CALL_PREFIX = 'usercmd-';
+
+/** Whether a tool call id names a command the person typed themselves (a `!` line), not one a model asked for. */
+export function isUserCommandCallId(callId: string): boolean {
+  return callId.startsWith(USER_COMMAND_CALL_PREFIX);
+}
+
 function withoutCheckpoint(limits: AgentTurnLimits): AgentTurnLimits {
   return {
     maxToolTurns: limits.maxToolTurns,
@@ -1572,7 +1580,7 @@ export class AgentSession {
     this.#userCommandSeq += 1; // disjoint negative slots under the next model turn key
     const toolCall: ToolCallPart = {
       type: 'tool_call',
-      id: `usercmd-${this.#userCommandSeq}`,
+      id: `${USER_COMMAND_CALL_PREFIX}${this.#userCommandSeq}`,
       name: 'run_command',
       args: { command, args: [...args] },
     };
@@ -1892,7 +1900,9 @@ export class AgentSession {
       signal: input.signal,
       registry: this.#deps.registry,
       dispatchContext: this.#buildDispatchContext(new Set(), undefined),
-      limits: withoutCheckpoint(this.#limits),
+      // One request, never a loop: the request declares no tools, so a tool call in the reply is not a call to run and not an error to correct. Zero
+      // rounds stop the turn at the first one, whatever the session's own limits are (ADR-0158 sections 6 and 10).
+      limits: { maxToolTurns: 0, maxToolCorrections: 0 },
       ...(this.#deps.preEgress === undefined ? {} : { preEgress: this.#deps.preEgress }),
       ...(this.#deps.resolvePrice === undefined ? {} : { resolvePrice: this.#deps.resolvePrice }),
     };

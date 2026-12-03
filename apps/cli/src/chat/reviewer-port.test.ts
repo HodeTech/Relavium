@@ -1,3 +1,4 @@
+import { CommitmentDurabilityError } from '@relavium/core';
 import type { AuxiliaryRequestInput, AuxiliaryRequestResult } from '@relavium/core';
 import { resolveReviewerSettings, type ChatMode, type ReviewerSkip } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -286,8 +287,10 @@ describe.skipIf(!posix)('time', () => {
   });
 
   it('a fault of the ledger propagates, and frees the slot', async () => {
-    const t = rig(() => Promise.reject(new Error('ledger fault')));
-    await expect(t.port.consult(t.question(), t.live(), undefined)).rejects.toThrow('ledger fault');
+    const t = rig(() => Promise.reject(new CommitmentDurabilityError(new Error('ledger fault'))));
+    await expect(t.port.consult(t.question(), t.live(), undefined)).rejects.toBeInstanceOf(
+      CommitmentDurabilityError,
+    );
     expect(t.state.inFlight).toBe(false);
   });
 });

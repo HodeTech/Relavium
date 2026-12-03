@@ -7,7 +7,9 @@
  * Nothing here reads a tool result, the agent's words or repository text, and the verdict reaches no one but the hook that asked.
  */
 import {
+  CommitmentDurabilityError,
   buildReviewerFrame,
+  isLedgerDurabilityError,
   postVerdictHolds,
   readReviewerResponse,
   reviewerGate,
@@ -137,9 +139,41 @@ interface Call {
   readonly abort: () => void;
 }
 
+/** How long past `timeout_ms` the port waits for the abort to land before it stops waiting (the hard ceiling of the call). */
+const CEILING_GRACE_MS = 500;
+
+/** Whether two windows of typed words are the same words in the same order. */
+const sameWords = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((word, index) => word === b[index]);
+
+/** The one fault that is not a reviewer failure: a realized-cost write that did not become durable (ADR-0074). Everything else is a failed call. */
+const isLedgerFault = (error: unknown): boolean =>
+  isLedgerDurabilityError(error) || error instanceof CommitmentDurabilityError;
+
 /** Build the port for a chat whose `[reviewer].mode` is `on` or `shadow`. */
 export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): ReviewerPort {
   const { state, settings } = host;
+
+  /**
+   * The call's end, with a ceiling of its own. The engine entry aborts at `timeout_ms`, but a path that does not honour an abort (an adapter, a
+   * ledger wait) would hold the card back for ever; the ceiling is `timeout_ms` plus a short grace for the abort to land first, and a call that
+   * outlives it is a timeout whose late answer is dropped (ADR-0158 section 10: a hard ceiling).
+   */
+  const awaitEnd = async (call: Call): Promise<CallEnd> => {
+    let ceiling: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<CallEnd>((resolve) => {
+      ceiling = setTimeout(() => {
+        call.abort();
+        resolve({ kind: 'timeout' });
+      }, settings.timeoutMs + CEILING_GRACE_MS);
+    });
+    try {
+      // `race` keeps a handler on both sides, so a call that fails after the ceiling is not an unhandled rejection.
+      return await Promise.race([call.done, late]);
+    } finally {
+      clearTimeout(ceiling);
+    }
+  };
 
   const gate = (question: ReviewerQuestion, live: ReviewerLive) => {
     const reading = commandReviewFacts(
@@ -262,15 +296,19 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
     if (decision.kind === 'skip') return decision;
     const frame = frameFor(question, decision.stop);
     if (frame === undefined) return { kind: 'skip', reason: 'not_ready' };
+    const shown = state.window();
     const call = start(frame.message, frame.token, frame.blocks, signal);
     if (call === undefined) return { kind: 'skip', reason: 'busy' };
     let end: CallEnd;
     try {
-      end = await call.done;
+      end = await awaitEnd(call);
     } catch (error) {
-      // A fault of the money ledger is not a reviewer failure: it propagates and the slot is freed.
-      state.releaseCall();
-      throw error;
+      // A fault of the money ledger is not a reviewer failure: it propagates and the slot is freed. Any other exception is a failed call: the card.
+      if (isLedgerFault(error)) {
+        state.releaseCall();
+        throw error;
+      }
+      end = { kind: 'error' };
     }
     if (end.kind === 'budget') {
       state.refundCall();
@@ -303,6 +341,8 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
         turnApprovals: state.turnApprovals,
         approvalsPerTurn: REVIEWER_BOUNDS.approvalsPerTurn,
         callEnded: false,
+        typedAheadQueued: host.typedAheadQueued(),
+        windowUnchanged: sameWords(state.window(), shown),
       },
       question.argv,
     );
@@ -323,7 +363,7 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
     if (call === undefined) return undefined;
     let cancelled = false;
     let seen: 'shadow_approve' | 'shadow_abstain' | undefined;
-    void call.done
+    void awaitEnd(call)
       .then((end) => {
         if (end.kind === 'cancelled' || end.kind === 'budget') {
           if (end.kind === 'budget') state.refundCall();

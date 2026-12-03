@@ -9,7 +9,7 @@ import type {
   ToolApprovalLiveContext,
   ToolLiveObserver,
 } from '@relavium/core';
-import { receiptLabel } from '@relavium/core';
+import { isUserCommandCallId, receiptLabel } from '@relavium/core';
 import {
   CHAT_MODES,
   quoteCommandLine,
@@ -725,6 +725,8 @@ function askReviewer(
     !actsAlone(trace, deps) ||
     deps.canAsk === false ||
     live?.preview.kind === 'saved-result' ||
+    // A command the person typed themselves (`!`) is theirs already: their words are not put to a second model about it (ADR-0158 section 2).
+    (live !== undefined && isUserCommandCallId(live.callId)) ||
     classification.stop === undefined ||
     // Admin rights are never put to the reviewer (ADR-0158 section 3): the port's gate says so too, and this is the first of the two.
     classification.stop === 'privilege' ||
@@ -752,6 +754,7 @@ function askReviewer(
     },
   };
   const state = {
+    // The mode of the turn: a turn's policy is taken once and a mode change applies from the next turn, so this is the mode the decision is made in.
     chatMode: () => trace.mode,
     acceptanceCurrent: () => deps.autoAccepted(),
     argv: () => commandArgv(request) ?? [],

@@ -351,3 +351,17 @@ it('keeps the acknowledged instruction identity through clock ticks and refuses 
   }
   await expect(answer).rejects.toMatchObject({ name: 'AbortError' });
 });
+
+it('an answer at the consent card is the person’s last word: what they typed before it is spent for the reviewer', async () => {
+  const f = mount(80, 24, false);
+  f.store.reviewerState.beginTurn(['force-push my branch']);
+  expect(f.store.reviewerState.window()).toEqual(['force-push my branch']);
+  const answer = f.request([question('Read the fixture.')]);
+  void answer.catch(() => undefined);
+  await vi.waitFor(() => expect(f.text()).toContain('Files give advice'));
+  await f.settle();
+  await f.press(CTRL_N);
+  await vi.waitFor(() => expect(f.store.getSnapshot().instructionConsent).toBeUndefined());
+  expect(await answer).toBe('skip');
+  expect(f.store.reviewerState.window()).toEqual([]);
+});

@@ -1701,6 +1701,8 @@ export function createChatStore(
         pendingQuestion = {
           resolve: (answer) => {
             signal?.removeEventListener('abort', onAbort);
+            // The person answered or skipped a question: whatever they typed before it may no longer be what they want (ADR-0158 section 3).
+            reviewerState.personSpoke();
             resolve(answer);
           },
           reject: (reason) => {
@@ -1815,6 +1817,8 @@ export function createChatStore(
         pendingInstruction = {
           resolve: (answer) => {
             signal.removeEventListener('abort', abort);
+            // A person's answer at a card is their last word, an approval or a skip alike.
+            reviewerState.personSpoke();
             resolve(answer);
           },
           reject: (cause) => {

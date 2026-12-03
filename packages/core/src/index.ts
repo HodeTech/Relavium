@@ -323,6 +323,8 @@ export {
   // Context compaction (ADR-0062): the auto-compaction default threshold + the summariser system prompt.
   DEFAULT_COMPACT_THRESHOLD,
   SessionStateError,
+  // The id scheme of a command the person typed (`!`): the reviewer is never asked about one (ADR-0158 section 2).
+  isUserCommandCallId,
 } from './engine/agent-session.js';
 export type {
   SessionDeps,
@@ -517,6 +519,9 @@ export type {
 
 export {
   MoneyDurability,
+  // A realized-cost ledger write that did not become durable: a host that makes a side request (the reviewer's) must tell it from an ordinary failure,
+  // because it is the one fault that propagates (ADR-0074, ADR-0158 section 7).
+  isLedgerDurabilityError,
   type TurnMoneyPort,
   type SettledAttemptDraft,
   type PendingUsageDraft,

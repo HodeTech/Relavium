@@ -176,6 +176,8 @@ describe('the re-check after the verdict', () => {
     turnAbstained: false,
     turnApprovals: 0,
     approvalsPerTurn: REVIEWER_BOUNDS.approvalsPerTurn,
+    typedAheadQueued: false,
+    windowUnchanged: true,
     ...over,
   });
   it('lets an unchanged approval stand', () => expect(postVerdictHolds(now(), judged)).toBe(true));
@@ -189,6 +191,8 @@ describe('the re-check after the verdict', () => {
     ['the person rejected a card in this turn meanwhile', { turnRejected: true }],
     ['the reviewer abstained in this turn meanwhile', { turnAbstained: true }],
     ['the turn’s cap was reached meanwhile', { turnApprovals: 3 }],
+    ['the person queued a message while the reviewer thought', { typedAheadQueued: true }],
+    ['the words it was shown are no longer the person’s words', { windowUnchanged: false }],
   ])('turns the approval into the ordinary card when %s', (_name, over) => {
     expect(postVerdictHolds(now(over), judged)).toBe(false);
   });

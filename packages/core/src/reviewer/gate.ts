@@ -103,12 +103,17 @@ export interface PostVerdictFacts {
   readonly approvalsPerTurn: number;
   /** The call's timeout or cancellation fired before the verdict arrived. */
   readonly callEnded: boolean;
+  /** A message the person typed ahead is queued behind this turn NOW: the call took seconds, and the person may have written "wait" meanwhile. */
+  readonly typedAheadQueued: boolean;
+  /** The typed words the reviewer would be shown now are the ones it was shown (a window that changed during the call was not judged). */
+  readonly windowUnchanged: boolean;
 }
 
 /**
  * Whether an approval may stand: the mode is still `auto`, the acceptance is still current, the argv object is the one judged, the turn was not
- * aborted, the call did not time out, and conditions 3 and 6 still hold. `judged` is the argv object sent to the reviewer: identity, not equality,
- * so a rebuilt argv is a different command.
+ * aborted, the call did not time out, conditions 3 and 6 still hold, and the person has typed nothing ahead and spent no words since the question
+ * (condition 5 is read again: a verdict is only as good as the words it was given). `judged` is the argv object sent to the reviewer: identity, not
+ * equality, so a rebuilt argv is a different command.
  */
 export function postVerdictHolds(now: PostVerdictFacts, judged: readonly string[]): boolean {
   return (
@@ -121,6 +126,8 @@ export function postVerdictHolds(now: PostVerdictFacts, judged: readonly string[
     !now.argvDenied &&
     !now.turnRejected &&
     !now.turnAbstained &&
-    now.turnApprovals < now.approvalsPerTurn
+    now.turnApprovals < now.approvalsPerTurn &&
+    !now.typedAheadQueued &&
+    now.windowUnchanged
   );
 }

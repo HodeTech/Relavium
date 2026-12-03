@@ -15,6 +15,7 @@ export type FitReason =
   | 'program'
   | 'free_text'
   | 'remote'
+  | 'retarget'
   | 'dotdot'
   | 'sanitiser'
   | 'removed_not_named';
@@ -91,6 +92,35 @@ function isFreeTextOption(element: string, program: string): boolean {
   return element.includes('config:set');
 }
 
+/**
+ * The only `--name=value` option a reviewed command may carry. Every other attached value is somewhere a sentence, a program or an address can hide
+ * (`--push-option=`, `--receive-pack=`, `--exec=`, `--registry=`, `--repo=`, and every abbreviation of them): not fit, so the person sees the card.
+ */
+const ATTACHED_VALUE_OPTIONS: ReadonlySet<string> = new Set(['force-with-lease']);
+
+/** A word that gives an address or an alternate transport (`https://host/x`, `ext::cmd`), in any position. */
+const ADDRESS = /:\/\/|::/u;
+/** A `NAME=value` word: an environment assignment in front of a program (`GIT_SSH_COMMAND=...`). */
+const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
+const ATTACHED_VALUE = /^--([A-Za-z][A-Za-z0-9-]*)=/u;
+
+/**
+ * Whether a command can be pointed somewhere else than its words say, so the reviewer would judge a command that does not run as shown: an
+ * environment assignment in front of it, an address or an alternate transport anywhere in it, an attached option value that is not listed, or a
+ * `git` option in front of the verb (`-c key=value`, `-C dir`, `--git-dir`, `--exec-path`). A host rule on shape, never a judgement of intent.
+ */
+function retargets(argv: readonly string[], layer: readonly string[]): boolean {
+  const reaching = (words: readonly string[]): boolean =>
+    words.some((word) => {
+      if (ENV_ASSIGNMENT.test(word) || ADDRESS.test(word)) return true;
+      const attached = ATTACHED_VALUE.exec(word)?.[1];
+      return attached !== undefined && !ATTACHED_VALUE_OPTIONS.has(attached);
+    });
+  const globalOption = (words: readonly string[]): boolean =>
+    words[0]?.toLowerCase() === 'git' && (words[1] ?? '').startsWith('-');
+  return reaching(argv) || reaching(layer) || globalOption(argv) || globalOption(layer);
+}
+
 function hasDotDotSegment(element: string): boolean {
   return element.split(/[/\\]/u).includes('..');
 }
@@ -118,6 +148,8 @@ function endsOperand(rest: string): boolean {
   const first = rest[0] ?? '';
   if (/[A-Za-z0-9_-]/u.test(first)) return false;
   if (first === '.' && /[A-Za-z0-9_-]/u.test(rest[1] ?? '')) return false;
+  // A path separator that goes on (`/var/data/x/old` after `/var/data/x`) means the person named something inside it, not the operand itself.
+  if ((first === '/' || first === '\\') && /[A-Za-z0-9._~-]/u.test(rest[1] ?? '')) return false;
   return true;
 }
 
@@ -183,6 +215,7 @@ export function isFitToJudge(input: FitInput): FitVerdict {
     return { fit: false, reason: 'free_text' };
   if (!remoteIsBare(input.stopLayer) || !remoteIsBare(argv))
     return { fit: false, reason: 'remote' };
+  if (retargets(argv, input.stopLayer)) return { fit: false, reason: 'retarget' };
   if (argv.some(hasDotDotSegment)) return { fit: false, reason: 'dotdot' };
   if (argv.some((element) => sanitizeModelBoundText(element).findings.length > 0))
     return { fit: false, reason: 'sanitiser' };

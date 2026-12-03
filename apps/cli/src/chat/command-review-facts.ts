@@ -46,6 +46,30 @@ const SYSTEM_DIRECTORIES: ReadonlySet<string> = new Set([
   'c:\\programdata',
 ]);
 
+/** The machine's own trees: a removal of anything AT or BELOW one of these is not put to the reviewer, whatever the person typed (ADR-0158 section 2). */
+const SYSTEM_TREES: readonly string[] = [
+  '/etc',
+  '/usr',
+  '/bin',
+  '/sbin',
+  '/boot',
+  '/lib',
+  '/lib64',
+  '/dev',
+  '/proc',
+  '/sys',
+  '/root',
+  '/system',
+  '/library',
+  '/private/etc',
+  '/var/lib',
+  '/var/log',
+  'c:\\windows',
+  'c:\\program files',
+  'c:\\program files (x86)',
+  'c:\\programdata',
+];
+
 function within(root: string, path: string): boolean {
   const rel = relative(root, path);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
@@ -71,7 +95,9 @@ function removesTooMuch(operand: string, facts: StopFacts, home: string | undefi
   if (roots.some((root) => within(absolute, root))) return true;
   if (home !== undefined && within(absolute, resolve(home))) return true;
   if (isTopLevel(absolute)) return true;
-  if (SYSTEM_DIRECTORIES.has(absolute.toLowerCase())) return true;
+  const lowered = absolute.toLowerCase();
+  if (SYSTEM_DIRECTORIES.has(lowered)) return true;
+  if (SYSTEM_TREES.some((tree) => within(tree, lowered))) return true;
   return temporaryRoots(facts).some((root) => relative(root, absolute) === '');
 }
 
