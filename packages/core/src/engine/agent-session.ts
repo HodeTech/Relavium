@@ -215,18 +215,20 @@ export interface AuxiliaryRequestInput {
  * The closed result of an auxiliary request. `budget` is a refusal before any egress and `busy` means another auxiliary call of this session is in
  * flight (never started beside it). Nothing here carries a provider message: `failed` has a secret-free reason.
  */
+type AuxiliaryUsage = { readonly input: number; readonly output: number };
+
 export type AuxiliaryRequestResult =
   | {
       readonly kind: 'completed';
       readonly stopReason: string;
       readonly content: readonly ContentPart[];
       readonly text: string;
-      readonly usage: { readonly input: number; readonly output: number };
+      readonly usage: AuxiliaryUsage;
     }
   | { readonly kind: 'budget' }
   | { readonly kind: 'busy' }
-  | { readonly kind: 'cancelled' }
-  | { readonly kind: 'failed'; readonly message: string };
+  | { readonly kind: 'cancelled'; readonly usage?: AuxiliaryUsage }
+  | { readonly kind: 'failed'; readonly message: string; readonly usage?: AuxiliaryUsage };
 
 /**
  * The classified result of a {@link AgentSession.compact} (ADR-0062). `compacted` carries inspectable
@@ -1890,6 +1892,7 @@ export class AgentSession {
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
       nodeId: this.#agentRef,
       maxTokens: input.maxOutputTokens,
+      singleResponse: true,
       ...(input.temperature === undefined ? {} : { temperature: input.temperature }),
       ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
       // Only the cost reaches the session's accounting; nothing else a request emits is forwarded.
@@ -1922,7 +1925,13 @@ export class AgentSession {
           usage: result.usage,
         };
       }
-      return classifyAuxiliaryFailure(outcome.error, input.signal);
+      const result = classifyAuxiliaryFailure(outcome.error, input.signal);
+      if (
+        (result.kind === 'failed' || result.kind === 'cancelled') &&
+        (outcome.usage.input > 0 || outcome.usage.output > 0)
+      )
+        return { ...result, usage: outcome.usage };
+      return result;
     } finally {
       this.#auxiliaryInFlight = false;
     }

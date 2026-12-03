@@ -96,10 +96,7 @@ export function isEchoOfFrame(reply: string, token: string, blocks: readonly str
   const run = REVIEWER_BOUNDS.echoRun;
   if (reply.length < run) return false;
   const haystack = blocks.join('\n');
-  // A reply longer than the bound is invalid whatever it echoes (`parseReviewerReply`), so only the part an answer could occupy is scanned: the
-  // scan is `reply x haystack`, and a provider that ignores its token limit must not be able to hold the event loop with it.
-  const scanned = Math.min(reply.length, REVIEWER_BOUNDS.replyBytes + run);
-  for (let start = 0; start + run <= scanned; start += 1) {
+  for (let start = 0; start + run <= reply.length; start += 1) {
     if (haystack.includes(reply.slice(start, start + run))) return true;
   }
   return false;
@@ -139,6 +136,7 @@ export function readReviewerResponse(
 ): ReviewerParse {
   const text = extractReplyText(response);
   if (text === undefined) return { kind: 'invalid', reason: 'response' };
+  if (text.length > REVIEWER_BOUNDS.replyBytes) return { kind: 'invalid', reason: 'size' };
   if (isEchoOfFrame(text, token, blocks)) return { kind: 'invalid', reason: 'echo' };
   return parseReviewerReply(text);
 }

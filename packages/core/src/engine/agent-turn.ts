@@ -290,6 +290,8 @@ export interface AgentTurnParams {
   /** Per-turn generation knobs (node-over-agent precedence is resolved by the caller). */
   readonly temperature?: number;
   readonly maxTokens?: number;
+  /** Preserve provider content parts for a tool-free, terminal auxiliary response. */
+  readonly singleResponse?: true;
   /** Same frozen uncapped fallback supplied to context measurement and the governor. */
   readonly maxTokensEstimate?: number;
   /** Exact request returned by prepareAgentTurnRequest, reused with only the live signal overlaid. */
@@ -833,7 +835,8 @@ async function streamOneTurn(
 }
 
 /**
- * Run one **inline media-out** turn via the chain's existing non-streaming `generate()` (1.AG/[ADR-0046]):
+ * Run a single-response turn via the chain's non-streaming `generate()`, preserving provider content parts.
+ * For inline media-out (1.AG/[ADR-0046]),
  * a `media_surface: 'chat'` model emitting media IN the turn (Gemini `responseModalities`, OpenAI inline
  * audio). The settled `LlmResult.content` carries in-flight base64 `media` parts; the engine de-inlines
  * them to `media://` handles at `node:completed.output` (the 1.AF `#emitDurable` choke point). It is
@@ -2766,7 +2769,10 @@ async function driveAgentTurn(
     // `generate()` (the chain's existing non-streaming path) — terminal, NO tool loop (a media turn is the
     // agent's final artifact and `generate()` is one round-trip). Its sole budget gate is the chain's true
     // per-attempt `preAttempt`, which retains the admission through the matching attempt record.
-    if (firstRequest.outputModalities?.some((modality) => modality !== 'text') === true) {
+    if (
+      params.singleResponse === true ||
+      firstRequest.outputModalities?.some((modality) => modality !== 'text') === true
+    ) {
       throwIfAborted(params.signal);
       const turn = await generateOneTurn(
         chain,
@@ -2786,7 +2792,9 @@ async function driveAgentTurn(
         // `provider_unavailable`, exactly as the stream path's `tool_use`-stop-with-nothing-runnable guard does.
         throw new AgentTurnError(
           'provider_unavailable',
-          'a media-output turn signalled a tool_use stop but cannot run a tool round (ADR-0046)',
+          params.singleResponse === true
+            ? 'an auxiliary request signalled a tool_use stop'
+            : 'a media-output turn signalled a tool_use stop but cannot run a tool round (ADR-0046)',
           false,
         );
       }

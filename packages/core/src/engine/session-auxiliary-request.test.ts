@@ -8,6 +8,7 @@ import {
   type CapabilityFlags,
   type LlmProvider,
   type LlmRequest,
+  type LlmResult,
   type ProviderId,
   type StreamChunk,
 } from '@relavium/llm';
@@ -15,6 +16,7 @@ import { AgentSchema, SessionContextSchema, type Agent } from '@relavium/shared'
 import { describe, expect, it, vi } from 'vitest';
 
 import { REVIEWER_SYSTEM_PROMPT } from '../reviewer/prompt.js';
+import { readReviewerResponse } from '../reviewer/parser.js';
 import { createAbortController } from './execution-host.js';
 import { AgentSession, type SessionDeps, type SessionStreamEvent } from './agent-session.js';
 import { BudgetPauseError } from './budget-governor.js';
@@ -37,14 +39,11 @@ const CAPS: CapabilityFlags = {
 };
 
 const REPLY = '{"verdict":"abstain","code":"not_requested"}';
-const answer = (text: string): StreamChunk[] => [
-  { type: 'text_delta', text },
-  {
-    type: 'stop',
-    stopReason: 'stop',
-    usage: { kind: 'complete', usage: { inputTokens: 700, outputTokens: 20 } },
-  },
-];
+const answer = (...parts: string[]): LlmResult => ({
+  content: parts.map((text) => ({ type: 'text', text })),
+  stopReason: 'stop',
+  usage: { kind: 'complete', usage: { inputTokens: 700, outputTokens: 20 } },
+});
 
 async function* streamOf(chunks: readonly StreamChunk[]): AsyncGenerator<StreamChunk> {
   await Promise.resolve();
@@ -73,7 +72,7 @@ interface Rig {
 }
 
 function rig(
-  scripts: readonly (readonly StreamChunk[] | Error)[],
+  scripts: readonly (LlmResult | Error)[],
   overrides: Partial<SessionDeps> = {},
   registry: ToolRegistry = noToolRegistry,
 ): Rig {
@@ -83,16 +82,15 @@ function rig(
   const providerFor = (id: ProviderId): LlmProvider => ({
     id,
     supports: CAPS,
-    generate: () => {
-      throw new Error('unused');
-    },
-    stream: (request) => {
+    generate: (request) => {
       requests.push({ provider: id, request });
-      const script = scripts[calls++] ?? [];
-      if (script instanceof Error) {
-        return { [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(script) }) };
-      }
-      return streamOf(script);
+      const script = scripts[calls++];
+      if (script === undefined) return Promise.reject(new Error('unexpected generate call'));
+      if (script instanceof Error) return Promise.reject(script);
+      return Promise.resolve(script);
+    },
+    stream: () => {
+      throw new Error('auxiliary calls must preserve response parts');
     },
   });
   const deps: SessionDeps = {
@@ -146,6 +144,20 @@ describe('the auxiliary request', () => {
       text: REPLY,
       usage: { input: 700, output: 20 },
     });
+  });
+
+  it('preserves separate text parts so a verdict split across parts is invalid', async () => {
+    const { session } = rig([answer(REPLY.slice(0, 10), REPLY.slice(10))]);
+    session.start();
+    const result = await session.runAuxiliaryRequest(input());
+    expect(result.kind).toBe('completed');
+    if (result.kind === 'completed') {
+      expect(result.content).toHaveLength(2);
+      expect(readReviewerResponse(result, 'token', [])).toEqual({
+        kind: 'invalid',
+        reason: 'response',
+      });
+    }
   });
 
   it('sends the authored prompt, one user message, no tools, the given model and bounds, on the session’s provider', async () => {
@@ -316,23 +328,17 @@ describe('the auxiliary request', () => {
     const providers: LlmProvider = {
       id: 'anthropic',
       supports: CAPS,
-      generate: () => {
-        throw new Error('unused');
-      },
-      stream: (request) =>
-        streamOf(
-          request.system === REVIEWER_SYSTEM_PROMPT
-            ? answer(REPLY)
-            : [
-                { type: 'tool_call_start', id: 'c1', name: 'echo' },
-                { type: 'tool_call_end', id: 'c1' },
-                {
-                  type: 'stop',
-                  stopReason: 'tool_use',
-                  usage: { kind: 'complete', usage: { inputTokens: 4, outputTokens: 2 } },
-                },
-              ],
-        ),
+      generate: () => Promise.resolve(answer(REPLY)),
+      stream: () =>
+        streamOf([
+          { type: 'tool_call_start', id: 'c1', name: 'echo' },
+          { type: 'tool_call_end', id: 'c1' },
+          {
+            type: 'stop',
+            stopReason: 'tool_use',
+            usage: { kind: 'complete', usage: { inputTokens: 4, outputTokens: 2 } },
+          },
+        ]),
     };
     const events: SessionStreamEvent[] = [];
     const session = new AgentSession({
@@ -392,16 +398,11 @@ describe('the auxiliary request is one request, priced, and refused when the ses
   });
 
   it('a reply that asks for a tool is not run and not corrected: one provider call, and no verdict to read', async () => {
-    const asksForATool: StreamChunk[] = [
-      { type: 'tool_call_start', id: 'c1', name: 'not_a_tool' },
-      { type: 'tool_call_delta', id: 'c1', argsJsonDelta: '{}' },
-      { type: 'tool_call_end', id: 'c1' },
-      {
-        type: 'stop',
-        stopReason: 'tool_use',
-        usage: { kind: 'complete', usage: { inputTokens: 4, outputTokens: 2 } },
-      },
-    ];
+    const asksForATool: LlmResult = {
+      content: [{ type: 'tool_call', id: 'c1', name: 'not_a_tool', args: {} }],
+      stopReason: 'tool_use',
+      usage: { kind: 'complete', usage: { inputTokens: 4, outputTokens: 2 } },
+    };
     // A registry that answers the unknown name the way the real one does: a correctable error, which a turn would feed back and ask again.
     const registry: ToolRegistry = {
       has: () => false,
@@ -416,7 +417,7 @@ describe('the auxiliary request is one request, priced, and refused when the ses
     session.start();
     const result = await session.runAuxiliaryRequest(input());
     expect(calls(), 'the unknown tool is not an error to correct and retry').toBe(1);
-    expect(result.kind).not.toBe('completed');
+    expect(result).toMatchObject({ kind: 'failed', usage: { input: 4, output: 2 } });
   });
 
   it('prices the call with the session’s price overlay: the cost event of a priced model is not zero', async () => {
