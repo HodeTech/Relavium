@@ -36,7 +36,7 @@ const profile = `(version 1)
 (allow process-exec* (literal "${shell}") (literal "${awk}") (literal "${noOutputCommand}"))
 (allow file-read-data (literal "/") (literal "/dev/null"))
 (allow file-read* (literal "${shell}") (literal "${awk}") (literal "${noOutputCommand}") (subpath (param "VIEW")))
-(allow file-write* (literal (param "OUTPUT")))
+(allow file-write-create file-write-data (literal (param "OUTPUT")))
 (deny file-link network*)`;
 
 interface Fixture {
@@ -50,6 +50,8 @@ interface Fixture {
   readonly signal: AbortSignal;
   readonly verifyImage: () => void;
   readonly verifyInputs: (entries: number) => void;
+  readonly verifyOutputMetadata: (fd: number) => void;
+  readonly addTestAttribute: (path: string) => void;
   readonly verifySignature: (path: string, identifier: string) => void;
 }
 
@@ -87,17 +89,21 @@ function systemBindings(fixture: Fixture): () => void {
 async function readOutput(
   path: string,
   device: bigint,
+  boundIdentity?: string,
+  verifyMetadata?: (fd: number) => void,
 ): Promise<{ content: string; version: string }> {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const before = await handle.stat({ bigint: true });
     expect(before.isFile() && before.dev === device && before.nlink === 1n).toBe(true);
+    if (boundIdentity !== undefined) expect(stamp(before, true)).toBe(boundIdentity);
     const expected = Buffer.from(contents);
     expect(before.size).toBe(BigInt(expected.length));
     const actual = Buffer.alloc(expected.length + 1);
     const { bytesRead } = await handle.read(actual, 0, actual.length, 0);
     expect(bytesRead).toBe(expected.length);
     expect(actual.subarray(0, bytesRead)).toEqual(expected);
+    verifyMetadata?.(handle.fd);
     expect(stamp(await handle.stat({ bigint: true }))).toBe(stamp(before));
     expect(stamp(await lstat(path, { bigint: true }))).toBe(stamp(before));
     return { content: actual.toString('utf8', 0, bytesRead), version: stamp(before) };
@@ -157,6 +163,8 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
     'before-launch',
     'replacement-input-change',
     'after-launch',
+    'replacement-output-changed',
+    'output-metadata-changed',
     'destination-conflict',
     'benchmark',
   ] as const) {
@@ -166,6 +174,7 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
     const replaces =
       scenario === 'replace' ||
       scenario === 'replacement-input-change' ||
+      scenario === 'replacement-output-changed' ||
       scenario === 'destination-conflict';
     const succeeds = scenario === 'create' || scenario === 'replace';
     if (replaces) {
@@ -177,6 +186,7 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
     let leased = false;
     let publicationMs: number | undefined;
     const staleDestination = vi.fn();
+    const rejectedOutputMetadata = vi.fn();
     const cleanup = vi.fn(() => {
       leased = false;
       return Promise.resolve();
@@ -201,7 +211,7 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
         join(view, 'input.txt'),
       ];
       if (replaces) paths.push(target, output);
-      const inputs: { path: string; handle: FileHandle; version: string }[] = [];
+      const inputs: { path: string; handle: FileHandle; version: string; binding: string }[] = [];
       const handles: FileHandle[] = [];
       try {
         // Keep the admitted leaves open until the process host acknowledges cleanup.
@@ -212,7 +222,7 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
           );
           handles.push(handle);
           const info = fstatSync(handle.fd, { bigint: true });
-          inputs.push({ path, handle, version: stamp(info) });
+          inputs.push({ path, handle, version: stamp(info), binding: stamp(info, true) });
           expect(info.isFile() && info.dev === device && info.nlink === 1n).toBe(true);
         }
         const verify = (commandFinished = false) => {
@@ -220,10 +230,17 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
           fixture.verifyImage();
           verifyRuntime();
           verifyRoots();
-          for (const { path, handle, version } of inputs) {
-            if (commandFinished && path === output) continue;
-            expect(stamp(fstatSync(handle.fd, { bigint: true }))).toBe(version);
-            expect(stamp(lstatSync(path, { bigint: true }))).toBe(version);
+          for (const { path, handle, version, binding } of inputs) {
+            const held = fstatSync(handle.fd, { bigint: true });
+            const named = lstatSync(path, { bigint: true });
+            if (commandFinished && path === output) {
+              expect(held.nlink).toBe(1n);
+              expect(stamp(held, true)).toBe(binding);
+              expect(stamp(named)).toBe(stamp(held));
+            } else {
+              expect(stamp(held)).toBe(version);
+              expect(stamp(named)).toBe(version);
+            }
           }
         };
         leased = true;
@@ -266,10 +283,32 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
             expect(mode).toBe('publish');
             // This test injects an ordinary project edit after the actual child has finished.
             if (scenario === 'after-launch') await writeFile(sourceControl, edited);
+            const priorOutput = inputs.find((input) => input.path === output);
+            if (scenario === 'replacement-output-changed') {
+              const written = await readOutput(output, device, priorOutput?.binding);
+              await unlink(output);
+              await writeFile(output, written.content, { flag: 'wx', mode: 0o600 });
+            }
+            if (scenario === 'output-metadata-changed') fixture.addTestAttribute(output);
             verify(true);
             verifyNames(replaces, !benchmark);
             if (benchmark) return;
-            const { content, version } = await readOutput(output, device);
+            const { content, version } = await readOutput(
+              output,
+              device,
+              priorOutput?.binding,
+              (fd) => {
+                try {
+                  fixture.verifyOutputMetadata(fd);
+                } catch (error) {
+                  if (scenario === 'output-metadata-changed') {
+                    expect(error).toMatchObject({ status: 1, stderr: 'metadata-unsupported\n' });
+                    rejectedOutputMetadata();
+                  }
+                  throw error;
+                }
+              },
+            );
             const prepared = await prepareWrite(
               { kind: 'write', path: target, content },
               publishSignal,
@@ -376,6 +415,7 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
     if (scenario === 'before-launch' || scenario === 'replacement-input-change') {
       await expect(result).rejects.toMatchObject({ reason: 'confinement_start_failed' });
       expect(publishObserved).not.toHaveBeenCalled();
+      expect(confinement.peek()).toEqual({ kind: 'unavailable', reason: 'workspace-protection' });
       if (scenario === 'replacement-input-change') {
         expect(await readFile(output, 'utf8')).toBe(edited);
         expect(await readFile(target, 'utf8')).toBe(original);
@@ -391,6 +431,7 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
         await readOutputAfterResult(result, succeeds, output, device, fixture.expectedInput),
       ).toBe(contents);
       expect(publishObserved).toHaveBeenCalledOnce();
+      expect(confinement.peek()).toBe(active);
       await unlink(output);
     }
     if (succeeds) {
@@ -407,7 +448,12 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
         expect(staleDestination).toHaveBeenCalledOnce();
         expect(await readFile(target, 'utf8')).toBe(edited);
         await unlink(target);
+      } else if (scenario === 'replacement-output-changed') {
+        expect(await readFile(target, 'utf8')).toBe(original);
+        await unlink(target);
       } else {
+        if (scenario === 'output-metadata-changed')
+          expect(rejectedOutputMetadata).toHaveBeenCalledOnce();
         await expect(lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
       }
     }

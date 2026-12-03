@@ -1,7 +1,8 @@
 /*
  * ADR-0177 disposable input control. The test supplies the image mount and a
- * separate synthetic host directory as fd 3 and fd 4. This helper only reads
- * the fixed checkout and view directly beneath the supplied mount.
+ * separate synthetic host directory as fd 3 and fd 4. This helper reads
+ * the fixed checkout and view directly beneath the supplied mount. The
+ * output check reads metadata from the supplied output descriptor (fd 5).
  */
 #include <dirent.h>
 #include <errno.h>
@@ -364,7 +365,8 @@ static double validate_benchmark(struct benchmark *inputs, int source, int view)
 int main(int argc, char **argv) {
     const bool wait_for_edit = argc == 2 && strcmp(argv[1], "check-after-edit") == 0;
     const bool measure = wait_for_edit || (argc == 2 && strcmp(argv[1], "benchmark") == 0);
-    require(argc == 1 || measure, "arguments");
+    const bool check_output = argc == 2 && strcmp(argv[1], "check-output") == 0;
+    require(argc == 1 || measure || check_output, "arguments");
     int mount = 3, host = 4;
     struct stat mounted = read_stat(mount);
     struct stat protected = read_stat(host);
@@ -377,6 +379,18 @@ int main(int argc, char **argv) {
     require(mounted.st_dev != protected.st_dev &&
         memcmp(&mfs.f_fsid, &hfs.f_fsid, sizeof(mfs.f_fsid)) != 0, "filesystem-separation");
     verify_metadata_capability(mount);
+    if (check_output) {
+        struct stat before = read_stat(5);
+        require(S_ISREG(before.st_mode) && before.st_dev == mounted.st_dev &&
+            before.st_nlink == 1 && before.st_uid == geteuid() && before.st_flags == 0 &&
+            !(before.st_mode & 07022) && before.st_size > 0 && before.st_size <= 65536,
+            "output-metadata");
+        read_metadata(5);
+        struct stat after = read_stat(5);
+        require(same_stat(&before, &after), "output-changed");
+        puts("{\"ordinary\":true}");
+        return 0;
+    }
 
     struct stat checkout = entry_stat(mount, "checkout");
     struct stat view = entry_stat(mount, "view");

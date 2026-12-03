@@ -385,7 +385,11 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           home,
           constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
         );
-        const inspectInputs = (hostFd: number, args: readonly string[]): unknown =>
+        const inspectInputs = (
+          hostFd: number,
+          args: readonly string[],
+          outputFd?: number,
+        ): unknown =>
           JSON.parse(
             execFileSync(admissionProbe, args, {
               cwd: root,
@@ -393,7 +397,14 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               encoding: 'utf8',
               timeout: 5_000,
               maxBuffer: 1024,
-              stdio: ['ignore', 'pipe', 'pipe', mountHandle.fd, hostFd],
+              stdio: [
+                'ignore',
+                'pipe',
+                'pipe',
+                mountHandle.fd,
+                hostFd,
+                ...(outputFd === undefined ? [] : [outputFd]),
+              ],
             }),
           );
         const admit = (hostFd = host.fd) => admissionResult.parse(inspectInputs(hostFd, []));
@@ -434,6 +445,12 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             },
             verifyInputs: (entries) => {
               expect(admit()).toMatchObject({ entries });
+            },
+            verifyOutputMetadata: (fd) => {
+              expect(inspectInputs(host.fd, ['check-output'], fd)).toEqual({ ordinary: true });
+            },
+            addTestAttribute: (path) => {
+              run('/usr/bin/xattr', ['-w', 'user.relavium-fixture', 'ordinary test', path]);
             },
             verifySignature: (path, identifier) => {
               run('/usr/bin/codesign', [
