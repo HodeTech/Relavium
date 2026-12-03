@@ -1066,6 +1066,8 @@ async function chatCommandBody(
           startingMode: start.startingMode,
           ...askUserOption(askPort, interactive),
           operatorHomeDir: homeDir,
+          operatorConfigPath:
+            deps.global.configPath === undefined ? undefined : start.loaded.globalConfigPath,
           ...(workOwner === undefined ? {} : { workOwner }),
           chat: {
             ...config.chat,
@@ -1618,6 +1620,8 @@ async function chatResumeCommandBody(
           startingMode: start.startingMode,
           ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
           operatorHomeDir: homeDir,
+          operatorConfigPath:
+            deps.global.configPath === undefined ? undefined : start.loaded.globalConfigPath,
           ...(workOwner === undefined ? {} : { workOwner }),
           chat: {
             ...config.chat,
@@ -3580,6 +3584,7 @@ async function buildFreshChatWiring(
       startingMode: start.startingMode,
       ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
       operatorHomeDir: deps.homeDir,
+      operatorConfigPath: deps.configPath === undefined ? undefined : start.loaded.globalConfigPath,
       ...(workOwner === undefined ? {} : { workOwner }),
       chat: {
         ...deps.chat,
@@ -3977,6 +3982,7 @@ async function buildReseatWiring(
       startingMode: start.startingMode,
       ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
       operatorHomeDir: deps.homeDir,
+      operatorConfigPath: deps.configPath === undefined ? undefined : start.loaded.globalConfigPath,
       ...(workOwner === undefined ? {} : { workOwner }),
       chat: {
         ...deps.chat,

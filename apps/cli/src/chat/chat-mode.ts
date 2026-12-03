@@ -27,6 +27,7 @@ import type { DisplayPathRoots } from '../render/notation.js';
 import type { InstructionWriteFloor } from '../instructions/write-floor.js';
 import {
   commandCardFacts,
+  programName,
   type CommandCardFacts,
   type ConfinementEscalation,
 } from './command-facts.js';
@@ -823,7 +824,7 @@ async function askAboutCommand(
           return 'reject';
         },
         offerRelease: async (result) => {
-          const reason = confinementFailure(result);
+          const reason = confinementFailure(result, argv, confinement.mechanism);
           const turn = deps.decisionLog?.turnIndex();
           if (
             reason === undefined ||
@@ -949,6 +950,8 @@ async function askAboutCommand(
 
 function confinementFailure(
   result: ProcessResult,
+  argv: readonly string[],
+  mechanism: 'seatbelt' | 'bubblewrap',
 ): Extract<ConfinementEscalation, { phase: 'after' }>['reason'] | undefined {
   if (result.exitCode === 0) return undefined;
   const tail = [
@@ -965,6 +968,13 @@ function confinementFailure(
     /\bread-only file system\b|\b(?:write|create|mkdir|open)[^\r\n]{0,160}operation not permitted\b|\boperation not permitted,[^\r\n]{0,16}(?:write|create|mkdir|open)\b/iu.test(
       tail,
     )
+  )
+    return 'write access';
+  if (
+    mechanism === 'seatbelt' &&
+    programName(argv[0] ?? '') === 'cp' &&
+    argv[1] === '-l' &&
+    /^cp: [^\r\n]+: Operation not permitted$/mu.test(tail)
   )
     return 'write access';
   return undefined;

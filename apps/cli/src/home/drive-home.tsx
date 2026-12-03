@@ -397,6 +397,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   const homeConfinement = createSessionConfinement({
     workspace: here,
     home: homeDir,
+    operatorConfigPath: deps.global.configPath === undefined ? undefined : globalConfigPath,
     preference: config.chat.confinement,
     nativeProcesses,
     hasExtraFilesystemRoots: () => fsPolicyHasExternalRoots(fsPolicy),
@@ -1513,6 +1514,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
             operatorHomeDir: homeDir,
+            operatorConfigPath:
+              deps.global.configPath === undefined ? undefined : start.loaded.globalConfigPath,
             ...(deps.outputStoreFactory === undefined
               ? {}
               : { outputStoreFactory: deps.outputStoreFactory }),
@@ -1693,6 +1696,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
             operatorHomeDir: homeDir,
+            operatorConfigPath:
+              deps.global.configPath === undefined ? undefined : start.loaded.globalConfigPath,
             ...(deps.outputStoreFactory === undefined
               ? {}
               : { outputStoreFactory: deps.outputStoreFactory }),

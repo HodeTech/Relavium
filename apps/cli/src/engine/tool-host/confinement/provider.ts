@@ -181,6 +181,7 @@ const CREDENTIAL_FILES = [
   '.netrc',
   '.pypirc',
   '.git-credentials',
+  '.config/git/credentials',
   '.pgpass',
   '.dockercfg',
   '.terraformrc',
@@ -193,12 +194,26 @@ function operatorCredentialPath(home: string, path: string): boolean {
 }
 
 function seatbeltWorkspaceOverlapsCredentials(home: string, root: string): boolean {
-  const fold = (value: string): string => value.split('/').map(foldPathComponent).join('/');
+  const fold = (value: string): string =>
+    value.normalize('NFC').toUpperCase().toLowerCase().normalize('NFC');
   const foldedRoot = fold(root);
   return OPERATOR_CREDENTIAL_PATHS.some((name) => {
     const credentialPath = fold(join(home, name));
     return isWithinFsRoot(credentialPath, foldedRoot) || isWithinFsRoot(foldedRoot, credentialPath);
   });
+}
+
+async function seatbeltProtectsOperatorConfig(home: string, selected: string): Promise<boolean> {
+  const protectedDirectory = join(home, '.relavium');
+  if (!isWithinFsRoot(protectedDirectory, selected)) return false;
+  const parent = dirname(selected);
+  const physicalParent = await realpath(parent).catch(() => undefined);
+  if (physicalParent === undefined)
+    return parent === protectedDirectory && (await existing(parent)) === undefined;
+  if (!isWithinFsRoot(protectedDirectory, physicalParent)) return false;
+  if ((await existing(selected)) === undefined) return true;
+  const physical = await realpath(selected).catch(() => undefined);
+  return physical !== undefined && isWithinFsRoot(protectedDirectory, physical);
 }
 
 function seatbeltProfile(
@@ -209,11 +224,16 @@ function seatbeltProfile(
     (name) =>
       `(string-append "^" (regex-quote (param "WORKSPACE")) "/(.*/)?" (param "${name}") "(/|$)")`,
   );
+  const operatorPaths = OPERATOR_CREDENTIAL_PATHS.map(
+    (name) => `(subpath (string-append (param "OPERATOR_HOME") "/${name}"))`,
+  ).join(' ');
   return `
 (version 1)
 (define operator-paths
-  (regex (string-append "^" (regex-quote (param "OPERATOR_HOME"))
-                       "/(" (param "OPERATOR_CREDENTIAL_SUFFIXES") ")(/|$)")))
+  (require-any
+    ${operatorPaths}
+    (regex (string-append "^" (regex-quote (param "OPERATOR_HOME"))
+                         "/(" (param "OPERATOR_CREDENTIAL_SUFFIXES") ")(/|$)"))))
 (deny default)
 (allow file-read* process-exec* process-fork)
 (allow sysctl-read
@@ -1160,6 +1180,7 @@ export function createSessionConfinement(
   options: {
     readonly workspace: string;
     readonly home?: string | undefined;
+    readonly operatorConfigPath?: string | undefined;
     readonly preference?: 'auto' | 'off' | undefined;
     readonly onStopped?: (reason: StoppedReason) => void;
     readonly nativeProcesses?: NativeProcessController | undefined;
@@ -1492,7 +1513,12 @@ export function createSessionConfinement(
     if (root === parse(root).root || isWithinFsRoot(root, home))
       return unavailable('workspace-too-broad');
     if (
-      (process.platform === 'darwin' && seatbeltWorkspaceOverlapsCredentials(home, root)) ||
+      (process.platform === 'darwin' &&
+        (seatbeltWorkspaceOverlapsCredentials(home, root) ||
+          !(await seatbeltProtectsOperatorConfig(
+            home,
+            options.operatorConfigPath ?? join(home, '.relavium', 'config.toml'),
+          )))) ||
       (process.platform === 'linux' && operatorCredentialPath(home, root))
     )
       return unavailable('workspace-protection');

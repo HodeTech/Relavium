@@ -175,6 +175,8 @@ export interface BuildChatSessionOptions {
   readonly checkpoint?: ToolRoundLimitHook;
   /** Resolved operator home, explicitly supplied by production surfaces. */
   readonly operatorHomeDir?: string;
+  /** Resolved path when the operator selects a configuration file with --config. */
+  readonly operatorConfigPath?: string | undefined;
   /** Explicit resource factory for hermetic embeddings and tests. */
   readonly outputStoreFactory?: (homeDir: string) => Promise<SessionOutputStore | undefined>;
   /** Creation owner reserved by the surface before preparation; never persisted or reconstructed by ID. */
@@ -477,6 +479,7 @@ type SessionRuntimeOptions = Pick<
   | 'providers'
   | 'toolHost'
   | 'operatorHomeDir'
+  | 'operatorConfigPath'
   | 'fsPolicy'
   | 'nativeProcesses'
   | 'workOwner'
@@ -652,6 +655,7 @@ function buildSessionRuntime(
       : createSessionConfinement({
           workspace: context.workingDir,
           home: opts.operatorHomeDir,
+          operatorConfigPath: opts.operatorConfigPath,
           preference: opts.chat.confinement,
           nativeProcesses: opts.nativeProcesses,
           hasExtraFilesystemRoots: () => fsPolicyHasExternalRoots(opts.fsPolicy),
@@ -2031,6 +2035,7 @@ export interface BuildResumedChatSessionOptions extends Pick<
   | 'afterTurnCompaction'
   | 'onCompactionStart'
   | 'operatorHomeDir'
+  | 'operatorConfigPath'
   | 'outputStoreFactory'
   | 'fsPolicy'
   | 'nativeProcesses'

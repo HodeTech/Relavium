@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
+import { createRequire } from 'node:module';
 import {
   lstat,
   mkdir,
@@ -16,6 +17,7 @@ import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 
 import { ToolDeniedByUserError } from '@relavium/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -461,6 +463,26 @@ describe('session confinement admission', () => {
     },
   );
 
+  it.skipIf(process.platform !== 'darwin').each(['explicit', 'linked default'])(
+    'refuses Seatbelt when the %s operator settings are in the workspace',
+    async (selection) => {
+      const file = join(workspace, 'operator.toml');
+      await writeFile(file, 'fixture');
+      if (selection === 'linked default') {
+        await mkdir(join(home, '.relavium'));
+        await symlink(file, join(home, '.relavium', 'config.toml'));
+      }
+      provider = createSessionConfinement(
+        { workspace, home, operatorConfigPath: selection === 'explicit' ? file : undefined },
+        new Set(['seatbelt']),
+      );
+      await expect(provider.detect()).resolves.toEqual({
+        kind: 'unavailable',
+        reason: 'workspace-protection',
+      });
+    },
+  );
+
   it('refuses require before spawning when the backend cannot apply the policy', async () => {
     const marker = join(workspace, 'written');
     const wrap = vi.fn<SessionConfinement['wrap']>(() =>
@@ -579,6 +601,50 @@ describe('session confinement admission', () => {
     await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(startFailed).not.toHaveBeenCalled();
   });
+
+  it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
+    'stops Seatbelt after a rejected profile without running or offering to release the command',
+    async () => {
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('PATH', '/usr/bin:/bin');
+      vi.stubEnv('TMPDIR', root);
+      const active = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
+      provider = active;
+      await expect(active.detect()).resolves.toMatchObject({
+        kind: 'active',
+        mechanism: 'seatbelt',
+      });
+      const host = createNodeProcessCapability({
+        workspaceDir: workspace,
+        confinement: {
+          ...active,
+          async wrap(command, signal) {
+            const launch = await active.wrap(command, signal);
+            const args = [...launch.args];
+            const profileIndex = args.indexOf('-p');
+            if (profileIndex === -1) throw new Error('Expected a Seatbelt profile.');
+            args[profileIndex + 1] = '(version 1)(invalid-fixture-rule)';
+            return { ...launch, args };
+          },
+        },
+      });
+      const marker = join(workspace, 'written');
+      const prepared = await host.prepareCommand?.(
+        process.execPath,
+        ['-e', 'require("node:fs").writeFileSync(process.argv[1], "fixture")', marker],
+        {},
+        { timeoutMs: 3000 },
+      );
+      if (prepared === undefined) throw new Error('Expected a prepared command.');
+      const offerRelease = vi.fn(async () => true);
+      await expect(prepared.dispatch(undefined, { kind: 'require', offerRelease })).rejects.toThrow(
+        'the command outcome could not be verified under OS confinement',
+      );
+      expect(active.peek()).toEqual({ kind: 'unavailable', reason: 'start-failed' });
+      expect(offerRelease).not.toHaveBeenCalled();
+      await expect(lstat(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+    },
+  );
 
   it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
     'preserves exit codes, output limits and independent scratch writes under real Seatbelt',
@@ -739,6 +805,7 @@ describe('session confinement admission', () => {
           '.netrc',
           '.pypirc',
           '.git-credentials',
+          '.config/git/credentials',
           '.pgpass',
           '.dockercfg',
           '.terraformrc',
@@ -849,7 +916,7 @@ describe('session confinement admission', () => {
   );
 
   it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
-    'prevents new hard links and starts Seatbelt workloads without a controlling terminal',
+    'prevents new hard links within a Seatbelt workspace',
     async () => {
       vi.stubEnv('HOME', home);
       vi.stubEnv('PATH', '/usr/bin:/bin');
@@ -893,7 +960,45 @@ describe('session confinement admission', () => {
         stdout: 'denied',
       });
       await expect(lstat(fixtureLink)).rejects.toMatchObject({ code: 'ENOENT' });
+    },
+    15_000,
+  );
 
+  it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
+    'starts a Seatbelt workload without a controlling terminal from a PTY host',
+    async () => {
+      const ptyFixture = 'RELAVIUM_CONFINEMENT_TERMINAL_FIXTURE';
+      if (process.env[ptyFixture] !== '1') {
+        const vitest = join(
+          dirname(createRequire(import.meta.url).resolve('vitest/package.json')),
+          'vitest.mjs',
+        );
+        const result = execFileSync(
+          '/usr/bin/script',
+          [
+            '-q',
+            '/dev/null',
+            process.execPath,
+            vitest,
+            'run',
+            fileURLToPath(import.meta.url),
+            '-t',
+            'starts a Seatbelt workload without a controlling terminal from a PTY host',
+            '--pool=forks',
+          ],
+          {
+            env: { ...process.env, [ptyFixture]: '1' },
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+            timeout: 20_000,
+          },
+        );
+        expect(result).toContain('1 passed');
+        return;
+      }
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('PATH', '/usr/bin:/bin');
+      vi.stubEnv('TMPDIR', root);
       const terminalCheck = `const fs = require('node:fs');
         try {
           fs.closeSync(fs.openSync('/dev/tty', 'r'));
@@ -903,18 +1008,22 @@ describe('session confinement admission', () => {
           process.stdout.write('terminal unavailable');
         }`;
       expect(
-        execFileSync(
-          '/usr/bin/script',
-          ['-q', '/dev/null', process.execPath, '-e', terminalCheck],
-          {
-            cwd: workspace,
-            env: { HOME: home, PATH: '/usr/bin:/bin', TMPDIR: root },
-            encoding: 'utf8',
-            stdio: ['ignore', 'pipe', 'pipe'],
-            timeout: 3000,
-          },
-        ),
-      ).toContain('terminal opened');
+        execFileSync(process.execPath, ['-e', terminalCheck], {
+          cwd: workspace,
+          env: { HOME: home, PATH: '/usr/bin:/bin', TMPDIR: root },
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 3000,
+        }),
+      ).toBe('terminal opened');
+      const active = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
+      provider = active;
+      await expect(active.detect()).resolves.toMatchObject({
+        kind: 'active',
+        mechanism: 'seatbelt',
+      });
+      const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: active });
+      const signal = AbortSignal.timeout(12_000);
       const terminal = await host.prepareCommand?.(
         process.execPath,
         ['-e', terminalCheck],
@@ -928,7 +1037,7 @@ describe('session confinement admission', () => {
         stdout: 'terminal unavailable',
       });
     },
-    15_000,
+    25_000,
   );
 
   it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
