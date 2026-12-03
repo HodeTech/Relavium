@@ -857,7 +857,7 @@ describe.skipIf(!posix)('a wrapper that changes directory runs its command there
 });
 
 describe.skipIf(!posix)('a line with more commands than are read is a stop', () => {
-  it('stops a padded find -exec at least as outside, and the padding hides no stronger stop', () => {
+  it('stops a padded find -exec at least as outside, so a stronger stop it hides is still a stop', () => {
     const exec = Array.from({ length: 200 }, () => ['-exec', 'echo', ';']).flat();
     expect(commandStop(['find', '.', ...exec, '-exec', 'npm', 'publish', ';'], FACTS)).toBe(
       'outside',
@@ -880,6 +880,35 @@ describe.skipIf(!posix)('a line with more commands than are read is a stop', () 
     expect(commandStop(['find', '.', ...exec], FACTS)).toBeUndefined();
     const over = Array.from({ length: 32 }, () => ['-exec', 'echo', ';']).flat();
     expect(commandStop(['find', '.', ...over], FACTS)).toBe('outside');
+  });
+});
+
+describe.skipIf(!posix)('delta gaps found by mutation (round 2, test quality)', () => {
+  it('every device that drops output is no outside destination, and only as a destination', () => {
+    check([
+      ['tee /dev/stdout', undefined],
+      ['tee /dev/tty', undefined],
+      ['rm /dev/tty', 'outside'],
+    ]);
+  });
+
+  it('reads every `{}` of an -exec command, not only the first (the backup idiom)', () => {
+    check([
+      ['find /etc -name x -exec cp {} {}.bak ;', 'outside'],
+      ['find . -name x -exec cp {} {}.bak ;', undefined],
+    ]);
+  });
+
+  it('a value letter swallows the word after it, so a workspace named like a verb is no publication', () => {
+    check([
+      ['npm -w pub install', undefined],
+      ['pnpm -F publish build', undefined],
+      ['pnpm -C publish build', undefined],
+    ]);
+  });
+
+  it('reads nested relative directory changes against the one before them', () => {
+    check([['env -C sub env -C .. ls', undefined]]);
   });
 });
 

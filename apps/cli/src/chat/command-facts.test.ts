@@ -138,6 +138,14 @@ describe('the facts and the answers a command card offers', () => {
     sessionOffered: true,
   };
 
+  it('carries the hard stop that raised the card, so the card adds no warning row of its own', () => {
+    const named = { class: 'C3', protectedPath: false } as const;
+    expect(commandCardFacts({ ...base, classification: { ...named, stop: 'remote' } }).stop).toBe(
+      'remote',
+    );
+    expect(commandCardFacts({ ...base, classification: named })).not.toHaveProperty('stop');
+  });
+
   it('an ordinary unknown command: Once and Session', () => {
     expect(commandCardFacts(base)).toEqual({
       standing: 'not-pre-approved',

@@ -93,6 +93,27 @@ describe('Skills popup on the real host', () => {
     expect(chat.notifications.getSnapshot().current?.text).toBe('Skill "release" is active.');
   });
 
+  it('says an allowed-tools line of a skill approves no command', async () => {
+    writeFileSync(
+      join(skill, 'SKILL.md'),
+      '---\nname: release\ndescription: Review releases.\nallowed-tools: [Bash]\n---\nReview the checklist.',
+    );
+    const rig = reportRig();
+    openSkillsPopup({
+      host: rig.host,
+      origin: 'home',
+      skills: { read: inventory },
+      turnInFlight: () => false,
+    });
+    await vi.waitFor(() => expect(rig.words()).toContain('Review releases.'));
+    rig.show();
+    rig.clock.advance(600);
+    rig.press('', { return: true });
+    await vi.waitFor(() =>
+      expect(rig.words()).toContain('allowed-tools is ignored. It approves no command.'),
+    );
+  });
+
   it('discloses each checked include on the user-started consent flow before it can save', async () => {
     manifest('Follow the guide.\n@include guide.md\n');
     writeFileSync(join(skill, 'guide.md'), 'Review the prepared sign-off.\n');
@@ -142,6 +163,8 @@ describe('Skills popup on the real host', () => {
     }
     expect(words.join('\n')).toContain('File .agents/skills/release/guide.md');
     expect(results).toEqual([]);
+    // The last page says what a skill approval is, and that it approves no command (ADR-0174 §3: commands ask or run by the mode, never by a skill).
+    expect(rig.words()).toContain('Skills give guidance. They approve no command.');
     rig.show();
     rig.clock.advance(2100);
     rig.press('y', { ctrl: true });

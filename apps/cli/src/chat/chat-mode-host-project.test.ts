@@ -5,12 +5,14 @@
  * `createFsPathPolicy` and asks the stops what is outside.
  */
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFsPathPolicy } from '../engine/tool-host/fs-policy.js';
 import { makeChatModeEnv } from './chat-mode-host.js';
+import { classifyCommand } from './command-classifier.js';
 import { commandStop, type CommandStop } from './command-stops.js';
 
 /**
@@ -18,7 +20,11 @@ import { commandStop, type CommandStop } from './command-stops.js';
  * the project by rule, which would hide a root that was too wide. The temporary directory the host reads is pointed at a folder of its own.
  */
 const FIXTURE_PARENT = '/var/tmp';
-const usable = process.platform !== 'win32' && existsSync(FIXTURE_PARENT);
+// The fixture must not sit under `/tmp` (a system where `/var/tmp` is a link to it): the stops count `/tmp` as inside the project.
+const usable =
+  process.platform !== 'win32' &&
+  existsSync(FIXTURE_PARENT) &&
+  !realpathSync(FIXTURE_PARENT).startsWith('/tmp');
 
 let base: string;
 let workspace: string;
@@ -42,8 +48,8 @@ afterEach(() => {
   if (usable) rmSync(base, { recursive: true, force: true });
 });
 
-function stopOf(workspaceDir: string, argv: readonly string[]): CommandStop | undefined {
-  const env = makeChatModeEnv({
+function envOf(workspaceDir: string): ReturnType<typeof makeChatModeEnv> {
+  return makeChatModeEnv({
     session: { setTurnPolicy: vi.fn() },
     tools: [],
     workspaceDir,
@@ -54,7 +60,10 @@ function stopOf(workspaceDir: string, argv: readonly string[]): CommandStop | un
     decisionLog: undefined,
     isProtectedTarget: () => false,
   } as unknown as Parameters<typeof makeChatModeEnv>[0]);
-  const { workRoot, authorisedRoots, tempDir } = env.commandProject;
+}
+
+function stopOf(workspaceDir: string, argv: readonly string[]): CommandStop | undefined {
+  const { workRoot, authorisedRoots, tempDir } = envOf(workspaceDir).commandProject;
   return commandStop(argv, { cwd: workspaceDir, workRoot, authorisedRoots, tempDir });
 }
 
@@ -77,6 +86,27 @@ describe.skipIf(!usable)('the project the host hands the hard stops', () => {
     expect(stopOf(workspace, ['rm', '-rf', workspace])).toBe('outside');
     expect(stopOf(workspace, ['rm', '-rf', extra])).toBe('outside');
     expect(stopOf(workspace, ['rm', '-rf', join(workspace, 'sub')])).toBeUndefined();
+  });
+
+  it('hands the stops the temporary directory in both spellings, through the classifier, and none for a TMPDIR that is a root or holds the home', () => {
+    const lexical = join(base, 'tmp-link');
+    symlinkSync(join(base, 'tmp'), lexical);
+    vi.stubEnv('TMPDIR', lexical);
+    const project = envOf(workspace).commandProject;
+    expect(project.tempDir).toBe(join(base, 'tmp'));
+    expect(project.tempAliases).toEqual([lexical]);
+    const context = {
+      ...project,
+      cwd: workspace,
+      executableTrusted: true,
+      operands: 'admitted',
+    } as const;
+    for (const dir of [join(base, 'tmp'), lexical])
+      expect(classifyCommand(['cp', 'a', join(dir, 'x')], context).stop).toBeUndefined();
+    vi.stubEnv('TMPDIR', '/');
+    expect(envOf(workspace).commandProject.tempDir).toBeUndefined();
+    vi.stubEnv('TMPDIR', homedir());
+    expect(envOf(workspace).commandProject.tempDir).toBeUndefined();
   });
 
   it('reads both spellings of a workspace that is a link: the canonical path and the lexical one are inside', () => {

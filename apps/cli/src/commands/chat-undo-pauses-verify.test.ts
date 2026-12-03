@@ -239,6 +239,13 @@ describe('an undo of files makes the verify kind ask again', () => {
     r.chat.setMode('auto');
     undo.markMutation();
     expect(notices(r)).not.toContain(REVERTED_NOTICE);
+    // The kind was paused all the same: back where commands ask, the next verify command shows its card.
+    r.chat.setMode('ask');
+    const lint = ['pnpm', 'run', 'lint'];
+    const again = r.confirm(verifyRequest(lint), undefined, liveOf(lint));
+    await vi.waitFor(() => expect(r.chat.getSnapshot().approval).toBeDefined());
+    r.chat.answerApproval({ outcome: 'reject' });
+    expect(await again).toMatchObject({ outcome: 'reject' });
   });
 
   it('with no verify kind live there is nothing to pause and nothing to say', async () => {

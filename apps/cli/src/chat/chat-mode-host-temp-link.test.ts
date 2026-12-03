@@ -14,7 +14,11 @@ import { classifyCommand } from './command-classifier.js';
 import { commandStop } from './command-stops.js';
 
 const FIXTURE_PARENT = '/var/tmp';
-const usable = process.platform !== 'win32' && existsSync(FIXTURE_PARENT);
+// The fixture must not sit under `/tmp` (a system where `/var/tmp` is a link to it): the stops count `/tmp` as inside the project.
+const usable =
+  process.platform !== 'win32' &&
+  existsSync(FIXTURE_PARENT) &&
+  !realpathSync(FIXTURE_PARENT).startsWith('/tmp');
 
 let base: string;
 let home: string;
