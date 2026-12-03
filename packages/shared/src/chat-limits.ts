@@ -51,7 +51,7 @@ export function tighterTurnLimit(a: number | undefined, b: number | undefined): 
 
 /**
  * How long a model's command may run in a chat session before it is stopped, in seconds
- * (`[preferences].command_timeout_seconds`, [ADR-0174](../../../docs/decisions/0174-auto-acts-on-its-own-after-the-person-accepted-its-risks.md) §3.6).
+ * (`[preferences].command_timeout_seconds`, [ADR-0174](../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) §3.6).
  * It is the CEILING: a repository agent's own `timeout_ms` can lower it, never raise it. A value outside the bounds is a
  * rejection, as for the four limits. `agent run`, workflows and the other surfaces keep their own 30 s and 120 s.
  */

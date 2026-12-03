@@ -8,14 +8,21 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { noInstructions } from '../instructions/options.js';
 import { resolveConfig } from '../config/resolve.js';
 import * as assemble from '../engine/tool-host/assemble.js';
-import { buildChatSession, type BuildChatSessionOptions } from './session-host.js';
+import {
+  buildChatSession,
+  sessionTurnLimits,
+  type BuildChatSessionOptions,
+} from './session-host.js';
 import { scriptedResolver, textTurn } from './test-support.js';
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function optionsWith(preferences: Record<string, number> | undefined): BuildChatSessionOptions {
+function optionsWith(
+  preferences: Record<string, number> | undefined,
+  extra: Partial<BuildChatSessionOptions> = {},
+): BuildChatSessionOptions {
   return {
     requestContext: 'none',
     instructions: noInstructions,
@@ -27,14 +34,16 @@ function optionsWith(preferences: Record<string, number> | undefined): BuildChat
     uuid: () => 'timeout-session',
     providers: scriptedResolver([textTurn('reply')]),
     onListenerError: () => undefined,
+    ...extra,
   };
 }
 
 async function limitOf(
   preferences: Record<string, number> | undefined,
+  extra: Partial<BuildChatSessionOptions> = {},
 ): Promise<number | undefined> {
   const spy = vi.spyOn(assemble, 'assembleToolEnv');
-  await buildChatSession(optionsWith(preferences));
+  await buildChatSession(optionsWith(preferences, extra));
   const call = spy.mock.calls.find(([opts]) => opts.profile === 'chat-read-write');
   return call?.[0].commandTimeoutMs;
 }
@@ -47,5 +56,29 @@ describe('the command time limit of a chat session', () => {
   it('is the operator’s value, in milliseconds', async () => {
     expect(await limitOf({ command_timeout_seconds: 45 })).toBe(45_000);
     expect(await limitOf({ command_timeout_seconds: 600 })).toBe(600_000);
+  });
+});
+
+describe('a one-shot agent run', () => {
+  it('keeps the capability’s own time limit, whatever the operator set for chats', async () => {
+    expect(await limitOf({ command_timeout_seconds: 45 }, { oneShot: true })).toBeUndefined();
+  });
+
+  it('control: the same operator value reaches a chat', async () => {
+    expect(await limitOf({ command_timeout_seconds: 45 })).toBe(45_000);
+  });
+});
+
+describe('the turn limits of a session', () => {
+  const chat = resolveConfig({}).chat;
+
+  it('end the run of a one-shot agent when a command is stopped, and return it to the model in a chat', () => {
+    expect(sessionTurnLimits({ oneShot: true, chat })).toMatchObject({
+      recoverToolFailures: true,
+      stoppedCommandEndsTurn: true,
+    });
+    const interactive = sessionTurnLimits({ chat });
+    expect(interactive.recoverToolFailures).toBe(true);
+    expect(interactive.stoppedCommandEndsTurn).toBeUndefined();
   });
 });

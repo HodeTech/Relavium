@@ -39,7 +39,7 @@ import {
 } from './operator-settings-port.js';
 import { openOperatorSettings } from './operator-settings-session.js';
 import { routePopupLine } from './popup-route.js';
-import { currentStep, popupLegend } from './popup-reducer.js';
+import { currentStep, popupLegend, visibleRows } from './popup-reducer.js';
 import { DOWN, ENTER, ESC, settingsRig } from './settings.test-support.js';
 import type { SettingsPort } from './settings-port.js';
 
@@ -144,6 +144,51 @@ describe('operator Settings', () => {
     expect(saved.kind === 'list' ? saved.lead : undefined).toContain('Saved Session turns');
     test.key('d');
     expect(test.stored()?.preferences?.max_turns).toBeUndefined();
+  });
+
+  it('words the command time limit as what it is: no Off hint in auto, no repository warning, and reset restores the default', () => {
+    mkdirSync(join(home, '.relavium'), { recursive: true });
+    writeFileSync(
+      globalConfigPath(home),
+      '[preferences]\nauto_risks_accepted = 1\ndefault_mode = "auto"\n',
+    );
+    const test = rig('limits');
+    const select = (label: string) => {
+      for (let step = 0; step < 12; step++) {
+        const { state } = test.step();
+        if (visibleRows(state)[state.selected]?.label === label) return;
+        test.key('', DOWN);
+      }
+      throw new Error(`The row ${label} is not on the screen.`);
+    };
+    const hintsOf = () => {
+      const { state } = test.step();
+      return visibleRows(state)[state.selected]?.effectDetails?.join(' ') ?? '';
+    };
+    // The control: a limit that can be turned off says so in auto, and warns that a repository's own value can differ.
+    select('Session turns');
+    expect(hintsOf()).toContain('Off removes this operator limit');
+    test.key('', ENTER);
+    expect(test.lines().join(' ')).toContain('Lower limits apply across repositories');
+    test.key('', ESC);
+    // The time limit has no Off, and no repository layer.
+    select('Command time limit');
+    expect(hintsOf()).not.toContain('Off removes');
+    test.key('', ENTER);
+    expect(test.lines().join(' ')).toMatch(/Whole number from 10 to 600\./u);
+    expect(test.lines().join(' ')).not.toContain('Lower limits apply');
+    test.key('', ESC);
+    // Saved, then reset: the control is named reset, and the value goes back to what no setting means.
+    test.key('', ENTER);
+    test.settle();
+    test.host.paste('45');
+    test.key('', ENTER);
+    // The file already holds the operator's own lines: saving it asks first.
+    test.answer();
+    expect(test.stored()?.preferences?.command_timeout_seconds).toBe(45);
+    expect(test.step().spec.controls?.map(({ verb }) => verb)).toContain('reset');
+    test.key('d');
+    expect(test.stored()?.preferences?.command_timeout_seconds).toBeUndefined();
   });
 
   it.each(['limits', 'context'] as const)(

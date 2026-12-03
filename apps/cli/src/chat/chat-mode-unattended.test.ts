@@ -44,16 +44,24 @@ function policyFor(
     readonly accepted?: boolean;
     readonly instructionFloor?: InstructionWriteFloor;
   } = {},
-): { readonly policy: SessionTurnPolicy; readonly prompt: ReturnType<typeof vi.fn> } {
+): {
+  readonly policy: SessionTurnPolicy;
+  readonly prompt: ReturnType<typeof vi.fn>;
+  /** The acceptance the policy reads at each dispatch: set it to false to withdraw it after the policy was built. */
+  readonly acceptance: { current: boolean };
+  readonly decisions: ReturnType<typeof vi.fn>;
+} {
   const prompt = vi.fn<ApprovalPrompt>(() =>
     Promise.resolve({ outcome: 'approve', scope: 'once' }),
   );
+  const acceptance = { current: options.accepted ?? true };
+  const decisions = vi.fn();
   const policy = buildTurnPolicy(requested, {
-    autoAccepted: () => options.accepted ?? true,
+    autoAccepted: () => acceptance.current,
     commandPaths: undefined,
     commandProject: TEST_COMMAND_PROJECT,
     instructionFloor: options.instructionFloor,
-    decisionLog: undefined,
+    decisionLog: { enqueue: decisions, turnIndex: () => 1 },
     governed: GOVERNED,
     prompt: options.canAsk === false ? nonInteractiveApprovalPrompt('here') : prompt,
     cache: new ApprovalCache(),
@@ -61,7 +69,7 @@ function policyFor(
     canAsk: options.canAsk ?? true,
     ...(options.unattended === undefined ? {} : { unattendedAuto: options.unattended }),
   });
-  return { policy, prompt };
+  return { policy, prompt, acceptance, decisions };
 }
 
 const command = (argv: readonly string[]): ToolApprovalRequest => ({
@@ -108,6 +116,7 @@ describe('buildTurnPolicy with no one to ask, in a one-shot auto run', () => {
     [['sudo', 'ls'], 'needs admin rights or wider permissions'],
     [['git', 'push', '--force'], 'changes something outside this machine'],
     [['git', 'reset', '--hard'], 'throws away uncommitted work'],
+    [['rm', '/usr/relavium-outside-the-project'], 'changes things outside this project'],
   ])('refuses the stop %j as unavailable, with its words, and asks no one', async (argv, words) => {
     const { policy, prompt } = policyFor('auto', run);
     expect(await decide(policy, command(argv))).toEqual({
@@ -147,16 +156,24 @@ describe('buildTurnPolicy with no one to ask, in a one-shot auto run', () => {
     },
   );
 
-  it('a reason that is not a stop keeps the plain unavailable refusal, with no stop words', async () => {
-    const { policy } = policyFor('auto', run);
-    const decision = await decide(policy, {
-      toolId: 'mcp_call',
-      action: 'mcp',
-      preview: {},
-      unredactedPreview: {},
-    } as unknown as ToolApprovalRequest);
+  it('a reason that is not a stop (the acceptance was withdrawn mid-run) keeps the plain unavailable refusal, with no stop words', async () => {
+    const { policy, prompt, acceptance } = policyFor('auto', run);
+    acceptance.current = false;
+    const decision = await decide(policy, command(['ls', '-la']));
     expect(decision).toMatchObject({ outcome: 'reject', denialClass: 'unavailable' });
     expect(decision).not.toHaveProperty('unattendedStop');
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it('records what it did as auto: the approved write and the refused stop both carry the mode', async () => {
+    const { policy, decisions } = policyFor('auto', run);
+    await decide(policy, write('src/a.ts'));
+    await decide(policy, command(['sudo', 'ls']));
+    expect(decisions).toHaveBeenCalledTimes(2);
+    expect(decisions.mock.calls.map(([record]) => (record as { mode: string }).mode)).toEqual([
+      'auto',
+      'auto',
+    ]);
   });
 
   it('without the acceptance it is ask: the governed tools are hidden and nothing acts on its own', async () => {
@@ -183,6 +200,15 @@ describe('the same host, where the marker must not apply', () => {
     const { policy } = policyFor('auto', { canAsk: false });
     expect(policy.advertise?.('write_file')).toBe(false);
     expect(await decide(policy, write('src/a.ts'))).toMatchObject({ outcome: 'reject' });
+  });
+
+  it('in ask a command that carries --accept-auto-risks is asked about like any other, and the card shows the flag', async () => {
+    const { policy, prompt } = policyFor('ask', { canAsk: true });
+    const argv = ['relavium', 'chat', '-p', 'x', '--mode', 'auto', '--accept-auto-risks', '1'];
+    await decide(policy, command(argv));
+    expect(prompt).toHaveBeenCalledOnce();
+    const asked = prompt.mock.calls[0]?.[0] as ToolApprovalRequest | undefined;
+    expect(asked?.preview).toMatchObject({ command: argv.join(' ') });
   });
 
   it('an interactive host with the marker still asks at a stop (the marker adds nothing where a person can answer)', async () => {

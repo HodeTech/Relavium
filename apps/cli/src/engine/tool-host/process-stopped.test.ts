@@ -81,14 +81,37 @@ describe('a command stopped at its time limit hands over what it had written', (
 });
 
 describe('the time limit the session sets', () => {
-  it('the default is the one the capability is built with, and a repository agent can only lower it', async () => {
+  const hang = ['-e', 'setTimeout(() => {}, 10000)'];
+
+  it('a command with no time of its own runs under the default the capability is built with', async () => {
+    const stopped: unknown = await createNodeProcessCapability({
+      workspaceDir: workspace,
+      defaultTimeoutMs: 300,
+      maxTimeoutMs: 600_000,
+    })
+      .spawn(NODE, hang, {}, {})
+      .catch((cause: unknown) => cause);
+    // The command would run for ten seconds: it was stopped by the default, not by its own end.
+    expect(stopped).toMatchObject({ code: 'timed_out', limitSeconds: 1 });
+  });
+
+  it('a repository agent can lower the limit, and cannot raise it past the ceiling', async () => {
     const lowered: unknown = await createNodeProcessCapability({
       workspaceDir: workspace,
       defaultTimeoutMs: 60_000,
       maxTimeoutMs: 600_000,
     })
-      .spawn(NODE, ['-e', 'setTimeout(() => {}, 10000)'], {}, { timeoutMs: 1000 })
+      .spawn(NODE, hang, {}, { timeoutMs: 300 })
       .catch((cause: unknown) => cause);
     expect(lowered).toMatchObject({ code: 'timed_out', limitSeconds: 1 });
+
+    const held: unknown = await createNodeProcessCapability({
+      workspaceDir: workspace,
+      defaultTimeoutMs: 300,
+      maxTimeoutMs: 300,
+    })
+      .spawn(NODE, hang, {}, { timeoutMs: 600_000 })
+      .catch((cause: unknown) => cause);
+    expect(held).toMatchObject({ code: 'timed_out', limitSeconds: 1 });
   });
 });

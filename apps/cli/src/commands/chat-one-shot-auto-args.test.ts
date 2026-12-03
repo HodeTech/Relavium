@@ -50,16 +50,17 @@ describe('--accept-auto-risks', () => {
     expect(args).toMatchObject({ mode: 'auto', acceptAutoRisks: AUTO_RISKS_VERSION });
   });
 
-  it('is a usage error without -p, without --mode, or with --mode ask', () => {
-    expect(failure({ mode: 'auto', acceptAutoRisks: '1' })).toBe(
-      'chat: --mode is only for one-shot runs (-p).',
-    );
-    expect(failure({ acceptAutoRisks: '1' })).toBe(only);
-    expect(failure({ print: 'task', acceptAutoRisks: '1' })).toBe(only);
-    expect(failure({ print: 'task', mode: 'ask', acceptAutoRisks: '1' })).toBe(only);
+  it('is a usage error without -p, without --mode, or with --mode ask, and says so before it says anything about --mode', () => {
+    const version = String(AUTO_RISKS_VERSION);
+    expect(failure({ mode: 'auto', acceptAutoRisks: version })).toBe(only);
+    expect(failure({ acceptAutoRisks: version })).toBe(only);
+    expect(failure({ print: 'task', acceptAutoRisks: version })).toBe(only);
+    expect(failure({ print: 'task', mode: 'ask', acceptAutoRisks: version })).toBe(only);
+    // A bad mode beside the flag: the flag's own message comes first.
+    expect(failure({ print: 'task', mode: 'bogus', acceptAutoRisks: version })).toBe(only);
   });
 
-  it.each(['0', '2', '01', '1.0', 'abc', '', '-1', '999999999999'])(
+  it.each(['0', String(AUTO_RISKS_VERSION + 1), '01', '1.0', 'abc', '', '-1', '999999999999'])(
     'names the right number and prints the text for %j',
     (value) => {
       const message = failure({ print: 'task', mode: 'auto', acceptAutoRisks: value });

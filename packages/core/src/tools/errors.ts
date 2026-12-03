@@ -264,8 +264,8 @@ export class ToolExecutionError extends ToolDispatchError {
  * It is the ONE failure after effect admission that the registry lets through as itself, only for the built-in
  * `run_command`: a stopped command is a fact the model can act on (a server or a watch mode never exits here), not a
  * delivery fault. It is **never retried**, and the journal row is settled `ambiguous` exactly as for any other throw after
- * the command may have run. A workflow node and `agent run` never set `recoverToolFailures`, so for them it still ends
- * the node.
+ * the command may have run. A workflow node never sets `recoverToolFailures`, and a one-shot `agent run` (which does) sets
+ * {@link AgentTurnLimits.stoppedCommandEndsTurn}, so for them it still ends the node or the run.
  *
  * `output` is the captured output the registry has already bounded for the model (empty for `start_failed`); the host
  * puts the raw capture here and the registry replaces it. The message names a reason only, never an argument.
@@ -301,14 +301,15 @@ export class ToolCommandStoppedError extends ToolDispatchError {
     this.name = 'ToolCommandStoppedError';
   }
 
-  /** The same failure with the captured output the registry bounded and the id of the tool it belongs to. */
+  /**
+   * The same failure with the captured output the registry bounded and the id of the tool it belongs to. It does NOT chain
+   * this error as the cause: the host's error holds the raw capture, which only the bounded text may replace.
+   */
   withOutput(toolId: ToolId, output: string): ToolCommandStoppedError {
-    return new ToolCommandStoppedError(
-      toolId,
-      this.code,
-      { output, ...(this.limitSeconds === undefined ? {} : { limitSeconds: this.limitSeconds }) },
-      this,
-    );
+    return new ToolCommandStoppedError(toolId, this.code, {
+      output,
+      ...(this.limitSeconds === undefined ? {} : { limitSeconds: this.limitSeconds }),
+    });
   }
 }
 

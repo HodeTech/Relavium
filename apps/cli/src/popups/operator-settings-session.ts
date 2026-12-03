@@ -298,6 +298,8 @@ export function openOperatorSettings(
         ? `Range: ${String(row.bounds.min)}–${String(row.bounds.max)}`
         : undefined,
       row.section === 'limits' &&
+      row.kind === 'count' &&
+      row.chatLimit !== undefined &&
       (port.activeMode?.() ?? loaded?.config.chat.defaultMode) === 'auto'
         ? 'Off removes this operator limit. Approval and budget checks still apply.'
         : undefined,
@@ -702,7 +704,8 @@ export function openOperatorSettings(
     report([
       row.label,
       `Whole number from ${String(row.bounds.min)} to ${String(row.bounds.max)}. ${timing(row)}`,
-      ...(row.section === 'limits' ? [LOW_LIMIT] : []),
+      // Only the chat limits meet a repository's own value; the command time limit is the operator's alone.
+      ...(row.section === 'limits' && row.chatLimit !== undefined ? [LOW_LIMIT] : []),
       ...(error === undefined ? [] : [error]),
     ]);
 

@@ -424,14 +424,15 @@ describe('native child resource lifetime after an error (ADR-0103)', () => {
       });
 
       it('a child that failed after it had started: unverified (the provider is told the start failed)', async () => {
+        const { command, outcomeUnverified, startFailed } = await confinedFixture(
+          `setTimeout(() => {}, 10000)`,
+        );
+        // Armed after the fixture is prepared, so only the command's own launch consumes it.
         vi.mocked(spawn).mockImplementationOnce((command, args, options) => {
           const child = native.spawn(command, args, options);
           child.once('spawn', () => child.emit('error', new Error('fixture fault')));
           return child;
         });
-        const { command, outcomeUnverified, startFailed } = await confinedFixture(
-          `setTimeout(() => {}, 10000)`,
-        );
         const run = command.dispatch(undefined, { kind: 'require' });
         await expect(run).rejects.toBeInstanceOf(ToolCommandStoppedError);
         await expect(run).rejects.toMatchObject({ code: 'unverified' });

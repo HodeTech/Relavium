@@ -25,6 +25,7 @@ import {
   RunEventBus,
   type AskUserDelegate,
   type SessionDeps,
+  type AgentTurnLimits,
   type SessionEventSink,
   type SessionHandle,
   type SessionResumeState,
@@ -700,8 +701,14 @@ function buildSessionRuntime(
     fsScopeTier: context.fsScopeTier,
     workspaceDir: context.workingDir,
     ...(confinement === undefined ? {} : { confinement }),
-    // The chat session's command time limit (ADR-0174 §3.6): the operator's value, or the 120 s default.
-    commandTimeoutMs: (opts.chat.commandTimeoutSeconds ?? COMMAND_TIMEOUT_SECONDS.default) * 1000,
+    // The chat session's command time limit (ADR-0174 §3.6): the operator's value, or the 120 s default. A one-shot
+    // `agent run` keeps the capability's own 30 s / 120 s: a stopped command ends its run there.
+    ...(opts.oneShot === true
+      ? {}
+      : {
+          commandTimeoutMs:
+            (opts.chat.commandTimeoutSeconds ?? COMMAND_TIMEOUT_SECONDS.default) * 1000,
+        }),
     ...(undo === undefined
       ? {}
       : {
@@ -825,8 +832,8 @@ function buildSessionRuntime(
             );
           }
           // `auto` does not wait for a nested source that needs approval: it names it, and the chat offers it after the turn.
-          for (const name of result?.deferred ?? [])
-            ownedContextFault?.(nestedDeferredNotice(name));
+          for (const { path: name, queued } of result?.deferred ?? [])
+            ownedContextFault?.(nestedDeferredNotice(name, queued));
           if (
             result !== undefined &&
             result.skipped > 0 &&
@@ -1410,22 +1417,7 @@ function buildSessionRuntime(
     // rides ONLY the AgentSession chat/Home/one-shot surfaces, never the run-engine's AgentRunner.
     // ADR-0171 resolves the independent chat limits in config and lets the session tighten
     // them with its authored agent. One-shot `agent run` uses the agent's own task limit.
-    limits:
-      opts.oneShot === true
-        ? { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true }
-        : {
-            ...DEFAULT_AGENT_TURN_LIMITS,
-            maxToolTurns: opts.chat.maxToolTurns,
-            maxToolCorrections:
-              opts.chat.maxToolCorrections ?? CHAT_LIMITS.max_tool_corrections.default,
-            recoverToolFailures: true,
-            ...(opts.checkpoint === undefined
-              ? {}
-              : {
-                  onToolRoundLimit: opts.checkpoint,
-                  checkpointToolTurns: opts.chat.checkpointToolTurns,
-                }),
-          },
+    limits: sessionTurnLimits(opts),
     ...(opts.oneShot === true || opts.chat.maxTurns === undefined
       ? {}
       : { maxTurns: opts.chat.maxTurns }),
@@ -1540,6 +1532,31 @@ function buildSessionRuntime(
  * word the user typed instead of the path it resolved to answers a different question than the one asked. A
  * rebind has no file — the agent is already in memory — so it reports none rather than a stale one.
  */
+/**
+ * The turn limits of a chat session: the configured ones, a failed tool returned to the model, and a stopped command returned to it too
+ * (ADR-0174 §3.6). One-shot `agent run` takes the engine's defaults and the agent's own task limit, and a stopped command ends its run:
+ * no person reads what the model would be told.
+ */
+export function sessionTurnLimits(
+  opts: Pick<BuildChatSessionOptions, 'oneShot' | 'chat' | 'checkpoint'>,
+): AgentTurnLimits {
+  if (opts.oneShot === true)
+    return {
+      ...DEFAULT_AGENT_TURN_LIMITS,
+      recoverToolFailures: true,
+      stoppedCommandEndsTurn: true,
+    };
+  return {
+    ...DEFAULT_AGENT_TURN_LIMITS,
+    maxToolTurns: opts.chat.maxToolTurns,
+    maxToolCorrections: opts.chat.maxToolCorrections ?? CHAT_LIMITS.max_tool_corrections.default,
+    recoverToolFailures: true,
+    ...(opts.checkpoint === undefined
+      ? {}
+      : { onToolRoundLimit: opts.checkpoint, checkpointToolTurns: opts.chat.checkpointToolTurns }),
+  };
+}
+
 function bindChatAgent(
   opts: BuildChatSessionOptions,
   hasKey: (id: ProviderId) => boolean,

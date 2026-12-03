@@ -92,6 +92,28 @@ describe('every file tool that writes refuses a credential path named by its tex
     expect(credential.message).toBe(lexical.message);
   });
 
+  it('the operator skill store is not a credential path: a write there stays fatal, whatever the file is called', async () => {
+    const operator = join(root, 'operator');
+    const store = join(operator, '.agents', 'skills', 'fixture');
+    await mkdir(store, { recursive: true });
+    const fs = createNodeFsCapability({
+      operatorHomeDir: operator,
+      tier: 'full',
+      workspaceDir: root,
+      readOnly: false,
+      structuralOperations: true,
+    });
+    if (fs.prepareWrite === undefined) throw new Error('The fixture has no prepared writes.');
+    for (const name of ['notes.md', '.env']) {
+      const refusal = await refusalOf(
+        fs.prepareWrite({ kind: 'write', path: join(store, name), content: 'x' }),
+      );
+      expect(refusal.recoverable, name).toBe(false);
+      expect(refusal.message, name).not.toBe(protectedPathRefusal('write_file'));
+      expect(existsSync(join(store, name)), name).toBe(false);
+    }
+  });
+
   it('control: an ordinary path is prepared as before', async () => {
     const { write, structural } = host();
     const prepared = await write({ kind: 'write', path: 'notes.txt', content: 'x' });

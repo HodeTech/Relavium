@@ -321,12 +321,16 @@ export function describeChatLimit(
     : { value: operator, source: 'Operator' };
 }
 
-/** The optional settings reloaded when the host constructs a new chat driver. */
+/**
+ * The settings read again when the host constructs a new chat driver: the optional turn limits and the command time limit
+ * (an operator setting that "applies to new or reopened chats", so a startup snapshot must not carry its old value).
+ */
 export function chatTurnLimitFields(chat: ResolvedChatConfig) {
   return {
     maxTurns: chat.maxTurns,
     maxToolTurns: chat.maxToolTurns,
     checkpointToolTurns: chat.checkpointToolTurns,
+    commandTimeoutSeconds: chat.commandTimeoutSeconds,
   };
 }
 

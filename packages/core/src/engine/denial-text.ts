@@ -6,8 +6,10 @@ import type { ToolDenialClass } from '../tools/types.js';
  *
  * **One fixed text per class, identical for every target state.** A class that cannot meet that — an SSRF
  * refusal, a confidentiality refusal — never reaches this module: it stays fatal, because its wording could
- * otherwise map which targets exist. The only variable parts are (a) the user's own typed words and (b) the
- * mode's fixed label, both supplied by the host and bounded here; neither depends on the target.
+ * otherwise map which targets exist. The only variable parts are (a) the user's own typed words, (b) the
+ * mode's fixed label, and (c) in an unattended `auto` run, the fixed words that name the kind of stop
+ * ([ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) §3.5),
+ * all supplied by the host and bounded here; none depends on the target.
  *
  * The texts are also listed beside the tool contracts in `docs/reference/shared-core/built-in-tools.md`, which
  * is their canonical home; keep the two in step.

@@ -166,6 +166,13 @@ export interface AgentTurnLimits {
    * node-retry / run-failure path engages, rather than the model silently papering over it.
    */
   readonly recoverToolFailures?: boolean;
+  /**
+   * When `true`, a stopped command (`ToolCommandStoppedError`: timed out, could not start, outcome unverified) ends the turn
+   * with `tool_failed` even where {@link AgentTurnLimits.recoverToolFailures} is set, instead of returning to the model
+   * (ADR-0174 §3.6). One-shot `agent run` sets it: no person can read what the model would be told, and nothing there
+   * runs a command the operator did not authorise.
+   */
+  readonly stoppedCommandEndsTurn?: boolean;
 }
 
 /** The no-progress budget applies by default. Count limits require an explicit setting. */
@@ -481,6 +488,8 @@ export function codeForLlmError(error: LlmError): ErrorCode {
  */
 function isRecoverableToolError(err: ToolDispatchError, limits: AgentTurnLimits): boolean {
   if (err.code === 'unknown_tool' || err.code === 'invalid_args') return true;
+  if (err instanceof ToolCommandStoppedError && limits.stoppedCommandEndsTurn === true)
+    return false;
   return limits.recoverToolFailures === true && err.recoverable;
 }
 
@@ -1431,6 +1440,8 @@ async function dispatchToolCalls(
   correctable: boolean;
   succeeded: number;
   otherFailures: number;
+  /** Calls of this round that were stopped commands (ADR-0174 §3.6). */
+  stopped: number;
 }> {
   // **ADR-0086 §2's tool-call ceiling, checked BEFORE the first dispatch.** It is the one ceiling whose
   // subject is a provider RESPONSE rather than an authored file, so it cannot live at admission — the model
@@ -1458,6 +1469,8 @@ async function dispatchToolCalls(
   let correctable = false;
   /** Failures that were not a stopped command: each is a correction the model must make (ADR-0131). */
   let otherFailures = 0;
+  /** Stopped commands of this round, whatever else the round did. */
+  let stopped = 0;
   /** Calls that ran to a result — the "this round made progress" signal for the correction budget. */
   let succeeded = 0;
   // INDEXED, and the index is the effect slot (ADR-0080). One model response can contain several tool calls,
@@ -1571,7 +1584,8 @@ async function dispatchToolCalls(
       }
       results.push(failure);
       correctable = true;
-      if (!(err instanceof ToolCommandStoppedError)) otherFailures += 1;
+      if (err instanceof ToolCommandStoppedError) stopped += 1;
+      else otherFailures += 1;
       continue;
     }
     succeeded += 1;
@@ -1632,7 +1646,7 @@ async function dispatchToolCalls(
   if (attachment !== undefined) {
     results.push(attachment);
   }
-  return { messages: results, correctable, succeeded, otherFailures };
+  return { messages: results, correctable, succeeded, otherFailures, stopped };
 }
 
 /**
@@ -1802,16 +1816,20 @@ async function resolveRoundLimit(
  */
 /**
  * What the model-correction budget carries from one tool round to the next (ADR-0131, ADR-0174 §3.6): the consecutive
- * rounds without progress, and how many of the latest consecutive rounds failed ONLY by a stopped command.
+ * rounds without progress, and how many of the latest consecutive rounds contained a stopped command.
  */
 interface CorrectionBudget {
   readonly corrections: number;
+  /** The latest consecutive rounds that contained a stopped command, whatever else those rounds did. */
   readonly stoppedRounds: number;
 }
 
 /**
  * The first and second consecutive round whose only failure was a stopped command do not count against the budget; the
- * third does, so a model that re-runs a server in a loop still ends the turn.
+ * third does, so a model that re-runs a server in a loop still ends the turn. A round that pairs the stopped command with a
+ * call that succeeded resets the correction budget as any progress does, but is still a round that stopped a command: the
+ * consecutive count does not reset, and the turn ends once it passes the exemption plus the budget (a pair per round must not
+ * keep a server running for as long as the round ceiling lasts).
  */
 const STOPPED_ROUNDS_EXEMPT = 2;
 
@@ -1866,22 +1884,23 @@ async function dispatchToolUseTurn(
   // one call succeeded made progress, so it resets the count; a long, productive turn is no longer ended by
   // its fourth unrelated slip. This budget remains independent of the total round limit.
   let next = budget.corrections;
-  let stoppedRounds = 0;
+  const stoppedRounds = dispatched.stopped > 0 ? budget.stoppedRounds + 1 : 0;
+  const exhausted = (): AgentTurnError =>
+    new AgentTurnError(
+      'tool_failed',
+      `agent exceeded the ${params.limits.maxToolCorrections}-round tool-correction budget`,
+      false,
+    );
   if (!dispatched.correctable || dispatched.succeeded > 0) {
     next = 0;
   } else {
     // A round whose only failures were stopped commands is not a slip the model can correct by rewording: the first two
     // are free, the third counts (ADR-0174 §3.6). They do not reset the count either, since nothing ran to a result.
-    if (dispatched.otherFailures === 0) stoppedRounds = budget.stoppedRounds + 1;
-    if (stoppedRounds === 0 || stoppedRounds > STOPPED_ROUNDS_EXEMPT) next += 1;
-    if (next > params.limits.maxToolCorrections) {
-      throw new AgentTurnError(
-        'tool_failed',
-        `agent exceeded the ${params.limits.maxToolCorrections}-round tool-correction budget`,
-        false,
-      );
-    }
+    const stopOnly = dispatched.otherFailures === 0;
+    if (!stopOnly || stoppedRounds > STOPPED_ROUNDS_EXEMPT) next += 1;
+    if (next > params.limits.maxToolCorrections) throw exhausted();
   }
+  if (stoppedRounds > STOPPED_ROUNDS_EXEMPT + params.limits.maxToolCorrections) throw exhausted();
   messages.push(...dispatched.messages);
   // The base advances by THIS response's call count, so the next round's slots continue rather than restart.
   return { budget: { corrections: next, stoppedRounds }, slotBase: slotBase + toolCalls.length };

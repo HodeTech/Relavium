@@ -528,7 +528,7 @@ describe('isProtectedLexicalPath (the arm that may return to the model)', () => 
     expect(isProtectedLexicalPath(path)).toBe(false);
   });
 
-  it('keeps the credential-only arm inside the union, so it is still refused (fatally)', () => {
+  it('keeps the credential-only arm inside the whole protected set (the later, fatal check) and out of the lexical arm', () => {
     for (const path of [
       at('.env'),
       at('.aws', 'credentials'),

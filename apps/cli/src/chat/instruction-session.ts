@@ -41,18 +41,29 @@ const touchBySnapshot = new WeakMap<InstructionSnapshot, SkillTouches>();
 /** The most touched files whose nested instruction sources wait for an offer after the turn (ADR-0174 §3.6); more are dropped. */
 const MAX_DEFERRED_OFFERS = 16;
 
+/** A nested source (or include) that needs approval and was not waited for: whether the offer after the turn will include it. */
+export interface DeferredSource {
+  readonly path: string;
+  readonly queued: boolean;
+}
+
 /** What a touch of a file found: how many sources did not fit, how many stayed out, which became active, and which wait for approval. */
 interface TouchOutcome {
   readonly limited: number;
   readonly skipped: number;
   readonly activated: readonly TouchActivation[];
-  /** The paths of the nested sources that need the person's approval and were not waited for (`auto` only). */
-  readonly deferred: readonly string[];
+  /** The nested sources that need the person's approval and were not waited for (`auto` only), each named once per turn. */
+  readonly deferred: readonly DeferredSource[];
 }
 
-/** The notice for a nested instruction source that `auto` did not wait for: it is offered once the turn is over (ADR-0174 §3.6). */
-export function nestedDeferredNotice(path: string): string {
-  return `Not loaded: ${safePath(path)} needs your approval. It will be offered after this turn.`;
+/**
+ * The notice for a nested instruction source that `auto` did not wait for: it is offered once the turn is over (ADR-0174 §3.6). One more
+ * than the offer's cap is not queued, and the notice says how to be asked.
+ */
+export function nestedDeferredNotice(path: string, queued = true): string {
+  return queued
+    ? `Not loaded: ${safePath(path)} needs your approval. It will be offered after this turn.`
+    : `Not loaded: ${safePath(path)} needs your approval. It will not be offered after this turn: read a file in its folder again to be asked.`;
 }
 
 /** Per-surface custody of a loader and its current model projection. The loader itself can be reseated. */
@@ -76,7 +87,12 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
   // after the turn (ADR-0174 §3.6). The chat sets this before each turn from the mode it is in.
   let deferNested: () => boolean = () => false;
   const deferredTouches = new Set<string>();
-  const deferredIncludes = new Map<string, InstructionSource>();
+  const deferredIncludes = new Map<
+    string,
+    { readonly include: InstructionSource; readonly owner: InstructionSource | undefined }
+  >();
+  // A source is named once in the turn, however many files in its folder the model touches.
+  const named = new Set<string>();
   if (option.mode === 'off') context.fitInstructions(undefined, undefined);
 
   function project(snapshot: InstructionSnapshot): void {
@@ -163,7 +179,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
       touches = new SkillTouches(current.root, opts.home ?? homedir(), option.config.extraFiles);
       touchBySnapshot.set(current, touches);
     }
-    const deferred: DeferredAdmission = { sources: [], includes: [] };
+    const deferred: DeferredAdmission = { sources: [], includes: [], owners: new Map() };
     const result = await touches.touch(
       actor,
       canonical,
@@ -172,15 +188,23 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
       (sources) => loader.admitTouched(sources, option, active, defer ? deferred : undefined),
       (paths) => loader.observeAdditionalPaths(paths),
     );
-    if (deferred.sources.length > 0 && deferredOffers() < MAX_DEFERRED_OFFERS)
-      deferredTouches.add(canonical);
-    for (const include of deferred.includes)
-      if (deferredOffers() < MAX_DEFERRED_OFFERS)
-        deferredIncludes.set(`${include.path}\0${include.sha256}`, include);
-    return {
-      ...result,
-      deferred: [...new Set([...deferred.sources, ...deferred.includes].map(({ path }) => path))],
-    };
+    const sourcesQueued =
+      deferred.sources.length > 0 &&
+      (deferredTouches.has(canonical) || deferredOffers() < MAX_DEFERRED_OFFERS);
+    if (sourcesQueued) deferredTouches.add(canonical);
+    const left: DeferredSource[] = deferred.sources.map(({ path }) => ({
+      path,
+      queued: sourcesQueued,
+    }));
+    for (const include of deferred.includes) {
+      const key = `${include.path}\0${include.sha256}`;
+      const queued = deferredIncludes.has(key) || deferredOffers() < MAX_DEFERRED_OFFERS;
+      if (queued) deferredIncludes.set(key, { include, owner: deferred.owners.get(key) });
+      left.push({ path: include.path, queued });
+    }
+    const fresh = left.filter(({ path }) => !named.has(path));
+    for (const { path } of fresh) named.add(path);
+    return { ...result, deferred: fresh };
   }
 
   return {
@@ -214,6 +238,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
       const includes = [...deferredIncludes.values()];
       deferredTouches.clear();
       deferredIncludes.clear();
+      named.clear();
       const activated: TouchActivation[] = [];
       for (const path of paths) {
         if (signal.aborted || callerSignal?.aborted === true) return activated;
@@ -223,7 +248,21 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
       if (includes.length > 0 && !signal.aborted && callerSignal?.aborted !== true) {
         const active =
           callerSignal === undefined ? signal : AbortSignal.any([signal, callerSignal]);
-        await loader.admitIncludes(includes, option, active);
+        const admitted = await loader.admitIncludes(
+          includes.map(({ include }) => include),
+          option,
+          active,
+        );
+        // An include is projected when its source's body is built, and the source is already active without it: the approved
+        // include takes effect by building that source's body again, from the next turn.
+        const approved = new Set([...admitted].map(({ path, sha256 }) => `${path}\0${sha256}`));
+        const owners = new Map<string, InstructionSource>();
+        for (const { include, owner } of includes)
+          if (owner !== undefined && approved.has(`${include.path}\0${include.sha256}`))
+            owners.set(`${owner.path}\0${owner.sha256}`, owner);
+        for (const owner of owners.values())
+          if (context.skills?.refreshNested(owner) === 'active')
+            activated.push({ kind: 'instructions', path: owner.path });
       }
       return activated;
     },
@@ -231,6 +270,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
     dropDeferred: (): void => {
       deferredTouches.clear();
       deferredIncludes.clear();
+      named.clear();
     },
     get environmentBody() {
       return context.environmentBody;

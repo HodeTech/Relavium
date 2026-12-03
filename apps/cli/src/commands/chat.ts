@@ -965,10 +965,6 @@ async function chatCommandBody(
   assertInstructionFlags(args);
   const printing = args.print !== undefined;
   const interactive = !printing && chatIsInteractive(deps.io, deps.global);
-  const printPrompt =
-    args.print === undefined
-      ? undefined
-      : await readPrintPrompt(args.print, deps.io, ownership?.surface.work);
   const effectAttention = createChatEffectAttention(deps.io, interactive, ownership);
   const nativeProcesses = nativeProcessesForInvocation(deps.invocation);
   const grants = admitFsInvocation(deps.global);
@@ -993,6 +989,11 @@ async function chatCommandBody(
     unattendedAuto ? { acceptedByFlag: args.acceptAutoRisks !== undefined } : undefined,
   );
   if (unattendedAuto) admitUnattendedAuto(startingModes, args, deps);
+  // The prompt is read after the admission: a refused run must not wait on, or consume, a piped stdin.
+  const printPrompt =
+    args.print === undefined
+      ? undefined
+      : await readPrintPrompt(args.print, deps.io, ownership?.surface.work);
   const consentGate = createConsentGate({
     io: deps.io,
     global: deps.global,
@@ -3196,9 +3197,9 @@ export function createChatLineHandler(
             if (admit === undefined) emitOutput(notice);
             else pendingNotices.push(notice);
           }
-          for (const name of touched?.deferred ?? []) {
-            if (admit === undefined) emitOutput(nestedDeferredNotice(name));
-            else pendingNotices.push(nestedDeferredNotice(name));
+          for (const { path: name, queued } of touched?.deferred ?? []) {
+            if (admit === undefined) emitOutput(nestedDeferredNotice(name, queued));
+            else pendingNotices.push(nestedDeferredNotice(name, queued));
           }
           skippedContext += touched?.skipped ?? 0;
         } catch {
@@ -3234,13 +3235,11 @@ export function createChatLineHandler(
       }
       const finishQuotes =
         admit === undefined ? undefined : built.notes?.stageSubmitted(admit.noteSources, sent);
-      let turnEnded = false;
       try {
         persister.beginUserTurn(line, display);
         built.undo?.preparePromptLabel(display ?? line);
         modeControl.beforeTurn();
         await built.session.sendMessage(line);
-        turnEnded = true;
       } finally {
         stopWatchingDispatch?.();
         finishQuotes?.();
@@ -3249,8 +3248,6 @@ export function createChatLineHandler(
           admit.refuse('Waiting messages kept · review before retrying');
         }
         built.undo?.preparePromptLabel(undefined);
-        // A turn that did not end normally leaves no offers behind.
-        if (!turnEnded) built.instructions?.dropDeferred();
       }
       if (!cancelled()) await offerDeferredInstructions(admit?.signal);
       if (skillName !== undefined) {
@@ -3260,6 +3257,9 @@ export function createChatLineHandler(
       }
     } finally {
       built.skills?.discardTurn();
+      // What the turn left unasked is offered above, and the offer clears it; a turn that threw, was stopped or never sent
+      // leaves no offers behind for a later, unrelated turn.
+      built.instructions?.dropDeferred();
     }
   }
 

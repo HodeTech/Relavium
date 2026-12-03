@@ -197,15 +197,17 @@ function oneShotModeArgs(
   const mode = optString(input.options['mode']);
   const accept = optString(input.options['acceptAutoRisks']);
   if (mode === undefined && accept === undefined) return {};
-  if (mode !== undefined && !printing)
-    throw new CliError('invalid_invocation', 'chat: --mode is only for one-shot runs (-p).');
-  if (mode !== undefined && mode !== 'ask' && mode !== 'auto')
-    throw new CliError('invalid_invocation', 'chat: --mode takes ask or auto.');
+  // The acceptance flag's own shape is checked first (the reference's table lists it before the mode's): a flag that names
+  // a risk acknowledgement must never be answered with a message about another flag.
   if (accept !== undefined && (!printing || mode !== 'auto'))
     throw new CliError(
       'invalid_invocation',
       'chat: --accept-auto-risks is only for a one-shot run with --mode auto.',
     );
+  if (mode !== undefined && !printing)
+    throw new CliError('invalid_invocation', 'chat: --mode is only for one-shot runs (-p).');
+  if (mode !== undefined && mode !== 'ask' && mode !== 'auto')
+    throw new CliError('invalid_invocation', 'chat: --mode takes ask or auto.');
   const version = accept === undefined ? undefined : acceptedVersionOf(accept);
   return {
     ...(mode === undefined ? {} : { mode }),

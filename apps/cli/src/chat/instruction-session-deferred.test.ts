@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveConfig } from '../config/resolve.js';
 import { readNestedInstruction } from '../instructions/discover.js';
 import { InstructionLedger } from '../instructions/ledger.js';
+import type { InstructionConsentDelegate } from '../instructions/loader.js';
 import { instructionsOptionFor } from '../instructions/options.js';
 import { settleSkillsScan } from '../skills/inventory.js';
 import { scanSkills } from '../skills/scan.js';
@@ -39,15 +40,15 @@ function nested(name: string): string {
   return join(folder, 'index.ts');
 }
 
-function approvedParentWithInclude(): string {
-  const folder = join(cwd, 'components', 'billing');
+function approvedParentWithInclude(name = 'billing'): string {
+  const folder = join(cwd, 'components', name);
   mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, 'AGENTS.md'), 'Guidance of billing.\n@include guide.md\n');
-  writeFileSync(join(folder, 'guide.md'), 'The billing guide.\n');
+  writeFileSync(join(folder, 'AGENTS.md'), `Guidance of ${name}.\n@include guide.md\n`);
+  writeFileSync(join(folder, 'guide.md'), `The ${name} guide.\n`);
   const parent = readNestedInstruction(
     resolveWorkRoot(cwd, home),
     home,
-    'components/billing/AGENTS.md',
+    `components/${name}/AGENTS.md`,
     [],
   );
   if (parent === undefined) throw new Error('The fixture has no nested source.');
@@ -55,8 +56,11 @@ function approvedParentWithInclude(): string {
   return join(folder, 'index.ts');
 }
 
-async function open(answer: 'approve' | 'skip' = 'approve') {
-  const confirm = vi.fn(() => Promise.resolve(answer));
+async function open(
+  answer: 'approve' | 'skip' = 'approve',
+  mode: 'interactive' | 'headless' = 'interactive',
+) {
+  const confirm = vi.fn<InstructionConsentDelegate>(() => Promise.resolve(answer));
   const context = createChatRequestContext(cwd, () => 0, home, 'UTC');
   const actor = new ChatSkills(
     'deferred-offers',
@@ -73,7 +77,12 @@ async function open(answer: 'approve' | 'skip' = 'approve') {
     home,
     now: () => 0,
     context,
-    option: instructionsOptionFor(config.instructions, {}, confirm, config.skills),
+    option: instructionsOptionFor(
+      config.instructions,
+      {},
+      mode === 'headless' ? undefined : confirm,
+      config.skills,
+    ),
     signal: new AbortController().signal,
     onFault: () => {
       throw new Error('The fixture context could not load.');
@@ -98,7 +107,7 @@ describe('a nested instruction source that needs approval', () => {
     const touched = await session.touchFile(nested('account'), true);
     expect(confirm).not.toHaveBeenCalled();
     expect(touched).toMatchObject({
-      deferred: ['components/account/AGENTS.md'],
+      deferred: [{ path: 'components/account/AGENTS.md', queued: true }],
       activated: [],
       skipped: 1,
     });
@@ -117,6 +126,34 @@ describe('a nested instruction source that needs approval', () => {
     // The offer is spent: nothing is asked twice.
     expect(await session.offerDeferred()).toEqual([]);
     expect(confirm).toHaveBeenCalledOnce();
+  });
+
+  it('frees its room once offered: the sixteen of the next turn are kept again', async () => {
+    const { session, confirm } = await open('skip');
+    session.setDeferNested(() => true);
+    for (let index = 0; index < 16; index += 1)
+      await session.touchFile(nested(`first-${String(index)}`), true);
+    await session.offerDeferred();
+    for (let index = 0; index < 16; index += 1)
+      await session.touchFile(nested(`second-${String(index)}`), true);
+    await session.offerDeferred();
+    expect(confirm).toHaveBeenCalledTimes(32);
+  });
+
+  it('names a source once however many files of its folder are touched, and again in the next turn', async () => {
+    const { session } = await open('skip');
+    session.setDeferNested(() => true);
+    const file = nested('account');
+    const second = join(cwd, 'components', 'account', 'other.ts');
+    const third = join(cwd, 'components', 'account', 'third.ts');
+    const named = async (path: string) => (await session.touchFile(path, true))?.deferred;
+    expect(await named(file)).toEqual([{ path: 'components/account/AGENTS.md', queued: true }]);
+    expect(await named(second)).toEqual([]);
+    expect(await named(third)).toEqual([]);
+    // A turn that ends names its sources afresh: the next turn names the source again.
+    session.dropDeferred();
+    expect(await named(second)).toEqual([{ path: 'components/account/AGENTS.md', queued: true }]);
+    expect(await named(third)).toEqual([]);
   });
 
   it('stays out when the person declines the offer, and is not asked about again this process', async () => {
@@ -140,28 +177,111 @@ describe('a nested instruction source that needs approval', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
-  it('keeps at most sixteen touched files for the offer', async () => {
+  it('keeps at most sixteen touched files for the offer, and says of the rest that they will not be offered', async () => {
     const { session, confirm } = await open('skip');
     session.setDeferNested(() => true);
+    const outcomes = [];
     for (let index = 0; index < 20; index += 1)
-      await session.touchFile(nested(`area-${String(index)}`), true);
+      outcomes.push(await session.touchFile(nested(`area-${String(index)}`), true));
     await session.offerDeferred();
     expect(confirm).toHaveBeenCalledTimes(16);
+    expect(
+      outcomes.flatMap((outcome) => outcome?.deferred ?? []).map(({ queued }) => queued),
+    ).toEqual([
+      ...Array.from({ length: 16 }, () => true),
+      ...Array.from({ length: 4 }, () => false),
+    ]);
   });
 
   it('leaves out an include of an approved nested source that still needs approval, and offers it after the turn', async () => {
     const file = approvedParentWithInclude();
-    const { session, confirm } = await open();
+    const { session, confirm, actor } = await open();
     session.setDeferNested(() => true);
     const touched = await session.touchFile(file, true);
     expect(confirm).not.toHaveBeenCalled();
     expect(touched).toMatchObject({
       activated: [{ kind: 'instructions', path: 'components/billing/AGENTS.md' }],
-      deferred: ['components/billing/guide.md'],
+      deferred: [{ path: 'components/billing/guide.md', queued: true }],
     });
+    const billing = () =>
+      actor.projection().find(({ relPath }) => relPath === 'components/billing/AGENTS.md');
+    expect(billing()?.included).toEqual([]);
+    actor.commitIdle(1);
+    actor.prepareTurn();
+    session.setDeferNested(() => false);
+    const activated = await session.offerDeferred();
+    expect(confirm).toHaveBeenCalledOnce();
+    // The approval takes effect: the source that was active without the include is built again with it.
+    expect(activated).toMatchObject([
+      { kind: 'instructions', path: 'components/billing/AGENTS.md' },
+    ]);
+    actor.commitIdle(2);
+    expect(billing()?.included.map(({ text }) => text.trim())).toEqual(['The billing guide.']);
+  });
+
+  it('keeps at most sixteen includes for the offer too, and says of the rest that they will not be offered', async () => {
+    const files = Array.from({ length: 20 }, (_, index) =>
+      approvedParentWithInclude(`area-${String(index)}`),
+    );
+    const { session, confirm } = await open('skip');
+    session.setDeferNested(() => true);
+    const outcomes = [];
+    for (const file of files) outcomes.push(await session.touchFile(file, true));
+    await session.offerDeferred();
+    // One sheet holds the sixteen includes that were kept.
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(confirm.mock.calls[0]?.[0].questions).toHaveLength(16);
+    expect(
+      outcomes.flatMap((outcome) => outcome?.deferred ?? []).map(({ queued }) => queued),
+    ).toEqual([
+      ...Array.from({ length: 16 }, () => true),
+      ...Array.from({ length: 4 }, () => false),
+    ]);
+  });
+
+  it('never defers in a headless run: nothing is asked and nothing waits for an offer', async () => {
+    const { session, confirm } = await open('approve', 'headless');
+    session.setDeferNested(() => true);
+    const touched = await session.touchFile(nested('account'), true);
+    expect(touched).toMatchObject({ deferred: [], activated: [], skipped: 1 });
+    expect(await session.offerDeferred()).toEqual([]);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('rebuilding a source whose includes have not changed since it was built is not an activation', async () => {
+    const file = approvedParentWithInclude();
+    const { session, actor } = await open();
+    session.setDeferNested(() => true);
+    await session.touchFile(file, true);
+    actor.commitIdle(1);
+    actor.prepareTurn();
     session.setDeferNested(() => false);
     await session.offerDeferred();
-    expect(confirm).toHaveBeenCalledOnce();
+    actor.commitIdle(2);
+    actor.prepareTurn();
+    const parent = readNestedInstruction(
+      resolveWorkRoot(cwd, home),
+      home,
+      'components/billing/AGENTS.md',
+      [],
+    );
+    if (parent === undefined) throw new Error('The fixture has no nested source.');
+    expect(actor.refreshNested(parent)).toBe('already_active');
+  });
+
+  it('does not rebuild a source whose include the person declined', async () => {
+    const file = approvedParentWithInclude();
+    const { session, actor } = await open('skip');
+    session.setDeferNested(() => true);
+    await session.touchFile(file, true);
+    actor.commitIdle(1);
+    actor.prepareTurn();
+    expect(await session.offerDeferred()).toEqual([]);
+    actor.commitIdle(2);
+    expect(
+      actor.projection().find(({ relPath }) => relPath === 'components/billing/AGENTS.md')
+        ?.included,
+    ).toEqual([]);
   });
 
   it('does not offer a deferred include after a stopped turn', async () => {
@@ -174,9 +294,21 @@ describe('a nested instruction source that needs approval', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
-  it('says what it did not load in one sentence', () => {
+  it('says what it did not load in one sentence, and says so when it will not be offered', () => {
     expect(nestedDeferredNotice('components/account/AGENTS.md')).toBe(
       'Not loaded: components/account/AGENTS.md needs your approval. It will be offered after this turn.',
     );
+    expect(nestedDeferredNotice('components/account/AGENTS.md', false)).toBe(
+      'Not loaded: components/account/AGENTS.md needs your approval. It will not be offered after this turn: read a file in its folder again to be asked.',
+    );
+  });
+
+  it('writes a folder name an untrusted repository chose as plain, bounded text', () => {
+    const hostile = `components/\u001b[31mred\u202eevil\u0085x\n${'d'.repeat(200)}/sk-ant-api03-${'a'.repeat(40)}/AGENTS.md`;
+    const notice = nestedDeferredNotice(hostile);
+    for (const unsafe of ['\u001b', '\u202e', '\u0085', '\n', 'sk-ant-api03-aaaa'])
+      expect(notice).not.toContain(unsafe);
+    expect(notice.length).toBeLessThan(260);
+    expect(notice).toMatch(/^Not loaded: components\/.*needs your approval\./u);
   });
 });

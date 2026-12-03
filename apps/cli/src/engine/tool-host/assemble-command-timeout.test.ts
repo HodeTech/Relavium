@@ -6,9 +6,10 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { assembleToolEnv } from './assemble.js';
+import * as processHost from './process.js';
 
 const NODE = process.execPath;
 const HANGS = ['-e', 'setTimeout(() => {}, 10000)'];
@@ -18,6 +19,7 @@ beforeEach(async () => {
   workspace = await realpath(await mkdtemp(join(tmpdir(), 'relavium-assemble-timeout-')));
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   await rm(workspace, { recursive: true, force: true }).catch(() => undefined);
 });
 
@@ -56,6 +58,33 @@ describe('the command time limit of an assembled session host', () => {
     expect(await limitSecondsOf(5000, 1000)).toMatchObject({
       code: 'timed_out',
       limitSeconds: 1,
+    });
+  });
+});
+
+describe('a session that sets no time limit', () => {
+  const capabilityConfig = (commandTimeoutMs: number | undefined) => {
+    const spy = vi.spyOn(processHost, 'createNodeProcessCapability');
+    assembleToolEnv({
+      profile: 'chat-read-write',
+      fsScopeTier: 'sandboxed',
+      workspaceDir: workspace,
+      ...(commandTimeoutMs === undefined ? {} : { commandTimeoutMs }),
+    });
+    return spy.mock.calls[0]?.[0];
+  };
+
+  it('leaves the capability its own default and ceiling (30 s and 120 s: agent run, workflows, the shell)', () => {
+    const config = capabilityConfig(undefined);
+    expect(config).toBeDefined();
+    expect(config?.defaultTimeoutMs).toBeUndefined();
+    expect(config?.maxTimeoutMs).toBeUndefined();
+  });
+
+  it('control: one that sets a limit makes it both the default and the ceiling', () => {
+    expect(capabilityConfig(45_000)).toMatchObject({
+      defaultTimeoutMs: 45_000,
+      maxTimeoutMs: 45_000,
     });
   });
 });

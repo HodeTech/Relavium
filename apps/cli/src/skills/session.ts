@@ -44,6 +44,18 @@ type ActiveIncludeProjector = (
   body: string,
   skill?: CheckedSkillEntry,
 ) => ReturnType<InstructionLoader['projectActiveIncludes']>;
+/** Whether two builds of one source include the same files (by version), in the same order. */
+function sameIncludes(a: ActiveBody, b: ActiveBody): boolean {
+  return (
+    a.included.length === b.included.length &&
+    a.included.every(
+      (item, index) =>
+        item.sha256 === b.included[index]?.sha256 &&
+        item.realDigest === b.included[index]?.realDigest,
+    )
+  );
+}
+
 interface StagedBody {
   readonly body: ActiveBody;
   readonly sameTurn: boolean;
@@ -324,12 +336,25 @@ export class ChatSkills implements SkillSessionPort {
     return this.#stageBody(this.#nestedBody(source), sameTurn);
   }
 
-  #stageBody(body: ActiveBody, sameTurn: boolean): ActivateResult {
+  /**
+   * Build an active nested source again and stage it in place of the one held, when what it includes has changed since (an include
+   * the person approved after the turn that left it out, ADR-0174 §3.6). The same version with the same includes is `already_active`.
+   */
+  refreshNested(source: InstructionSource): ActivateResult {
+    return this.#stageBody(this.#nestedBody(source), false, true);
+  }
+
+  #stageBody(body: ActiveBody, sameTurn: boolean, refresh = false): ActivateResult {
     const stage = this.#stage;
     if (stage === undefined || this.#store === undefined) return 'unavailable';
     const key = activeKey(body);
     const previous = stage.get(key)?.body ?? this.#bodies.get(key);
-    if (previous !== undefined && sameActiveVersion(previous, body)) return 'already_active';
+    if (
+      previous !== undefined &&
+      sameActiveVersion(previous, body) &&
+      !(refresh && !sameIncludes(previous, body))
+    )
+      return 'already_active';
     const occupied = new Map(this.#bodies);
     for (const [stagedKey, item] of stage) occupied.set(stagedKey, item.body);
     occupied.set(key, body);

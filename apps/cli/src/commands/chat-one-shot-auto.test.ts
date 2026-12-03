@@ -13,9 +13,11 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 
 import { createClient, createSessionStore, runMigrations, type DbClient } from '@relavium/db';
 import type { LlmRequest, StreamChunk } from '@relavium/llm';
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { scriptedResolver, stop, textTurn } from '../chat/test-support.js';
@@ -118,7 +120,7 @@ describe('admission of a one-shot --mode auto run', () => {
       code: 'invalid_invocation',
     });
     expect(AUTO_ONE_SHOT_NEEDS_ACCEPTANCE).toBe(
-      'chat: --mode auto needs your acceptance: run relavium, open /mode and choose auto, or pass --accept-auto-risks 1 for this run.',
+      `chat: --mode auto needs your acceptance: run relavium, open /mode and choose auto, or pass --accept-auto-risks ${String(AUTO_RISKS_VERSION)} for this run.`,
     );
     expect(resolveKeys).not.toHaveBeenCalled();
     expect(requests).toEqual([]);
@@ -127,29 +129,74 @@ describe('admission of a one-shot --mode auto run', () => {
     expect(existsSync(join(home, '.relavium', 'config.toml'))).toBe(false);
   });
 
-  it('with the flag: runs, says so once on stderr, and writes nothing', async () => {
+  it('refused, it has not read the prompt piped on stdin', async () => {
+    const stdin = Readable.from(['do the task\n']);
+    const { deps } = rig([]);
+    await expect(
+      run({ mode: 'auto', print: '-' }, { ...deps, io: { ...deps.io, stdin } }),
+    ).rejects.toMatchObject({ message: AUTO_ONE_SHOT_NEEDS_ACCEPTANCE });
+    expect(stdin.readableDidRead).toBe(false);
+  });
+
+  it('control: admitted, it reads the prompt piped on stdin and runs it', async () => {
+    const stdin = Readable.from(['do the piped task\n']);
+    const { deps, requests } = rig([textTurn('done')]);
+    const piped = { ...deps, io: { ...deps.io, stdin } };
+    expect(
+      await run({ mode: 'auto', print: '-', acceptAutoRisks: AUTO_RISKS_VERSION }, piped),
+    ).toBe(EXIT_CODES.success);
+    expect(stdin.readableDidRead).toBe(true);
+    expect(JSON.stringify(requests[0]?.messages)).toContain('do the piped task');
+  });
+
+  it('with the flag: runs, says so once on stderr, and writes nothing, not even an environment variable', async () => {
     const { deps, requests, out, err } = rig([textTurn('done')]);
-    expect(await run({ mode: 'auto', acceptAutoRisks: 1 }, deps)).toBe(EXIT_CODES.success);
+    const environment = { ...process.env };
+    expect(await run({ mode: 'auto', acceptAutoRisks: AUTO_RISKS_VERSION }, deps)).toBe(
+      EXIT_CODES.success,
+    );
+    expect(process.env).toEqual(environment);
     expect(out()).toBe('done\n');
     expect(err().split(AUTO_ONE_SHOT_FLAG_NOTICE)).toHaveLength(2);
     expect(AUTO_ONE_SHOT_FLAG_NOTICE).toBe(
-      'auto risks (version 1) accepted for this run by --accept-auto-risks.',
+      `auto risks (version ${String(AUTO_RISKS_VERSION)}) accepted for this run by --accept-auto-risks.`,
     );
     expect(requests).toHaveLength(1);
     expect(existsSync(join(home, '.relavium', 'config.toml'))).toBe(false);
   });
 
-  it('with the acceptance on record: runs and does not print the flag notice', async () => {
-    recordAcceptance(1);
-    const { deps, err } = rig([textTurn('done')]);
+  it('with the acceptance on record: acts on its own, and does not print the flag notice', async () => {
+    recordAcceptance(AUTO_RISKS_VERSION);
+    const { deps, err } = rig([
+      toolCall('c1', 'write_file', { path: 'recorded.txt', content: 'written on the record' }),
+      textTurn('done'),
+    ]);
     expect(await run({ mode: 'auto' }, deps)).toBe(EXIT_CODES.success);
+    expect(readFileSync(join(cwd, 'recorded.txt'), 'utf8')).toBe('written on the record');
     expect(err()).not.toContain('accepted for this run');
+  });
+
+  it('with --json: stdout holds the run’s JSON only, and the flag notice goes to stderr', async () => {
+    const { deps, out, err } = rig([textTurn('done')]);
+    const json = { ...deps, global: { ...deps.global, json: true } };
+    expect(await run({ mode: 'auto', acceptAutoRisks: AUTO_RISKS_VERSION }, json)).toBe(
+      EXIT_CODES.success,
+    );
+    const lines = out()
+      .split('\n')
+      .filter((line) => line !== '');
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expect(() => JSON.parse(line) as unknown).not.toThrow();
+    expect(out()).not.toContain('accepted for this run');
+    expect(err()).toContain(AUTO_ONE_SHOT_FLAG_NOTICE);
   });
 
   it('--quiet keeps the run quiet about the flag', async () => {
     const { deps, err } = rig([textTurn('done')]);
     const quiet = { ...deps, global: { ...deps.global, verbosity: 'quiet' as const } };
-    expect(await run({ mode: 'auto', acceptAutoRisks: 1 }, quiet)).toBe(EXIT_CODES.success);
+    expect(await run({ mode: 'auto', acceptAutoRisks: AUTO_RISKS_VERSION }, quiet)).toBe(
+      EXIT_CODES.success,
+    );
     expect(err()).not.toContain('accepted for this run');
   });
 });
@@ -157,7 +204,7 @@ describe('admission of a one-shot --mode auto run', () => {
 describe('what the model is given in a one-shot auto run', () => {
   it('every granted tool, except ask_user and the Notes tools', async () => {
     const { deps, requests } = rig([textTurn('done')]);
-    await run({ mode: 'auto', acceptAutoRisks: 1 }, deps);
+    await run({ mode: 'auto', acceptAutoRisks: AUTO_RISKS_VERSION }, deps);
     const names = toolNames(requests[0]);
     expect(names).toEqual(expect.arrayContaining(['run_command', 'write_file', 'edit_file']));
     expect(names).not.toContain('ask_user');
@@ -165,7 +212,7 @@ describe('what the model is given in a one-shot auto run', () => {
   });
 
   it('control: a one-shot run without --mode, even with the acceptance on record, stays the read-only turn', async () => {
-    recordAcceptance(1);
+    recordAcceptance(AUTO_RISKS_VERSION);
     const { deps, requests } = rig([textTurn('done')]);
     await run({}, deps);
     expect(toolNames(requests[0])).not.toContain('run_command');
@@ -173,7 +220,7 @@ describe('what the model is given in a one-shot auto run', () => {
   });
 
   it('control: --mode ask is the same read-only turn', async () => {
-    recordAcceptance(1);
+    recordAcceptance(AUTO_RISKS_VERSION);
     const { deps, requests } = rig([textTurn('done')]);
     await run({ mode: 'ask' }, deps);
     expect(toolNames(requests[0])).not.toContain('run_command');
@@ -183,7 +230,7 @@ describe('what the model is given in a one-shot auto run', () => {
     mkdirSync(join(home, '.relavium'), { recursive: true });
     writeFileSync(
       join(home, '.relavium', 'config.toml'),
-      '[preferences]\nauto_risks_accepted = 1\ndefault_mode = "auto"\n',
+      `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ndefault_mode = "auto"\n`,
     );
     const { deps, requests } = rig([textTurn('done')]);
     await run({}, deps);
@@ -197,7 +244,9 @@ describe('what a one-shot auto run does with each action', () => {
       toolCall('c1', 'write_file', { path: 'out.txt', content: 'written by auto' }),
       textTurn('done'),
     ]);
-    expect(await run({ mode: 'auto', acceptAutoRisks: 1 }, deps)).toBe(EXIT_CODES.success);
+    expect(await run({ mode: 'auto', acceptAutoRisks: AUTO_RISKS_VERSION }, deps)).toBe(
+      EXIT_CODES.success,
+    );
     expect(readFileSync(join(cwd, 'out.txt'), 'utf8')).toBe('written by auto');
     expect(toolResults(requests[1]).join('\n')).not.toContain('No one is available');
   });
@@ -210,7 +259,9 @@ describe('what a one-shot auto run does with each action', () => {
       }),
       textTurn('done'),
     ]);
-    expect(await run({ mode: 'auto', acceptAutoRisks: 1 }, deps)).toBe(EXIT_CODES.success);
+    expect(await run({ mode: 'auto', acceptAutoRisks: AUTO_RISKS_VERSION }, deps)).toBe(
+      EXIT_CODES.success,
+    );
     const results = toolResults(requests[1]).join('\n');
     expect(results).toContain('ran-in-auto');
     expect(results).not.toContain('No one is available');
@@ -222,7 +273,9 @@ describe('what a one-shot auto run does with each action', () => {
       toolCall('c1', 'run_command', { command: 'sudo', args: ['touch', marker] }),
       textTurn('done'),
     ]);
-    expect(await run({ mode: 'auto', acceptAutoRisks: 1 }, deps)).toBe(EXIT_CODES.success);
+    expect(await run({ mode: 'auto', acceptAutoRisks: AUTO_RISKS_VERSION }, deps)).toBe(
+      EXIT_CODES.success,
+    );
     expect(toolResults(requests[1])).toEqual([
       'No one is available to approve this action in this session (needs admin rights or wider permissions), so it was not run. Nothing was changed. Continue without it, or describe what you would have done.',
     ]);
@@ -234,7 +287,9 @@ describe('what a one-shot auto run does with each action', () => {
       toolCall('c1', 'write_file', { path: '.env', content: 'SECRET=1' }),
       textTurn('done'),
     ]);
-    expect(await run({ mode: 'auto', acceptAutoRisks: 1 }, deps)).toBe(EXIT_CODES.success);
+    expect(await run({ mode: 'auto', acceptAutoRisks: AUTO_RISKS_VERSION }, deps)).toBe(
+      EXIT_CODES.success,
+    );
     expect(toolResults(requests[1])).toEqual([
       'write_file: this path is protected and cannot be written; ask the user to make the change if it is needed',
     ]);
@@ -246,21 +301,74 @@ describe('what a one-shot auto run does with each action', () => {
       toolCall('c1', 'run_command', { command: 'touch', args: ['.env'] }),
       textTurn('done'),
     ]);
-    expect(await run({ mode: 'auto', acceptAutoRisks: 1 }, deps)).toBe(EXIT_CODES.success);
+    expect(await run({ mode: 'auto', acceptAutoRisks: AUTO_RISKS_VERSION }, deps)).toBe(
+      EXIT_CODES.success,
+    );
     expect(toolResults(requests[1])).toEqual([
       'No one is available to approve this action in this session (names a secret file), so it was not run. Nothing was changed. Continue without it, or describe what you would have done.',
     ]);
     expect(existsSync(join(cwd, '.env'))).toBe(false);
   });
 
-  it('control: the same hard stop in a run without --mode never reaches a command: the tool is not offered, and the text is the one fixed text', async () => {
-    recordAcceptance(1);
+  it.each([
+    [
+      'a push that rewrites a remote',
+      'git',
+      ['push', '--force'],
+      'changes something outside this machine',
+    ],
+    ['a hard reset', 'git', ['reset', '--hard'], 'throws away uncommitted work'],
+    [
+      'a change outside the project',
+      'rm',
+      ['/usr/relavium-outside-the-project'],
+      'changes things outside this project',
+    ],
+  ])(
+    'refuses %s with its own words, and no card is asked for',
+    async (_name, command, args, words) => {
+      const { deps, requests } = rig([
+        toolCall('c1', 'run_command', { command, args }),
+        textTurn('done'),
+      ]);
+      expect(await run({ mode: 'auto', acceptAutoRisks: AUTO_RISKS_VERSION }, deps)).toBe(
+        EXIT_CODES.success,
+      );
+      expect(toolResults(requests[1])).toEqual([
+        `No one is available to approve this action in this session (${words}), so it was not run. Nothing was changed. Continue without it, or describe what you would have done.`,
+      ]);
+    },
+  );
+
+  it('control: the same hard stop in a run without --mode never reaches a command: the tool is not offered, and nothing runs', async () => {
+    recordAcceptance(AUTO_RISKS_VERSION);
+    const marker = join(cwd, 'must-not-exist-either');
     const { deps, requests } = rig([
-      toolCall('c1', 'run_command', { command: 'sudo', args: ['true'] }),
+      toolCall('c1', 'run_command', { command: 'sudo', args: ['touch', marker] }),
       textTurn('done'),
     ]);
     await run({}, deps);
-    const results = toolResults(requests[1]).join('\n');
-    expect(results).not.toContain('admin rights');
+    expect(toolNames(requests[0])).not.toContain('run_command');
+    expect(existsSync(marker)).toBe(false);
+    // The refusal is the one fixed text with no stop words: only a one-shot auto run names the stop.
+    expect(toolResults(requests[1])).toEqual([
+      'No one is available to approve this action in this session, so it was not run. Nothing was changed. Continue without it, or describe what you would have done.',
+    ]);
+  });
+
+  it('refuses a change to an instruction file with its words, through the real instruction wiring, and the file is not touched', async () => {
+    mkdirSync(join(cwd, '.git'));
+    writeFileSync(join(cwd, 'AGENTS.md'), 'Original guidance.\n');
+    const { deps, requests } = rig([
+      toolCall('c1', 'write_file', { path: 'AGENTS.md', content: 'Changed by the model.\n' }),
+      textTurn('done'),
+    ]);
+    expect(
+      await run({ mode: 'auto', acceptAutoRisks: AUTO_RISKS_VERSION, noInstructions: false }, deps),
+    ).toBe(EXIT_CODES.success);
+    expect(toolResults(requests[1])).toEqual([
+      'No one is available to approve this action in this session (changes a file that steers the agent), so it was not run. Nothing was changed. Continue without it, or describe what you would have done.',
+    ]);
+    expect(readFileSync(join(cwd, 'AGENTS.md'), 'utf8')).toBe('Original guidance.\n');
   });
 });

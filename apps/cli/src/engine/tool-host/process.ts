@@ -848,6 +848,8 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
                 'timed_out',
                 {
                   output: stoppedOutput(stdout.text(), stderr.text()),
+                  // The limit is the whole budget the session set: it runs from the start of the launch, so the time a
+                  // confined launch spent preparing is inside it.
                   limitSeconds: Math.max(1, Math.round(opts.timeoutMs / 1000)),
                 },
               ),

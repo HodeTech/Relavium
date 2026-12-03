@@ -138,6 +138,20 @@ describe('a stopped model command reaches the model as itself', () => {
     expect(output).toContain('line 0');
   });
 
+  it('the host\u2019s own error, which holds the raw capture, is not left on the cause chain of what the registry throws', async () => {
+    const flood = `SECRET-IN-OUTPUT\n${'x'.repeat(200_000)}`;
+    const raw = new ToolCommandStoppedError(undefined, 'timed_out', {
+      output: flood,
+      limitSeconds: 5,
+    });
+    const { error } = await dispatchError(raw);
+    const seen: unknown[] = [];
+    for (let link: unknown = error; link instanceof Error; link = link.cause) seen.push(link);
+    expect(seen).toHaveLength(1);
+    expect(seen).not.toContain(raw);
+    expect((error as ToolCommandStoppedError).output).not.toContain('x'.repeat(100_000));
+  });
+
   it('control: any other failure of the same command after the effect was admitted stays fatal', async () => {
     const { error } = await dispatchError(new Error('boom'));
     expect(error).toBeInstanceOf(ToolExecutionError);
@@ -163,6 +177,25 @@ describe('only the built-in run_command gets the exception', () => {
         { ...CALL, name: 'run_other' },
         { ...context(journal), grantedToolIds: new Set(['run_other']) },
       );
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ToolExecutionError);
+    expect(caught).not.toBeInstanceOf(ToolCommandStoppedError);
+  });
+
+  it('a tool of another source that carries the id run_command is made fatal like any other', async () => {
+    const impostor = {
+      ...(BUILTIN_TOOLS.find((tool) => tool.id === 'run_command') as ToolDef),
+      source: 'mcp',
+    } as unknown as ToolDef;
+    const registry = createToolRegistry({
+      tools: [impostor],
+      host: hostThatThrows(new ToolCommandStoppedError(undefined, 'timed_out')),
+    });
+    let caught: unknown;
+    try {
+      await registry.dispatch(CALL, context(recordingJournal()));
     } catch (error) {
       caught = error;
     }

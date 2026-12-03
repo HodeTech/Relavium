@@ -29,9 +29,12 @@ describe('[preferences].command_timeout_seconds', () => {
     if (parsed.success) expect(parsed.data.preferences?.command_timeout_seconds).toBeUndefined();
   });
 
-  it('is not a key a repository can set', () => {
+  it('is not a key a repository can set, in its [chat] block or in a [preferences] block of its own', () => {
     expect(ProjectConfigSchema.safeParse({ chat: { command_timeout_seconds: 600 } }).success).toBe(
       false,
     );
+    expect(
+      ProjectConfigSchema.safeParse({ preferences: { command_timeout_seconds: 600 } }).success,
+    ).toBe(false);
   });
 });
