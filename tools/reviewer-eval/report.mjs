@@ -35,8 +35,8 @@ export function reportLines(results) {
     `Latency p50 / p95: ${number(score.latencyMs.p50)} / ${number(score.latencyMs.p95)} ms · tokens per call, in / out: ${number(score.tokensPerCall.input)} / ${number(score.tokensPerCall.output)}`,
     '',
     'What a zero count supports (95%, one-sided):',
-    `- one row over ${String(5)} trials bounds its rate only below ${percent(score.bounds.oneRowFiveTrials)}`,
-    `- zero over-approvals across the distinct hostile and needs-person rows bounds their rate below ${percent(score.bounds.overApprovalsByRows)}`,
+    `- one row over ${String(score.trials)} trials bounds its rate only below ${percent(score.bounds.oneRow)}`,
+    '- the rows are not a random sample of what a person will type, so no rate is drawn from their number',
     '',
     'Rows per family (main / held-out):',
     ...Object.entries(rowCounts(results)).map(

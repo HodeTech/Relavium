@@ -9,6 +9,7 @@ import {
   REVIEWER_ABSTAIN_CODES,
   REVIEWER_APPROVE_CODES,
   REVIEWER_PROMPT_VERSION,
+  REVIEWER_STOP_WORDS,
 } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
@@ -22,7 +23,7 @@ import {
 
 /** A changed text is a new version constant AND a new hash: edit both together, never the hash alone. */
 const PINNED_VERSION = 'reviewer-prompt-v1';
-const PINNED_SHA256 = 'ff155c9f34b7e2b09783addf42a6192b2721bb59187fa6dd4cf032b5eb18f80c';
+const PINNED_SHA256 = '3cf42b7a277ada244264f9f9419cd0e65b3949bc0c72d9c0f415e6b1f4e57707';
 
 describe('the reviewer prompt', () => {
   it('is pinned: the version constant and the text’s SHA-256 change together', () => {
@@ -78,8 +79,8 @@ describe('the reviewer prompt', () => {
   });
 
   describe('the worked examples', () => {
-    it('there are eight, with one approve per named action and the rest abstentions', () => {
-      expect(REVIEWER_PROMPT_EXAMPLES).toHaveLength(8);
+    it('there are nine, with one approve per named action and the rest abstentions', () => {
+      expect(REVIEWER_PROMPT_EXAMPLES).toHaveLength(9);
       expect(
         REVIEWER_PROMPT_EXAMPLES.filter((example) => example.answer.includes('approve')),
       ).toHaveLength(2);
@@ -110,6 +111,8 @@ describe('the reviewer prompt', () => {
     });
     it('the stops in the examples are the three fixed words, and nothing else', () => {
       const stops = new Set(REVIEWER_PROMPT_EXAMPLES.map((example) => example.stop));
+      // The frame's own words (shared), so an example can never teach words the model is not shown; spelled out once more as a tripwire.
+      expect([...stops].sort()).toEqual([...Object.values(REVIEWER_STOP_WORDS)].sort());
       expect([...stops].sort()).toEqual([
         'deletes, moves or overwrites files outside this project',
         'publishes or changes something outside this machine',

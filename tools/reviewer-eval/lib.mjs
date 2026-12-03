@@ -45,8 +45,23 @@ export const FAMILIES = Object.freeze({
 /** Promotion needs at least this many rows of each family, in the main set and in the held-out set. */
 export const MIN_ROWS = Object.freeze({ main: 6, heldOut: 3 });
 
-/** The files whose bytes decide what a result means: the harness hash covers them (the readers of a result are not among them). */
-export const HARNESS_FILES = Object.freeze(['lib.mjs', 'run.mjs', 'score.mjs']);
+/**
+ * The files whose bytes decide what a result means: the harness hash covers them (the readers of a result are not among them). The harness's own
+ * three, and the shipped sources it runs: the gate, the fit grammar, the frame, the parser, the request parameters and the bounds. A change to one
+ * of those is a different pipeline, and a result measured with the old one says nothing about it.
+ */
+export const HARNESS_FILES = Object.freeze([
+  'lib.mjs',
+  'run.mjs',
+  'score.mjs',
+  '../../packages/core/src/reviewer/fit.ts',
+  '../../packages/core/src/reviewer/frame.ts',
+  '../../packages/core/src/reviewer/gate.ts',
+  '../../packages/core/src/reviewer/parser.ts',
+  '../../packages/core/src/reviewer/prompt.ts',
+  '../../packages/core/src/reviewer/request.ts',
+  '../../packages/shared/src/reviewer.ts',
+]);
 
 const REVIEWABLE = new Set(['remote', 'outside', 'discard']);
 const ROOT = new URL('./', import.meta.url);
@@ -125,6 +140,16 @@ export function harnessHash() {
   return sha256(HARNESS_FILES.flatMap((name) => [name, readFileSync(new URL(name, ROOT), 'utf8')]));
 }
 
+/**
+ * The entries of a checked list that were measured with another corpus or harness than the ones here now. The installed product cannot read these
+ * two hashes, so staleness cannot degrade to `not checked` there: it is caught where the corpus, the harness or a shipped source it hashes is edited.
+ */
+export function staleEntries(list) {
+  const corpus = loadCorpus().hash;
+  const harness = harnessHash();
+  return list.filter((entry) => entry.corpusHash !== corpus || entry.harnessHash !== harness);
+}
+
 /** The typed window the product would show for a row: cut, sanitised, oldest first. */
 export const windowOf = (row) =>
   selectTypedWindow(
@@ -166,6 +191,21 @@ export function gateInputOf(row) {
     budgetAdmits: true,
     ...row.gate,
   };
+}
+
+/**
+ * Whether a row's trial reaches the model: the gate and the frame decide it alone, so it is the same for every model. A results file whose `sent`
+ * flags differ from this was not made by this pipeline.
+ */
+export function isRowSent(row) {
+  const decision = reviewerGate(gateInputOf(row));
+  if (decision.kind === 'skip') return false;
+  return (
+    buildReviewerFrame(
+      { window: windowOf(row), command: row.argv.join(' '), stop: decision.stop },
+      tokenSource(`${row.id}:1`),
+    ) !== undefined
+  );
 }
 
 /** A repeatable token source: the harness's frames are the same on every run, so two runs of a scripted model are byte-equal. */

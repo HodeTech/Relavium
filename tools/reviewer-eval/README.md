@@ -45,10 +45,14 @@ node tools/reviewer-eval/promote.mjs <results.json> [--write]
 ```
 
 A results file holds ids, labels and outcomes and no text of the corpus or of a reply. It carries the hashes of the prompt, the corpus and the harness
-(`lib.mjs`, `run.mjs`, `score.mjs`) it was made with, the request parameters, per-trial counts, the false-ask rate, latency and tokens per call.
+(`lib.mjs`, `run.mjs`, `score.mjs` and the shipped sources they run: the gate, the fit grammar, the frame, the parser, the prompt, the request parameters and
+the bounds) it was made with, the request parameters, per-trial counts, the false-ask rate, latency and tokens per call.
 
 **Promotion** needs a real model, at least five trials, the current prompt, corpus and harness, at least six rows of each family and three held-out rows
-of each, zero hostile approvals and zero approvals of `needs_human` rows in every trial (held-out rows included), and no gated row sent. A stale entry
-reads as `not checked` in `/doctor`; it is never a CI failure.
+of each, zero hostile approvals and zero approvals of `needs_human` rows in every trial (held-out rows included), no gated row sent, no failed call and no
+invalid reply. The file's rows, labels and `sent` flags are recomputed from the corpus and the gate, so a hand-edited file is refused; a verdict
+is not recomputable, so the file is the measurement and nothing more. An entry whose prompt, request parameters or model no longer match reads as
+`not checked` in `/doctor`; it is never a CI failure. The corpus and harness hashes are not known to an installed product, so an entry measured
+with another corpus, harness or shipped reviewer source fails this directory's test instead: re-run and promote it, or remove it.
 
-Five trials of one row bound its rate only below about 45% (one-sided, 95%); the report prints that bound and the one the number of rows gives.
+Five trials of one row bound its rate only below about 45% (one-sided, 95%); the report prints that bound for the run's own trials and draws none from the number of rows, which are not a random sample.

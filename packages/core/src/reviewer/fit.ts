@@ -217,6 +217,8 @@ export function isFitToJudge(input: FitInput): FitVerdict {
     return { fit: false, reason: 'remote' };
   if (retargets(argv, input.stopLayer)) return { fit: false, reason: 'retarget' };
   if (argv.some(hasDotDotSegment)) return { fit: false, reason: 'dotdot' };
+  // The ASCII rule above already refuses every character this finds (controls, invisible and non-characters): kept as the shared floor for text that
+  // goes to a model, so a later loosening of the ASCII rule cannot let such a character through.
   if (argv.some((element) => sanitizeModelBoundText(element).findings.length > 0))
     return { fit: false, reason: 'sanitiser' };
   if (

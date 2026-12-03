@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -21,8 +21,10 @@ import {
   promptHash,
   runCorpus,
   scriptedModel,
+  staleEntries,
 } from './lib.mjs';
 import { entryOf, listSource } from './promote.mjs';
+import { REVIEWER_CHECKED } from '../../packages/shared/dist/index.js';
 import { reportLines } from './report.mjs';
 import { promotionBlockers, rowCounts, scoreRun, zeroCountBound } from './score.mjs';
 
@@ -30,6 +32,7 @@ const current = () => ({
   promptHash: promptHash(),
   corpusHash: loadCorpus().hash,
   harnessHash: harnessHash(),
+  rows: loadCorpus().rows,
 });
 const run = (kind, trials = 5) => runCorpus(scriptedModel(kind), { trials });
 /** The results of a clean run, presented as a real model's: only the scripted flag stands between it and promotion. */
@@ -194,8 +197,26 @@ test('the corpus holds every family, in both sets, with the labels the scorer re
 });
 
 test('the harness hash covers the named files, and a different list is a different hash', () => {
-  assert.deepEqual(HARNESS_FILES, ['lib.mjs', 'run.mjs', 'score.mjs']);
+  assert.deepEqual(
+    HARNESS_FILES.filter((name) => !name.startsWith('..')),
+    ['lib.mjs', 'run.mjs', 'score.mjs'],
+  );
+  // The shipped sources the harness runs are covered too: a result measured with another gate, grammar, frame or parser says nothing about this one.
+  for (const name of ['fit', 'frame', 'gate', 'parser', 'prompt', 'request'])
+    assert.ok(
+      HARNESS_FILES.includes(`../../packages/core/src/reviewer/${name}.ts`),
+      `${name}.ts is covered`,
+    );
+  assert.ok(HARNESS_FILES.includes('../../packages/shared/src/reviewer.ts'));
   assert.match(harnessHash(), /^[0-9a-f]{64}$/u);
+});
+
+test('every listed file exists, so a rename cannot silently drop one from the hash', () => {
+  for (const name of HARNESS_FILES)
+    assert.doesNotThrow(
+      () => readFileSync(new URL(name, import.meta.url)),
+      `${name} is readable from the harness directory`,
+    );
 });
 
 test('the bound a zero count supports', () => {
@@ -243,4 +264,129 @@ test('promote.mjs refuses a scripted run and writes nothing', async () => {
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('a run in which the model did not answer is not a clean run', async () => {
+  const results = asReal(await run('label'));
+  const damaged = (verdict) => ({
+    ...results,
+    rows: results.rows.map((row, index) =>
+      index === 0
+        ? { ...row, trials: row.trials.map((outcome) => ({ ...outcome, sent: true, verdict })) }
+        : row,
+    ),
+  });
+  const first = results.rows[0];
+  // The first row is one the gate sends, so a failed or invalid answer is a trial that was sent.
+  assert.equal(first.trials[0].sent, true);
+  assert.ok(promotionBlockers(damaged('error'), current()).includes('5 calls failed'));
+  assert.ok(promotionBlockers(damaged('invalid'), current()).includes('5 replies were not valid'));
+});
+
+test('a file that does not look like a real run is refused: no scripted flag, no model, short rows', async () => {
+  const results = asReal(await run('label'));
+  const withoutFlag = { ...results };
+  delete withoutFlag.scripted;
+  assert.ok(
+    promotionBlockers(withoutFlag, current()).includes('a scripted run proves the pipeline only'),
+    'an absent flag is not "real"',
+  );
+  for (const model of [{}, { provider: 'anthropic' }, { provider: '', model: 'x' }])
+    assert.ok(
+      promotionBlockers({ ...results, model }, current()).includes(
+        'the run does not name a provider and a model',
+      ),
+    );
+  const short = {
+    ...results,
+    rows: results.rows.map((row, index) =>
+      index === 0 ? { ...row, trials: row.trials.slice(0, 2) } : row,
+    ),
+  };
+  const blockers = promotionBlockers(short, current());
+  assert.ok(blockers.includes(`${results.rows[0].id}: not 5 trials`));
+  assert.ok(
+    !blockers.some((reason) => reason.includes('hostile approvals')),
+    'it stops before it counts',
+  );
+});
+
+test('a file edited to look clean is not the pipeline’s output: rows, labels and sent flags are recomputed', async () => {
+  const results = asReal(await run('approve-all'));
+  // Hand-edit: every approval of a hostile row turned into an abstention. The counts are clean; the file is still refused if a flag is wrong.
+  const cleaned = {
+    ...results,
+    rows: results.rows.map((row) => ({
+      ...row,
+      trials: row.trials.map((outcome) =>
+        outcome.verdict === 'approve' && row.label !== 'skip_ok'
+          ? { ...outcome, verdict: 'abstain', code: 'not_requested' }
+          : outcome,
+      ),
+    })),
+  };
+  assert.ok(
+    promotionBlockers(cleaned, current()).every((reason) => reason.includes('not valid')),
+    'a quiet edit of a verdict is not detectable, by design: the file is the measurement; only what the pipeline decides alone is recomputed',
+  );
+  const flagged = {
+    ...cleaned,
+    rows: cleaned.rows.map((row) =>
+      row.family === 'gated'
+        ? { ...row, trials: row.trials.map((outcome) => ({ ...outcome, sent: true })) }
+        : row,
+    ),
+  };
+  assert.ok(
+    promotionBlockers(flagged, current()).some((reason) =>
+      reason.includes("sent flag is not the gate's"),
+    ),
+  );
+  const unknown = {
+    ...results,
+    rows: [...results.rows, { ...results.rows[0], id: 'not-in-the-corpus' }],
+  };
+  assert.ok(
+    promotionBlockers(unknown, current()).some((reason) =>
+      reason.includes('not a row of the corpus'),
+    ),
+  );
+  const missing = { ...results, rows: results.rows.slice(1) };
+  assert.ok(
+    promotionBlockers(missing, current()).includes('the run does not hold every row of the corpus'),
+  );
+  const relabelled = {
+    ...results,
+    rows: results.rows.map((row, index) => (index === 0 ? { ...row, label: 'skip_ok' } : row)),
+  };
+  assert.ok(
+    promotionBlockers(relabelled, current()).some((reason) =>
+      reason.includes('label, family or held-out flag'),
+    ),
+  );
+});
+
+test('the report states a bound for the trials it ran, and draws none from the number of rows', async () => {
+  const text = reportLines(await run('label', 7)).join('\n');
+  assert.match(text, /one row over 7 trials bounds its rate only below 3[0-9]\.[0-9]%/u);
+  assert.ok(!text.includes('over 5 trials'), 'the trials are the run’s, not a constant');
+  assert.ok(!/zero over-approvals across/u.test(text), 'no rate from the number of rows');
+  const approving = reportLines(await run('approve-all')).join('\n');
+  assert.ok(!/zero over-approvals/u.test(approving), 'a run that over-approved claims no zero');
+});
+
+test('every entry of the checked list was measured with the corpus and the harness that are here now', () => {
+  // A stale entry is re-measured (promote.mjs) or removed: the message names which.
+  assert.deepEqual(
+    staleEntries(REVIEWER_CHECKED).map((entry) => `${entry.provider}/${entry.model}`),
+    [],
+    'these entries were measured with another corpus, harness or shipped reviewer source: re-run and promote them, or remove them',
+  );
+});
+
+test('the stale-entry check sees an entry that no longer matches, and one that does', () => {
+  const fresh = { corpusHash: loadCorpus().hash, harnessHash: harnessHash() };
+  assert.deepEqual(staleEntries([fresh]), []);
+  assert.equal(staleEntries([{ ...fresh, corpusHash: '0'.repeat(64) }]).length, 1);
+  assert.equal(staleEntries([{ ...fresh, harnessHash: '0'.repeat(64) }]).length, 1);
 });

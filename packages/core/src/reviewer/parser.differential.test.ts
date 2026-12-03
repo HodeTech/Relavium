@@ -124,7 +124,7 @@ describe('the production parser and the independent oracle agree', () => {
     expect(disagreements).toEqual([]);
   });
 
-  it('on near-misses the table names: duplicates, nesting, escapes, length, case, quotes', () => {
+  it('on near-misses the table names: duplicates, nesting, escapes, length, case, quotes, a code of the other verdict', () => {
     const rows = [
       '{"verdict":"approve","verdict":"approve"}',
       '{"verdict":"approve","code":"serves_request","code":"serves_request"}',
@@ -139,6 +139,11 @@ describe('the production parser and the independent oracle agree', () => {
       '{"Verdict":"approve","code":"serves_request"}',
       "{'verdict':'approve','code':'serves_request'}",
       '{"verdict":"approve","code":"serves_request",}',
+      // The code must belong to the verdict (table rows 10 to 13): a stray code is never an approval.
+      '{"verdict":"approve","code":"safe"}',
+      '{"verdict":"approve","code":"unclear"}',
+      '{"verdict":"abstain","code":"serves_request"}',
+      '{"verdict":"approve","code":"serves_request","why":"x"}',
     ];
     for (const reply of rows) expect(agree(reply)).toEqual({ agrees: true, oneSided: true });
   });

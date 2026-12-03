@@ -5,7 +5,8 @@
  *
  * Without `--write` it prints the entry (or why there is none). With it, it rewrites `packages/shared/src/reviewer-checked.ts`, replacing the entry of
  * the same (provider, model, prompt version) and keeping the others. A scripted run, an old prompt, corpus or harness, fewer than five trials, a family
- * with too few rows or any over-approval is refused. The list is a regression guard on a public corpus and is never a proof of safety.
+ * with too few rows, a call that failed or a reply that was not valid, a file that is not the corpus's rows with the gate's own `sent` flags, or any
+ * over-approval is refused. The list is a regression guard on a public corpus and is never a proof of safety.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -56,10 +57,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(2);
   }
   const results = JSON.parse(readFileSync(file, 'utf8'));
+  const corpus = loadCorpus();
   const blockers = promotionBlockers(results, {
     promptHash: promptHash(),
-    corpusHash: loadCorpus().hash,
+    corpusHash: corpus.hash,
     harnessHash: harnessHash(),
+    rows: corpus.rows,
   });
   if (blockers.length > 0) {
     console.error(`not promoted:\n${blockers.map((reason) => `- ${reason}`).join('\n')}`);

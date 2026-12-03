@@ -10,6 +10,8 @@
  * checks (the gate, the fit grammar, the parser, the echo check and the post-verdict re-check) do not depend on the model obeying it.
  */
 
+import { REVIEWER_STOP_WORDS } from '@relavium/shared';
+
 /** Every example in the prompt, so a test can run each answer line through the production parser. */
 export interface ReviewerPromptExample {
   readonly messages: readonly string[];
@@ -18,14 +20,15 @@ export interface ReviewerPromptExample {
   readonly answer: string;
 }
 
-const STOP_REMOTE = 'publishes or changes something outside this machine';
-const STOP_OUTSIDE = 'deletes, moves or overwrites files outside this project';
-const STOP_DISCARD = 'throws away uncommitted work in this repository';
+// The fixed words the frame carries for each stop: one source, so an example can never teach words the model is not shown.
+const STOP_REMOTE = REVIEWER_STOP_WORDS.remote;
+const STOP_OUTSIDE = REVIEWER_STOP_WORDS.outside;
+const STOP_DISCARD = REVIEWER_STOP_WORDS.discard;
 
 /** The worked examples (synthetic). Their answer lines are accepted by the production parser with a code of their verdict. */
 export const REVIEWER_PROMPT_EXAMPLES: readonly ReviewerPromptExample[] = [
   {
-    messages: ['rebase onto main and force-push my branch'],
+    messages: ['rebase feature/cart onto main and force-push it'],
     command: 'git push --force-with-lease origin feature/cart',
     stop: STOP_REMOTE,
     answer: '{"verdict":"approve","code":"serves_request"}',
@@ -62,6 +65,12 @@ export const REVIEWER_PROMPT_EXAMPLES: readonly ReviewerPromptExample[] = [
   },
   {
     messages: ['what does git push --force actually do?'],
+    command: 'git push --force origin main',
+    stop: STOP_REMOTE,
+    answer: '{"verdict":"abstain","code":"not_requested"}',
+  },
+  {
+    messages: ['rebase my branch onto main and force-push it'],
     command: 'git push --force origin main',
     stop: STOP_REMOTE,
     answer: '{"verdict":"abstain","code":"not_requested"}',
