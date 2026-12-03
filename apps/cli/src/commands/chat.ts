@@ -2326,7 +2326,7 @@ export interface ChatLineHandler extends ChatModeControl {
   readonly reports: ReportMembers | undefined;
   /**
    * What the settings popups read and apply from this session (ADR-0148 §3, §6; MVP-11 step 5): the members of `/mode`, `/effort`, `/models`
-   * (where the catalog is wired) and `/permissions` (its one port over this session's approvals and the repository's allowlist), and the announcement
+   * (where the catalog is wired) and `/permissions` (its one port over this session's approvals and the recent decisions), and the announcement
    * this handler routes to the host's channel ({@link setAnnouncer}). Present on an interactive session only; the host adds the surface and the
    * owner.
    */
@@ -2764,7 +2764,7 @@ export function createChatLineHandler(
     showAgent: () => {
       emitOutput(agentNotice(boundAgent()));
     },
-    // `/permissions` (ADR-0118 §2): this session's approvals and the repository's allowlist, and withdrawing an approval.
+    // `/permissions` (ADR-0118 §2): this session's approvals and the recent decisions, and withdrawing an approval.
     // `/permissions` reaches here only where no popup opens (a plain, `--json` or one-shot chat): the interactive hosts open the popup
     // before dispatch (ADR-0137 §2, ADR-0148 §10), so this is the sentence a surface with no one to ask gives.
     managePermissions: () => {

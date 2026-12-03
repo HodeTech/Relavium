@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { realpathSync, unlinkSync } from 'node:fs';
+import { readdirSync, realpathSync, unlinkSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { z } from 'zod';
@@ -152,9 +152,12 @@ export type RevokeResult =
       readonly reason: CommandGrantUnavailable | 'no-such-grant' | 'full';
     };
 
-/** `removed: false` means there was no file to remove; a file that could not be removed is a failure, never "nothing to remove". */
+/**
+ * `removed: false` means there was no file to remove; a file that could not be removed is a failure, never "nothing to remove".
+ * `keyRemoved` is whether the digest key was deleted from the keychain: a keychain that cannot be reached leaves it, which is harmless.
+ */
 export type RevokeAllResult =
-  | { readonly ok: true; readonly removed: boolean }
+  | { readonly ok: true; readonly removed: boolean; readonly keyRemoved: boolean }
   | { readonly ok: false; readonly reason: 'unwritable' };
 
 /** The housekeeping store for ONE project root. */
@@ -163,12 +166,6 @@ export interface CommandGrantStore {
   list: () => ListResult;
   /** Withdraw the grant at the 1-based index of {@link list} by appending a tombstone. */
   revoke: (index: number) => RevokeResult;
-  /**
-   * Withdraw the grant that CONTAINS this record `id` (a listed grant's `id`, or the id of one of its twins), appending a
-   * tombstone for every record of it. Unlike {@link revoke} it names an identity, not a position, so a list read a moment ago
-   * cannot make it withdraw a different grant: a grant that is gone is `no-such-grant`.
-   */
-  revokeById: (id: string) => RevokeResult;
   /** Remove the whole file and the key: the recovery that needs no text editor. Every root's grants go. */
   revokeAll: () => RevokeAllResult;
 }
@@ -179,18 +176,8 @@ export interface CommandGrantStoreDeps {
   /** The project root the grants are keyed by: its resolved real path is what is digested. */
   readonly projectRoot: string;
   readonly keychain: KeychainStore;
-  /** Told once per distinct message when the file cannot be read: a bad line or a bound. Never given a command. */
-  readonly notify?: (message: string) => void;
   /** The time a tombstone is dated. */
   readonly now?: () => Date;
-}
-
-/**
- * The project root remembered grants are keyed by: the directory that holds the nearest `.relavium/` (else the working
- * directory). One function for every surface that lists them, so a grant listed in one is the grant another lists.
- */
-export function commandGrantRoot(cwd: string, projectConfigDir: string | undefined): string {
-  return projectConfigDir === undefined ? cwd : dirname(projectConfigDir);
 }
 
 /** The canonical root: the resolved real path, so two paths to one tree share grants. Falls back to the resolved path. */
@@ -257,14 +244,6 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
   const path = commandGrantsPath(deps.homeDir);
   const canonical = canonicalRoot(deps.projectRoot);
   const now = deps.now ?? ((): Date => new Date());
-  const reported = new Set<string>();
-
-  /** Told once per distinct message: a transient first failure must not use up the notice for a later, persistent one. */
-  const report = (message: string): void => {
-    if (reported.has(message)) return;
-    reported.add(message);
-    deps.notify?.(message);
-  };
 
   const readKey = (): KeyState => {
     try {
@@ -280,45 +259,37 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
     }
   };
 
-  /** The grants file as text, through the one discipline the permission files share ({@link readRegularFile}); a refusal is told once. */
+  /** The grants file as text, through the one discipline the permission files share ({@link readRegularFile}). */
   const readText = ():
     | { readonly text: string; readonly bytes: number }
     | 'absent'
     | 'unreadable' => {
     const read = readRegularFile(path, COMMAND_GRANT_LIMITS.bytes);
     if (read.kind === 'absent') return 'absent';
-    if (read.kind === 'refused') {
-      report(unreadableMessage(path, read.why, read.byHand ? REMOVE_BY_HAND : REVOKE_ALL_HINT));
-      return 'unreadable';
-    }
+    if (read.kind === 'refused') return 'unreadable';
     return { text: read.text, bytes: read.bytes };
   };
 
   /**
+   * No file, nothing to list or withdraw, answered before the keychain is touched: most installs never had one (npm still serves a
+   * version that never wrote it), and a headless machine has no keychain to ask.
+   */
+  const noFile = (): boolean => statState(path) === undefined;
+
+  /**
    * Fold the file. With a `key`, a grant record counts only if its MAC verifies; without one (no key yet) no grant counts, but the
-   * file is still parsed so an unreadable one is still reported. A line that is not exactly a grant or a revocation fails the whole
-   * store; a well-formed grant with a bad MAC is merely ignored (it may be from an overwritten key).
+   * file is still parsed so an unreadable one still reads as unreadable. A line that is not exactly a grant or a revocation fails the
+   * whole store; a well-formed grant with a bad MAC is merely ignored (it may be from an overwritten key).
    */
   const readFold = (key: Buffer | undefined): ReadFold => {
     const read = readText();
     if (read === 'absent')
       return { ok: true, fold: { grants: [], foreign: 0, lines: 0, bytes: 0 } };
     if (read === 'unreadable') return { ok: false };
-    const parsed = parseGrantLines(read.text, path, key);
-    if (!parsed.ok) {
-      report(parsed.message);
-      return { ok: false };
-    }
-    if (parsed.foreign > 0) {
-      report(
-        `${String(parsed.foreign)} record(s) in ${path} were not made with this installation's key and are ignored; \`relavium permissions revoke --all\` removes the file and the key.`,
-      );
-    }
+    const parsed = parseGrantLines(read.text, key);
+    if (!parsed.ok) return { ok: false };
     const grants = foldGrants(parsed.records, parsed.revoked);
-    if (!withinGrantBounds(grants)) {
-      report(unreadableMessage(path, 'it has more grants than the bound'));
-      return { ok: false };
-    }
+    if (!withinGrantBounds(grants)) return { ok: false };
     return {
       ok: true,
       fold: { grants, foreign: parsed.foreign, lines: parsed.lines, bytes: read.bytes },
@@ -329,6 +300,7 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
     fold.grants.filter((grant) => sameDigest(grant.root, root));
 
   const list = (): ListResult => {
+    if (noFile()) return { ok: true, grants: [] };
     const state = readKey();
     if (state.kind === 'unavailable') return { ok: false, reason: 'no-key' };
     const folded = readFold(state.kind === 'ready' ? state.key : undefined);
@@ -361,6 +333,7 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
       grants: ReturnType<typeof rootGrants>,
     ) => ReturnType<typeof rootGrants>[number] | undefined,
   ): RevokeResult => {
+    if (noFile()) return { ok: false, reason: 'no-such-grant' };
     const state = readKey();
     if (state.kind === 'unavailable') return { ok: false, reason: 'no-key' };
     const folded = readFold(state.kind === 'ready' ? state.key : undefined);
@@ -392,20 +365,44 @@ export function createCommandGrantStore(deps: CommandGrantStoreDeps): CommandGra
 
   const revoke = (index: number): RevokeResult => withdraw((grants) => grants[index - 1]);
 
-  const revokeById = (id: string): RevokeResult =>
-    withdraw((grants) => grants.find((grant) => grant.id === id || grant.twins.includes(id)));
-
   const revokeAll = (): RevokeAllResult => removeCommandGrantsFile(deps.homeDir, deps.keychain);
 
-  return { list, revoke, revokeById, revokeAll };
+  return { list, revoke, revokeAll };
+}
+
+/**
+ * What the same older version kept beside the grants file: the project write marks of ADR-0138 and the claim that serialised their
+ * writers. Nothing reads them now, so `revoke --all` clears them with the grants (a temporary of a crashed publish included).
+ */
+const LEGACY_WRITE_MARKS_FILE = 'command-write-marks.json';
+const LEGACY_WRITE_CLAIM_FILE = '.command-write-claim';
+
+/** Best effort and silent: a leftover that stays (a claim that is a directory, a permission) costs nothing, because nothing reads it. */
+function removeLegacyWriteMarks(folder: string): void {
+  const names = [LEGACY_WRITE_MARKS_FILE, LEGACY_WRITE_CLAIM_FILE];
+  try {
+    for (const name of readdirSync(folder)) {
+      if (name.startsWith(`.${LEGACY_WRITE_MARKS_FILE}.`) && name.endsWith('.tmp'))
+        names.push(name);
+    }
+  } catch {
+    // No folder, nothing to clear.
+  }
+  for (const name of names) {
+    try {
+      unlinkSync(join(folder, name));
+    } catch {
+      // Absent, or not ours to remove: left as it is.
+    }
+  }
 }
 
 /**
  * Remove the whole file, for every project, and (best effort) the digest key: the recovery that needs no project root and no
  * readable file. Deleting the key is what makes a restored older copy of the file stop validating, and it clears an unusable
- * keychain entry; a keychain that cannot be reached is ignored, because the file is gone either way. A file that cannot be
- * removed is a failure, never "nothing to remove" (and then the key is kept, so the grants still verify). An unlink removes a
- * symlink itself, not what it points at.
+ * keychain entry; a keychain that cannot be reached is ignored (`keyRemoved: false` says so), because the file is gone either way.
+ * A file that cannot be removed is a failure, never "nothing to remove" (and then the key is kept, so the grants still verify).
+ * An unlink removes a symlink itself, not what it points at.
  */
 export function removeCommandGrantsFile(
   homeDir: string,
@@ -421,35 +418,37 @@ export function removeCommandGrantsFile(
       if (statState(path) !== undefined) return { ok: false, reason: 'unwritable' };
     }
   }
+  removeLegacyWriteMarks(dirname(path));
+  let keyRemoved = false;
   try {
-    keychain?.delete(COMMAND_GRANTS_KEY_ACCOUNT);
+    if (keychain !== undefined) {
+      keychain.delete(COMMAND_GRANTS_KEY_ACCOUNT);
+      keyRemoved = true;
+    }
   } catch {
     // A locked key is harmless once the file is gone.
   }
-  return { ok: true, removed };
+  return { ok: true, removed, keyRemoved };
 }
-
-const REVOKE_ALL_HINT = '`relavium permissions revoke --all` removes it.';
-const REMOVE_BY_HAND = 'Remove it by hand.';
 
 /** One line of the grants file, classified: a revocation, a grant whose MAC verifies, a record this key did not make, or a line that is neither. */
 type ParsedGrantLine =
   | { readonly kind: 'revocation'; readonly id: string }
   | { readonly kind: 'grant'; readonly record: GrantRecord }
   | { readonly kind: 'foreign' }
-  | { readonly kind: 'invalid'; readonly why: string };
+  | { readonly kind: 'invalid' };
 
 function parseGrantLine(line: string, key: Buffer | undefined): ParsedGrantLine {
   let raw: unknown;
   try {
     raw = JSON.parse(line);
   } catch {
-    return { kind: 'invalid', why: 'a line does not parse' };
+    return { kind: 'invalid' };
   }
   const tombstone = TombstoneSchema.safeParse(raw);
   if (tombstone.success) return { kind: 'revocation', id: tombstone.data.revoked };
   const grant = GrantRecordSchema.safeParse(raw);
-  if (!grant.success) return { kind: 'invalid', why: 'a line is not a grant or a revocation' };
+  if (!grant.success) return { kind: 'invalid' };
   // No key, so nothing in the file can be verified: counted, and told like any record this key did not make.
   if (key === undefined) return { kind: 'foreign' };
   const { mac, ...fields } = grant.data;
@@ -466,14 +465,14 @@ type ParsedGrantLines =
       readonly lines: number;
       readonly foreign: number;
     }
-  | { readonly ok: false; readonly message: string };
+  | { readonly ok: false };
 
 /**
  * The file's lines folded into records and revocations. A line that is not exactly a grant or a revocation, or a file over the line
- * bound, fails the whole store (the message says why); a well-formed grant with a bad MAC is only counted as foreign (it may be from an
- * overwritten key). The first record of an id wins.
+ * bound, fails the whole store; a well-formed grant with a bad MAC is only counted as foreign (it may be from an overwritten key).
+ * The first record of an id wins.
  */
-function parseGrantLines(text: string, path: string, key: Buffer | undefined): ParsedGrantLines {
+function parseGrantLines(text: string, key: Buffer | undefined): ParsedGrantLines {
   const records = new Map<string, GrantRecord>();
   const revoked = new Set<string>();
   let lines = 0;
@@ -481,12 +480,11 @@ function parseGrantLines(text: string, path: string, key: Buffer | undefined): P
   for (const line of text.split('\n')) {
     if (line.trim() === '') continue; // the leading-newline framing and a trailing terminator
     lines += 1;
-    if (lines > COMMAND_GRANT_LIMITS.lines)
-      return { ok: false, message: unreadableMessage(path, 'it has more lines than the bound') };
+    if (lines > COMMAND_GRANT_LIMITS.lines) return { ok: false };
     const parsed = parseGrantLine(line, key);
     switch (parsed.kind) {
       case 'invalid':
-        return { ok: false, message: unreadableMessage(path, parsed.why) };
+        return { ok: false };
       case 'revocation':
         revoked.add(parsed.id);
         break;
@@ -537,10 +535,6 @@ function withinGrantBounds(grants: readonly LiveGrant[]): boolean {
   const perRoot = new Map<string, number>();
   for (const grant of grants) perRoot.set(grant.root, (perRoot.get(grant.root) ?? 0) + 1);
   return ![...perRoot.values()].some((count) => count > COMMAND_GRANT_LIMITS.perRoot);
-}
-
-function unreadableMessage(path: string, why: string, recovery: string = REVOKE_ALL_HINT): string {
-  return `The remembered-command file ${path} could not be read (${why}). Its entries have no effect now. ${recovery}`;
 }
 
 /** The sentence the append's refusal of a link, or of a path that cannot be inspected, carries. */

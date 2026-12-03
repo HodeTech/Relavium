@@ -88,9 +88,6 @@ beforeEach(() => {
     return {
       permissionsListCommand: permissionsList,
       permissionsRevokeCommand: permissionsRevoke,
-      preparePermissionState: () => {
-        events.push('prepare permission recovery');
-      },
     };
   });
 });
@@ -267,9 +264,7 @@ describe('the permissions routes (ADR-0118 §2)', () => {
     const { executeLazyCommand } = await import('./lazy-dispatch.js');
     const ctx = context(() => Promise.resolve());
     await executeLazyCommand('permissions.revoke', input, ctx);
-    expect(events).toEqual(
-      args.all ? ['import permissions', 'prepare permission recovery'] : ['import permissions'],
-    );
+    expect(events).toEqual(['import permissions']);
     expect(permissionsRevoke).toHaveBeenCalledExactlyOnceWith(args, ctx);
     expect(permissionsList).not.toHaveBeenCalled();
   });

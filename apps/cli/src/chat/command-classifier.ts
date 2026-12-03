@@ -12,7 +12,7 @@ export const DEFAULT_VERIFY_SCRIPTS = [
 ] as const;
 
 export type { CommandClass };
-export type C3Reason = 'privilege' | 'network' | 'destructive' | 'install' | 'carrier';
+type C3Reason = 'privilege' | 'network' | 'destructive' | 'install' | 'carrier';
 
 export interface CommandFacts {
   readonly runsProjectCode: boolean;

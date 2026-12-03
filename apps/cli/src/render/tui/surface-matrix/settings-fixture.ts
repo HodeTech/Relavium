@@ -163,7 +163,7 @@ export function testEffectPopup(origin: PopupOrigin): PopupSpec {
               label: 'auto',
               detail: 'approves granted actions',
               effect:
-                'Granted actions are approved without asking; a command still asks unless you remembered or approved it.',
+                'Granted actions are approved without asking; other commands ask unless approved here.',
             },
           ],
         },

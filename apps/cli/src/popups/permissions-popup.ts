@@ -125,6 +125,8 @@ export function grantNote(mode: ChatMode | undefined): string {
 
 /** What a chat's list says when nothing is approved for the session. */
 export const EMPTY_SESSION_TEXT = 'Nothing is approved for this session.';
+/** The same fact inside a list that also holds a kind or a tool row, where "nothing is approved" would be false. */
+const NO_EXACT_COMMAND_TEXT = 'No exact command is approved for this session.';
 
 /** What to do about an empty list, by the chat's mode (`plan` has no cards, so it has nothing to point at). */
 export function emptyNextText(mode: ChatMode): string {
@@ -229,7 +231,7 @@ function sessionRows(
   const rows: PopupListRow[] = [
     section('session', `This session · approved (${String(session.length)})`),
   ];
-  if (session.length === 0) rows.push(section('session-text', EMPTY_SESSION_TEXT));
+  if (session.length === 0) rows.push(section('session-text', NO_EXACT_COMMAND_TEXT));
   session.forEach((row, at) => {
     const entry = entries[at];
     rows.push({

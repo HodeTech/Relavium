@@ -281,7 +281,7 @@ export function fullNavLegend(input: NavLegendInput): readonly string[] {
 const STOP_KEY: LegendItem = { keys: 'Ctrl+C', verb: 'stops the turn', role: 'warn' };
 
 /**
- * The second row while a session-wide or remember question waits in the FULL view (ADR-0137 §4). Any other key cancels the question
+ * The second row while a session-wide question waits in the FULL view (ADR-0137 §4). Any other key cancels the question
  * and grants nothing; `Esc` is one of them and, here, also steps back to the card, so the card's `Esc stops the turn` would be false;
  * `Ctrl+C` stops the turn from anywhere and is named, because the stop key stays named wherever it works. The command variants
  * (an Enter confirms) and the tool variant (any key) differ only in their first words.

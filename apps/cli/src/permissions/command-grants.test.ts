@@ -24,7 +24,6 @@ import {
   COMMAND_GRANTS_KEY_ACCOUNT,
   UNNAMED_PROGRAM,
   canonicalRoot,
-  commandGrantRoot,
   commandGrantsPath,
   createCommandGrantStore,
   grantRecordMac,
@@ -60,13 +59,11 @@ class FakeKeychain implements KeychainStore {
 let home: string;
 let project: string;
 let keychain: FakeKeychain;
-let messages: string[];
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'relavium-grants-home-'));
   project = mkdtempSync(join(tmpdir(), 'relavium-grants-project-'));
   keychain = new FakeKeychain();
-  messages = [];
 });
 afterEach(() => {
   rmSync(home, { recursive: true, force: true });
@@ -83,7 +80,6 @@ function store(
     homeDir: home,
     projectRoot: root,
     keychain,
-    notify: (message) => messages.push(message),
     now: () => NOW,
     ...overrides,
   });
@@ -138,13 +134,6 @@ describe('the root digest', () => {
       root,
     );
     expect(rootDigest(key, '/work/other'), 'another root, another digest').not.toBe(root);
-  });
-});
-
-describe('the project root', () => {
-  it('is the directory that holds the nearest .relavium/, else the working directory', () => {
-    expect(commandGrantRoot('/work/repo/packages/app', '/work/repo/.relavium')).toBe('/work/repo');
-    expect(commandGrantRoot('/work/repo', undefined)).toBe('/work/repo');
   });
 });
 
@@ -223,18 +212,12 @@ describe('listing', () => {
 });
 
 describe('the fold fails closed (ADR-0084 §5)', () => {
-  it('a garbage line makes the WHOLE store unreadable and says so exactly once, without a command in the message', () => {
+  it('a garbage line makes the WHOLE store unreadable, whichever way it is asked', () => {
     seed(NPM_TEST());
     appendFileSync(file(), '\n{"v":1,"revoked":\n');
     const grants = store();
     expect(grants.list()).toEqual({ ok: false, reason: 'unreadable' });
-    expect(grants.list()).toEqual({ ok: false, reason: 'unreadable' });
-    expect(messages).toHaveLength(1);
-    expect(messages[0]).toContain('relavium permissions revoke --all');
-    expect(messages[0]?.replace(file(), ''), 'no command in the message').not.toContain('npm');
-    // The one place a person learns why the list is empty: the reason is in the message, with what the file now is.
-    expect(messages[0]).toContain('a line does not parse');
-    expect(messages[0]).toContain('no effect');
+    expect(grants.revoke(1)).toEqual({ ok: false, reason: 'unreadable' });
   });
 
   it('a truncated TOMBSTONE does not resurrect the grant it was revoking', () => {
@@ -248,8 +231,6 @@ describe('the fold fails closed (ADR-0084 §5)', () => {
     seed(NPM_TEST());
     appendFileSync(file(), '\n{"v":1,"unexpected":true}\n');
     expect(store().list()).toEqual({ ok: false, reason: 'unreadable' });
-    expect(messages).toHaveLength(1);
-    expect(messages[0]).toContain('a line is not a grant or a revocation');
   });
 
   it('a torn tail (a process killed mid-append) makes the store unreadable, and nothing is appended behind it', () => {
@@ -259,7 +240,6 @@ describe('the fold fails closed (ADR-0084 §5)', () => {
     const grants = store();
     expect(grants.list()).toEqual({ ok: false, reason: 'unreadable' });
     expect(grants.revoke(1)).toEqual({ ok: false, reason: 'unreadable' });
-    expect(grants.revokeById('grant-1')).toEqual({ ok: false, reason: 'unreadable' });
     expect(text(), 'a store that cannot be read is not appended to').toBe(before);
   });
 
@@ -267,18 +247,6 @@ describe('the fold fails closed (ADR-0084 §5)', () => {
     seed(NPM_TEST());
     writeFile(text().replace(/"at":"[^"]*"/u, String.raw`"at":"x\n  2. sudo  (0 arguments)"`));
     expect(store().list()).toEqual({ ok: false, reason: 'unreadable' });
-  });
-
-  it('each distinct failure is reported once: a first failure does not use up the notice for a later one', () => {
-    writeFile('not json\n');
-    const grants = store();
-    useKey();
-    grants.list();
-    grants.list();
-    expect(messages).toHaveLength(1);
-    writeFile('\n{"v":1}\n');
-    grants.list();
-    expect(messages).toHaveLength(2);
   });
 });
 
@@ -314,34 +282,6 @@ describe('revocation does not depend on file order, and one argv is one grant', 
       grants: [],
     });
     expect(tombstones()).toHaveLength(2);
-  });
-
-  it('revokeById names an identity: it takes the grant that holds the id (or a twin’s id), with every record, and is blind to positions', () => {
-    seed(NPM_TEST('twin-a'), NPM_TEST('twin-b'), GIT_STATUS('solo'));
-    const grants = store();
-    // The twin's own id, not the listed one, still names the grant: both records are withdrawn.
-    expect(grants.revokeById('twin-b')).toMatchObject({
-      ok: true,
-      id: 'twin-a',
-      ids: ['twin-a', 'twin-b'],
-    });
-    const left = grants.list();
-    expect(left.ok && left.grants.map((g) => g.id), 'the other grant is untouched').toEqual([
-      'solo',
-    ]);
-    expect(tombstones()).toHaveLength(2);
-    // A grant that is gone is gone: the same id again, and an id that never existed, name nothing.
-    expect(grants.revokeById('twin-a')).toEqual({ ok: false, reason: 'no-such-grant' });
-    expect(grants.revokeById('never')).toEqual({ ok: false, reason: 'no-such-grant' });
-    // What is left is still withdrawn by its own id, wherever it now sits in the list.
-    expect(grants.revokeById('solo')).toMatchObject({ ok: true, id: 'solo', ids: ['solo'] });
-    expect(grants.list()).toEqual({ ok: true, grants: [] });
-  });
-
-  it('revokeById reads the store like revoke does: a file that does not parse is unreadable, never an empty store', () => {
-    seed(NPM_TEST());
-    appendFileSync(file(), 'not a line\n');
-    expect(store().revokeById('grant-1')).toEqual({ ok: false, reason: 'unreadable' });
   });
 });
 
@@ -392,7 +332,14 @@ describe('revoking', () => {
     }
   });
 
-  it('with no key yet there is no grant to name, and with a locked keychain the key is checked BEFORE the file', () => {
+  it('with no file there is no grant to name and the keychain is not even asked; with a file and a locked keychain the key is checked BEFORE the file is read', () => {
+    keychain.failure = 'throws';
+    expect(
+      store().revoke(1),
+      'no file: nothing to name, and a locked keychain (a headless machine) is not an error',
+    ).toEqual({ ok: false, reason: 'no-such-grant' });
+    expect(store().list(), 'and nothing to list').toEqual({ ok: true, grants: [] });
+    keychain.failure = 'none';
     expect(store().revoke(1)).toEqual({ ok: false, reason: 'no-such-grant' });
     expect(keychain.entries.size, 'a revoke never generates the key').toBe(0);
     writeFile('not json\n');
@@ -431,7 +378,7 @@ describe('revoking', () => {
     const a = store();
     const b = store();
     expect(a.revoke(1)).toMatchObject({ ok: true, id: 'g1' });
-    expect(b.revokeById('g2')).toMatchObject({ ok: true, id: 'g2' });
+    expect(b.revoke(1)).toMatchObject({ ok: true, id: 'g2' });
     expect(nonEmptyLines()).toHaveLength(4);
     expect(a.list()).toEqual({ ok: true, grants: [] });
   });
@@ -459,13 +406,13 @@ describe('revokeAll', () => {
     appendFileSync(file(), '\nnot json\n');
     const grants = store();
     expect(grants.list().ok).toBe(false);
-    expect(grants.revokeAll()).toEqual({ ok: true, removed: true });
+    expect(grants.revokeAll()).toEqual({ ok: true, removed: true, keyRemoved: true });
     expect(existsSync(file())).toBe(false);
     expect(
       keychain.entries.has(COMMAND_GRANTS_KEY_ACCOUNT),
       'the store’s own revokeAll forgets the key too',
     ).toBe(false);
-    expect(grants.revokeAll()).toEqual({ ok: true, removed: false });
+    expect(grants.revokeAll()).toEqual({ ok: true, removed: false, keyRemoved: true });
     expect(grants.list()).toEqual({ ok: true, grants: [] });
   });
 
@@ -497,8 +444,6 @@ describe('the bounds (ADR-0118 §2), kept for reading', () => {
     });
     writeFile(`\n${lines(COMMAND_GRANT_LIMITS.lines + 1)}\n`);
     expect(store().list()).toEqual({ ok: false, reason: 'unreadable' });
-    expect(messages).toHaveLength(1);
-    expect(messages[0]).toContain('more lines than the bound');
   });
 
   it('reads a file past the SIZE bound as unreadable at exactly the boundary: 2 MiB reads, 2 MiB + 1 byte does not', () => {
@@ -512,7 +457,6 @@ describe('the bounds (ADR-0118 §2), kept for reading', () => {
     expect(store().list()).toEqual({ ok: true, grants: [] });
     writeFile(padded(COMMAND_GRANT_LIMITS.bytes + 1));
     expect(store().list()).toEqual({ ok: false, reason: 'unreadable' });
-    expect(messages.join()).toContain('larger than the size bound');
   });
 
   it('reads a file past the GRANT bounds as unreadable too: 65 live grants for one root, or 1,025 in all', () => {
@@ -553,7 +497,7 @@ describe('the bounds (ADR-0118 §2), kept for reading', () => {
       listed.ok && listed.grants,
       'the grant is still readable; --all is the recovery',
     ).toHaveLength(1);
-    expect(removeCommandGrantsFile(home)).toEqual({ ok: true, removed: true });
+    expect(removeCommandGrantsFile(home)).toEqual({ ok: true, removed: true, keyRemoved: false });
   });
 
   it('a revoke needs room for its tombstone bytes: a file within 256 bytes of the size bound refuses it', () => {
@@ -601,7 +545,6 @@ describe('the keychain (ADR-0118 §2, failure modes)', () => {
     const locked = store();
     expect(locked.list()).toEqual({ ok: false, reason: 'no-key' });
     expect(locked.revoke(1)).toEqual({ ok: false, reason: 'no-key' });
-    expect(locked.revokeById('grant-1')).toEqual({ ok: false, reason: 'no-key' });
     expect(text()).toBe(before);
   });
 
@@ -617,19 +560,28 @@ describe('the keychain (ADR-0118 §2, failure modes)', () => {
   });
 
   it('a 31-byte entry is not a key anywhere, nothing is regenerated over it, and 32 bytes is one', () => {
+    writeFile(`\n${NPM_TEST()}\n`);
     keychain.entries.set(COMMAND_GRANTS_KEY_ACCOUNT, Buffer.alloc(31, 1).toString('base64'));
     const stored = keychain.entries.get(COMMAND_GRANTS_KEY_ACCOUNT);
+    const before = text();
     const grants = store();
     expect(grants.list()).toEqual({ ok: false, reason: 'no-key' });
     expect(grants.revoke(1)).toEqual({ ok: false, reason: 'no-key' });
-    expect(grants.revokeById('grant-1')).toEqual({ ok: false, reason: 'no-key' });
     expect(keychain.entries.get(COMMAND_GRANTS_KEY_ACCOUNT), 'not overwritten').toBe(stored);
-    expect(existsSync(file())).toBe(false);
+    expect(text(), 'and nothing is appended').toBe(before);
     keychain.entries.set(COMMAND_GRANTS_KEY_ACCOUNT, Buffer.alloc(32, 1).toString('base64'));
-    expect(store().list()).toEqual({ ok: true, grants: [] });
+    expect(
+      store().list(),
+      'a 32-byte key reads the file (the record was made under another)',
+    ).toEqual({
+      ok: true,
+      grants: [],
+      ignored: 1,
+    });
   });
 
   it('a stored entry too short to be a key is not used as one', () => {
+    writeFile(`\n${NPM_TEST()}\n`);
     keychain.entries.set(COMMAND_GRANTS_KEY_ACCOUNT, Buffer.alloc(4, 1).toString('base64'));
     expect(store().list()).toEqual({ ok: false, reason: 'no-key' });
   });
@@ -645,11 +597,9 @@ describe('the file protocol', () => {
     const grants = store();
     expect(grants.list()).toEqual({ ok: false, reason: 'unreadable' });
     expect(grants.revoke(1)).toEqual({ ok: false, reason: 'unreadable' });
-    expect(grants.revokeById('x')).toEqual({ ok: false, reason: 'unreadable' });
     expect(readFileSync(target, 'utf8'), 'nothing was written through the link').toBe('');
-    expect(messages.join()).toContain('revoke --all');
     // The recovery removes the link itself and leaves what it pointed at.
-    expect(removeCommandGrantsFile(home)).toEqual({ ok: true, removed: true });
+    expect(removeCommandGrantsFile(home)).toEqual({ ok: true, removed: true, keyRemoved: false });
     expect(existsSync(target)).toBe(true);
     expect(() => lstatSync(file())).toThrow();
   });
@@ -698,13 +648,6 @@ describe('the file protocol', () => {
     mkdirSync(file(), { recursive: true });
     expect(store().list()).toEqual({ ok: false, reason: 'unreadable' });
     expect(removeCommandGrantsFile(home)).toEqual({ ok: false, reason: 'unwritable' });
-  });
-
-  it('a directory at the path says to remove it by hand, not that --all does', () => {
-    mkdirSync(file(), { recursive: true });
-    store().list();
-    expect(messages.join()).toContain('by hand');
-    expect(messages.join()).not.toContain('revoke --all');
   });
 
   it.skipIf(process.platform === 'win32')(
@@ -777,7 +720,6 @@ describe('a grant record is authenticated (ADR-0118 §2, review round 2)', () =>
     const fresh = store();
     // The record that does not verify is counted, so a caller can say a list that shows nothing could not be verified.
     expect(fresh.list()).toEqual({ ok: true, grants: [], ignored: 1 });
-    expect(messages.join()).toContain('were not made with this installation');
   });
 
   it.each([
@@ -848,7 +790,11 @@ describe('revoke --all forgets the key, so a restored older copy stops validatin
   it('removes the file and the key; a backup restored afterwards is not trusted under a new key', () => {
     seed(NPM_TEST());
     const backup = readFileSync(file());
-    expect(removeCommandGrantsFile(home, keychain)).toEqual({ ok: true, removed: true });
+    expect(removeCommandGrantsFile(home, keychain)).toEqual({
+      ok: true,
+      removed: true,
+      keyRemoved: true,
+    });
     expect(keychain.entries.has(COMMAND_GRANTS_KEY_ACCOUNT)).toBe(false);
     writeFile(backup.toString('utf8')); // the dotfile sync / backup restore
     useKey(9); // a new installation key
@@ -864,7 +810,11 @@ describe('revoke --all forgets the key, so a restored older copy stops validatin
     const key = keychain.entries.get(COMMAND_GRANTS_KEY_ACCOUNT);
     expect(key, 'a key exists to be kept').toBeDefined();
     keychain.failure = 'throws';
-    expect(removeCommandGrantsFile(home, keychain)).toEqual({ ok: true, removed: true });
+    expect(removeCommandGrantsFile(home, keychain), 'the key is NOT reported removed').toEqual({
+      ok: true,
+      removed: true,
+      keyRemoved: false,
+    });
     expect(existsSync(file())).toBe(false);
     expect(
       keychain.entries.get(COMMAND_GRANTS_KEY_ACCOUNT),
@@ -875,14 +825,18 @@ describe('revoke --all forgets the key, so a restored older copy stops validatin
   it('with a locked keychain and no file, there is nothing to remove, and the failure is ignored there too', () => {
     useKey();
     keychain.failure = 'throws';
-    expect(removeCommandGrantsFile(home, keychain)).toEqual({ ok: true, removed: false });
+    expect(removeCommandGrantsFile(home, keychain)).toEqual({
+      ok: true,
+      removed: false,
+      keyRemoved: false,
+    });
     expect(keychain.entries.has(COMMAND_GRANTS_KEY_ACCOUNT)).toBe(true);
   });
 
   it('the store’s own revokeAll with a locked keychain removes the file and leaves the key', () => {
     seed(NPM_TEST());
     keychain.failure = 'throws';
-    expect(store().revokeAll()).toEqual({ ok: true, removed: true });
+    expect(store().revokeAll()).toEqual({ ok: true, removed: true, keyRemoved: false });
     expect(existsSync(file())).toBe(false);
     expect(keychain.entries.has(COMMAND_GRANTS_KEY_ACCOUNT)).toBe(true);
   });
@@ -896,14 +850,52 @@ describe('revoke --all forgets the key, so a restored older copy stops validatin
 
   it('clears an unusable (short) key entry too, which is the recovery from it', () => {
     keychain.entries.set(COMMAND_GRANTS_KEY_ACCOUNT, Buffer.alloc(8).toString('base64'));
-    expect(removeCommandGrantsFile(home, keychain)).toEqual({ ok: true, removed: false });
+    expect(removeCommandGrantsFile(home, keychain)).toEqual({
+      ok: true,
+      removed: false,
+      keyRemoved: true,
+    });
     expect(keychain.entries.size).toBe(0);
   });
 
   it('leaves the key alone when no keychain is given (a caller with none to reach)', () => {
     seed(NPM_TEST());
-    expect(removeCommandGrantsFile(home)).toEqual({ ok: true, removed: true });
+    expect(removeCommandGrantsFile(home)).toEqual({ ok: true, removed: true, keyRemoved: false });
     expect(keychain.entries.has(COMMAND_GRANTS_KEY_ACCOUNT)).toBe(true);
+  });
+
+  describe('and the files an older version kept beside the grants', () => {
+    const folder = (): string => dirname(file());
+    const legacy = ['command-write-marks.json', '.command-write-claim'];
+    const crashed = `.command-write-marks.json.${'0'.repeat(8)}-0000-4000-8000-${'0'.repeat(12)}.tmp`;
+
+    it('clears the write marks, their claim and a crashed temporary, and nothing else in the folder', () => {
+      seed(NPM_TEST());
+      for (const name of [...legacy, crashed, 'history-note.json', '.command-write-marks.keep'])
+        writeFileSync(join(folder(), name), '{}');
+      expect(removeCommandGrantsFile(home, keychain)).toMatchObject({ ok: true, removed: true });
+      for (const name of [...legacy, crashed])
+        expect(existsSync(join(folder(), name)), `${name} is gone`).toBe(false);
+      expect(existsSync(join(folder(), 'history-note.json')), 'an unrelated file stays').toBe(true);
+      expect(
+        existsSync(join(folder(), '.command-write-marks.keep')),
+        'a name that is not a crashed temporary stays',
+      ).toBe(true);
+    });
+
+    it('clears them even when there is no grants file, without saying a grants file was removed', () => {
+      mkdirSync(folder(), { recursive: true });
+      for (const name of legacy) writeFileSync(join(folder(), name), '{}');
+      expect(removeCommandGrantsFile(home, keychain)).toMatchObject({ ok: true, removed: false });
+      for (const name of legacy) expect(existsSync(join(folder(), name))).toBe(false);
+    });
+
+    it('leaves one it cannot remove (a claim that is a directory) and still succeeds: nothing reads it', () => {
+      seed(NPM_TEST());
+      mkdirSync(join(folder(), '.command-write-claim'));
+      expect(removeCommandGrantsFile(home, keychain)).toMatchObject({ ok: true, removed: true });
+      expect(existsSync(join(folder(), '.command-write-claim'))).toBe(true);
+    });
   });
 });
 

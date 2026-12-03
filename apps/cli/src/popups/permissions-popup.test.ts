@@ -185,6 +185,19 @@ describe('the lists (the sheet’s content, in a popup)', () => {
       expect(row.enabled, row.id).toBe(false);
   });
 
+  it('a list that holds only the verify kind or a tool never says "Nothing is approved": the session has no exact command, and it says that', () => {
+    const { kindGrant, toolGrants } = WITH_GRANTS;
+    if (kindGrant === undefined || toolGrants === undefined)
+      throw new Error('the fixture holds both');
+    const onlyKind: PermissionsSnapshot = { session: [], kindGrant };
+    const onlyTool: PermissionsSnapshot = { session: [], toolGrants };
+    for (const snapshot of [onlyKind, onlyTool]) {
+      const labels = rowsOf(permissionsContent(snapshot, 'ask')).map((row) => row.label);
+      expect(labels).toContain('No exact command is approved for this session.');
+      expect(labels).not.toContain(EMPTY_SESSION_TEXT);
+    }
+  });
+
   it('the verify kind and a tool approval are rows after the session’s, each under its own heading, with the kind’s pause said', () => {
     const rows = rowsOf(permissionsContent(WITH_GRANTS, 'ask'));
     expect(rows.map((row) => row.id)).toEqual(

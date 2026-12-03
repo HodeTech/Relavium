@@ -148,9 +148,8 @@ import { detectOutputMode, isCiEnv } from '../process/output-mode.js';
 import { resolveCopyOnSelect, resolveMouseMode, resolveRenderMode } from '../render/render-mode.js';
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
-import { findProjectConfigDir } from '../config/paths.js';
+import { findProjectConfigDir, projectStateRoot } from '../config/paths.js';
 import { createPermissionsPort } from '../permissions/chat-permissions.js';
-import { commandGrantRoot } from '../permissions/command-grants.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import { askUserOption, createAskUserPort } from '../chat/ask-user-port.js';
@@ -2151,7 +2150,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         } catch {
           configDir = undefined; // no project resolves safely: the pins of the working directory, which hold none
         }
-        return commandGrantRoot(deps.global.cwd, configDir);
+        return projectStateRoot(deps.global.cwd, configDir);
       };
       /** The latest run of each workflow in this directory, by slug, by the canonical root the runs recorded (`here`). */
       const latestRunPerWorkflow = () =>

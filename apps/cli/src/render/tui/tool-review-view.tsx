@@ -536,7 +536,7 @@ function approvalNoteRows(snapshot: ChatStoreSnapshot, columns: number) {
     ? wrapWords('A file edit pauses the grant. /clear, a model change or resume ends it.', width)
     : [];
   let shown: readonly string[] = reason;
-  if (snapshot.alwaysConfirm) shown = snapshot.alwaysConfirm && kind ? disclosure : [];
+  if (snapshot.alwaysConfirm) shown = kind ? disclosure : [];
   return { shown, reserved: Math.max(reason.length, disclosure.length) };
 }
 

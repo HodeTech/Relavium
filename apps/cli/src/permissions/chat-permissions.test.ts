@@ -117,8 +117,9 @@ describe('readPermissions: the repository’s allowlist (ADR-0140 §3)', () => {
 
   it('masks a secret before it cuts the entry: a token that straddles the cut is not left as a fragment', () => {
     const secret = `sk-ant-api03-${'K'.repeat(40)}`;
-    // The token starts 24 characters before the cut, so the cut text alone would hold a fragment of it and no whole token.
-    const straddling = `${'a'.repeat(MAX_ROW_TEXT - 25)} ${secret} ${'b'.repeat(50)}`;
+    // The token starts 15 characters before the cut (the cut keeps MAX_ROW_TEXT - 1 characters and adds the ellipsis), so the cut text alone
+    // would hold a 14-character fragment of it: under the length any secret pattern needs, so only masking the WHOLE entry first hides it.
+    const straddling = `${'a'.repeat(MAX_ROW_TEXT - 16)} ${secret} ${'b'.repeat(50)}`;
     const list = readPermissions(
       withAllowlist(() => ({ commands: [straddling], globs: [straddling] })),
     ).allowlist;

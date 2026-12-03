@@ -1,12 +1,11 @@
 import {
-  commandGrantRoot,
   commandGrantsPath,
   createCommandGrantStore,
   removeCommandGrantsFile,
   type CommandGrantStore,
   type CommandGrantUnavailable,
 } from '../permissions/command-grants.js';
-import { findProjectConfigDir } from '../config/paths.js';
+import { findProjectConfigDir, projectStateRoot } from '../config/paths.js';
 import { resolveHomeDir } from '../config/load.js';
 import { CliError } from '../process/cli-error.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -16,8 +15,6 @@ import { writeRecordLines } from '../render/records.js';
 import { sanitizeInline, stripTerminalControls } from '../render/sanitize.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import type { KeychainStore } from '../secrets/keychain.js';
-
-export { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 
 /**
  * `relavium permissions list|revoke` — housekeeping over the commands an older version let the operator remember
@@ -56,7 +53,7 @@ function openStore(deps: PermissionsDeps): { store: CommandGrantStore; homeDir: 
   const projectConfigDir = findProjectConfigDir(deps.global.cwd, homeDir);
   const store = createCommandGrantStore({
     homeDir,
-    projectRoot: commandGrantRoot(deps.global.cwd, projectConfigDir),
+    projectRoot: projectStateRoot(deps.global.cwd, projectConfigDir),
     keychain: deps.keychain ?? createOsKeychainStore(),
   });
   return { store, homeDir };
@@ -68,7 +65,7 @@ function unavailable(reason: CommandGrantUnavailable | 'full', homeDir: string):
     case 'full':
       return new CliError(
         'config_error',
-        'The remembered-command file is at its line or size bound, so another line cannot be added to it. `relavium permissions revoke --all` removes it.',
+        'The remembered-command file is at its line or size bound, so another line cannot be added to it. Its entries have no effect any more; `relavium permissions revoke --all` removes it.',
       );
     case 'no-key':
       return new CliError(
@@ -81,7 +78,10 @@ function unavailable(reason: CommandGrantUnavailable | 'full', homeDir: string):
         `The remembered-command file ${stripTerminalControls(commandGrantsPath(homeDir))} could not be read, so nothing in it is listed. Its entries have no effect any more; \`relavium permissions revoke --all\` removes it.`,
       );
     case 'unwritable':
-      return new CliError('storage_unavailable', '');
+      return new CliError(
+        'storage_unavailable',
+        'The remembered-command file cannot be changed here (it is a link, has several names or is not writable). Its entries have no effect any more; remove it by hand.',
+      );
   }
 }
 
@@ -108,7 +108,7 @@ export function permissionsListCommand(deps: PermissionsDeps): ExitCode {
   // (a reset keychain, a file from another machine): say so on stderr, so a `--json` listing stays one stream.
   if ((listed.ignored ?? 0) > 0) {
     deps.io.writeErr(
-      `${String(listed.ignored)} record(s) in ${stripTerminalControls(commandGrantsPath(homeDir))} were not made with this installation's key and are ignored; \`relavium permissions revoke --all\` removes the file and the key.\n`,
+      `${String(listed.ignored)} record(s) in ${stripTerminalControls(commandGrantsPath(homeDir))} were not made with this installation's key and are ignored. The entries have no effect any more; \`relavium permissions revoke --all\` removes the file and the key.\n`,
     );
   }
   if (deps.global.json) {
@@ -149,6 +149,15 @@ export function permissionsRevokeCommand(
   return args.all ? revokeAll(deps) : revokeOne(args, deps);
 }
 
+/** What `revoke --all` says, in the words of what it did: the key is named as removed only when the keychain took the deletion. */
+function revokeAllText(removed: boolean, keyRemoved: boolean): string {
+  if (!removed) return 'There were no remembered commands to remove.\n';
+  const tail = 'They had no effect any more; this only deletes what was on disk.\n';
+  return keyRemoved
+    ? `Removed every remembered command, for every project, and the key that verified them. ${tail}`
+    : `Removed every remembered command, for every project. The key that verified them could not be removed from the OS keychain, which is harmless without the file. ${tail}`;
+}
+
 /** `revoke --all`: delete every remembered command, for every project, with the key. */
 function revokeAll(deps: PermissionsDeps): ExitCode {
   // The recovery needs no project root and no readable file. It also forgets the digest key (best effort: a locked keychain is
@@ -159,12 +168,7 @@ function revokeAll(deps: PermissionsDeps): ExitCode {
   if (deps.global.json) {
     writeRecords(deps, [{ action: 'revoke-all', removed: removed.removed }]);
   } else {
-    write(
-      deps,
-      removed.removed
-        ? 'Removed every remembered command, for every project, and the key that verified them. They had no effect any more; this only deletes what was on disk.\n'
-        : 'There were no remembered commands to remove.\n',
-    );
+    write(deps, revokeAllText(removed.removed, removed.keyRemoved));
   }
   return EXIT_CODES.success;
 }
@@ -201,7 +205,7 @@ function revokeOne(args: PermissionsRevokeArgs, deps: PermissionsDeps): ExitCode
   } else {
     write(
       deps,
-      `Revoked remembered command ${args.index}: ${sanitizeInline(revoked.program)}, ${revoked.args} ${revoked.args === 1 ? 'argument' : 'arguments'}. It had no effect any more; this only deletes the entry. The numbers have changed: \`relavium permissions list\` shows them.\n`,
+      `Revoked remembered command ${args.index}: ${sanitizeInline(revoked.program)}, ${revoked.args} ${revoked.args === 1 ? 'argument' : 'arguments'}. It had no effect any more; the entry is now marked deleted. The numbers have changed: \`relavium permissions list\` shows them.\n`,
     );
   }
   return EXIT_CODES.success;

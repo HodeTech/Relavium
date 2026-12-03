@@ -4,11 +4,23 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { ensureGlobalConfigDir, findProjectConfigDir, globalConfigDir } from './paths.js';
+import {
+  ensureGlobalConfigDir,
+  findProjectConfigDir,
+  globalConfigDir,
+  projectStateRoot,
+} from './paths.js';
 
 describe('globalConfigDir', () => {
   it('is <home>/.relavium', () => {
     expect(globalConfigDir('/home/user')).toBe(join('/home/user', '.relavium'));
+  });
+});
+
+describe('projectStateRoot', () => {
+  it('is the directory that holds the nearest .relavium/, else the working directory', () => {
+    expect(projectStateRoot('/work/repo/packages/app', '/work/repo/.relavium')).toBe('/work/repo');
+    expect(projectStateRoot('/work/repo', undefined)).toBe('/work/repo');
   });
 });
 

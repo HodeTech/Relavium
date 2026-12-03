@@ -41,6 +41,7 @@ function rig(
     readonly answer?: ApprovalAnswer;
     readonly sessionGrants?: boolean;
     readonly canAsk?: boolean;
+    readonly notify?: (message: string) => void;
   } = {},
 ): Rig {
   const cache = new ApprovalCache();
@@ -59,6 +60,7 @@ function rig(
     cache,
     ...(options.sessionGrants === undefined ? {} : { commandSessionGrants: options.sessionGrants }),
     ...(options.canAsk === undefined ? {} : { canAsk: options.canAsk }),
+    ...(options.notify === undefined ? {} : { notify: options.notify }),
   });
   if (policy.confirm === undefined) throw new Error('a policy always has a confirm hook');
   return {
@@ -72,6 +74,11 @@ function rig(
 }
 
 const LS = ['ls', '-la'] as const;
+/** A verify command (class C1: a trusted program, operands admitted): what the live verify kind lets through. */
+const VERIFY: ToolApprovalRequest = {
+  ...command(['pnpm', 'test'], false),
+  preparedCommand: { cwd: '/workspace', executableTrusted: true, operands: 'admitted' },
+};
 
 describe('ask and accept-edits keep asking for a command, however pre-approved (ADR-0118 §1)', () => {
   it.each<ChatMode>(['ask', 'accept-edits'])(
@@ -331,6 +338,35 @@ describe('with no one to ask, nothing runs without a card, in any mode (ADR-0118
       expect(decision).toMatchObject({ outcome: 'reject', denialClass: 'unavailable' });
     },
   );
+
+  it.each<ChatMode>(['ask', 'accept-edits', 'auto'])(
+    '%s: an exact argv approved earlier and a live verify kind are not an answer when no one can be asked',
+    async (mode) => {
+      const approveEarlier = (r: Rig): void => {
+        r.cache.rememberAlwaysCommand(LS);
+        r.cache.allowVerify(r.cache.writeEpoch);
+        expect(r.cache.verifyKind(), `${mode}: the verify kind is live`).toBe('live');
+      };
+      // The control: the same approvals, with someone to ask, run both commands without a card.
+      const attended = rig(mode);
+      approveEarlier(attended);
+      expect(await attended.confirm(command(LS, false), undefined, undefined)).toEqual({
+        outcome: 'approve',
+      });
+      expect(await attended.confirm(VERIFY, undefined, undefined)).toEqual({ outcome: 'approve' });
+      expect(attended.asked(), 'the approvals stand in for the card when it can be shown').toBe(0);
+
+      const headless = rig(mode, { canAsk: false });
+      approveEarlier(headless);
+      for (const request of [command(LS, false), VERIFY]) {
+        expect(await headless.confirm(request, undefined, undefined)).toMatchObject({
+          outcome: 'reject',
+          denialClass: 'unavailable',
+        });
+      }
+      expect(headless.asked(), 'the card was never offered').toBe(0);
+    },
+  );
 });
 
 describe('the command card: facts and offers (ADR-0118 §1)', () => {
@@ -561,4 +597,45 @@ describe('a session approval and the protected path of the directory this chat r
     expect(edits.cache.verifyKind(), 'an accept-edits write counts').toBe('paused');
     expect(edits.prompt).not.toHaveBeenCalled();
   });
+});
+
+describe('a file moved, created or deleted pauses the verify kind once it happened (ADR-0154)', () => {
+  const structural = (toolId: string): ToolApprovalRequest => ({
+    toolId,
+    action: 'fs_write',
+    preview: { path: 'a.txt' },
+    coverage: { state: 'covered' },
+  });
+  const MODES: readonly ChatMode[] = ['ask', 'accept-edits', 'auto'];
+  const CHANGES = ['move_file', 'make_directory', 'delete_file'] as const;
+
+  it.each(MODES.flatMap((mode) => CHANGES.map((toolId) => ({ mode, toolId }))))(
+    '$mode, $toolId: the approval carries the hook that pauses it, and the hook says so once',
+    async ({ mode, toolId }) => {
+      const notices: string[] = [];
+      const r = rig(mode, { notify: (message) => notices.push(message) });
+      r.cache.allowVerify(r.cache.writeEpoch);
+      expect(r.cache.verifyKind(), 'the control: live before the change').toBe('live');
+
+      const decision = await r.confirm(structural(toolId), undefined, undefined);
+      if (decision.outcome !== 'approve') throw new Error('the structural change was not approved');
+      const onMutation = decision.onMutation;
+      if (onMutation === undefined) throw new Error('the approval carries no hook for the change');
+      expect(r.cache.verifyKind(), 'approving is not the change: nothing is paused yet').toBe(
+        'live',
+      );
+      expect(notices).toEqual([]);
+
+      onMutation();
+      expect(r.cache.verifyKind(), 'the change happened: the kind is paused').toBe('paused');
+      onMutation();
+      expect(notices, 'said once, however often the engine reports it').toEqual([
+        'A file was written: verify commands ask again in this chat.',
+      ]);
+      // The next verify command asks, as it does after any file write.
+      const askedBefore = r.asked();
+      await r.confirm(VERIFY, undefined, undefined);
+      expect(r.asked() - askedBefore).toBe(1);
+    },
+  );
 });

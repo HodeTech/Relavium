@@ -60,8 +60,7 @@ import {
 } from '../chat/test-support.js';
 import { createConsentGate, type ConsentSubject } from '../engine/mcp-consent-gate.js';
 import type { ProviderResolver } from '../engine/providers.js';
-import { findProjectConfigDir } from '../config/paths.js';
-import { commandGrantRoot } from '../permissions/command-grants.js';
+import { findProjectConfigDir, projectStateRoot } from '../config/paths.js';
 import type { ChatStoreController } from '../render/tui/chat-store.js';
 import { APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
 import { reconcileInterruptedRuns } from '../history/reconcile.js';
@@ -83,6 +82,7 @@ import { NOTES_EXPORT_ATTENTION } from '../notes/notices.js';
 import { ChatNotes } from '../notes/port.js';
 import * as notesPort from '../popups/notes-port.js';
 import type { PopupHost } from '../popups/popup-host.js';
+import type { KeychainStore } from '../secrets/keychain.js';
 import { PRICING_ACTION_SET, PRICING_NOT_RECORDED } from '../render/tui/pricing-card.js';
 import {
   defaultSubscribeProcessExit,
@@ -2027,7 +2027,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     expect(await drivePromise).toBe(EXIT_CODES.success);
   });
 
-  it('ADR-0137 §3 as a popup (MVP-11 unit 8): a bare `relavium permissions` opens the project popup over the real store with no chat behind it, and ends the run when it is closed', async () => {
+  it('ADR-0137 §3 as a popup (MVP-11 unit 8): a bare `relavium permissions` opens the read-only permissions report with no chat behind it, and ends the run when it is closed', async () => {
     // The wired-but-dead field again: a Home built without the port would answer "not available" and every controller test would
     // still pass. This drives the REAL `driveHome` with `openPermissions` and reads what it built.
     let captured: RootAppProps | undefined;
@@ -2040,19 +2040,16 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('permissions'), {
       timeout: WAIT_MS,
     });
-    // The popup is the Home's own (from the Home, no session behind it): the project's list is empty and readable, so it is a report of the
-    // same lines, with no "This session" section (there is no session) and the note that says how a command becomes remembered.
+    // The popup is the Home's own (from the Home, no session behind it): a read-only report that reads no store, with no "This session"
+    // section (there is no session) and the note that nothing is approved outside a chat.
     expect(props.controller.getSnapshot().mode).toBe('home');
     expect(props.controller.getSnapshot().session, 'no chat behind it').toBeUndefined();
     expect(popups.getSnapshot().frame?.spec.origin).toBe('home');
     const content = popups.getSnapshot().frame?.steps[0]?.content;
-    const lines =
-      content?.kind === 'report'
-        ? content.lines
-        : content?.kind === 'list'
-          ? content.rows.map((row) => row.label)
-          : [];
-    expect(lines.join('\n')).not.toContain('This session');
+    expect(content?.kind, 'a report, not a list of anything approved').toBe('report');
+    const text = content?.kind === 'report' ? content.lines.join('\n') : '';
+    expect(text).toContain('Nothing is approved here. Commands are approved in a chat.');
+    expect(text).not.toContain('This session');
     // Esc closes it, and the run ends with it: the popup was the whole job.
     popups.input('', { escape: true });
     expect(await drivePromise).toBe(EXIT_CODES.success);
@@ -2135,7 +2132,7 @@ workflow:
       writeFileSync(join(cwd, '.relavium', 'workflows', 'beta.relavium.yaml'), WORKFLOW('beta'));
       createRunPinStore(client.db).pinItem({
         kind: 'workflow',
-        projectRoot: commandGrantRoot(cwd, findProjectConfigDir(cwd, testHomeDir)),
+        projectRoot: projectStateRoot(cwd, findProjectConfigDir(cwd, testHomeDir)),
         ref: 'beta',
         at: 1,
       });
@@ -3341,6 +3338,47 @@ workflow:
       expect(popups.getSnapshot().frame?.stepIndex, 'a read-only report arms no withdrawal').toBe(
         0,
       );
+      popups.input('', { escape: true });
+      expect(await drivePromise).toBe(EXIT_CODES.success);
+    });
+
+    it('is not a first run: a bare `relavium permissions` on a Home with no provider key opens no setup over the popup', async () => {
+      const keylessResolver: ProviderResolver = {
+        resolveProvider: () => undefined,
+        keyFor: () => {
+          throw new Error('no key');
+        },
+      };
+      const entries = new Map<string, string>();
+      const keychain: KeychainStore = {
+        get: (account) => entries.get(account) ?? null,
+        set: (account, secret) => void entries.set(account, secret),
+        delete: (account) => entries.delete(account),
+      };
+      const capture: { props?: RootAppProps } = {};
+      const { deps } = makeDeps(
+        (p) => {
+          capture.props = p;
+        },
+        { providers: keylessResolver, keychain },
+      );
+      // The production setup is the in-Home popup, started when the renderer is ready, unless the embedding turns it off: take that out,
+      // so the only thing that can keep it from opening is the Home's own rule that a bare `relavium permissions` is not a first run.
+      const { firstRunSetup, ...production } = deps;
+      expect(firstRunSetup, 'the harness turns the first run off by default').toBe('off');
+      const drivePromise = driveHome({ ...production, openPermissions: true });
+      const props = capture.props;
+      if (props === undefined) throw new Error('the injected render was never invoked');
+      const popups = hostOf(props);
+      await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('permissions'), {
+        timeout: WAIT_MS,
+      });
+      // The opening guard's settle (real time) is waited out, as the other popups of this file do: a setup that was going to open over
+      // the popup has had its time to.
+      await new Promise<void>((resolve) => setTimeout(resolve, POPUP_SELECT_SETTLE_MS + 100));
+      expect(props.nativePrompt?.getSnapshot().active, 'no setup card over the popup').toBe(false);
+      expect(popups.getSnapshot().frame?.spec.id, 'the popup is what is shown').toBe('permissions');
+      expect(entries.size, 'nothing was stored').toBe(0);
       popups.input('', { escape: true });
       expect(await drivePromise).toBe(EXIT_CODES.success);
     });

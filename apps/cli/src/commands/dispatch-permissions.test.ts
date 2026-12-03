@@ -3,16 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { createCliInvocation } from '../process/invocation.js';
 import { captureIo } from '../test-support.js';
 import { executeCommand } from './dispatch.js';
-import {
-  permissionsListCommand,
-  permissionsRevokeCommand,
-  preparePermissionState,
-} from './permissions.js';
+import { permissionsListCommand, permissionsRevokeCommand } from './permissions.js';
 
 vi.mock('./permissions.js', () => ({
   permissionsListCommand: vi.fn(() => 0),
   permissionsRevokeCommand: vi.fn(() => 0),
-  preparePermissionState: vi.fn(),
 }));
 
 /**
@@ -41,7 +36,6 @@ describe('the dispatch table’s permissions executors', () => {
       executeCommand('permissions.list', { positionals: [], options: {} }, context()),
     ).resolves.toBe(0);
     expect(permissionsListCommand).toHaveBeenCalledOnce();
-    expect(preparePermissionState).not.toHaveBeenCalled();
     expect(permissionsRevokeCommand).not.toHaveBeenCalled();
   });
 
@@ -53,7 +47,6 @@ describe('the dispatch table’s permissions executors', () => {
     await executeCommand('permissions.revoke', input, context());
     expect(permissionsRevokeCommand).toHaveBeenCalledOnce();
     expect(vi.mocked(permissionsRevokeCommand).mock.calls[0]?.[0]).toEqual(args);
-    expect(preparePermissionState).toHaveBeenCalledTimes(args.all ? 1 : 0);
     expect(permissionsListCommand).not.toHaveBeenCalled();
   });
 

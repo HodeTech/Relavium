@@ -4,7 +4,9 @@
  * operator's home pre-approves nothing in `auto`, is never written when a file is written, and cannot end a turn when it is unreadable.
  *
  * The files below are bait: whatever they hold, the chat must not read them to decide a command or write them when a file changes. The
- * test runs the production path end to end (`chatCommand` → `createChatLineHandler`, the real mode control and tool host).
+ * grants file holds a VALID, MAC-signed grant for the very command the chat then runs (the digest key sits in a fake keychain, as an
+ * older version would have left it), so a chat that read it would call the command remembered. The test runs the production path
+ * end to end (`chatCommand` → `createChatLineHandler`, the real mode control and tool host).
  */
 import {
   existsSync,
@@ -23,9 +25,33 @@ import { createClient, createSessionStore, runMigrations, type DbClient } from '
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { scriptedResolver, textTurn, toolUseTurn } from '../chat/test-support.js';
+import {
+  COMMAND_GRANTS_KEY_ACCOUNT,
+  createCommandGrantStore,
+} from '../permissions/command-grants.js';
+import { grantLine } from '../permissions/command-grants.test-support.js';
 import { toolReviewPage } from '../render/tui/tool-review-model.js';
+import type { KeychainStore } from '../secrets/keychain.js';
 import { captureIo } from '../test-support.js';
 import { chatCommand, type ChatCommandDeps, type ChatDriver } from './chat.js';
+
+// The OS keychain is never the real one: it holds the digest key an older version stored (the one account the grants file is signed
+// under), so the planted grant verifies, and nothing else.
+const GRANTS_KEY = Buffer.alloc(32, 5);
+const keychain = vi.hoisted(() => {
+  const entries = new Map<string, string>();
+  const reads: string[] = [];
+  const store: KeychainStore = {
+    get: (account) => {
+      reads.push(account);
+      return entries.get(account) ?? null;
+    },
+    set: (account, secret) => void entries.set(account, secret),
+    delete: (account) => entries.delete(account),
+  };
+  return { entries, reads, store };
+});
+vi.mock('../secrets/os-keychain.js', () => ({ createOsKeychainStore: () => keychain.store }));
 
 const inertTerminal = {
   writeControl: (): void => undefined,
@@ -46,8 +72,9 @@ const inertTerminal = {
 
 const GRANTS = 'command-grants.ndjson';
 const MARKS = 'command-write-marks.json';
-const BAIT_GRANTS = '{"bait":"a grants line the chat must never read"}\n';
 const BAIT_MARKS = '{"bait":"a marks file the chat must never write"}\n';
+/** The exact argv the model runs in every session below: the one the planted grant covers. */
+const COMMAND_ARGV = [process.execPath, '--version'] as const;
 
 let cwd: string;
 let home: string;
@@ -63,8 +90,11 @@ beforeEach(() => {
   }
   client = createClient(':memory:');
   runMigrations(client.db);
+  keychain.entries.set(COMMAND_GRANTS_KEY_ACCOUNT, GRANTS_KEY.toString('base64'));
 });
 afterEach(() => {
+  keychain.entries.clear();
+  keychain.reads.length = 0;
   client.sqlite.close();
   for (const [key, value] of saved) {
     if (value === undefined) delete process.env[key];
@@ -77,6 +107,10 @@ afterEach(() => {
 
 const operatorDir = (): string => join(home, '.relavium');
 
+/** The grants file as an older release left it: one valid grant, signed under {@link GRANTS_KEY}, for {@link COMMAND_ARGV} in the work root. */
+const plantedGrants = (): string =>
+  `${grantLine(GRANTS_KEY, realpathSync.native(cwd), COMMAND_ARGV, 'planted-grant', { program: 'node' })}\n`;
+
 /** The operator has accepted auto's risks and starts in `auto`; the old release's files are planted as `kind`. */
 function plantOperatorHome(kind: 'files' | 'directories'): void {
   mkdirSync(operatorDir(), { recursive: true });
@@ -85,7 +119,7 @@ function plantOperatorHome(kind: 'files' | 'directories'): void {
     '[preferences]\nauto_risks_accepted = 1\ndefault_mode = "auto"\n',
   );
   if (kind === 'files') {
-    writeFileSync(join(operatorDir(), GRANTS), BAIT_GRANTS);
+    writeFileSync(join(operatorDir(), GRANTS), plantedGrants());
     writeFileSync(join(operatorDir(), MARKS), BAIT_MARKS);
   } else {
     // Unreadable as files: a store that opened them would fail here, and the old one ended the turn's decision with a notice.
@@ -111,7 +145,7 @@ function deps(drive: ChatDriver): ChatCommandDeps {
     providers: scriptedResolver([
       // The model writes a file (auto approves it unasked) and then runs a command (auto asks), then finishes.
       use('write', 'write_file', { path: 'notes.txt', content: 'hello' }),
-      use('run', 'run_command', { command: process.execPath, args: ['--version'] }),
+      use('run', 'run_command', { command: COMMAND_ARGV[0], args: COMMAND_ARGV.slice(1) }),
       textTurn('Done.'),
     ]),
     openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
@@ -165,17 +199,32 @@ async function runSession(): Promise<Observed> {
 }
 
 describe('the chat leaves the operator’s earlier grants and write marks alone', () => {
-  it('a grants file on disk pre-approves nothing in auto: the command asks, as any other, and nothing is written when a file is', async () => {
+  it('a valid grant for the very command on disk pre-approves nothing in auto: the command asks, as any other, and nothing is written when a file is', async () => {
     plantOperatorHome('files');
+    // The bait is no bait unless it is a live grant: the housekeeping store, which an older version's file is still read by, lists it.
+    const planted = createCommandGrantStore({
+      homeDir: home,
+      projectRoot: cwd,
+      keychain: keychain.store,
+    }).list();
+    expect(planted, 'the planted grant verifies under the planted key').toMatchObject({
+      ok: true,
+      grants: [{ program: 'node', args: 1 }],
+    });
+    keychain.reads.length = 0;
+
     const observed = await runSession();
 
     expect(observed.mode).toBe('auto');
     expect(observed.card, 'the command raised a card').toEqual({
-      argv: [process.execPath, '--version'],
+      argv: COMMAND_ARGV,
       standing: 'not-pre-approved',
     });
     expect(readFileSync(join(cwd, 'notes.txt'), 'utf8'), 'the file write did happen').toBe('hello');
-    expect(readFileSync(join(operatorDir(), GRANTS), 'utf8')).toBe(BAIT_GRANTS);
+    expect(
+      readFileSync(join(operatorDir(), GRANTS), 'utf8'),
+      'the grants file is left as it was',
+    ).toBe(plantedGrants());
     expect(readFileSync(join(operatorDir(), MARKS), 'utf8'), 'a write records no mark').toBe(
       BAIT_MARKS,
     );
@@ -185,6 +234,11 @@ describe('the chat leaves the operator’s earlier grants and write marks alone'
         .sort(),
       'no sibling of the two files was made',
     ).toEqual([GRANTS, MARKS]);
+    expect(keychain.reads, 'the digest key of the grants was never read').not.toContain(
+      COMMAND_GRANTS_KEY_ACCOUNT,
+    );
+    expect(observed.final, 'the turn ran to its end').toBe('Done.');
+    expect(observed.notices.join('\n')).not.toMatch(/remember|grants|could not be read/iu);
   });
 
   it('files the chat could not read cannot end the turn or say anything: the command still asks and the turn completes', async () => {

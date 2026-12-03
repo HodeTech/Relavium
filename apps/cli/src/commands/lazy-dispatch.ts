@@ -60,8 +60,7 @@ routes.set('permissions.list', async (_id, _input, ctx) => {
 });
 routes.set('permissions.revoke', async (_id, input, ctx) => {
   const args = buildPermissionsRevokeArgs(input);
-  const { permissionsRevokeCommand, preparePermissionState } = await import('./permissions.js');
-  if (args.all) await preparePermissionState();
+  const { permissionsRevokeCommand } = await import('./permissions.js');
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return permissionsRevokeCommand(args, ctx);
 });

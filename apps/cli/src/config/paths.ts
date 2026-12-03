@@ -71,6 +71,15 @@ export function findProjectConfigDir(
   return undefined;
 }
 
+/**
+ * The directory that holds the nearest `.relavium/` (else the working directory): the project root the CLI's per-project state is
+ * keyed by (the workflow pins on the Home, the entries `relavium permissions` lists). One function for every surface, so what one
+ * lists is what another lists. It reads text only.
+ */
+export function projectStateRoot(cwd: string, projectConfigDir: string | undefined): string {
+  return projectConfigDir === undefined ? cwd : dirname(projectConfigDir);
+}
+
 /** Resolve existing ancestors with Node's realpath primitive; an unresolved link is never evidence of safety. */
 export function canonicalProjectPath(path: string): string | undefined {
   let current = resolve(path);

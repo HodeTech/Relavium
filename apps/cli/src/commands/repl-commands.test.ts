@@ -235,7 +235,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     '  /mode  Choose the mode; Shift+Tab changes this chat only.',
     '  /effort  Set the reasoning-effort tier: off / low / medium / high / max.',
     '  /thinking  Show or hide the reasoning ("thinking") panel (or [Ctrl+T] to toggle).',
-    '  /permissions  See what this session approved and what the repository allows; [d] withdraws an approval.',
+    '  /permissions  See what this session approved and the recent decisions; [d] withdraws an approval.',
     '  /settings  View operator preferences and the settings this chat uses.',
     '  /context  Inspect the instructions loaded in this chat.',
     '  /remember  Save a project note, or use --global to save it for every project.',
