@@ -7,7 +7,7 @@ import {
   writeFileSync,
   type BigIntStats,
 } from 'node:fs';
-import { lstat, open, readFile, unlink, writeFile, type FileHandle } from 'node:fs/promises';
+import { chmod, lstat, open, readFile, unlink, writeFile, type FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { expect, vi } from 'vitest';
@@ -165,6 +165,7 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
     'after-launch',
     'replacement-output-changed',
     'output-metadata-changed',
+    'output-mode-changed',
     'destination-conflict',
     'benchmark',
   ] as const) {
@@ -290,6 +291,7 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
               await writeFile(output, written.content, { flag: 'wx', mode: 0o600 });
             }
             if (scenario === 'output-metadata-changed') fixture.addTestAttribute(output);
+            if (scenario === 'output-mode-changed') await chmod(output, 0o700);
             verify(true);
             verifyNames(replaces, !benchmark);
             if (benchmark) return;

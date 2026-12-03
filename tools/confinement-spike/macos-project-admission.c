@@ -383,7 +383,7 @@ int main(int argc, char **argv) {
         struct stat before = read_stat(5);
         require(S_ISREG(before.st_mode) && before.st_dev == mounted.st_dev &&
             before.st_nlink == 1 && before.st_uid == geteuid() && before.st_flags == 0 &&
-            !(before.st_mode & 07022) && before.st_size > 0 && before.st_size <= 65536,
+            !(before.st_mode & (07022 | 0111)) && before.st_size > 0 && before.st_size <= 65536,
             "output-metadata");
         read_metadata(5);
         struct stat after = read_stat(5);

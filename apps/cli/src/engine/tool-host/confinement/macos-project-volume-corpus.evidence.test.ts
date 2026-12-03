@@ -6,10 +6,15 @@ import { createServer, type Socket } from 'node:net';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { performance } from 'node:perf_hooks';
+import { setTimeout as pause } from 'node:timers/promises';
 import { TextDecoder } from 'node:util';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 
+import {
+  createNativeProcessController,
+  type NativeProcessController,
+} from '../../../process/native-process-owner.js';
 import { createNodeFsCapability } from '../fs.js';
 import { createNodeProcessCapability } from '../process.js';
 import { macosLauncherWorkloads, macosWorkloads } from './macos-workload-fixtures.test-support.js';
@@ -55,6 +60,22 @@ function stamp(file: { dev: bigint; ino: bigint; birthtimeNs: bigint }): string 
   return `${file.dev}:${file.ino}:${file.birthtimeNs}`;
 }
 
+async function verifyGroupClosed(pid: number): Promise<void> {
+  const deadline = performance.now() + 2_000;
+  for (;;) {
+    try {
+      process.kill(-pid, 0);
+    } catch (cause) {
+      if (typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'ESRCH')
+        return;
+      throw cause;
+    }
+    if (performance.now() >= deadline)
+      throw new Error('A managed fixture process group is still present.');
+    await pause(10);
+  }
+}
+
 it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
   'runs the fixed managed macOS workloads and checked output publications through the CLI host',
   async () => {
@@ -69,6 +90,7 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
     expect(owner.mode & 0o777n).toBe(0o700n);
     const mount = join(root, 'mounted');
     const image = join(root, 'cohort.sparseimage');
+    let custodyVerified = true;
     const imageHandle = await open(
       image,
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -196,6 +218,7 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
         };
 
         let handoff: { id: string; view: string; output: string } | undefined;
+        const native = createNativeProcessController();
         const publish = async (id: string, cancel: AbortSignal) => {
           const selected = cases.find(([row]) => row === id);
           if (selected === undefined) throw new Error('Unexpected publication fixture row.');
@@ -289,8 +312,12 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
             } finally {
               await prepared.release();
             }
-            expect(await readFile(target)).toEqual(data);
-            return { publicationMs: performance.now() - start };
+            const published = await readFile(target);
+            expect(published).toEqual(data);
+            return {
+              publicationMs: performance.now() - start,
+              publishedSha256: createHash('sha256').update(published).digest('hex'),
+            };
           } finally {
             await output.close();
           }
@@ -422,9 +449,27 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
               };
             },
           };
+          const groups = new Set<number>();
+          const guardedNative: NativeProcessController = {
+            ...native,
+            reserve: async (kind) => {
+              const reservation = await native.reserve(kind);
+              return {
+                ...reservation,
+                bindChild: (child) => {
+                  const pid = child.pid;
+                  if (kind !== 'group' || pid === undefined || !Number.isInteger(pid) || pid < 1)
+                    custodyVerified = false;
+                  else groups.add(pid);
+                  reservation.bindChild(child);
+                },
+              };
+            },
+          };
           const host = createNodeProcessCapability({
             workspaceDir: viewPath,
             confinement,
+            nativeProcesses: guardedNative,
             maxTimeoutMs: 70_000,
             maxBufferBytes: 64 * 1024,
           });
@@ -436,7 +481,16 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
             cancel,
           );
           if (command === undefined) throw new Error('Failed to prepare a fixture command.');
-          const result = await command.dispatch(cancel, { kind: 'require' });
+          const result = await command.dispatch(cancel, { kind: 'require' }).finally(async () => {
+            try {
+              for (const pid of groups) await verifyGroupClosed(pid);
+            } catch (cause) {
+              custodyVerified = false;
+              throw cause;
+            }
+            if (!custodyVerified)
+              throw new Error('Managed fixture command custody was not verified.');
+          });
           const output = cases.find(([candidate]) => id === candidate);
           if (result.exitCode === 0 && output !== undefined) {
             verifyMount();
@@ -461,6 +515,7 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
     } finally {
       await imageHandle.close();
     }
+    if (!custodyVerified) throw new Error('Managed fixture command custody was not verified.');
     await writeFile(join(root, 'worker-released'), 'released\n', { mode: 0o600, flag: 'wx' });
   },
   240_000,

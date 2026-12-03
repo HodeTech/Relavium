@@ -64,6 +64,10 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+class UnverifiedFixtureGroup(RuntimeError):
+    pass
+
+
 def signal_group(child, sig):
     try:
         os.killpg(child.pid, sig)
@@ -75,7 +79,8 @@ def signal_group(child, sig):
 def drain_group(child):
     deadline = time.monotonic() + 5
     while signal_group(child, 0):
-        require(time.monotonic() < deadline, "The fixture command group did not exit.")
+        if time.monotonic() >= deadline:
+            raise UnverifiedFixtureGroup("The fixture command group did not exit.")
         time.sleep(0.01)
 
 
@@ -92,13 +97,19 @@ def run(args, cwd=base, env=system, check=True, timeout=45):
         try:
             stdout, stderr = child.communicate(timeout=timeout)
         except BaseException:
-            signal_group(child, signal.SIGKILL)
-            child.communicate(timeout=5)
-            drain_group(child)
+            try:
+                signal_group(child, signal.SIGKILL)
+                child.communicate(timeout=5)
+                drain_group(child)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                raise UnverifiedFixtureGroup("The timed-out fixture group could not be drained.") from error
             raise
-        if signal_group(child, signal.SIGKILL):
-            drain_group(child)
-            raise RuntimeError(f"Fixture command left a running child: {Path(command[0]).name}")
+        try:
+            if signal_group(child, signal.SIGKILL):
+                drain_group(child)
+                raise RuntimeError(f"Fixture command left a running child: {Path(command[0]).name}")
+        except OSError as error:
+            raise UnverifiedFixtureGroup("The fixture group could not be checked after close.") from error
         result = subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
         if check:
             result.check_returncode()
@@ -679,7 +690,7 @@ require(
     "The disposable mountpoint is already in use.",
 )
 mounted_fd = None
-custody = {"detachSafe": True}
+custody = {"detachSafe": True, "directSafe": True}
 try:
     run(
         [
@@ -1176,7 +1187,9 @@ try:
                 if raw is not None and not blocked:
                     parcel = publications / variant
                     (parcel / "checkout").mkdir(parents=True)
-                    sample["publicationMs"] = request("publish", variant, view_id)["publicationMs"]
+                    published = request("publish", variant, view_id)
+                    sample["publicationMs"] = published["publicationMs"]
+                    sample["publishedSha256"] = published["publishedSha256"]
             shutil.rmtree(project)
             shutil.rmtree(scratch)
             sample["stagedWindowMs"] = (time.monotonic_ns() - stage_start) / 1e6
@@ -1208,10 +1221,13 @@ try:
                         for key in ["stdout", "stderr", "created", "newDirectories", "removed", "changed"]
                     )
                     if variant in expected_outputs:
-                        matches = matches and direct_text is not None and direct_text == restricted_text
-                        after["checkedTextMatchesDirect"] = (
-                            direct_text is not None and direct_text == restricted_text
+                        text_matches = (
+                            direct_text is not None
+                            and direct_text == restricted_text
+                            and hashlib.sha256(direct_text).hexdigest() == after.get("publishedSha256")
                         )
+                        matches = matches and text_matches
+                        after["checkedTextMatchesDirect"] = text_matches
                     rows.append({"id": variant, "matches": matches, "direct": before, "confined": after})
                     if not matches:
                         print(
@@ -1258,6 +1274,9 @@ try:
         finally:
             os.close(empty_fd)
             os.close(protected_fd)
+except UnverifiedFixtureGroup:
+    custody["directSafe"] = False
+    raise
 finally:
     primary = sys.exception()
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -1268,7 +1287,7 @@ finally:
             os.close(mounted_fd)
         except OSError as error:
             cleanup.append(error)
-    if custody["detachSafe"]:
+    if custody["detachSafe"] and custody["directSafe"]:
         try:
             checked_detach(backing)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
