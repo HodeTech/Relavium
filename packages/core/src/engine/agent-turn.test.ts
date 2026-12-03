@@ -4891,11 +4891,16 @@ describe('runAgentTurn — a stopped command returns to the model (ADR-0174 §3.
     );
     expect(survived.text).toBe('done');
 
-    const nine = recordingProvider([manyCalls('r', 9), done]);
+    const nine = recordingProvider([manyCalls('r', 16), done]);
+    let dispatched = 0;
+    const dispatch = () => {
+      dispatched += 1;
+      return timedOut();
+    };
     await expect(
       runAgentTurn(
         baseParams(nine.provider, {
-          registry: registryStopping(() => timedOut()),
+          registry: registryStopping(dispatch),
           limits: chatLimits,
         }),
       ),
@@ -4905,6 +4910,7 @@ describe('runAgentTurn — a stopped command returns to the model (ADR-0174 §3.
         error.code === 'tool_failed' &&
         error.message.includes('commands stopped'),
     );
+    expect(dispatched).toBe(9);
   });
 
   it('progress between stopped commands does not clear the turn total: a stop, a success, a stop never ends and never runs on', async () => {

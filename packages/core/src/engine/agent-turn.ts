@@ -647,6 +647,7 @@ type AgentTurnRequestParams = Pick<
   | 'temperature'
   | 'maxTokens'
   | 'reasoningEffort'
+  | 'singleResponse'
   | 'cache'
   | 'outputModalities'
   | 'signal'
@@ -672,6 +673,7 @@ function buildRequest(
       : { preparedOutputCaps: params.preparedOutputCaps }),
     // ADR-0066: the normalized reasoning-effort tier onto every attempt's request (the adapter maps it natively).
     ...(params.reasoningEffort === undefined ? {} : { reasoningEffort: params.reasoningEffort }),
+    ...(params.singleResponse === true ? { exactOneShot: true } : {}),
     ...(params.cache?.enabled === true ? { cache: { enabled: true } } : {}),
     // Lower the node's requested non-text output onto the request (1.AF/D15) so the FallbackChain
     // per-attempt capability pre-skip (requestSupportReason → outputCombinationReason) can skip a model
@@ -1449,6 +1451,7 @@ async function dispatchToolCalls(
   history: SessionToolHistoryEntry[],
   /** Invocations the user already declined this turn (ADR-0117 §3) — a repeat is refused without prompting. */
   denied: Set<string>,
+  previouslyStopped: number,
 ): Promise<{
   messages: LlmMessage[];
   correctable: boolean;
@@ -1598,8 +1601,15 @@ async function dispatchToolCalls(
       }
       results.push(failure);
       correctable = true;
-      if (err instanceof ToolCommandStoppedError) stopped += 1;
-      else otherFailures += 1;
+      if (err instanceof ToolCommandStoppedError) {
+        stopped += 1;
+        if (previouslyStopped + stopped > STOPPED_CALLS_PER_TURN)
+          throw new AgentTurnError(
+            'tool_failed',
+            `agent had more than ${STOPPED_CALLS_PER_TURN} commands stopped in one turn`,
+            false,
+          );
+      } else otherFailures += 1;
       continue;
     }
     succeeded += 1;
@@ -1903,6 +1913,7 @@ async function dispatchToolUseTurn(
     slotBase,
     history,
     denied,
+    budget.stoppedCalls,
   );
   // The budget counts CONSECUTIVE rounds in which nothing ran to a result (ADR-0131). A round where at least
   // one call succeeded made progress, so it resets the count; a long, productive turn is no longer ended by
@@ -1926,12 +1937,6 @@ async function dispatchToolUseTurn(
     if (next > params.limits.maxToolCorrections) throw exhausted();
   }
   if (stoppedRounds > STOPPED_ROUNDS_EXEMPT + params.limits.maxToolCorrections) throw exhausted();
-  if (stoppedCalls > STOPPED_CALLS_PER_TURN)
-    throw new AgentTurnError(
-      'tool_failed',
-      `agent had more than ${STOPPED_CALLS_PER_TURN} commands stopped in one turn`,
-      false,
-    );
   messages.push(...dispatched.messages);
   // The base advances by THIS response's call count, so the next round's slots continue rather than restart.
   return {

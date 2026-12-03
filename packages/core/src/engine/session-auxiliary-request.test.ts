@@ -174,6 +174,7 @@ describe('the auxiliary request', () => {
     ]);
     expect(sent?.request.tools ?? []).toEqual([]);
     expect(sent?.request.maxTokens).toBe(64);
+    expect(sent?.request.exactOneShot).toBe(true);
     expect(sent?.request.temperature).toBe(0);
   });
 
