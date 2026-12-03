@@ -193,12 +193,14 @@ class FsReadBudgetError extends HostCapabilityError {}
  * `recoverToolFailures` surface (chat / Home / one-shot `agent run`) it is fed back as a correctable tool result
  * and the model can adapt to an in-bounds path (conversational recovery). The **confidentiality** refusal of a read
  * that only resolution reveals (a link into a secret/credential store), the protected-path write decided after
- * resolution or by the credential arm, and the symlink/hard-link refusals stay fatal — feeding those back would leak a
+ * resolution, and the symlink/hard-link refusals stay fatal — feeding those back would leak a
  * probe oracle or risk nothing useful.
  * The second throw that opts in (ADR-0117's 2026-11-19 amendment and implementation note) is the **lexical protected-path arm**
  * ({@link PROTECTED_PATH_REFUSAL}): decided from the path text alone, so its text is the same for every target state.
  * The third is the **lexical confidentiality arm of a read** ({@link sensitiveReadRefusal}, ADR-0117's 2026-12-01
  * amendment): the same test, on the read side — the path text names a credential/secret store, whatever the target is.
+ * The fourth is the **lexical credential arm of a write** (ADR-0174 §3.6): the write side of the same test, with the text of the
+ * lexical protected-path arm ({@link protectedPathRefusal}), for every file tool that writes.
  */
 export class FsScopeDeniedError extends HostDeniedError {
   constructor(message: string, opts?: { recoverable?: boolean }) {
@@ -1008,8 +1010,8 @@ export function isProtectedPath(absoluteTarget: string): boolean {
  * component, or a startup/config basename. It is decided from the path TEXT alone, so its outcome is the same for every
  * state of the target (it exists or not, a link or a file) and a refusal built on it carries no probe oracle — which
  * is the test [ADR-0117](../../../../../docs/decisions/0117-a-denied-tool-call-returns-to-the-model.md) sets for a
- * refusal that may return to the model. The credential-store arm ({@link isSensitiveReadPath}) and every check made
- * after a path is resolved stay fatal.
+ * refusal that may return to the model. The credential-store arm ({@link isSensitiveReadPath}) is decided from the text
+ * as well and returns with the same text (ADR-0174 §3.6); every check made after a path is resolved stays fatal.
  */
 export function isProtectedLexicalPath(absoluteTarget: string): boolean {
   const folded = absoluteTarget.split(/[\\/]/).map(foldPathComponent);
@@ -1037,21 +1039,35 @@ function assertNotProtectedPath(absoluteTarget: string, policy?: FsPathPolicy): 
  * The model-facing refusal of the lexical protected-path arm: ONE fixed text, naming neither the protected list nor
  * the target, so it is the same for every target state ([ADR-0117](../../../../../docs/decisions/0117-a-denied-tool-call-returns-to-the-model.md) §2).
  */
-export const PROTECTED_PATH_REFUSAL =
-  'write_file: this path is protected and cannot be written; choose a different path';
+export function protectedPathRefusal(tool: string): string {
+  return `${tool}: this path is protected and cannot be written; ask the user to make the change if it is needed`;
+}
+
+/** The refusal of `write_file`, the tool every write was named after before the others had a name of their own. */
+export const PROTECTED_PATH_REFUSAL = protectedPathRefusal('write_file');
 
 /**
  * The FIRST protected-path check of a write, made on the lexical target before any filesystem resolution: the
- * lexical arm ({@link isProtectedLexicalPath}) is a refusal the model can answer, so it is `recoverable` and returns
- * to the model with a fixed text. Everything the lexical text does not decide (a credential store, a canonical path
- * that only resolution reveals) is checked afterwards by {@link assertNotProtectedPath} and stays fatal.
+ * lexical arm ({@link isProtectedLexicalPath}) and the credential arm ({@link isSensitiveReadPath}, ADR-0174 §3.6: a model
+ * that names `.env` or `.ssh/id_rsa` is told so and goes on, as it is on the read side) are refusals the model can
+ * answer, so each is `recoverable` and returns to the model with one fixed text for both. Both are decided on the lexical
+ * views alone (no scratch-subtree `lstat`), so the outcome is a function of the path text and carries no probe oracle.
+ * Everything the text does not decide (a link into a store, a canonical path that only resolution reveals, the operator
+ * skill store) is checked afterwards by {@link assertNotProtectedPath} and {@link assertNotSensitiveReadPath} and stays fatal.
  */
-function assertLexicalPathNotProtected(lexicalTarget: string, policy?: FsPathPolicy): void {
-  // The views are the lexical ones: no scratch-subtree `lstat`, so the outcome is a function of the path text alone.
+function assertLexicalPathNotProtected(
+  lexicalTarget: string,
+  policy?: FsPathPolicy,
+  tool = 'write_file',
+): void {
   const views =
     policy === undefined ? [lexicalTarget] : fsPolicyLexicalFloorPaths(policy, lexicalTarget);
   if (views.some(isProtectedLexicalPath)) {
-    throw new FsScopeDeniedError(PROTECTED_PATH_REFUSAL, { recoverable: true });
+    throw new FsScopeDeniedError(protectedPathRefusal(tool), { recoverable: true });
+  }
+  if (policy !== undefined && fsPolicyOperatorSkillPath(policy, lexicalTarget)) return;
+  if (views.some(isSensitiveReadPath)) {
+    throw new FsScopeDeniedError(protectedPathRefusal(tool), { recoverable: true });
   }
 }
 
@@ -1389,16 +1405,18 @@ async function admitWriteTarget(
   path: string,
   signal: AbortSignalLike | undefined,
   stage: FsStageInventory,
+  tool = 'write_file',
 ) {
   throwIfAborted(signal);
   if (path.includes('\0') || path.length > 4096 || Buffer.byteLength(path, 'utf8') > 4096)
     throw new FsCapabilityError('write_file: the target path is too long');
   if (Buffer.from(path, 'utf8').toString('utf8') !== path)
     throw new ToolPreparationError('unsupported_text');
-  const nativeFloor = await captureNativeRuntimeWriteFloor();
   const lexical = lexicalTarget(config, path);
+  // The first check of every write, before the native floor and any resolution: recoverable, returns to the model (ADR-0117, ADR-0174 §3.6).
+  assertLexicalPathNotProtected(lexical, config.pathPolicy, tool);
+  const nativeFloor = await captureNativeRuntimeWriteFloor();
   nativeFloor.assertPath(lexical);
-  assertLexicalPathNotProtected(lexical, config.pathPolicy); // recoverable: returns to the model (ADR-0117 amendment)
   assertNotProtectedPath(lexical, config.pathPolicy); // a credential store (the other arm): fatal
   assertNotSensitiveReadPath(lexical, config.pathPolicy);
   const inScope = buildScopeChecker(config);
@@ -1602,14 +1620,16 @@ async function prepareStructural(
   const input = request.kind === 'move' ? request.from : request.path;
   assertStructuralPath(input);
   if (request.kind === 'move') assertStructuralPath(request.to);
-  const admitted = await admitWriteTarget(config, input, signal, stage);
+  const admitted = await admitWriteTarget(config, input, signal, stage, toolId);
   const path =
     request.kind === 'mkdir'
       ? admitted.intendedTarget
       : (admitted.canonicalTarget ?? admitted.intendedTarget);
   if (request.kind !== 'mkdir') await assertNotSymlink(admitted.intendedTarget);
   const destination =
-    request.kind === 'move' ? await admitWriteTarget(config, request.to, signal, stage) : undefined;
+    request.kind === 'move'
+      ? await admitWriteTarget(config, request.to, signal, stage, toolId)
+      : undefined;
   const to = destination?.target;
   const native = await loadNativeMetadataWriteAdapter();
   const undo = config.undo;
@@ -1628,7 +1648,7 @@ async function prepareStructural(
   async function recheck(executeSignal: AbortSignalLike | undefined): Promise<FsStageInventory> {
     throwIfAborted(executeSignal);
     const currentStage = await captureFsStageInventory(home, executeSignal);
-    const current = await admitWriteTarget(config, input, executeSignal, currentStage);
+    const current = await admitWriteTarget(config, input, executeSignal, currentStage, toolId);
     if (
       current.intendedTarget !== admitted.intendedTarget ||
       (request.kind !== 'mkdir' && current.canonicalTarget !== path) ||
@@ -1639,7 +1659,13 @@ async function prepareStructural(
     if (request.kind !== 'mkdir') await assertNotSymlink(current.intendedTarget);
     else await checkDirectoryRoute(config, current.lexical);
     if (request.kind === 'move' && destination !== undefined) {
-      const currentTo = await admitWriteTarget(config, request.to, executeSignal, currentStage);
+      const currentTo = await admitWriteTarget(
+        config,
+        request.to,
+        executeSignal,
+        currentStage,
+        toolId,
+      );
       if (
         currentTo.target !== to ||
         !sameUndoIdentity(undoIdentity(currentTo.ancestor), undoIdentity(destination.ancestor))
@@ -2197,7 +2223,13 @@ async function prepareWrite(
     predicted,
     intendedTarget,
     canonicalTarget,
-  } = await admitWriteTarget(config, request.path, signal, stage);
+  } = await admitWriteTarget(
+    config,
+    request.path,
+    signal,
+    stage,
+    request.kind === 'edit' ? 'edit_file' : 'write_file',
+  );
   if (parentReal === undefined && (request.kind === 'edit' || request.createDirs !== true))
     throw new FsCapabilityError(
       'write_file: the target directory does not exist (set createDirs to create it)',

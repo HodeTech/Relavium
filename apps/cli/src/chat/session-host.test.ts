@@ -2818,7 +2818,7 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         expect(requests).toHaveLength(2);
         const secondRequest = JSON.stringify(requests[1]?.messages);
         expect(secondRequest).toContain(
-          'write_file: this path is protected and cannot be written; choose a different path',
+          'write_file: this path is protected and cannot be written; ask the user to make the change if it is needed',
         );
         expect(secondRequest).not.toContain('credential store');
         expect(secondRequest).toContain('"isError":true'); // it comes back as an ERROR result the model can answer
