@@ -5,6 +5,8 @@
 - **Partially supersedes**: [ADR-0156](0156-commands-run-confined-by-the-operating-system-where-it-can.md) §2 and §3 for the macOS automatic filesystem policy, and [Unit 8](../roadmap/phases/mvp-5/unit-8-os-confinement.md#9-risks-and-open-decisions) OD-U8-4 for that candidate. ADR-0156 §9 E6 remains an acceptance requirement.
 - **Related**: [ADR-0125](0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md), [Linux view decisions](0161-linux-confinement-requires-a-verified-filesystem-view.md), [ADR-0167](0167-macos-confinement-verifies-developer-tool-targets.md), [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), [ADR-0175](0175-automatic-confinement-is-qualified-by-macos-profile.md), [preflight evidence](../roadmap/phases/mvp-5/implementation-log.md#macos-workspace-view-preflight)
 
+> **Amended 2026-12-03 by [ADR-0177](0177-macos-confinement-can-qualify-an-isolated-project-volume.md).** A dedicated project volume can qualify through verified filesystem separation. The full clone tracking prerequisite applies to the original APFS route. The private view, checked publication and exact-profile gates apply to both routes.
+
 ## Context
 
 Seatbelt filters paths. E6 also requires evidence about hard-linked and cloned
