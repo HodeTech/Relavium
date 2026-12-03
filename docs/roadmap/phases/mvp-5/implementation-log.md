@@ -2613,6 +2613,26 @@ The profile is unavailable under ADR-0176. Activation needs a candidate that
 can prove input identity on its actual filesystem, together with the rest of
 the exact-profile evidence. The production qualification list remains empty.
 
+#### Hosted macOS workspace view preflight
+
+On 2026-12-03 the [advisory run](https://github.com/HodeTech/Relavium/actions/runs/47094442401)
+on `425e801f` uploaded APFS capability reports before dependency installation
+and the integrated suite. All three hosted scratch volumes reported local,
+case-insensitive APFS. Each confirmed the ordinary clone and path resolution
+controls and reported full clone tracking as unavailable.
+
+| Runner | Architecture | Darwin | OS build | ADR-0176 preflight |
+| --- | --- | --- | --- | --- |
+| `macos-15` | arm64 | 24.6.0 | `24H232` | Full clone tracking unavailable |
+| `macos-15-intel` | x64 | 24.6.0 | `24G830` | Full clone tracking unavailable |
+| `macos-26` | arm64 | 25.6.0 | `25G332` | Full clone tracking unavailable |
+
+The tested APFS route stops at the capability preflight on all three hosted
+profiles and the local profile. A rerun on the same profiles would leave the
+activation decision unchanged. Resume this route only with evidence of a
+different volume capability. An alternative macOS mechanism needs to meet
+the same E6 requirement and profile gates before production integration.
+
 ### U7 design acceptance
 
 The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)
