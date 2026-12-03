@@ -1389,11 +1389,11 @@ describe('session confinement admission', () => {
           const confined = await run('require', protocol);
           expect(confined, protocol).toMatchObject({ exitCode: 0, stderr: '' });
           if (protocol !== 'udp') expect(confined.stdout).not.toBe(stdout);
-          // The host listener is the authority even if a send call reports success.
-          await delay(100, undefined, { signal });
-          expect(receipts[protocol]).toBe(1);
-          expect(datagramError).toBeUndefined();
         }
+        // Keep every listener open through the last dispatch so late deliveries count too.
+        await delay(100, undefined, { signal });
+        for (const [protocol] of controls) expect(receipts[protocol], protocol).toBe(1);
+        expect(datagramError).toBeUndefined();
       } finally {
         try {
           const closing = Promise.all([

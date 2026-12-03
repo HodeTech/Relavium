@@ -2527,6 +2527,34 @@ rest of the network and lifecycle cases, and three complete runs on one
 integrated commit. The workload and local containment results here are
 scoped evidence under ADR-0175.
 
+#### Seatbelt startup classification and network controls
+
+On 2026-12-03 the hardening in `4687cb87` distinguished the compiler's
+exit 65 from a workload exit. The process host requires the fixed
+Seatbelt launch protocol and a clean, empty receipt pipe. A broken
+receipt remains an unverified outcome. The confined workload retains its
+normal exit or signal result when the complete receipt arrived. The
+verified refusal stops confinement, offers no release and leaves the
+fixture command's marker absent.
+
+The scoped run through `51d45fdf` passed 51 tests on macOS ARM64 build
+26A434. It matched 19 of 20 workloads and recorded the stock Make
+pre-launch refusal. The compiler rejection was correctly classified
+in 8.05 ms, within the 100 ms bound. An intentionally faulted receipt
+pipe exercised the ambiguous path through the actual process host.
+
+Successful direct controls preceded each network denial. Dedicated
+listeners counted all UDP and DNS datagrams. Confined IPv4, IPv6 and
+Unix connections, DNS and UDP deliveries, a workload-local listening
+socket and a loopback ICMP reply were blocked. One earlier combined
+ICMP run timed out at the process host's three-second limit. The revised
+test bounds `ping` with its own deadline and retains a separate host
+timeout. It passed locally after the test change.
+
+The results are scoped Seatbelt evidence for P09 and parts of E4. They
+leave E6 file identity, E7 process inspection, E11 native services,
+remaining E4 cases, and complete repeated profile qualification open.
+
 ### U7 design acceptance
 
 The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)
