@@ -37,7 +37,7 @@ export const ORACLE_AMBIGUITIES: readonly string[] = [
   '`yarn global` needs at least one word after `global`; `uv tool` needs the verb after `tool`; `--global=false` still counts as `--global`; `npm set a b` is not `config set`.',
   'kill: the first dashed element (or `-s X`/`-n X` pair) is the signal, so `kill -1` alone has no operand while `kill -9 -1`, `kill -s KILL -1` and `kill -- -1` do; `pkill -u me` has no operand because `me` is the value of `-u`.',
   'git config: `--global` and `--system` are also read by unique prefix (`--glo`, `--sy`), computed against my own list of the long options of `git config`.',
-  'By the letter `crontab` matches with any arguments (even `-l`), `systemctl --user status` matches, and `curl -o /dev/null` or `wget -O /dev/null` matches because `/dev/null` is outside the project.',
+  "By the letter `crontab` matches with any arguments (even `-l`) and `systemctl --user status` matches. One exception to the lexical rule, by the maintainer's ruling on a review finding: a destination (never a removed operand) that is exactly `/dev/null`, `/dev/stdout`, `/dev/stderr` or `/dev/tty` is no file outside the project, so `curl -o /dev/null` and `tee /dev/null` do not match.",
   'tar: the first element without a dash is an old-style bundle whose value-taking letters (f, b, C...) take the next elements in order; `--get` is not `--extract`; a relative `-C` is resolved against the base, not the previous `-C`.',
 ];
 
@@ -85,6 +85,8 @@ interface Checker {
   readonly outsideRemoved: (operand: string) => boolean;
 }
 
+const DISCARD_DEVICES = ['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty'];
+
 function makeChecker(facts: OutsideFacts): Checker {
   const workRoot = resolveAgainst(facts.workRoot, '/');
   const roots = [workRoot, ...facts.authorisedRoots.map((root) => resolveAgainst(root, workRoot))];
@@ -99,6 +101,7 @@ function makeChecker(facts: OutsideFacts): Checker {
     operand.startsWith('~') ? undefined : resolveAgainst(operand, base);
   return {
     outsideDestination: (operand) => {
+      if (DISCARD_DEVICES.includes(operand)) return false;
       const path = resolve(operand);
       return path === undefined || !insideProject(path);
     },

@@ -41,8 +41,8 @@ interface VerbRow {
 const PUBLICATION_ROWS: readonly VerbRow[] = [
   {
     programs: PACKAGE_MANAGERS,
-    verbs: ['publish', 'unpublish', 'deprecate', 'dist-tag', 'owner'],
-    window: 3,
+    verbs: ['publish', 'unpublish', 'deprecate', 'dist-tag', 'dist-tags', 'owner', 'author'],
+    window: 6,
   },
   { programs: ['cargo'], verbs: ['publish', 'yank'], window: 2 },
   { programs: ['gem'], verbs: ['push', 'yank'], window: 2 },
@@ -64,6 +64,8 @@ const RELEASE_TOOLS = ['semantic-release', 'release-it', 'np'] as const;
 /** Container engines: `push`, or a remote engine by `-H`, `--host` or `--context`. */
 const CONTAINER_ENGINES = ['docker', 'podman'] as const;
 const CONTAINER_REMOTE_OPTIONS = ['-H', '--host', '--context'] as const;
+/** The same, by their short or podman spelling; read only before the verb, where they are global (`docker run -c 512` sets CPU shares). */
+const CONTAINER_REMOTE_GLOBAL_OPTIONS = ['-c', '--connection', '-r', '--remote', '--url'] as const;
 
 /** `ssh` and `mosh` with any operand after the destination run a command on another machine. */
 const REMOTE_SHELLS = ['ssh', 'mosh'] as const;
@@ -215,7 +217,6 @@ const GH_WRITE_GROUPS = ['secret', 'variable'] as const;
 const REMOTE_COPIES = ['scp', 'sftp', 'rsync'] as const;
 
 const OUTSIDE_REMOVERS = ['rm', 'rmdir', 'shred', 'truncate'] as const;
-const OUTSIDE_COPIERS = ['cp', 'rsync', 'robocopy', 'install'] as const;
 const GLOBAL_PACKAGE_VERBS = [
   'install',
   'i',
@@ -247,6 +248,7 @@ export const STOP_TABLES = Object.freeze({
   releaseTools: RELEASE_TOOLS,
   containerEngines: CONTAINER_ENGINES,
   containerRemoteOptions: CONTAINER_REMOTE_OPTIONS,
+  containerRemoteGlobalOptions: CONTAINER_REMOTE_GLOBAL_OPTIONS,
   remoteShells: REMOTE_SHELLS,
   kubeTools: KUBE_TOOLS,
   clusterReadVerbs: CLUSTER_READ_VERBS,
@@ -259,7 +261,6 @@ export const STOP_TABLES = Object.freeze({
   ghWriteGroups: GH_WRITE_GROUPS,
   remoteCopies: REMOTE_COPIES,
   outsideRemovers: OUTSIDE_REMOVERS,
-  outsideCopiers: OUTSIDE_COPIERS,
   packageManagers: PACKAGE_MANAGERS,
   configManagers: CONFIG_MANAGERS,
   globalPackageVerbs: GLOBAL_PACKAGE_VERBS,

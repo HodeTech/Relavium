@@ -507,6 +507,20 @@ describe('the command card chrome (ADR-0118 §1)', () => {
       expect(row.length).toBeLessThanOrEqual(78);
   });
 
+  it('adds the once-only warning to a class-3 command, and none to a hard stop’s card, whose reason row and keys already say it (ADR-0174 §2)', () => {
+    const plain = commandFactRows(facts({ commandClass: 'C3' }));
+    expect(plain).toHaveLength(2);
+    expect(plain[1]).toContain('Allow once only. This command always asks.');
+    for (const stop of ['privilege', 'remote', 'outside', 'discard'] as const)
+      expect(commandFactRows(facts({ commandClass: 'C3', stop })), stop).toEqual([
+        'Standing: not pre-approved · Runs in: /work/project',
+      ]);
+    // A stop does not hide the other warnings: a protected path on the same card still says so.
+    expect(
+      commandFactRows(facts({ commandClass: 'C3', stop: 'remote', protectedPath: true }))[1],
+    ).toContain('Names a protected path');
+  });
+
   it('falls back to two rows when the directory would have no room to say where it is', () => {
     expect(commandFactRows(facts({ standing: 'allowlisted' }), 60)).toEqual([
       'Standing: on this project’s allowlist',

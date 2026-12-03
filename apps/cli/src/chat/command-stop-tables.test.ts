@@ -3,6 +3,12 @@
  * ([ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) §2 and §3). A row removed or narrowed, or an
  * action added to the list, WIDENS what `auto` does without asking: it needs a new `AUTO_RISKS_VERSION` (everyone is asked again) and a new pin. A row
  * added or widened only NARROWS it: the pin is updated under the same version, recorded with the change.
+ *
+ * What the pins cover is the WORDS the engine reads from the tables. The logic that stays in `command-stops.ts` (the force options of
+ * `git push`, `crontab`, `kill -1`, `heroku run`, the unwrapping grammar) is covered by the vectors of `command-stops.test.ts` and by the
+ * differential test against the independent oracle, not by a hash. The closed list of what `auto` runs unasked is a hashed DESCRIPTION: no
+ * production code reads it, and that the policy does exactly that is what the tests of the `auto` arm (`chat-mode-auto-acts.test.ts`,
+ * `chat-mode-commands.test.ts`) prove, row by row; a change to the policy that the list does not follow is caught there, not here.
  */
 import { createHash } from 'node:crypto';
 
@@ -26,7 +32,7 @@ const sha256 = (text: string): string => createHash('sha256').update(text).diges
 /** The version the pins below belong to: bump both together with the rule above. */
 const PINNED_VERSION = 1;
 
-const STOP_TABLES_SHA256 = '513f73a46088698a1eff4bfcd98d5d818d746d3e1039a82ffa42727d99d5c570';
+const STOP_TABLES_SHA256 = 'a8a3d5afbbbf58030384ccd64b62e6b31d37e87471af30e47db373f8ddd5ac69';
 const AUTO_UNASKED_ACTIONS_SHA256 =
   '4fd29bd1bba0bb5872cfc282406047b4a931ef3397a8d6e793b29fd2f8c19f53';
 

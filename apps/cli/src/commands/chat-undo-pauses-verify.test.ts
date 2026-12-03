@@ -223,6 +223,24 @@ describe('an undo of files makes the verify kind ask again', () => {
     expect(await again).toMatchObject({ outcome: 'reject' });
   });
 
+  it('in auto the kind is paused all the same, but the chat does not say commands ask again: none asks there', async () => {
+    const r = await made();
+    const undo = r.handler.reports?.undo;
+    if (undo === undefined)
+      throw new Error('an interactive chat with undo on hands the popup a port');
+    const test = ['pnpm', 'test'];
+    const first = r.confirm(verifyRequest(test), undefined, liveOf(test));
+    await vi.waitFor(() => expect(r.chat.getSnapshot().approval).toBeDefined());
+    r.chat.answerApproval({ outcome: 'approve', scope: 'kind' });
+    const allowed = await first;
+    if (allowed.outcome !== 'approve') throw new Error('the card was answered with an approval');
+    allowed.onDispatchSucceeded?.();
+
+    r.chat.setMode('auto');
+    undo.markMutation();
+    expect(notices(r)).not.toContain(REVERTED_NOTICE);
+  });
+
   it('with no verify kind live there is nothing to pause and nothing to say', async () => {
     const r = await made();
     r.handler.reports?.undo?.markMutation();

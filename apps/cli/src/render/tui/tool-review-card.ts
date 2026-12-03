@@ -205,7 +205,7 @@ export interface CardWarningInput {
 export function commandStandingRow(facts: CommandCardFacts): string {
   switch (facts.standing) {
     case 'allowlisted':
-      // The allowlist is the project's file, not the person's: no mode runs such a command without a card.
+      // The allowlist is the project's file, not the person's: it takes nothing off a card, and no mode consults it (ADR-0174 §1).
       return 'Standing: on this project’s allowlist';
     default:
       return 'Standing: not pre-approved';
@@ -266,7 +266,8 @@ export function commandFactRows(
   // One row each: the key that is not offered is already missing from the legend, so these say why in few words.
   if (!compact && facts.commandClass === 'C1')
     rows.push('Kind: verify · tests, lint, type checks, builds · runs project code');
-  if (facts.commandClass === 'C3')
+  // A hard stop's card says why in its `Asked because` row and shows its one answer in its keys: it adds no warning row (ADR-0174 §2).
+  if (facts.commandClass === 'C3' && facts.stop === undefined)
     rows.push(`${glyph('warning')} Allow once only. This command always asks.`);
   else if (facts.runsCode)
     rows.push(`${glyph('warning')} Runs code: a shell, an inline script or a wrapper.`);

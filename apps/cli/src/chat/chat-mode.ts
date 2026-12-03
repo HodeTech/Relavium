@@ -809,7 +809,8 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
     }
     if (decision.outcome === 'approve' && request.action === 'fs_write') {
       const noteWrite = () => {
-        if (deps.cache.noteWrite(live?.preview.kind !== 'saved-result'))
+        // In `auto` no command asks for its class, so the note would be false there; the kind is paused all the same.
+        if (deps.cache.noteWrite(live?.preview.kind !== 'saved-result') && trace.mode !== 'auto')
           deps.notify?.('A file was written: verify commands ask again in this chat.');
       };
       if (structuralWrite(request)) {

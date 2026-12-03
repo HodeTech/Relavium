@@ -111,12 +111,12 @@ const operatorDir = (): string => join(home, '.relavium');
 const plantedGrants = (): string =>
   `${grantLine(GRANTS_KEY, realpathSync.native(cwd), COMMAND_ARGV, 'planted-grant', { program: 'node' })}\n`;
 
-/** The operator has accepted auto's risks and starts in `auto`; the old release's files are planted as `kind`. */
-function plantOperatorHome(kind: 'files' | 'directories'): void {
+/** The operator has accepted auto's risks and starts in `startIn`; the old release's files are planted as `kind`. */
+function plantOperatorHome(kind: 'files' | 'directories', startIn: 'auto' | 'ask' = 'auto'): void {
   mkdirSync(operatorDir(), { recursive: true });
   writeFileSync(
     join(operatorDir(), 'config.toml'),
-    '[preferences]\nauto_risks_accepted = 1\ndefault_mode = "auto"\n',
+    `[preferences]\nauto_risks_accepted = 1\ndefault_mode = "${startIn}"\n`,
   );
   if (kind === 'files') {
     writeFileSync(join(operatorDir(), GRANTS), plantedGrants());
@@ -134,7 +134,7 @@ function use(id: string, name: string, args: object) {
   return chunks;
 }
 
-function deps(drive: ChatDriver): ChatCommandDeps {
+function deps(drive: ChatDriver, turns = 'write-and-run'): ChatCommandDeps {
   const { io } = captureIo();
   const store = createSessionStore(client.db);
   let id = 0;
@@ -142,12 +142,19 @@ function deps(drive: ChatDriver): ChatCommandDeps {
     ...inertTerminal,
     io: { ...io, stdoutIsTty: true, stdinIsTty: true },
     global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
-    providers: scriptedResolver([
-      // The model writes a file and then runs a command (`auto` runs both unasked, ADR-0174), then finishes.
-      use('write', 'write_file', { path: 'notes.txt', content: 'hello' }),
-      use('run', 'run_command', { command: COMMAND_ARGV[0], args: COMMAND_ARGV.slice(1) }),
-      textTurn('Done.'),
-    ]),
+    providers: scriptedResolver(
+      turns === 'run-only'
+        ? [
+            use('run', 'run_command', { command: COMMAND_ARGV[0], args: COMMAND_ARGV.slice(1) }),
+            textTurn('Done.'),
+          ]
+        : [
+            // The model writes a file and then runs a command (`auto` runs both unasked, ADR-0174), then finishes.
+            use('write', 'write_file', { path: 'notes.txt', content: 'hello' }),
+            use('run', 'run_command', { command: COMMAND_ARGV[0], args: COMMAND_ARGV.slice(1) }),
+            textTurn('Done.'),
+          ],
+    ),
     openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
     uuid: () => `no-grants-${String(id++)}`,
     drive,
@@ -201,7 +208,68 @@ async function runSession(): Promise<Observed> {
   return observed;
 }
 
+/** One chat in `ask` where the model runs the planted command: the standing of the card it raises, which the chat then rejects. */
+async function askedStanding(): Promise<{
+  standing: unknown;
+  argv: unknown;
+  final: string | undefined;
+}> {
+  const seen: { standing: unknown; argv: unknown; final: string | undefined } = {
+    standing: undefined,
+    argv: undefined,
+    final: undefined,
+  };
+  await chatCommand(
+    { agent: undefined },
+    deps(async (ctx) => {
+      const off = ctx.handle.subscribe((event) => ctx.store.apply(event));
+      try {
+        ctx.startSession();
+        await ctx.onActivated?.(() => !ctx.shouldStop());
+        const turn = ctx.processLine('Check the node version');
+        await vi.waitFor(() => expect(ctx.store.getSnapshot().approval).toBeDefined(), {
+          timeout: 10_000,
+        });
+        const card = ctx.store.getSnapshot().approval;
+        seen.standing = card?.facts?.standing;
+        seen.argv = card?.request.argv;
+        ctx.store.answerApproval({ outcome: 'reject' });
+        await turn;
+        seen.final = ctx.store
+          .getSnapshot()
+          .state.transcript.findLast((entry) => entry.role === 'assistant')?.text;
+        return { kind: 'exit' };
+      } finally {
+        off();
+      }
+    }, 'run-only'),
+  );
+  return seen;
+}
+
 describe('the chat leaves the operator’s earlier grants and write marks alone', () => {
+  it('a valid grant for the very command on disk never pre-approves it where commands ask: in ask the card is raised, not pre-approved, and the files stay as they were', async () => {
+    plantOperatorHome('files', 'ask');
+    const planted = createCommandGrantStore({
+      homeDir: home,
+      projectRoot: cwd,
+      keychain: keychain.store,
+    }).list();
+    expect(planted, 'the planted grant verifies under the planted key').toMatchObject({
+      ok: true,
+      grants: [{ program: 'node', args: 1 }],
+    });
+
+    const seen = await askedStanding();
+
+    expect(seen.argv, 'the card was raised for the planted command').toEqual([...COMMAND_ARGV]);
+    expect(seen.standing, 'the grant of an earlier release did not pre-approve it').toBe(
+      'not-pre-approved',
+    );
+    expect(readFileSync(join(operatorDir(), GRANTS), 'utf8')).toBe(plantedGrants());
+    expect(readFileSync(join(operatorDir(), MARKS), 'utf8')).toBe(BAIT_MARKS);
+  });
+
   it('a valid grant for the very command on disk is never read in auto: the command runs without a card, as any other, and nothing is written when a file is', async () => {
     plantOperatorHome('files');
     // The bait is no bait unless it is a live grant: the housekeeping store, which an older version's file is still read by, lists it.

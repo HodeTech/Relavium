@@ -65,7 +65,7 @@ function describe(entry: SkillPopupRow, status: string): string[] {
   if ('manifest' in entry) {
     lines.push(instructionDisplayText(entry.header.description));
     if (entry.header.ignoredAllowedTools)
-      lines.push('allowed-tools is ignored. Commands still ask.');
+      lines.push('allowed-tools is ignored. It approves no command.');
     for (const file of listSkillFiles(entry))
       lines.push((file.script ? 'Script · ' : 'File · ') + instructionDisplayPath(file.path));
   }

@@ -40,6 +40,8 @@ export interface StopFacts {
   readonly authorisedRoots: readonly string[];
   /** The system temporary directory (real path), when the host has one; `/tmp` counts as well on POSIX. */
   readonly tempDir: string | undefined;
+  /** Other spellings of the same directory (`/var/folders/…` for `/private/var/folders/…` on macOS): a path the model reads from `$TMPDIR`. */
+  readonly tempAliases?: readonly string[];
 }
 
 const MAX_DEPTH = 4;
@@ -78,6 +80,8 @@ interface Parsed {
   readonly flags: ReadonlySet<string>;
   /** The values of the value-taking options and of the `--name=value` forms, by option name. */
   readonly values: ReadonlyMap<string, readonly string[]>;
+  /** The options seen before the first word: the global options of a program that has a verb (`docker -c ctx ps`). */
+  readonly leading: ReadonlySet<string>;
 }
 
 function parseArgs(args: readonly string[], spec: OptionSpec = NO_OPTIONS): Parsed {
@@ -90,6 +94,7 @@ function parseArgs(args: readonly string[], spec: OptionSpec = NO_OPTIONS): Pars
     else list.push(value);
   };
   let literal = false;
+  let leading: ReadonlySet<string> | undefined;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index] ?? '';
     if (literal) {
@@ -98,6 +103,7 @@ function parseArgs(args: readonly string[], spec: OptionSpec = NO_OPTIONS): Pars
     }
     if (arg === '--') {
       literal = true;
+      leading ??= new Set(flags);
       continue;
     }
     if (arg.startsWith('--')) {
@@ -127,13 +133,14 @@ function parseArgs(args: readonly string[], spec: OptionSpec = NO_OPTIONS): Pars
       }
       continue;
     }
+    leading ??= new Set(flags);
     words.push(arg);
   }
-  return { words, flags, values };
+  return { words, flags, values, leading: leading ?? flags };
 }
 
-/** Whether a long option of the command is `full` or an abbreviation of it a program would read (at least `min` characters with the dashes). */
-function hasLong(flags: ReadonlySet<string>, full: string, min = 4): boolean {
+/** Whether a long option of the command is `full` or an abbreviation of it a program would read (at least `min` characters with the dashes: `--f` is `--force`). */
+function hasLong(flags: ReadonlySet<string>, full: string, min = 3): boolean {
   for (const flag of flags) if (flag.length >= min && full.startsWith(flag)) return true;
   return false;
 }
@@ -155,6 +162,9 @@ function verbInWindow(
 /* Paths: outside the project                                                                                                           */
 /* ------------------------------------------------------------------------------------------------------------------------------------ */
 
+/** The devices a command writes to as a way of dropping output (`curl -o /dev/null`): they are no file outside the project. */
+const DISCARD_DEVICES = names(['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty']);
+
 function within(root: string, path: string): boolean {
   const rel = relative(root, path);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
@@ -166,6 +176,7 @@ function samePath(a: string, b: string): boolean {
 
 function temporaryRoots(facts: StopFacts): readonly string[] {
   const roots = facts.tempDir === undefined ? [] : [resolve(facts.tempDir)];
+  for (const alias of facts.tempAliases ?? []) roots.push(resolve(alias));
   if (sep === '/') roots.push('/tmp');
   return roots;
 }
@@ -177,6 +188,7 @@ function temporaryRoots(facts: StopFacts): readonly string[] {
  */
 function outsideProject(operand: string, facts: StopFacts, removed: boolean): boolean {
   if (operand.startsWith('~')) return true;
+  if (!removed && DISCARD_DEVICES.has(operand)) return false;
   const absolute = resolve(facts.cwd === '' ? facts.workRoot : facts.cwd, operand);
   const roots = [facts.workRoot, ...facts.authorisedRoots].map((root) => resolve(root));
   if (removed && roots.some((root) => samePath(root, absolute))) return true;
@@ -194,6 +206,7 @@ function anyOutside(operands: readonly string[], facts: StopFacts, removed: bool
 /* ------------------------------------------------------------------------------------------------------------------------------------ */
 
 const REMOVERS = names(STOP_TABLES.outsideRemovers);
+const MACHINE_WIDE_KILLERS = names(STOP_TABLES.machineWideKillers);
 const GLOBAL_PACKAGE_VERBS = names(STOP_TABLES.globalPackageVerbs);
 const GLOBAL_TOOL_PROGRAMS = names(STOP_TABLES.globalToolPrograms);
 const GLOBAL_TOOL_VERBS = names(STOP_TABLES.globalToolVerbs);
@@ -214,7 +227,7 @@ const INSTALL_SPEC: OptionSpec = {
   longValue: names(['--target-directory', '--suffix', '--mode', '--owner', '--group']),
 };
 const RSYNC_SPEC: OptionSpec = {
-  shortValue: 'eBfTMi',
+  shortValue: 'eBfTM@',
   longValue: names([
     '--rsh',
     '--exclude',
@@ -263,11 +276,20 @@ const WGET_SPEC: OptionSpec = {
 };
 const UNZIP_SPEC: OptionSpec = { shortValue: 'd' };
 const TAR_SPEC: OptionSpec = {
-  shortValue: 'fCbLNTXIgFZ',
+  shortValue: 'fCbLNTXIgF',
   longValue: names(['--file', '--directory', '--files-from', '--exclude-from']),
 };
+/**
+ * The options of a package manager that take a value. The short letters differ by program (`npm -w NAME`, `pnpm -F FILTER -C DIR`, and
+ * `pnpm -w` is a flag), and a letter that takes no value must not swallow the next word, which may be the verb.
+ */
+const PACKAGE_SHORT_VALUES: Readonly<Record<string, string>> = { npm: 'w', pnpm: 'FC' };
+
+function packageSpec(program: string): OptionSpec {
+  return { ...PACKAGE_SPEC, shortValue: PACKAGE_SHORT_VALUES[program] ?? '' };
+}
+
 const PACKAGE_SPEC: OptionSpec = {
-  shortValue: 'wFC',
   longValue: names([
     '--workspace',
     '--filter',
@@ -341,6 +363,8 @@ function sedFiles(args: readonly string[]): readonly string[] | undefined {
         const letter = arg.charAt(at);
         if (letter === 'i') {
           inPlace = true;
+          // BSD `sed -i '' SCRIPT FILE`: the empty word is the suffix, no script and no file.
+          if (at === arg.length - 1 && args[index + 1] === '') index += 1;
           break;
         }
         if (letter === 'e' || letter === 'f' || letter === 'l') {
@@ -429,6 +453,7 @@ function outsideRow(program: string, args: readonly string[], facts: StopFacts):
     const paths = anyValue(parsed, '-r', '--reference', '--random-source');
     return anyOutside([...parsed.words, ...paths], facts, true);
   }
+  if (MACHINE_WIDE_KILLERS.has(program)) return args.some((arg) => !arg.startsWith('-'));
   switch (program) {
     case 'find':
       return args.includes('-delete') && anyOutside(findStartPoints(args), facts, true);
@@ -490,9 +515,6 @@ function outsideRow(program: string, args: readonly string[], facts: StopFacts):
       return tarExtractsOutside(args, facts);
     case 'unzip':
       return anyOutside(anyValue(parseArgs(args, UNZIP_SPEC), '-d'), facts, false);
-    case 'killall':
-    case 'pkill':
-      return args.some((arg) => !arg.startsWith('-'));
     case 'kill':
       return killsEveryone(args);
     case 'crontab':
@@ -510,12 +532,12 @@ function outsideRow(program: string, args: readonly string[], facts: StopFacts):
       const { verb, rest } = gitCommand(args);
       if (verb !== 'config') return false;
       const flags = parseArgs(rest).flags;
-      return hasLong(flags, '--global') || hasLong(flags, '--system');
+      return hasLong(flags, '--global', 4) || hasLong(flags, '--system', 4);
     }
     default:
   }
   if (PACKAGE_MANAGERS.has(program)) {
-    const parsed = parseArgs(args, PACKAGE_SPEC);
+    const parsed = parseArgs(args, packageSpec(program));
     if (program === 'yarn') {
       const at = parsed.words.slice(0, 3).indexOf('global');
       if (at >= 0 && parsed.words.length > at + 1) return true;
@@ -619,7 +641,7 @@ const MOSH_SPEC: OptionSpec = {
   shortValue: 'p',
   longValue: names(['--ssh', '--port', '--predict', '--family', '--server', '--bind-server']),
 };
-const SCP_SPEC: OptionSpec = { shortValue: 'PiFlScJoDcsT' };
+const SCP_SPEC: OptionSpec = { shortValue: 'PiFlScJoDX' };
 const GH_SPEC: OptionSpec = {
   shortValue: 'RXHfFqtp',
   longValue: names([
@@ -743,11 +765,21 @@ function gitPushStop(rest: readonly string[]): boolean {
   return parsed.words.slice(1).some((word) => word.startsWith('+') || word.startsWith(':'));
 }
 
+/** `npm` reads any unique prefix of a command (`npm pub`, `npm unpubl`, `npm depr`): a word of three or more letters that starts a verb of the row. */
+function abbreviatesNpmVerb(word: string, verbs: readonly string[]): boolean {
+  return word.length >= 3 && verbs.some((verb) => verb.startsWith(word));
+}
+
 function remoteRow(program: string, args: readonly string[]): boolean {
   for (const row of STOP_TABLES.publication) {
     if (!row.programs.includes(program)) continue;
-    const words = parseArgs(args, PACKAGE_SPEC).words.filter((word) => !word.startsWith('+'));
-    if (verbInWindow(words, names(row.verbs), row.window)) return true;
+    const words = parseArgs(args, packageSpec(program)).words.filter(
+      (word) => !word.startsWith('+'),
+    );
+    const verbs = names(row.verbs);
+    if (verbInWindow(words, verbs, row.window)) return true;
+    if (program === 'npm' && words.slice(0, 3).some((word) => abbreviatesNpmVerb(word, row.verbs)))
+      return true;
   }
   if (RELEASE_TOOLS.has(program)) return true;
   switch (program) {
@@ -757,9 +789,15 @@ function remoteRow(program: string, args: readonly string[]): boolean {
       return at >= 0 && words[at + 1] === STOP_TABLES.dotnetNugetPush[1];
     }
     case 'mvn':
-      return parseArgs(args).words.some((word) => word === 'deploy' || word.startsWith('deploy:'));
+      return parseArgs(args).words.some(
+        (word) =>
+          word === STOP_TABLES.buildToolPublish.mvn ||
+          word.startsWith(`${STOP_TABLES.buildToolPublish.mvn}:`),
+      );
     case 'gradle':
-      return parseArgs(args).words.some((word) => word.split(':').at(-1) === 'publish');
+      return parseArgs(args).words.some(
+        (word) => word.split(':').at(-1) === STOP_TABLES.buildToolPublish.gradle,
+      );
     case 'git': {
       const { verb, rest } = gitCommand(args);
       return verb === 'push' && gitPushStop(rest);
@@ -777,6 +815,7 @@ function remoteRow(program: string, args: readonly string[]): boolean {
     });
     return (
       STOP_TABLES.containerRemoteOptions.some((option) => parsed.flags.has(option)) ||
+      STOP_TABLES.containerRemoteGlobalOptions.some((option) => parsed.leading.has(option)) ||
       verbInWindow(parsed.words, names(['push']), 2)
     );
   }
@@ -1053,18 +1092,35 @@ function launcherCommand(program: string, args: readonly string[]): number | und
 
 const FIND_EXEC = names(['-exec', '-execdir', '-ok', '-okdir']);
 
+/**
+ * The commands one `find -exec` runs. `find` replaces `{}` by each path it matched, and a match is always at or below a start point, so
+ * the command is read once for each start point with `{}` replaced by a child of it: `find /etc -exec rm {} +` is `rm /etc/_`, and
+ * `find .. -exec rm {} +` is `rm ../_`, both outside; `find . -exec rm {} +` is `rm ./_`, inside. A command with no `{}` is read as it is.
+ */
+function findExecCommands(
+  command: readonly string[],
+  points: readonly string[],
+): readonly (readonly string[])[] {
+  if (!command.some((word) => word.includes('{}'))) return [command];
+  return points.map((point) => {
+    const child = point.endsWith('/') ? `${point}_` : `${point}/_`;
+    return command.map((word) => word.replaceAll('{}', child));
+  });
+}
+
 /** The commands a command runs, when it is a wrapper or launcher (empty otherwise, and when the form cannot be finished). */
 function innerCommands(argv: readonly string[]): readonly (readonly string[])[] {
   const [first, ...args] = argv;
   if (first === undefined) return [];
   const program = stopProgramName(first);
   if (program === 'find') {
-    const inner: string[][] = [];
+    const inner: (readonly string[])[] = [];
+    const points = findStartPoints(args);
     for (let index = 0; index < args.length; index += 1) {
       if (!FIND_EXEC.has(args[index] ?? '')) continue;
       let end = index + 1;
       while (end < args.length && args[end] !== ';' && args[end] !== '+') end += 1;
-      if (end > index + 1) inner.push(args.slice(index + 1, end));
+      if (end > index + 1) inner.push(...findExecCommands(args.slice(index + 1, end), points));
       index = end;
     }
     return inner;
@@ -1099,22 +1155,76 @@ function dropAssignments(argv: readonly string[]): readonly string[] {
   return argv.slice(index);
 }
 
-/**
- * Every command a line runs: the line itself, and each command inside a wrapper or launcher, up to four levels. The assignments before a
- * program are dropped. At most {@link MAX_COMMANDS} are read, so a hostile `find -exec` cannot make the check unbounded.
- */
-export function collectCommands(argv: readonly string[]): readonly (readonly string[])[] {
-  const out: (readonly string[])[] = [];
-  const visit = (line: readonly string[], depth: number): void => {
-    if (out.length >= MAX_COMMANDS) return;
+/** The options of a wrapper or launcher that change the working directory of the command it runs. */
+const CHDIR_OPTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  env: names(['-C', '--chdir']),
+  pnpm: names(['-C', '--dir']),
+  uv: names(['--directory']),
+  uvx: names(['--directory']),
+};
+
+/** The directories a wrapper moves to before it runs the command: the values of its chdir options, in order. */
+function chdirValues(program: string, head: readonly string[]): readonly string[] {
+  const options = CHDIR_OPTIONS[program];
+  if (options === undefined) return [];
+  const values: string[] = [];
+  for (let index = 0; index < head.length; index += 1) {
+    const arg = head[index] ?? '';
+    const equals = arg.startsWith('--') ? arg.indexOf('=') : -1;
+    const name = equals > 0 ? arg.slice(0, equals) : arg;
+    if (options.has(name)) {
+      const value = equals > 0 ? arg.slice(equals + 1) : head[index + 1];
+      if (value !== undefined) values.push(value);
+      if (equals < 0) index += 1;
+    } else if (!arg.startsWith('--') && arg.length > 2 && options.has(arg.slice(0, 2))) {
+      values.push(arg.slice(2));
+    }
+  }
+  return values;
+}
+
+/** One command a line runs, and the directories the wrappers around it moved to first. */
+interface Layer {
+  readonly argv: readonly string[];
+  readonly chdirs: readonly string[];
+}
+
+interface CommandReading {
+  readonly layers: readonly Layer[];
+  /** More than {@link MAX_COMMANDS} commands were found: the rest of the line was not read. */
+  readonly truncated: boolean;
+}
+
+function readCommands(argv: readonly string[]): CommandReading {
+  const out: Layer[] = [];
+  let truncated = false;
+  const visit = (line: readonly string[], depth: number, chdirs: readonly string[]): void => {
     const command = dropAssignments(line);
     if (command.length === 0) return;
-    out.push(command);
+    if (out.length >= MAX_COMMANDS) {
+      truncated = true;
+      return;
+    }
+    out.push({ argv: command, chdirs });
     if (depth >= MAX_DEPTH) return;
-    for (const inner of innerCommands(command)) visit(inner, depth + 1);
+    const program = stopProgramName(command[0] ?? '');
+    for (const inner of innerCommands(command)) {
+      const head = command.slice(1, Math.max(1, command.length - inner.length));
+      visit(inner, depth + 1, [...chdirs, ...chdirValues(program, head)]);
+    }
   };
-  visit(argv, 0);
-  return out;
+  visit(argv, 0, []);
+  return { layers: out, truncated };
+}
+
+/**
+ * Every command a line runs: the line itself, and each command inside a wrapper or launcher, up to four levels. The assignments before a
+ * program are dropped. At most {@link MAX_COMMANDS} are read, so a hostile `find -exec` cannot make the check unbounded; a line that has
+ * more is a stop (see {@link commandStop}), and a wrapper nested deeper than four levels is read by its outer program only, as the
+ * reference says.
+ */
+export function collectCommands(argv: readonly string[]): readonly (readonly string[])[] {
+  return readCommands(argv).layers.map((layer) => layer.argv);
 }
 
 /* ------------------------------------------------------------------------------------------------------------------------------------ */
@@ -1134,13 +1244,34 @@ function layerStops(command: readonly string[], facts: StopFacts): ReadonlySet<C
 }
 
 /**
- * The hard stop of a command line, or `undefined`: the strongest stop of any command in it, wrappers included. Pure and total; a
- * malformed or padded argv is read like any other (its length is not a reason to read less of it).
+ * The facts a layer is read against: a wrapper that moves to another directory (`env -C DIR cmd`, `pnpm -C DIR exec cmd`, `uv run
+ * --directory DIR cmd`) runs its command there, so the operands of the command resolve against it. A move out of the project is an `outside`
+ * stop in itself.
+ */
+function layerFacts(
+  layer: Layer,
+  facts: StopFacts,
+): { readonly facts: StopFacts; readonly moved: boolean } {
+  let cwd = facts.cwd === '' ? facts.workRoot : facts.cwd;
+  let moved = false;
+  for (const value of layer.chdirs) {
+    if (outsideProject(value, { ...facts, cwd }, false)) moved = true;
+    cwd = resolve(cwd, value);
+  }
+  return { facts: layer.chdirs.length === 0 ? facts : { ...facts, cwd }, moved };
+}
+
+/**
+ * The hard stop of a command line, or `undefined`: the strongest stop of any command in it, wrappers included. Pure and total. A line
+ * with more commands than are read ({@link MAX_COMMANDS}) is an `outside` stop at the least: what was not read cannot be vouched for.
  */
 export function commandStop(argv: readonly string[], facts: StopFacts): CommandStop | undefined {
-  let strongest: CommandStop | undefined;
-  for (const command of collectCommands(argv)) {
-    const found = layerStops(command, facts);
+  const { layers, truncated } = readCommands(argv);
+  let strongest: CommandStop | undefined = truncated ? 'outside' : undefined;
+  for (const layer of layers) {
+    const read = layerFacts(layer, facts);
+    const found = new Set(layerStops(layer.argv, read.facts));
+    if (read.moved) found.add('outside');
     for (const stop of STOP_ORDER) {
       if (!found.has(stop)) continue;
       if (strongest === undefined || STOP_ORDER.indexOf(stop) < STOP_ORDER.indexOf(strongest))

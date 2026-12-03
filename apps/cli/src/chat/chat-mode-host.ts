@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, isAbsolute, relative, resolve } from 'node:path';
 
 import type { AgentSession, ToolApprovalRequest, ToolDef, ToolLiveObserver } from '@relavium/core';
 
@@ -102,13 +102,37 @@ export interface MakeChatModeEnvOptions {
   readonly onAutoLost?: () => void;
 }
 
-/** The host's real system temporary directory, or `undefined` when it cannot be resolved (the stops then treat only `/tmp` as one, on POSIX). */
-function systemTempDir(): string | undefined {
+/**
+ * Whether a directory can stand for "the system temporary directory" in the hard stops, which count everything strictly under it as
+ * inside the project: not a filesystem root, and not the home directory or one of its parents (a `TMPDIR` set to `/` or `$HOME` would
+ * otherwise turn `stop_outside` off for the whole machine or for every file of the person's home).
+ */
+export function usableTempDir(path: string, home: string): boolean {
+  const dir = resolve(path);
+  if (dirname(dir) === dir) return false;
+  const fromDir = relative(dir, resolve(home));
+  const homeIsUnder = fromDir === '' || (!fromDir.startsWith('..') && !isAbsolute(fromDir));
+  return !homeIsUnder;
+}
+
+/**
+ * The host's system temporary directory in its real spelling, and the lexical one as an alias when it differs (macOS: `$TMPDIR` is
+ * `/var/folders/…` and its real path `/private/var/folders/…`). Either is dropped when it is not {@link usableTempDir}; `undefined` when
+ * none is left (the stops then treat only `/tmp` as one, on POSIX).
+ */
+function systemTempDirs(): Pick<CommandProject, 'tempDir' | 'tempAliases'> {
+  const lexical = tmpdir();
+  let real: string | undefined;
   try {
-    return realpathSync(tmpdir());
+    real = realpathSync(lexical);
   } catch {
-    return undefined;
+    real = undefined;
   }
+  const spellings = [...new Set([real, lexical])].filter(
+    (path): path is string => path !== undefined && usableTempDir(path, homedir()),
+  );
+  const [tempDir, ...aliases] = spellings;
+  return { tempDir, ...(aliases.length === 0 ? {} : { tempAliases: aliases }) };
 }
 
 /** The project the hard stops measure against: the policy's roots, or the workspace alone when the host has no policy. */
@@ -120,7 +144,7 @@ function commandProjectOf(
   return {
     workRoot,
     authorisedRoots: fsPolicy === undefined ? [workRoot] : fsPolicyAuthorisedRoots(fsPolicy),
-    tempDir: systemTempDir(),
+    ...systemTempDirs(),
   };
 }
 

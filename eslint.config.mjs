@@ -307,6 +307,8 @@ const CLI_DATA_MODULES = [
   'apps/cli/src/render/notice-surface.ts',
   'apps/cli/src/render/surface.ts',
   'apps/cli/src/chat/mode-effects.ts',
+  'apps/cli/src/chat/command-row-verbs.ts',
+  'apps/cli/src/chat/command-stop-tables.ts',
   'apps/cli/src/onboarding/setup-notes.ts',
   'apps/cli/src/popups/geometry.ts',
   'apps/cli/src/popups/popup-refusal.ts',

@@ -697,3 +697,203 @@ describe.skipIf(!posix)('wrappers and launchers: the stop is the innermost comma
     expect(commandStop(['find', '/etc', '-delete', '-exec', 'echo', ';'], FACTS)).toBe('outside');
   });
 });
+
+describe.skipIf(!posix)('find -exec reads the command against what find matches', () => {
+  it('replaces `{}` by a child of each start point, so a command on matches outside the project is outside', () => {
+    check([
+      ['find /etc -exec rm {} ;', 'outside'],
+      ['find /etc -execdir rm {} +', 'outside'],
+      ['find .. -name *.orig -exec rm {} ;', 'outside'],
+      ['find /home/me/other -name *.log -exec rm -rf {} +', 'outside'],
+      ['find /work/proj/../other -type f -exec sed -i s/a/b/ {} +', 'outside'],
+      ['find /usr/local -exec chmod 777 {} +', 'privilege'],
+      ['find . /etc -exec rm {} ;', 'outside'],
+      ['find ~ -name x -ok rm {} ;', 'outside'],
+      ['find . -exec mv {} /etc/ ;', 'outside'],
+      ['find . -exec cp x{}y /etc/ ;', 'outside'],
+    ]);
+  });
+
+  it('leaves a command on matches inside the project alone, the project root among the start points', () => {
+    check([
+      ['find . -name x -exec rm {} ;', undefined],
+      ['find /work/proj -exec rm -rf {} +', undefined],
+      ['find src -execdir rm {} +', undefined],
+      ['find /work/proj/ -exec rm {} +', undefined],
+      ['find /data/extra -exec rm {} +', undefined],
+      ['find /etc -exec echo {} ;', undefined],
+      ['find /etc -name x -exec grep y {} ;', undefined],
+    ]);
+  });
+
+  it('reads a command without `{}` as it is, and every -exec of the line', () => {
+    check([
+      ['find . -exec rm -rf /etc/x ;', 'outside'],
+      ['find . -exec echo {} ; -exec rm {} ;', undefined],
+      ['find /etc -exec echo {} ; -exec rm {} ;', 'outside'],
+    ]);
+  });
+});
+
+describe.skipIf(!posix)('a wrapper that changes directory runs its command there', () => {
+  it('is an outside stop when the directory is outside the project, whatever the command', () => {
+    check([
+      ['env -C /etc ls', 'outside'],
+      ['env -C .. ls', 'outside'],
+      ['env --chdir=/etc ls', 'outside'],
+      ['env --chdir /etc ls', 'outside'],
+      ['env -C/etc ls', 'outside'],
+      ['env -C ~ ls', 'outside'],
+      ['env A=b -C /etc ls', 'outside'],
+      ['pnpm -C /etc exec ls', 'outside'],
+      ['pnpm --dir /etc exec ls', 'outside'],
+      ['pnpm --dir=/etc dlx ls', 'outside'],
+      ['uv run --directory /etc ls', 'outside'],
+      ['uvx --directory /etc ls', 'outside'],
+      ['env -C sub env -C /etc ls', 'outside'],
+    ]);
+  });
+
+  it('reads the command against the new directory when it is inside the project', () => {
+    check([
+      ['env -C sub ls', undefined],
+      ['env -C sub rm -rf x', undefined],
+      ['env -C sub rm -rf ..', 'outside'],
+      ['env -C /work/proj/sub rm -rf ../..', 'outside'],
+      ['env -C /work/proj/sub rm -rf ..', 'outside'],
+      ['env -C /tmp/x ls', undefined],
+      ['pnpm -C sub exec rm x', undefined],
+      ['pnpm -C sub exec rm -rf ../..', 'outside'],
+      ['uv run --directory sub ls', undefined],
+    ]);
+  });
+
+  it('resolves the command against the directory the wrapper moved to, not the one the line started in', () => {
+    const inSub: StopFacts = { ...FACTS, cwd: '/work/proj/sub' };
+    check(
+      [
+        ['rm -rf .', undefined],
+        ['env -C .. rm -rf .', 'outside'],
+        ['env -C .. ls', undefined],
+        ['pnpm -C .. exec rm -rf .', 'outside'],
+      ],
+      inSub,
+    );
+  });
+});
+
+describe.skipIf(!posix)('a line with more commands than are read is a stop', () => {
+  it('stops a padded find -exec at least as outside, and the padding hides no stronger stop', () => {
+    const exec = Array.from({ length: 200 }, () => ['-exec', 'echo', ';']).flat();
+    expect(commandStop(['find', '.', ...exec, '-exec', 'npm', 'publish', ';'], FACTS)).toBe(
+      'outside',
+    );
+    expect(commandStop(['find', '.', ...exec, '-exec', 'sudo', 'ls', ';'], FACTS)).toBe('outside');
+  });
+
+  it('still finds a stop at the last command it reads', () => {
+    const exec = Array.from({ length: 30 }, () => ['-exec', 'echo', ';']).flat();
+    expect(commandStop(['find', '.', ...exec, '-exec', 'npm', 'publish', ';'], FACTS)).toBe(
+      'remote',
+    );
+    expect(commandStop(['find', '.', ...exec, '-exec', 'sudo', 'ls', ';'], FACTS)).toBe(
+      'privilege',
+    );
+  });
+
+  it('does not stop a line that fills the limit exactly', () => {
+    const exec = Array.from({ length: 31 }, () => ['-exec', 'echo', ';']).flat();
+    expect(commandStop(['find', '.', ...exec], FACTS)).toBeUndefined();
+    const over = Array.from({ length: 32 }, () => ['-exec', 'echo', ';']).flat();
+    expect(commandStop(['find', '.', ...over], FACTS)).toBe('outside');
+  });
+});
+
+describe.skipIf(!posix)('options are read as the programs read them', () => {
+  it('finds a publication behind a workspace form, an option and its value, or an npm abbreviation', () => {
+    check([
+      ['yarn workspace @a/b npm publish', 'remote'],
+      ['yarn workspaces foreach --all npm publish', 'remote'],
+      ['npm --loglevel verbose --otp 1 --tag next publish', 'remote'],
+      ['pnpm -w publish', 'remote'],
+      ['pnpm -F app publish', 'remote'],
+      ['npm -w pkg publish', 'remote'],
+      ['npm dist-tags add x@1 latest', 'remote'],
+      ['npm author add u x', 'remote'],
+      ['npm pub', 'remote'],
+      ['npm publi', 'remote'],
+      ['npm unpubl x', 'remote'],
+      ['npm depr x m', 'remote'],
+      ['npm own add u x', 'remote'],
+      ['pnpm pub', undefined],
+      ['npm pu', undefined],
+      ['npm install left-pad', undefined],
+      ['yarn workspace @a/b run build', undefined],
+    ]);
+  });
+
+  it('counts the short context options of the container tools before the verb only', () => {
+    check([
+      ['docker -c prod ps', 'remote'],
+      ['podman --connection prod ps', 'remote'],
+      ['podman -r ps', 'remote'],
+      ['podman --remote ps', 'remote'],
+      ['podman --url ssh://h ps', 'remote'],
+      ['docker run -c 512 img', undefined],
+      ['docker ps', undefined],
+    ]);
+  });
+
+  it('reads the flags of the cluster tools that take no value before the verb, and stops a flag it does not know', () => {
+    check([
+      ['kubectl --debug get pods', undefined],
+      ['kubectl --help get pods', undefined],
+      ['kubectl -h get pods', undefined],
+      ['kubectl --version get pods', undefined],
+      ['helm --debug list', undefined],
+      ['kubectl --as-user x get pods', 'remote'],
+      ['kubectl --debug delete pod x', 'remote'],
+    ]);
+  });
+
+  it('takes a value only for the letters a program takes a value for', () => {
+    check([
+      ['rsync -i /etc/x', 'outside'],
+      ['scp -T host:path', 'remote'],
+      ['scp -s host:path', 'remote'],
+      ['tar -Zxf a.Z -C /etc', 'outside'],
+    ]);
+  });
+
+  it('is no stop for output dropped on a device, and one for anything else that is outside', () => {
+    check([
+      ['curl -s -o /dev/null http://h', undefined],
+      ['wget -O /dev/null http://h', undefined],
+      ['tee /dev/null', undefined],
+      ['tee /dev/stderr', undefined],
+      ['cp a /dev/null', undefined],
+      ['rm /dev/null', 'outside'],
+      ['curl -o /dev/nullx http://h', 'outside'],
+      ['curl -o /dev/sda http://h', 'outside'],
+    ]);
+  });
+
+  it('reads the empty suffix of the BSD sed -i as a suffix, not as a file', () => {
+    const sed = (...argv: readonly string[]): ReturnType<typeof commandStop> =>
+      commandStop(['sed', ...argv], FACTS);
+    expect(sed('-i', '', '/re/d', 'f')).toBeUndefined();
+    expect(sed('-i', '', 's/a/b/', '/etc/x')).toBe('outside');
+    expect(sed('-i.bak', 's/a/b/', 'f')).toBeUndefined();
+    expect(sed('-i', 's/a/b/', '/etc/x')).toBe('outside');
+  });
+
+  it('reads a long option by any unique prefix of three characters, and the config options by four', () => {
+    check([
+      ['git clean --f', 'discard'],
+      ['git restore --staged --w f', 'discard'],
+      ['git restore --staged f', undefined],
+      ['git config --g x', undefined],
+      ['git config --glo x', 'outside'],
+    ]);
+  });
+});

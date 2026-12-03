@@ -644,9 +644,12 @@ describe('a file moved, created or deleted pauses the verify kind once it happen
       onMutation();
       expect(r.cache.verifyKind(), 'the change happened: the kind is paused').toBe('paused');
       onMutation();
-      expect(notices, 'said once, however often the engine reports it').toEqual([
-        'A file was written: verify commands ask again in this chat.',
-      ]);
+      expect(
+        notices,
+        'said once, however often the engine reports it, and not where nothing asks',
+      ).toEqual(
+        mode === 'auto' ? [] : ['A file was written: verify commands ask again in this chat.'],
+      );
       // The next verify command asks, as it does after any file write.
       const askedBefore = r.asked();
       await r.confirm(VERIFY, undefined, undefined);

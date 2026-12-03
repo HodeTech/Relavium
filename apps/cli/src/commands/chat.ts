@@ -2202,7 +2202,8 @@ export function createChatModeControl(
   return {
     commandApprovals: modeEnv.cache,
     noteUndoWrite: () => {
-      if (modeEnv.cache.noteWrite())
+      // In `auto` no command asks for its class: the kind is paused all the same, and the note would be false.
+      if (modeEnv.cache.noteWrite() && store.getSnapshot().mode !== 'auto')
         store.notice('Files were reverted: verify commands ask again in this chat.');
     },
     onAbort: () => {

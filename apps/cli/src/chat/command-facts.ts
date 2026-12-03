@@ -218,6 +218,8 @@ export interface CommandCardFacts {
   readonly runsCode: boolean;
   /** An argument names a protected path: its card says so and the only answer that approves is Once. */
   readonly protectedPath: boolean;
+  /** The hard stop that raised the card, when one did: its `Asked because` row says it, so the card adds no warning row of its own. */
+  readonly stop?: CommandClassification['stop'];
   /** The directory the command will run in: the host's, never the model's. Always the absolute path: the protected-path check reads it. */
   readonly cwd: string;
   /**
@@ -255,6 +257,7 @@ export function commandCardFacts(input: CommandFactsInput): CommandCardFacts {
     standing: commandStanding(input.commandAdmitted),
     runsCode,
     protectedPath,
+    ...(input.classification?.stop === undefined ? {} : { stop: input.classification.stop }),
     cwd: input.cwd,
     ...(input.paths === undefined ? {} : { paths: input.paths }),
     offers: {

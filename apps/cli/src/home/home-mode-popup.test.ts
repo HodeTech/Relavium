@@ -282,9 +282,7 @@ describe('/mode in the chat the Home hosts', () => {
       expect(f.mode()).toBe('auto');
       expect(f.modeRecords()).toEqual(['ask→auto']);
       expect(f.notified).toEqual([modeChangedNotice('auto')]);
-      expect(
-        f.transcriptNotices().filter((line) => !line.startsWith('Commands are not confined (')),
-      ).toEqual(before);
+      expect(f.transcriptNotices()).toEqual(before);
     } finally {
       await f.close();
     }

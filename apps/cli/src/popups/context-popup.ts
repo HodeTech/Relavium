@@ -374,7 +374,7 @@ export function contextApprovalSpec(
               ? 'Save approval for the exact file and target.'
               : 'Save each file and its target as a separate approval.',
             'Headless runs can use this version.',
-            'Skills give guidance. Commands still ask.',
+            'Skills give guidance. They approve no command.',
           ]
         : [
             'Save approval for the exact file and target you reviewed.',

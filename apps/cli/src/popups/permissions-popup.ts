@@ -132,9 +132,10 @@ const NO_EXACT_COMMAND_TEXT = 'No exact command is approved for this session.';
 
 /** What to do about an empty list, by the chat's mode (`plan` has no cards, so it has nothing to point at). */
 export function emptyNextText(mode: ChatMode): string {
-  return mode === 'plan'
-    ? 'Plan mode has no command cards, so none can be approved.'
-    : 'Approve a command from its card to list it here.';
+  if (mode === 'plan') return 'Plan mode has no command cards, so none can be approved.';
+  if (mode === 'auto')
+    return 'Nothing is listed in auto: the card of a hard stop allows once only.';
+  return 'Approve a command from its card to list it here.';
 }
 
 /** The lead of the sentence under a highlighted row, and the key it names. */

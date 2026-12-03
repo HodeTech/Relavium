@@ -25,6 +25,8 @@ export interface CommandProject {
   readonly authorisedRoots: readonly string[];
   /** The host's real system temporary directory, when it has one: it counts as inside the project, except itself. */
   readonly tempDir: string | undefined;
+  /** The other spelling of it (the lexical one next to the real one), when there is one. */
+  readonly tempAliases?: readonly string[];
 }
 
 export interface CommandClassifyContext extends CommandProject {
@@ -381,6 +383,7 @@ export function classifyCommand(
     workRoot: context.workRoot,
     authorisedRoots: context.authorisedRoots,
     tempDir: context.tempDir,
+    ...(context.tempAliases === undefined ? {} : { tempAliases: context.tempAliases }),
   });
   const protectedPath = context.operands === 'protected' || namesProtectedPath(argv, context.cwd);
   const named = { protectedPath, ...(stop === undefined ? {} : { stop }) };
