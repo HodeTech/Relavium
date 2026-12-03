@@ -1210,6 +1210,9 @@ export function createSessionConfinement(
   let detection: Promise<ConfinementState> | undefined;
   let inspection: Promise<ConfinementState> | undefined;
   const native = options.nativeProcesses ?? createNativeProcessController();
+  const configuredHome = resolve(options.home ?? homedir());
+  const operatorConfigPath =
+    options.operatorConfigPath ?? join(configuredHome, '.relavium', 'config.toml');
   let workspace: Workspace | undefined;
   let candidate: Backend | undefined;
   let backend: Backend | undefined;
@@ -1520,18 +1523,13 @@ export function createSessionConfinement(
 
   async function inspect(deadline: number): Promise<ConfinementState> {
     const work = { deadline, native };
-    const configuredHome = resolve(options.home ?? homedir());
     const [root, home] = await Promise.all([realpath(options.workspace), realpath(configuredHome)]);
     if (root === parse(root).root || isWithinFsRoot(root, home))
       return unavailable('workspace-too-broad');
     if (
       (process.platform === 'darwin' &&
         (seatbeltWorkspaceOverlapsCredentials(home, root) ||
-          !seatbeltProtectsOperatorConfig(
-            home,
-            configuredHome,
-            options.operatorConfigPath ?? join(home, '.relavium', 'config.toml'),
-          ))) ||
+          !seatbeltProtectsOperatorConfig(home, configuredHome, operatorConfigPath))) ||
       (process.platform === 'linux' && operatorCredentialPath(home, root))
     )
       return unavailable('workspace-protection');
@@ -1752,12 +1750,10 @@ export function createSessionConfinement(
           const checkedCommand =
             selected === undefined ? command : { ...command, executable: selected.executable };
           const home = workspace.home;
-          const configuredHome = resolve(options.home ?? homedir());
-          const configPath = options.operatorConfigPath ?? join(home, '.relavium', 'config.toml');
           launch = {
             ...buildLaunch(backend, workspace, scratchPath, checkedCommand, paths, suffixes),
             recheck: () => {
-              if (!seatbeltProtectsOperatorConfig(home, configuredHome, configPath)) {
+              if (!seatbeltProtectsOperatorConfig(home, configuredHome, operatorConfigPath)) {
                 stopped('workspace-protection');
                 throw new Error('The operator configuration could not be protected.');
               }

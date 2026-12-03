@@ -646,9 +646,11 @@ describe('session confinement admission', () => {
     },
   );
 
-  it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
-    'rechecks the operator configuration after a launch has been prepared',
-    async () => {
+  it
+    .skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')
+    .each(['explicit configuration', 'default home'] as const)(
+    'rechecks the %s after a launch has been prepared',
+    async (selection) => {
       vi.stubEnv('HOME', home);
       vi.stubEnv('PATH', '/usr/bin:/bin');
       vi.stubEnv('TMPDIR', root);
@@ -659,7 +661,11 @@ describe('session confinement admission', () => {
       const relocated = join(root, 'relocated.toml');
       await writeFile(config, 'fixture');
       const active = createSessionConfinement(
-        { workspace, home: homeAlias, operatorConfigPath: config },
+        {
+          workspace,
+          home: homeAlias,
+          operatorConfigPath: selection === 'explicit configuration' ? config : undefined,
+        },
         new Set(['seatbelt']),
       );
       provider = active;
@@ -673,8 +679,13 @@ describe('session confinement admission', () => {
           ...active,
           async wrap(command, signal) {
             const launch = await active.wrap(command, signal);
-            await rename(config, relocated);
-            await symlink(relocated, config);
+            if (selection === 'explicit configuration') {
+              await rename(config, relocated);
+              await symlink(relocated, config);
+            } else {
+              await rm(homeAlias);
+              await symlink(root, homeAlias);
+            }
             return launch;
           },
         },
@@ -1018,7 +1029,7 @@ describe('session confinement admission', () => {
   );
 
   it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
-    'starts a Seatbelt workload without a controlling terminal from a PTY host',
+    'prevents a Seatbelt workload from opening a controlling terminal from a PTY host',
     async () => {
       const ptyFixture = 'RELAVIUM_CONFINEMENT_TERMINAL_FIXTURE';
       if (process.env[ptyFixture] !== '1') {
@@ -1036,7 +1047,7 @@ describe('session confinement admission', () => {
             'run',
             fileURLToPath(import.meta.url),
             '-t',
-            'starts a Seatbelt workload without a controlling terminal from a PTY host',
+            'prevents a Seatbelt workload from opening a controlling terminal from a PTY host',
             '--pool=forks',
           ],
           {
