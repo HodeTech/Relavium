@@ -2778,10 +2778,12 @@ RELAVIUM_MACOS_CORPUS_RUST=nightly-2026-01-15 \
 ```
 
 The runner keeps the JSON reports in the private fixture directory and
-detaches the identified image. The broader replacement and stale-file
-controls remain in the earlier managed-volume fixture. The production
-qualification registry stays empty pending the ADR-0177 admission and
-verify-loop evidence and the ADR-0175 platform qualification.
+detaches the identified image. Separate controls verified a timed-out
+command group was drained and an owned APFS image registered without a
+mountpoint was detached. The broader replacement and stale-file controls
+remain in the earlier managed-volume fixture. The production qualification
+registry stays empty pending the ADR-0177 admission and verify-loop
+evidence and the ADR-0175 platform qualification.
 
 ### U7 design acceptance
 

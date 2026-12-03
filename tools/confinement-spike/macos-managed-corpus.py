@@ -381,7 +381,8 @@ def checked_detach(backing):
         disks = [
             entity["dev-entry"]
             for entity in entities
-            if re.fullmatch(r"/dev/disk\d+", entity.get("dev-entry", ""))
+            if entity.get("content-hint") == "GUID_partition_scheme"
+            and re.fullmatch(r"/dev/disk\d+", entity.get("dev-entry", ""))
         ]
         require(not mountpoints and len(disks) == 1, "Cannot identify the unmounted disposable image.")
         device = disks[0]
