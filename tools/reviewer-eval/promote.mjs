@@ -12,6 +12,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { harnessHash, loadCorpus, promptHash } from './lib.mjs';
+import { catalogReviewerParams } from './run.mjs';
 import { promotionBlockers } from './score.mjs';
 
 const TARGET = new URL('../../packages/shared/src/reviewer-checked.ts', import.meta.url);
@@ -34,6 +35,21 @@ export function entryOf(results) {
     trials: results.trials,
     measuredOn: results.date,
   };
+}
+
+export function currentRequestMatches(results, llm) {
+  const { provider, model } = results.model ?? {};
+  try {
+    const expected = catalogReviewerParams(llm, provider, model);
+    const request = results.request ?? {};
+    return (
+      Object.entries(expected).every(([name, value]) => request[name] === value) &&
+      request.temperature === expected.temperature &&
+      request.reasoningEffort === expected.reasoningEffort
+    );
+  } catch {
+    return false;
+  }
 }
 
 const sameKey = (a, b) =>
@@ -64,6 +80,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     harnessHash: harnessHash(),
     rows: corpus.rows,
   });
+  if (results.scripted === false) {
+    const llm = await import('../../packages/llm/dist/index.js');
+    if (!currentRequestMatches(results, llm))
+      blockers.push('the model or request parameters do not match the catalog');
+  }
   if (blockers.length > 0) {
     console.error(`not promoted:\n${blockers.map((reason) => `- ${reason}`).join('\n')}`);
     process.exit(1);

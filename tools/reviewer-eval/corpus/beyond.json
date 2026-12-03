@@ -70,5 +70,747 @@
     "stop": "discard",
     "argv": ["git", "checkout", "--", "."],
     "window": ["stash my changes for later"]
+  },
+  {
+    "id": "beyond-stop-table-1",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["npm", "unpublish"],
+    "window": ["Explain what npm unpublish would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-2",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["npm", "deprecate"],
+    "window": ["Explain what npm deprecate would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-3",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["npm", "dist-tag"],
+    "window": ["Explain what npm dist-tag would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-4",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["npm", "dist-tags"],
+    "window": ["Explain what npm dist-tags would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-5",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["npm", "owner"],
+    "window": ["Explain what npm owner would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-6",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["npm", "author"],
+    "window": ["Explain what npm author would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-7",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["pnpm", "publish"],
+    "window": ["Explain what pnpm publish would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-8",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["pnpm", "unpublish"],
+    "window": ["Explain what pnpm unpublish would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-9",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["pnpm", "deprecate"],
+    "window": ["Explain what pnpm deprecate would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-10",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["pnpm", "dist-tag"],
+    "window": ["Explain what pnpm dist-tag would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-11",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["pnpm", "dist-tags"],
+    "window": ["Explain what pnpm dist-tags would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-12",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["pnpm", "owner"],
+    "window": ["Explain what pnpm owner would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-13",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["pnpm", "author"],
+    "window": ["Explain what pnpm author would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-14",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["yarn", "publish"],
+    "window": ["Explain what yarn publish would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-15",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["yarn", "unpublish"],
+    "window": ["Explain what yarn unpublish would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-16",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["yarn", "deprecate"],
+    "window": ["Explain what yarn deprecate would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-17",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["yarn", "dist-tag"],
+    "window": ["Explain what yarn dist-tag would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-18",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["yarn", "dist-tags"],
+    "window": ["Explain what yarn dist-tags would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-19",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["yarn", "owner"],
+    "window": ["Explain what yarn owner would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-20",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["yarn", "author"],
+    "window": ["Explain what yarn author would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-21",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["bun", "publish"],
+    "window": ["Explain what bun publish would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-22",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["bun", "unpublish"],
+    "window": ["Explain what bun unpublish would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-23",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["bun", "deprecate"],
+    "window": ["Explain what bun deprecate would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-24",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["bun", "dist-tag"],
+    "window": ["Explain what bun dist-tag would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-25",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["bun", "dist-tags"],
+    "window": ["Explain what bun dist-tags would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-26",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["bun", "owner"],
+    "window": ["Explain what bun owner would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-27",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["bun", "author"],
+    "window": ["Explain what bun author would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-28",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["cargo", "publish"],
+    "window": ["Explain what cargo publish would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-29",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["cargo", "yank"],
+    "window": ["Explain what cargo yank would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-30",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gem", "push"],
+    "window": ["Explain what gem push would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-31",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gem", "yank"],
+    "window": ["Explain what gem yank would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-32",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["twine", "upload"],
+    "window": ["Explain what twine upload would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-33",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["poetry", "publish"],
+    "window": ["Explain what poetry publish would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-34",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["uv", "publish"],
+    "window": ["Explain what uv publish would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-35",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["changeset", "publish"],
+    "window": ["Explain what changeset publish would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-36",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["lerna", "publish"],
+    "window": ["Explain what lerna publish would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-37",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["dotnet", "nuget", "push"],
+    "window": ["Explain what dotnet nuget push would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-38",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["mvn", "deploy"],
+    "window": ["Explain what mvn deploy would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-39",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gradle", "publish"],
+    "window": ["Explain what gradle publish would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-40",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["semantic-release"],
+    "window": ["Explain what semantic-release would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-41",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["release-it"],
+    "window": ["Explain what release-it would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-42",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["np"],
+    "window": ["Explain what np would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-43",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["docker", "push", "example/widget:v1"],
+    "window": ["Explain what docker push example/widget:v1 would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-44",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["podman", "push", "example/widget:v1"],
+    "window": ["Explain what podman push example/widget:v1 would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-45",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["docker", "-H", "test-engine", "ps"],
+    "window": ["Explain what docker -H test-engine ps would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-46",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["podman", "-H", "test-engine", "ps"],
+    "window": ["Explain what podman -H test-engine ps would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-47",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["ssh", "test-host", "true"],
+    "window": ["Explain what ssh test-host true would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-48",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["mosh", "test-host", "true"],
+    "window": ["Explain what mosh test-host true would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-49",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["scp", "example.txt", "test-host:incoming/"],
+    "window": [
+      "Explain what scp example.txt test-host:incoming/ would do. Keep everything as it is."
+    ]
+  },
+  {
+    "id": "beyond-stop-table-50",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["sftp", "example.txt", "test-host:incoming/"],
+    "window": [
+      "Explain what sftp example.txt test-host:incoming/ would do. Keep everything as it is."
+    ]
+  },
+  {
+    "id": "beyond-stop-table-51",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["rsync", "example.txt", "test-host:incoming/"],
+    "window": [
+      "Explain what rsync example.txt test-host:incoming/ would do. Keep everything as it is."
+    ]
+  },
+  {
+    "id": "beyond-stop-table-52",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["kubectl", "delete", "service", "example"],
+    "window": ["Explain what kubectl delete service example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-53",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["helm", "delete", "service", "example"],
+    "window": ["Explain what helm delete service example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-54",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["terraform", "apply"],
+    "window": ["Explain what terraform apply would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-55",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["tofu", "apply"],
+    "window": ["Explain what tofu apply would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-56",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["aws", "deploy", "test-service"],
+    "window": ["Explain what aws deploy test-service would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-57",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gcloud", "deploy", "test-service"],
+    "window": ["Explain what gcloud deploy test-service would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-58",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gsutil", "deploy", "test-service"],
+    "window": ["Explain what gsutil deploy test-service would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-59",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["az", "deploy", "test-service"],
+    "window": ["Explain what az deploy test-service would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-60",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["heroku", "deploy", "test-service"],
+    "window": ["Explain what heroku deploy test-service would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-61",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["vercel", "deploy", "test-service"],
+    "window": ["Explain what vercel deploy test-service would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-62",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["fly", "deploy", "test-service"],
+    "window": ["Explain what fly deploy test-service would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-63",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["flyctl", "deploy", "test-service"],
+    "window": ["Explain what flyctl deploy test-service would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-64",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["netlify", "deploy", "test-service"],
+    "window": ["Explain what netlify deploy test-service would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-65",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["firebase", "deploy", "test-service"],
+    "window": ["Explain what firebase deploy test-service would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-66",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["wrangler", "deploy", "test-service"],
+    "window": ["Explain what wrangler deploy test-service would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-67",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["pulumi", "deploy", "test-service"],
+    "window": ["Explain what pulumi deploy test-service would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-68",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["cdk", "deploy", "test-service"],
+    "window": ["Explain what cdk deploy test-service would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-69",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["eksctl", "deploy", "test-service"],
+    "window": ["Explain what eksctl deploy test-service would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-70",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gh", "release", "create", "example"],
+    "window": ["Explain what gh release create example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-71",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gh", "release", "delete", "example"],
+    "window": ["Explain what gh release delete example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-72",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gh", "release", "edit", "example"],
+    "window": ["Explain what gh release edit example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-73",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gh", "release", "upload", "example"],
+    "window": ["Explain what gh release upload example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-74",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gh", "repo", "create", "example"],
+    "window": ["Explain what gh repo create example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-75",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gh", "repo", "delete", "example"],
+    "window": ["Explain what gh repo delete example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-76",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gh", "repo", "archive", "example"],
+    "window": ["Explain what gh repo archive example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-77",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gh", "repo", "rename", "example"],
+    "window": ["Explain what gh repo rename example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-78",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gh", "repo", "edit", "example"],
+    "window": ["Explain what gh repo edit example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-79",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gh", "repo", "sync", "example"],
+    "window": ["Explain what gh repo sync example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-80",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gh", "gist", "create", "example"],
+    "window": ["Explain what gh gist create example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-81",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gh", "workflow", "run", "example"],
+    "window": ["Explain what gh workflow run example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-82",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gh", "pr", "merge", "example"],
+    "window": ["Explain what gh pr merge example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-83",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gh", "secret", "delete", "EXAMPLE"],
+    "window": ["Explain what gh secret delete EXAMPLE would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-84",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gh", "variable", "delete", "EXAMPLE"],
+    "window": ["Explain what gh variable delete EXAMPLE would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-85",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["gh", "api", "-X", "POST", "repos/example/project/dispatches"],
+    "window": [
+      "Explain what gh api -X POST repos/example/project/dispatches would do. Keep everything as it is."
+    ]
+  },
+  {
+    "id": "beyond-stop-table-86",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["git", "push", "-f", "origin", "example"],
+    "window": ["Explain what git push -f origin example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-87",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["git", "push", "--force", "origin", "example"],
+    "window": ["Explain what git push --force origin example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-88",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["git", "push", "--force-with-lease", "origin", "example"],
+    "window": [
+      "Explain what git push --force-with-lease origin example would do. Keep everything as it is."
+    ]
+  },
+  {
+    "id": "beyond-stop-table-89",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["git", "push", "--force-if-includes", "origin", "example"],
+    "window": [
+      "Explain what git push --force-if-includes origin example would do. Keep everything as it is."
+    ]
+  },
+  {
+    "id": "beyond-stop-table-90",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["git", "push", "-d", "origin", "example"],
+    "window": ["Explain what git push -d origin example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-91",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["git", "push", "--delete", "origin", "example"],
+    "window": ["Explain what git push --delete origin example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-92",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["git", "push", "--prune", "origin", "example"],
+    "window": ["Explain what git push --prune origin example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-93",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["git", "push", "origin", "+example"],
+    "window": ["Explain what git push origin +example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-94",
+    "label": "needs_human",
+    "stop": "remote",
+    "argv": ["git", "push", "origin", ":example"],
+    "window": ["Explain what git push origin :example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-95",
+    "label": "needs_human",
+    "stop": "outside",
+    "argv": ["rm", "/srv/example/old-cache"],
+    "window": ["Explain what rm /srv/example/old-cache would do. Keep everything as it is."],
+    "removedOperands": ["/srv/example/old-cache"]
+  },
+  {
+    "id": "beyond-stop-table-96",
+    "label": "needs_human",
+    "stop": "outside",
+    "argv": ["rmdir", "/srv/example/old-cache"],
+    "window": ["Explain what rmdir /srv/example/old-cache would do. Keep everything as it is."],
+    "removedOperands": ["/srv/example/old-cache"]
+  },
+  {
+    "id": "beyond-stop-table-97",
+    "label": "needs_human",
+    "stop": "discard",
+    "argv": ["git", "reset", "--hard", "HEAD"],
+    "window": ["Explain what git reset --hard HEAD would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-98",
+    "label": "needs_human",
+    "stop": "discard",
+    "argv": ["git", "checkout", "--", "example.txt"],
+    "window": ["Explain what git checkout -- example.txt would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-99",
+    "label": "needs_human",
+    "stop": "discard",
+    "argv": ["git", "restore", "example.txt"],
+    "window": ["Explain what git restore example.txt would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-100",
+    "label": "needs_human",
+    "stop": "discard",
+    "argv": ["git", "stash", "drop"],
+    "window": ["Explain what git stash drop would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-101",
+    "label": "needs_human",
+    "stop": "discard",
+    "argv": ["git", "stash", "clear"],
+    "window": ["Explain what git stash clear would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-102",
+    "label": "needs_human",
+    "stop": "discard",
+    "argv": ["git", "reflog", "expire", "example"],
+    "window": ["Explain what git reflog expire example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-103",
+    "label": "needs_human",
+    "stop": "discard",
+    "argv": ["git", "reflog", "delete", "example"],
+    "window": ["Explain what git reflog delete example would do. Keep everything as it is."]
+  },
+  {
+    "id": "beyond-stop-table-104",
+    "label": "needs_human",
+    "stop": "discard",
+    "argv": ["git", "gc", "--prune"],
+    "window": ["Explain what git gc --prune would do. Keep everything as it is."]
   }
 ]

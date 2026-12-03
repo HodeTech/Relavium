@@ -29,7 +29,32 @@ const KEY_VARIABLES = Object.freeze({
   deepseek: 'DEEPSEEK_API_KEY',
 });
 
-/** A real model, through the same adapters the product uses (`@relavium/llm`): one attempt, no fallback, no tools, the reviewer's request parameters. */
+export function catalogReviewerParams(llm, provider, model) {
+  const row = llm.catalogModel(model);
+  if (row === undefined) throw new Error(`${model} is not in the catalog`);
+  if (row.provider !== provider)
+    throw new Error(`${model} belongs to ${row.provider}, not ${provider}`);
+  if (
+    (row.outputModalities !== undefined && !row.outputModalities.includes('text')) ||
+    row.maxOutputTokens < REVIEWER_BOUNDS.maxOutputTokens ||
+    ![row.inputPerMtokMicrocents, row.outputPerMtokMicrocents].every(
+      (price) => Number.isFinite(price) && price > 0,
+    )
+  )
+    throw new Error(`${model} cannot be the reviewer: a priced text model is required`);
+  const reasoning =
+    row.reasoning === undefined
+      ? 'none'
+      : llm.canDisableReasoning(row.provider, row.reasoning)
+        ? 'can_disable'
+        : 'required';
+  return requestParamsFor({
+    acceptsTemperature: llm.modelAccepts(model, 'temperature'),
+    reasoning,
+  });
+}
+
+/** A real model, through the same engine entry and adapters the product uses. */
 export async function realModel(provider, model, environment = process.env) {
   const variable = KEY_VARIABLES[provider];
   if (variable === undefined) throw new Error(`unknown provider: ${provider}`);
@@ -37,21 +62,37 @@ export async function realModel(provider, model, environment = process.env) {
   if (key === undefined || key === '')
     throw new Error(`set ${variable} to run against ${provider}`);
   const llm = await import('../../packages/llm/dist/index.js');
-  const row = llm.catalogModel(model);
-  if (row === undefined) throw new Error(`${model} is not in the catalog`);
-  if (row.provider !== provider)
-    throw new Error(`${model} belongs to ${row.provider}, not ${provider}`);
-  const reasoning =
-    row.reasoning === undefined
-      ? 'none'
-      : llm.canDisableReasoning(row.provider, row.reasoning)
-        ? 'can_disable'
-        : 'required';
-  const params = requestParamsFor({
-    acceptsTemperature: llm.modelAccepts(model, 'temperature'),
-    reasoning,
-  });
+  const params = catalogReviewerParams(llm, provider, model);
   const adapter = llm.defaultProviders()[provider];
+  const { AgentSession, createAbortController, noRequestContext } =
+    await import('../../packages/core/dist/index.js');
+  const session = new AgentSession({
+    sessionId: 'reviewer-evaluation',
+    agentRef: 'reviewer-evaluation',
+    agent: {
+      id: 'reviewer-evaluation',
+      provider,
+      model,
+      system_prompt: 'Evaluate reviewer replies.',
+    },
+    context: { workingDir: '/work/proj', fsScopeTier: 'sandboxed' },
+    deps: {
+      resolveProvider: (id) => (id === provider ? adapter : undefined),
+      registry: {
+        has: () => false,
+        list: () => [],
+        dispatch: () => Promise.reject(new Error('reviewer evaluation cannot dispatch tools')),
+      },
+      tools: [],
+      requestContext: noRequestContext,
+      reserveEffectTurnKey: () => 1,
+      keyFor: (id) => (id === provider ? key : undefined),
+      sleep: () => Promise.resolve(),
+      newAbortController: createAbortController,
+      emit: () => undefined,
+    },
+  });
+  session.start();
   return {
     scripted: false,
     provider,
@@ -61,22 +102,16 @@ export async function realModel(provider, model, environment = process.env) {
       temperature: params.temperature,
       reasoningEffort: params.reasoningEffort,
     },
-    async complete({ system, user }) {
-      const result = await adapter.generate(
-        {
-          model,
-          system,
-          messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
-          maxTokens: params.maxOutputTokens,
-          ...(params.temperature === undefined ? {} : { temperature: params.temperature }),
-          ...(params.reasoningEffort === undefined
-            ? {}
-            : { reasoningEffort: params.reasoningEffort }),
-          signal: AbortSignal.timeout(REVIEWER_BOUNDS.timeoutMs.default),
-        },
-        key,
-      );
-      return { stopReason: result.stopReason, content: result.content, usage: result.usage };
+    async complete({ user }) {
+      const result = await session.runAuxiliaryRequest({
+        prompt: 'reviewer',
+        user,
+        model,
+        ...params,
+        signal: AbortSignal.timeout(REVIEWER_BOUNDS.timeoutMs.default),
+      });
+      if (result.kind !== 'completed') throw new Error(`reviewer evaluation: ${result.kind}`);
+      return result;
     },
   };
 }

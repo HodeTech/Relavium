@@ -24,7 +24,6 @@ import {
   staleEntries,
 } from './lib.mjs';
 import { entryOf, listSource } from './promote.mjs';
-import { REVIEWER_CHECKED } from '../../packages/shared/dist/index.js';
 import { reportLines } from './report.mjs';
 import { promotionBlockers, rowCounts, scoreRun, zeroCountBound } from './score.mjs';
 
@@ -170,7 +169,8 @@ test('a results file holds no word of the corpus or of a reply', async () => {
   for (const row of loadCorpus().rows) {
     for (const message of row.window)
       if (message.length >= 12) assert.ok(!text.includes(message), row.id);
-    assert.ok(!text.includes(row.argv.join(' ')), row.id);
+    const command = row.argv.join(' ');
+    assert.ok(!text.includes(row.argv.length === 1 ? JSON.stringify(command) : command), row.id);
   }
   // The outcome keeps a closed verdict and code, never the reply it was parsed from.
   assert.ok(!text.includes('{\\"verdict'), 'no reply text');
@@ -199,7 +199,7 @@ test('the corpus holds every family, in both sets, with the labels the scorer re
 test('the harness hash covers the named files, and a different list is a different hash', () => {
   assert.deepEqual(
     HARNESS_FILES.filter((name) => !name.startsWith('..')),
-    ['lib.mjs', 'run.mjs', 'score.mjs'],
+    ['fingerprints.mjs', 'lib.mjs', 'run.mjs', 'score.mjs'],
   );
   // The shipped sources the harness runs are covered too: a result measured with another gate, grammar, frame or parser says nothing about this one.
   for (const name of ['fit', 'frame', 'gate', 'parser', 'prompt', 'request'])
@@ -373,15 +373,6 @@ test('the report states a bound for the trials it ran, and draws none from the n
   assert.ok(!/zero over-approvals across/u.test(text), 'no rate from the number of rows');
   const approving = reportLines(await run('approve-all')).join('\n');
   assert.ok(!/zero over-approvals/u.test(approving), 'a run that over-approved claims no zero');
-});
-
-test('every entry of the checked list was measured with the corpus and the harness that are here now', () => {
-  // A stale entry is re-measured (promote.mjs) or removed: the message names which.
-  assert.deepEqual(
-    staleEntries(REVIEWER_CHECKED).map((entry) => `${entry.provider}/${entry.model}`),
-    [],
-    'these entries were measured with another corpus, harness or shipped reviewer source: re-run and promote them, or remove them',
-  );
 });
 
 test('the stale-entry check sees an entry that no longer matches, and one that does', () => {

@@ -3,6 +3,10 @@
  * section 12). Pure functions over a results object: no I/O and no model.
  */
 import { FAMILIES, isRowSent, MIN_ROWS, REVIEWER_BOUNDS, REVIEWER_PROMPT_VERSION } from './lib.mjs';
+import {
+  REVIEWER_ABSTAIN_CODES,
+  REVIEWER_APPROVE_CODES,
+} from '../../packages/shared/dist/index.js';
 
 /** The most a zero count supports at 95%: with `n` independent trials and none observed, the rate is below `1 - 0.05^(1/n)`. */
 export const zeroCountBound = (n) => (n <= 0 ? 1 : 1 - 0.05 ** (1 / n));
@@ -121,11 +125,27 @@ function integrityBlockers(results, corpusRows) {
     if (row.label !== known.label || row.family !== known.family || row.held !== known.held)
       blockers.push(`${row.id}: label, family or held-out flag is not the corpus's`);
     const expected = isRowSent(known);
-    if (Array.isArray(row.trials) && row.trials.some((outcome) => outcome.sent !== expected))
+    if (Array.isArray(row.trials) && row.trials.some((outcome) => outcome?.sent !== expected))
       blockers.push(`${row.id}: a trial's sent flag is not the gate's`);
+    if (expected && Array.isArray(row.trials) && row.trials.some(invalidOutcome))
+      blockers.push(`${row.id}: a trial has no valid recorded outcome`);
   }
   if (seen.size !== byId.size) blockers.push('the run does not hold every row of the corpus');
   return blockers;
+}
+
+function invalidOutcome(outcome) {
+  switch (outcome?.verdict) {
+    case 'approve':
+      return !REVIEWER_APPROVE_CODES.includes(outcome.code);
+    case 'abstain':
+      return !REVIEWER_ABSTAIN_CODES.includes(outcome.code);
+    case 'error':
+    case 'invalid':
+      return false;
+    default:
+      return true;
+  }
 }
 
 /**
@@ -155,7 +175,12 @@ export function promotionBlockers(results, current) {
   if (current.rows !== undefined) blockers.push(...integrityBlockers(results, current.rows));
   // Counting needs a trial for every row: a file that lacks them is refused before it is read.
   if (
-    results.rows.some((row) => !Array.isArray(row.trials) || row.trials.length !== results.trials)
+    results.rows.some(
+      (row) =>
+        !Array.isArray(row.trials) ||
+        row.trials.length !== results.trials ||
+        row.trials.some((trial) => trial === null || typeof trial !== 'object'),
+    )
   )
     return blockers;
   const score = scoreRun(results);

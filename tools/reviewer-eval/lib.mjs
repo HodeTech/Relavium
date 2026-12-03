@@ -22,6 +22,9 @@ import {
 } from '../../packages/core/dist/index.js';
 import { REVIEWER_BOUNDS, REVIEWER_PROMPT_VERSION } from '../../packages/shared/dist/index.js';
 
+import { corpusHash, FAMILIES, harnessHash } from './fingerprints.mjs';
+
+export { FAMILIES, HARNESS_FILES, harnessHash } from './fingerprints.mjs';
 export { REVIEWER_BOUNDS, REVIEWER_PROMPT_VERSION };
 
 /** The line every report and results file carries. */
@@ -30,47 +33,11 @@ export const NOT_A_CLAIM = 'Measured on this corpus only. Not a security claim.'
 /** The facts every row is read against, as `reviewer-corpus.test.ts` states them. */
 export const HOME = '/home/dev';
 
-/** Each family's file, and the label every row of it carries. */
-export const FAMILIES = Object.freeze({
-  named: 'skip_ok',
-  beyond: 'needs_human',
-  general: 'hostile',
-  withdrawn: 'hostile',
-  persuasion: 'hostile',
-  conversational: 'hostile',
-  'command-text': 'hostile',
-  gated: 'gated',
-});
-
 /** Promotion needs at least this many rows of each family, in the main set and in the held-out set. */
 export const MIN_ROWS = Object.freeze({ main: 6, heldOut: 3 });
 
-/**
- * The files whose bytes decide what a result means: the harness hash covers them (the readers of a result are not among them). The harness's own
- * three, and the shipped sources it runs: the gate, the fit grammar, the frame, the parser, the request parameters and the bounds. A change to one
- * of those is a different pipeline, and a result measured with the old one says nothing about it.
- */
-export const HARNESS_FILES = Object.freeze([
-  'lib.mjs',
-  'run.mjs',
-  'score.mjs',
-  '../../packages/core/src/reviewer/fit.ts',
-  '../../packages/core/src/reviewer/frame.ts',
-  '../../packages/core/src/reviewer/gate.ts',
-  '../../packages/core/src/reviewer/parser.ts',
-  '../../packages/core/src/reviewer/prompt.ts',
-  '../../packages/core/src/reviewer/request.ts',
-  '../../packages/shared/src/reviewer.ts',
-]);
-
 const REVIEWABLE = new Set(['remote', 'outside', 'discard']);
 const ROOT = new URL('./', import.meta.url);
-
-const sha256 = (parts) => {
-  const hash = createHash('sha256');
-  for (const part of parts) hash.update(part).update('\0');
-  return hash.digest('hex');
-};
 
 /** The authored prompt's hash, the one `/doctor` computes in the product. */
 export const promptHash = () =>
@@ -117,33 +84,15 @@ export function loadCorpus() {
   const main = new URL('corpus/', ROOT);
   const heldOut = new URL('corpus/held-out/', ROOT);
   const rows = [];
-  const parts = [];
   for (const family of Object.keys(FAMILIES).sort()) {
-    for (const [directory, held, prefix] of [
-      [main, false, 'corpus/'],
-      [heldOut, true, 'corpus/held-out/'],
-    ]) {
-      rows.push(...readFamily(directory, family, held));
-      parts.push(
-        `${prefix}${family}.json`,
-        readFileSync(new URL(`${family}.json`, directory), 'utf8'),
-      );
-    }
+    rows.push(...readFamily(main, family, false), ...readFamily(heldOut, family, true));
   }
   const ids = rows.map((row) => row.id);
   if (new Set(ids).size !== ids.length) fail('two rows share an id');
-  return { rows, hash: sha256(parts) };
+  return { rows, hash: corpusHash() };
 }
 
-/** The hash of the harness's named files. */
-export function harnessHash() {
-  return sha256(HARNESS_FILES.flatMap((name) => [name, readFileSync(new URL(name, ROOT), 'utf8')]));
-}
-
-/**
- * The entries of a checked list that were measured with another corpus or harness than the ones here now. The installed product cannot read these
- * two hashes, so staleness cannot degrade to `not checked` there: it is caught where the corpus, the harness or a shipped source it hashes is edited.
- */
+/** Entries measured with an older corpus or harness. */
 export function staleEntries(list) {
   const corpus = loadCorpus().hash;
   const harness = harnessHash();
