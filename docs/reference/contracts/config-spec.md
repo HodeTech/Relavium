@@ -35,7 +35,7 @@ default. Validate every supplied value before resolving: a shadowed workspace
 `accept-edits` or `auto` is still a strict-config error. Diagnostics name the file and key, never echo
 arbitrary rejected values. Repository files cannot set the hint key.
 
-*Proposed, MVP-5 unit 9 (D103, [ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)):* `default_mode = "auto"` takes effect only while `[preferences].auto_risks_accepted` holds the current version of `auto`'s disclosure; otherwise the chat starts in `ask` with one notice and is not refused ([command-permissions.md](../cli/command-permissions.md#the-acceptance)). `relavium chat -p … --mode auto` is the one flag that selects `auto`, and it needs the same acceptance.
+*MVP-5 unit 9 (D103, [ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)):* `default_mode = "auto"` takes effect only while `[preferences].auto_risks_accepted` holds the current version of `auto`'s disclosure; otherwise the chat starts in `ask` with one notice and is not refused ([command-permissions.md](../cli/command-permissions.md#the-acceptance)). `relavium chat -p … --mode auto` is the one flag that selects `auto`, and it needs the same acceptance.
 
 For interactive invocations, read and admit a live startup-auto authority
 before model/tool work. Old, pending and replacement hosts share its revocation
@@ -835,7 +835,7 @@ prompt_cache_ttl = "5m"
 confinement = "auto"
 verify_scripts = ["test", "lint", "typecheck", "type-check", "check", "build"]
 command_timeout_seconds = 120     # Unit 9 (D103)
-# auto_risks_accepted is absent by default and is written only by the /mode acceptance (unit 9, D103, proposed)
+# auto_risks_accepted is absent by default and is written only by the /mode acceptance (unit 9, D103)
 
 [instructions]
 enabled = true
@@ -951,7 +951,7 @@ ones that need the maintainer are also in [Awaiting the maintainer](../../roadma
    reject the values just outside; an absent table behaves as `mode = "off"` and a session with `off` makes **no** reviewer
    request (a wire-level assertion on the scripted provider, not a mock call count); a model id the catalog or the key store
    lacks leaves the reviewer unavailable and the card appears (never an approval).
-7. *(Unit 9, D103, proposed.)* `[preferences].auto_risks_accepted` and `command_timeout_seconds` in a project or workspace
+7. *(Unit 9, D103.)* `[preferences].auto_risks_accepted` and `command_timeout_seconds` in a project or workspace
    file fail the strict parse; `auto_risks_accepted` accepts an integer ≥ 1 and refuses `0`, a negative number, a float and a
    string; `command_timeout_seconds` accepts 10 and 600 and refuses 9 and 601; an older `auto_risks_accepted` reads as not
    accepted.

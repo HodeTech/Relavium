@@ -377,3 +377,13 @@ here was built, run or measured.
 The reviewer uses eligible submitted message segments and excludes Notes and model-question
 answers. Attachment and shell spans separate contiguous segments. A message with a bracketed
 paste longer than 200 code points is excluded.
+
+### Implementation evidence — 2026-12-04
+
+The draft evidence statements above predate the implementation. The
+[current reviewer reference](../reference/cli/command-permissions.md#the-reviewer-after-unit-9)
+describes the shipped conditions and operator surfaces. The compiled CLI checks
+measurement provenance against the official provider endpoint and the active
+request, prompt, corpus and harness fingerprints. The
+[Unit 9 record](../roadmap/phases/mvp-5/implementation-log.md#u9-cumulative-review-and-local-evidence)
+records offline validation. No real-model entry was promoted in this increment.

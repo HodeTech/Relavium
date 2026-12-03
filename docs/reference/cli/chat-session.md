@@ -493,7 +493,13 @@ masks, exact-frame acknowledgement and resource limits applies to the card and t
 
 `[s]` is written `[s] startup default` where the whole legend fits and `[s] startup` where it does not; the `Enter` verb and `Esc close` never drop, and `↑/↓ select` goes first when the row is short. `[s]` opens the **only second screen**: the confirmation of the persistent write, the startup-default writer's own flow framed as `Mode · Confirm · Done` (the writer, its disclosure, `auto`'s extra admission and the `startup-writer-*` controls are unchanged). It states what is written (`Writes default_mode = <mode> for new chats.`), the file, whether saving rewrites it (`Saving rewrites the file: its comments and ordering are not kept.`) or creates it, for `auto` the risk sentence before the question and `New chats in a terminal then start in auto mode.` (unless a project or workspace setting overrides it, which the card then names), and `This chat stays in <mode> mode.` It is answered by `Ctrl+Y` (`Save it`) and by nothing else: `Ctrl+N`, `Ctrl+C` and every other key save nothing, the lockout runs from the card's appearance so a held key never confirms, and `Esc` steps back to the list on the mode **in force** (never on the mode that was being saved). A write ends in a persistent *Done* step that names the file and closes with `Enter` or `Esc`; a declined or refused save is one notification. The *Apply to* screen and its "New chats" choice are gone: "startup default" is the one word. A typed argument (`/mode plan`) applies directly, as before. The same rule closes a step in which nothing changed: `/models` with `Already on <model>.` (or, for the default of new chats, `Already the default: <model>`), and `/effort` on the tier in force with `Already at reasoning effort <tier>.` The Home's variant of the list is [home.md](home.md#mode-on-the-bare-home-mvp-11-unit-8-2026-11-27)'s.
 
-**Proposed: the `Risks` step — MVP-5 unit 9** ([ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), Accepted 2026-12-03; D103). While the person has not accepted the current version of `auto`'s risks, `Enter` on `auto` (and a typed `/mode auto`) opens a `Risks` step in the same popup (`Mode · Risks`) instead of applying it, and `[s]` on `auto` (or `Enter` on `auto` on the Home, which has no `[s]`) runs `Mode · Risks · Confirm · Done`: there `Ctrl+Y` on `Risks` (`accept and continue`) only moves on, the one write at `Confirm` carries the record and the startup default, `Esc` at `Confirm` writes nothing, and this chat's mode does not change. The step is a report that must be read to its end before `Ctrl+Y` (`accept and use auto` in a chat) arms; `Esc` keeps the mode in force. Once the current version is accepted the step is skipped and `auto` applies in one key, as above. `Shift+Tab` skips `auto` until then. The text, its version, the record and every route are [command-permissions.md](command-permissions.md#the-acceptance)'s.
+**The Auto `Risks` step.** Selecting `auto` in `/mode`, or typing `/mode auto`,
+opens the disclosure when the current version needs acceptance. Read through
+the end to enable the confirmation. For an in-chat change, confirm with
+`Ctrl+Y`. For a startup change through `[s]` or from Home, `Enter` advances
+from the disclosure to `Confirm`, where `Ctrl+Y` records the acceptance and
+saves the startup mode together. `Esc` keeps the current choice. `Shift+Tab`
+skips Auto until the current acceptance is on record. [Acceptance flow](command-permissions.md#the-acceptance)
 
 ### The full view and the tool details
 
@@ -651,30 +657,20 @@ The session's `ToolHost` is bound **full-capability** for its lifetime (fs read+
 
 | Mode | Advertised tools | A governed action (write / command / network / clipboard) |
 | --- | --- | --- |
-| `ask` (default) | every granted tool | A card for governed actions unless a session approval or live verify grant applies. A remembered command alone still asks. |
+| `ask` (default) | every granted tool | A card for governed actions unless a session approval or live verify grant applies. |
 | `plan` | granted **non-governed** tools (the built-in agent has read/list/Git inspection/search/find, and `ask_user` where a card can answer) | **Refused** with a fixed mode text that returns to the model. [ADR-0117](../../decisions/0117-a-denied-tool-call-returns-to-the-model.md) |
 | `accept-edits` | every granted tool | Ordinary edits within admitted roots apply unasked. Commands, network calls, OS actions and delivered saved results use the card and applicable session grants. |
-| `auto` | every granted tool | Ordinary edits, network and OS actions run unasked. Commands require a valid session, verify or fresh Remember grant to run without a card. Delivered saved results use the card. |
+| `auto` (with current risk acceptance) | every granted tool | Ordinary edits, commands, network, MCP and OS actions run without a card. A command on the [hard-stop list](command-permissions.md#the-hard-stops) asks for Allow once. Delivered saved results use the card. |
 
 The descriptions in `/mode`, the startup-default choice and the built-in agent's prompt follow
 this policy. A file tool still refuses protected targets during preparation in all modes.
 
-**Proposed `auto` after MVP-5 unit 9** ([ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), Accepted 2026-12-03; D103):
-
-| Mode | Advertised tools | A governed action (write / command / network / clipboard) |
-| --- | --- | --- |
-| `auto` (only after the person's one-time acceptance of its risks) | every granted tool | Edits, commands, network, MCP and OS actions run unasked; no grant is consulted. Only a **hard stop** asks (Allow once): administrator rights, a secret file, an instruction file, publishing or rewriting remote history, a change outside the project, discarding uncommitted work. Protected file operations are refused. |
-
-Remember (`Ctrl+O`) leaves every mode with unit 9, because nothing reads a remembered grant once `auto` consults none (OD-U9-38). `Shift+Tab` skips `auto` while it is not accepted, and every other route falls back as [command-permissions.md](command-permissions.md#the-acceptance) says. The `auto` column, the hard stops and their reason rows are [command-permissions.md](command-permissions.md#auto-acts-on-its-own--mvp-5-unit-9)'s.
-
 **Commands.** Both `!` and the model's `run_command` use the same guard. The command card offers
 `Ctrl+Y` Once, `Ctrl+N` deny, `Ctrl+R` deny with a reason, `[v]` full view and `Esc` to stop
 the turn. Where the card offers a standing grant, `Ctrl+G` then Enter grants the verify kind or
-the exact argv for the session. `Ctrl+O` then Enter applies to an eligible exact command and
-its project. C3, F and protected command operands require Once before any grant is considered.
-An approved file write pauses the verify kind and the existing write marks govern remembered-command
-freshness. The repository allowlist is displayed as standing information. The grammar, expiry
-rules and withdrawable grants are in [command permissions](command-permissions.md#the-command-card).
+the exact argv for the session. Auto hard stops offer Allow once. An approved file write
+pauses the verify kind. The repository allowlist is displayed as standing information.
+[Current command policy](command-permissions.md#auto-acts-on-its-own--mvp-5-unit-9)
 
 
 With **no one to answer** — a plain, `--json` or one-shot surface — the effective mode stays `ask`, but the governed tools are **hidden** from the model as in `plan`, and a call that names one anyway is refused with the *unavailable* text. The model never sees a tool it cannot use.
@@ -1178,7 +1174,9 @@ There is **no status-line segment** for confinement ([surface-language.md](surfa
 
 The rows follow the effect in that order. At the 80×24 popup floor, keep each applicable warning and the selection keys fully visible in both renderers, wrapping as needed. Shorten the effect copy or use the existing compact list treatment if the text needs more room. Changing the mode in the current chat keeps the existing single selection. The startup-default confirmation reads the same strings. The switch notification uses the short effect. [command-permissions.md](command-permissions.md#what-auto-can-still-get-wrong) gives the details and limits.
 
-**Proposed `auto` text after MVP-5 unit 9** ([ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), Accepted 2026-12-03; D103). The `auto` effect text no longer depends on the confinement state: in `auto` only verify commands run confined, where a profile is active, and nothing asks about it, so the confinement variants of the effect text and unit 8's two `auto asks` notices retire; what the product says about confinement in `auto` is [command-permissions.md](command-permissions.md#confinement-in-auto)'s. The tables above stay the product as built until unit 9 lands.
+**Current Auto text.** The Auto effect text describes the same risk policy on
+each platform. [Confinement availability](command-permissions.md#confinement-in-auto)
+describes how eligible verify commands run on a qualified profile.
 
 | Where | Text |
 |-------|------|
@@ -1188,8 +1186,9 @@ The rows follow the effect in that order. At the 80×24 popup floor, keep each a
 | The notification after a change into `auto` | `auto mode · acts on its own; asks only at hard stops` |
 | `Shift+Tab` skips `auto` (not accepted) | `auto needs your one-time acceptance first · /mode`, on every skip |
 | A configured `auto` start without the acceptance | `Started in ask mode: accept auto's risks in /mode to use it.`; with an older version stored, `Started in ask mode: auto's risks changed since you accepted them · /mode` |
-| A chat in `auto` after the acceptance was withdrawn (here or in another process) | `Switched to ask mode: auto's risks were withdrawn · /mode`, shown when the chat next decides or starts a turn |
-| The reviewer clause (while `[reviewer].mode = "on"`) | `A second model may approve a push, a deletion outside the project or a discard you asked for.` |
+| A chat in `auto` after acceptance is removed | `Switched to ask mode: auto's acceptance is no longer on record · /mode` |
+| A chat in `auto` when acceptance cannot be read | `Switched to ask mode: your settings file could not be read, so auto's acceptance is not known · /settings` |
+| The reviewer clause while the reviewer can approve | `A second model may approve some of those stops.` |
 
 | Exposure | Row | Shown when `auto` is highlighted |
 |----------|-----|------------|
@@ -1197,9 +1196,11 @@ The rows follow the effect in that order. At the 80×24 popup floor, keep each a
 | Text the agent reads can steer it | `Risk: text the agent reads can steer what it runs` | always |
 | Network, MCP and OS actions run without a card (D90, Unit 7) | `Risk: network, MCP and OS actions run unasked, even on queued turns` | always |
 | Undo covers the file tools only | `Risk: undo does not cover what commands change` | always |
-| A second model may approve a reviewable stop | `Risk: a second model may approve some stops and can be wrong` | `[reviewer].mode = "on"` |
+| A second model may approve a reviewable stop | `Risk: a second model may approve some stops and can be wrong` | The reviewer is on, its model is available, and it has remaining calls and is not paused. |
 
-These rows replace the four above, and they are shown only until the person has accepted the text (then the row reads `Risks accepted · /settings`); the person has read the long form before first using `auto` ([command-permissions.md](command-permissions.md#the-acceptance), [what you accept](command-permissions.md#what-you-accept-in-auto)).
+`Risks accepted · /settings` replaces the four general risk rows after
+acceptance. The reviewer risk row remains visible while the reviewer can act.
+[Full Auto disclosure](command-permissions.md#what-you-accept-in-auto)
 
 [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) owns the structural coverage condition in the effect text of `accept-edits` and `auto`. The mode table's `auto` row is [command-permissions.md](command-permissions.md#proposed-command-classes-the-verify-kind-reasons-and-decisions--mvp-5)'s; these clauses are only its words.
 The approval card's rule carries the mode (`Approval needed · auto mode`) in every mode.

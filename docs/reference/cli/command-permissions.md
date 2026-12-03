@@ -813,12 +813,12 @@ A command the person approved or remembered runs as approved, so a remembered co
 
 ### Confinement availability
 
-In the MVP-5 release scope, macOS and Linux use the ordinary command approval
-flow. Production qualification is pending for both families. See the
+Production qualification is pending for macOS and Linux. While confinement
+is unavailable, accepted `auto` runs commands unconfined under its hard-stop
+policy. See the
 [release decision](../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md).
 
-`/doctor`, `/mode` and `/permissions` use this closed vocabulary. Unavailable
-facilities keep the existing approval path. Home describes readiness for a new
+`/doctor` and `/permissions` use this closed vocabulary. Home describes readiness for a new
 chat. An open chat shows its own confinement result. The `Confinement` row in
 the `/doctor` quick report reads that status on open and on `[r]`.
 
@@ -840,16 +840,16 @@ the `/doctor` quick report reads that status on open and on `[r]`.
 | `windows-platform` | Windows has no supported confinement yet |
 | `workspace-extra-roots` | extra filesystem roots are unavailable inside Linux confinement |
 | `workspace-protection` | protected paths could not be isolated from command access |
-
-Seatbelt needs a workspace disjoint from the operator's protected
-credential paths and an operator configuration inside protected Relavium
-storage. A configuration linked to a dotfiles project can keep using the
-normal approval flow. When Seatbelt blocks a stock `cp -l` operation with
-its known denial, Auto can offer a one-time approval to run that command
-outside confinement.
 | `workspace-write-unverified` | checked workspace writes could not be verified |
 | `workspace-too-broad` | the workspace is your home folder or its ancestor |
 | `disabled` (off) | turned off in your settings |
+
+Seatbelt needs a workspace disjoint from the operator's protected
+credential paths and an operator configuration inside protected Relavium
+storage. Unit 9 runs only eligible verification commands under an active
+profile. A refusal proven to occur before launch follows the one-time
+fallback described under [Confinement in Auto](#confinement-in-auto). An
+already-started invocation returns its result without replay.
 
 ### The instruction-path write floor
 
@@ -959,12 +959,11 @@ The security standard lists the same rows with the revisit triggers ([security-r
 
 ## `auto` acts on its own — MVP-5 unit 9
 
-**Proposed, unbuilt (2026-12-03).** [ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
-records the maintainer's direction D103: `auto` acts without a card on everything inside the project, stops only at the hard
-stops below, and is used only after the operator has accepted its risks once. [Unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md)
-builds it. Until it lands, the sections above describe the product. This section is the one home of the hard-stop tables, the
-new reason codes, the acceptance text and the bounds named here; the ADR and the unit plan link here and do not restate them.
-`ask`, `accept-edits` and `plan` keep the matrix above.
+[ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
+defines the Auto mode shipped by [Unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md).
+After the operator accepts the current disclosure, commands ordinarily run
+without a card. Hard stops use the table below. The other modes continue to
+use their own approval rules, with Remember retired.
 
 ### The `auto` column after unit 9
 
@@ -1198,9 +1197,16 @@ ceiling. `Esc` still stops a running command.
 
 ### The reviewer after unit 9
 
-[ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) (Accepted 2026-12-03)
-moves the optional reviewer from C2 commands to the reviewable stops. [The reviewer section above](#the-reviewer-optional-mvp-5-unit-9)
-is the one home of its reference form.
+[ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
+defines the optional reviewer for the remote, outside-project and discard hard
+stops in an interactive Auto chat. It is off by default. Turn it on or choose
+shadow mode under `/settings`. A review uses the session's provider and eligible
+model with the applicable user-authored messages and command preview. Approval
+applies to one invocation. Shadow records an outcome while leaving the card
+available. The original card remains available if the reviewer skips, abstains
+or fails. `/doctor` reports model readiness and whether measurements match
+the active official endpoint, request, prompt, corpus and harness.
+[Reviewer settings](../contracts/config-spec.md#reviewer)
 
 ### What you accept in `auto`
 

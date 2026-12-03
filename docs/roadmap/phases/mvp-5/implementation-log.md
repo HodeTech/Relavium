@@ -3257,12 +3257,28 @@ response-shape and evidence fingerprint findings led to `86c7a36e` and
 the approved reviewer display and receipt semantics.
 
 The local CLI, shared, LLM, engine and database lint, type check and test run
-completed all 21 tasks. It recorded 31,913 passing CLI tests, 6,297 core,
+completed all 21 tasks with the Unit 9 corrective code through `2aaa6bd0`.
+It recorded 31,913 passing CLI tests, 6,297 core,
 2,712 LLM, 1,843 shared and 1,356 database tests. The CLI build and compiled
 smoke passed. The evaluator corpus is exercised offline by the shipped
 classifier and reviewer path. Provider quality results require a separately
 measured and checked artifact. The Windows runbook and hosted package checks
 remain platform evidence.
+
+At `4fe5cedf`, all 1,215 acceptance-tool tests and the nine-task CLI lint,
+type check and test gate passed. The packaging check at `9319ab26` verifies
+that both build configurations include the evaluator fingerprints. `174f35f9`
+stores the two hashes as scalar build literals. The rebuilt CLI passed the
+finite ESM closure, compiled smoke and 46 focused CLI tests. At 80×24, the
+compiled Home Settings search showed the Reviewer setting as Off and the
+separate Reviewer model row in both terminal renderers. The isolated parser
+echo and Gemini raw text-count controls each passed before and after a mutation
+and failed their named assertion while the check was removed. This is the
+corrective control run. Earlier step review commits record their own controls.
+
+The pure stop classifier processed 31,400 samples over all 314 offline corpus
+rows on the local ARM64 Mac. The median was 0.67 µs and p95 was 3.21 µs.
+This measures command classification only.
 
 ### macOS managed project lease and enrollment record
 
@@ -3284,6 +3300,11 @@ name lacked a binding to the original disk. `78a3f592` adds the backing
 vnode check through Apple's registered image helper, verifies the native
 capability revision, and uses a single canonical operator home. The mounted
 fixture now publishes and reopens a real enrollment.
+`d6ef1787` checks the same image helper before and after native admission,
+moves descriptor observation to a joined worker, and refuses an incomplete
+addon before issuing an attach. `65f24d8d` rejects the prior synchronous
+backing observer at the capability check. Its local mounted run passed all
+three focused tests and observed 10.21 ms added dispatch p95.
 
 On local ARM64 Darwin 27.0.0 build `26A434`, the earlier mounted fixture
 passed with verified private execution and checked publication. Under the

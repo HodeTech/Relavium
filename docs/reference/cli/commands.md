@@ -1745,7 +1745,7 @@ lookup for it. `--no-alt-screen`, `--no-mouse` and `--color` are accepted and in
 Instructions, rules and skills follow [the headless admission and flag contract](instruction-files.md#8-headless-and-the-flags).
 Their notices go to stderr. Quiet mode retains safety notices such as a skipped source that needs approval.
 
-**Proposed: `--mode` for a one-shot run — MVP-5 unit 9** ([ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), Accepted 2026-12-03; D103). `relavium chat -p "<prompt>" --mode auto`
+**`--mode` for a one-shot run.** `relavium chat -p "<prompt>" --mode auto`
 runs the one turn in `auto`: every granted tool is advertised, a command or edit runs without a card, and every hard stop is refused
 with the existing *unavailable* text, naming the stop, which returns to the model. `ask_user` and the Notes tools stay hidden and MCP stays off, as in every print run.
 `--mode` takes `ask` (the default) or `auto` and is accepted only with `-p`. `--accept-auto-risks <version>` acknowledges the text of `auto`'s risks for that one run (for automation with no operator at a terminal), is valid only with `-p --mode auto`, writes nothing, and the run prints `auto risks (version <N>) accepted for this run by --accept-auto-risks.` The policy is
@@ -1838,12 +1838,12 @@ command, no flag and no status segment**; no flag, environment variable, reposit
 
 | Place | What it shows |
 |-------|---------------|
-| `/permissions` | `Reviewer: off`, `Reviewer: shadow` or `Reviewer: on · <model>`; when it is not `off`, two plain sentences of risk (it can be wrong; an approved command that runs project code runs it unconfined where confinement is unavailable) and how to turn it off (`[reviewer].mode = "off"` in the operator's configuration) ([command-permissions.md](command-permissions.md) owns the words; whether `shadow` also names its model is *proposed — OD-CM8*) |
+| `/permissions` | Reviewer mode, model when enabled, availability and call count. On mode discloses that the reviewer can be wrong and explains how to turn it off. |
 | `/doctor` | the `reviewer` row ([above](#init-and-doctor)) |
 | `/mode` | the effect sentence of `auto` gains a clause only when the reviewer is `on` and can act for an eligible hard stop, and the `full` view lists one `Risk:` row per active exposure ([chat-session.md](chat-session.md#4-the-mode-text-when-os-confinement-is-active)); the short notification is unchanged |
-| `/cost` | its own `Reviewer` line (the calls the reviewer made, priced like any other) |
-| a tool line | the suffix `· reviewed` on a command it let run without a card (while the call is in flight `· reviewing`, proposed — OD-U9-11) |
-| the transcript | two notices: at session start while the reviewer is `on` (`Reviewer is on: a second model may approve unfamiliar commands without asking. It can be wrong · /permissions`, where confinement is unavailable the text reads `… It can be wrong. They run unconfined here · /permissions`) and on the first command it approved in a session (`A command ran without asking because the reviewer approved it. The reviewer can be wrong · /permissions`); the closed set is [chat-session.md §3](chat-session.md#3-notice-lines-a-closed-set) |
+| `/cost` | Reviewer calls, outcomes and token counts included in the session total. |
+| a tool line | `· reviewed` when reviewer approval allowed the command to run. |
+| the transcript | Mode disclosure and closed notices for the first approval, first failure and automatic pause. [Chat notices](chat-session.md#3-notice-lines-a-closed-set) |
 | a command card | `Asked because: <the stop's words> · the reviewer was not sure` when it declined to decide |
 
 The reviewer is unavailable in print mode, including `-p --mode auto`; the plain and `--json` drivers show none of this and `agent run` builds no reviewer.
