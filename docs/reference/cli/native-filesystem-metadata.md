@@ -1536,7 +1536,7 @@ and independent review remain required.
 ## macOS managed volume admission
 
 [ADR-0178](../../decisions/0178-managed-macos-admission-retains-native-descriptors.md)
-adds an optional, host-private Darwin capability, currently at managed version 2.
+adds an optional, host-private Darwin capability, currently at managed version 3.
 The host supplies canonical absolute backing-image and mount paths after it
 checks the owned image's association with the attached APFS volume. The host
 verification requires the fresh receipt from the owner that attached the
@@ -1575,9 +1575,9 @@ recheck use native workers with a three-second cooperative deadline. The
 adapter checks it at each path component and recheck step. An in-progress
 filesystem call can still run past the deadline.
 
-The managed-admission capability has a separate revision check. Version 2 also
-requires expected-identity support when the host claims an enrolled project
-directory. An older or incomplete addon leaves this capability unavailable.
+The managed-admission capability has a separate revision check. It requires
+expected-identity support for enrolled directory claims and an asynchronous
+backing observer. An older or incomplete addon leaves it unavailable.
 Invalid facts, ambiguous paths or inspection failures produce a closed host
 error. A refused recheck invalidates the host lease. Release waits for the
 outstanding recheck before closing the descriptors. The owner awaits release

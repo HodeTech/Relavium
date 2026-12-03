@@ -227,6 +227,8 @@ export interface MacosProjectDirectoryLease {
   release(): Promise<void>;
 }
 
+const MACOS_MANAGED_ADMISSION_VERSION = 3;
+
 /** An incomplete native artifact cannot start the managed attachment operation. */
 export async function macosImageBackingObserver(): Promise<
   ((fd: number, pid: number) => Promise<string | undefined>) | undefined
@@ -236,7 +238,7 @@ export async function macosImageBackingObserver(): Promise<
     const addon = await loadNativeMetadataProtocol();
     if (
       typeof addon.macosManagedAdmissionVersion !== 'function' ||
-      addon.macosManagedAdmissionVersion() !== 2 ||
+      addon.macosManagedAdmissionVersion() !== MACOS_MANAGED_ADMISSION_VERSION ||
       typeof addon.checkMacosImageBacking !== 'function' ||
       typeof addon.openMacosManagedAdmission !== 'function' ||
       typeof addon.recheckMacosManagedAdmission !== 'function' ||
@@ -268,7 +270,7 @@ export async function claimMacosProjectDirectory(
     const addon = await loadNativeMetadataProtocol();
     if (
       typeof addon.macosManagedAdmissionVersion !== 'function' ||
-      addon.macosManagedAdmissionVersion() !== 2
+      addon.macosManagedAdmissionVersion() !== MACOS_MANAGED_ADMISSION_VERSION
     )
       return undefined;
     const claim = addon.claimMacosProjectDirectory;
@@ -348,7 +350,7 @@ export async function openMacosManagedAdmission(
     const addon = await loadNativeMetadataProtocol();
     if (
       typeof addon.macosManagedAdmissionVersion !== 'function' ||
-      addon.macosManagedAdmissionVersion() !== 2
+      addon.macosManagedAdmissionVersion() !== MACOS_MANAGED_ADMISSION_VERSION
     )
       return undefined;
     const open = addon.openMacosManagedAdmission;

@@ -599,9 +599,14 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         try {
           delete addon.macosManagedAdmissionVersion;
           expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
-          addon.macosManagedAdmissionVersion = () => 1;
-          expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
-          expect(await claimMacosProjectDirectory(root, attachment.imageIdentity)).toBeUndefined();
+          for (const stale of [1, 2]) {
+            addon.macosManagedAdmissionVersion = () => stale;
+            expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
+            expect(
+              await claimMacosProjectDirectory(root, attachment.imageIdentity),
+            ).toBeUndefined();
+            expect(await macosImageBackingObserver()).toBeUndefined();
+          }
         } finally {
           addon.macosManagedAdmissionVersion = version;
         }
