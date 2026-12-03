@@ -14,6 +14,8 @@
 
 > **Amended 2026-12-02.** [ADR-0168](0168-mvp-5-closes-confinement-with-platforms-unavailable.md) closes the MVP-5 Unit 8 implementation with both platform families unavailable. The results and requirements in §9 govern any later production qualification and activation.
 
+> **Partially superseded 2026-12-03.** [ADR-0176](0176-macos-confinement-requires-a-verified-workspace-view.md) supersedes §2 and §3's live-worktree read and write policy for future macOS automatic confinement. It requires a verified private filesystem view and checked publication. The existing §9 evidence, ADR-0175's exact-profile qualification and ADR-0174's command authority apply.
+
 **Evidence boundary.** Unit 8 product behaviour remains unverified. The [implementation log](../roadmap/phases/mvp-5/implementation-log.md#u8-preliminary-confinement-evidence) records preliminary mechanism measurements and the hosted preflight. The integrated product and platform qualification are tested under §9.
 
 ## Context

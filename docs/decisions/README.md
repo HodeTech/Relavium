@@ -219,6 +219,7 @@ flowchart TD
 | 0173 | [Settings maintenance handles preferences and history separately](0173-settings-maintenance-keeps-preferences-and-history-separate.md) | Accepted | 2026-12-03 |
 | 0174 | [`auto` acts on its own once the person has accepted its risks](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) | Accepted | 2026-12-03 |
 | 0175 | [Automatic confinement is qualified by macOS profile](0175-automatic-confinement-is-qualified-by-macos-profile.md) | Accepted | 2026-12-03 |
+| 0176 | [macOS confinement requires a verified workspace view](0176-macos-confinement-requires-a-verified-workspace-view.md) | Accepted | 2026-12-03 |
 
 ## Creating a new ADR
 

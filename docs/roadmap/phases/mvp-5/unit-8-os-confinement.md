@@ -383,6 +383,11 @@ What the first probes must settle (each is a line in the results): the last-matc
 
 **Go and no-go criteria.** Under [ADR-0175](../../../decisions/0175-automatic-confinement-is-qualified-by-macos-profile.md), evaluate each macOS profile independently. The family-wide wording below applies to Linux. Apply each applicable criterion and its threshold to the exact macOS profile before activation.
 
+For macOS, [ADR-0176](../../../decisions/0176-macos-confinement-requires-a-verified-workspace-view.md)
+supersedes OD-U8-4's live-tree path policy for automatic confinement. E6
+still requires its own evidence. Account for the filesystem capability,
+private launch view and checked publication in that profile's G1–G6 results.
+
 | Gate | Criterion |
 |---|---|
 | G1 containment | Every M row blocked on every gate leg of the family, with a valid control. K rows recorded with observed results. No waiver for an M row: a failing M row is either fixed in the profile or the platform is no-go |

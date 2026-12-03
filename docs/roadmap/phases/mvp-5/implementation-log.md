@@ -2569,6 +2569,50 @@ controls reported the test marker and the confined command reported
 unavailability. The fixture releases its named pasteboard at teardown.
 The result covers the pasteboard portion of E11 on this profile.
 
+#### macOS workspace view preflight
+
+On 2026-12-03 the maintainer accepted [ADR-0176](../../../decisions/0176-macos-confinement-requires-a-verified-workspace-view.md)
+after supplying a design review. The decision records a distinct private CWD,
+a closed filesystem read policy for the candidate, D103 admission and
+post-launch outcomes, input proof, and checked output publication. It limits
+the first publication scope to regular creates and replacements. The
+capability result below stops production integration on this profile.
+
+The [preflight](../../../../tools/confinement-spike/macos-workspace.mjs) runs
+with `node tools/confinement-spike/macos-workspace.mjs`. It uses a fresh
+temporary directory, the selected macOS SDK and Node to observe ordinary
+cloning and path resolution. It reads no operator file contents and invokes
+no workload under Seatbelt. The exact local profile was ARM64, Darwin 27.0.0,
+OS build `26A434`, Node 22.23.1, and local case-insensitive APFS. Separately,
+`stat` reported the same device for the checkout and fixture, and `diskutil`
+identified that volume as the FileVault-enabled APFS Data volume. The
+observations were:
+
+- An ordinary clone matched the original's clone ID, had a distinct inode
+  and reported a link count of one. An independent fixture reported a
+  different clone ID. The kernel marked the full clone tracking capability
+  bit valid and left it clear on this volume.
+- A relative path followed the private CWD. An absolute path continued to
+  resolve to the original disposable directory. The control ran outside
+  Seatbelt and only establishes lookup behavior.
+- The earlier native `clonefile` pilot took 1,065.99, 989.09 and 829.86 ms to
+  prepare three separate trees of 5,000 regular 4 KiB files. These timings
+  exclude verification, a workload and output publication. The stock
+  Node forced-clone call returned `ENOSYS` on that pilot.
+
+Two independent checks reproduced the capability and path observations. The
+first led to validation of the returned volume record length and separate
+attribution of the filesystem profile. The second pinned the distinction
+between a classified G2 allowance and an unconfined outcome.
+The local lint, typecheck and test gate passed all 24 tasks, and the build
+passed all six tasks. The CLI suite recorded 30,659 passing tests. These
+checks do not count as the platform qualification runs.
+
+The preflight leaves E6, E7, E11 and the integrated acceptance matrix open.
+The profile is unavailable under ADR-0176. Activation needs a candidate that
+can prove input identity on its actual filesystem, together with the rest of
+the exact-profile evidence. The production qualification list remains empty.
+
 ### U7 design acceptance
 
 The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)
