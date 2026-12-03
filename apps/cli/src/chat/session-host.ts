@@ -46,6 +46,7 @@ import {
 import type { ManagerSkippedTool, McpClient } from '@relavium/mcp';
 import {
   CHAT_LIMITS,
+  COMMAND_TIMEOUT_SECONDS,
   UsageCoverageFold,
   type AbortSignalLike,
   type AgentSessionRecord,
@@ -698,6 +699,8 @@ function buildSessionRuntime(
     fsScopeTier: context.fsScopeTier,
     workspaceDir: context.workingDir,
     ...(confinement === undefined ? {} : { confinement }),
+    // The chat session's command time limit (ADR-0174 §3.6): the operator's value, or the 120 s default.
+    commandTimeoutMs: (opts.chat.commandTimeoutSeconds ?? COMMAND_TIMEOUT_SECONDS.default) * 1000,
     ...(undo === undefined
       ? {}
       : {

@@ -432,6 +432,7 @@ export {
   ToolUnavailableError,
   ToolExecutionError,
   ToolCancelledError,
+  ToolCommandStoppedError,
   ToolDeniedByUserError,
 } from './tools/errors.js';
 export type {

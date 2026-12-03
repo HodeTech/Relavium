@@ -675,7 +675,7 @@ describe('session confinement admission', () => {
         console.info(JSON.stringify({ scenario: 'seatbelt-compile-refused', elapsedMs }));
         expect(elapsedMs).toBeLessThan(100);
       } else {
-        await refused.toThrow('the command outcome could not be verified under OS confinement');
+        await refused.toMatchObject({ code: 'unverified' });
       }
       expect(startFailed).toHaveBeenCalledTimes(scenario === 'intact receipt pipe' ? 1 : 0);
       expect(active.peek()).toEqual({ kind: 'unavailable', reason: 'start-failed' });

@@ -4,7 +4,7 @@ import { lstat, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 
-import { ToolPreparationError } from '@relavium/core';
+import { ToolCommandStoppedError, ToolPreparationError } from '@relavium/core';
 import type {
   PreparedCommand,
   PreparedCommandFacts,
@@ -122,6 +122,54 @@ export interface NodeProcessCapabilityConfig {
  * command value / output / env (the I3 boundary). Maps to the retryable `tool_failed` (shared {@link HostCapabilityError}).
  */
 export class ProcessCapabilityError extends HostCapabilityError {}
+
+/**
+ * A command that ran past its time limit (`timed_out`) or could not be started (`start_failed`). It keeps the reason-only
+ * message of a {@link ProcessCapabilityError} for every caller that reads only that (the Git profile, the confinement tests),
+ * and carries what the model needs: the output the command had written and the limit in seconds. The model's own command
+ * (`spawn` and a prepared command's dispatch) turns it into the registry's {@link ToolCommandStoppedError}.
+ */
+export class ProcessStoppedError extends ProcessCapabilityError {
+  readonly kind: 'timed_out' | 'start_failed' | 'unverified';
+  readonly output: string;
+  readonly limitSeconds: number | undefined;
+  constructor(
+    message: string,
+    kind: 'timed_out' | 'start_failed' | 'unverified',
+    detail: { readonly output?: string; readonly limitSeconds?: number } = {},
+  ) {
+    super(message);
+    this.kind = kind;
+    this.output = detail.output ?? '';
+    this.limitSeconds = detail.limitSeconds;
+  }
+}
+
+/** Run the model's command and let a stop reach the registry as the error the model is told about (ADR-0174 §3.6). */
+async function asModelCommand<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (!(error instanceof ProcessStoppedError)) throw error;
+    throw new ToolCommandStoppedError(
+      undefined,
+      error.kind,
+      {
+        output: error.output,
+        ...(error.limitSeconds === undefined ? {} : { limitSeconds: error.limitSeconds }),
+      },
+      error,
+    );
+  }
+}
+
+/** What a stopped command had written, as the model reads it: each stream under its own heading, an empty one left out. */
+function stoppedOutput(stdout: string, stderr: string): string {
+  return [
+    ...(stdout === '' ? [] : [`stdout:\n${stdout}`]),
+    ...(stderr === '' ? [] : [`stderr:\n${stderr}`]),
+  ].join('\n');
+}
 
 /**
  * A **deterministic host refusal** — an empty/not-found command, or a declared env var the host forbids —
@@ -284,83 +332,86 @@ export function createNodeProcessCapability(
       };
       return {
         facts,
-        dispatch: async (signal, disposition) => {
-          const opts: RunChildOptions = {
-            // Preserve script interpreter spelling for explicitly approved invocations.
-            executable: process.platform === 'win32' ? invocationPath : selected,
-            args: [...ownedArgs],
-            env,
-            cwd,
-            timeoutMs,
-            maxBufferBytes,
-            signal,
-            nativeProcesses,
-            recheck,
-          };
-          const confinement = config.confinement;
-          if (disposition?.kind !== 'require') {
-            if (disposition === undefined && confinement?.peek()?.kind === 'active')
-              throw new ToolPreparationError('confinement_start_failed');
-            return runChild(opts);
-          }
-          if (confinement === undefined) throw new ToolPreparationError('confinement_start_failed');
-          let capture: CapturedProcessResult;
-          try {
-            capture = await captureChild({
-              ...opts,
-              executable: invocationPath,
-              canonicalExecutable: executable,
-              confinement,
-              reportToolchainRefusal: disposition.offerToolchainRelease !== undefined,
-            });
-          } catch (cause) {
-            if (
-              !(cause instanceof ConfinementToolchainUnavailableError) ||
-              disposition.offerToolchainRelease === undefined
-            )
-              throw cause;
-            const checkReleaseCancellation = () => {
-              if (signal?.aborted === true)
-                throw new ToolPreparationError('confinement_start_cancelled');
+        dispatch: (signal, disposition) =>
+          asModelCommand(async () => {
+            const opts: RunChildOptions = {
+              // Preserve script interpreter spelling for explicitly approved invocations.
+              executable: process.platform === 'win32' ? invocationPath : selected,
+              args: [...ownedArgs],
+              env,
+              cwd,
+              timeoutMs,
+              maxBufferBytes,
+              signal,
+              nativeProcesses,
+              recheck,
             };
-            checkReleaseCancellation();
-            let answer: Awaited<ReturnType<typeof disposition.offerToolchainRelease>>;
-            try {
-              answer = await disposition.offerToolchainRelease(
-                cause instanceof LinuxWorkspaceUnavailableError ? 'workspace' : undefined,
-              );
-            } catch {
-              checkReleaseCancellation();
-              throw new ToolPreparationError('confinement_start_failed');
+            const confinement = config.confinement;
+            if (disposition?.kind !== 'require') {
+              if (disposition === undefined && confinement?.peek()?.kind === 'active')
+                throw new ToolPreparationError('confinement_start_failed');
+              return runChild(opts);
             }
-            if (answer === 'reject') throw new ToolPreparationError('confinement_release_declined');
-            checkReleaseCancellation();
-            if (answer !== 'approve') throw new ToolPreparationError('confinement_start_failed');
-            return runChild({
-              ...opts,
-              beforeSpawn: disposition.beforeRelease,
-              toolchainRelease: true,
-            });
-          }
-          const { result } = capture;
-          disposition.onConfined?.();
-          if (result.exitCode === 0) return result;
-          if (
-            disposition.offerRelease !== undefined &&
-            (await disposition.offerRelease({
+            if (confinement === undefined)
+              throw new ToolPreparationError('confinement_start_failed');
+            let capture: CapturedProcessResult;
+            try {
+              capture = await captureChild({
+                ...opts,
+                executable: invocationPath,
+                canonicalExecutable: executable,
+                confinement,
+                reportToolchainRefusal: disposition.offerToolchainRelease !== undefined,
+              });
+            } catch (cause) {
+              if (
+                !(cause instanceof ConfinementToolchainUnavailableError) ||
+                disposition.offerToolchainRelease === undefined
+              )
+                throw cause;
+              const checkReleaseCancellation = () => {
+                if (signal?.aborted === true)
+                  throw new ToolPreparationError('confinement_start_cancelled');
+              };
+              checkReleaseCancellation();
+              let answer: Awaited<ReturnType<typeof disposition.offerToolchainRelease>>;
+              try {
+                answer = await disposition.offerToolchainRelease(
+                  cause instanceof LinuxWorkspaceUnavailableError ? 'workspace' : undefined,
+                );
+              } catch {
+                checkReleaseCancellation();
+                throw new ToolPreparationError('confinement_start_failed');
+              }
+              if (answer === 'reject')
+                throw new ToolPreparationError('confinement_release_declined');
+              checkReleaseCancellation();
+              if (answer !== 'approve') throw new ToolPreparationError('confinement_start_failed');
+              return runChild({
+                ...opts,
+                beforeSpawn: disposition.beforeRelease,
+                toolchainRelease: true,
+              });
+            }
+            const { result } = capture;
+            disposition.onConfined?.();
+            if (result.exitCode === 0) return result;
+            if (
+              disposition.offerRelease !== undefined &&
+              (await disposition.offerRelease({
+                ...result,
+                stdout: capture.stdoutTail ?? '',
+                stderr: capture.stderrTail ?? '',
+              }))
+            ) {
+              throwIfAborted(signal);
+              return runChild({ ...opts, beforeSpawn: disposition.beforeRelease });
+            }
+            return {
               ...result,
-              stdout: capture.stdoutTail ?? '',
-              stderr: capture.stderrTail ?? '',
-            }))
-          ) {
-            throwIfAborted(signal);
-            return runChild({ ...opts, beforeSpawn: disposition.beforeRelease });
-          }
-          return {
-            ...result,
-            stderr: `${result.stderr}${result.stderr.length === 0 ? '' : '\n'}${CONFINEMENT_TRAILER}`,
-          };
-        },
+              stderr: `${result.stderr}${result.stderr.length === 0 ? '' : '\n'}${CONFINEMENT_TRAILER}`,
+            };
+          }),
       };
     },
     spawn: async (command, args, declaredEnv, opts, signal) => {
@@ -369,16 +420,18 @@ export function createNodeProcessCapability(
       const executable = await resolveExecutable(command);
       const timeoutMs = Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs);
       const cwd = await jailCwd(config.workspaceDir, opts.cwd);
-      return runChild({
-        executable,
-        args: [...args],
-        env: { ...minimalBaseEnv(), ...declaredEnv },
-        cwd,
-        timeoutMs,
-        maxBufferBytes,
-        signal,
-        nativeProcesses,
-      });
+      return asModelCommand(() =>
+        runChild({
+          executable,
+          args: [...args],
+          env: { ...minimalBaseEnv(), ...declaredEnv },
+          cwd,
+          timeoutMs,
+          maxBufferBytes,
+          signal,
+          nativeProcesses,
+        }),
+      );
     },
   };
 }
@@ -683,7 +736,7 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
         reject(new ToolPreparationError('confinement_start_failed'));
       } else if (opts.toolchainRelease === true) {
         reject(new ToolPreparationError('confinement_release_preparation_failed', { cause }));
-      } else reject(new ProcessCapabilityError('the command could not be started'));
+      } else reject(new ProcessStoppedError('the command could not be started', 'start_failed'));
       return;
     }
     native.bindChild(child);
@@ -779,12 +832,26 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
               opts.confinement.startFailed();
               reject(
                 spawned
-                  ? new ProcessDeniedError(CONFINEMENT_UNKNOWN_OUTCOME)
+                  ? new ProcessStoppedError(CONFINEMENT_UNKNOWN_OUTCOME, 'unverified')
                   : new ToolPreparationError('confinement_start_failed'),
               );
-            } else reject(new ProcessCapabilityError('the command failed to run'));
+            } else
+              reject(
+                spawned
+                  ? new ProcessCapabilityError('the command failed to run')
+                  : new ProcessStoppedError('the command failed to run', 'start_failed'),
+              );
           } else if (timedOut && (code === null || (process.platform === 'win32' && code !== 0))) {
-            reject(new ProcessCapabilityError(`the command timed out after ${opts.timeoutMs}ms`));
+            reject(
+              new ProcessStoppedError(
+                `the command timed out after ${opts.timeoutMs}ms`,
+                'timed_out',
+                {
+                  output: stoppedOutput(stdout.text(), stderr.text()),
+                  limitSeconds: Math.max(1, Math.round(opts.timeoutMs / 1000)),
+                },
+              ),
+            );
           } else if (
             mechanism === 'seatbelt' &&
             preparedLaunch?.seatbeltReceiptBeforeExec === true &&
@@ -801,7 +868,7 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
             (receipt === undefined || !confinedCompletion(mechanism, receipt, code ?? 1))
           ) {
             opts.confinement?.outcomeUnverified?.();
-            reject(new ProcessDeniedError(CONFINEMENT_UNKNOWN_OUTCOME));
+            reject(new ProcessStoppedError(CONFINEMENT_UNKNOWN_OUTCOME, 'unverified'));
           } else if (runtimeProof !== undefined && runtimeProof.text() !== 'ready') {
             if (
               (runtimeProof.text() === 'refused' || runtimeProof.text() === 'workspace') &&
@@ -820,7 +887,7 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
               );
             } else {
               opts.confinement?.outcomeUnverified?.();
-              reject(new ProcessDeniedError(CONFINEMENT_UNKNOWN_OUTCOME));
+              reject(new ProcessStoppedError(CONFINEMENT_UNKNOWN_OUTCOME, 'unverified'));
             }
           } else {
             // Native ownership has joined close and its final group/helper attempt before publication.

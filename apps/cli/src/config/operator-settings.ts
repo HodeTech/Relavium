@@ -1,5 +1,6 @@
 import {
   CHAT_LIMITS,
+  COMMAND_TIMEOUT_SECONDS,
   NOTE_DEFAULTS,
   SKILL_DEFAULTS,
   UNDO_DEFAULTS,
@@ -33,6 +34,7 @@ export type SettingsTiming = 'chat' | 'restart' | 'model-list';
 type EditableFields = {
   preferences:
     | ChatLimitKey
+    | 'command_timeout_seconds'
     | 'alt_screen'
     | 'mouse'
     | 'copy_on_select'
@@ -109,6 +111,22 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     'No-progress corrections',
     'Consecutive rounds with no tool result. Zero allows no corrections.',
   ),
+  {
+    section: 'limits',
+    table: 'preferences',
+    name: 'command_timeout_seconds',
+    label: 'Command time limit',
+    detail:
+      'Seconds a command may run before it is stopped. A server or a watch mode never exits, so it cannot run here.',
+    kind: 'count',
+    default: COMMAND_TIMEOUT_SECONDS.default,
+    bounds: {
+      min: COMMAND_TIMEOUT_SECONDS.min,
+      max: COMMAND_TIMEOUT_SECONDS.max,
+      suggested: COMMAND_TIMEOUT_SECONDS.default,
+    },
+    timing: 'chat',
+  },
   {
     section: 'terminal',
     table: 'preferences',

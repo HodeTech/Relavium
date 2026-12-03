@@ -253,6 +253,62 @@ export class ToolExecutionError extends ToolDispatchError {
 }
 
 /**
+ * A model's command that ended without a result the host could report: it ran past the session's time limit and was
+ * stopped (`timed_out`), it could not be started after it was prepared (`start_failed`), or it ran under OS confinement and
+ * its outcome could not be proven (`unverified`) (ADR-0174 §3.6).
+ *
+ * It is the ONE failure after effect admission that the registry lets through as itself, only for the built-in
+ * `run_command`: a stopped command is a fact the model can act on (a server or a watch mode never exits here), not a
+ * delivery fault. It is **never retried**, and the journal row is settled `ambiguous` exactly as for any other throw after
+ * the command may have run. A workflow node and `agent run` never set `recoverToolFailures`, so for them it still ends
+ * the node.
+ *
+ * `output` is the captured output the registry has already bounded for the model (empty for `start_failed`); the host
+ * puts the raw capture here and the registry replaces it. The message names a reason only, never an argument.
+ */
+export class ToolCommandStoppedError extends ToolDispatchError {
+  readonly code: 'timed_out' | 'start_failed' | 'unverified';
+  readonly runErrorCode: ErrorCode = 'tool_failed';
+  readonly retryable = false;
+  /** What the command wrote before it was stopped, bounded for the model. */
+  readonly output: string;
+  /** The limit that was applied, in whole seconds (`timed_out` only). */
+  readonly limitSeconds: number | undefined;
+
+  constructor(
+    toolId: ToolId | undefined,
+    kind: 'timed_out' | 'start_failed' | 'unverified',
+    detail: { readonly output?: string; readonly limitSeconds?: number } = {},
+    cause?: unknown,
+  ) {
+    super(
+      kind === 'timed_out'
+        ? `the command did not finish within ${String(detail.limitSeconds ?? 0)} s and was stopped`
+        : kind === 'unverified'
+          ? 'the command ran under OS confinement and its outcome could not be verified'
+          : 'the command could not be started',
+      toolId,
+      cause,
+      true,
+    );
+    this.code = kind;
+    this.output = detail.output ?? '';
+    this.limitSeconds = detail.limitSeconds;
+    this.name = 'ToolCommandStoppedError';
+  }
+
+  /** The same failure with the captured output the registry bounded and the id of the tool it belongs to. */
+  withOutput(toolId: ToolId, output: string): ToolCommandStoppedError {
+    return new ToolCommandStoppedError(
+      toolId,
+      this.code,
+      { output, ...(this.limitSeconds === undefined ? {} : { limitSeconds: this.limitSeconds }) },
+      this,
+    );
+  }
+}
+
+/**
  * The run's `AbortSignal` fired during the tool — surfaced on the cooperative-cancel path (`cancelled`),
  * never `tool_failed`, so it composes with ADR-0036's cancel precedence.
  */

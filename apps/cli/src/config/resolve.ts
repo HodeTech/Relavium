@@ -37,6 +37,8 @@ export interface ResolvedChatConfig {
   readonly attentionBell?: boolean | undefined;
   readonly verifyScripts?: readonly string[] | undefined;
   readonly confinement?: 'auto' | 'off' | undefined;
+  /** `[preferences].command_timeout_seconds` — how long a model's command may run in this session (ADR-0174 §3.6). Absent ⇒ 120. */
+  readonly commandTimeoutSeconds?: number | undefined;
   /** Strict project > workspace > operator > ask starting preference (ADR-0116). */
   readonly defaultMode: ChatMode;
   readonly defaultModeSource: 'project' | 'workspace' | 'global' | 'fallback';
@@ -395,6 +397,9 @@ function resolveChat(
     ...(global?.preferences?.confinement === undefined
       ? {}
       : { confinement: global.preferences.confinement }),
+    ...(global?.preferences?.command_timeout_seconds === undefined
+      ? {}
+      : { commandTimeoutSeconds: global.preferences.command_timeout_seconds }),
     fsScope: p?.fs_scope ?? w?.fs_scope,
     extraRoots: p?.extra_roots ?? w?.extra_roots,
     maxTurns: resolveChatLimit('max_turns', p, w, global),

@@ -68,6 +68,12 @@ export interface AssembleToolEnvOptions {
   /** Invocation-owned native creation authority, inert until a capability actually spawns. */
   readonly nativeProcesses?: NativeProcessController;
   readonly confinement?: SessionConfinement;
+  /**
+   * How long a command may run, in ms: the capability's default AND its ceiling, so a repository agent's own `timeout_ms` can
+   * lower the limit and never raise it (ADR-0174 §3.6). Absent ⇒ the capability's own 30 s default and 120 s ceiling, which
+   * `agent run`, workflows and the other surfaces keep.
+   */
+  readonly commandTimeoutMs?: number;
   readonly profile: ToolEnvProfile;
   /** The active filesystem scope tier (chat: `[chat].fs_scope` ?? sandboxed; run: the workflow's `fs_scope`). */
   readonly fsScopeTier: FsScopeTier;
@@ -152,6 +158,9 @@ export function assembleToolEnv(opts: AssembleToolEnvOptions): AssembledToolEnv 
     // no model-controlled command. Loosening the chat `allowedCommands` in a future profile is a security-review trigger.
     process: createNodeProcessCapability({
       workspaceDir: opts.workspaceDir,
+      ...(opts.commandTimeoutMs === undefined
+        ? {}
+        : { defaultTimeoutMs: opts.commandTimeoutMs, maxTimeoutMs: opts.commandTimeoutMs }),
       ...(opts.profile !== 'workflow-read-write' && opts.confinement !== undefined
         ? { confinement: opts.confinement }
         : {}),

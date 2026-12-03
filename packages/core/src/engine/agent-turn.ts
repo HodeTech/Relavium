@@ -88,7 +88,11 @@ import {
 } from '@relavium/shared';
 
 import { ADMISSION_CEILINGS } from '../limits.js';
-import { ToolDeniedByUserError, ToolDispatchError } from '../tools/errors.js';
+import {
+  ToolCommandStoppedError,
+  ToolDeniedByUserError,
+  ToolDispatchError,
+} from '../tools/errors.js';
 import type {
   ToolCallPart,
   ToolDispatchContext,
@@ -478,6 +482,20 @@ export function codeForLlmError(error: LlmError): ErrorCode {
 function isRecoverableToolError(err: ToolDispatchError, limits: AgentTurnLimits): boolean {
   if (err.code === 'unknown_tool' || err.code === 'invalid_args') return true;
   return limits.recoverToolFailures === true && err.recoverable;
+}
+
+/**
+ * What the model reads when its command was stopped or could not start (ADR-0174 §3.6): what the command wrote, then
+ * one host line that names the limit and why a command that never exits cannot run here.
+ */
+function commandStoppedText(err: ToolCommandStoppedError): string {
+  const note =
+    err.code === 'timed_out'
+      ? `[host: the command did not finish within ${String(err.limitSeconds ?? 0)} s and was stopped. A command that never exits (a server, a watch mode) cannot run here.]`
+      : err.code === 'unverified'
+        ? '[host: the command ran inside OS confinement and its outcome could not be verified]'
+        : '[host: the command could not be started]';
+  return err.output === '' ? note : `${err.output}\n${note}`;
 }
 
 /** The fixed model-facing text for a refusal that returns to the model (ADR-0117 §2–§3). */
@@ -1220,13 +1238,16 @@ function toolFailureMessage(
         : 'The skill tool request was refused.'
       : err instanceof ToolDeniedByUserError
         ? deniedResultText(err)
-        : err.message;
+        : err instanceof ToolCommandStoppedError
+          ? commandStoppedText(err)
+          : err.message;
     emitToolOutcome(params, {
       type: 'agent:tool_result',
       nodeId: params.nodeId,
       toolId,
       success: false,
-      outputSummary: text,
+      // A stopped command's output goes to the model only: the event carries the reason, as every failure's does.
+      outputSummary: err instanceof ToolCommandStoppedError ? err.message : text,
       ...(durationMs === undefined ? {} : { durationMs }),
       attemptNumber,
     });
@@ -1405,7 +1426,12 @@ async function dispatchToolCalls(
   history: SessionToolHistoryEntry[],
   /** Invocations the user already declined this turn (ADR-0117 §3) — a repeat is refused without prompting. */
   denied: Set<string>,
-): Promise<{ messages: LlmMessage[]; correctable: boolean; succeeded: number }> {
+): Promise<{
+  messages: LlmMessage[];
+  correctable: boolean;
+  succeeded: number;
+  otherFailures: number;
+}> {
   // **ADR-0086 §2's tool-call ceiling, checked BEFORE the first dispatch.** It is the one ceiling whose
   // subject is a provider RESPONSE rather than an authored file, so it cannot live at admission — the model
   // chooses this width, not the author. Checking it per-call would leave the first sixteen already executed,
@@ -1430,6 +1456,8 @@ async function dispatchToolCalls(
   /** Media the response's tool calls produced, delivered as ONE message after the loop (`CR-50`). */
   const pending: PendingAttachment[] = [];
   let correctable = false;
+  /** Failures that were not a stopped command: each is a correction the model must make (ADR-0131). */
+  let otherFailures = 0;
   /** Calls that ran to a result — the "this round made progress" signal for the correction budget. */
   let succeeded = 0;
   // INDEXED, and the index is the effect slot (ADR-0080). One model response can contain several tool calls,
@@ -1543,6 +1571,7 @@ async function dispatchToolCalls(
       }
       results.push(failure);
       correctable = true;
+      if (!(err instanceof ToolCommandStoppedError)) otherFailures += 1;
       continue;
     }
     succeeded += 1;
@@ -1603,7 +1632,7 @@ async function dispatchToolCalls(
   if (attachment !== undefined) {
     results.push(attachment);
   }
-  return { messages: results, correctable, succeeded };
+  return { messages: results, correctable, succeeded, otherFailures };
 }
 
 /**
@@ -1771,13 +1800,28 @@ async function resolveRoundLimit(
  * `tool_use` stop with no tool call) or once the model-correction budget is exhausted. Extracted from the
  * turn loop to keep {@link runAgentTurn} within its cognitive-complexity budget.
  */
+/**
+ * What the model-correction budget carries from one tool round to the next (ADR-0131, ADR-0174 §3.6): the consecutive
+ * rounds without progress, and how many of the latest consecutive rounds failed ONLY by a stopped command.
+ */
+interface CorrectionBudget {
+  readonly corrections: number;
+  readonly stoppedRounds: number;
+}
+
+/**
+ * The first and second consecutive round whose only failure was a stopped command do not count against the budget; the
+ * third does, so a model that re-runs a server in a loop still ends the turn.
+ */
+const STOPPED_ROUNDS_EXEMPT = 2;
+
 async function dispatchToolUseTurn(
   turnContent: ContentPart[],
   messages: LlmMessage[],
   params: AgentTurnParams,
   activeModel: () => string,
   nonSkippedAttempts: number,
-  corrections: number,
+  budget: CorrectionBudget,
   /**
    * The running effect-slot ordinal for this TURN (ADR-0080), not for this model response.
    *
@@ -1788,7 +1832,7 @@ async function dispatchToolUseTurn(
   slotBase: number,
   history: SessionToolHistoryEntry[],
   denied: Set<string>,
-): Promise<{ corrections: number; slotBase: number }> {
+): Promise<{ budget: CorrectionBudget; slotBase: number }> {
   // Append the assistant turn (incl. reasoning — carried for the same-provider replay, ADR-0039).
   messages.push({ role: 'assistant', content: turnContent });
   const toolCalls = turnContent.filter((p): p is ToolCallPart => p.type === 'tool_call');
@@ -1821,11 +1865,15 @@ async function dispatchToolUseTurn(
   // The budget counts CONSECUTIVE rounds in which nothing ran to a result (ADR-0131). A round where at least
   // one call succeeded made progress, so it resets the count; a long, productive turn is no longer ended by
   // its fourth unrelated slip. This budget remains independent of the total round limit.
-  let next = corrections;
+  let next = budget.corrections;
+  let stoppedRounds = 0;
   if (!dispatched.correctable || dispatched.succeeded > 0) {
     next = 0;
   } else {
-    next += 1;
+    // A round whose only failures were stopped commands is not a slip the model can correct by rewording: the first two
+    // are free, the third counts (ADR-0174 §3.6). They do not reset the count either, since nothing ran to a result.
+    if (dispatched.otherFailures === 0) stoppedRounds = budget.stoppedRounds + 1;
+    if (stoppedRounds === 0 || stoppedRounds > STOPPED_ROUNDS_EXEMPT) next += 1;
     if (next > params.limits.maxToolCorrections) {
       throw new AgentTurnError(
         'tool_failed',
@@ -1836,7 +1884,7 @@ async function dispatchToolUseTurn(
   }
   messages.push(...dispatched.messages);
   // The base advances by THIS response's call count, so the next round's slots continue rather than restart.
-  return { corrections: next, slotBase: slotBase + toolCalls.length };
+  return { budget: { corrections: next, stoppedRounds }, slotBase: slotBase + toolCalls.length };
 }
 
 /** Internal outcome carrier; the public turn API still rethrows the exact original failure. */
@@ -2707,7 +2755,7 @@ async function driveAgentTurn(
       };
     }
 
-    let corrections = 0;
+    let budget: CorrectionBudget = { corrections: 0, stoppedRounds: 0 };
     // Runs across the WHOLE turn, not per model response — see `dispatchToolUseTurn`'s `slotBase`.
     let slotBase = 0;
     const toolHistory: SessionToolHistoryEntry[] = [];
@@ -2834,13 +2882,13 @@ async function driveAgentTurn(
       // A tool-use turn: append the assistant turn + dispatch its calls (extracted to keep this loop within
       // the cognitive-complexity budget). Returns the updated correction count; throws on a protocol anomaly
       // or an exhausted correction budget.
-      ({ corrections, slotBase } = await dispatchToolUseTurn(
+      ({ budget, slotBase } = await dispatchToolUseTurn(
         turn.content,
         messages,
         params,
         () => activeModel,
         nonSkippedAttempts,
-        corrections,
+        budget,
         slotBase,
         toolHistory,
         deniedInvocations,

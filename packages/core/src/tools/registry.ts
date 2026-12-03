@@ -41,6 +41,7 @@ import {
   ToolEffectConflictError,
   ToolArgsInvalidError,
   ToolCancelledError,
+  ToolCommandStoppedError,
   ToolDeniedByUserError,
   ToolDispatchError,
   ToolExecutionError,
@@ -290,6 +291,31 @@ async function settleCommitted(
     // real external effect.
     throw new ToolEffectNeedsAttentionError(toolId, cause);
   }
+}
+
+/** The built-in `run_command`: the one tool whose stopped command the registry lets reach the model (ADR-0174 §3.6). */
+function isModelCommand(def: ToolDef): boolean {
+  return def.source === 'builtin' && def.id === 'run_command';
+}
+
+/**
+ * A stopped command's captured output, bounded as a result is: the same ceiling and the same spill, so a server's
+ * flood of lines reaches the model as a preview and a reference, never whole.
+ */
+async function boundedStoppedCommand(
+  cause: ToolCommandStoppedError,
+  toolId: ToolId,
+  host: ToolHost,
+  ctx: ToolDispatchContext,
+): Promise<ToolCommandStoppedError> {
+  if (cause.output === '') return cause.withOutput(toolId, '');
+  const bounded = await boundForModel(
+    cause.output,
+    ctx.limits ?? DEFAULT_TOOL_RESULT_LIMITS,
+    host,
+    ctx.signal,
+  );
+  return cause.withOutput(toolId, typeof bounded.value === 'string' ? bounded.value : cause.output);
 }
 
 /**
@@ -724,6 +750,8 @@ async function dispatch(
             });
           }
           await journalDispatchFailure(ctx, def.id, tier, true, cause);
+          if (cause instanceof ToolCommandStoppedError && isModelCommand(def))
+            throw await boundedStoppedCommand(cause, def.id, host, ctx);
           throw cause;
         } finally {
           if (prepared?.didMutate?.() === true) mark();
@@ -808,6 +836,9 @@ async function dispatch(
     )
       throw cause;
     if (isAbort(cause, ctx)) throw new ToolCancelledError(def.id, cause);
+    // ADR-0174 §3.6: a model's command that was stopped or could not start is the one failure after effect admission that stays
+    // itself, so the model is told what happened. The journal row was settled above; it is never retried or replayed.
+    if (cause instanceof ToolCommandStoppedError && isModelCommand(def) && !replayHit) throw cause;
     if (cause instanceof ToolDispatchError) {
       if ((effectDispatched || replayHit) && (cause.retryable || cause.recoverable)) {
         // A refusal of a saved-result delivery (or of anything after an effect was admitted) stays FATAL, as it

@@ -2,12 +2,12 @@ import { access, link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { ToolCommandStoppedError } from '@relavium/core';
 import { forbiddenDeclaredEnvNames, forbiddenDeclaredEnvPrefixes } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   createNodeProcessCapability,
-  ProcessCapabilityError,
   ProcessDeniedError,
   type NodeProcessCapabilityConfig,
 } from './process.js';
@@ -317,12 +317,12 @@ describe('createNodeProcessCapability — environment (no secret leak)', () => {
 });
 
 describe('createNodeProcessCapability — bounds', () => {
-  it('kills a command that exceeds the timeout (retryable ProcessCapabilityError, not a fatal denial)', async () => {
+  it('kills a command that exceeds the timeout (a stopped-command error the model is told about, not a fatal denial)', async () => {
     const err: unknown = await proc()
       .spawn(NODE, ['-e', 'setTimeout(() => {}, 10000)'], {}, { timeoutMs: 100 })
       .catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(ProcessCapabilityError); // a timeout is transient → tool_failed (retryable)
-    if (err instanceof ProcessCapabilityError) expect(err.message).toMatch(/timed out/);
+    expect(err).toBeInstanceOf(ToolCommandStoppedError); // ADR-0174 §3.6: never a bare `tool_failed`, never retried
+    expect(err).toMatchObject({ code: 'timed_out', recoverable: true, retryable: false });
   });
 
   it('caps the timeout at the configured ceiling', async () => {
@@ -334,7 +334,7 @@ describe('createNodeProcessCapability — bounds', () => {
         {},
         { timeoutMs: 10_000 },
       ),
-    ).rejects.toThrow(/timed out/);
+    ).rejects.toMatchObject({ code: 'timed_out' });
   });
 
   it('truncates output past the per-stream cap', async () => {
@@ -383,7 +383,7 @@ describe('createNodeProcessCapability — bounds', () => {
   it('applies the configured defaultTimeoutMs when the call pins none', async () => {
     await expect(
       proc({ defaultTimeoutMs: 100 }).spawn(NODE, ['-e', 'setTimeout(() => {}, 10000)'], {}, {}),
-    ).rejects.toThrow(/timed out/);
+    ).rejects.toMatchObject({ code: 'timed_out' });
   });
 });
 

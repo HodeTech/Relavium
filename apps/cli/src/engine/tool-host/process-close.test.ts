@@ -3,6 +3,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { ToolCommandStoppedError } from '@relavium/core';
 import type { AbortSignalLike } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -151,8 +152,11 @@ describe('native child resource lifetime after an error (ADR-0103)', () => {
     const error: unknown = await createNodeProcessCapability({ workspaceDir: workspace })
       .spawn(join(workspace, 'absent-executable'), [], {}, {})
       .catch((cause: unknown) => cause);
-    expect(error).toBeInstanceOf(ProcessCapabilityError);
-    expect(error).toMatchObject({ message: 'the command failed to run' });
+    expect(error).toBeInstanceOf(ToolCommandStoppedError);
+    expect(error).toMatchObject({
+      code: 'start_failed',
+      message: 'the command could not be started',
+    });
     expect(closed).toBe(true);
   });
 
@@ -346,8 +350,12 @@ describe('native child resource lifetime after an error (ADR-0103)', () => {
     const refused = test.proof === 'refused' || test.proof === 'workspace';
     if (refused && test.answer === 'reject')
       await expect(run).rejects.toMatchObject({ reason: 'confinement_release_declined' });
-    else if (test.proof === '') await expect(run).rejects.toBeInstanceOf(ProcessDeniedError);
-    else await expect(run).resolves.toMatchObject({ exitCode: test.proof === 'ready' ? 125 : 0 });
+    else if (test.proof === '') {
+      // The proof never arrived: the command ran, so what it did is unknown. The model is told so (ADR-0174 §3.6), and the
+      // registry settles the journal row `ambiguous`; it is no longer a fatal denial.
+      await expect(run).rejects.toBeInstanceOf(ToolCommandStoppedError);
+      await expect(run).rejects.toMatchObject({ code: 'unverified', output: '' });
+    } else await expect(run).resolves.toMatchObject({ exitCode: test.proof === 'ready' ? 125 : 0 });
 
     expect(onConfined).toHaveBeenCalledTimes(test.proof === 'ready' ? 1 : 0);
     expect(publish).toHaveBeenCalledTimes(test.proof === 'ready' ? 1 : 0);
@@ -356,6 +364,82 @@ describe('native child resource lifetime after an error (ADR-0103)', () => {
     if (test.proof === 'workspace') expect(offerToolchainRelease).toHaveBeenCalledWith('workspace');
     expect(beforeRelease).toHaveBeenCalledTimes(refused && test.answer === 'approve' ? 1 : 0);
   });
+
+  describe.skipIf(process.platform === 'win32')(
+    'a confined command whose outcome cannot be proven is returned to the model, not denied (ADR-0174 §3.6)',
+    () => {
+      const state = { kind: 'active', mechanism: 'bubblewrap', version: 'fixture' } as const;
+      async function confinedFixture(script: string) {
+        const outcomeUnverified = vi.fn();
+        const startFailed = vi.fn();
+        const capability = createNodeProcessCapability({
+          workspaceDir: workspace,
+          confinement: {
+            detect: () => Promise.resolve(state),
+            peek: () => state,
+            wrap: (command) =>
+              // The prepared command's own `recheck` is async and the host does not await a launch's; a real provider's is
+              // synchronous, so the fixture's is too (a floating one would outlive the workspace the test removes).
+              Promise.resolve({
+                ...command,
+                mechanism: 'bubblewrap',
+                recheck: () => undefined,
+                args: ['-e', script],
+              }),
+            outcomeUnverified,
+            startFailed,
+            close: () => Promise.resolve(),
+          },
+        });
+        const command = await capability.prepareCommand?.(process.execPath, ['-e', ''], {}, {});
+        if (command === undefined) throw new Error('Expected prepared command.');
+        return { command, outcomeUnverified, startFailed };
+      }
+
+      it('a receipt that names another exit code than the one the process had: unverified, with nothing the process wrote', async () => {
+        const { command, outcomeUnverified, startFailed } = await confinedFixture(
+          `const fs = require('node:fs');
+           process.stdout.write('built');
+           fs.writeSync(3, JSON.stringify({'child-pid': process.pid}) + '\\n{"exit-code":7}\\n');
+           process.exitCode = 0;`,
+        );
+        const run = command.dispatch(undefined, { kind: 'require' });
+        await expect(run).rejects.toBeInstanceOf(ToolCommandStoppedError);
+        await expect(run).rejects.toMatchObject({ code: 'unverified', output: '' });
+        expect(outcomeUnverified).toHaveBeenCalledOnce();
+        expect(startFailed).not.toHaveBeenCalled();
+      });
+
+      it('control: a receipt that matches the exit code is a result, never an unverified stop', async () => {
+        const { command, outcomeUnverified } = await confinedFixture(
+          `const fs = require('node:fs');
+           process.stdout.write('built');
+           fs.writeSync(3, JSON.stringify({'child-pid': process.pid}) + '\\n{"exit-code":0}\\n');`,
+        );
+        await expect(command.dispatch(undefined, { kind: 'require' })).resolves.toMatchObject({
+          exitCode: 0,
+          stdout: 'built',
+        });
+        expect(outcomeUnverified).not.toHaveBeenCalled();
+      });
+
+      it('a child that failed after it had started: unverified (the provider is told the start failed)', async () => {
+        vi.mocked(spawn).mockImplementationOnce((command, args, options) => {
+          const child = native.spawn(command, args, options);
+          child.once('spawn', () => child.emit('error', new Error('fixture fault')));
+          return child;
+        });
+        const { command, outcomeUnverified, startFailed } = await confinedFixture(
+          `setTimeout(() => {}, 10000)`,
+        );
+        const run = command.dispatch(undefined, { kind: 'require' });
+        await expect(run).rejects.toBeInstanceOf(ToolCommandStoppedError);
+        await expect(run).rejects.toMatchObject({ code: 'unverified' });
+        expect(startFailed).toHaveBeenCalledOnce();
+        expect(outcomeUnverified).not.toHaveBeenCalled();
+      });
+    },
+  );
 
   // The child's own `close` event cannot pin the owner join: the capability's handler only runs after it, so
   // a publication that skipped `reservation.whenClosed` would still see a closed child (and, on POSIX with
@@ -367,7 +451,7 @@ describe('native child resource lifetime after an error (ADR-0103)', () => {
       name: 'failed-spawn',
       command: () => join(workspace, 'absent-executable'),
       args: [] as string[],
-      expected: { message: 'the command failed to run' },
+      expected: { code: 'start_failed' },
     },
     {
       name: 'natural-exit',
@@ -387,7 +471,7 @@ describe('native child resource lifetime after an error (ADR-0103)', () => {
       command: () => process.execPath,
       args: longLived,
       timeoutMs: 300,
-      expected: { message: 'the command timed out after 300ms' },
+      expected: { code: 'timed_out', limitSeconds: 1 },
     },
   ] as const;
 

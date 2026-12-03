@@ -9,6 +9,7 @@ import {
   nonNegativeInt,
   positiveInt,
 } from './common.js';
+import { COMMAND_TIMEOUT_SECONDS } from './chat-limits.js';
 import { validateDeclaredEnv } from './declared-env.js';
 import { FS_ROOT_LIMITS } from './fs-root-limits.js';
 import { foldPathComponent } from './fs-path-component.js';
@@ -285,6 +286,14 @@ export const GlobalConfigSchema = z
         // The version of the text of `auto`'s risks the operator accepted (ADR-0174 §3). Operator-only like every `[preferences]` key; written
         // only by the closed acceptance setter, never by a flag, an environment variable, a repository file, a tool or a model.
         auto_risks_accepted: z.number().int().min(1).optional(),
+        // The longest a model's command runs in a chat session before it is stopped (ADR-0174 §3.6). Operator-only: a repository
+        // never sets how long its own commands may run.
+        command_timeout_seconds: z
+          .number()
+          .int()
+          .min(COMMAND_TIMEOUT_SECONDS.min)
+          .max(COMMAND_TIMEOUT_SECONDS.max)
+          .optional(),
         default_model: z.string().optional(),
         // The provider that serves `default_model`, PERSISTED at pick time (ADR-0059 — the provider is authoritative,
         // never re-inferred from the id). Written alongside `default_model` by the `/models` picker + the onboarding
