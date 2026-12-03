@@ -50,6 +50,7 @@ interface Fixture {
   readonly signal: AbortSignal;
   readonly verifyImage: () => void;
   readonly prepareAdmission: () => Promise<void>;
+  readonly verifyAdmissionInputs: () => Promise<void>;
   readonly verifyAdmissionSource: () => Promise<void>;
   readonly verifyInputs: (entries: number) => void;
   readonly verifyOutputMetadata: (fd: number) => void;
@@ -275,9 +276,12 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
             executable,
             ...selectedArgs,
           ],
-          recheck: () => {
+          verifyInputsBeforeSpawn: async () => {
             if (scenario === 'before-launch') writeFileSync(viewControl, edited);
             if (scenario === 'replacement-input-change') writeFileSync(output, edited);
+            await fixture.verifyAdmissionInputs();
+          },
+          recheck: () => {
             verify();
             verifyNames(replaces, replaces);
           },

@@ -3,6 +3,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import type { AbortSignalLike } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createCliInvocation } from '../../process/invocation.js';
@@ -249,40 +250,51 @@ describe('native child resource lifetime after an error (ADR-0103)', () => {
     },
   );
 
-  it('stops macOS developer-tool preparation at the command deadline', async () => {
-    const state = { kind: 'active', mechanism: 'seatbelt', version: 'fixture' } as const;
-    const cleanup = vi.fn(() => Promise.resolve());
-    const free = vi.fn();
-    const capability = createNodeProcessCapability({
-      workspaceDir: workspace,
-      confinement: {
-        detect: () => Promise.resolve(state),
-        peek: () => state,
-        wrap: async (command, signal) => {
-          if (signal === undefined) throw new Error('Expected a bounded preparation signal.');
-          if (!signal.aborted)
-            await new Promise<void>((resolve) => signal.addEventListener('abort', resolve));
-          free();
-          return { ...command, mechanism: 'seatbelt', cleanup };
+  it.each(['developer-tool preparation', 'input verification'] as const)(
+    'joins macOS %s at the command deadline',
+    async (stage) => {
+      const state = { kind: 'active', mechanism: 'seatbelt', version: 'fixture' } as const;
+      const cleanup = vi.fn(() => Promise.resolve());
+      const free = vi.fn();
+      const wait = async (signal: AbortSignalLike | undefined) => {
+        if (signal === undefined) throw new Error('Expected a bounded preparation signal.');
+        if (!signal.aborted)
+          await new Promise<void>((resolve) => signal.addEventListener('abort', resolve));
+        free();
+      };
+      const capability = createNodeProcessCapability({
+        workspaceDir: workspace,
+        confinement: {
+          detect: () => Promise.resolve(state),
+          peek: () => state,
+          wrap: async (command, signal) => {
+            if (stage === 'developer-tool preparation') await wait(signal);
+            return {
+              ...command,
+              mechanism: 'seatbelt',
+              ...(stage === 'input verification' ? { verifyInputsBeforeSpawn: wait } : {}),
+              cleanup,
+            };
+          },
+          startFailed: vi.fn(),
+          close: () => Promise.resolve(),
         },
-        startFailed: vi.fn(),
-        close: () => Promise.resolve(),
-      },
-    });
-    const command = await capability.prepareCommand?.(
-      process.execPath,
-      ['-e', ''],
-      {},
-      { timeoutMs: 300 },
-    );
-    if (command === undefined) throw new Error('Expected prepared command.');
-    await expect(command.dispatch(undefined, { kind: 'require' })).rejects.toMatchObject({
-      reason: 'confinement_start_failed',
-    });
-    expect(free).toHaveBeenCalledOnce();
-    expect(cleanup).toHaveBeenCalledOnce();
-    expect(spawn).not.toHaveBeenCalled();
-  });
+      });
+      const command = await capability.prepareCommand?.(
+        process.execPath,
+        ['-e', ''],
+        {},
+        { timeoutMs: 300 },
+      );
+      if (command === undefined) throw new Error('Expected prepared command.');
+      await expect(command.dispatch(undefined, { kind: 'require' })).rejects.toMatchObject({
+        reason: 'confinement_start_failed',
+      });
+      expect(free).toHaveBeenCalledOnce();
+      expect(cleanup).toHaveBeenCalledOnce();
+      expect(spawn).not.toHaveBeenCalled();
+    },
+  );
 
   it.skipIf(process.platform === 'win32').each([
     { proof: 'refused', answer: 'approve' },

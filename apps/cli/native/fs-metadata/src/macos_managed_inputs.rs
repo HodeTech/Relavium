@@ -64,7 +64,7 @@ impl DirectoryStream {
     }
 
     fn next(&mut self) -> Result<Option<CString>> {
-        let dirent = unsafe {
+        let entry = unsafe {
             *libc::__error() = 0;
             let entry = libc::readdir(self.0.as_ptr());
             if entry.is_null() {
@@ -74,16 +74,23 @@ impl DirectoryStream {
                     Err(refused())
                 };
             }
-            &*entry
+            entry
         };
-        let len = usize::from(dirent.d_namlen);
-        let name = dirent.d_name.get(..len).ok_or_else(refused)?;
-        if name.is_empty() || len > 255 || dirent.d_name.get(len) != Some(&0) {
+        // Darwin returns variable-length records. Only the header fields and
+        // indicated name bytes are valid, even though libc models a full array.
+        let len = usize::from(unsafe { std::ptr::addr_of!((*entry).d_namlen).read_unaligned() });
+        let record = usize::from(unsafe { std::ptr::addr_of!((*entry).d_reclen).read_unaligned() });
+        if len == 0 || len > 255 || record < std::mem::offset_of!(libc::dirent, d_name) + len + 1 {
             return Err(refused());
         }
-        let name: Vec<u8> = name.iter().map(|byte| *byte as u8).collect();
-        std::str::from_utf8(&name).map_err(|_| refused())?;
-        Ok(Some(CString::new(name).map_err(|_| refused())?))
+        let name = unsafe {
+            let base = std::ptr::addr_of!((*entry).d_name).cast::<u8>();
+            std::slice::from_raw_parts(base, len + 1)
+        };
+        std::str::from_utf8(&name[..len]).map_err(|_| refused())?;
+        Ok(Some(
+            CString::from_vec_with_nul(name.to_vec()).map_err(|_| refused())?,
+        ))
     }
 }
 

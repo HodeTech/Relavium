@@ -101,6 +101,8 @@ export interface ConfinedLaunch extends Launch {
   readonly seatbeltReceiptBeforeExec?: true;
   readonly runtimeFds?: readonly number[];
   readonly verifiesRuntimeBeforeExec?: boolean;
+  /** Joined by the command host before the final synchronous spawn checks. */
+  readonly verifyInputsBeforeSpawn?: (signal: AbortSignalLike | undefined) => Promise<void>;
   readonly recheck?: () => void;
   readonly publish?: (
     signal: AbortSignalLike | undefined,

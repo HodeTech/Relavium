@@ -540,6 +540,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               prepareAdmission: async () => {
                 expect(await native.prepareInputs()).toBe(true);
               },
+              verifyAdmissionInputs: async () => {
+                expect(await native.recheckInputs('source-and-view')).toBe(true);
+              },
               verifyAdmissionSource: async () => {
                 expect(await native.recheckInputs('source')).toBe(true);
               },

@@ -618,8 +618,18 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     if (opts.confinement !== undefined && opts.confinement.peek()?.kind !== 'active')
       throw new ToolPreparationError('confinement_start_failed');
     try {
+      const verifyInputs = preparedLaunch?.verifyInputsBeforeSpawn;
+      if (verifyInputs !== undefined) {
+        if (deadline === undefined) await verifyInputs(opts.signal);
+        else await runConfinementWork(deadline, opts.signal, verifyInputs);
+        checkUnstarted();
+        native.assertAdmitting();
+        if (opts.confinement?.peek()?.kind !== 'active')
+          throw new ToolPreparationError('confinement_start_failed');
+      }
       preparedLaunch?.recheck?.();
     } catch (cause) {
+      if (preparedLaunch?.verifyInputsBeforeSpawn !== undefined) checkUnstarted();
       if (cause instanceof ConfinementToolchainUnavailableError) {
         if (opts.reportToolchainRefusal === true) throw cause;
         throw new ToolPreparationError('confinement_start_failed');
