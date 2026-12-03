@@ -78,6 +78,7 @@ import {
   sameLinuxFileVersion,
 } from './linux-worktree.js';
 import { createMacDeveloperToolVerifier } from './macos-developer-tools.js';
+import { OPERATOR_CREDENTIAL_PATHS } from './operator-protected-paths.js';
 import {
   ConfinementToolchainUnavailableError,
   LinuxToolchainUnavailableError,
@@ -154,42 +155,6 @@ const INSTRUCTION_SUFFIXES = [
   LOCAL_INSTRUCTION_FILE,
   PROJECT_SKILLS_PATH.join('/'),
 ];
-const CREDENTIAL_DIRECTORIES = [
-  '.ssh',
-  '.gnupg',
-  '.aws',
-  '.azure',
-  '.kube',
-  '.docker',
-  '.terraform.d',
-  '.password-store',
-  '.relavium',
-  '.config/gcloud',
-  '.config/gh',
-  '.config/op',
-  '.config/gnupg',
-  '.local/share/keyrings',
-  '.config/google-chrome',
-  '.mozilla',
-  'Library/Keychains',
-  'Library/Cookies',
-  'Library/Safari',
-  'Library/Messages',
-  'Library/Mail',
-  'Library/Application Support/Google/Chrome',
-];
-const CREDENTIAL_FILES = [
-  '.netrc',
-  '.pypirc',
-  '.git-credentials',
-  '.config/git/credentials',
-  '.pgpass',
-  '.dockercfg',
-  '.terraformrc',
-  '.envrc',
-];
-const OPERATOR_CREDENTIAL_PATHS = [...CREDENTIAL_DIRECTORIES, ...CREDENTIAL_FILES];
-
 function operatorCredentialPath(home: string, path: string): boolean {
   return OPERATOR_CREDENTIAL_PATHS.some((name) => isWithinFsRoot(join(home, name), path));
 }
