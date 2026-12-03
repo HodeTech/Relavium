@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { constants } from 'node:fs';
 import {
   chmod,
@@ -18,6 +19,7 @@ import {
 import { release, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
@@ -442,6 +444,51 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           inputAdmission = { ...measured, firstMs, fullCommandP95Ms: p95(warm) };
 
           const ordinaryFile = join(viewInputs, modifiedName);
+          const checkEditedBaseline = async (path: string, reason: string) => {
+            const deadline = AbortSignal.timeout(8_000);
+            const child = spawn(admissionProbe, ['check-after-edit'], {
+              cwd: root,
+              env,
+              signal: deadline,
+              stdio: ['pipe', 'pipe', 'pipe', mountHandle.fd, host.fd],
+            });
+            const physicallyClosed = new Promise<void>((resolve) => {
+              child.once('close', () => resolve());
+            });
+            const closed = once(child, 'close', { signal: deadline });
+            const { stdin, stdout, stderr } = child;
+            if (stdin === null || stdout === null || stderr === null) {
+              child.kill('SIGKILL');
+              await closed.catch(() => undefined);
+              await physicallyClosed;
+              throw new Error('Expected the input control pipes.');
+            }
+            const lines = createInterface({ input: stdout });
+            const errors: string[] = [];
+            stderr.setEncoding('utf8');
+            stderr.on('data', (chunk: string) => errors.push(chunk));
+            const inputFailed = new Promise<never>((_resolve, reject) => {
+              stdin.once('error', reject);
+            });
+            try {
+              const ready = once(lines, 'line', { signal: deadline });
+              const first = await Promise.race([ready, closed, inputFailed]);
+              expect(first).toEqual(['ready']);
+              await writeFile(path, Buffer.alloc(bytes.length, 66));
+              const written = once(stdin, 'finish', { signal: deadline });
+              stdin.end('\n');
+              const [finished] = await Promise.race([Promise.all([closed, written]), inputFailed]);
+              expect(finished).toEqual([1, null]);
+              expect(errors.join('').trim()).toBe(reason);
+            } finally {
+              lines.close();
+              if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+              await physicallyClosed;
+              await writeFile(path, bytes);
+            }
+          };
+          await checkEditedBaseline(join(sourceInputs, modifiedName), 'benchmark-source-changed');
+          await checkEditedBaseline(ordinaryFile, 'benchmark-view-changed');
           await writeFile(ordinaryFile, Buffer.alloc(bytes.length, 66));
           refuseAdmission('input-bytes');
           await writeFile(ordinaryFile, bytes);

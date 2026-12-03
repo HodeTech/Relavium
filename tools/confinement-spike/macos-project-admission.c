@@ -14,6 +14,7 @@
 #include <sys/attr.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/vnode.h>
 #include <sys/xattr.h>
 #include <time.h>
 #include <unistd.h>
@@ -29,11 +30,13 @@ struct inventory {
     dev_t device;
 };
 
+static _Noreturn void refuse(const char *reason) {
+    fprintf(stderr, "%s\n", reason);
+    exit(1);
+}
+
 static void require(bool condition, const char *reason) {
-    if (!condition) {
-        fprintf(stderr, "%s\n", reason);
-        exit(1);
-    }
+    if (!condition) refuse(reason);
 }
 
 static bool same_time(struct timespec a, struct timespec b) {
@@ -63,7 +66,7 @@ static struct stat entry_stat(int parent, const char *name) {
 static int pin(int parent, const char *name, const struct stat *expected) {
     int flags = S_ISDIR(expected->st_mode) ? open_flags | O_DIRECTORY : open_flags;
     int fd = openat(parent, name, flags);
-    require(fd >= 0, "entry-open");
+    if (fd < 0) refuse("entry-open");
     struct stat opened = read_stat(fd);
     require(same_stat(&opened, expected), "entry-changed");
     return fd;
@@ -223,9 +226,13 @@ static void compare_directory(int source, int view, int depth, struct inventory 
     free(view_names.entries);
 }
 
+// Width of the exact packed attribute mask below on 64-bit Darwin.
+enum { benchmark_record_bytes =
+    6 * sizeof(uint32_t) + 3 * sizeof(struct timespec) + 2 * sizeof(uint64_t) };
+
 struct benchmark_entry {
-    uint32_t length;
-    unsigned char attributes[128];
+    bool present;
+    unsigned char attributes[benchmark_record_bytes];
 };
 
 static size_t benchmark_index(const char *name, uint32_t length) {
@@ -270,7 +277,8 @@ static void benchmark_inventory(int parent, struct benchmark_entry *entries) {
             require((size_t)(end - cursor) >= attribute_offset, "benchmark-record");
             uint32_t length;
             memcpy(&length, cursor, sizeof(length));
-            require(length >= attribute_offset && length <= (size_t)(end - cursor), "benchmark-record");
+            require(length >= attribute_offset && length <= (size_t)(end - cursor) &&
+                length % sizeof(uint64_t) == 0, "benchmark-record");
             attribute_set_t returned;
             memcpy(&returned, cursor + sizeof(length), sizeof(returned));
             require(returned.commonattr == (common | ATTR_CMN_RETURNED_ATTRS) &&
@@ -280,13 +288,14 @@ static void benchmark_inventory(int parent, struct benchmark_entry *entries) {
             memcpy(&ref, cursor + reference_offset, sizeof(ref));
             require(ref.attr_dataoffset >= (int32_t)sizeof(ref), "benchmark-name");
             const size_t name_offset = reference_offset + (size_t)ref.attr_dataoffset;
-            require(name_offset >= attribute_offset && name_offset <= length &&
-                ref.attr_length <= length - name_offset &&
-                name_offset - attribute_offset <= sizeof(entries[0].attributes), "benchmark-name");
+            require(name_offset == attribute_offset + benchmark_record_bytes &&
+                name_offset <= length && ref.attr_length <= length - name_offset, "benchmark-name");
             const size_t index = benchmark_index((const char *)cursor + name_offset, ref.attr_length);
-            require(entries[index].length == 0 && name_offset > attribute_offset, "benchmark-record");
-            entries[index].length = (uint32_t)(name_offset - attribute_offset);
-            memcpy(entries[index].attributes, cursor + attribute_offset, entries[index].length);
+            uint32_t type;
+            memcpy(&type, cursor + attribute_offset, sizeof(type));
+            require(!entries[index].present && type == VREG, "benchmark-record");
+            entries[index].present = true;
+            memcpy(entries[index].attributes, cursor + attribute_offset, benchmark_record_bytes);
             cursor += length;
             seen++;
         }
@@ -353,7 +362,8 @@ static double validate_benchmark(struct benchmark *inputs, int source, int view)
 }
 
 int main(int argc, char **argv) {
-    const bool measure = argc == 2 && strcmp(argv[1], "benchmark") == 0;
+    const bool wait_for_edit = argc == 2 && strcmp(argv[1], "check-after-edit") == 0;
+    const bool measure = wait_for_edit || (argc == 2 && strcmp(argv[1], "benchmark") == 0);
     require(argc == 1 || measure, "arguments");
     int mount = 3, host = 4;
     struct stat mounted = read_stat(mount);
@@ -385,6 +395,11 @@ int main(int argc, char **argv) {
     uint64_t started = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     compare_directory(source, target, 0, &proof, &view_entries);
     double full_read_ms = (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - started) / 1e6;
+    if (wait_for_edit) {
+        // The test edits a disposable regular file after the initial read.
+        puts("ready");
+        require(fflush(stdout) == 0 && getchar() == '\n', "benchmark-control");
+    }
     double inventory_p95_ms = measure ? validate_benchmark(&benchmark, source, target) : 0;
     recheck(source, mount, "checkout", &checkout);
     recheck(target, mount, "view", &view);
