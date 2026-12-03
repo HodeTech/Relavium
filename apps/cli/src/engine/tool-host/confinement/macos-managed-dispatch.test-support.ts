@@ -41,7 +41,9 @@ const profile = `(version 1)
 
 interface Fixture {
   readonly checkout: string;
+  readonly checkoutHandle: FileHandle;
   readonly view: string;
+  readonly viewHandle: FileHandle;
   readonly home: string;
   readonly device: bigint;
   readonly expectedInput: string;
@@ -66,7 +68,7 @@ function systemBindings(fixture: Fixture): () => void {
       const file = lstatSync(current, { bigint: true });
       const directory = current !== path;
       expect(file.uid).toBe(0n);
-      expect(file.mode & 0o022n).toBe(0n);
+      expect(file.mode & 0o7022n).toBe(0n);
       expect(directory ? file.isDirectory() : file.isFile() && file.nlink === 1n).toBe(true);
       identities.set(current, { version: stamp(file, directory), directory });
       if (current === '/') break;
@@ -107,6 +109,21 @@ async function readOutput(
 export async function exerciseManagedDispatch(fixture: Fixture) {
   const verifyRuntime = systemBindings(fixture);
   const { checkout, view, home, device, signal } = fixture;
+  const boundRoots = [
+    { path: checkout, handle: fixture.checkoutHandle },
+    { path: view, handle: fixture.viewHandle },
+  ].map(({ path, handle }) => {
+    const file = fstatSync(handle.fd, { bigint: true });
+    expect(file.isDirectory() && file.dev === device).toBe(true);
+    expect(stamp(lstatSync(path, { bigint: true }), true)).toBe(stamp(file, true));
+    return { path, handle, version: stamp(file, true) };
+  });
+  const verifyRoots = () => {
+    for (const { path, handle, version } of boundRoots) {
+      expect(stamp(fstatSync(handle.fd, { bigint: true }), true)).toBe(version);
+      expect(stamp(lstatSync(path, { bigint: true }), true)).toBe(version);
+    }
+  };
   const sourceControl = join(checkout, 'managed-control.txt');
   const viewControl = join(view, 'managed-control.txt');
   const output = join(view, outputName);
@@ -138,6 +155,7 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
     'create',
     'replace',
     'before-launch',
+    'replacement-input-change',
     'after-launch',
     'destination-conflict',
     'benchmark',
@@ -145,7 +163,10 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
     const benchmark = scenario === 'benchmark';
     const executable = benchmark ? noOutputCommand : awk;
     const selectedArgs = benchmark ? [] : args;
-    const replaces = scenario === 'replace' || scenario === 'destination-conflict';
+    const replaces =
+      scenario === 'replace' ||
+      scenario === 'replacement-input-change' ||
+      scenario === 'destination-conflict';
     const succeeds = scenario === 'create' || scenario === 'replace';
     if (replaces) {
       for (const path of [target, output])
@@ -171,19 +192,15 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
         cwd: checkout,
       });
       fixture.verifyImage();
+      verifyRoots();
       verifyRuntime();
-      const roots = [checkout, view].map((path) => {
-        const file = lstatSync(path, { bigint: true });
-        expect(file.isDirectory() && file.dev === device).toBe(true);
-        return { path, version: stamp(file, true) };
-      });
       const paths = [
         sourceControl,
         viewControl,
         join(checkout, 'input.txt'),
         join(view, 'input.txt'),
       ];
-      if (replaces) paths.push(target);
+      if (replaces) paths.push(target, output);
       const inputs: { path: string; handle: FileHandle; version: string }[] = [];
       const handles: FileHandle[] = [];
       try {
@@ -198,13 +215,13 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
           inputs.push({ path, handle, version: stamp(info) });
           expect(info.isFile() && info.dev === device && info.nlink === 1n).toBe(true);
         }
-        const verify = () => {
+        const verify = (commandFinished = false) => {
           expect(leased).toBe(true);
           fixture.verifyImage();
           verifyRuntime();
-          for (const { path, version } of roots)
-            expect(stamp(lstatSync(path, { bigint: true }), true)).toBe(version);
+          verifyRoots();
           for (const { path, handle, version } of inputs) {
+            if (commandFinished && path === output) continue;
             expect(stamp(fstatSync(handle.fd, { bigint: true }))).toBe(version);
             expect(stamp(lstatSync(path, { bigint: true }))).toBe(version);
           }
@@ -239,6 +256,7 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
           ],
           recheck: () => {
             if (scenario === 'before-launch') writeFileSync(viewControl, edited);
+            if (scenario === 'replacement-input-change') writeFileSync(output, edited);
             verify();
             verifyNames(replaces, replaces);
           },
@@ -248,7 +266,7 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
             expect(mode).toBe('publish');
             // This test injects an ordinary project edit after the actual child has finished.
             if (scenario === 'after-launch') await writeFile(sourceControl, edited);
-            verify();
+            verify(true);
             verifyNames(replaces, !benchmark);
             if (benchmark) return;
             const { content, version } = await readOutput(output, device);
@@ -258,7 +276,7 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
             );
             try {
               expect(prepared.before).toBe(replaces ? original : null);
-              verify();
+              verify(true);
               expect(stamp(lstatSync(output, { bigint: true }))).toBe(version);
               if (scenario === 'destination-conflict') await writeFile(target, edited);
               try {
@@ -333,7 +351,7 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
       samples.sort((a, b) => a - b);
       const p95 = samples[18];
       if (p95 === undefined) throw new Error('The managed dispatch benchmark did not finish.');
-      observations.pairedDispatchAddedP95Ms = p95;
+      observations['pairedDispatchAddedP95Ms'] = p95;
       expect(wrap).toHaveBeenCalledTimes(24);
       expect(cleanup).toHaveBeenCalledTimes(24);
       expect(publishObserved).toHaveBeenCalledTimes(24);
@@ -355,12 +373,19 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
         dispatchMs = performance.now() - start;
         return value;
       });
-    if (scenario === 'before-launch') {
+    if (scenario === 'before-launch' || scenario === 'replacement-input-change') {
       await expect(result).rejects.toMatchObject({ reason: 'confinement_start_failed' });
       expect(publishObserved).not.toHaveBeenCalled();
-      await expect(lstat(output)).rejects.toMatchObject({ code: 'ENOENT' });
-      expect(await readFile(viewControl, 'utf8')).toBe(edited);
-      await writeFile(viewControl, original);
+      if (scenario === 'replacement-input-change') {
+        expect(await readFile(output, 'utf8')).toBe(edited);
+        expect(await readFile(target, 'utf8')).toBe(original);
+        await unlink(output);
+        await unlink(target);
+      } else {
+        await expect(lstat(output)).rejects.toMatchObject({ code: 'ENOENT' });
+        expect(await readFile(viewControl, 'utf8')).toBe(edited);
+        await writeFile(viewControl, original);
+      }
     } else {
       expect(
         await readOutputAfterResult(result, succeeds, output, device, fixture.expectedInput),

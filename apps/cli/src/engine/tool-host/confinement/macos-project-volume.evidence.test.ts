@@ -362,8 +362,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           await pin(join(checkout, 'input.txt'), false),
           await pin(join(view, 'input.txt'), false),
         ];
-        const [mountHandle, , viewHandle] = pins;
-        if (mountHandle === undefined || viewHandle === undefined)
+        const [mountHandle, checkoutHandle, viewHandle] = pins;
+        if (mountHandle === undefined || checkoutHandle === undefined || viewHandle === undefined)
           throw new Error('The fixture directories were not pinned.');
         const descriptorMount = () =>
           execFileSync(mountProbe, [], {
@@ -417,7 +417,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           await recheckAttachment();
           managedDispatch = await exerciseManagedDispatch({
             checkout,
+            checkoutHandle,
             view,
+            viewHandle,
             home,
             device: mountRoot.dev,
             expectedInput: fixtureInput,
