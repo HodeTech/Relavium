@@ -443,6 +443,12 @@ export interface TurnPolicyDeps {
    * route asked for it (the backstop). A REQUIRED key, so that a host that forgot it does not silently run `auto` unaccepted or silently never run it.
    */
   readonly autoAccepted: () => boolean;
+  /**
+   * Called when a decision found `auto` built into this policy but no longer accepted (the record went while a turn ran): the host moves the chat
+   * out of `auto` at once (footer, policy, Notes, the notice), so what a card says and what the footer shows agree. Idempotent for the host; absent
+   * for a host with nothing to move.
+   */
+  readonly onAutoLost?: () => void;
   /** The session once/always memory. */
   readonly cache: ApprovalCache;
   /**
@@ -1052,7 +1058,9 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
   return async (request, signal, live): Promise<ToolApprovalDecision> => {
     // The acceptance is read on every decision (ADR-0174 §3): a withdrawal, here or in another process, narrows the very next call of a running
     // turn, and an `auto` policy built before the acceptance was withdrawn decides as `ask` from then on.
-    const mode: ChatMode = builtMode === 'auto' && !deps.autoAccepted() ? 'ask' : builtMode;
+    const lost = builtMode === 'auto' && !deps.autoAccepted();
+    if (lost) deps.onAutoLost?.();
+    const mode: ChatMode = lost ? 'ask' : builtMode;
     const argv = commandArgv(request);
     let trace: DecisionTrace = {
       scope: 'once',
@@ -1063,13 +1071,15 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
     };
     let decision = await modeDecision(request, deps, trace, argv, signal, live);
     // Deciding a call can take a while (a command's grants, its confinement and its availability are looked up first). An approval `auto` gave
-    // without a card is therefore confirmed against the record once more: withdrawn meanwhile, the call is decided again as `ask`.
+    // without showing a card (a pass, or a remembered command) is therefore confirmed against the record once more: withdrawn meanwhile, the
+    // call is decided again as `ask`. An answer a person gave at a card is theirs and stands.
     if (
       trace.mode === 'auto' &&
-      trace.scope === 'auto_pass' &&
+      trace.shownAt === undefined &&
       decision.outcome === 'approve' &&
       !deps.autoAccepted()
     ) {
+      deps.onAutoLost?.();
       trace = { ...trace, scope: 'once', mode: 'ask', shownAt: undefined, answeredAt: undefined };
       decision = await modeDecision(request, deps, trace, argv, signal, live);
     }

@@ -10,12 +10,15 @@ import { existsSync } from 'node:fs';
 
 import { AUTO_RISKS_VERSION } from '@relavium/shared';
 
+import { ConfigError } from '../config/errors.js';
 import {
   ConfigRevisionChangedError,
   ConfigWriteRefusedError,
+  ConfigWriteSizeError,
   globalConfigPath,
   prepareAutoRisksAccepted,
   prepareAutoRisksWithdrawn,
+  RepositoryConfigTargetError,
 } from '../config/write.js';
 import {
   AUTO_RISKS_REFUSAL,
@@ -30,6 +33,17 @@ export type AutoRisksRuntime = Pick<
   'authority' | 'homeDir' | 'configPath' | 'configWriteDirectories'
 >;
 
+/** The closed reason a writer's failure is named by: never its message, which can carry a path. */
+function refusalOf(cause: unknown): string {
+  if (cause instanceof ConfigWriteRefusedError) return AUTO_RISKS_REFUSAL.symlink;
+  if (cause instanceof ConfigRevisionChangedError) return AUTO_RISKS_REFUSAL.changed;
+  if (cause instanceof RepositoryConfigTargetError) return AUTO_RISKS_REFUSAL.repository;
+  // The file this write started from could not be read or no longer parses (the size refusal is a write limit, not a read).
+  if (cause instanceof ConfigError && !(cause instanceof ConfigWriteSizeError))
+    return AUTO_RISKS_REFUSAL.unreadable;
+  return AUTO_RISKS_REFUSAL.failed;
+}
+
 /** Run one prepared write, and only once it is published say so to the live acceptance. A refusal names a CLOSED reason, never the writer's message (it can carry a path). */
 function publish(
   prepare: () => { readonly publish: () => { readonly durability: 'confirmed' | 'unconfirmed' } },
@@ -40,15 +54,7 @@ function publish(
     settled();
     return { kind: 'saved', durability: result.durability };
   } catch (cause) {
-    return {
-      kind: 'refused',
-      reason:
-        cause instanceof ConfigWriteRefusedError
-          ? AUTO_RISKS_REFUSAL.symlink
-          : cause instanceof ConfigRevisionChangedError
-            ? AUTO_RISKS_REFUSAL.changed
-            : AUTO_RISKS_REFUSAL.failed,
-    };
+    return { kind: 'refused', reason: refusalOf(cause) };
   }
 }
 

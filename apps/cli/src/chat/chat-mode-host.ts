@@ -66,6 +66,8 @@ export interface ChatModeEnv {
   readonly commandPaths: DisplayPathRoots | undefined;
   /** Where a note for the person goes (a Remember that could not be written). */
   readonly notify?: (message: string) => void;
+  /** Moves the chat out of `auto` when a decision finds the acceptance gone (see {@link TurnPolicyDeps.onAutoLost}). */
+  readonly onAutoLost?: () => void;
 }
 
 export interface MakeChatModeEnvOptions {
@@ -97,6 +99,8 @@ export interface MakeChatModeEnvOptions {
   readonly instructionFloor: TurnPolicyDeps['instructionFloor'];
   /** Where a note for the person goes (a Remember that could not be written). */
   readonly notify?: (message: string) => void;
+  /** Moves the chat out of `auto` when a decision finds the acceptance gone (see {@link TurnPolicyDeps.onAutoLost}). */
+  readonly onAutoLost?: () => void;
 }
 
 /** Build the session-scoped {@link ChatModeEnv} (pure — no policy is applied until {@link applyChatMode}). */
@@ -124,6 +128,7 @@ export function makeChatModeEnv(opts: MakeChatModeEnvOptions): ChatModeEnv {
     commandCwd: opts.workspaceDir,
     commandPaths: opts.commandPaths,
     ...(opts.notify === undefined ? {} : { notify: opts.notify }),
+    ...(opts.onAutoLost === undefined ? {} : { onAutoLost: opts.onAutoLost }),
     // fs_write is the only action class with a path; egress/process have none, so they are never "protected"
     // (auto approves them directly). A relative path resolves against the session workspace — the SAME anchor
     // the fs jail uses — so the classification matches what the fs layer would enforce.
@@ -158,11 +163,13 @@ export function applyChatMode(
   env: ChatModeEnv,
   requested: ChatMode,
   initial?: ChatModeSelection,
+  /** What the caller has just read of the acceptance: it is not read a second time (the footer and the policy then cannot disagree on it). */
+  acceptedNow?: boolean,
 ): void {
   const interactive = env.interactive && (env.startingModeAuthority?.interactive ?? true);
   // The backstop of ADR-0174 §3: whatever route asked for `auto`, without the operator's current acceptance the mode in force is `ask`. The
   // policy then built also decides as `ask`, so a route that forgot the check can never run `auto` unaccepted.
-  const accepted = requested !== 'auto' || env.autoAcceptance.reread();
+  const accepted = requested !== 'auto' || (acceptedNow ?? env.autoAcceptance.reread());
   const mode = interactive && accepted ? requested : 'ask';
   const selection =
     interactive && accepted && initial !== undefined
@@ -191,6 +198,7 @@ export function applyChatMode(
     commandPaths: env.commandPaths,
     instructionFloor: env.instructionFloor,
     ...(env.notify === undefined ? {} : { notify: env.notify }),
+    ...(env.onAutoLost === undefined ? {} : { onAutoLost: env.onAutoLost }),
     canAsk: interactive, // no TTY / no approver ⇒ the governed tools are hidden, as in plan
   });
   if (selection !== undefined && policy.confirm !== undefined)

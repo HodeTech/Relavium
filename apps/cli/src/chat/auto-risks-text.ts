@@ -6,7 +6,7 @@
  * test pins its hash beside {@link AUTO_RISKS_VERSION}: a change that widens what `auto` does without asking needs a new version, so everyone is asked
  * again; a change that only narrows updates the pin under the same version, recorded with the change (the reference's rule).
  *
- * A data module (ADR-0145 §10): no `ink`, no `react`, no Node built-in; the CLI's data-module fence covers it. The popup wraps the paragraphs to
+ * Written as a data module (ADR-0145 §10): no `ink`, no `react`, no Node built-in, only `@relavium/shared` (it is not on the fence's list). The popup wraps the paragraphs to
  * its width and draws a bullet with the surface language's glyph role; the words and their order are fixed here.
  */
 import { AUTO_RISKS_VERSION } from '@relavium/shared';
@@ -75,8 +75,12 @@ export const AUTO_ACTS_ON_ITS_OWN_NOTICE = 'auto mode · acts on its own; asks o
 /** What `Shift+Tab` and a typed or popup route say when `auto` is refused for want of the acceptance. */
 export const AUTO_NEEDS_ACCEPTANCE_NOTICE = 'auto needs your one-time acceptance first · /mode';
 
-/** What a chat in `auto` says when the acceptance was withdrawn (in `/settings` or by another process) and the chat moved to `ask`. */
-export const AUTO_WITHDRAWN_NOTICE = "Switched to ask mode: auto's risks were withdrawn · /mode";
+/**
+ * What a chat in `auto` says when the acceptance is no longer on record (withdrawn in `/settings` or by another process, or the file lost it) and
+ * the chat moved to `ask`. It says what the host KNOWS: a withdrawal, an emptied file and a file that vanished are not told apart.
+ */
+export const AUTO_WITHDRAWN_NOTICE =
+  "Switched to ask mode: auto's acceptance is no longer on record · /mode";
 
 /** What a chat in `auto` says when the record could not be read at all (not when it was withdrawn) and the chat moved to `ask`. */
 export const AUTO_UNREADABLE_NOTICE =
@@ -121,6 +125,10 @@ export function configNotWritableNext(file: string, reason?: string): string {
   if (reason === AUTO_RISKS_REFUSAL.symlink)
     return `${file} is a link: replace it with a regular file, or edit the file it points to by hand.`;
   if (reason === AUTO_RISKS_REFUSAL.changed) return `${file} changed while saving. Try again.`;
+  if (reason === AUTO_RISKS_REFUSAL.unreadable)
+    return `${file} could not be read: fix or remove it, then try again.`;
+  if (reason === AUTO_RISKS_REFUSAL.repository)
+    return `${file} belongs to this repository and is read-only here: use a file of your own with --config, or leave --config out.`;
   return `Try again, or check that ${file} is writable.`;
 }
 
@@ -136,7 +144,8 @@ export const AUTO_RISKS_WITHDRAWN_NOTICE = 'Withdrawn · chats in auto ask befor
  * The same, when the write was published but the directory sync could not be confirmed: a crash could bring the acceptance back, and the person is
  * told so. (The acceptance needs no such word: losing it is the safe direction.)
  */
-export const AUTO_RISKS_WITHDRAWN_UNCONFIRMED_NOTICE = `${AUTO_RISKS_WITHDRAWN_NOTICE} · not confirmed on disk`;
+export const AUTO_RISKS_WITHDRAWN_UNCONFIRMED_NOTICE =
+  'Withdrawn, not confirmed on disk · chats in auto ask';
 
 /** What a person hears when the acceptance was saved but `auto` could not be applied to the chat (the mode setter says why on the host's channel). */
 export const ACCEPTED_NOT_APPLIED_NOTICE = 'Accepted · auto was not applied · /mode to try again';
@@ -169,6 +178,8 @@ export type AutoRisksWriteResult =
 export const AUTO_RISKS_REFUSAL = Object.freeze({
   symlink: 'the config is a symbolic link',
   changed: 'the config changed while saving',
+  unreadable: 'the config could not be read',
+  repository: 'the config is a repository file',
   failed: 'the write failed',
 });
 
@@ -178,7 +189,7 @@ export const AUTO_RISKS_REFUSAL = Object.freeze({
  * short confirmation line answers. A REQUIRED member of the startup-default member, so a host that forgets it does not compile (fail closed).
  */
 export interface AutoRisksMember {
-  /** Whether the current version is accepted now (the live in-process value; no I/O). */
+  /** Whether the current version is accepted now: the record read again (one `stat` while the file is unchanged), so a popup never shows the opposite of the file. */
   readonly accepted: () => boolean;
   /** The version stored when the record was last read or written, or `undefined`. */
   readonly stored: () => number | undefined;

@@ -174,13 +174,13 @@ describe('publishing the acceptance', () => {
     },
   );
 
-  it('a config that cannot be parsed is refused as a failed write, untouched, and the live value stays as it was', () => {
+  it('a config that cannot be parsed is refused as unreadable, untouched, and the live value stays as it was', () => {
     const f = layout('[preferences\nthis is not toml');
     const acceptance = acceptanceOver(undefined, () => undefined);
     const runtime = runtimeOver(f, hookedAuthority(acceptance), f.configPath);
     expect(acceptAutoRisks(runtime, f.cwd)).toEqual({
       kind: 'refused',
-      reason: AUTO_RISKS_REFUSAL.failed,
+      reason: AUTO_RISKS_REFUSAL.unreadable,
     });
     expect(readFileSync(f.configPath, 'utf8')).toBe('[preferences\nthis is not toml');
     expect(acceptance.accepted()).toBe(false);
@@ -258,7 +258,7 @@ describe('a repository layer as the target', () => {
     const { f, layer, runtime } = repositoryLayer(held);
     expect(acceptAutoRisks(runtime, f.cwd)).toEqual({
       kind: 'refused',
-      reason: AUTO_RISKS_REFUSAL.failed,
+      reason: AUTO_RISKS_REFUSAL.repository,
     });
     expect(readFileSync(layer, 'utf8')).toBe(held);
     expect(runtime.authority.acceptance.accepted()).toBe(false);
@@ -269,7 +269,7 @@ describe('a repository layer as the target', () => {
     const { f, layer, runtime } = repositoryLayer(held);
     expect(withdrawAutoRisks(runtime, f.cwd)).toEqual({
       kind: 'refused',
-      reason: AUTO_RISKS_REFUSAL.failed,
+      reason: AUTO_RISKS_REFUSAL.repository,
     });
     expect(readFileSync(layer, 'utf8')).toBe(held);
   });

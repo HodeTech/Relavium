@@ -5,9 +5,10 @@ import { AUTO_RISKS_VERSION, isAutoRisksAccepted } from '@relavium/shared';
  * §3), shared by every host the invocation builds (the Home and each chat it opens, a reseat, a resume).
  *
  * The record is an operator preference in the global config, so a withdrawal can be made in another chat or another process. This holds the
- * value the `auto` arm reads on EVERY confirm call (a plain in-process boolean: no I/O on the decision path) and the one function that re-reads
- * the record: the host calls {@link AutoAcceptance.reread} before it hands the engine a turn's policy, so a withdrawal elsewhere narrows this
- * chat at its next turn. A read that fails is NOT accepted (fail closed). A command already running finishes; the disclosure says so.
+ * live value (a plain in-process boolean: {@link AutoAcceptance.accepted}) and the one function that re-reads the record
+ * ({@link AutoAcceptance.reread}: a stamp-cached read, so one `stat` while the file is unchanged). The `auto` arm asks `reread` before every
+ * decision and the host before every turn, so a withdrawal elsewhere reaches a running turn at its next governed action. A read that fails is
+ * NOT accepted (fail closed). A command already running finishes; the disclosure says so.
  */
 export interface AutoAcceptance {
   /** Whether the current build's text is accepted, as last read or recorded in this process. Never throws and never does I/O. */

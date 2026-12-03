@@ -2144,6 +2144,9 @@ export function createChatModeControl(
     decisionLog: opts.decisionLog,
     ...(built.verifyScripts === undefined ? {} : { verifyScripts: built.verifyScripts }),
     ...(built.fsPolicy === undefined ? {} : { fsPolicy: built.fsPolicy }),
+    onAutoLost: () => {
+      narrowAuto();
+    },
     prompt,
     // Remembered grants only mean something where a person can answer: a headless surface degrades `auto` to `ask` and refuses.
     ...(interactive && opts?.commandGrants !== undefined
@@ -2210,6 +2213,23 @@ export function createChatModeControl(
       ),
     );
   }
+  /**
+   * ADR-0174 §3: `auto` is in force only while the operator's acceptance stands. The record can be withdrawn in another chat or process, so the host
+   * re-reads it before every turn (a queued one included), when a popup reads the mode in force, and when a decision finds it gone, and narrows the
+   * chat out of `auto` here: footer, policy, Notes, the durable record (best effort, ADR-0148 §6) and one notice.
+   */
+  function narrowAuto(): void {
+    if (!interactive || store.getSnapshot().mode !== 'auto') return;
+    if (modeEnv.autoAcceptance.reread()) return;
+    opts.recordModeChange?.('auto', 'ask');
+    store.setMode('ask');
+    applyChatMode(modeEnv, 'ask');
+    opts.announce?.('', 'mode');
+    built.notes?.setMode('ask'); // Notes captured under `auto` read the mode too: a narrowing reaches them in the same breath
+    store.notice(
+      modeEnv.autoAcceptance.readFailed() ? AUTO_UNREADABLE_NOTICE : AUTO_WITHDRAWN_NOTICE,
+    );
+  }
   return {
     commandApprovals: modeEnv.cache,
     noteUndoWrite: () => {
@@ -2221,20 +2241,7 @@ export function createChatModeControl(
     onAbort: () => {
       built.session.abort(); // void-returning: block body so it never forwards abort()'s return value
     },
-    beforeTurn: () => {
-      // ADR-0174 §3: `auto` is in force only while the operator's acceptance stands. The record can be withdrawn in another chat or process, and
-      // the engine takes this chat's policy once per turn, so the host re-reads it before every turn (a queued one included) and narrows here.
-      if (!interactive || store.getSnapshot().mode !== 'auto') return;
-      if (modeEnv.autoAcceptance.reread()) return;
-      opts.recordModeChange?.('auto', 'ask'); // a narrowing: its record is best effort (ADR-0148 §6)
-      store.setMode('ask');
-      applyChatMode(modeEnv, 'ask');
-      opts.announce?.('', 'mode');
-      built.notes?.setMode('ask'); // Notes captured under `auto` read the mode too: a narrowing reaches them in the same breath
-      store.notice(
-        modeEnv.autoAcceptance.readFailed() ? AUTO_UNREADABLE_NOTICE : AUTO_WITHDRAWN_NOTICE,
-      );
-    },
+    beforeTurn: narrowAuto,
     onModeChange: (requested, via) => {
       // The engine takes the turn policy ONCE, when a turn starts, so a mode applied mid-turn cannot reach the turn
       // that is running: the footer would show `ask` while that turn's later writes were still approved without a
@@ -2274,7 +2281,8 @@ export function createChatModeControl(
         }
       }
       store.setMode(effective);
-      applyChatMode(modeEnv, effective);
+      // `auto` is only reached after the read above found it accepted: it is not read a second time, so the footer and the policy agree.
+      applyChatMode(modeEnv, effective, undefined, effective === 'auto' ? true : undefined);
       // Whatever started it (the popup, `Shift+Tab`, a typed `/mode auto`), a change into a mode that approves without a card says what it
       // does; the status line already shows the mode's name.
       if (changes) {
@@ -2454,7 +2462,7 @@ function workflowListFailureReason(shown: unknown): string {
  * to `save`, whose result the popup says on the host's channel.
  */
 function chatModeSettings(
-  control: Pick<ChatModeControl, 'onModeChange'>,
+  control: Pick<ChatModeControl, 'onModeChange' | 'beforeTurn'>,
   store: Pick<ChatStoreController, 'getSnapshot'>,
   save: ChatReplDeps['saveStartupDefault'],
   startup: ChatReplDeps['readStartupDefault'],
@@ -2465,7 +2473,11 @@ function chatModeSettings(
   if (save === undefined || autoRisks === undefined) return undefined;
   return {
     scope: 'chat',
-    current: () => store.getSnapshot().mode,
+    current: () => {
+      // A popup that reads the mode in force must not show `auto` for a chat whose acceptance went elsewhere since its last turn.
+      control.beforeTurn();
+      return store.getSnapshot().mode;
+    },
     undoAvailable,
     ...(confinement === undefined ? {} : { confinement }),
     apply: (mode) => control.onModeChange(mode),

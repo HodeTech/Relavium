@@ -234,7 +234,7 @@ File names are proposals; the design review may rename. `C/` is `apps/cli/src/`.
 | `C/engine/tool-host/process.ts`, `packages/core/src/tools/types.ts` (`CommandDisposition`), `C/confinement/state.ts`, `C/chat/doctor.ts`, `C/popups/permissions-popup.ts`, `C/chat/mode-effects.ts` | a new `CommandDisposition` field (`onConfinedRefused: 'run_unconfined'`) and one catch of `confinement_start_failed` in the process dispatch that reruns the same call through the release path with one notice; `CONFINEMENT_TRAILER` (process.ts:135) stays the one home of the trailer text, appended on every non-zero confined exit; the unverified-outcome path returns `ambiguous`; the offer callbacks leave production wiring; the `Confinement` texts keep `unavailable (<reason>)` visible and say `Verify commands run confined` where it is true, and drop `auto asks` (3.2, 3.9; the existing strings are in `chat.ts` 2130-2143 and 2222, `permissions-popup.ts` 393 and `confinementDetail`) |
 | `C/popups/mode-popup.ts`, `settings-session.ts`, `mode-confirm.ts`, `mode-home.ts` | the `Risks` step (a report, `chordOnDemand`, the `undo-session.ts` pattern) before `auto` applies or is saved. Today the chat's `Enter` closes the popup before it applies and `[s]` hands off after the list closed, so the popup must stay open through `Risks` |
 | `C/config/write.ts`, `C/config/load.ts`, `packages/shared/src/config.ts` | `prepareAutoRisksAccepted(version)` and its withdrawal (`preparePreferenceRestore` iterates every registry row, so both keys need restore handling); the command-time-limit key rides the generic `count` path (no `prepareCommandTimeout`); the strict loads read both keys, and `projectOperatorPreference` (load.ts) is the existing operator-only precedent |
-| `C/config/operator-settings.ts`, `C/popups/operator-settings-session.ts` (the other session's files: touched only after its owner is told) | the two registry rows: a `count` row for the time limit and a new action-only row kind for the read and withdrawal (the registry offers only `toggle`, `count` and `choice`, and a toggle could write the acceptance); `settingValueFits`, `settingEffect` and the registry-coverage test classify both keys; `EditableFields.preferences` gains both |
+| `C/config/operator-settings.ts`, `C/popups/operator-settings-session.ts` (the other session's files: touched only after its owner is told) | the two registry rows: a `count` row for the time limit and a port-owned row for the read and withdrawal, appended to the Models & permissions section (the registry offers only `toggle`, `count` and `choice`, and a toggle could write the acceptance: built as `autoRisksRow` in `popups/auto-risks-settings.ts`, with no registry kind); `settingValueFits`, `settingEffect` and the registry-coverage test classify both keys; `EditableFields.preferences` gains both |
 | `C/popups/permissions-popup.ts` | the `auto: risks …` line; the Remembered section and its texts removed (OD-U9-38) |
 | the command-grants store and every Remember reader and writer: `C/permissions/command-grants.ts`, `chat-permissions.ts`, `write-marks.ts`; in `chat.ts` `openCommandGrants`, `commandGrants`/`undoPublication`, `touchFile` and the `setMode` slash path; `chat-store.ts`; `tool-review-card.ts`, `tool-review-model.ts`, `tool-review-view.tsx`; `command-facts.ts`; `repl-commands.ts`; `home/drive-home.tsx` and `home-controller.ts`; `legend.golden.json` and its recorders; `packages/core` `beginMutation` where it has no other reader | retired with Remember (3.9, OD-U9-38); `approval-why.ts`, `mode-effects.ts` and `packages/db/src/approval-decision-store.ts` read the retired codes too |
 | `C/render/tui/chat-store.ts` | the ordinary command row stays; a timed-out row; `· reviewed` |
@@ -338,7 +338,7 @@ read by `approval-why.ts` (`APPROVAL_WHY`), `mode-effects.ts` and `packages/db/s
   turn, so the host, before the engine takes a turn's policy (a queued turn included), re-reads this one
   key from the global configuration, and on a mismatch calls `store.setMode('ask')`, rebuilds the policy
   and shows `Switched to ask mode: auto's risks were withdrawn · /mode`. A read that fails is treated as
-  not accepted (fail closed). The read is cached by file mtime. A turn already running finishes, which
+  not accepted (fail closed). The read is cached by the file's stamp (`dev:ino:size:mtime:ctime`) and asked again before every decision (one `stat` while the file is unchanged). A command already running finishes, which
   the disclosure says.
 - **The routes.**
 
@@ -364,7 +364,7 @@ read by `approval-why.ts` (`APPROVAL_WHY`), `mode-effects.ts` and `packages/db/s
   keep its comments or ordering (`rewriteNeeded`, config/write.ts:656). The write uses the closed setter
   through `preparePreferenceWrite` with its rewrite disclosure and is published before the mode applies;
   a failed write applies nothing and names its closed reason.
-- **Withdrawal.** The `/settings` row (a new action-only row kind: `Enter read` shows the text read-only
+- **Withdrawal.** The `/settings` row (a port-owned row, not a registry kind: `Enter read` shows the text read-only
   with its version, `[d] withdraw` removes the key through the same writer; it can never write the
   acceptance). The withdrawing chat updates its live value at once and is switched with
   `onModeChange('ask')` (a narrowing, always applied); `onModeChange` refuses changes during a turn, so
@@ -778,7 +778,7 @@ unreachable:
 | A8 | A returned protected-write refusal becomes a probe | the new first check reads the lexical views only (no `lstat`), as the read side; every later check, including those on resolved paths, stays fatal | none known |
 | A9 | A skipped nested instruction file leaves the model misinformed | one notice; the sheet after the turn | the turn runs without that guidance |
 | A10 | Stale acceptance after a policy change | the version and the pinned hashes of the text and the stop tables; a widening needs a new version | a narrowing keeps the version, by design |
-| A11 | A withdrawal in one chat leaves another chat acting | the chat it was made from narrows at once; every other `auto` chat re-reads the key before each turn | a turn already running finishes |
+| A11 | A withdrawal in one chat leaves another chat acting | the chat it was made from narrows at once; every other `auto` chat re-reads the key before each decision and moves out of `auto` at once | a command already running finishes |
 | A12 | The registry exception for a timed-out command widens what returns after effect admission | one closed outcome kind raised only by the chat's process host, journaled `ambiguous`, never replayed | none known |
 | A13 | Confinement is read as a promise for every command in `auto` | only verify commands, only where a profile is active, and the disclosure does not claim it | a verify command runs project code; confinement bounds its network and writes, not what it reads |
 | A15 | A wrapper or launcher hides a stop (`env CI=1 npm publish`, `npx some-tool`, `timeout 5 git push --force`) | the unwrapping grammar of 3.3 before the tables; an unfinishable form is disclosed | a wrapper outside the closed set, or one the grammar cannot finish, is classified by its outer program only |
@@ -802,7 +802,7 @@ frame, parser, post-verdict re-check, engine entry and cost; the store rules.
 | Item | Bound |
 |---|---|
 | `stop` computation | pure, no I/O, within the classifier's existing budget; measured on the classifier corpus |
-| The acceptance read | inside the existing strict config load at session build; while in `auto`, one read of the global configuration before each turn's policy (a small file, bounded; measured on the U1 harness) |
+| The acceptance read | inside the existing strict config load at session build; while in `auto`, one stamp check of the global configuration before each decision and each turn (a re-parse only when the file changed; bounded; measured on the U1 harness) |
 | The `auto` paragraph | about 80 tokens per `auto` turn, after the cached prefix (ADR-0150) |
 | The reviewer | ADR-0158 §10's targets; the harness records them |
 

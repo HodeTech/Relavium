@@ -4,9 +4,9 @@
  * current text is accepted) opens a short confirmation line answered by `Ctrl+Y` through the host's chord guard, which removes the key through the
  * closed setter. **The row can never write the acceptance**: its only write is the withdrawal.
  *
- * What the withdrawal does: the live value of this process narrows at once (the `auto` arm reads it on every confirm call), the chat in front is
- * moved to `ask` now, and every other chat in `auto`, in this process or another, re-reads the key before its next turn. A command already
- * running finishes.
+ * What the withdrawal does: the live value of this process narrows at once, the chat in front (a standalone chat; the bare Home has none) is
+ * moved to `ask` now, and every other chat in `auto`, in this process or another, asks the record again before its next decision and leaves `auto`
+ * then. A command already running finishes.
  */
 
 import {
@@ -111,7 +111,7 @@ export interface AutoRisksWithdrawal {
 export function openAutoRisksWithdrawal(request: AutoRisksWithdrawal): PopupOpenResult {
   const { port } = request;
   let withdrawing = false;
-  let saved = false;
+  let savedNotice: string | undefined;
   return request.parent.openChild(
     {
       id: 'auto-risks-withdraw',
@@ -153,23 +153,26 @@ export function openAutoRisksWithdrawal(request: AutoRisksWithdrawal): PopupOpen
               return Promise.resolve();
             }
             // The record is gone from here on. What follows is the host's own business and must never turn into "not changed" if it faults.
-            saved = true;
-            // The chat in front narrows now; the others before their next action. The parent reads its rows again, then the popups close.
-            port.afterWithdrawn?.();
-            request.settled();
-            context.close();
-            request.announce(
+            savedNotice =
               result.durability === 'unconfirmed'
                 ? AUTO_RISKS_WITHDRAWN_UNCONFIRMED_NOTICE
-                : AUTO_RISKS_WITHDRAWN_NOTICE,
-            );
+                : AUTO_RISKS_WITHDRAWN_NOTICE;
+            // The parent reads its rows again and the popup closes (whatever the read does); then the chat in front narrows, and the others
+            // do before their next action.
+            try {
+              request.settled();
+            } finally {
+              context.close();
+            }
+            port.afterWithdrawn?.();
+            request.announce(savedNotice);
             return Promise.resolve();
           },
           () => {
             withdrawing = false;
-            if (saved) {
+            if (savedNotice !== undefined) {
               // A fault AFTER the write (the parent's rows, the host's channel): the record was withdrawn, and the person is told that.
-              request.announce(AUTO_RISKS_WITHDRAWN_NOTICE);
+              request.announce(savedNotice);
               return;
             }
             context.setContent(0, {

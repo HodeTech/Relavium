@@ -47,7 +47,7 @@ export function createOperatorSettingsPort(
   cwd: string,
   global: Pick<GlobalOptions, 'configPath' | 'noAltScreen' | 'noMouse'>,
   assertAdmitting: () => void,
-  /** The chat in front moves out of `auto` now when the acceptance is withdrawn (its per-turn step); other chats follow at their next turn. */
+  /** The chat in front moves out of `auto` now when the acceptance is withdrawn (its per-turn step); other chats follow before their next action. */
   afterWithdrawn?: () => void,
 ): OperatorSettingsPort {
   const observer = startingModeConfigObserver(runtime.authority);

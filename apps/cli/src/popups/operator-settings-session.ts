@@ -506,6 +506,10 @@ export function openOperatorSettings(
             ...row,
             label: `Models & permissions / ${row.label}`,
             enterVerb: 'go to setting',
+            // The withdrawal belongs to the section's own list: a search result opens its row, it does not act on it.
+            controls: (row.controls ?? []).filter(
+              (control) => control.key !== AUTO_RISKS_WITHDRAW_KEY,
+            ),
           })),
         ...(atHome
           ? [
@@ -934,7 +938,14 @@ export function openOperatorSettings(
           else if (
             key === AUTO_RISKS_WITHDRAW_KEY &&
             selected?.id === AUTO_RISKS_ROW_ID &&
-            port.autoRisks?.accepted() === true
+            port.autoRisks !== undefined &&
+            !port.autoRisks.accepted()
+          )
+            read(context); // the record went since the list was drawn (elsewhere): draw the list as it is now, rather than do nothing
+          else if (
+            key === AUTO_RISKS_WITHDRAW_KEY &&
+            selected?.id === AUTO_RISKS_ROW_ID &&
+            port.autoRisks !== undefined
           )
             openAutoRisksWithdrawal({
               parent: context,

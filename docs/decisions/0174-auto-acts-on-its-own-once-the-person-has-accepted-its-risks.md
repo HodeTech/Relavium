@@ -355,3 +355,15 @@ grants file. Pin the disclosure text and the stop tables to their version, the m
 sentence through the built-in prompt recognition list, and the reason table. A separate security
 sitting covers the hard-stop tables, the acceptance record, the one-shot surface, the registry
 exception and the reviewer's new domain.
+
+## Amendments — 2026-12-03 (unit 9, step 1 review)
+
+- **§3 Withdrawal: the record is asked before every decision.** Every other chat in `auto`, in this process or another, asks the record again before each
+  decision of a turn that is running, not only at the start of the next turn: the host answers it from a read that one `stat` confirms unchanged. A
+  withdrawal made elsewhere therefore reaches a running turn at its next governed action, and an approval `auto` gave without showing a card is
+  confirmed once more after a decision that took a while (a call being decided when the record went is decided again as `ask`). The chat then moves
+  out of `auto` at once (footer, policy, Notes), not only at its next turn. A command already running finishes.
+- **§3 A configured `auto` start without the acceptance** does not revoke the startup preference: the start becomes `auto` again once the acceptance is
+  given, and the Home offers `review risks` for an unaccepted startup default of `auto`.
+- **Residual named.** The config writer has no cross-process lock ([ADR-0172](0172-settings-edits-operator-preferences-one-row-at-a-time.md)); another process's
+  preference write that read the file just before a withdrawal can put the key back in the instant between its last check and its rename.
