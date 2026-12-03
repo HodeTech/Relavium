@@ -57,6 +57,7 @@ import { createActiveContextStore, createApprovalDecisionStore } from '@relavium
 import { batchApprovalDecisions } from '../chat/approval-decision-log.js';
 import { catalogModel, type ProviderId } from '@relavium/llm';
 import {
+  AUTO_RISKS_VERSION,
   REASONING_EFFORTS,
   type AgentSessionRecord,
   type Memory,
@@ -282,6 +283,10 @@ export interface ChatCommandArgs extends InstructionFlags {
   readonly model?: string;
   readonly provider?: ProviderId;
   readonly print?: string;
+  /** `--mode` of a one-shot run (ADR-0174 §3.5): absent or `ask` is the read-only turn; `auto` acts on its own with every hard stop refused. */
+  readonly mode?: 'ask' | 'auto';
+  /** `--accept-auto-risks <n>`: this build's version, acknowledged for this run only. Never written. */
+  readonly acceptAutoRisks?: number;
 }
 
 /**
@@ -935,6 +940,23 @@ export function chatCommand(args: ChatCommandArgs, deps: ChatCommandDeps): Promi
   return ownership.execute(() => chatCommandBody(args, deps, ownership));
 }
 
+/** What a one-shot `--mode auto` run says when the operator's acceptance is missing: a usage error, exit 2, before anything starts. */
+export const AUTO_ONE_SHOT_NEEDS_ACCEPTANCE = `chat: --mode auto needs your acceptance: run relavium, open /mode and choose auto, or pass --accept-auto-risks ${String(AUTO_RISKS_VERSION)} for this run.`;
+
+/** The one notice of a run that carried the flag: the acceptance is this run's argument, and nothing was saved. */
+export const AUTO_ONE_SHOT_FLAG_NOTICE = `auto risks (version ${String(AUTO_RISKS_VERSION)}) accepted for this run by --accept-auto-risks.`;
+
+function admitUnattendedAuto(
+  startingModes: StartingModeRuntime,
+  args: ChatCommandArgs,
+  deps: ChatCommandDeps,
+): void {
+  if (!startingModes.authority.acceptance.reread())
+    throw new CliError('invalid_invocation', AUTO_ONE_SHOT_NEEDS_ACCEPTANCE);
+  if (args.acceptAutoRisks !== undefined && deps.global.verbosity !== 'quiet')
+    deps.io.writeErr(`${AUTO_ONE_SHOT_FLAG_NOTICE}\n`);
+}
+
 async function chatCommandBody(
   args: ChatCommandArgs,
   deps: ChatCommandDeps,
@@ -962,7 +984,15 @@ async function chatCommandBody(
   const { projectConfigDir, homeDir } = loadedConfig;
   const candidates = entryModelCandidates(args, homeDir, deps.invocation);
   let { config } = loadedConfig;
-  const startingModes = createStartingModeRuntime(loadedConfig, interactive);
+  // A one-shot `--mode auto` run is admitted here, before any key is read, session opened or model asked (ADR-0174 §3.5): the operator's current
+  // acceptance, or this run's own `--accept-auto-risks`. It writes nothing.
+  const unattendedAuto = printing && args.mode === 'auto';
+  const startingModes = createStartingModeRuntime(
+    loadedConfig,
+    interactive,
+    unattendedAuto ? { acceptedByFlag: args.acceptAutoRisks !== undefined } : undefined,
+  );
+  if (unattendedAuto) admitUnattendedAuto(startingModes, args, deps);
   const consentGate = createConsentGate({
     io: deps.io,
     global: deps.global,
@@ -2153,9 +2183,20 @@ export function createChatModeControl(
   // §3.6). The session asks the store, so a narrowing out of `auto` or a mode change between turns is read as it stands.
   built.instructions?.setDeferNested(() => store.getSnapshot().mode === 'auto');
   const refuseWhileRunning = refuseModeChangeWhileRunning(store, opts.announce);
-  const initialMode = interactive ? (built.startingMode?.mode ?? store.getSnapshot().mode) : 'ask';
+  // A one-shot `--mode auto` run has no person and is still `auto` (ADR-0174 §3.5): its authority says so, and it starts in `auto` with the
+  // authority's own explicit selection. Every other non-interactive start is `ask`.
+  const unattendedAuto = !interactive && built.startingMode?.authority.unattendedAuto === true;
+  const initialMode = interactive
+    ? (built.startingMode?.mode ?? store.getSnapshot().mode)
+    : unattendedAuto
+      ? 'auto'
+      : 'ask';
   store.setMode(initialMode);
-  applyChatMode(modeEnv, initialMode, interactive ? built.startingMode : undefined);
+  applyChatMode(
+    modeEnv,
+    initialMode,
+    interactive || unattendedAuto ? built.startingMode : undefined,
+  );
   // A configured `auto` start without the operator's current acceptance began in `ask` (ADR-0174 §3): one notice says why, never a refusal.
   if (interactive && built.startingMode?.acceptanceNotice !== undefined)
     store.notice(built.startingMode.acceptanceNotice);

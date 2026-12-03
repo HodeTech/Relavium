@@ -96,6 +96,12 @@ const cases: readonly Case[] = [
     positionals: [],
     options: { model: 'm', provider: 'anthropic', print: '-' },
   },
+  {
+    id: 'chat',
+    argv: ['chat', '-p', 'task', '--mode', 'auto', '--accept-auto-risks', '1'],
+    positionals: [],
+    options: { print: 'task', mode: 'auto', acceptAutoRisks: '1' },
+  },
   { id: 'chat-resume', argv: ['chat-resume', 's1'], positionals: ['s1'], options: {} },
   {
     id: 'chat-resume',

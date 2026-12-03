@@ -21,3 +21,23 @@ export const APPROVAL_WHY = {
 } as const;
 
 export type ApprovalWhy = keyof typeof APPROVAL_WHY;
+
+/**
+ * What the model reads of an action a run with no person refused (ADR-0174 §3.5): one fixed phrase per stop, a protected path and an instruction file.
+ * Nothing of the target reaches it. A reason that is not listed is not a stop, and its refusal keeps the one fixed text.
+ */
+export const UNATTENDED_STOP_WORDS = {
+  protected_path: 'names a secret file',
+  instruction_file: APPROVAL_WHY.instruction_file,
+  stop_privilege: APPROVAL_WHY.stop_privilege,
+  stop_remote: APPROVAL_WHY.stop_remote,
+  stop_outside: APPROVAL_WHY.stop_outside,
+  stop_discard: APPROVAL_WHY.stop_discard,
+} as const satisfies Partial<Record<ApprovalWhy, string>>;
+
+/** The stop's words for `why`, or `undefined` when `why` is not a stop. */
+export function unattendedStopWords(why: ApprovalWhy): string | undefined {
+  return Object.hasOwn(UNATTENDED_STOP_WORDS, why)
+    ? UNATTENDED_STOP_WORDS[why as keyof typeof UNATTENDED_STOP_WORDS]
+    : undefined;
+}

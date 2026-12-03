@@ -46,6 +46,8 @@ export function denialResultText(
   denialClass: ToolDenialClass,
   explanation: string | undefined,
   steer?: 'file_ops_use_typed_tools',
+  /** A run with no person that refused an action it names (ADR-0174 §3.5): the `unavailable` text then carries the host's fixed reason. */
+  unattendedStop?: boolean,
 ): string {
   const detail = boundedExplanation(explanation);
   switch (denialClass) {
@@ -65,7 +67,9 @@ export function denialResultText(
       );
     case 'unavailable':
       return (
-        'No one is available to approve this action in this session, so it was not run. ' +
+        `No one is available to approve this action in this session${
+          unattendedStop === true && detail !== undefined ? ` (${detail})` : ''
+        }, so it was not run. ` +
         'Nothing was changed. Continue without it, or describe what you would have done.'
       );
   }

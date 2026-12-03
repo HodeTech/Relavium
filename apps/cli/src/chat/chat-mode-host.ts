@@ -226,12 +226,16 @@ export function applyChatMode(
   acceptedNow?: boolean,
 ): void {
   const interactive = env.interactive && (env.startingModeAuthority?.interactive ?? true);
+  // The one `auto` with no person: a one-shot `--mode auto` run, which the invocation's authority admitted (ADR-0174 §3.5). Every other
+  // non-interactive host takes the `ask` clamp below.
+  const unattended =
+    !interactive && requested === 'auto' && env.startingModeAuthority?.unattendedAuto === true;
   // The backstop of ADR-0174 §3: whatever route asked for `auto`, without the operator's current acceptance the mode in force is `ask`. The
   // policy then built also decides as `ask`, so a route that forgot the check can never run `auto` unaccepted.
   const accepted = requested !== 'auto' || (acceptedNow ?? env.autoAcceptance.reread());
-  const mode = interactive && accepted ? requested : 'ask';
+  const mode = (interactive || unattended) && accepted ? requested : 'ask';
   const selection =
-    interactive && accepted && initial !== undefined
+    (interactive || unattended) && accepted && initial !== undefined
       ? initial
       : env.startingModeAuthority?.explicit(mode);
   if (
@@ -267,6 +271,7 @@ export function applyChatMode(
     ...(env.notify === undefined ? {} : { notify: env.notify }),
     ...(env.onAutoLost === undefined ? {} : { onAutoLost: env.onAutoLost }),
     canAsk: interactive, // no TTY / no approver ⇒ the governed tools are hidden, as in plan
+    ...(unattended ? { unattendedAuto: true } : {}),
   });
   if (selection !== undefined && policy.confirm !== undefined)
     bindStartingModePolicy(policy.confirm, selection);

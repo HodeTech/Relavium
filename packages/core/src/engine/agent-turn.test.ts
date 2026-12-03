@@ -1331,6 +1331,30 @@ describe('runAgentTurn — tool loop', () => {
       expect(failedSummaries(params)[0]).toContain('No one is available to approve this action');
     });
 
+    it('names the stop in the text of a run with no person that refused one, and in no other unavailable refusal', async () => {
+      const refuse = (detail: { readonly unattendedStop?: boolean }) =>
+        stubRegistry(() => {
+          throw new ToolDeniedByUserError('echo', 'user_rejected', 'denied', {
+            denialClass: 'unavailable',
+            explanation: 'it changes things outside this project',
+            ...detail,
+          });
+        });
+      const run = async (detail: { readonly unattendedStop?: boolean }): Promise<string> => {
+        const provider = scriptedProvider('anthropic', [
+          toolUseTurn('c1'),
+          [{ type: 'text_delta', text: 'continuing without it' }, STOP()],
+        ]);
+        const params = baseParams(provider, { registry: refuse(detail), limits: chatLimits });
+        await runAgentTurn(params);
+        return failedSummaries(params)[0] ?? '';
+      };
+      expect(await run({ unattendedStop: true })).toContain(
+        'in this session (it changes things outside this project), so it was not run.',
+      );
+      expect(await run({})).not.toContain('outside this project');
+    });
+
     it('stays FATAL without recoverToolFailures (a workflow node fails fast on a denial)', async () => {
       const registry = stubRegistry(() => {
         throw new ToolDeniedByUserError('echo', 'user_rejected', 'tool `echo` denied by the user');

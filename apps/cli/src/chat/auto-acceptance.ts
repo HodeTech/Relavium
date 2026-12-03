@@ -74,6 +74,21 @@ export function createAutoAcceptance(options: AutoAcceptanceOptions): AutoAccept
   });
 }
 
+/**
+ * The acceptance of ONE one-shot run that carried `--accept-auto-risks <this build's version>` (ADR-0174 §3.5, OD-U9-36): it is the run's own
+ * argument, so it holds for the run whatever the operator's file says before or after, it is never read from or written to a file, and it
+ * names this build's version. A run without the flag uses the operator's record ({@link createAutoAcceptance}), read live.
+ */
+export const ACCEPTED_FOR_THIS_RUN: AutoAcceptance = Object.freeze({
+  accepted: () => true,
+  stored: () => AUTO_RISKS_VERSION,
+  reread: () => true,
+  readFailed: () => false,
+  observe: () => undefined,
+  recordAccepted: () => undefined,
+  recordWithdrawn: () => undefined,
+});
+
 /** An acceptance that never accepts: the hosts that cannot ask a person (a plain or `--json` chat, `agent run`) and a test that does not exercise `auto`. */
 export const AUTO_NEVER_ACCEPTED: AutoAcceptance = Object.freeze({
   accepted: () => false,

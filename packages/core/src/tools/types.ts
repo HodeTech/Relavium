@@ -703,6 +703,12 @@ export type ToolApprovalDecision =
        */
       readonly denialClass?: ToolDenialClass;
       readonly steer?: 'file_ops_use_typed_tools';
+      /**
+       * The host has no person to answer in this run (`denialClass` is `unavailable`) and the refusal is of an action it names, with
+       * {@link reason} as its fixed words (a hard stop, a protected path, an instruction file: ADR-0174 §3.5). Only then does the model's
+       * text carry the reason; every other `unavailable` refusal keeps the one fixed text.
+       */
+      readonly unattendedStop?: true;
     };
 
 /** The closed set of refusals an approval hook can report ([ADR-0117](../../../../docs/decisions/0117-a-denied-tool-call-returns-to-the-model.md)). */

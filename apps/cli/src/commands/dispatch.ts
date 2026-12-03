@@ -28,6 +28,8 @@ import { persistCatalogToDb, syncCatalogFromDb } from '../engine/catalog-metadat
 import { CliError, toCliError } from '../process/errors.js';
 import { assertInstructionFlags, type InstructionFlags } from '../instructions/options.js';
 import { type ExitCode } from '../process/exit-codes.js';
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
+import { autoRisksCanonicalText } from '../chat/auto-risks-text.js';
 import { entryProvider } from './chat-entry-model.js';
 import { EMPTY_PRINT_PROMPT } from './chat-print.js';
 import type { CliIo } from '../process/io.js';
@@ -173,13 +175,51 @@ export function buildChatArgs(input: CommandInput): ChatCommandArgs {
     throw new CliError('invalid_invocation', 'chat: --print cannot be combined with --continue.');
   if (model === '') throw new CliError('invalid_invocation', 'chat: --model needs a model id.');
   if (print?.trim() === '') throw new CliError('invalid_invocation', EMPTY_PRINT_PROMPT);
+  const oneShotMode = oneShotModeArgs(input, print !== undefined);
   return {
     agent,
     ...(model === undefined ? {} : { model }),
     ...(provider === undefined ? {} : { provider: entryProvider(provider) }),
     ...(print === undefined ? {} : { print }),
+    ...oneShotMode,
     ...instructionFlags(input),
   };
+}
+
+/**
+ * `--mode` and `--accept-auto-risks` of a one-shot run (ADR-0174 §3.5): shape only. Whether the acceptance is on record is decided by the
+ * command, before any session starts, because it reads the operator's file.
+ */
+function oneShotModeArgs(
+  input: CommandInput,
+  printing: boolean,
+): Pick<ChatCommandArgs, 'mode' | 'acceptAutoRisks'> {
+  const mode = optString(input.options['mode']);
+  const accept = optString(input.options['acceptAutoRisks']);
+  if (mode === undefined && accept === undefined) return {};
+  if (mode !== undefined && !printing)
+    throw new CliError('invalid_invocation', 'chat: --mode is only for one-shot runs (-p).');
+  if (mode !== undefined && mode !== 'ask' && mode !== 'auto')
+    throw new CliError('invalid_invocation', 'chat: --mode takes ask or auto.');
+  if (accept !== undefined && (!printing || mode !== 'auto'))
+    throw new CliError(
+      'invalid_invocation',
+      'chat: --accept-auto-risks is only for a one-shot run with --mode auto.',
+    );
+  const version = accept === undefined ? undefined : acceptedVersionOf(accept);
+  return {
+    ...(mode === undefined ? {} : { mode }),
+    ...(version === undefined ? {} : { acceptAutoRisks: version }),
+  };
+}
+
+/** The number of `--accept-auto-risks <n>`: it must be this build's version, else the usage error that names it and prints the text. */
+function acceptedVersionOf(raw: string): number {
+  if (/^[1-9][0-9]*$/u.test(raw) && Number(raw) === AUTO_RISKS_VERSION) return AUTO_RISKS_VERSION;
+  throw new CliError(
+    'invalid_invocation',
+    `chat: auto's risks are version ${String(AUTO_RISKS_VERSION)}; read them below and pass --accept-auto-risks ${String(AUTO_RISKS_VERSION)} to accept them for this run.\n${autoRisksCanonicalText()}`,
+  );
 }
 
 function instructionFlags(input: CommandInput): InstructionFlags {

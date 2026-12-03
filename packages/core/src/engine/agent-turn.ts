@@ -501,7 +501,7 @@ function commandStoppedText(err: ToolCommandStoppedError): string {
 /** The fixed model-facing text for a refusal that returns to the model (ADR-0117 §2–§3). */
 function deniedResultText(err: ToolDeniedByUserError): string {
   if (err.repeated) return REPEATED_DENIAL_TEXT;
-  return denialResultText(err.denialClass, err.explanation, err.steer);
+  return denialResultText(err.denialClass, err.explanation, err.steer, err.unattendedStop);
 }
 
 /**

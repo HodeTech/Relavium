@@ -1141,6 +1141,10 @@ async function confirmDispatch(
     throw new ToolDeniedByUserError(def.id, 'user_rejected', `tool \`${def.id}\` denied${why}`, {
       denialClass: decision.denialClass ?? 'user',
       ...(decision.steer === 'file_ops_use_typed_tools' ? { steer: decision.steer } : {}),
+      // Only an `unavailable` refusal can name a stop for a run with no person (ADR-0174 §3.5); any other class ignores the flag.
+      ...(decision.unattendedStop === true && decision.denialClass === 'unavailable'
+        ? { unattendedStop: true }
+        : {}),
       ...(decision.reason !== undefined && decision.reason.length > 0
         ? { explanation: decision.reason }
         : {}),

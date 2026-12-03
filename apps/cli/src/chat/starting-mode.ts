@@ -13,6 +13,7 @@ import type { ResolvedChatConfig } from '../config/resolve.js';
 import type { ConfigReadObserver } from '../config/write.js';
 import { CliError } from '../process/errors.js';
 import {
+  ACCEPTED_FOR_THIS_RUN,
   AUTO_NEVER_ACCEPTED,
   createAutoAcceptance,
   versionOf,
@@ -96,20 +97,31 @@ function cachedAcceptanceRead(path: string): () => unknown {
   };
 }
 
+/**
+ * A one-shot run started with `--mode auto` (ADR-0174 §3.5): no person answers, yet `auto` is the mode, by the run's own argument and the operator's
+ * acceptance. `acceptedByFlag` says the run carried `--accept-auto-risks <this build's version>`, which stands in for the record in this run only.
+ */
+export interface UnattendedAuto {
+  readonly acceptedByFlag: boolean;
+}
+
 /** Selected operator file and authority are pinned once for every host in an invocation. */
 export function createStartingModeRuntime(
   initial: LoadedConfig,
   interactive: boolean,
+  unattended?: UnattendedAuto,
 ): StartingModeRuntime {
-  const acceptance = createAutoAcceptance({
+  const stored = createAutoAcceptance({
     initial: initial.globalConfig?.preferences?.auto_risks_accepted,
     // The global operator file only: a repository layer can never carry the record (the strict schemas refuse it).
     read: cachedAcceptanceRead(initial.globalConfigPath),
   });
+  const acceptance = unattended?.acceptedByFlag === true ? ACCEPTED_FOR_THIS_RUN : stored;
   const authority = new StartingModeAuthority(
     interactive,
     startingModePreference(initial),
     acceptance,
+    unattended !== undefined,
   );
   const read = (cwd: string): LoadedConfig =>
     loadStartingModeConfig(authority, {
@@ -128,6 +140,9 @@ export function createStartingModeRuntime(
     resolve(cwd: string) {
       const loaded = read(cwd);
       const preference = startingModePreference(loaded);
+      // A one-shot `--mode auto` run: the run's own explicit choice, whatever `default_mode` says (a repository can never choose it).
+      if (authority.unattendedAuto)
+        return Object.freeze({ loaded, startingMode: authority.explicit('auto'), preference });
       // A configured `auto` start needs the operator's current acceptance (ADR-0174 §3): without it the chat starts in `ask` with one notice,
       // never a throw.
       const stored = loaded.globalConfig?.preferences?.auto_risks_accepted;
@@ -175,6 +190,8 @@ export class StartingModeAuthority {
   readonly interactive: boolean;
   /** The live acceptance of `auto`'s risks, shared by every host of this invocation (ADR-0174 §3). */
   readonly acceptance: AutoAcceptance;
+  /** A one-shot run started with `--mode auto`: not interactive, and still `auto` (ADR-0174 §3.5). Fixed for the invocation. */
+  readonly unattendedAuto: boolean;
   private autoAdmitted: boolean;
   private revision = 0;
 
@@ -182,9 +199,11 @@ export class StartingModeAuthority {
     interactive: boolean,
     initial: StartingModePreference,
     acceptance: AutoAcceptance = AUTO_NEVER_ACCEPTED,
+    unattendedAuto = false,
   ) {
     this.interactive = interactive;
     this.acceptance = acceptance;
+    this.unattendedAuto = !interactive && unattendedAuto;
     this.autoAdmitted =
       interactive &&
       initial.mode === 'auto' &&
@@ -250,7 +269,9 @@ export class StartingModeAuthority {
   }
 
   explicit(mode: ChatMode): ChatModeSelection {
-    return this.selection(this.interactive ? mode : 'ask', 'explicit');
+    // Without a person only the one-shot run's own `auto` is honoured; every other non-interactive choice is `ask`.
+    const honoured = this.interactive || (this.unattendedAuto && mode === 'auto');
+    return this.selection(honoured ? mode : 'ask', 'explicit');
   }
 
   private selection(mode: ChatMode, origin: ChatModeSelection['origin']): ChatModeSelection {

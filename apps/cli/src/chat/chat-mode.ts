@@ -31,7 +31,7 @@ import {
   type CommandStop,
 } from './command-classifier.js';
 import { MODE_EFFECT } from './mode-effects.js';
-import type { ApprovalWhy } from './approval-why.js';
+import { unattendedStopWords, type ApprovalWhy } from './approval-why.js';
 
 export { CHAT_MODES } from '@relavium/shared';
 export type { ChatMode } from '@relavium/shared';
@@ -121,6 +121,8 @@ export type ApprovalAnswer =
       readonly reason?: string;
       /** Why no one said yes — `user` (the default) or `unavailable` (no one can answer). See ADR-0117. */
       readonly denialClass?: ToolDenialClass;
+      /** A run with no person refused an action it names (a hard stop, a protected path, an instruction file): `reason` is its fixed words (ADR-0174 §3.5). */
+      readonly unattendedStop?: true;
     };
 
 /**
@@ -170,6 +172,11 @@ async function promptDecision(
   live: ToolApprovalLiveContext | undefined,
   facts?: CommandCardFacts,
 ): Promise<ApprovalAnswer> {
+  // A one-shot `auto` run has no card to show: what would have asked is refused, with the stop's own words for the model (ADR-0174 §3.5).
+  const words =
+    actsAlone(trace, deps) && deps.canAsk === false ? unattendedStopWords(why) : undefined;
+  if (words !== undefined)
+    return { outcome: 'reject', reason: words, denialClass: 'unavailable', unattendedStop: true };
   const answer = await deps.prompt(request, cacheable, signal, live, facts, {
     why,
     onShown: () => {
@@ -178,6 +185,11 @@ async function promptDecision(
   });
   if (trace.shownAt !== undefined) trace.answeredAt = performance.now();
   return answer;
+}
+
+/** Whether `auto` acts on its own for this decision: a person can answer, or this is a one-shot `--mode auto` run (ADR-0174 §3.5). */
+function actsAlone(trace: DecisionTrace, deps: TurnPolicyDeps): boolean {
+  return trace.mode === 'auto' && (deps.canAsk !== false || deps.unattendedAuto === true);
 }
 
 /** The reason row of a card no more specific fact explains. `auto` never reaches it with a person to ask: its cards name a stop, a protected path or an instruction file. */
@@ -383,6 +395,12 @@ export interface TurnPolicyDeps {
    */
   readonly canAsk?: boolean;
   /**
+   * A one-shot run started with `--mode auto` (ADR-0174 §3.5): no person can answer ({@link TurnPolicyDeps.canAsk} is `false`), yet the mode is
+   * `auto` by the run's own argument and the acceptance. `auto` then acts on its own and advertises every granted tool, and each action that would
+   * have reached a card (a hard stop, a protected path, an instruction file) is refused as `unavailable` with its fixed words, never asked.
+   */
+  readonly unattendedAuto?: boolean;
+  /**
    * Whether the operator has accepted the current text of `auto`'s risks (ADR-0174 §3), read LIVE: the policy is built once per mode change and
    * the engine takes it once per turn, so the `auto` arm asks this on every confirm call (the host answers it from the record, which one `stat`
    * confirms unchanged, so a withdrawal in another process reaches a running turn at its next governed call). `auto` without it is `ask`, whatever
@@ -443,15 +461,18 @@ export interface TurnPolicyDeps {
  */
 export function buildTurnPolicy(requested: ChatMode, deps: TurnPolicyDeps): SessionTurnPolicy {
   const canAsk = deps.canAsk !== false;
+  // The one case of `auto` with no one to ask: a one-shot `--mode auto` run (ADR-0174 §3.5).
+  const unattended = !canAsk && requested === 'auto' && deps.unattendedAuto === true;
   // Fail closed HERE, not only in the callers: with no one to answer a card, a mode that approves a governed
   // action without one (accept-edits, auto) is never honoured — it degrades to `ask`, which asks every time and so
-  // refuses through the non-interactive prompt. `plan` already refuses everything and stays as it is.
+  // refuses through the non-interactive prompt. `plan` already refuses everything and stays as it is. The one exception is the one-shot
+  // `auto` above, whose cards are refusals by construction.
   const mode: ChatMode =
-    (!canAsk && (requested === 'accept-edits' || requested === 'auto')) ||
+    (!canAsk && !unattended && (requested === 'accept-edits' || requested === 'auto')) ||
     (requested === 'auto' && !deps.autoAccepted())
       ? 'ask'
       : requested;
-  const advertise = advertiseFor(mode, deps.governed, canAsk);
+  const advertise = advertiseFor(mode, deps.governed, canAsk || (unattended && mode === 'auto'));
   const confirm = confirmFor(mode, deps);
   const live = deps.onToolLiveEvent === undefined ? {} : { onToolLiveEvent: deps.onToolLiveEvent };
   return advertise === undefined ? { confirm, ...live } : { advertise, confirm, ...live };
@@ -676,7 +697,7 @@ async function askAboutCommand(
   // A command with no pinned directory runs in the work root (never `''`): the card, the protected-path check and the stops read the same directory.
   const cwd = request.preparedCommand?.cwd ?? deps.commandCwd ?? deps.commandProject.workRoot;
   const instructionPath = deps.instructionFloor?.namesCommand(argv, cwd, signal) === true;
-  const actsOnItsOwn = trace.mode === 'auto' && deps.canAsk !== false;
+  const actsOnItsOwn = actsAlone(trace, deps);
   if (
     actsOnItsOwn &&
     !instructionPath &&
@@ -882,7 +903,7 @@ function modeDecision(
 
   // `auto` acts on its own once the person has accepted its risks: a file operation it was not stopped at runs, covered by undo or not (its
   // transcript row then says `not undoable`), and a delivered saved result runs too. Every other mode keeps its cards.
-  const actsOnItsOwn = trace.mode === 'auto' && deps.canAsk !== false;
+  const actsOnItsOwn = actsAlone(trace, deps);
   const savedResult = live?.preview.kind === 'saved-result';
   if (structural && !actsOnItsOwn) {
     if (savedResult) return askPerson(request, deps, trace, signal, live);
@@ -896,10 +917,8 @@ function modeDecision(
   const unprotectedWrite =
     request.action === 'fs_write' && deps.isProtectedTarget?.(request) !== true;
   if (
-    deps.canAsk !== false &&
-    ((trace.mode === 'accept-edits' && unprotectedWrite && !savedResult) ||
-      (actsOnItsOwn &&
-        (unprotectedWrite || request.action === 'egress' || request.action === 'os')))
+    (deps.canAsk !== false && trace.mode === 'accept-edits' && unprotectedWrite && !savedResult) ||
+    (actsOnItsOwn && (unprotectedWrite || request.action === 'egress' || request.action === 'os'))
   ) {
     trace.scope = 'auto_pass';
     return { outcome: 'approve' };
@@ -923,6 +942,7 @@ function toDecision(
       outcome: 'reject',
       ...(answer.reason === undefined ? {} : { reason: answer.reason }),
       ...(answer.denialClass === undefined ? {} : { denialClass: answer.denialClass }),
+      ...(answer.unattendedStop === true ? { unattendedStop: true as const } : {}),
     };
   }
   if (!allowAlwaysCache || answer.scope !== 'always') return { outcome: 'approve' };
