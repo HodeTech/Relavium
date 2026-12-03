@@ -11,6 +11,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -44,7 +45,7 @@ home.mkdir(mode=0o700, exist_ok=True)
 binary = base / "bin"
 binary.mkdir(mode=0o700, exist_ok=True)
 image = base / "cohort.sparseimage"
-report_path = base / "report.json"
+flip = int(os.environ.get("COHORT_FLIP", "0"))
 host_dev = root_stat.st_dev
 hdiutil = "/usr/bin/hdiutil"
 system = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LANG": "C", "TMPDIR": str(base)}
@@ -55,20 +56,58 @@ python = base / "python"
 corepack = base / "corepack"
 
 
-def run(args, cwd=base, env=system, check=True, timeout=45):
-    return subprocess.run(
-        [str(arg) for arg in args],
-        cwd=cwd,
-        env=env,
-        timeout=timeout,
-        capture_output=True,
-        check=check,
-    )
-
-
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+
+def signal_group(child, sig):
+    try:
+        os.killpg(child.pid, sig)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def drain_group(child):
+    deadline = time.monotonic() + 5
+    while signal_group(child, 0):
+        require(time.monotonic() < deadline, "The fixture command group did not exit.")
+        time.sleep(0.01)
+
+
+def run(args, cwd=base, env=system, check=True, timeout=45):
+    command = [str(arg) for arg in args]
+    with subprocess.Popen(
+        command,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    ) as child:
+        try:
+            stdout, stderr = child.communicate(timeout=timeout)
+        except BaseException:
+            signal_group(child, signal.SIGKILL)
+            child.communicate(timeout=5)
+            drain_group(child)
+            raise
+        if signal_group(child, signal.SIGKILL):
+            drain_group(child)
+            raise RuntimeError(f"Fixture command left a running child: {Path(command[0]).name}")
+        result = subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
+        if check:
+            result.check_returncode()
+        return result
+
+
+def stop(signum, _frame):
+    raise InterruptedError(f"Managed corpus interrupted by signal {signum}.")
+
+
+signal.signal(signal.SIGINT, stop)
+signal.signal(signal.SIGTERM, stop)
 
 
 go_program = shutil.which("go")
@@ -302,6 +341,7 @@ def attachment_entities(backing):
     now = image.lstat()
     require(
         stat.S_ISREG(now.st_mode)
+        and now.st_nlink == 1
         and (now.st_dev, now.st_ino, now.st_uid) == (backing.st_dev, backing.st_ino, backing.st_uid),
         "The backing image changed.",
     )
@@ -352,7 +392,7 @@ def checked_detach(backing):
     )
 
 
-def save(rows, metadata):
+def save(rows, metadata, report_path):
     with tempfile.NamedTemporaryFile(mode="w", dir=base, prefix=".report-", delete=False) as stage:
         json.dump({"details": metadata, "results": rows}, stage, indent=2)
     Path(stage.name).replace(report_path)
@@ -369,14 +409,18 @@ sdk = xcrun("--sdk", "macosx", "--show-sdk-path")
 clang = xcrun("--sdk", "macosx", "--find", "clang")
 choose_git = xcrun("--find", "git")
 choose_make = xcrun("--find", "make")
-assert choose_git.is_relative_to(developer) and choose_make.is_relative_to(developer)
+require(
+    choose_git.is_relative_to(developer) and choose_make.is_relative_to(developer),
+    "Expected selected developer Git and Make.",
+)
 checked = base / "checked"
 checked.mkdir(mode=0o700, exist_ok=True)
 if not (checked / "git").exists():
     shutil.copy2(choose_git, checked / "git")
-assert (
+require(
     hashlib.sha256(choose_git.read_bytes()).digest()
-    == hashlib.sha256((checked / "git").read_bytes()).digest()
+    == hashlib.sha256((checked / "git").read_bytes()).digest(),
+    "The disposable Git executable changed.",
 )
 for name, path in [
     ("node", node),
@@ -415,10 +459,14 @@ if not image.exists():
         ]
     )
 backing = image.lstat()
-if not stat.S_ISREG(backing.st_mode) or backing.st_uid != os.getuid() or backing.st_dev != host_dev:
+if (
+    not stat.S_ISREG(backing.st_mode)
+    or backing.st_uid != os.getuid()
+    or backing.st_dev != host_dev
+    or backing.st_nlink != 1
+):
     raise RuntimeError("The disposable backing image identity is not local.")
-rows = []
-meta = {
+metadata = {
     "architecture": os.uname().machine,
     "kernel": os.uname().release,
     "build": run(["/usr/bin/sw_vers", "-buildVersion"]).stdout.decode().strip(),
@@ -437,6 +485,7 @@ require(
     and attachment_entities(backing) is None,
     "The disposable mountpoint is already in use.",
 )
+mounted_fd = None
 try:
     run(
         [
@@ -452,7 +501,23 @@ try:
         ]
     )
     require(mount.stat().st_dev != host_dev, "Expected an attached project volume.")
-    checked_attachment(backing)
+    attachment_device = checked_attachment(backing)
+    mounted_fd = os.open(mount, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    mounted = os.fstat(mounted_fd)
+    mount_identity = (mounted.st_dev, mounted.st_ino)
+
+    def verify_mount():
+        visible = mount.lstat()
+        pinned = os.fstat(mounted_fd)
+        require(
+            stat.S_ISDIR(visible.st_mode)
+            and visible.st_dev != host_dev
+            and (visible.st_dev, visible.st_ino) == mount_identity
+            and (pinned.st_dev, pinned.st_ino) == mount_identity,
+            "The disposable fixture mount changed.",
+        )
+
+    verify_mount()
     project = mount / "view"
     seed = mount / "source"
     scratch = mount / "scratch"
@@ -463,7 +528,6 @@ try:
             if not stat.S_ISDIR(own.st_mode) or own.st_dev != mount.stat().st_dev:
                 raise RuntimeError("Unexpected path in the disposable fixture image.")
             shutil.rmtree(directory)
-    publications.mkdir()
     persistent = mount / "cohort-caches"
     persistent.mkdir(exist_ok=True)
     for lane in ["direct", "confined"]:
@@ -648,275 +712,306 @@ try:
         run([*wrapper, node, "-e", read_control, outside], cwd=project, env=env_base).stdout == b"denied",
         "The controlled outside read was admitted.",
     )
-    meta["ordinaryBoundary"] = {
+    metadata["ordinaryBoundary"] = {
         "outsideReadDenied": True,
         "crossVolumeLinkAndClone": "EXDEV",
     }
     shutil.rmtree(project)
     shutil.rmtree(scratch)
 
-    for index, case in enumerate(workloads):
-        variant = case["id"]
-        seed.mkdir()
-        for name, data in case.get("files", {}).items():
-            dest = seed / name
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_text(data)
-        if variant in ["V18", "V19", "V20"]:
-            git = [checked / "git"]
-            git_env = {
-                **env_base,
-                "HOME": str(home),
-                "TMPDIR": str(base),
-                "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z",
-                "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z",
-            }
-            run([*git, "init", "--quiet", "--template="], cwd=seed, env=git_env)
-            run([*git, "add", "--", "fixture.c"], cwd=seed, env=git_env)
-            run(
-                [
-                    *git,
-                    "-c",
-                    "user.name=Fixture",
-                    "-c",
-                    "user.email=fixture@example.invalid",
-                    "commit",
-                    "--quiet",
-                    "-m",
-                    "fixture",
-                ],
-                cwd=seed,
-                env=git_env,
-            )
-        modules = case.get("modules")
-        if modules is not None:
-            (seed / "node_modules").mkdir()
-            picks = (
-                [".bin", "vitest", "typescript", "eslint", "@types"] if modules == "cli" else [".bin", "jest"]
-            )
-            resolver = cli_modules if modules == "cli" else packages / "node_modules"
-            for name in picks:
-                if name == ".bin" and modules == "cli":
-                    dest = seed / "node_modules/.bin"
-                    dest.mkdir()
-                    for prog, location in [
-                        ("vitest", "vitest/vitest.mjs"),
-                        ("eslint", "eslint/bin/eslint.js"),
-                        ("tsc", "typescript/bin/tsc"),
-                    ]:
-                        (dest / prog).symlink_to((resolver / location).resolve(strict=True))
-                else:
-                    (seed / "node_modules" / name).symlink_to((resolver / name).resolve(strict=True))
-        runtime = case["program"]
-        if variant in ["V01", "V02", "V03"]:
-            runtime = "node"
-        sample = {}
-        order = (
-            ["direct", "confined"]
-            if (index + int(os.environ.get("COHORT_FLIP", "0"))) % 2 == 0
-            else ["confined", "direct"]
-        )
-        for lane in order:
-            scratch.mkdir()
-            (scratch / "home").mkdir()
-            (scratch / "tmp").mkdir()
-            (scratch / "go").mkdir()
-            (scratch / "cargo").mkdir()
-            (scratch / "cache").mkdir()
-            env = {
-                **env_base,
-                "HOME": str(scratch / "home"),
-                "TMPDIR": str(scratch / "tmp"),
-                "CARGO_HOME": str(scratch / "cargo"),
-                "GOCACHE": str(persistent / lane),
-                "CARGO_INCREMENTAL": "0",
-                "XDG_CACHE_HOME": str(scratch / "cache"),
-                "npm_config_cache": str(scratch / "cache/npm"),
-                "CARGO_TARGET_DIR": str(scratch / "cargo-target"),
-                "PYTHONDONTWRITEBYTECODE": "1",
-                "PYTEST_ADDOPTS": "-o cache_dir=" + str(scratch / "cache/pytest"),
-                "MYPY_CACHE_DIR": str(scratch / "cache/mypy"),
-                "RUFF_CACHE_DIR": str(scratch / "cache/ruff"),
-            }
-            staged = time.monotonic_ns()
-            shutil.copytree(seed, project, symlinks=True, copy_function=clone_fixture_file)
-            staging = (time.monotonic_ns() - staged) / 1e6
-            before = inventory(project)
-            parents = {
-                Path(folder).relative_to(project).as_posix()
-                for folder, _, _ in os.walk(project, followlinks=False)
-            }
-            canonical_executable = (binary / runtime).resolve(strict=True)
-            argv = [str(canonical_executable), *case["args"]]
-            if variant in ["V11", "V13"]:
-                env["PYTHONPATH"] = str(site_packages)
-                argv = [
-                    str((python / "bin/python").resolve(strict=True)),
-                    "-m",
-                    runtime,
-                    *case["args"],
-                ]
-            if lane == "confined":
-                argv = [
-                    "/usr/bin/sandbox-exec",
-                    "-D",
-                    "WORKSPACE=" + str(project),
-                    "-D",
-                    "SCRATCH=" + str(scratch),
-                    "-D",
-                    "CACHE_ROOT=" + str(persistent / lane),
-                    "-f",
-                    str(policy_file),
-                    *argv,
-                ]
-            launch = time.monotonic_ns()
-            try:
-                child = run(argv, cwd=project, env=env, check=False, timeout=70)
-                elapsed = (time.monotonic_ns() - launch) / 1e6
-                sample[lane] = {
-                    "exit": child.returncode,
-                    "stdout": normalize(child.stdout),
-                    "stderr": normalize(child.stderr),
-                    "commandsMs": elapsed,
-                    "stagingMs": staging,
+    def run_cohort(repetition):
+        rows = []
+        meta = {**metadata, "cohort": repetition + 1, "cacheState": "fresh" if repetition == 0 else "reused"}
+        report_path = base / f"report-{repetition + 1:02d}.json"
+        verify_mount()
+        publications.mkdir()
+        for index, case in enumerate(workloads):
+            variant = case["id"]
+            seed.mkdir()
+            for name, data in case.get("files", {}).items():
+                dest = seed / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(data)
+            if variant in ["V18", "V19", "V20"]:
+                git = [checked / "git"]
+                git_env = {
+                    **env_base,
+                    "HOME": str(home),
+                    "TMPDIR": str(base),
+                    "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z",
+                    "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z",
                 }
-            except subprocess.TimeoutExpired:
-                sample[lane] = {
-                    "exit": None,
-                    "stdout": "",
-                    "stderr": "fixture timeout",
-                    "commandsMs": 70000,
-                    "stagingMs": staging,
-                }
-            observed = effects(before, inventory(project))
-            sample[lane].update(observed)
-            if lane == "confined" and sample[lane]["exit"] == 0:
-                eligible, private = {}, []
-                blocked = sorted(set(observed["removed"] + observed["changed"]))
-                for directory in observed["newDirectories"]:
-                    if not (
-                        directory == "node_modules/.vite"
-                        or directory.startswith("node_modules/.vite/")
-                        or directory == "node_modules/.cache"
-                        or directory.startswith("node_modules/.cache/")
-                    ):
-                        blocked.append(directory)
-                for created in observed["created"]:
-                    if created.startswith(("node_modules/.vite/", "node_modules/.cache/")) or (
-                        variant == "V05" and created == ".eslintcache"
-                    ):
-                        private.append(created)
-                        continue
-                    path = project / created
-                    if Path(created).parent.as_posix() not in parents:
-                        blocked.append(created)
-                        continue
-                    raw = bounded_text_output(path, mount.stat().st_dev)
-                    if raw is not None:
-                        eligible[created] = raw
+                run([*git, "init", "--quiet", "--template="], cwd=seed, env=git_env)
+                run([*git, "add", "--", "fixture.c"], cwd=seed, env=git_env)
+                run(
+                    [
+                        *git,
+                        "-c",
+                        "user.name=Fixture",
+                        "-c",
+                        "user.email=fixture@example.invalid",
+                        "commit",
+                        "--quiet",
+                        "-m",
+                        "fixture",
+                    ],
+                    cwd=seed,
+                    env=git_env,
+                )
+            modules = case.get("modules")
+            if modules is not None:
+                (seed / "node_modules").mkdir()
+                picks = (
+                    [".bin", "vitest", "typescript", "eslint", "@types"]
+                    if modules == "cli"
+                    else [".bin", "jest"]
+                )
+                resolver = cli_modules if modules == "cli" else packages / "node_modules"
+                for name in picks:
+                    if name == ".bin" and modules == "cli":
+                        dest = seed / "node_modules/.bin"
+                        dest.mkdir()
+                        for prog, location in [
+                            ("vitest", "vitest/vitest.mjs"),
+                            ("eslint", "eslint/bin/eslint.js"),
+                            ("tsc", "typescript/bin/tsc"),
+                        ]:
+                            (dest / prog).symlink_to((resolver / location).resolve(strict=True))
                     else:
-                        blocked.append(created)
-                sample[lane]["outputPlan"] = {
-                    "eligibleRegularText": list(eligible),
-                    "unsupported": blocked,
-                    "privateCaches": private,
-                    "disposition": "refused-unsupported-publication" if blocked else "checked-text-only",
+                        (seed / "node_modules" / name).symlink_to((resolver / name).resolve(strict=True))
+            runtime = case["program"]
+            if variant in ["V01", "V02", "V03"]:
+                runtime = "node"
+            sample = {}
+            output_name = expected_outputs.get(variant)
+            output_bytes = {}
+            order = ["direct", "confined"] if (index + repetition + flip) % 2 == 0 else ["confined", "direct"]
+            for lane in order:
+                verify_mount()
+                scratch.mkdir()
+                (scratch / "home").mkdir()
+                (scratch / "tmp").mkdir()
+                (scratch / "go").mkdir()
+                (scratch / "cargo").mkdir()
+                (scratch / "cache").mkdir()
+                env = {
+                    **env_base,
+                    "HOME": str(scratch / "home"),
+                    "TMPDIR": str(scratch / "tmp"),
+                    "CARGO_HOME": str(scratch / "cargo"),
+                    "GOCACHE": str(persistent / lane),
+                    "CARGO_INCREMENTAL": "0",
+                    "XDG_CACHE_HOME": str(scratch / "cache"),
+                    "npm_config_cache": str(scratch / "cache/npm"),
+                    "CARGO_TARGET_DIR": str(scratch / "cargo-target"),
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                    "PYTEST_ADDOPTS": "-o cache_dir=" + str(scratch / "cache/pytest"),
+                    "MYPY_CACHE_DIR": str(scratch / "cache/mypy"),
+                    "RUFF_CACHE_DIR": str(scratch / "cache/ruff"),
                 }
-                if (
-                    variant in expected_outputs
-                    and list(eligible) == [expected_outputs[variant]]
-                    and not blocked
-                ):
+                staged = time.monotonic_ns()
+                shutil.copytree(seed, project, symlinks=True, copy_function=clone_fixture_file)
+                staging = (time.monotonic_ns() - staged) / 1e6
+                before = inventory(project)
+                canonical_executable = (binary / runtime).resolve(strict=True)
+                argv = [str(canonical_executable), *case["args"]]
+                if variant in ["V11", "V13"]:
+                    env["PYTHONPATH"] = str(site_packages)
+                    argv = [
+                        str((python / "bin/python").resolve(strict=True)),
+                        "-m",
+                        runtime,
+                        *case["args"],
+                    ]
+                if lane == "confined":
+                    argv = [
+                        "/usr/bin/sandbox-exec",
+                        "-D",
+                        "WORKSPACE=" + str(project),
+                        "-D",
+                        "SCRATCH=" + str(scratch),
+                        "-D",
+                        "CACHE_ROOT=" + str(persistent / lane),
+                        "-f",
+                        str(policy_file),
+                        *argv,
+                    ]
+                verify_mount()
+                launch = time.monotonic_ns()
+                try:
+                    child = run(argv, cwd=project, env=env, check=False, timeout=70)
+                    elapsed = (time.monotonic_ns() - launch) / 1e6
+                    sample[lane] = {
+                        "exit": child.returncode,
+                        "stdout": normalize(child.stdout),
+                        "stderr": normalize(child.stderr),
+                        "commandsMs": elapsed,
+                        "stagingMs": staging,
+                    }
+                except subprocess.TimeoutExpired:
+                    sample[lane] = {
+                        "exit": None,
+                        "stdout": "",
+                        "stderr": "fixture timeout",
+                        "commandsMs": 70000,
+                        "stagingMs": staging,
+                    }
+                verify_mount()
+                observed = effects(before, inventory(project))
+                sample[lane].update(observed)
+                if output_name in observed["created"] and sample[lane]["exit"] == 0:
+                    output_bytes[lane] = bounded_text_output(project / output_name, mounted.st_dev)
+                if lane == "confined" and sample[lane]["exit"] == 0:
+                    eligible, private = [], []
+                    blocked = sorted(set(observed["removed"] + observed["changed"]))
+                    for directory in observed["newDirectories"]:
+                        if not (
+                            directory == "node_modules/.vite"
+                            or directory.startswith("node_modules/.vite/")
+                            or directory == "node_modules/.cache"
+                            or directory.startswith("node_modules/.cache/")
+                        ):
+                            blocked.append(directory)
+                    for created in observed["created"]:
+                        if created.startswith(("node_modules/.vite/", "node_modules/.cache/")) or (
+                            variant == "V05" and created == ".eslintcache"
+                        ):
+                            private.append(created)
+                            continue
+                        if created == output_name and output_bytes.get(lane) is not None:
+                            eligible.append(created)
+                        else:
+                            blocked.append(created)
+                    sample[lane]["outputPlan"] = {
+                        "eligibleRegularText": eligible,
+                        "unsupported": blocked,
+                        "privateCaches": private,
+                        "disposition": "refused-unsupported-publication" if blocked else "checked-text-only",
+                    }
+                shutil.rmtree(project)
+                shutil.rmtree(scratch)
+                if lane == "confined":
+                    sample[lane]["stagedWindowMs"] = (time.monotonic_ns() - staged) / 1e6
+            shutil.rmtree(seed)
+            a, b = sample["direct"], sample["confined"]
+            matched = a["exit"] == b["exit"] == 0 and all(
+                a[key] == b[key]
+                for key in ["stdout", "stderr", "created", "newDirectories", "removed", "changed"]
+            )
+            if output_name is not None:
+                raw = output_bytes.get("confined")
+                byte_match = raw is not None and raw == output_bytes.get("direct")
+                b["checkedTextMatchesDirect"] = byte_match
+                matched = matched and byte_match
+                if matched and not b["outputPlan"]["unsupported"]:
+                    parcel_started = time.monotonic_ns()
                     parcel = publications / variant
                     (parcel / "view").mkdir(parents=True)
                     (parcel / "checkout").mkdir()
-                    name = expected_outputs[variant]
-                    (parcel / "view" / name).write_bytes(eligible[name])
-            shutil.rmtree(project)
-            shutil.rmtree(scratch)
-            if lane == "confined":
-                sample[lane]["stagedWindowMs"] = (time.monotonic_ns() - staged) / 1e6
-        shutil.rmtree(seed)
-        a, b = sample["direct"], sample["confined"]
-        matched = a["exit"] == b["exit"] == 0 and all(
-            a[key] == b[key]
-            for key in ["stdout", "stderr", "created", "newDirectories", "removed", "changed"]
-        )
-        row = {
-            "id": variant,
-            "program": runtime,
-            "matches": matched,
-            "direct": a,
-            "confined": b,
-        }
-        rows.append(row)
-        save(rows, meta)
+                    (parcel / "view" / output_name).write_bytes(raw)
+                    b["stagedWindowMs"] += (time.monotonic_ns() - parcel_started) / 1e6
+            row = {
+                "id": variant,
+                "program": runtime,
+                "matches": matched,
+                "direct": a,
+                "confined": b,
+            }
+            rows.append(row)
+            save(rows, meta, report_path)
+            print(
+                json.dumps(
+                    {
+                        "id": variant,
+                        "matches": matched,
+                        "direct": a["exit"],
+                        "confined": b["exit"],
+                        "explanation": None if matched else (b["stderr"] or b["stdout"] or a["stderr"])[:450],
+                    }
+                ),
+                flush=True,
+            )
         print(
             json.dumps(
                 {
-                    "id": variant,
-                    "matches": matched,
-                    "direct": a["exit"],
-                    "confined": b["exit"],
-                    "explanation": None if matched else (b["stderr"] or b["stdout"] or a["stderr"])[:450],
+                    "matched": sum(row["matches"] for row in rows),
+                    "total": len(rows),
+                    "publicationEligibleCount": sum(
+                        r["matches"] and not r["confined"].get("outputPlan", {}).get("unsupported")
+                        for r in rows
+                    ),
+                    "directMs": sum(r["direct"]["commandsMs"] for r in rows),
+                    "confinedMs": sum(r["confined"]["stagedWindowMs"] for r in rows),
                 }
             ),
             flush=True,
         )
-    print(
-        json.dumps(
-            {
-                "matched": sum(row["matches"] for row in rows),
-                "total": len(rows),
-                "publicationEligibleCount": sum(
-                    r["matches"] and not r["confined"].get("outputPlan", {}).get("unsupported") for r in rows
-                ),
-                "directMs": sum(r["direct"]["commandsMs"] for r in rows),
-                "confinedMs": sum(r["confined"]["stagedWindowMs"] for r in rows),
-            }
-        ),
-        flush=True,
-    )
-    assert set(directory.name for directory in publications.iterdir()) == set(expected_outputs)
-    publish_env = {
-        **system,
-        "PATH": f"{node.parent}:{system['PATH']}",
-        "RELAVIUM_MACOS_CORPUS_PUBLICATION": str(base),
-    }
-    witnessed = run(
-        [
-            node,
-            corepack / "v1/pnpm/9.12.3/bin/pnpm.cjs",
-            "--filter",
-            "relavium",
-            "exec",
-            "vitest",
-            "run",
-            "src/engine/tool-host/confinement/macos-project-volume-corpus.evidence.test.ts",
-        ],
-        cwd=repo,
-        env=publish_env,
-        timeout=45,
-        check=False,
-    )
-    if witnessed.returncode != 0:
-        print(witnessed.stdout.decode(errors="replace"))
-        print(witnessed.stderr.decode(errors="replace"))
-        raise RuntimeError("Native publication evidence fixture failed")
-    marker = "RELAVIUM_MACOS_CORPUS_PUBLISH_RESULT "
-    line = next(row for row in witnessed.stdout.decode().splitlines() if row.startswith(marker))
-    publication = json.loads(line[len(marker) :])
-    assert set(publication) == set(expected_outputs)
-    direct_ms = sum(row["direct"]["commandsMs"] for row in rows)
-    confined_ms = sum(row["confined"]["stagedWindowMs"] for row in rows)
-    summary = {
-        "checkedPublicationMs": publication,
-        "stagedAndCheckedPublicationMs": confined_ms + sum(publication.values()),
-        "directRunMs": direct_ms,
-        "verifyLoopLimitMs": direct_ms * 1.05 + 300,
-    }
-    meta["nativePublication"] = summary
-    save(rows, meta)
-    print(json.dumps(summary), flush=True)
+        verify_mount()
+        require(
+            set(directory.name for directory in publications.iterdir()) == set(expected_outputs),
+            "The checked publication rows diverged; inspect the report.",
+        )
+        publish_env = {
+            **system,
+            "PATH": f"{node.parent}:{system['PATH']}",
+            "RELAVIUM_MACOS_CORPUS_PUBLICATION": str(base),
+            "RELAVIUM_MACOS_CORPUS_MOUNT": f"{mounted.st_dev}:{mounted.st_ino}:{attachment_device}",
+        }
+        witnessed = run(
+            [
+                node,
+                corepack / "v1/pnpm/9.12.3/bin/pnpm.cjs",
+                "--filter",
+                "relavium",
+                "exec",
+                "vitest",
+                "run",
+                "src/engine/tool-host/confinement/macos-project-volume-corpus.evidence.test.ts",
+            ],
+            cwd=repo,
+            env=publish_env,
+            timeout=45,
+            check=False,
+        )
+        if witnessed.returncode != 0:
+            print(witnessed.stdout.decode(errors="replace"))
+            print(witnessed.stderr.decode(errors="replace"))
+            raise RuntimeError("Native publication evidence fixture failed")
+        marker = "RELAVIUM_MACOS_CORPUS_PUBLISH_RESULT "
+        line = next(row for row in witnessed.stdout.decode().splitlines() if row.startswith(marker))
+        publication = json.loads(line[len(marker) :])
+        assert set(publication) == set(expected_outputs)
+        direct_ms = sum(row["direct"]["commandsMs"] for row in rows)
+        confined_ms = sum(row["confined"]["stagedWindowMs"] for row in rows)
+        summary = {
+            "checkedPublicationMs": publication,
+            "stagedAndCheckedPublicationMs": confined_ms + sum(publication.values()),
+            "directRunMs": direct_ms,
+            "verifyLoopLimitMs": direct_ms * 1.05 + 300,
+        }
+        meta["nativePublication"] = summary
+        save(rows, meta, report_path)
+        print(json.dumps(summary), flush=True)
+        verify_mount()
+        shutil.rmtree(publications)
+        require(all(row["matches"] for row in rows), "A workload pair diverged; inspect the report.")
+
+    for repetition in range(2):
+        run_cohort(repetition)
 finally:
-    checked_detach(backing)
+    primary = sys.exception()
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    cleanup = []
+    if mounted_fd is not None:
+        try:
+            os.close(mounted_fd)
+        except OSError as error:
+            cleanup.append(error)
+    try:
+        checked_detach(backing)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        cleanup.append(error)
+    if cleanup:
+        failures = cleanup if primary is None else [primary, *cleanup]
+        raise BaseExceptionGroup("Managed corpus fixture cleanup failed.", failures)

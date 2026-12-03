@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath } from 'node:fs/promises';
+import { lstat, mkdtemp, open, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { TextDecoder } from 'node:util';
@@ -50,13 +50,16 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
     expect(owner.mode & 0o777n).toBe(0o700n);
     const mount = join(root, 'mounted');
     const image = join(root, 'cohort.sparseimage');
-    const imageHandle = await open(image, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const imageHandle = await open(
+      image,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
     try {
       const mounted = await lstat(mount, { bigint: true });
       expect(mounted.isDirectory()).toBe(true);
       expect(mounted.dev).not.toBe(owner.dev);
       const backing = await imageHandle.stat({ bigint: true });
-      expect(backing.isFile()).toBe(true);
+      expect(backing.isFile() && backing.nlink === 1n).toBe(true);
       expect(backing.dev).toBe(owner.dev);
       expect(backing.uid).toBe(owner.uid);
       const run = (program: string, args: readonly string[], input?: string) =>
@@ -82,9 +85,12 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
         .filter((entry) => entry['mount-point'] === mount);
       expect(ownerRows).toHaveLength(1);
       expect(ownerRows[0]?.['dev-entry']).toBe(`/dev/${volume.DeviceIdentifier}`);
+      expect(stamp(await lstat(image, { bigint: true }))).toBe(stamp(backing));
+      expect(`${mounted.dev}:${mounted.ino}:/dev/${volume.DeviceIdentifier}`).toBe(
+        process.env['RELAVIUM_MACOS_CORPUS_MOUNT'],
+      );
 
-      const home = join(root, 'publication-home');
-      await mkdir(home, { mode: 0o700 });
+      const home = await mkdtemp(join(root, 'publication-home-'));
       const durations: Record<string, number> = {};
       const cancel = AbortSignal.timeout(15_000);
       for (const [id, name] of cases) {
