@@ -21,6 +21,7 @@ import { release, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { createInterface } from 'node:readline';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
@@ -267,29 +268,67 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
     await mkdir(mountpoint, { mode: 0o700 });
     const failures: unknown[] = [];
     try {
-      const observation = new AbortController();
-      const observationCancelled = new Error('Fixture stopped an active OS observer.');
-      let observationClosed = false;
-      const interruptedInspector = createMacosAttachmentInspector({
-        ...inspectionProcesses,
-        async reserve(kind) {
-          const reservation = await inspectionProcesses.reserve(kind);
-          return {
-            ...reservation,
-            bindChild(child) {
-              reservation.bindChild(child);
-              child.on('close', () => {
-                observationClosed = true;
-              });
-              observation.abort(observationCancelled);
-            },
-          };
-        },
-      });
-      await expect(interruptedInspector.images(observation.signal)).rejects.toBe(
-        observationCancelled,
-      );
-      expect(observationClosed).toBe(true);
+      for (const fault of ['abort', 'stdout', 'stderr'] as const) {
+        const observation = new AbortController();
+        const observationCancelled = new Error('Fixture stopped an active OS observer.');
+        let stopRequests = 0;
+        let childClosed: () => void = () => undefined;
+        let allowOwnerClose: () => void = () => undefined;
+        const physicalClose = new Promise<void>((resolve) => {
+          childClosed = resolve;
+        });
+        const ownerGate = new Promise<void>((resolve) => {
+          allowOwnerClose = resolve;
+        });
+        const interruptedInspector = createMacosAttachmentInspector({
+          ...inspectionProcesses,
+          async reserve(kind) {
+            const reservation = await inspectionProcesses.reserve(kind);
+            return {
+              ...reservation,
+              bindChild(child) {
+                reservation.bindChild(child);
+                child.on('close', childClosed);
+                setImmediate(() => {
+                  if (fault === 'abort') observation.abort(observationCancelled);
+                  else {
+                    const stream: unknown = Reflect.get(child, fault);
+                    if (!(stream instanceof Readable)) {
+                      observation.abort(new Error('The fixture observer stream was missing.'));
+                      return;
+                    }
+                    stream.emit('error', new Error('Fixture observer stream failed.'));
+                  }
+                });
+              },
+              stop() {
+                stopRequests++;
+                return reservation.stop();
+              },
+              whenClosed: reservation.whenClosed.then(() => ownerGate),
+            };
+          },
+        });
+        let settled = false;
+        const inspection = interruptedInspector.images(observation.signal).finally(() => {
+          settled = true;
+        });
+        const outcome =
+          fault === 'abort'
+            ? expect(inspection).rejects.toBe(observationCancelled)
+            : expect(inspection).rejects.toThrow(
+                'managed macOS project attachment observation failed',
+              );
+        try {
+          await physicalClose;
+          await new Promise<void>((done) => setImmediate(done));
+          expect(stopRequests).toBeGreaterThan(0);
+          expect(settled).toBe(false);
+        } finally {
+          allowOwnerClose();
+          await outcome;
+        }
+      }
 
       await mkdir(home, { mode: 0o700 });
       await mkdir(seed, { mode: 0o700 });
@@ -688,17 +727,20 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           fullCommandP95Ms: number;
         };
         let managedDispatch: Awaited<ReturnType<typeof exerciseManagedDispatch>>;
+        let attachmentAdmissionMs: number;
         let nativeAdmission: { readonly prepareMs: number; readonly recheckP95Ms: number };
         try {
           await assertPreparedView();
           expect(admit()).toEqual({ entries: 1, bytes: fixtureInput.length });
           await recheckAttachment();
+          const attachmentAdmissionStart = performance.now();
           const native = await openVerifiedMacosManagedAdmission(
             attachment,
             admittedPaths,
             inspector,
             signal,
           );
+          attachmentAdmissionMs = performance.now() - attachmentAdmissionStart;
           if (native === undefined) throw new Error('The native admission adapter is unavailable.');
           try {
             await recheckAttachment();
@@ -1078,6 +1120,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             managedDispatch,
             imageAttachMs,
             attachmentRecheckMs,
+            attachmentAdmissionMs,
             privateCommandMs,
             checkedCreateMs,
             checkedReplacementMs,

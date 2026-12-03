@@ -60,6 +60,8 @@ async function run(
       size += chunk.length;
     });
     child.stderr?.on('data', cancel);
+    child.stdout?.on('error', cancel);
+    child.stderr?.on('error', cancel);
     child.stdin?.on('error', cancel);
     child.once('close', (code) => {
       signal.removeEventListener('abort', cancel);
