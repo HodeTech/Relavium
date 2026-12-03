@@ -139,7 +139,7 @@ describe('the facts and the answers a command card offers', () => {
   };
 
   it('carries the hard stop that raised the card, so the card adds no warning row of its own', () => {
-    const named = { class: 'C3', protectedPath: false } as const;
+    const named = { class: 'C3', c3Reason: 'network', protectedPath: false } as const;
     expect(commandCardFacts({ ...base, classification: { ...named, stop: 'remote' } }).stop).toBe(
       'remote',
     );

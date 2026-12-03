@@ -100,6 +100,7 @@ describe.skipIf(!usable)('the project the host hands the hard stops', () => {
       cwd: workspace,
       executableTrusted: true,
       operands: 'admitted',
+      verifyScripts: [],
     } as const;
     for (const dir of [join(base, 'tmp'), lexical])
       expect(classifyCommand(['cp', 'a', join(dir, 'x')], context).stop).toBeUndefined();
