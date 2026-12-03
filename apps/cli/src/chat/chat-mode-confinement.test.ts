@@ -212,24 +212,29 @@ describe('attempt-bound confinement in auto', () => {
     });
   });
 
-  it('offers a one-time release for the Seatbelt hard-link refusal from cp -l', async () => {
-    const { confirm, prompt } = setup();
-    const refused = {
-      exitCode: 1,
-      stderr: 'cp: fixture-copy.txt: Operation not permitted',
-      stdout: '',
-      durationMs: 1,
-    };
-    const copy = required(await confirm(request(['cp', 'fixture.txt', 'fixture-copy.txt'])));
-    await expect(copy.offerRelease?.(refused)).resolves.toBe(false);
-    expect(prompt).not.toHaveBeenCalled();
-    const link = required(await confirm(request(['cp', '-l', 'fixture.txt', 'fixture-link.txt'])));
-    await expect(link.offerRelease?.(refused)).resolves.toBe(true);
-    expect(prompt.mock.calls[0]?.[4]).toMatchObject({
-      offers: { session: false, remember: false },
-      confinementEscalation: { phase: 'after', reason: 'write access', exitCode: 1 },
-    });
-  });
+  it.each([['-l'], ['-pl'], ['-p', '-l']].map((flags) => ({ flags })))(
+    'offers a one-time release for the Seatbelt hard-link refusal from cp $flags',
+    async ({ flags }) => {
+      const { confirm, prompt } = setup();
+      const refused = {
+        exitCode: 1,
+        stderr: 'cp: fixture-copy.txt: Operation not permitted',
+        stdout: '',
+        durationMs: 1,
+      };
+      const copy = required(await confirm(request(['cp', 'fixture.txt', 'fixture-copy.txt'])));
+      await expect(copy.offerRelease?.(refused)).resolves.toBe(false);
+      expect(prompt).not.toHaveBeenCalled();
+      const link = required(
+        await confirm(request(['cp', ...flags, 'fixture.txt', 'fixture-link.txt'])),
+      );
+      await expect(link.offerRelease?.(refused)).resolves.toBe(true);
+      expect(prompt.mock.calls[0]?.[4]).toMatchObject({
+        offers: { session: false, remember: false },
+        confinementEscalation: { phase: 'after', reason: 'write access', exitCode: 1 },
+      });
+    },
+  );
 
   it('keeps commands that always ask outside the automatic confinement branch', async () => {
     const { confirm, detect, prompt } = setup();

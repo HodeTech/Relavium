@@ -973,11 +973,19 @@ function confinementFailure(
   if (
     mechanism === 'seatbelt' &&
     programName(argv[0] ?? '') === 'cp' &&
-    argv[1] === '-l' &&
+    hasCopyLinkFlag(argv.slice(1)) &&
     /^cp: [^\r\n]+: Operation not permitted$/mu.test(tail)
   )
     return 'write access';
   return undefined;
+}
+
+function hasCopyLinkFlag(args: readonly string[]): boolean {
+  for (const arg of args) {
+    if (arg === '--' || !arg.startsWith('-')) return false;
+    if (/^-[A-Za-z]*l[A-Za-z]*$/u.test(arg)) return true;
+  }
+  return false;
 }
 
 function proactiveConfinementFacts(

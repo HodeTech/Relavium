@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { constants, lstatSync, type BigIntStats } from 'node:fs';
+import { constants, lstatSync, realpathSync, type BigIntStats } from 'node:fs';
 import {
   access,
   lstat,
@@ -203,17 +203,31 @@ function seatbeltWorkspaceOverlapsCredentials(home: string, root: string): boole
   });
 }
 
-async function seatbeltProtectsOperatorConfig(home: string, selected: string): Promise<boolean> {
+function seatbeltProtectsOperatorConfig(
+  home: string,
+  configuredHome: string,
+  selected: string,
+): boolean {
   const protectedDirectory = join(home, '.relavium');
-  if (!isWithinFsRoot(protectedDirectory, selected)) return false;
-  const parent = dirname(selected);
-  const physicalParent = await realpath(parent).catch(() => undefined);
-  if (physicalParent === undefined)
-    return parent === protectedDirectory && (await existing(parent)) === undefined;
-  if (!isWithinFsRoot(protectedDirectory, physicalParent)) return false;
-  if ((await existing(selected)) === undefined) return true;
-  const physical = await realpath(selected).catch(() => undefined);
-  return physical !== undefined && isWithinFsRoot(protectedDirectory, physical);
+  const configuredDirectory = join(configuredHome, '.relavium');
+  if (
+    !isWithinFsRoot(protectedDirectory, selected) &&
+    !isWithinFsRoot(configuredDirectory, selected)
+  )
+    return false;
+  try {
+    const parent = dirname(selected);
+    if (lstatSync(parent, { throwIfNoEntry: false }) === undefined)
+      return (
+        parent === protectedDirectory ||
+        (parent === configuredDirectory && realpathSync.native(configuredHome) === home)
+      );
+    if (!isWithinFsRoot(protectedDirectory, realpathSync.native(parent))) return false;
+    if (lstatSync(selected, { throwIfNoEntry: false }) === undefined) return true;
+    return isWithinFsRoot(protectedDirectory, realpathSync.native(selected));
+  } catch {
+    return false;
+  }
 }
 
 function seatbeltProfile(
@@ -1506,19 +1520,18 @@ export function createSessionConfinement(
 
   async function inspect(deadline: number): Promise<ConfinementState> {
     const work = { deadline, native };
-    const [root, home] = await Promise.all([
-      realpath(options.workspace),
-      realpath(options.home ?? homedir()),
-    ]);
+    const configuredHome = resolve(options.home ?? homedir());
+    const [root, home] = await Promise.all([realpath(options.workspace), realpath(configuredHome)]);
     if (root === parse(root).root || isWithinFsRoot(root, home))
       return unavailable('workspace-too-broad');
     if (
       (process.platform === 'darwin' &&
         (seatbeltWorkspaceOverlapsCredentials(home, root) ||
-          !(await seatbeltProtectsOperatorConfig(
+          !seatbeltProtectsOperatorConfig(
             home,
+            configuredHome,
             options.operatorConfigPath ?? join(home, '.relavium', 'config.toml'),
-          )))) ||
+          ))) ||
       (process.platform === 'linux' && operatorCredentialPath(home, root))
     )
       return unavailable('workspace-protection');
@@ -1738,9 +1751,18 @@ export function createSessionConfinement(
                 });
           const checkedCommand =
             selected === undefined ? command : { ...command, executable: selected.executable };
+          const home = workspace.home;
+          const configuredHome = resolve(options.home ?? homedir());
+          const configPath = options.operatorConfigPath ?? join(home, '.relavium', 'config.toml');
           launch = {
             ...buildLaunch(backend, workspace, scratchPath, checkedCommand, paths, suffixes),
-            ...(selected === undefined ? {} : { recheck: selected.recheck }),
+            recheck: () => {
+              if (!seatbeltProtectsOperatorConfig(home, configuredHome, configPath)) {
+                stopped('workspace-protection');
+                throw new Error('The operator configuration could not be protected.');
+              }
+              selected?.recheck();
+            },
           };
         } else {
           const selectedBackend = backend;

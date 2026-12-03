@@ -624,7 +624,7 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
         if (opts.reportToolchainRefusal === true) throw cause;
         throw new ToolPreparationError('confinement_start_failed');
       }
-      opts.confinement?.outcomeUnverified?.();
+      if (opts.confinement?.peek()?.kind === 'active') opts.confinement.outcomeUnverified?.();
       throw new ToolPreparationError('confinement_start_failed');
     }
     if (deadline !== undefined) {

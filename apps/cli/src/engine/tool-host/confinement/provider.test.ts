@@ -636,11 +636,64 @@ describe('session confinement admission', () => {
         { timeoutMs: 3000 },
       );
       if (prepared === undefined) throw new Error('Expected a prepared command.');
-      const offerRelease = vi.fn(async () => true);
+      const offerRelease = vi.fn(() => Promise.resolve(true));
       await expect(prepared.dispatch(undefined, { kind: 'require', offerRelease })).rejects.toThrow(
         'the command outcome could not be verified under OS confinement',
       );
       expect(active.peek()).toEqual({ kind: 'unavailable', reason: 'start-failed' });
+      expect(offerRelease).not.toHaveBeenCalled();
+      await expect(lstat(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+    },
+  );
+
+  it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
+    'rechecks the operator configuration after a launch has been prepared',
+    async () => {
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('PATH', '/usr/bin:/bin');
+      vi.stubEnv('TMPDIR', root);
+      const homeAlias = join(root, 'home-alias');
+      await symlink(home, homeAlias);
+      await mkdir(join(home, '.relavium'));
+      const config = join(homeAlias, '.relavium', 'config.toml');
+      const relocated = join(root, 'relocated.toml');
+      await writeFile(config, 'fixture');
+      const active = createSessionConfinement(
+        { workspace, home: homeAlias, operatorConfigPath: config },
+        new Set(['seatbelt']),
+      );
+      provider = active;
+      await expect(active.detect()).resolves.toMatchObject({
+        kind: 'active',
+        mechanism: 'seatbelt',
+      });
+      const host = createNodeProcessCapability({
+        workspaceDir: workspace,
+        confinement: {
+          ...active,
+          async wrap(command, signal) {
+            const launch = await active.wrap(command, signal);
+            await rename(config, relocated);
+            await symlink(relocated, config);
+            return launch;
+          },
+        },
+      });
+      const marker = join(workspace, 'written');
+      const prepared = await host.prepareCommand?.(
+        process.execPath,
+        ['-e', 'require("node:fs").writeFileSync(process.argv[1], "fixture")', marker],
+        {},
+        { timeoutMs: 3000 },
+      );
+      if (prepared === undefined) throw new Error('Expected a prepared command.');
+      const offerRelease = vi.fn(() => Promise.resolve(true));
+      await expect(
+        prepared.dispatch(undefined, { kind: 'require', offerRelease }),
+      ).rejects.toMatchObject({
+        reason: 'confinement_start_failed',
+      });
+      expect(active.peek()).toEqual({ kind: 'unavailable', reason: 'workspace-protection' });
       expect(offerRelease).not.toHaveBeenCalled();
       await expect(lstat(marker)).rejects.toMatchObject({ code: 'ENOENT' });
     },
