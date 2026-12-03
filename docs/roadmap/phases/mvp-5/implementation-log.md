@@ -2555,6 +2555,11 @@ The results are scoped Seatbelt evidence for P09 and parts of E4. They
 leave E6 file identity, E7 process inspection, E11 native services,
 remaining E4 cases, and complete repeated profile qualification open.
 
+The maintainer set the macOS `nested-sandbox` evidence deadline to 150 ms
+on 2026-12-03. The [Intel sample at 111.84 ms](https://github.com/HodeTech/Relavium/actions/runs/47054043168/job/144072864861)
+exceeded the previous 100 ms deadline. Its 60.18 ms warm p95 startup
+measurement is assessed under G3.
+
 ### U7 design acceptance
 
 The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)

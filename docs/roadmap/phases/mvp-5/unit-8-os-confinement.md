@@ -389,7 +389,7 @@ What the first probes must settle (each is a line in the results): the last-matc
 | G2 compatibility | At least 18 of 20 verify commands pass identically on every gate leg; each of the other (at most 2) fails with a closed denial signature (§3.9), never with a silent difference; the tool-cache design (§3.10) needs no writable path outside the workspace and scratch beyond the literal exceptions it lists |
 | G3 overhead | Warm added start-up ≤ 30 ms at p95 on `true` on every gate leg: go. 30 to 60 ms: conditional; the maintainer decides and the number is recorded in the ADR. Above 60 ms: no-go for default-on |
 | G4 lifecycle | P01–P03, P06–P10 pass on every gate leg; P04, P05 recorded (Linux: pass) |
-| G5 detection | Every negative environment and every induced failure yields its exact reason string (§3.3) within 100 ms, with no hang and no stray process |
+| G5 detection | Every negative environment and induced failure yields its exact reason string (§3.3), with no hang and no stray process. The deadline is 150 ms for macOS `nested-sandbox` detection and 100 ms for other cases |
 | G6 reproducibility | Three consecutive runs of the same integrated tree give the same results on every hosted gate leg. If MNEW has no matching hosted image, repeat it on the maintainer’s existing Mac |
 
 **Platform outcomes.** A family with a failed preflight is diagnosed before integrating that family. Where the full evidence fails, the planned unavailable handling and current approval policy remain in effect. Compare G1–G6 against the final pinned commit. Record each failed family and its reason in ADR-0156. A conditional G3 result goes to the maintainer.
@@ -738,7 +738,7 @@ The platform criteria below govern activation under [ADR-0168](../../../decision
 3. **A3** At least 18 of 20 verify commands pass identically on every gate leg; the others fail with a closed signature.
 4. **A4** Warm added start-up ≤ 30 ms p95 on every gate leg (or a recorded maintainer decision for 30 to 60 ms).
 5. **A5** P01–P03 and P06–P10 pass; P04 and P05 pass on Linux and are recorded on macOS.
-6. **A6** Each negative environment and induced failure yields its exact reason within 100 ms with no stray process.
+6. **A6** Each negative environment and induced failure yields its exact reason within the G5 deadline with no stray process.
 7. **A7** `[preferences].confinement` loads from the global file and fails strict loading in a project or workspace file; `"off"` skips detection entirely.
 8. **A8** The §3.8 table holds in 100 % of its cells as a test; the release invariant mutation fails the suite; a require with an inactive provider refuses before a child exists.
 9. **A9** The escalation card has the exact strings of §2.3, is ≤ 12 rows and ≤ 76 columns at 80×24 (and the inline variant the same rows), offers only `Ctrl+Y`, `Ctrl+N`, `Ctrl+R`, `[v]` and `Esc`, and leaves the grants ledger and the session cache untouched.

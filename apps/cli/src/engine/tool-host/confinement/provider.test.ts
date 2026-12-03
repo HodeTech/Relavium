@@ -1713,6 +1713,7 @@ describe('session confinement admission', () => {
   it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_NESTED'] !== '1')(
     'reports nested Seatbelt promptly without starting a workload',
     async () => {
+      const deadlineMs = 150;
       vi.stubEnv('HOME', home);
       vi.stubEnv('PATH', '/usr/bin:/bin');
       vi.stubEnv('TMPDIR', root);
@@ -1720,12 +1721,17 @@ describe('session confinement admission', () => {
       const started = performance.now();
       const state = await provider.detect();
       const elapsed = performance.now() - started;
-      const report = JSON.stringify({ scenario: 'nested-sandbox', state, elapsedMs: elapsed });
+      const report = JSON.stringify({
+        scenario: 'nested-sandbox',
+        state,
+        elapsedMs: elapsed,
+        deadlineMs,
+      });
       const output = process.env['RELAVIUM_CONFINEMENT_NESTED_REPORT'];
       if (output !== undefined) await writeFile(output, `${report}\n`, { flag: 'wx' });
       console.info(report);
       expect(state).toEqual({ kind: 'unavailable', reason: 'nested-sandbox' });
-      expect(elapsed).toBeLessThan(100);
+      expect(elapsed).toBeLessThanOrEqual(deadlineMs);
     },
   );
 

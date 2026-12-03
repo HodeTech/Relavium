@@ -194,6 +194,13 @@ Plain, `--json` and one-shot chats print the doctor line in the same words and h
 
 **2026-12-01 maintainer ruling.** Run the [short hosted preflight](../roadmap/phases/mvp-5/unit-8-os-confinement.md#31-phase-0--the-spike) first. Record what macOS 15 ARM64 and Ubuntu 24.04 ARM64 actually support. The maintainer can then accept the implementation direction for viable families. The preflight uses disposable fixtures. The [preflight record](../roadmap/phases/mvp-5/implementation-log.md#u8-hosted-preflight) records the macOS 15 ARM64 and Ubuntu 22.04 x64 passes, and Ubuntu 24.04’s `userns-denied` results on stock x64 and ARM64 runners. The implementation keeps each pending family unavailable to users until its final evidence is complete.
 
+**2026-12-03 maintainer ruling.** In E3, the macOS nested Seatbelt
+diagnosis has a 150 ms evidence deadline. The diagnostic still has to
+return the exact `nested-sandbox` reason and leave no stray process.
+The [Unit 8 acceptance criteria](../roadmap/phases/mvp-5/unit-8-os-confinement.md#31-phase-0--the-spike)
+apply the 100 ms deadline to the other G5 cases and the G3 bands to
+per-command startup.
+
 The integrated code then runs the full unit 8 platform matrix on one pinned commit. Unit 8 §3.1 owns the corpora and gates: containment (each M row blocked with a valid control and each K observation recorded), the 20-command verify corpus, the lifecycle cases, and G1–G6. The evidence record gives the result, date, runner and commit. Each failure is fixed and rerun or recorded under the applicable outcome below.
 
 | # | Evidence | Pass criterion |
