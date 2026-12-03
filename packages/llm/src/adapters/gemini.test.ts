@@ -1583,3 +1583,19 @@ it.each([
     ).resolves.toMatchObject({ stopReason: expected });
   },
 );
+
+it('rejects an exact one-shot result with an additional empty raw text part', async () => {
+  const adapter = createGeminiAdapter({
+    transport: fakeTransport({
+      candidates: [
+        { finishReason: 'STOP', content: { parts: [{ text: 'answer' }, { text: '' }] } },
+      ],
+    }),
+  });
+  await expect(
+    adapter.generate({ model: 'gemini-2.5-flash', messages: [], exactOneShot: true }, 'fixture'),
+  ).resolves.toMatchObject({
+    content: [{ type: 'text', text: 'answer' }],
+    stopReason: 'error',
+  });
+});
