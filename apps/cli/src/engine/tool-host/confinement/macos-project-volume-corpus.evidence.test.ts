@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { constants, fstatSync, lstatSync, realpathSync, type BigIntStats } from 'node:fs';
-import { lstat, mkdtemp, open, readFile, realpath } from 'node:fs/promises';
+import { lstat, mkdtemp, open, readFile, realpath, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -19,9 +20,12 @@ const requestSchema = z
   .object({
     action: z.enum(['dispatch', 'publish']),
     id: z.string().regex(/^V(?:0[1-9]|1[0-9]|20)$/u),
+    view: z.string().regex(/^\d+:\d+$/u),
   })
   .strict();
-const recipeSchema = z.object({ env: z.record(z.string(), z.string()) }).strict();
+const recipeSchema = z
+  .object({ env: z.record(z.string(), z.string()), nodeHash: z.string().regex(/^[0-9a-f]{64}$/u) })
+  .strict();
 const started = `printf 'relavium-ready\\n' >&3 || exit 125; exec 3>&-; exec "$@"`;
 const systemWrapper = '/usr/bin/sandbox-exec';
 const systemShell = '/bin/bash';
@@ -123,6 +127,8 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
           ['V04', 'V05', 'V06'].map((id) => [id, join(root, `corpus-${id}.sb`)]),
         );
         const observer = join(root, 'observe-output');
+        const checkedGit = join(root, 'checked', 'git');
+        const checkedNode = join(root, 'official-node', 'bin', 'node');
         const runtimeBindings = new Map<string, string>();
         const version = (file: BigIntStats) =>
           `${stamp(file)}:${file.mode}:${file.uid}:${file.gid}:${file.nlink}:${file.size}:${file.mtimeNs}:${file.ctimeNs}`;
@@ -130,6 +136,8 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
           basePolicy,
           ...cliPolicies.values(),
           observer,
+          checkedGit,
+          checkedNode,
           systemWrapper,
           systemShell,
         ]) {
@@ -141,7 +149,7 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
         for (const [program, identifier] of [
           [systemWrapper, 'com.apple.sandbox-exec'],
           [systemShell, 'com.apple.bash'],
-          [join(root, 'checked', 'git'), 'com.apple.git'],
+          [checkedGit, 'com.apple.git'],
         ] as const) {
           run('/usr/bin/codesign', [
             '--verify',
@@ -150,6 +158,35 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
             `=anchor apple and identifier "${identifier}"`,
             program,
           ]);
+          expect(version(lstatSync(program, { bigint: true }))).toBe(runtimeBindings.get(program));
+        }
+        const nodeExecutable = await open(
+          checkedNode,
+          constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+        );
+        try {
+          const initial = await nodeExecutable.stat({ bigint: true });
+          expect(version(initial)).toBe(runtimeBindings.get(checkedNode));
+          expect(initial.size > 0n && initial.size <= 128n * 1024n * 1024n).toBe(true);
+          const buffer = Buffer.alloc(256 * 1024);
+          const total = Number(initial.size);
+          const hash = createHash('sha256');
+          for (let offset = 0; offset < total; ) {
+            const { bytesRead } = await nodeExecutable.read(
+              buffer,
+              0,
+              Math.min(total - offset, buffer.length),
+              offset,
+            );
+            if (bytesRead === 0)
+              throw new Error('The fixture Node image ended before its recorded size.');
+            hash.update(buffer.subarray(0, bytesRead));
+            offset += bytesRead;
+          }
+          expect(hash.digest('hex')).toBe(manifest.nodeHash);
+          expect(version(await nodeExecutable.stat({ bigint: true }))).toBe(version(initial));
+        } finally {
+          await nodeExecutable.close();
         }
         const verifyMount = () => {
           expect(stamp(fstatSync(mountHandle.fd, { bigint: true }))).toBe(stamp(mounted));
@@ -158,14 +195,18 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
           expect(stamp(lstatSync(image, { bigint: true }))).toBe(stamp(backing));
         };
 
+        let handoff: { id: string; view: string; output: string } | undefined;
         const publish = async (id: string, cancel: AbortSignal) => {
           const selected = cases.find(([row]) => row === id);
           if (selected === undefined) throw new Error('Unexpected publication fixture row.');
           const [, name] = selected;
+          const authorized = handoff;
+          handoff = undefined;
+          if (authorized?.id !== id) throw new Error('Expected a completed fixture output.');
           verifyMount();
           const parcel = join(mount, 'checked-publications', id);
           const checkout = join(parcel, 'checkout');
-          const view = join(parcel, 'view');
+          const view = viewPath;
           expect(await realpath(checkout)).toBe(checkout);
           expect(await realpath(view)).toBe(view);
           const originalRoot = await lstat(checkout, { bigint: true });
@@ -173,6 +214,7 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
           expect(originalRoot.isDirectory() && observedRoot.isDirectory()).toBe(true);
           expect(originalRoot.dev).toBe(mounted.dev);
           expect(observedRoot.dev).toBe(mounted.dev);
+          expect(stamp(observedRoot)).toBe(authorized.view);
 
           const start = performance.now();
           const output = await open(
@@ -181,6 +223,7 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
           );
           try {
             const file = await output.stat({ bigint: true });
+            expect(version(file)).toBe(authorized.output);
             expect(file.isFile() && file.dev === mounted.dev && file.nlink === 1n).toBe(true);
             expect(file.size > 0n && file.size <= 64n * 1024n).toBe(true);
             const buffer = Buffer.alloc(Number(file.size) + 1);
@@ -265,6 +308,8 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
             const selected = join(root, 'bin', name);
             const executable = realpathSync.native(selected);
             expect(isAbsolute(executable)).toBe(true);
+            if (name === 'git') expect(executable).toBe(checkedGit);
+            if (name === 'node') expect(executable).toBe(checkedNode);
             const launchArgs = isPythonModule
               ? ['-m', workload.program, ...workload.args]
               : workload.args;
@@ -276,7 +321,8 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
             ] as const;
           }),
         );
-        const dispatch = async (id: string, cancel: AbortSignal) => {
+        const dispatch = async (id: string, expectedView: string, cancel: AbortSignal) => {
+          handoff = undefined;
           cancel.throwIfAborted();
           verifyMount();
           const runtime = runtimes.get(id);
@@ -288,6 +334,7 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
           const initialView = lstatSync(viewPath, { bigint: true });
           expect(initialView.isDirectory()).toBe(true);
           expect(initialView.dev).toBe(mounted.dev);
+          expect(`${initialView.dev}:${initialView.ino}`).toBe(expectedView);
           let healthy = true;
           const active = {
             kind: 'active',
@@ -389,11 +436,23 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
             cancel,
           );
           if (command === undefined) throw new Error('Failed to prepare a fixture command.');
-          return command.dispatch(cancel, { kind: 'require' });
+          const result = await command.dispatch(cancel, { kind: 'require' });
+          const output = cases.find(([candidate]) => id === candidate);
+          if (result.exitCode === 0 && output !== undefined) {
+            verifyMount();
+            const completed = lstatSync(viewPath, { bigint: true });
+            expect(stamp(completed)).toBe(stamp(initialView));
+            handoff = {
+              id,
+              view: stamp(completed),
+              output: version(lstatSync(join(viewPath, output[1]), { bigint: true })),
+            };
+          }
+          return result;
         };
         await serveCohort(join(root, 'worker.sock'), (request, cancel) =>
           request.action === 'dispatch'
-            ? dispatch(request.id, cancel)
+            ? dispatch(request.id, request.view, cancel)
             : publish(request.id, cancel),
         );
       } finally {
@@ -402,6 +461,7 @@ it.skipIf(process.platform !== 'darwin' || fixture === undefined)(
     } finally {
       await imageHandle.close();
     }
+    await writeFile(join(root, 'worker-released'), 'released\n', { mode: 0o600, flag: 'wx' });
   },
   240_000,
 );

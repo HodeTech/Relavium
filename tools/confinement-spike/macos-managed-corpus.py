@@ -53,6 +53,7 @@ hdiutil = "/usr/bin/hdiutil"
 system = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LANG": "C", "TMPDIR": str(base)}
 official = base / "official-node"
 node = official / "bin/node"
+node_release_hash = "2e3f1286a7eb3736346ed1803e458a0ff909e2b2d5bc746144dcb76970e9b99d"
 packages = base / "packages"
 python = base / "python"
 corepack = base / "corepack"
@@ -161,8 +162,7 @@ def prepare():
             raise RuntimeError("The Node fixture release checksum changed.")
         run(["/usr/bin/tar", "-xJf", archive, "--strip-components", "1", "-C", official])
     require(
-        hashlib.sha256(node.read_bytes()).hexdigest()
-        == "2e3f1286a7eb3736346ed1803e458a0ff909e2b2d5bc746144dcb76970e9b99d",
+        hashlib.sha256(node.read_bytes()).hexdigest() == node_release_hash,
         "The pinned Node fixture executable changed.",
     )
     corepack.mkdir(mode=0o700)
@@ -447,9 +447,9 @@ def cli_dependency_roots(modules, store, initial):
 
 
 @contextmanager
-def managed_host(mounted, attachment_device, environment):
+def managed_host(mounted, attachment_device, environment, custody):
     endpoint = base / "worker.sock"
-    (base / "cohort-recipe.json").write_text(json.dumps({"env": environment}))
+    (base / "cohort-recipe.json").write_text(json.dumps({"env": environment, "nodeHash": node_release_hash}))
     launch = [
         node,
         corepack / "v1/pnpm/9.12.3/bin/pnpm.cjs",
@@ -467,12 +467,11 @@ def managed_host(mounted, attachment_device, environment):
         "RELAVIUM_MACOS_CORPUS_MOUNT": f"{mounted.st_dev}:{mounted.st_ino}:{attachment_device}",
     }
     log = base / "host-test.log"
-    with (
-        log.open("x") as output,
-        subprocess.Popen(
+    with log.open("x") as output:
+        worker = subprocess.Popen(
             launch, cwd=repo, env=host_env, stdout=output, stderr=subprocess.STDOUT, start_new_session=True
-        ) as worker,
-    ):
+        )
+        connected = False
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
                 peer.settimeout(80)
@@ -482,13 +481,17 @@ def managed_host(mounted, attachment_device, environment):
                     require(time.monotonic() < expires, f"The managed fixture host did not start. See {log}.")
                     try:
                         peer.connect(str(endpoint))
+                        connected = True
+                        custody["detachSafe"] = False
                         break
                     except (FileNotFoundError, ConnectionRefusedError):
                         time.sleep(0.04)
                 with peer.makefile("rb") as channel:
 
-                    def request(action, variant):
-                        peer.sendall((json.dumps({"action": action, "id": variant}) + "\n").encode())
+                    def request(action, variant, view):
+                        peer.sendall(
+                            (json.dumps({"action": action, "id": variant, "view": view}) + "\n").encode()
+                        )
                         line = channel.readline(512 * 1024)
                         require(line.endswith(b"\n"), "The managed fixture host reply is incomplete.")
                         response = json.loads(line)
@@ -503,9 +506,23 @@ def managed_host(mounted, attachment_device, environment):
             try:
                 worker.wait(timeout=15)
             except subprocess.TimeoutExpired:
-                signal_group(worker, signal.SIGKILL)
-                worker.wait(timeout=5)
-        require(worker.returncode == 0, f"The managed fixture host failed. See {log}.")
+                if not connected:
+                    signal_group(worker, signal.SIGKILL)
+                    worker.wait(timeout=5)
+                else:
+                    raise RuntimeError(f"The fixture host has not released command custody. See {log}.")
+            if connected:
+                acknowledgment = base / "worker-released"
+                custody["detachSafe"] = (
+                    worker.returncode == 0
+                    and acknowledgment.is_file()
+                    and not acknowledgment.is_symlink()
+                    and acknowledgment.stat().st_size == 9
+                    and acknowledgment.read_bytes() == b"released\n"
+                )
+        require(
+            worker.returncode == 0 and custody["detachSafe"], f"The managed fixture host failed. See {log}."
+        )
 
 
 def plist(command):
@@ -662,6 +679,7 @@ require(
     "The disposable mountpoint is already in use.",
 )
 mounted_fd = None
+custody = {"detachSafe": True}
 try:
     run(
         [
@@ -1093,11 +1111,21 @@ try:
             stage_start = time.monotonic_ns()
             shutil.copytree(seed / variant, project, symlinks=True, copy_function=clone_fixture_file)
             staging_ms = (time.monotonic_ns() - stage_start) / 1e6
+            staged_view = project.lstat()
+            view_id = f"{staged_view.st_dev}:{staged_view.st_ino}"
             before = inventory(project)
             launch = time.monotonic_ns()
             if lane == "confined":
                 verify_protected()
-                result = request("dispatch", variant)
+                fd = os.open(project, directory_flags)
+                try:
+                    require(
+                        binding(os.fstat(fd)) == binding(staged_view),
+                        "The staged project changed before dispatch.",
+                    )
+                    result = request("dispatch", variant, view_id)
+                finally:
+                    os.close(fd)
                 verify_protected()
                 status = result["exitCode"]
                 stdout, stderr = result["stdout"].encode(), result["stderr"].encode()
@@ -1147,17 +1175,15 @@ try:
                 }
                 if raw is not None and not blocked:
                     parcel = publications / variant
-                    (parcel / "view").mkdir(parents=True)
-                    (parcel / "checkout").mkdir()
-                    (parcel / "view" / output_name).write_bytes(raw)
-                    sample["publicationMs"] = request("publish", variant)["publicationMs"]
+                    (parcel / "checkout").mkdir(parents=True)
+                    sample["publicationMs"] = request("publish", variant, view_id)["publicationMs"]
             shutil.rmtree(project)
             shutil.rmtree(scratch)
             sample["stagedWindowMs"] = (time.monotonic_ns() - stage_start) / 1e6
             return sample, raw
 
         confined_env = {**lane_environment("confined"), "PYTHONPATH": str(site_packages)}
-        with managed_host(mounted, attachment_device, confined_env) as request:
+        with managed_host(mounted, attachment_device, confined_env, custody) as request:
             for repetition in range(5):
                 result = {}
                 durations = {}
@@ -1166,10 +1192,10 @@ try:
                     verify_mount()
                     start = time.monotonic_ns()
                     result[lane] = [run_case(case, lane, request) for case in workloads]
-                    durations[lane] = (time.monotonic_ns() - start) / 1e6
                     if lane == "confined":
                         verify_mount()
                         shutil.rmtree(publications)
+                    durations[lane] = (time.monotonic_ns() - start) / 1e6
                 rows = []
                 for case, direct, restricted in zip(
                     workloads, result["direct"], result["confined"], strict=True
@@ -1206,14 +1232,25 @@ try:
                     "checkedPublications": sum("publicationMs" in row["confined"] for row in rows),
                     "directWallMs": durations["direct"],
                     "confinedWallMs": durations["confined"],
-                    "verifyLoopLimitMs": durations["direct"] * 1.05 + 300,
+                    "fixtureWallLimitMs": durations["direct"] * 1.05 + 300,
+                    "directCommandSumMs": sum(row["direct"]["commandsMs"] for row in rows),
                 }
-                summary["verifyLoopWithinBudget"] = summary["confinedWallMs"] <= summary["verifyLoopLimitMs"]
+                summary["fixtureWallWithinBudget"] = (
+                    summary["confinedWallMs"] <= summary["fixtureWallLimitMs"]
+                )
+                summary["commandSumReferenceMs"] = summary["directCommandSumMs"] * 1.05 + 300
                 save(rows, {**metadata, **summary}, base / f"report-{repetition + 1:02d}.json")
                 print(json.dumps(summary), flush=True)
                 require(
-                    summary["matched"] == 20 and summary["checkedPublications"] == len(expected_outputs),
-                    "The full workload comparison diverged; inspect the report.",
+                    summary["matched"] == 20
+                    and summary["checkedPublications"] == len(expected_outputs)
+                    and summary["publicationEligibleCount"] == 19
+                    and all(
+                        row["confined"].get("outputPlan", {}).get("unsupported")
+                        == (["fixture-program"] if row["id"] == "V18" else [])
+                        for row in rows
+                    ),
+                    "The workload comparison or closed publication set diverged; inspect the report.",
                 )
     finally:
         try:
@@ -1231,10 +1268,15 @@ finally:
             os.close(mounted_fd)
         except OSError as error:
             cleanup.append(error)
-    try:
-        checked_detach(backing)
-    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-        cleanup.append(error)
+    if custody["detachSafe"]:
+        try:
+            checked_detach(backing)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            cleanup.append(error)
+    else:
+        cleanup.append(
+            RuntimeError("The disposable image is retained because workload teardown was not confirmed.")
+        )
     if cleanup:
         failures = cleanup if primary is None else [primary, *cleanup]
         raise BaseExceptionGroup("Managed corpus fixture cleanup failed.", failures)
