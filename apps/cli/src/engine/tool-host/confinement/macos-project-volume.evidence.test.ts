@@ -30,6 +30,7 @@ import { createNativeProcessController } from '../../../process/native-process-o
 import { HostDeniedError } from '../errors.js';
 import { createNodeFsCapability } from '../fs.js';
 import {
+  claimMacosProjectDirectory,
   loadNativeMetadataProtocol,
   openMacosManagedAdmission,
   type MacosManagedAdmission,
@@ -37,6 +38,7 @@ import {
 } from '../fs-native-metadata.js';
 import { createMacosAttachmentInspector } from './macos-attachment-inspector.js';
 import {
+  attachEnrolledMacosProject,
   macosAttachmentIdentity as identity,
   MacosAttachmentReleaseUnconfirmed,
   openVerifiedMacosManagedAdmission,
@@ -1124,11 +1126,40 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         await expect(assertIdentity()).rejects.toThrow('The project volume identity changed.');
         await expect(bindMount(image)).rejects.toThrow('The mounted device does not belong');
         await detach();
-        const reopened = await attach(image);
-        expect(reopened.facts.VolumeUUID).toBe(attached.facts.VolumeUUID);
-        expect(identity(await lstat(image, { bigint: true }))).toBe(backing);
-        expect(await readFile(target, 'utf8')).toBe('operator edit\n');
-        await detach();
+        const projectIdentity = identity(await lstat(root, { bigint: true }));
+        const lease = await claimMacosProjectDirectory(root, projectIdentity);
+        if (lease === undefined) throw new Error('Expected project directory custody.');
+        try {
+          const reopened = await attachEnrolledMacosProject(
+            {
+              directory: root,
+              async verify() {
+                if (!(await lease.recheck())) throw new Error('Project directory custody changed.');
+              },
+              read: () =>
+                Promise.resolve({
+                  source: seed,
+                  revision: git(seed, 'rev-parse', 'HEAD'),
+                  imageIdentity: backing,
+                  volumeUuid: attached.facts.VolumeUUID,
+                  version: 1,
+                  projectIdentity,
+                }),
+              enroll: () => Promise.reject(new Error('The fixture is already enrolled.')),
+            },
+            inspectionProcesses,
+            signal,
+          );
+          try {
+            expect(reopened.attachment.volumeUuid).toBe(attached.facts.VolumeUUID);
+            expect(identity(await lstat(image, { bigint: true }))).toBe(backing);
+            expect(await readFile(target, 'utf8')).toBe('operator edit\n');
+          } finally {
+            await reopened.close();
+          }
+        } finally {
+          await lease.release();
+        }
 
         console.log(
           JSON.stringify({

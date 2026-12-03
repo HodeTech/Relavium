@@ -7,6 +7,12 @@ import type { MacosAttachmentInspector } from './macos-managed-attachment.js';
 
 const MAX_UTILITY_BYTES = 131_072;
 type Utility = '/usr/bin/hdiutil' | '/usr/sbin/diskutil' | '/usr/bin/plutil';
+const ATTACH_DEPRECATION = Buffer.from(
+  "hdiutil: WARNING: 'hdiutil attach -nobrowse -owners -mountpoint ...' is deprecated. Please use 'diskutil image attach --mountOptions nobrowse --mountOptions owners --mountPoint ...' instead.\n",
+);
+const DETACH_DEPRECATION = Buffer.from(
+  "hdiutil: WARNING: 'hdiutil detach ...' is deprecated. Please use 'diskutil eject ...' instead.\n",
+);
 
 function refused() {
   return new HostDeniedError('managed macOS project attachment observation failed');
@@ -18,6 +24,7 @@ async function run(
   args: readonly string[],
   signal: AbortSignal,
   input?: Buffer,
+  allowedStderr?: Buffer,
 ): Promise<Buffer> {
   signal.throwIfAborted();
   const owner = await native.reserve('group');
@@ -42,6 +49,7 @@ async function run(
   return await new Promise<Buffer>((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let diagnosticBytes = 0;
     let failed = false;
     const cancel = () => {
       failed = true;
@@ -59,7 +67,18 @@ async function run(
       chunks.push(chunk);
       size += chunk.length;
     });
-    child.stderr?.on('data', cancel);
+    child.stderr?.on('data', (chunk: Buffer) => {
+      const end = diagnosticBytes + chunk.length;
+      if (
+        allowedStderr === undefined ||
+        end > allowedStderr.length ||
+        !allowedStderr.subarray(diagnosticBytes, end).equals(chunk)
+      ) {
+        cancel();
+        return;
+      }
+      diagnosticBytes = end;
+    });
     child.stdout?.on('error', cancel);
     child.stderr?.on('error', cancel);
     child.stdin?.on('error', cancel);
@@ -69,7 +88,12 @@ async function run(
         if (signal.aborted) {
           const reason: unknown = signal.reason;
           reject(reason instanceof Error ? reason : refused());
-        } else if (failed || code !== 0) reject(refused());
+        } else if (
+          failed ||
+          code !== 0 ||
+          (diagnosticBytes !== 0 && diagnosticBytes !== allowedStderr?.length)
+        )
+          reject(refused());
         else resolve(Buffer.concat(chunks, size));
       }, reject);
     });
@@ -108,4 +132,49 @@ export function createMacosAttachmentInspector(
       return plist('/usr/sbin/diskutil', ['info', '-plist', mount], signal);
     },
   };
+}
+
+/** Attach only the image and mountpoint selected by the verified project owner. */
+export async function attachMacosManagedImage(
+  native: NativeProcessController,
+  image: string,
+  mount: string,
+  signal: AbortSignal,
+): Promise<unknown> {
+  if (process.platform !== 'darwin' || !isAbsolute(image) || !isAbsolute(mount)) throw refused();
+  const xml = await run(
+    native,
+    '/usr/bin/hdiutil',
+    ['attach', '-plist', '-nobrowse', '-noautoopen', '-owners', 'on', '-mountpoint', mount, image],
+    signal,
+    undefined,
+    ATTACH_DEPRECATION,
+  );
+  const json = await run(
+    native,
+    '/usr/bin/plutil',
+    ['-convert', 'json', '-o', '-', '--', '-'],
+    signal,
+    xml,
+  );
+  try {
+    return JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(json));
+  } catch {
+    throw refused();
+  }
+}
+
+/** Only a matched BSD device reported by a verified current attachment may reach this utility. */
+export async function detachMacosManagedImage(
+  native: NativeProcessController,
+  device: string,
+  signal: AbortSignal,
+): Promise<void> {
+  if (
+    process.platform !== 'darwin' ||
+    !/^\/dev\/disk[0-9]+(?:s[0-9]+)+$/u.test(device) ||
+    device.length > 64
+  )
+    throw refused();
+  await run(native, '/usr/bin/hdiutil', ['detach', device], signal, undefined, DETACH_DEPRECATION);
 }

@@ -1,10 +1,21 @@
-import type { BigIntStats } from 'node:fs';
-import { lstat } from 'node:fs/promises';
-import { isAbsolute, resolve } from 'node:path';
+import { constants, type BigIntStats } from 'node:fs';
+import { lstat, open, opendir } from 'node:fs/promises';
+import { isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 
+import type { NativeProcessController } from '../../../process/native-process-owner.js';
 import { HostDeniedError } from '../errors.js';
-import { openMacosManagedAdmission, type MacosManagedAdmission } from '../fs-native-metadata.js';
+import {
+  checkedPermissionStateSync,
+  openMacosManagedAdmission,
+  type MacosManagedAdmission,
+} from '../fs-native-metadata.js';
+import {
+  attachMacosManagedImage,
+  createMacosAttachmentInspector,
+  detachMacosManagedImage,
+} from './macos-attachment-inspector.js';
+import type { MacosManagedProjectRecord } from './macos-managed-project-record.js';
 
 const diskIdentifier = z
   .string()
@@ -13,8 +24,7 @@ const diskIdentifier = z
 const volumeUuid = z.string().uuid();
 const boundedArray = (limit: number) =>
   z.custom<unknown[]>((value) => Array.isArray(value) && value.length <= limit);
-const attachedImage = z.object({
-  'image-path': z.string().max(4096),
+const attachmentEntities = z.object({
   'system-entities': boundedArray(32).pipe(
     z.array(
       z.object({
@@ -27,6 +37,7 @@ const attachedImage = z.object({
     ),
   ),
 });
+const attachedImage = attachmentEntities.extend({ 'image-path': z.string().max(4096) });
 const imageRegistry = z.object({ images: boundedArray(128).pipe(z.array(attachedImage)) });
 const volumeInfo = z.object({
   DeviceIdentifier: diskIdentifier,
@@ -137,6 +148,155 @@ async function observe(
     image.dev === mount.dev
   )
     throw refused();
+}
+
+export const MANAGED_MACOS_IMAGE = 'project.sparseimage';
+export const MANAGED_MACOS_MOUNT = 'volume';
+
+export interface MountedMacosManagedProject {
+  readonly attachment: OwnedMacosAttachment;
+  /** Join all admitted users before closing. An unconfirmed detach retains custody for retry. */
+  close(): Promise<void>;
+}
+
+/** Use within the record's exclusive scope. Existing mounts need recovery and cannot supply fresh custody. */
+export async function attachEnrolledMacosProject(
+  record: MacosManagedProjectRecord,
+  native: NativeProcessController,
+  signal: AbortSignal,
+): Promise<MountedMacosManagedProject> {
+  const saved = await record.read();
+  if (saved === undefined || process.platform !== 'darwin') throw refused();
+  const imagePath = join(record.directory, MANAGED_MACOS_IMAGE);
+  const mountPath = join(record.directory, MANAGED_MACOS_MOUNT);
+  const checkPermissions = checkedPermissionStateSync();
+  if (checkPermissions === undefined) throw refused();
+  const operator = BigInt(process.geteuid?.() ?? -1);
+  const image = await open(
+    imagePath,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  const inspector = createMacosAttachmentInspector(native);
+  let phase = 'backing';
+  const fileIdentity = async () => {
+    const current = await image.stat({ bigint: true });
+    if (
+      !current.isFile() ||
+      current.uid !== operator ||
+      current.nlink !== 1n ||
+      (current.mode & 0o7077n) !== 0n ||
+      macosAttachmentIdentity(current) !== saved.imageIdentity ||
+      macosAttachmentIdentity(await lstat(imagePath, { bigint: true })) !== saved.imageIdentity
+    )
+      throw refused();
+    checkPermissions(image.fd, imagePath, false);
+    return current;
+  };
+  try {
+    signal.throwIfAborted();
+    const file = await fileIdentity();
+    phase = 'mountpoint';
+    const mountBefore = await lstat(mountPath, { bigint: true });
+    if (
+      !mountBefore.isDirectory() ||
+      mountBefore.uid !== operator ||
+      mountBefore.dev !== file.dev ||
+      (mountBefore.mode & 0o7777n) !== 0o700n
+    )
+      throw refused();
+    const entries = await opendir(mountPath, { bufferSize: 1 });
+    try {
+      if ((await entries.read()) !== null) throw refused();
+    } finally {
+      await entries.close();
+    }
+    const registry = imageRegistry.parse(await inspector.images(signal));
+    phase = 'attachment registry';
+    if (
+      registry.images.some(
+        (row) =>
+          row['image-path'] === imagePath ||
+          row['system-entities'].some((entry) => entry['mount-point'] === mountPath),
+      )
+    )
+      throw refused();
+    await record.verify();
+    await fileIdentity();
+    if (
+      macosAttachmentIdentity(await lstat(mountPath, { bigint: true })) !==
+      macosAttachmentIdentity(mountBefore)
+    )
+      throw refused();
+    phase = 'attachment operation';
+    const attached = attachmentEntities.parse(
+      await attachMacosManagedImage(native, imagePath, mountPath, signal),
+    );
+    const mounted = attached['system-entities'].filter(
+      (entry) => entry['mount-point'] !== undefined,
+    );
+    const entity = mounted[0];
+    if (mounted.length !== 1 || entity?.['mount-point'] !== mountPath) throw refused();
+    const mountNow = await lstat(mountPath, { bigint: true });
+    const attachment: OwnedMacosAttachment = Object.freeze({
+      imagePath,
+      mountPath,
+      imageIdentity: saved.imageIdentity,
+      volumeUuid: saved.volumeUuid,
+      mountedDevice: entity['dev-entry'],
+      mountIdentity: macosAttachmentIdentity(mountNow),
+    });
+    phase = 'attachment verification';
+    await observe(attachment, inspector, signal);
+    await fileIdentity();
+    await record.verify();
+
+    let cleanup: Promise<void> | undefined;
+    const close = async () => {
+      await record.verify();
+      await fileIdentity();
+      const deadline = AbortSignal.timeout(8_000);
+      const stillAttached = async () => {
+        const current = imageRegistry.parse(await inspector.images(deadline));
+        return current.images.some(
+          (row) =>
+            row['image-path'] === imagePath ||
+            row['system-entities'].some(
+              (entry) =>
+                entry['mount-point'] === mountPath ||
+                entry['dev-entry'] === attachment.mountedDevice,
+            ),
+        );
+      };
+      if (await stillAttached()) {
+        await observe(attachment, inspector, deadline);
+        await record.verify();
+        await detachMacosManagedImage(native, attachment.mountedDevice, deadline);
+      }
+      if (await stillAttached()) throw refused();
+      if (
+        macosAttachmentIdentity(await lstat(mountPath, { bigint: true })) !==
+        macosAttachmentIdentity(mountBefore)
+      )
+        throw refused();
+      await record.verify();
+      await image.close();
+    };
+    return {
+      attachment,
+      close() {
+        cleanup ??= close().catch(() => {
+          cleanup = undefined;
+          throw refused();
+        });
+        return cleanup;
+      },
+    };
+  } catch {
+    // A failed attach may still have left an image attached. Only a later verified recovery may detach it.
+    await image.close();
+    signal.throwIfAborted();
+    throw new HostDeniedError(`managed macOS project ${phase} is unavailable`);
+  }
 }
 
 /** Verify the OS mapping on both sides of native acquisition. The caller still owns the attachment. */
