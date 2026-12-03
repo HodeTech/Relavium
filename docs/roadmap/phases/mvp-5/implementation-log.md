@@ -2494,8 +2494,9 @@ spawning each confined command. The ordinary approval path applies when
 detection cannot establish protection. A stock `cp -l` refusal can offer
 one approval for the exact call under the current approval rules.
 
-On local ARM64 macOS build 26A434, 48 tests passed and five Linux-specific
-rows skipped on `5926985d`. All 17 ecosystem pairs and both stock
+On local ARM64 macOS build 26A434, 48 tests passed in the paired candidate
+run on `5926985d`. Four Linux rows and the separately run nested Seatbelt
+row were skipped in that run. All 17 ecosystem pairs and both stock
 Git pairs matched. Stock Make had a pre-launch refusal and matched after
 one approval. Disposable controls verified the new nested metadata and
 credential rules, new-link denial, process-group cleanup, and terminal
@@ -2504,6 +2505,21 @@ the default home alias stopped the prepared launch. The rejected profile
 fixture left its command marker absent, offered no release and put the
 session in `start-failed`. Its call outcome is reported as unverified,
 leaving the exact P09 call classification open.
+
+Three additional local warm timing runs on the same implementation
+measured `true` child p95 additions of 10.35, 10.45, and 10.23 ms. The
+separate nested check returned `nested-sandbox` in 44.54 ms. The local
+workspace lint, typecheck, test and build run completed all 24 tasks on
+the pushed tree, with 30,436 CLI tests passing.
+
+The [hosted hardening run](https://github.com/HodeTech/Relavium/actions/runs/47050350399)
+on `0e2c4c79` matched 19 of 20 workloads on all three macOS profiles. The
+stock Make refusal remained classified. macOS 15 ARM64 (24H232) and Intel
+(24G830) passed the advisory jobs with 31.09 and 30.13 ms added warm
+child p95, respectively. Both measurements are in the conditional band.
+macOS 26 ARM64 (25G332) measured 46.07 ms and returned the correct nested
+reason in 100.09 ms, above the 100 ms deadline. All three Linux jobs
+passed their expected unavailability checks.
 
 Full admission still requires filesystem identity coverage for existing
 aliases, the remaining process and native credential service checks, the
