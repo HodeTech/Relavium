@@ -243,7 +243,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
     await mkdir(mountpoint, { mode: 0o700 });
     const failures: unknown[] = [];
     try {
-      await Promise.all([mkdir(home, { mode: 0o700 }), mkdir(seed, { mode: 0o700 })]);
+      await mkdir(home, { mode: 0o700 });
+      await mkdir(seed, { mode: 0o700 });
       const source = join(root, 'observe-mount.c');
       await writeFile(source, mountProbeSource, { mode: 0o600 });
       run('/usr/bin/clang', ['-Wall', '-Wextra', '-Werror', source, '-o', mountProbe]);
@@ -419,7 +420,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           const bytes = Buffer.alloc(4096, 65);
           await mkdir(sourceInputs);
           for (let start = 0; start < 5000; start += 64) {
-            await Promise.all(
+            const writes = await Promise.allSettled(
               Array.from({ length: Math.min(64, 5000 - start) }, (_, index) =>
                 writeFile(
                   join(sourceInputs, `file-${String(start + index).padStart(4, '0')}`),
@@ -427,6 +428,12 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                 ),
               ),
             );
+            const failures: unknown[] = [];
+            for (const write of writes) {
+              if (write.status === 'rejected') failures.push(write.reason);
+            }
+            if (failures.length !== 0)
+              throw new AggregateError(failures, 'Fixture inputs could not be created.');
           }
           run('/bin/cp', ['-cR', sourceInputs, viewInputs]);
           const expected = { entries: 5002, bytes: 5000 * bytes.length + fixtureInput.length };
@@ -498,10 +505,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           await symlink(modifiedName, join(sourceInputs, 'local-alias'));
           await symlink(modifiedName, join(viewInputs, 'local-alias'));
           refuseAdmission('input-type');
-          await Promise.all([
-            rm(sourceInputs, { recursive: true }),
-            rm(viewInputs, { recursive: true }),
-          ]);
+          await rm(sourceInputs, { recursive: true });
+          await rm(viewInputs, { recursive: true });
           await assertPreparedView();
           expect(admit()).toEqual({ entries: 1, bytes: fixtureInput.length });
         } finally {
