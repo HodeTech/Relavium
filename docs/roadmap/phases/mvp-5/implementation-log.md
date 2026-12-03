@@ -2785,6 +2785,42 @@ remain in the earlier managed-volume fixture. The production qualification
 registry stays empty pending the ADR-0177 admission and verify-loop
 evidence and the ADR-0175 platform qualification.
 
+#### macOS managed project input verification
+
+The [read-only fixture helper](../../../../tools/confinement-spike/macos-project-admission.c)
+receives descriptors for the already checked APFS mount and a private
+synthetic host directory. It verifies separate device and filesystem
+identities, opens the fixture checkout and private view relative to the
+mount descriptor, and reads matched regular entries relative to their
+parent descriptors. It compares names, bytes, type, owner, group and
+mode. It requires single-link files, zero file flags and no ACLs. The
+helper accepts the system-created `com.apple.provenance` attribute
+only when its value matches on both sides. It skips the fixture's
+root `.git` after confirming that entry is a directory on the mounted
+device. Bounds are 8,192 entries per side, 24 directory levels, 8 MiB
+per file and 64 MiB of file content.
+
+On local ARM64 Darwin 27.0.0 build `26A434`, the helper compared 5,001
+ordinary files and one directory, with a total of 20,480,017 bytes.
+First complete helper invocations took 610–1,617 ms and warm full
+invocations measured 248–479 ms at p95 across 12 observations per run.
+The separate metadata scan of the 5,000-file synthetic subtree took
+5.27–6.89 ms at p95 across 20 paired source and view reads per run. The
+scan captured its metadata before the independent full read. The
+subsequent control detected an ordinary source edit and an ordinary view
+edit with distinct stale outcomes. Other fixture checks refused
+same-device host and project roots, different bytes, an unknown xattr
+and symbolic links. The existing fixed command and native checked create
+and replacement controls still passed.
+
+The full read observes successive file descriptors in a quiescent
+test tree. The fast measurement checks only metadata for the flat
+synthetic subtree and excludes launch, publication and process startup.
+The prototype leaves ownership across dispatch, verification of the
+designated protected routes, complete mount topology and admitted
+runtime inputs open. The results support separate enrollment-time
+content verification and warm freshness checks under ADR-0177.
+
 ### U7 design acceptance
 
 The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)
