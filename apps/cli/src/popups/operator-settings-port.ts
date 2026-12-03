@@ -71,7 +71,7 @@ export function createOperatorSettingsPort(
     prepareRestore: () => preparePreferenceRestore(writeOptions()),
     assertAdmitting,
     autoRisks: {
-      accepted: runtime.authority.acceptance.accepted,
+      accepted: runtime.authority.acceptance.reread,
       stored: runtime.authority.acceptance.stored,
       withdraw: () => withdrawAutoRisks(runtime, cwd),
       ...(afterWithdrawn === undefined ? {} : { afterWithdrawn }),

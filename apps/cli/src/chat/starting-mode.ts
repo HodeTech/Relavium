@@ -129,13 +129,12 @@ export function createStartingModeRuntime(
       const loaded = read(cwd);
       const preference = startingModePreference(loaded);
       // A configured `auto` start needs the operator's current acceptance (ADR-0174 §3): without it the chat starts in `ask` with one notice,
-      // never a throw, and the revoked startup authority says the configured `auto` was not honoured.
+      // never a throw.
       const stored = loaded.globalConfig?.preferences?.auto_risks_accepted;
       const withheld = preference.mode === 'auto' && !isAutoRisksAccepted(stored);
-      const effective: StartingModePreference = withheld
-        ? { ...preference, mode: 'ask' }
-        : preference;
-      const resolved = authority.resolve(() => effective);
+      // The configured `auto` is still the operator's preference: withholding it must NOT revoke the startup authority, or the acceptance the
+      // person then gives in this chat could never bring the next start (`/clear`, a reseat, a resume, a new Home chat) back to `auto`.
+      const resolved = withheld ? authority.withheldAsk() : authority.resolve(() => preference);
       const startingMode = withheld
         ? Object.freeze({ ...resolved, acceptanceNotice: acceptanceNoticeFor(stored) })
         : resolved;
@@ -240,6 +239,14 @@ export class StartingModeAuthority {
       );
     }
     return this.selection(preference.mode, 'configured');
+  }
+
+  /**
+   * A configured `auto` start the acceptance does not yet cover: the chat starts in `ask`. The preference stands, so nothing is revoked; the
+   * start becomes `auto` again once the record is accepted, and not before.
+   */
+  withheldAsk(): ChatModeSelection {
+    return this.selection('ask', 'configured');
   }
 
   explicit(mode: ChatMode): ChatModeSelection {

@@ -19,6 +19,7 @@
 import { AUTO_RISKS_VERSION } from '@relavium/shared';
 
 import {
+  ACCEPTED_NOT_APPLIED_NOTICE,
   AUTO_RISKS_TEXT,
   acceptAndUseQuestion,
   acceptanceNotSavedWhat,
@@ -95,6 +96,8 @@ export interface RisksRequest {
   readonly purpose: RisksPurpose;
   readonly risks: AutoRisksMember;
   readonly workOwner: PopupWorkOwner | undefined;
+  /** The notification on the host's channel, for what is said after the popup has closed. */
+  readonly announce: (text: string) => void;
   /**
    * `use`: the record is published; close the popup and apply `auto` to this chat (the session's one mode setter says what it did on the host's
    * channel). `startup`: the whole text was read; close the popup and hand over to the startup-default confirmation.
@@ -108,6 +111,7 @@ export function openRisks(request: RisksRequest): PopupOpenResult {
   const lines = risksReportLines(risks.stored());
   const withLine = purpose === 'use';
   let saving = false;
+  let saved = false;
 
   const failure = (context: PopupContext, reason: string | undefined): void => {
     saving = false;
@@ -117,7 +121,7 @@ export function openRisks(request: RisksRequest): PopupOpenResult {
         reason === undefined
           ? 'Not changed: your acceptance could not be saved.'
           : acceptanceNotSavedWhat(reason),
-      next: configNotWritableNext(risks.file()),
+      next: configNotWritableNext(risks.file(), reason),
     });
   };
 
@@ -175,19 +179,21 @@ export function openRisks(request: RisksRequest): PopupOpenResult {
               return Promise.resolve();
             }
             saving = false;
+            saved = true; // from here a fault is the follow-up's, never "not changed": the record is written
             request.proceed();
             return Promise.resolve();
           },
           () => {
+            if (saved) {
+              request.announce(ACCEPTED_NOT_APPLIED_NOTICE);
+              return;
+            }
             failure(context, undefined);
           },
         );
       },
       chordRefused: (context, reason) => {
         context.notify(`Nothing saved: ${CHORD_REFUSAL_PHRASE[reason]}.`);
-      },
-      chordDenied: (context) => {
-        context.notify('Nothing saved.');
       },
     },
   );

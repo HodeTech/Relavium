@@ -438,8 +438,9 @@ export interface TurnPolicyDeps {
   readonly canAsk?: boolean;
   /**
    * Whether the operator has accepted the current text of `auto`'s risks (ADR-0174 §3), read LIVE: the policy is built once per mode change and
-   * the engine takes it once per turn, so the `auto` arm reads this on every confirm call. `auto` without it is `ask`, whatever route asked for
-   * it (the backstop). A REQUIRED key, so that a host that forgot it does not silently run `auto` unaccepted or silently never run it.
+   * the engine takes it once per turn, so the `auto` arm asks this on every confirm call (the host answers it from the record, which one `stat`
+   * confirms unchanged, so a withdrawal in another process reaches a running turn at its next governed call). `auto` without it is `ask`, whatever
+   * route asked for it (the backstop). A REQUIRED key, so that a host that forgot it does not silently run `auto` unaccepted or silently never run it.
    */
   readonly autoAccepted: () => boolean;
   /** The session once/always memory. */
@@ -1049,11 +1050,11 @@ function structuralWrite(request: ToolApprovalRequest): boolean {
 
 function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHook {
   return async (request, signal, live): Promise<ToolApprovalDecision> => {
-    // The acceptance is read on every decision (ADR-0174 §3): a withdrawal in this process narrows the very next call of a running turn, and
-    // an `auto` policy built before the acceptance was withdrawn decides as `ask` from then on.
+    // The acceptance is read on every decision (ADR-0174 §3): a withdrawal, here or in another process, narrows the very next call of a running
+    // turn, and an `auto` policy built before the acceptance was withdrawn decides as `ask` from then on.
     const mode: ChatMode = builtMode === 'auto' && !deps.autoAccepted() ? 'ask' : builtMode;
     const argv = commandArgv(request);
-    const trace: DecisionTrace = {
+    let trace: DecisionTrace = {
       scope: 'once',
       shownAt: undefined,
       answeredAt: undefined,
@@ -1061,6 +1062,17 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       classification: argv === undefined ? undefined : commandClassification(request, argv, deps),
     };
     let decision = await modeDecision(request, deps, trace, argv, signal, live);
+    // Deciding a call can take a while (a command's grants, its confinement and its availability are looked up first). An approval `auto` gave
+    // without a card is therefore confirmed against the record once more: withdrawn meanwhile, the call is decided again as `ask`.
+    if (
+      trace.mode === 'auto' &&
+      trace.scope === 'auto_pass' &&
+      decision.outcome === 'approve' &&
+      !deps.autoAccepted()
+    ) {
+      trace = { ...trace, scope: 'once', mode: 'ask', shownAt: undefined, answeredAt: undefined };
+      decision = await modeDecision(request, deps, trace, argv, signal, live);
+    }
     if (
       decision.outcome === 'approve' &&
       decision.commandDisposition === undefined &&

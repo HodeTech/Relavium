@@ -101,7 +101,9 @@ export function autoRisksMemberOf(
 ): AutoRisksMember {
   const { acceptance } = runtime.authority;
   return {
-    accepted: acceptance.accepted,
+    // A popup is opened by a person who may have withdrawn (or accepted) in another process since this one last looked: what it draws and what its
+    // `Enter` offers read the record again (one stat when the file did not change), so neither says the opposite of the file.
+    accepted: acceptance.reread,
     stored: acceptance.stored,
     file,
     fileExists: () => existsSync(runtime.configPath),

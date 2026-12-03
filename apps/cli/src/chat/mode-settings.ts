@@ -171,26 +171,24 @@ async function selectStartupAction(
   const action = await options.flow.select({
     message: `Current mode: ${current}. Change current mode or save a startup default.`,
     options: [
-      ...CHAT_MODES.map((mode) => ({ value: mode, label: mode, hint: MODE_EFFECT[mode].short })),
+      // `auto` is not offered here: this path shows no text and takes no acceptance, and `auto` needs both (ADR-0174 §3). It is chosen in `/mode`.
+      ...CHAT_MODES.filter((mode) => mode !== 'auto').map((mode) => ({
+        value: mode,
+        label: mode,
+        hint: MODE_EFFECT[mode].short,
+      })),
       {
         value: 'save-startup',
         label: 'Save startup default',
         hint: 'Separate global preference',
       },
     ],
-    initialValue: current,
+    initialValue: current === 'auto' ? 'save-startup' : current,
   });
   assertAdmitting();
   const mode = selectedMode(action);
   if (mode !== undefined) {
-    if (mode === 'auto') {
-      const confirmed = await options.flow.confirm(
-        `${AUTO_RISK} Use auto for this session?`,
-        false,
-      );
-      assertAdmitting();
-      if (confirmed !== true) return false;
-    }
+    if (mode === 'auto') return false; // never offered; a flow that answers it anyway changes nothing
     options.onCurrentMode(mode);
     options.notice(`Current mode: ${mode}. Startup default unchanged.`);
     return false;

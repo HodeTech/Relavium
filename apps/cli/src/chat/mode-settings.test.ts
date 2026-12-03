@@ -139,14 +139,16 @@ describe('shared explicit mode settings', () => {
     expect(f.flow.end).toHaveBeenCalledOnce();
   });
 
-  it('requires explicit risk confirmation for current auto without restoring startup authority', async () => {
+  it('does not offer auto for the current mode, and changes nothing if a flow answers it anyway (ADR-0174 §3)', async () => {
     const f = fixture('ask');
     const onCurrentMode = vi.fn<(mode: ChatMode) => void>();
     f.answers.push('auto');
-    f.confirmations.push(true);
     await runModeSettings({ ...f.options, currentMode: () => 'ask', onCurrentMode });
-    expect(f.flow.confirm).toHaveBeenCalledWith(expect.stringContaining('run unasked'), false);
-    expect(onCurrentMode).toHaveBeenCalledExactlyOnceWith('auto');
+    const offered = (f.flow.select.mock.calls[0]?.[0].options ?? []).map((option) => option.value);
+    expect(offered).not.toContain('auto');
+    expect(offered).toContain('accept-edits');
+    expect(f.flow.confirm).not.toHaveBeenCalled();
+    expect(onCurrentMode).not.toHaveBeenCalled();
     expect(f.publish).not.toHaveBeenCalled();
     expect(() =>
       f.runtime.authority.resolve(() => ({

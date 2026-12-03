@@ -162,7 +162,7 @@ export function applyChatMode(
   const interactive = env.interactive && (env.startingModeAuthority?.interactive ?? true);
   // The backstop of ADR-0174 §3: whatever route asked for `auto`, without the operator's current acceptance the mode in force is `ask`. The
   // policy then built also decides as `ask`, so a route that forgot the check can never run `auto` unaccepted.
-  const accepted = requested !== 'auto' || env.autoAcceptance.accepted();
+  const accepted = requested !== 'auto' || env.autoAcceptance.reread();
   const mode = interactive && accepted ? requested : 'ask';
   const selection =
     interactive && accepted && initial !== undefined
@@ -175,7 +175,7 @@ export function applyChatMode(
     throw new Error('Chat mode selection does not belong to this host.');
   const policy = buildTurnPolicy(mode, {
     governed: env.governed,
-    autoAccepted: env.autoAcceptance.accepted,
+    autoAccepted: env.autoAcceptance.reread,
     ...(env.onToolLiveEvent === undefined ? {} : { onToolLiveEvent: env.onToolLiveEvent }),
     prompt: env.prompt,
     cache: env.cache,

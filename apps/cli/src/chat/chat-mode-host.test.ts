@@ -225,9 +225,9 @@ describe('makeChatModeEnv + applyChatMode', () => {
       autoAcceptance: stub.acceptance,
     });
     applyChatMode(env, 'auto');
-    stub.acceptance.recordWithdrawn();
+    stub.set(undefined); // the record is gone from the file
     applyChatMode(env, 'auto');
-    stub.acceptance.recordAccepted();
+    stub.set(1); // and accepted again
     applyChatMode(env, 'auto');
     expect(policies.map((policy) => policy?.hostLabel)).toEqual(['auto', 'ask', 'auto']);
   });

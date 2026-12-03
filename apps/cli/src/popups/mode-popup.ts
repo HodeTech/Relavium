@@ -93,11 +93,13 @@ export function modeStateWords(facts: ModeListFacts, mode: ChatMode): string | u
 /** What `Enter` says on `mode`'s row (see the module header). */
 export function modeEnterVerb(facts: ModeListFacts, mode: ChatMode): string {
   const review = mode === 'auto' && facts.autoAccepted === false;
+  // A startup default of `auto` the operator has not accepted is NOT "kept": new chats start in `ask` for want of the acceptance, and the Home's
+  // `Enter` on that row is how it is given (the text, then the one card that writes the acceptance beside the default that is already there).
   if (facts.surface === 'home')
-    return mode === facts.startup
-      ? MODE_KEEP_VERB
-      : review
-        ? MODE_REVIEW_RISKS_VERB
+    return review
+      ? MODE_REVIEW_RISKS_VERB
+      : mode === facts.startup
+        ? MODE_KEEP_VERB
         : MODE_SET_STARTUP_VERB;
   return mode === facts.current ? MODE_KEEP_VERB : review ? MODE_REVIEW_RISKS_VERB : MODE_USE_VERB;
 }

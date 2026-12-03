@@ -11,6 +11,7 @@
 
 import {
   AUTO_RISKS_WITHDRAWN_NOTICE,
+  AUTO_RISKS_WITHDRAWN_UNCONFIRMED_NOTICE,
   configNotWritableNext,
   WITHDRAW_EFFECT,
   withdrawalNotSavedWhat,
@@ -67,6 +68,7 @@ export function openAutoRisksReader(
   origin: PopupOrigin,
   port: Pick<OperatorAutoRisksPort, 'accepted' | 'stored'>,
 ): PopupOpenResult {
+  const accepted = port.accepted(); // first: it re-reads the record, and the version below is the one it found
   const stored = port.stored();
   return parent.openChild({
     id: 'auto-risks-read',
@@ -79,7 +81,7 @@ export function openAutoRisksReader(
           kind: 'report',
           page: true,
           lines: [
-            port.accepted()
+            accepted
               ? `Accepted: version ${String(stored ?? '?')}`
               : 'Not accepted. Use /mode to accept.',
             '',
@@ -109,6 +111,7 @@ export interface AutoRisksWithdrawal {
 export function openAutoRisksWithdrawal(request: AutoRisksWithdrawal): PopupOpenResult {
   const { port } = request;
   let withdrawing = false;
+  let saved = false;
   return request.parent.openChild(
     {
       id: 'auto-risks-withdraw',
@@ -145,19 +148,30 @@ export function openAutoRisksWithdrawal(request: AutoRisksWithdrawal): PopupOpen
               context.setContent(0, {
                 kind: 'error',
                 what: withdrawalNotSavedWhat(result.reason),
-                next: configNotWritableNext(request.file),
+                next: configNotWritableNext(request.file, result.reason),
               });
               return Promise.resolve();
             }
-            // The chat in front narrows now; the others at their next turn. The parent reads its rows again, then the popups close.
+            // The record is gone from here on. What follows is the host's own business and must never turn into "not changed" if it faults.
+            saved = true;
+            // The chat in front narrows now; the others before their next action. The parent reads its rows again, then the popups close.
             port.afterWithdrawn?.();
             request.settled();
             context.close();
-            request.announce(AUTO_RISKS_WITHDRAWN_NOTICE);
+            request.announce(
+              result.durability === 'unconfirmed'
+                ? AUTO_RISKS_WITHDRAWN_UNCONFIRMED_NOTICE
+                : AUTO_RISKS_WITHDRAWN_NOTICE,
+            );
             return Promise.resolve();
           },
           () => {
             withdrawing = false;
+            if (saved) {
+              // A fault AFTER the write (the parent's rows, the host's channel): the record was withdrawn, and the person is told that.
+              request.announce(AUTO_RISKS_WITHDRAWN_NOTICE);
+              return;
+            }
             context.setContent(0, {
               kind: 'error',
               what: 'Not changed: the withdrawal could not be saved.',

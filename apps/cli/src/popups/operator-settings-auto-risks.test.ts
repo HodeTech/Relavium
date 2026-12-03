@@ -118,8 +118,8 @@ describe('the `/settings` row for auto’s risks', () => {
   it('a list that was drawn while accepted does not open the withdrawal once the live value has narrowed elsewhere (the handler reads the live value, not the drawn row)', () => {
     const t = rig('[preferences]\nauto_risks_accepted = 1\n');
     t.toRow();
-    // Another chat of this process (or the person, in another popup) withdrew the acceptance after this list was drawn.
-    t.runtime.authority.acceptance.recordWithdrawn();
+    // Another chat of this process, another process, or the person in another popup withdrew the acceptance after this list was drawn.
+    writeFileSync(configPath(), '[preferences]\ntheme = "withdrawn elsewhere"\n');
     const depth = t.host.getSnapshot().depth;
     t.key('d');
     expect(t.host.getSnapshot().depth).toBe(depth);

@@ -323,7 +323,8 @@ export function prepareDefaultChatMode(
 /**
  * The acceptance of `auto`'s risks (ADR-0174 §3): a closed operator-only setter that can write `auto_risks_accepted = <version>` and nothing
  * else. `defaultMode`, when given, is written in the SAME publication (the startup-default path saves the acceptance and `default_mode = auto`
- * together, one write at one confirmation), so the file never holds a startup `auto` without its acceptance.
+ * together, one write at one confirmation), so this path never leaves half of the pair behind. A file written before the acceptance existed may
+ * still hold a startup `auto` without it: that start is held back and says so (ADR-0174 §3).
  */
 export function prepareAutoRisksAccepted(
   version: number,

@@ -78,6 +78,10 @@ export const AUTO_NEEDS_ACCEPTANCE_NOTICE = 'auto needs your one-time acceptance
 /** What a chat in `auto` says when the acceptance was withdrawn (in `/settings` or by another process) and the chat moved to `ask`. */
 export const AUTO_WITHDRAWN_NOTICE = "Switched to ask mode: auto's risks were withdrawn · /mode";
 
+/** What a chat in `auto` says when the record could not be read at all (not when it was withdrawn) and the chat moved to `ask`. */
+export const AUTO_UNREADABLE_NOTICE =
+  "Switched to ask mode: your settings file could not be read, so auto's acceptance is not known · /settings";
+
 /** What `Enter` before the end of the text says. */
 export const READ_WHOLE_TEXT_FIRST = 'Read the whole text first.';
 
@@ -109,8 +113,14 @@ export function acceptanceNotSavedWhat(reason: string): string {
   return `Not changed: your acceptance could not be saved (${reason}).`;
 }
 
-/** The second half: what to try. `file` is the config file as a person reads it. */
-export function configNotWritableNext(file: string): string {
+/**
+ * The second half: what to try, for the closed reason that was named. `file` is the config file as a person reads it. A link cannot be written
+ * through, so trying again never helps and the words say what does; a file that changed while saving is simply tried again.
+ */
+export function configNotWritableNext(file: string, reason?: string): string {
+  if (reason === AUTO_RISKS_REFUSAL.symlink)
+    return `${file} is a link: replace it with a regular file, or edit the file it points to by hand.`;
+  if (reason === AUTO_RISKS_REFUSAL.changed) return `${file} changed while saving. Try again.`;
   return `Try again, or check that ${file} is writable.`;
 }
 
@@ -120,7 +130,16 @@ export function withdrawalNotSavedWhat(reason: string): string {
 }
 
 /** The notification after the acceptance was withdrawn in `/settings`: what happens to the chats that are in `auto`. */
-export const AUTO_RISKS_WITHDRAWN_NOTICE = 'Withdrawn · chats in auto switch to ask next turn';
+export const AUTO_RISKS_WITHDRAWN_NOTICE = 'Withdrawn · chats in auto ask before their next action';
+
+/**
+ * The same, when the write was published but the directory sync could not be confirmed: a crash could bring the acceptance back, and the person is
+ * told so. (The acceptance needs no such word: losing it is the safe direction.)
+ */
+export const AUTO_RISKS_WITHDRAWN_UNCONFIRMED_NOTICE = `${AUTO_RISKS_WITHDRAWN_NOTICE} · not confirmed on disk`;
+
+/** What a person hears when the acceptance was saved but `auto` could not be applied to the chat (the mode setter says why on the host's channel). */
+export const ACCEPTED_NOT_APPLIED_NOTICE = 'Accepted · auto was not applied · /mode to try again';
 
 /** What the withdrawal's short line asks. */
 export function withdrawQuestion(version: number | undefined): string {
@@ -131,7 +150,7 @@ export function withdrawQuestion(version: number | undefined): string {
 
 /** What the withdrawal's short line says follows: it is read before every turn, and a command already running finishes. */
 export const WITHDRAW_EFFECT =
-  'Chats in auto switch to ask at their next turn; a command already running finishes. You can accept again in /mode.';
+  'Chats in auto ask before their next action; a command already running finishes. You can accept again in /mode.';
 
 /** The line at the top of the reopened text when an older version is stored. */
 export function textChangedLine(storedVersion: number): string {

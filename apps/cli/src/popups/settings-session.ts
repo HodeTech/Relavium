@@ -28,6 +28,7 @@ import {
   type ModeListFacts,
 } from './mode-popup.js';
 import { openPermissionsPopup } from './permissions-session.js';
+import { ACCEPTED_NOT_APPLIED_NOTICE } from '../chat/auto-risks-text.js';
 import { openRisks, type RisksPurpose } from './risks-session.js';
 import { macrotask, startPopupWork } from './popup-work.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
@@ -110,13 +111,14 @@ function useInThisChat(
   port: SettingsPort,
   member: Extract<ModeSettingsPort, { readonly scope: 'chat' }>,
   picked: ChatMode,
-): void {
+): boolean {
   if (member.current() === picked) {
     port.announce(modeChangedNotice(picked, member.confinement?.()), 'mode');
-    return;
+    return true;
   }
-  if (member.apply(picked) && !announcesEffect(picked))
-    port.announce(modeChangedNotice(picked), 'mode');
+  const applied = member.apply(picked);
+  if (applied && !announcesEffect(picked)) port.announce(modeChangedNotice(picked), 'mode');
+  return applied;
 }
 
 /**
@@ -143,7 +145,8 @@ function openMode(request: SettingsOpenRequest): PopupOpenResult {
   const settle = (outcome: StartupDefaultOutcome, acceptRisks: boolean): void => {
     if (outcome.kind === 'notice') port.announce(outcome.text);
     else if (outcome.kind === 'back') {
-      const reopened = present();
+      // Only the FIRST opening honours the typed `/mode auto`'s request for `Risks` (it would open the `use` route over the startup one).
+      const reopened = present(false);
       if (reopened.opened && acceptRisks) openRisksOver(reopened.context, 'startup');
     }
   };
@@ -180,16 +183,19 @@ function openMode(request: SettingsOpenRequest): PopupOpenResult {
       purpose,
       risks: member.autoRisks,
       workOwner: port.workOwner,
+      announce: (text) => port.announce(text),
       proceed: () => {
         // Closed first, as every answer is: what the setter says is drawn on the hint row at once, and the writer's card has the screen to itself.
         context.close();
         if (purpose === 'startup') handOff('auto', true);
-        else if (member.scope === 'chat') useInThisChat(port, member, 'auto');
+        else if (member.scope === 'chat' && !useInThisChat(port, member, 'auto'))
+          // The acceptance is written; the mode setter has said why `auto` was not applied. Say what stands.
+          port.announce(ACCEPTED_NOT_APPLIED_NOTICE);
       },
     });
 
   /** Open the list on the mode in force (a chat) or the saved startup default (the Home): the first open and a step back alike. */
-  const present = (): PopupOpenResult => {
+  const present = (first = true): PopupOpenResult => {
     const facts = modeFacts(member);
     if (facts === undefined) {
       port.announce(MODE_NOT_COMPLETED);
@@ -198,7 +204,7 @@ function openMode(request: SettingsOpenRequest): PopupOpenResult {
     /** Whether choosing `picked` needs the text first, and for which purpose: `auto` that the operator has not accepted and that is not already in force. */
     const risksFor = (picked: ChatMode, save: boolean): RisksPurpose | undefined => {
       if (picked !== 'auto' || member.autoRisks.accepted()) return undefined;
-      if (member.scope === 'home') return facts.startup === picked ? undefined : 'startup';
+      if (member.scope === 'home') return 'startup'; // also when `auto` already is the default: it starts in `ask` until the acceptance is given
       if (save) return 'startup';
       return member.current() === picked ? undefined : 'use';
     };
@@ -230,6 +236,7 @@ function openMode(request: SettingsOpenRequest): PopupOpenResult {
     // A typed `/mode auto` without the acceptance opens the list with `Risks` over it (ADR-0174 §3): the same popup, the same steps.
     if (
       opened.opened &&
+      first &&
       request.risksFirst === true &&
       risksFor('auto', false) === 'use' &&
       member.scope === 'chat'

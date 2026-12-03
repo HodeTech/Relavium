@@ -144,7 +144,11 @@ import {
   type CommandGrantsPort,
 } from '../chat/chat-mode.js';
 import { applyChatMode, makeChatModeEnv } from '../chat/chat-mode-host.js';
-import { AUTO_NEEDS_ACCEPTANCE_NOTICE, AUTO_WITHDRAWN_NOTICE } from '../chat/auto-risks-text.js';
+import {
+  AUTO_NEEDS_ACCEPTANCE_NOTICE,
+  AUTO_UNREADABLE_NOTICE,
+  AUTO_WITHDRAWN_NOTICE,
+} from '../chat/auto-risks-text.js';
 import {
   effortRejectedNote,
   effortRowLabel,
@@ -2081,6 +2085,7 @@ export function createChatModeControl(
     | 'attentionBell'
     | 'instructionFloor'
     | 'confinement'
+    | 'notes'
   >,
   store: ChatStoreController,
   opts: {
@@ -2225,7 +2230,10 @@ export function createChatModeControl(
       store.setMode('ask');
       applyChatMode(modeEnv, 'ask');
       opts.announce?.('', 'mode');
-      store.notice(AUTO_WITHDRAWN_NOTICE);
+      built.notes?.setMode('ask'); // Notes captured under `auto` read the mode too: a narrowing reaches them in the same breath
+      store.notice(
+        modeEnv.autoAcceptance.readFailed() ? AUTO_UNREADABLE_NOTICE : AUTO_WITHDRAWN_NOTICE,
+      );
     },
     onModeChange: (requested, via) => {
       // The engine takes the turn policy ONCE, when a turn starts, so a mode applied mid-turn cannot reach the turn

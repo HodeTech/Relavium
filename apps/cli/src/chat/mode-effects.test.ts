@@ -259,7 +259,7 @@ describe('the auto confirmations state the auto sentence from the one source', (
   });
 
   /** The mode settings flow over a real starting-mode runtime, answering `auto` and then declining the confirmation (nothing is written). */
-  async function confirmationOf(live: boolean): Promise<string | undefined> {
+  async function confirmationOf(): Promise<string | undefined> {
     const root = mkdtempSync(join(tmpdir(), 'relavium-mode-effects-'));
     roots.push(root);
     const home = join(root, 'home');
@@ -283,29 +283,21 @@ describe('the auto confirmations state the auto sentence from the one source', (
       text: () => Promise.resolve(NATIVE_PROMPT_CANCEL),
       password: () => Promise.resolve(NATIVE_PROMPT_CANCEL),
     } satisfies NativePromptFlow;
-    const onCurrentMode = vi.fn<(mode: ChatMode) => void>();
     await runModeSettings({
       runtime: createStartingModeRuntime(loadResolvedConfig({ cwd, home }), true),
       cwd,
       interactive: true,
       flow,
-      ...(live ? { currentMode: (): ChatMode => 'ask', onCurrentMode } : {}),
       notice: vi.fn(),
       assertAdmitting: () => undefined,
       publish: vi.fn(() => ({ durability: 'confirmed' as const })),
     });
-    expect(onCurrentMode).not.toHaveBeenCalled(); // declined: nothing changed
     return confirm.mock.calls[0]?.[0];
   }
 
-  it.each([
-    ['the session’s auto', true, `${MODE_EFFECT.auto.full} Use auto for this session?`],
-    [
-      'the startup default auto',
-      false,
+  it('the startup default auto states the effect first (the session’s auto is no longer asked here: it needs the acceptance, in /mode)', async () => {
+    expect(await confirmationOf()).toBe(
       `${MODE_EFFECT.auto.full} Save auto as the global startup default?`,
-    ],
-  ] as const)('%s', async (_name, live, expected) => {
-    expect(await confirmationOf(live)).toBe(expected);
+    );
   });
 });

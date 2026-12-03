@@ -19,6 +19,11 @@ export interface AutoAcceptance {
   readonly reread: () => boolean;
   /** The version stored when the record was last read or written in this process (`undefined`: none, or not a valid version). It is what the text's `changed` line compares. */
   readonly stored: () => number | undefined;
+  /**
+   * Whether the last {@link AutoAcceptance.reread} could not read the record at all (a config that no longer parses, a path that is not a file)
+   * rather than finding it absent. The live value is `not accepted` either way; this only lets the words say which of the two happened.
+   */
+  readonly readFailed: () => boolean;
   /** The strict load that resolved a session's configuration saw this stored value: the live value follows it. */
   readonly observe: (stored: unknown) => void;
   /** The closed setter published the acceptance in this process. */
@@ -42,9 +47,11 @@ export function versionOf(stored: unknown): number | undefined {
 export function createAutoAcceptance(options: AutoAcceptanceOptions): AutoAcceptance {
   let live = isAutoRisksAccepted(options.initial);
   let version = versionOf(options.initial);
+  let failed = false;
   const follow = (stored: unknown): void => {
     live = isAutoRisksAccepted(stored);
     version = versionOf(stored);
+    failed = false;
   };
   return Object.freeze({
     accepted: () => live,
@@ -54,11 +61,14 @@ export function createAutoAcceptance(options: AutoAcceptanceOptions): AutoAccept
         follow(options.read());
       } catch {
         follow(undefined);
+        failed = true;
       }
       return live;
     },
+    readFailed: () => failed,
     observe: follow,
-    recordAccepted: () => follow(AUTO_RISKS_VERSION),
+    // The closed setter never lowers a stored version, so a newer build's record this process has read stays what it shows.
+    recordAccepted: () => follow(Math.max(AUTO_RISKS_VERSION, version ?? 0)),
     recordWithdrawn: () => follow(undefined),
   });
 }
@@ -68,6 +78,7 @@ export const AUTO_NEVER_ACCEPTED: AutoAcceptance = Object.freeze({
   accepted: () => false,
   stored: () => undefined,
   reread: () => false,
+  readFailed: () => false,
   observe: () => undefined,
   recordAccepted: () => undefined,
   recordWithdrawn: () => undefined,

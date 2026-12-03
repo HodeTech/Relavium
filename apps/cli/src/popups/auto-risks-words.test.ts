@@ -48,11 +48,16 @@ describe('what `Enter` says on the `auto` row', () => {
     }
   });
 
-  it('the mode already in force, or already the startup default, keeps: nothing is changed, so no text is asked for', () => {
+  it('the mode already in force keeps: nothing is changed, so no text is asked for', () => {
     const chat = { surface: 'chat', current: 'auto', startup: 'ask', autoAccepted: false } as const;
-    const home = { surface: 'home', startup: 'auto', autoAccepted: false } as const;
     expect(modeEnterVerb(chat, 'auto')).toBe(MODE_KEEP_VERB);
-    expect(modeEnterVerb(home, 'auto')).toBe(MODE_KEEP_VERB);
+  });
+
+  it('a startup default of auto keeps only while it is accepted: unaccepted, new chats start in ask, so the Home offers the text', () => {
+    const accepted = { surface: 'home', startup: 'auto', autoAccepted: true } as const;
+    const unaccepted = { surface: 'home', startup: 'auto', autoAccepted: false } as const;
+    expect(modeEnterVerb(accepted, 'auto')).toBe(MODE_KEEP_VERB);
+    expect(modeEnterVerb(unaccepted, 'auto')).toBe(MODE_REVIEW_RISKS_VERB);
   });
 });
 
