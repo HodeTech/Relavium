@@ -20,6 +20,8 @@ export interface ReviewerFacts {
   /** Three failures in a row paused it for this chat. */
   readonly paused: boolean;
   readonly cap: number;
+  /** The chat's calls have used up `cap`: it is asked no more in this chat. */
+  readonly capReached: boolean;
   readonly large: boolean;
   /** The model is on the checked list for this prompt and these request parameters (`reviewer-checked.ts`). */
   readonly checked: boolean;
@@ -32,8 +34,23 @@ export const REVIEWER_RISK_ROW = 'Risk: a second model may approve some stops an
 /** The clause the `auto` effect text gains while the reviewer is `on`. */
 export const REVIEWER_EFFECT_CLAUSE = ' A second model may approve some of those stops.';
 
-/** How to turn it off: where the one setting lives. */
-const TURN_OFF = 'To turn it off, set mode = "off" under [reviewer] in your config.';
+/**
+ * Whether the reviewer can approve something in this chat right now: it is `on`, its model is usable, it is not paused and its calls are not used
+ * up. The `/mode` risk row and the `auto` effect clause say it only while this holds, so they never warn of a second model that cannot act.
+ */
+export function reviewerCanApprove(facts: ReviewerFacts | undefined): boolean {
+  return (
+    facts !== undefined &&
+    facts.mode === 'on' &&
+    facts.availability.ok &&
+    !facts.paused &&
+    !facts.capReached
+  );
+}
+
+/** How to change it: the settings sheet (new chats) and the one config key it writes, the operator's own. */
+const TURN_OFF =
+  'To turn it off, use /settings → Models → Reviewer (new chats), or set mode = "off" under [reviewer] in your own config.';
 
 /**
  * The heading line of `/permissions`: `Reviewer: on · <model>`. `label` is the model as the surface may draw it (the popup passes it through its
@@ -52,7 +69,9 @@ export function reviewerPermissionsBody(facts: ReviewerFacts): readonly string[]
     ? `Not running in this chat: ${REVIEWER_UNAVAILABLE_TEXT[facts.availability.reason]}.`
     : facts.paused
       ? 'Paused for this chat after three failures in a row.'
-      : 'Running.';
+      : facts.capReached
+        ? 'Not asked again in this chat: its calls are used up.'
+        : 'Ready: it is asked only in auto mode, and only at a push, a deletion outside the project or a discard.';
   const calls = `${String(facts.tally.calls)} of ${String(facts.cap)} calls used.`;
   return facts.mode === 'on'
     ? [`${state} ${calls}`, `It can be wrong. ${TURN_OFF}`]
@@ -94,19 +113,26 @@ export function reviewerDoctorChecks(
   const reach = deep
     ? 'its provider is checked with the provider keys'
     : 'nothing was sent · --deep checks the provider';
+  const risk = facts.mode === 'on' ? ' · it can be wrong' : '';
   const state = !facts.availability.ok
     ? warnCheck('reviewer', 'reviewer', `${facts.mode} · not running in this chat · ${reach}`)
     : facts.paused
       ? warnCheck('reviewer', 'reviewer', `${facts.mode} · paused after three failures · ${reach}`)
-      : okCheck('reviewer', 'reviewer', `${facts.mode} · ${facts.modelLabel} · ${reach}`);
+      : facts.capReached
+        ? warnCheck(
+            'reviewer',
+            'reviewer',
+            `${facts.mode} · its calls are used up in this chat · ${reach}`,
+          )
+        : okCheck('reviewer', 'reviewer', `${facts.mode} · ${facts.modelLabel}${risk} · ${reach}`);
   const model = facts.availability.ok
-    ? okCheck(
-        'reviewer-model',
-        'reviewer model',
-        facts.checked
-          ? 'passed local checks'
-          : 'not checked · nothing is recorded for this model and prompt',
-      )
+    ? facts.checked
+      ? okCheck('reviewer-model', 'reviewer model', 'passed local checks')
+      : warnCheck(
+          'reviewer-model',
+          'reviewer model',
+          'not checked · nothing is recorded for this model and prompt',
+        )
     : warnCheck(
         'reviewer-model',
         'reviewer model',

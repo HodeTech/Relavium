@@ -87,7 +87,7 @@ function mount() {
 }
 
 describe('the card’s “Asked because” row, in the real card', () => {
-  it('says the stop’s own words, then that the reviewer was not sure', async () => {
+  it('says the stop’s own words, then that reviewer was not sure', async () => {
     const chat = mount();
     void chat.store
       .requestApproval(request, false, undefined, { callId: 'call', preview }, facts, {
@@ -97,7 +97,7 @@ describe('the card’s “Asked because” row, in the real card', () => {
       .catch(() => undefined);
     await vi.waitFor(() => {
       expect(chat.text()).toContain(
-        'Asked because: changes something outside this machine · the reviewer was not sure',
+        'Asked because: changes something outside this machine · reviewer was not sure',
       );
     });
   });
@@ -113,6 +113,6 @@ describe('the card’s “Asked because” row, in the real card', () => {
     await vi.waitFor(() => {
       expect(chat.text()).toContain('Asked because: changes something outside this machine');
     });
-    expect(chat.text()).not.toContain('the reviewer was not sure');
+    expect(chat.text()).not.toContain('reviewer was not sure');
   });
 });

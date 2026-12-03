@@ -220,7 +220,10 @@ function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
   }
 }
 
-/** The reviewer's heading and its dim body, while it is `shadow` or `on` (ADR-0158 section 12); nothing while it is `off`. */
+/**
+ * The reviewer's heading and its dim body, while it is `shadow` or `on` (ADR-0158 section 12). Nothing while it is `off`: the line would add a row to
+ * every `/permissions` of everyone who never turned it on, and the state and its switch are in `/settings`.
+ */
 function reviewerRows(reviewer: ReviewerFacts | undefined): PopupListRow[] {
   if (reviewer === undefined) return [];
   return [

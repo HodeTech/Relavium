@@ -106,7 +106,7 @@ describe.skipIf(!posix)('an approval by the reviewer', () => {
 
 describe.skipIf(!posix)('a consultation that does not approve', () => {
   it.each(['abstain', 'timeout', 'error'] as const)(
-    'is the ordinary card for %s: Once only, "the reviewer was not sure", the outcome on the record',
+    'is the ordinary card for %s: Once only, "reviewer was not sure", the outcome on the record',
     async (record) => {
       const reviewer = port({ kind: 'not_approved', record });
       const { confirm, prompt, enqueue, onReviewed } = rig(reviewer.port);

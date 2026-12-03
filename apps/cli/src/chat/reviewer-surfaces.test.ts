@@ -40,6 +40,7 @@ const facts = (over: Partial<ReviewerFacts> = {}): ReviewerFacts => ({
   availability: { ok: true },
   paused: false,
   cap: 50,
+  capReached: false,
   large: false,
   checked: false,
   tally: TALLY,
@@ -50,7 +51,7 @@ describe('/permissions', () => {
   it('heads the section with the mode and the model, and says it can be wrong and how to turn it off while on', () => {
     expect(reviewerPermissionsHeading(facts())).toBe('Reviewer: on · small-model');
     const body = reviewerPermissionsBody(facts()).join('\n');
-    expect(body).toContain('Running.');
+    expect(body).toContain('Ready: it is asked only in auto mode');
     expect(body).toContain('4 of 50 calls used.');
     expect(body).toContain('It can be wrong.');
     expect(body).toContain('mode = "off" under [reviewer]');
@@ -244,7 +245,7 @@ describe('the card’s reason', () => {
   it('keeps the stop’s words in front of the reviewer’s when it was not sure', () => {
     for (const stop of ['remote', 'outside', 'discard'] as const)
       expect(approvalReasonWords('reviewer_abstained', stop)).toBe(
-        `${APPROVAL_WHY[STOP_WHY[stop]]} · the reviewer was not sure`,
+        `${APPROVAL_WHY[STOP_WHY[stop]]} · reviewer was not sure`,
       );
   });
 

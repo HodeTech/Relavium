@@ -96,12 +96,13 @@ export interface ReviewerPort {
 /** The four closed notices and the start-of-chat one: fixed words, never a command, a verdict's text or anything a model wrote. */
 export const REVIEWER_NOTICES = {
   startOn:
-    'Reviewer is on: a second model may approve a push, a deletion outside the project or a discard you asked for. It can be wrong · /permissions',
+    "Reviewer is on: a second model may approve a push, a deletion outside the project or a discard you asked for. It reads your last messages and that command through your session's provider, and can be wrong · /permissions",
   startShadow:
-    'Reviewer is in shadow: a second model reads those same stops and only records what it would do. It approves nothing · /permissions',
+    "Reviewer is in shadow: a second model reads the same stops (your last messages and the command go to your session's provider) and only records what it would do. It approves nothing · /permissions",
   firstApproval:
-    'A command ran without asking because the reviewer approved it. The reviewer can be wrong · /permissions',
+    'A command is running without asking because the reviewer approved it. The reviewer can be wrong · /permissions',
   firstFailure: 'The reviewer could not decide, so you were asked. Nothing was approved · /doctor',
+  firstFailureShadow: 'The reviewer could not decide in shadow. Nothing depended on it · /doctor',
   breaker: 'The reviewer is paused for this chat after three failures in a row · /doctor',
 } as const;
 
@@ -284,11 +285,13 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
 
   const announce = (
     ended: ReturnType<ReviewerState['endCall']>,
-    { approval }: { readonly approval: boolean },
+    { approval, shadow = false }: { readonly approval: boolean; readonly shadow?: boolean },
   ): void => {
     if (approval && ended.firstApproval) host.notify(REVIEWER_NOTICES.firstApproval);
     if (ended.tripped) host.notify(REVIEWER_NOTICES.breaker);
-    else if (ended.firstFailure) host.notify(REVIEWER_NOTICES.firstFailure);
+    // In shadow nobody was asked because of the failure, so it does not say so.
+    else if (ended.firstFailure)
+      host.notify(shadow ? REVIEWER_NOTICES.firstFailureShadow : REVIEWER_NOTICES.firstFailure);
   };
 
   const consult: ReviewerPort['consult'] = async (question, live, signal) => {
@@ -371,7 +374,7 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
           return;
         }
         if (end.kind === 'timeout' || end.kind === 'error') {
-          announce(state.endCall('shadow_failure'), { approval: false });
+          announce(state.endCall('shadow_failure'), { approval: false, shadow: true });
           return;
         }
         const verdict = end.verdict === 'approve' ? 'shadow_approve' : 'shadow_abstain';

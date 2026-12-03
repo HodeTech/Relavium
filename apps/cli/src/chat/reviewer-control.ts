@@ -58,7 +58,7 @@ export type ReviewerControlInput = {
 /** What the chat says about the reviewer when it first runs: on, in shadow, or why it is not running. Fixed words; the reason is a closed phrase. */
 function startNoticeOf(settings: ReviewerSettings, model: ReviewerModelResult): string {
   if (!model.ok)
-    return `Reviewer is ${settings.mode} but not running in this chat: ${REVIEWER_UNAVAILABLE_TEXT[model.reason]} · /doctor`;
+    return `Reviewer (${settings.mode}) is not running in this chat: ${REVIEWER_UNAVAILABLE_TEXT[model.reason]} · /doctor`;
   return settings.mode === 'on' ? REVIEWER_NOTICES.startOn : REVIEWER_NOTICES.startShadow;
 }
 
@@ -115,6 +115,7 @@ function factsOf(
     availability: model.ok ? { ok: true } : { ok: false, reason: model.reason },
     paused: state.breakerTripped,
     cap: settings.maxCalls,
+    capReached: state.capReached(settings.maxCalls),
     large: model.ok && isLargeReviewerModel(model.model),
     checked: model.ok && isChecked(model),
     tally: state.tally(),

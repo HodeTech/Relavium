@@ -111,7 +111,15 @@ describe('operator Settings', () => {
 
   it('covers every supported operator config field with an editor or an explicit disposition', () => {
     const { shape } = GlobalConfigSchema;
-    const tables = ['preferences', 'instructions', 'notes', 'skills', 'undo', 'catalog'] as const;
+    const tables = [
+      'preferences',
+      'instructions',
+      'notes',
+      'skills',
+      'undo',
+      'catalog',
+      'reviewer',
+    ] as const;
     const tableNames: ReadonlySet<string> = new Set(tables);
     const paths = [
       ...Object.keys(shape).filter((key) => !tableNames.has(key)),

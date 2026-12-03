@@ -142,7 +142,7 @@ describe.skipIf(!posix)('a chat with the reviewer on', () => {
     );
   });
 
-  it('shows the card with “the reviewer was not sure” when the reviewer abstained', async () => {
+  it('shows the card with “reviewer was not sure” when the reviewer abstained', async () => {
     rig = await on();
     vi.spyOn(rig.built.session, 'runAuxiliaryRequest').mockResolvedValue(
       reply('{"verdict":"abstain","code":"not_requested"}'),

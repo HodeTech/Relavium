@@ -516,7 +516,7 @@ describe.skipIf(!posix)('shadow', () => {
       await vi.advanceTimersByTimeAsync(0);
     }
     expect(t.state.breakerTripped).toBe(true);
-    expect(t.notices).toEqual([REVIEWER_NOTICES.firstFailure, REVIEWER_NOTICES.breaker]);
+    expect(t.notices).toEqual([REVIEWER_NOTICES.firstFailureShadow, REVIEWER_NOTICES.breaker]);
   });
 });
 

@@ -350,6 +350,10 @@ export function openOperatorSettings(
         enabled: false,
         reason: 'See /permissions for details.',
       });
+    // The registry's own rows of this section (the reviewer's), after the hand-built ones.
+    rows.push(
+      ...OPERATOR_SETTINGS.filter((row) => row.section === 'models').map((row) => rowView(row)),
+    );
     return rows;
   };
 

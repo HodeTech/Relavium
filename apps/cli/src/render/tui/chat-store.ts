@@ -78,7 +78,12 @@ import {
   type QueuedMessage,
 } from './type-ahead-queue.js';
 import { sanitizeUntrustedInline } from '../sanitize.js';
-import type { AbortSignalLike, Memory, ReasoningEffort } from '@relavium/shared';
+import {
+  REVIEWER_BOUNDS,
+  type AbortSignalLike,
+  type Memory,
+  type ReasoningEffort,
+} from '@relavium/shared';
 import { MarkdownStream } from '../markdown/index.js';
 import { TerminalStream } from '../terminal-stream.js';
 
@@ -738,11 +743,28 @@ export function createChatStore(
         toolDisplays.set(id, summary);
       } else bytes += cost;
     }
-    while (toolDisplays.size > 64) {
-      const id = [...toolDisplays.keys()].find((key) => key !== pinnedCallId);
-      if (id === undefined) break;
-      toolDisplays.delete(id);
+    // A command the reviewer let run keeps its `· reviewed` mark after the window of 64 (it ran without a card: the row must keep saying so), as a
+    // summary without its document. These are bounded too, by the most calls a chat's reviewer may make (`REVIEWER_BOUNDS.maxCalls.max`).
+    const ids = [...toolDisplays.keys()];
+    const pinnedOutside = pinnedCallId !== undefined && ids.indexOf(pinnedCallId) < ids.length - 64;
+    const window = new Set(ids.slice(Math.max(0, ids.length - (pinnedOutside ? 63 : 64))));
+    for (const id of ids) {
+      if (window.has(id) || id === pinnedCallId) continue;
+      const value = toolDisplays.get(id);
+      if (value?.reviewed === true) {
+        const summary = { ...value };
+        delete summary.document;
+        toolDisplays.set(id, summary);
+      } else toolDisplays.delete(id);
     }
+    const reviewedKept = [...toolDisplays].filter(
+      ([id, value]) => value.reviewed === true && id !== pinnedCallId,
+    );
+    for (const [id] of reviewedKept.slice(
+      0,
+      Math.max(0, reviewedKept.length - REVIEWER_BOUNDS.maxCalls.max),
+    ))
+      toolDisplays.delete(id);
     reconcileListSelection();
   };
 

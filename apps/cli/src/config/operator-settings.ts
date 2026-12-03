@@ -2,6 +2,7 @@ import {
   CHAT_LIMITS,
   COMMAND_TIMEOUT_SECONDS,
   NOTE_DEFAULTS,
+  REVIEWER_BOUNDS,
   SKILL_DEFAULTS,
   UNDO_DEFAULTS,
   UNDO_RETENTION_DAYS,
@@ -46,6 +47,7 @@ type EditableFields = {
   skills: 'enabled';
   undo: 'enabled' | 'retention_days';
   catalog: 'auto_refresh';
+  reviewer: 'mode' | 'timeout_ms' | 'max_calls_per_session';
 };
 
 type SettingLocation = {
@@ -257,6 +259,54 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
       { value: 'off', label: 'Off' },
     ],
   },
+  // The optional second model (ADR-0158 section 9). Operator-only: these rows write the operator's own file, never a repository's. `reviewer.model` stays
+  // file-only (below): a model id is valid only for the provider a chat is using, which a static list cannot know.
+  {
+    section: 'models',
+    table: 'reviewer',
+    name: 'mode',
+    label: 'Reviewer',
+    detail:
+      'A second model that may approve a push, a deletion outside the project or a discard in auto. Shadow only records what it would do.',
+    kind: 'choice',
+    default: 'off',
+    timing: 'chat',
+    options: [
+      { value: 'off', label: 'Off' },
+      { value: 'shadow', label: 'Shadow' },
+      { value: 'on', label: 'On' },
+    ],
+  },
+  {
+    section: 'models',
+    table: 'reviewer',
+    name: 'timeout_ms',
+    label: 'Reviewer time limit',
+    detail: 'Milliseconds the reviewer may take before you are asked.',
+    kind: 'count',
+    default: REVIEWER_BOUNDS.timeoutMs.default,
+    bounds: {
+      min: REVIEWER_BOUNDS.timeoutMs.min,
+      max: REVIEWER_BOUNDS.timeoutMs.max,
+      suggested: REVIEWER_BOUNDS.timeoutMs.default,
+    },
+    timing: 'chat',
+  },
+  {
+    section: 'models',
+    table: 'reviewer',
+    name: 'max_calls_per_session',
+    label: 'Reviewer calls per chat',
+    detail: 'Most questions the reviewer is asked in one chat. After that you are asked.',
+    kind: 'count',
+    default: REVIEWER_BOUNDS.maxCalls.default,
+    bounds: {
+      min: REVIEWER_BOUNDS.maxCalls.min,
+      max: REVIEWER_BOUNDS.maxCalls.max,
+      suggested: REVIEWER_BOUNDS.maxCalls.default,
+    },
+    timing: 'chat',
+  },
   {
     section: 'requests',
     table: 'catalog',
@@ -297,7 +347,8 @@ export const OTHER_OPERATOR_SETTINGS = {
   'undo.max_store_mb': 'File-only store quota',
   update_channel: 'File-only pending update-channel work',
   mcp_servers: 'File-only structured registrations',
-  reviewer: 'File-only table; Permissions shows its state (ADR-0158 §9)',
+  'reviewer.model':
+    'File-only: a model id is valid only for the provider a chat uses (ADR-0158 §9)',
 };
 
 export function settingId(row: OperatorSetting): string {
@@ -354,6 +405,12 @@ export function settingEffect(
       return after === true
         ? 'Covered file changes can run without a card in accept-edits and auto.'
         : 'New file changes will lose Relavium Undo coverage.';
+    case 'reviewer.mode':
+      return after === 'on'
+        ? 'In auto, a second model can approve a push, a deletion outside the project or a discard without asking you. It reads your last messages and the command through your session’s provider, and it can be wrong.'
+        : after === 'shadow'
+          ? 'In auto, a second model reads the same stops through your session’s provider and only records what it would do. Your last messages and the command are sent to it.'
+          : undefined;
     case 'undo.retention_days':
       return typeof before === 'number' && typeof after === 'number' && after < before
         ? 'A later cleanup can remove older Undo history.'

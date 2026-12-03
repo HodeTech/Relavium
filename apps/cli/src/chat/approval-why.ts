@@ -16,7 +16,7 @@ export const APPROVAL_WHY = {
   saved_result: 'a saved result is never waved through',
   undo_uncovered: 'undo cannot cover this · asks every time',
   file_op: 'a file operation by command: not undoable',
-  reviewer_abstained: 'the reviewer was not sure',
+  reviewer_abstained: 'reviewer was not sure',
   kind_paused_by_edit: 'a file edit paused your verify grant',
   mode_accept_edits: 'accept-edits applies file edits only',
   mode_ask: 'ask mode asks before every action',
@@ -34,7 +34,7 @@ export const STOP_WHY: Readonly<Record<CommandStop, ApprovalWhy>> = {
 
 /**
  * The words of a card's `Asked because` row. A reviewer's abstention keeps the stop's own words in front (`changes something outside this
- * machine · the reviewer was not sure`): the person still sees why the command is a stop, and that a second model looked and did not decide
+ * machine · reviewer was not sure`): the person still sees why the command is a stop, and that a second model looked and did not decide
  * ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) section 10).
  */
 export function approvalReasonWords(why: ApprovalWhy, stop: CommandStop | undefined): string {

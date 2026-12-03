@@ -139,7 +139,7 @@ import {
   reviewerFactsOf,
   type ReviewerControl,
 } from '../chat/reviewer-control.js';
-import { reviewerCostLine } from '../chat/reviewer-surfaces.js';
+import { reviewerCanApprove, reviewerCostLine } from '../chat/reviewer-surfaces.js';
 import {
   AUTO_NEEDS_ACCEPTANCE_NOTICE,
   AUTO_UNREADABLE_NOTICE,
@@ -3618,7 +3618,7 @@ export function createChatLineHandler(
             deps.readStartupDefault,
             deps.autoRisks,
             () => built.undo?.describe().available === true,
-            () => modeControl.reviewer.facts()?.mode === 'on',
+            () => reviewerCanApprove(modeControl.reviewer.facts()),
           ),
           // `/permissions` (ADR-0137 §2, as a popup: ADR-0148 §10): this session's approvals over the cache this chat holds, read when the popup
           // opens and again after a withdrawal; the note above them reads the mode now.
