@@ -161,7 +161,7 @@ fn private_metadata(file: &File) -> Result<Option<Vec<u8>>> {
     Ok(Some(bytes.get(..length).ok_or_else(refused)?.to_vec()))
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct Filesystem {
     id: [i32; 2],
     source: Vec<u8>,
@@ -204,6 +204,7 @@ fn filesystem(file: &File) -> Result<Filesystem> {
 struct Directory {
     file: File,
     binding: Binding,
+    filesystem: Filesystem,
 }
 
 struct ObservedRoute {
@@ -224,13 +225,24 @@ impl Graph {
         }
         let file = unsafe { File::from_raw_fd(fd) };
         let binding = Binding::new(&file_stat(&file)?);
+        let mounted = filesystem(&file)?;
         Ok(Self {
-            dirs: vec![Directory { file, binding }],
+            dirs: vec![Directory {
+                file,
+                binding,
+                filesystem: mounted,
+            }],
             routes: HashMap::new(),
         })
     }
 
-    fn observe(&mut self, parent: usize, name: &CString) -> Result<Option<Binding>> {
+    fn observe(
+        &mut self,
+        parent: usize,
+        name: &CString,
+        deadline: Instant,
+    ) -> Result<Option<Binding>> {
+        check_deadline(deadline)?;
         let key = (parent, name.clone());
         if let Some(route) = self.routes.get(&key) {
             return Ok(route.expected);
@@ -249,8 +261,13 @@ impl Graph {
         Ok(expected)
     }
 
-    fn open_directory(&mut self, parent: usize, name: &CString) -> Result<usize> {
-        let observed = self.observe(parent, name)?.ok_or_else(refused)?;
+    fn open_directory(
+        &mut self,
+        parent: usize,
+        name: &CString,
+        deadline: Instant,
+    ) -> Result<usize> {
+        let observed = self.observe(parent, name, deadline)?.ok_or_else(refused)?;
         if !observed.is_directory() {
             return Err(refused());
         }
@@ -268,25 +285,29 @@ impl Graph {
         if Binding::new(&file_stat(&file)?) != observed {
             return Err(refused());
         }
+        let mounted = filesystem(&file)?;
         let index = self.dirs.len();
         self.dirs.push(Directory {
             file,
             binding: observed,
+            filesystem: mounted,
         });
         route.directory = Some(index);
         Ok(index)
     }
 
-    fn open_path(&mut self, anchor: usize, names: &[CString]) -> Result<usize> {
-        names
-            .iter()
-            .try_fold(anchor, |parent, name| self.open_directory(parent, name))
+    fn open_path(&mut self, anchor: usize, names: &[CString], deadline: Instant) -> Result<usize> {
+        names.iter().try_fold(anchor, |parent, name| {
+            self.open_directory(parent, name, deadline)
+        })
     }
 
     fn recheck(&self, deadline: Instant) -> Result<()> {
         for directory in &self.dirs {
             check_deadline(deadline)?;
-            if Binding::new(&file_stat(&directory.file)?) != directory.binding {
+            if Binding::new(&file_stat(&directory.file)?) != directory.binding
+                || filesystem(&directory.file)? != directory.filesystem
+            {
                 return Err(refused());
             }
         }
@@ -304,14 +325,14 @@ impl Graph {
         anchor: usize,
         names: &[CString],
         mount: &DirectoryIdentity,
+        deadline: Instant,
     ) -> Result<Vec<usize>> {
         let mut ancestors = Vec::with_capacity(names.len());
         let mut parent = anchor;
         for name in names {
-            parent = self.open_directory(parent, name)?;
+            parent = self.open_directory(parent, name, deadline)?;
             let directory = &self.dirs[parent];
-            if directory.binding.device != mount.device
-                || filesystem(&directory.file)? != mount.filesystem
+            if directory.binding.device != mount.device || directory.filesystem != mount.filesystem
             {
                 return Err(refused());
             }
@@ -320,16 +341,29 @@ impl Graph {
         Ok(ancestors)
     }
 
-    fn protect(&mut self, names: &[CString], project: &DirectoryIdentity) -> Result<usize> {
+    fn protect(
+        &mut self,
+        names: &[CString],
+        project: &DirectoryIdentity,
+        deadline: Instant,
+    ) -> Result<()> {
         let mut parent = 0;
+        if self.dirs[parent].binding.device == project.device
+            || self.dirs[parent].filesystem.id == project.filesystem.id
+        {
+            return Err(refused());
+        }
         for (index, name) in names.iter().enumerate() {
-            let current = self.observe(parent, name)?;
+            let current = self.observe(parent, name, deadline)?;
             if let Some(current) = current {
                 if current.device == project.device {
                     return Err(refused());
                 }
                 if current.is_directory() {
-                    parent = self.open_directory(parent, name)?;
+                    parent = self.open_directory(parent, name, deadline)?;
+                    if self.dirs[parent].filesystem.id == project.filesystem.id {
+                        return Err(refused());
+                    }
                 } else if index + 1 != names.len()
                     || !current.is_regular()
                     || self.dirs[parent].binding.device != current.device
@@ -342,7 +376,7 @@ impl Graph {
                 break;
             }
         }
-        Ok(parent)
+        Ok(())
     }
 }
 
@@ -356,11 +390,7 @@ struct Admission {
     image: File,
     image_binding: Binding,
     image_filesystem: Filesystem,
-    image_parent: usize,
     image_metadata: Option<Vec<u8>>,
-    mount_index: usize,
-    mount: DirectoryIdentity,
-    protected: HashMap<usize, Filesystem>,
     private_routes: Vec<(usize, Option<Vec<u8>>)>,
 }
 
@@ -371,9 +401,7 @@ impl Admission {
         if Binding::new(&current) != self.image_binding || current.st_nlink != 1 {
             return Err(refused());
         }
-        if filesystem(&self.image)? != self.image_filesystem
-            || filesystem(&self.graph.dirs[self.image_parent].file)? != self.image_filesystem
-        {
+        if filesystem(&self.image)? != self.image_filesystem {
             return Err(refused());
         }
         if private_metadata(&self.image)? != self.image_metadata {
@@ -382,16 +410,6 @@ impl Admission {
         for (index, expected) in &self.private_routes {
             check_deadline(deadline)?;
             if private_metadata(&self.graph.dirs[*index].file)? != *expected {
-                return Err(refused());
-            }
-        }
-        let mounted = &self.graph.dirs[self.mount_index];
-        if filesystem(&mounted.file)? != self.mount.filesystem {
-            return Err(refused());
-        }
-        for (&index, expected) in &self.protected {
-            check_deadline(deadline)?;
-            if filesystem(&self.graph.dirs[index].file)? != *expected {
                 return Err(refused());
             }
         }
@@ -461,13 +479,13 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
     let uid = unsafe { libc::geteuid() };
     let mut graph = Graph::new()?;
     let image_name = image_parts.last().ok_or_else(refused)?;
-    let image_parent = graph.open_path(0, &image_parts[..image_parts.len() - 1])?;
+    let image_parent = graph.open_path(0, &image_parts[..image_parts.len() - 1], deadline)?;
     let owner = graph.dirs[image_parent].binding;
     if owner.uid != uid || owner.mode & 0o7077 != 0 {
         return Err(refused());
     }
     let image_binding = graph
-        .observe(image_parent, image_name)?
+        .observe(image_parent, image_name, deadline)?
         .ok_or_else(refused)?;
     if !image_binding.is_regular()
         || image_binding.uid != uid
@@ -479,15 +497,15 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
     let image = open_at(&graph.dirs[image_parent].file, image_name, METADATA_FLAGS)?;
     let image_filesystem = filesystem(&image)?;
     if image_filesystem.flags & libc::MNT_IGNORE_OWNERSHIP as u32 != 0
-        || filesystem(&graph.dirs[image_parent].file)? != image_filesystem
+        || graph.dirs[image_parent].filesystem != image_filesystem
     {
         return Err(refused());
     }
-    let mount_index = graph.open_path(0, &mount_parts)?;
+    let mount_index = graph.open_path(0, &mount_parts, deadline)?;
     let mounted = &graph.dirs[mount_index];
     let mount = DirectoryIdentity {
         device: mounted.binding.device,
-        filesystem: filesystem(&mounted.file)?,
+        filesystem: mounted.filesystem.clone(),
     };
     if mount.filesystem.kind != b"apfs"
         || !matches_identity(mounted.binding, &request.mount_identity)
@@ -500,8 +518,9 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
         return Err(refused());
     }
 
-    let checkout_route = graph.open_project_route(mount_index, &checkout_parts, &mount)?;
-    let view_route = graph.open_project_route(mount_index, &view_parts, &mount)?;
+    let checkout_route =
+        graph.open_project_route(mount_index, &checkout_parts, &mount, deadline)?;
+    let view_route = graph.open_project_route(mount_index, &view_parts, &mount, deadline)?;
     let checkout = graph.dirs[*checkout_route.last().ok_or_else(refused)?].binding;
     let view = graph.dirs[*view_route.last().ok_or_else(refused)?].binding;
     // Comparing identities also covers alternate APFS case and normalization spellings.
@@ -534,18 +553,8 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
             Ok((index, private_metadata(&graph.dirs[index].file)?))
         })
         .collect::<Result<_>>()?;
-    let mut protected = HashMap::new();
     for path in &request.protected_paths {
-        check_deadline(deadline)?;
-        let index = graph.protect(&path_parts(path, true)?, &mount)?;
-        if let std::collections::hash_map::Entry::Vacant(slot) = protected.entry(index) {
-            let directory = &graph.dirs[index];
-            let observed = filesystem(&directory.file)?;
-            if directory.binding.device == mount.device || observed.id == mount.filesystem.id {
-                return Err(refused());
-            }
-            slot.insert(observed);
-        }
+        graph.protect(&path_parts(path, true)?, &mount, deadline)?;
     }
     let image_metadata = private_metadata(&image)?;
     let lease = Admission {
@@ -553,11 +562,7 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
         image,
         image_binding,
         image_filesystem,
-        image_parent,
         image_metadata,
-        mount_index,
-        mount,
-        protected,
         private_routes,
     };
     lease.recheck(deadline)?;
@@ -578,6 +583,11 @@ impl Task for OpenManagedAdmission {
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
         Ok(External::new(output))
     }
+}
+
+#[napi]
+pub fn macos_managed_admission_version() -> u32 {
+    1
 }
 
 #[napi]

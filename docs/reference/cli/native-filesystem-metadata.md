@@ -1546,9 +1546,10 @@ must designate disjoint directories. The host supplies the complete
 protected route list for the selected workspace and operator.
 
 The adapter opens directory components relative to held descriptors. It
-checks filesystem and named-entry identity, verifies that the project and
-image filesystems enforce ownership, and checks owner, mode and the absence
-of extended ACLs on the image and directories that hold the private paths.
+verifies named entries and the filesystem identity of each held directory.
+It verifies ownership enforcement on the project and image filesystems and
+checks owner, mode and the absence of extended ACLs on the image and
+directories that hold the private paths.
 The private profile accepts no extended attributes beyond up to 128 bytes
 of OS provenance, which are bound to the observed object.
 The protected route walk reads names and metadata only. An absent protected
@@ -1556,10 +1557,12 @@ entry binds its last verified parent and the absent name. The adapter
 retains at most 128 descriptors and 512 observed names for one admission.
 
 The host bounds the request before the native bridge decodes it. Open and
-recheck use native workers and refuse work beyond a three-second cooperative
-deadline. The deadline is checked between filesystem operations.
+recheck use native workers with a three-second cooperative deadline. The
+adapter checks it at each path component and recheck step. An in-progress
+filesystem call can still run past the deadline.
 
-An older addon without the optional exports leaves the capability unavailable.
+The managed-admission capability has a separate revision check. An addon
+without the expected revision or the complete optional exports leaves it unavailable.
 Invalid facts, ambiguous paths or inspection failures produce a closed host
 error. A refused recheck invalidates the host lease. Release waits for the
 outstanding recheck before closing the descriptors. The owner awaits release

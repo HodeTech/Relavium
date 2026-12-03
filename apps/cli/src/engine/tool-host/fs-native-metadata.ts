@@ -68,6 +68,7 @@ interface NativeMetadataProtocol {
   protocolVersion(): unknown;
   linuxOverlayEntryHasNoAttributes?: (fd: number) => unknown;
   linuxOverlayBookkeepingAttributesSupported?: (fd: number, role: number) => unknown;
+  macosManagedAdmissionVersion?: () => unknown;
   openMacosManagedAdmission?: (request: MacosManagedAdmissionRequest) => Promise<unknown>;
   recheckMacosManagedAdmission?: (handle: unknown) => unknown;
   releaseMacosManagedAdmission?: (handle: unknown) => unknown;
@@ -238,6 +239,11 @@ export async function openMacosManagedAdmission(
   const unavailable = () => new HostDeniedError('managed macOS project admission is unavailable');
   try {
     const addon = await loadNativeMetadataProtocol();
+    if (
+      typeof addon.macosManagedAdmissionVersion !== 'function' ||
+      addon.macosManagedAdmissionVersion() !== 1
+    )
+      return undefined;
     const open = addon.openMacosManagedAdmission;
     const recheck = addon.recheckMacosManagedAdmission;
     const release = addon.releaseMacosManagedAdmission;

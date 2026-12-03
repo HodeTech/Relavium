@@ -24,8 +24,10 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { HostDeniedError } from '../errors.js';
 import { createNodeFsCapability } from '../fs.js';
 import {
+  loadNativeMetadataProtocol,
   openMacosManagedAdmission,
   type MacosManagedAdmissionRequest,
 } from '../fs-native-metadata.js';
@@ -321,7 +323,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         await mkdir(view, { mode: 0o700 });
         run('/bin/cp', ['-c', join(checkout, 'input.txt'), join(view, 'input.txt')]);
         expect((await lstat(view, { bigint: true })).dev).toBe(mountRoot.dev);
-        const missingConfig = join(home, 'config.json');
+        const selectedConfig = join(home, 'config.toml');
+        const missingConfig = join(home, 'missing.toml');
+        await writeFile(selectedConfig, 'fixture = true\n', { flag: 'wx', mode: 0o600 });
         const nativeRequest: MacosManagedAdmissionRequest = {
           imagePath: image,
           mountPath: mountpoint,
@@ -330,12 +334,34 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           mountIdentity: identity(mountRoot),
           checkout: 'checkout',
           view: 'view',
-          protectedPaths: [home, missingConfig],
+          protectedPaths: [home, selectedConfig, missingConfig],
         };
+        const addon = await loadNativeMetadataProtocol();
+        const version = addon.macosManagedAdmissionVersion;
+        if (version === undefined) throw new Error('The native admission revision is missing.');
+        try {
+          addon.macosManagedAdmissionVersion = () => undefined;
+          expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
+          addon.macosManagedAdmissionVersion = () => 2;
+          expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
+        } finally {
+          addon.macosManagedAdmissionVersion = version;
+        }
         const expectNativeRefusal = async (request: MacosManagedAdmissionRequest) => {
+          let unexpected: Awaited<ReturnType<typeof openMacosManagedAdmission>>;
+          try {
+            unexpected = await openMacosManagedAdmission(request);
+          } catch (error) {
+            expect(error).toBeInstanceOf(HostDeniedError);
+            expect(error).toHaveProperty(
+              'message',
+              'managed macOS project admission is unavailable',
+            );
+            return;
+          }
           // Release even if an unexpected success would fail the assertion.
-          const unexpected = await openMacosManagedAdmission(request);
           await unexpected?.release();
+          throw new Error('Expected the native admission adapter to refuse.');
         };
         for (const request of [
           { ...nativeRequest, mountIdentity: '0:0:0' },
@@ -344,9 +370,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           { ...nativeRequest, protectedPaths: Array<string>(129).fill(home) },
           { ...nativeRequest, view: 'checkout' },
         ]) {
-          await expect(expectNativeRefusal(request)).rejects.toThrow(
-            'managed macOS project admission is unavailable',
-          );
+          await expectNativeRefusal(request);
         }
         const invalidated = await openMacosManagedAdmission(nativeRequest);
         if (invalidated === undefined)
@@ -361,18 +385,21 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           await invalidated.release();
         }
         expect(await invalidated.recheck()).toBe(false);
-        const aclLease = await openMacosManagedAdmission(nativeRequest);
+        const nestedParent = join(mountpoint, 'private');
+        await mkdir(nestedParent, { mode: 0o700 });
+        await mkdir(join(nestedParent, 'view'), { mode: 0o700 });
+        const nestedRequest = { ...nativeRequest, view: 'private/view' };
+        const aclLease = await openMacosManagedAdmission(nestedRequest);
         if (aclLease === undefined) throw new Error('The native admission adapter is unavailable.');
         try {
           expect(await aclLease.recheck()).toBe(true);
-          run('/bin/chmod', ['+a', 'everyone deny delete', view]);
+          run('/bin/chmod', ['+a', 'everyone deny delete', nestedParent]);
           expect(await aclLease.recheck()).toBe(false);
-          await expect(expectNativeRefusal(nativeRequest)).rejects.toThrow(
-            'managed macOS project admission is unavailable',
-          );
+          await expectNativeRefusal(nestedRequest);
         } finally {
           await aclLease.release();
-          run('/bin/chmod', ['-N', view]);
+          run('/bin/chmod', ['-N', nestedParent]);
+          await rm(nestedParent, { recursive: true });
         }
         const attributeLease = await openMacosManagedAdmission(nativeRequest);
         if (attributeLease === undefined)
@@ -780,9 +807,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           throw new Error('The native admission adapter is unavailable.');
         try {
           expect(await different.recheck()).toBe(true);
-          await expect(expectNativeRefusal(nativeRequest)).rejects.toThrow(
-            'managed macOS project admission is unavailable',
-          );
+          await expectNativeRefusal(nativeRequest);
           const inFlight = different.recheck();
           await different.release();
           expect(await inFlight).toBe(false);
