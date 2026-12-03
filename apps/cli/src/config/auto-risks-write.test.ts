@@ -77,6 +77,40 @@ describe('the closed setters of the auto acceptance (ADR-0174 §3)', () => {
     expect(readFileSync(globalConfigPath(home), 'utf8')).not.toContain('auto_risks_accepted');
   });
 
+  it('never lowers a higher version a newer build stored: accepting keeps it, and the other preferences with it', () => {
+    mkdirSync(join(home, '.relavium'), { recursive: true });
+    writeFileSync(
+      globalConfigPath(home),
+      '[preferences]\nauto_risks_accepted = 5\ndefault_model = "claude-sonnet-4-5"\n',
+    );
+    prepareAutoRisksAccepted(AUTO_RISKS_VERSION, home).publish();
+    expect(read()?.preferences).toEqual({
+      auto_risks_accepted: 5,
+      default_model: 'claude-sonnet-4-5',
+    });
+  });
+
+  it('raises a lower stored version to the one it is given', () => {
+    mkdirSync(join(home, '.relavium'), { recursive: true });
+    writeFileSync(globalConfigPath(home), '[preferences]\nauto_risks_accepted = 1\n');
+    prepareAutoRisksAccepted(3, home).publish();
+    expect(read()?.preferences).toEqual({ auto_risks_accepted: 3 });
+  });
+
+  it('withdraws a higher stored version too, and keeps every sibling preference', () => {
+    mkdirSync(join(home, '.relavium'), { recursive: true });
+    writeFileSync(
+      globalConfigPath(home),
+      '[preferences]\nauto_risks_accepted = 5\ndefault_mode = "plan"\ndefault_model = "claude-sonnet-4-5"\n',
+    );
+    prepareAutoRisksWithdrawn(home).publish();
+    expect(read()?.preferences).toEqual({
+      default_mode: 'plan',
+      default_model: 'claude-sonnet-4-5',
+    });
+    expect(readFileSync(globalConfigPath(home), 'utf8')).not.toContain('auto_risks_accepted');
+  });
+
   it('does not clobber a file that cannot be parsed', () => {
     mkdirSync(join(home, '.relavium'), { recursive: true });
     writeFileSync(globalConfigPath(home), '[preferences\nbroken');

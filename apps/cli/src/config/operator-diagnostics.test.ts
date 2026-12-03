@@ -108,6 +108,45 @@ describe('operator preference diagnostic boundary', () => {
     },
   );
 
+  it.each([
+    ['a value of the wrong type', `[preferences]\nauto_risks_accepted = "${marker}"\n`],
+    ['a value below the first version', `[preferences]\nauto_risks_accepted = 0\n`],
+  ])(
+    'says word for word how to repair the acceptance of auto’s risks when it holds %s (a whole number, not true or false)',
+    (_label, text) => {
+      writeFileSync(config, text);
+      let caught: unknown;
+      try {
+        loadConfigFile(config, GlobalConfigSchema);
+      } catch (err) {
+        caught = err;
+      }
+      if (!(caught instanceof ConfigError)) throw new Error('expected config error');
+      expect(caught.message).toBe(
+        '[preferences].auto_risks_accepted is invalid. Set it to a whole number of at least 1, or remove it from the selected global config.',
+      );
+    },
+  );
+
+  it('says word for word where the acceptance of auto’s risks belongs when a project or workspace file holds it', () => {
+    const project = join(home, 'project');
+    mkdirSync(join(project, '.relavium'), { recursive: true });
+    writeFileSync(
+      join(project, '.relavium', 'project.toml'),
+      '[preferences]\nauto_risks_accepted = 1\n',
+    );
+    let caught: unknown;
+    try {
+      loadResolvedConfig({ cwd: project, home, configPath: config });
+    } catch (err) {
+      caught = err;
+    }
+    if (!(caught instanceof ConfigError)) throw new Error('expected config error');
+    expect(caught.message).toBe(
+      '[preferences].auto_risks_accepted is invalid. Remove it from project/workspace config and configure it only in the selected global config.',
+    );
+  });
+
   it('keeps unrelated legacy config diagnostics file-attributed', () => {
     writeFileSync(config, '[preferences]\nunknown_legacy = 1\n');
     expect(() => loadConfigFile(config, GlobalConfigSchema)).toThrow(config);

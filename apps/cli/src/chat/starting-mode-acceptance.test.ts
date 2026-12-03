@@ -59,11 +59,43 @@ describe('a configured `auto` start', () => {
       '[preferences]\nauto_risks_accepted = 1\ndefault_mode = "plan"\n',
       '',
     ]) {
-      const start = fixture(config).runtime;
       const f = fixture(config);
       expect(f.runtime.resolve(f.cwd).startingMode.acceptanceNotice, config).toBeUndefined();
-      expect(start).toBeDefined();
     }
+  });
+
+  it('without the acceptance is held back without revoking the startup preference, however often the chat starts', () => {
+    const f = fixture('[preferences]\ndefault_mode = "auto"\n');
+    const authority = f.runtime.authority;
+    const before = authority.revocationRevision;
+    for (let start = 0; start < 3; start += 1) {
+      const selection = f.runtime.resolve(f.cwd).startingMode;
+      expect(selection.mode).toBe('ask');
+      expect(selection.acceptanceNotice).toBe(STARTED_IN_ASK_NEVER);
+    }
+    // A revoked authority could never bring the next start back to `auto`: it must still be the one the operator configured.
+    expect(authority.revocationRevision).toBe(before);
+  });
+
+  it('starts in `auto` after the person accepts in this chat, and in `ask` with the notice again after they withdraw', () => {
+    const f = fixture('[preferences]\ndefault_mode = "auto"\n');
+    const before = f.runtime.authority.revocationRevision;
+    expect(f.runtime.resolve(f.cwd).startingMode.mode).toBe('ask');
+
+    expect(acceptAutoRisks(f.runtime, f.cwd).kind).toBe('saved');
+    const accepted = f.runtime.resolve(f.cwd).startingMode;
+    expect(accepted.mode).toBe('auto');
+    expect(accepted.acceptanceNotice).toBeUndefined();
+
+    expect(withdrawAutoRisks(f.runtime, f.cwd).kind).toBe('saved');
+    const withdrawn = f.runtime.resolve(f.cwd).startingMode;
+    expect(withdrawn.mode).toBe('ask');
+    expect(withdrawn.acceptanceNotice).toBe(STARTED_IN_ASK_NEVER);
+    expect(f.runtime.authority.revocationRevision).toBe(before);
+
+    // Accepting once more still gets `auto`: the withdrawal did not spend the startup preference either.
+    expect(acceptAutoRisks(f.runtime, f.cwd).kind).toBe('saved');
+    expect(f.runtime.resolve(f.cwd).startingMode.mode).toBe('auto');
   });
 
   it('says that the text CHANGED when an older version is stored, and that it was never accepted otherwise', () => {
@@ -115,6 +147,28 @@ describe('the closed writers', () => {
     const f = fixture('[preferences]\nauto_risks_accepted = 5\n');
     acceptAutoRisks(f.runtime, f.cwd);
     expect(readFileSync(f.configPath, 'utf8')).toContain('auto_risks_accepted = 5');
+  });
+});
+
+describe('a strict load of the operator file', () => {
+  it('moves the live acceptance to what the file holds, with no re-read, when another process accepted or withdrew', () => {
+    const f = fixture('[preferences]\ntheme = "kept"\n');
+    const acceptance = f.runtime.authority.acceptance;
+    expect(acceptance.accepted()).toBe(false);
+
+    // Another process accepted by hand: only the strict load below can tell this one.
+    writeFileSync(
+      f.configPath,
+      '[preferences]\nauto_risks_accepted = 1\ntheme = "other process"\n',
+    );
+    f.runtime.read(f.cwd);
+    expect(acceptance.accepted()).toBe(true);
+    expect(acceptance.stored()).toBe(1);
+
+    writeFileSync(f.configPath, '[preferences]\ntheme = "withdrawn elsewhere"\n');
+    f.runtime.read(f.cwd);
+    expect(acceptance.accepted()).toBe(false);
+    expect(acceptance.stored()).toBeUndefined();
   });
 });
 

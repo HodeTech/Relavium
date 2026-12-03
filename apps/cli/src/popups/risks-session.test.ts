@@ -17,60 +17,18 @@ import { autoRisksFake } from './auto-risks.test-support.js';
 import { currentStep } from './popup-reducer.js';
 import { type PopupWorkOwner } from './popup-work.js';
 import { risksReportLines } from './risks-session.js';
+import {
+  END,
+  chooseAuto,
+  depth,
+  notice,
+  openUnaccepted,
+  readToTheEnd,
+  screen,
+  spec,
+} from './risks-rig.test-support.js';
 import { DOWN, ENTER, ESC, fakeModeMember, settingsRig } from './settings.test-support.js';
 import { CTRL } from './doctor.test-support.js';
-
-const END = { end: true } as const;
-
-/** The rig with `/mode` open over a fake chat member whose risks are NOT accepted, its frame seen and settled. */
-function openUnaccepted(
-  options: Parameters<typeof fakeModeMember>[0] & {
-    readonly risks?: Parameters<typeof autoRisksFake>[0];
-  } = {},
-) {
-  const r = settingsRig();
-  const fake = fakeModeMember({ autoAccepted: false, ...options });
-  const risks = autoRisksFake({ accepted: false, ...options.risks });
-  const member = { ...fake.member, autoRisks: risks };
-  const owner: PopupWorkOwner = { enter: (operation) => operation(), failure: vi.fn() };
-  const opened = r.open(
-    { mode: member, workOwner: owner },
-    'mode',
-    member.scope === 'home' ? 'home' : 'standalone-chat',
-  );
-  expect(opened.opened).toBe(true);
-  r.settle();
-  return { ...r, fake, risks, owner };
-}
-
-type Rig = ReturnType<typeof openUnaccepted>;
-
-const screen = (r: Rig): string => {
-  const frame = r.host.getSnapshot().frame;
-  if (frame === undefined) return '';
-  const { content } = currentStep(frame).state;
-  if (content.kind === 'report') return content.lines.join('\n');
-  return content.kind === 'error' ? `${content.what}\n${content.next}` : content.kind;
-};
-const spec = (r: Rig) => r.host.getSnapshot().frame?.spec;
-const depth = (r: Rig): number => r.host.getSnapshot().depth;
-const notice = (r: Rig): string | undefined => r.host.getSnapshot().notice;
-
-/** Highlight `auto` (the last row) and press `Enter`: `Risks` opens over the list. */
-function chooseAuto(r: Rig): void {
-  r.press('', END);
-  r.press('', ENTER);
-  r.settle();
-}
-
-/** Read to the end of the text (every row seen on a frame that was shown). */
-function readToTheEnd(r: Rig): void {
-  for (let i = 0; i < 12; i += 1) {
-    r.press('', { pageDown: true });
-    r.host.shown(r.host.getSnapshot());
-  }
-  r.settle();
-}
 
 describe('the text (version 1)', () => {
   it('the report opens with the title, carries every risk and every hard stop, and ends with how to withdraw', () => {
