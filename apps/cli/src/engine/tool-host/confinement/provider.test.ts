@@ -1,4 +1,5 @@
 import { ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
@@ -1475,6 +1476,91 @@ describe('session confinement admission', () => {
       expect(confinedPing.stderr).toMatch(/(?:operation not permitted|permission denied)/iu);
     },
     15_000,
+  );
+
+  it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
+    'blocks access to a disposable macOS pasteboard through real Seatbelt',
+    async () => {
+      const source = join(root, 'pasteboard-fixture.m');
+      const executable = join(root, 'pasteboard-fixture');
+      const pasteboard = `org.relavium.confinement-fixture.${randomUUID()}`;
+      const env = { HOME: home, TMPDIR: root, PATH: '/usr/bin:/bin', LANG: 'C' };
+      await writeFile(
+        source,
+        `#import <AppKit/AppKit.h>
+         #include <stdio.h>
+
+         int main(int argc, char **argv) {
+           @autoreleasepool {
+             if (argc != 3) return 64;
+             NSString *mode = [NSString stringWithUTF8String:argv[1]];
+             NSString *name = [NSString stringWithUTF8String:argv[2]];
+             if (![name hasPrefix:@"org.relavium.confinement-fixture."]) return 64;
+             NSPasteboard *board = [NSPasteboard pasteboardWithName:name];
+             NSString *fixture = @"Relavium pasteboard control";
+             if ([mode isEqualToString:@"create"]) {
+               [board clearContents];
+               return [board setString:fixture forType:NSPasteboardTypeString] ? 0 : 1;
+             }
+             if ([mode isEqualToString:@"check"]) {
+               NSString *value = [board stringForType:NSPasteboardTypeString];
+               fputs([value isEqualToString:fixture] ? "fixture" : "unavailable", stdout);
+               return 0;
+             }
+             if ([mode isEqualToString:@"release"]) {
+               [board releaseGlobally];
+               return 0;
+             }
+             return 64;
+           }
+         }`,
+      );
+      execFileSync(
+        '/usr/bin/clang',
+        ['-framework', 'AppKit', '-fobjc-arc', source, '-o', executable],
+        {
+          encoding: 'utf8',
+          env,
+          timeout: 15_000,
+        },
+      );
+      const control = { encoding: 'utf8', env, timeout: 3_000 } as const;
+      try {
+        execFileSync(executable, ['create', pasteboard], control);
+        vi.stubEnv('HOME', home);
+        vi.stubEnv('PATH', '/usr/bin:/bin');
+        vi.stubEnv('TMPDIR', root);
+        const active = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
+        provider = active;
+        await expect(active.detect()).resolves.toMatchObject({
+          kind: 'active',
+          mechanism: 'seatbelt',
+        });
+        const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: active });
+        const check = await host.prepareCommand?.(
+          executable,
+          ['check', pasteboard],
+          {},
+          { timeoutMs: 6_000 },
+        );
+        if (check === undefined) throw new Error('Expected prepared pasteboard command.');
+        await expect(check.dispatch(undefined, { kind: 'release' })).resolves.toMatchObject({
+          exitCode: 0,
+          stdout: 'fixture',
+        });
+        await expect(check.dispatch(undefined, { kind: 'require' })).resolves.toMatchObject({
+          exitCode: 0,
+          stdout: 'unavailable',
+        });
+        await expect(check.dispatch(undefined, { kind: 'release' })).resolves.toMatchObject({
+          exitCode: 0,
+          stdout: 'fixture',
+        });
+      } finally {
+        execFileSync(executable, ['release', pasteboard], control);
+      }
+    },
+    35_000,
   );
 
   it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(

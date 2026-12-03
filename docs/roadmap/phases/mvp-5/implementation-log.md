@@ -2560,6 +2560,15 @@ on 2026-12-03. The [Intel sample at 111.84 ms](https://github.com/HodeTech/Relav
 exceeded the previous 100 ms deadline. Its 60.18 ms warm p95 startup
 measurement is assessed under G3.
 
+#### macOS named pasteboard evidence
+
+On 2026-12-03 the local ARM64 Seatbelt candidate on build 26A434 blocked
+access to a unique, disposable AppKit pasteboard. The process host ran
+the same helper directly before and after the confined check. Both
+controls reported the test marker and the confined command reported
+unavailability. The fixture releases its named pasteboard at teardown.
+The result covers the pasteboard portion of E11 on this profile.
+
 ### U7 design acceptance
 
 The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)
