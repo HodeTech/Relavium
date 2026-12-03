@@ -822,7 +822,10 @@ jobs:
         run: pnpm turbo run build
       - name: macOS host-side write-metadata mapping (ADR-0127)
         if: ${{ !cancelled() && steps.macos-build.outcome == 'success' }}
-        run: pnpm --filter relavium exec vitest run src/engine/tool-host/fs-macos-metadata.test.ts
+        run: >-
+          pnpm --filter relavium exec vitest run
+          src/engine/tool-host/fs-macos-metadata.test.ts
+          src/config/recovery-macos.test.ts
 
   # Required exact-artifact controls are independent of the cached workspace build above.
   pack-cli:

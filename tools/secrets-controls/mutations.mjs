@@ -2000,7 +2000,7 @@ export const mutations = [
       '    throw new ConfigRevisionChangedError(target);\n',
     '    throw new ConfigRevisionChangedError(target);\n',
     ['apps/cli/src/config/write.test.ts'],
-    44,
+    43,
     'observes ask when a retained writer detects a conflict before rename',
     'W2_STARTUP_WRITER_REVISION_OBSERVATION',
     [
