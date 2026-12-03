@@ -403,12 +403,13 @@ describe('the first chat in ask says how Relavium asks, in three lines and nothi
 
   it('states the read-only mode and the structural approval rule', () => {
     expect(modes).toContain('Plan only reads');
-    expect(modes).toContain('accept-edits and auto, edits apply without asking');
-    expect(modes).toContain('Moves, deletes and new folders need undo or approval.');
+    expect(modes).toContain('In accept-edits, edits apply without asking');
+    expect(modes).toContain('moves, deletes and new folders need undo or approval');
+    expect(modes).toContain('Auto acts on its own and asks only at hard stops.');
     // the one source agrees with each clause (a drift in either breaks this)
     expect(MODE_EFFECT.plan.full).toContain('Read-only');
     expect(MODE_EFFECT['accept-edits'].full).toContain('Edits apply without asking');
-    expect(MODE_EFFECT.auto.full).toContain('Other commands ask unless');
-    expect(MODE_EFFECT.auto.full).toContain('network, granted OS and MCP run unasked');
+    expect(MODE_EFFECT.auto.full).toContain('Acts on its own');
+    expect(MODE_EFFECT.auto.full).toContain('It asks only before');
   });
 });

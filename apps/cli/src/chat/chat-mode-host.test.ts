@@ -231,4 +231,22 @@ describe('makeChatModeEnv + applyChatMode', () => {
     applyChatMode(env, 'auto');
     expect(policies.map((policy) => policy?.hostLabel)).toEqual(['auto', 'ask', 'auto']);
   });
+
+  it('the policy says whether a person can answer, so the model’s per-turn text matches the host: yes where it is interactive, no where it is not', () => {
+    for (const interactive of [true, false]) {
+      const { session, policies } = fakeSession();
+      const env = makeChatModeEnv({
+        commandPaths: undefined,
+        instructionFloor: undefined,
+        session,
+        tools: BUILTIN_TOOLS,
+        workspaceDir: workspace,
+        prompt,
+        autoAcceptance: acceptanceStub().acceptance,
+        interactive,
+      });
+      applyChatMode(env, 'auto');
+      expect(policies[0]?.canAnswer, `interactive ${String(interactive)}`).toBe(interactive);
+    }
+  });
 });

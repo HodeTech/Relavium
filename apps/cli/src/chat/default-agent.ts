@@ -12,7 +12,8 @@ import { CliError } from '../process/errors.js';
  * zero-config conversation (chat-session.md, ADR-0024). ADR-0116 grants local reading, discovery and
  * reviewable editing; the current mode, approval, scope and protected-path floors govern every write.
  * ADR-0118 adds `run_command`: every command is the person's decision (a card in `ask` and `accept-edits`, refused in
- * `plan`, a card in `auto` unless it was already approved), and it is not advertised at all where no one can answer.
+ * `plan`), except in `auto`, which acts on its own once the person has accepted its risks and asks only at a hard stop (ADR-0174); it is
+ * not advertised at all where no one can answer.
  * Egress and ambient OS tools require an explicitly bound agent. Missing host capabilities remain fail-closed.
  */
 
@@ -86,10 +87,33 @@ const BUILT_IN_CHAT_TOOLS_V3 = Object.freeze(
   BUILT_IN_CHAT_TOOLS_V1.map((id) => (id === 'git_status' ? 'git_inspect' : id)),
 );
 
-const DEFAULT_CHAT_SYSTEM_PROMPT =
+/** The prompt of the releases before `auto` acted on its own (ADR-0174): its mode and command sentences name `auto` as asking about commands. Kept for recognition. */
+const BUILT_IN_CHAT_PROMPT_V4 =
   BUILT_IN_CHAT_PROMPT_V3 +
   " If Notes are present, treat them as background from this project or the user's global store. " +
   'Follow the current user message, the code and tool results when they conflict with Notes, and tell the user about the conflict.';
+
+/** Replace `from` with `to` in `text`, and fail at load if `from` is not there: a silent no-op would ship the old sentence under the new version. */
+function replaceExactly(text: string, from: string, to: string): string {
+  if (!text.includes(from)) throw new Error(`The built-in prompt no longer holds: ${from}`);
+  return text.replace(from, to);
+}
+
+/**
+ * The prompt of `auto` acting on its own (ADR-0174 §1, MVP-5 unit 9): the mode and command sentences are mode-neutral, `auto` is told it acts
+ * without asking except for a few actions the user must approve, and the command sentence no longer mentions remembered commands or the
+ * repository's allowlist (`auto` consults neither). Every `auto` turn also carries its own paragraph in the per-turn observation
+ * (`request-context.ts`), so a resumed session that keeps an older prompt still learns what `auto` means.
+ */
+const DEFAULT_CHAT_SYSTEM_PROMPT = replaceExactly(
+  replaceExactly(
+    BUILT_IN_CHAT_PROMPT_V4,
+    "In ask mode each write needs the user's approval; plan mode is read-only; accept-edits and auto apply file edits without asking; scope and protected-path restrictions apply in every mode. ",
+    "In ask mode each write and command needs the user's approval; plan mode is read-only; accept-edits applies file edits without asking; auto acts without asking except for a few actions the user must approve. Scope and protected-path restrictions apply in every mode. ",
+  ),
+  'Every command is shown to the user and needs their approval, except an exact command or a test, lint or build kind they approved for this session. An approved file write pauses a kind grant. In auto mode they may also remember exact commands (a repository allowlist never counts as their approval); plan mode cannot run commands. If a command is refused, explain that and ask what they would like instead of trying another way to run it. ',
+  'Outside auto, every command is shown to the user and needs their approval, except an exact command or a test, lint or build kind they approved for this session; an approved file write pauses a kind grant. Plan mode cannot run commands. If an action is refused, explain that and ask what they would like instead of trying another way around it. ',
+);
 
 const BUILT_IN_CHAT_TOOLS_V4 = Object.freeze([
   ...BUILT_IN_CHAT_TOOLS_V3,
@@ -116,8 +140,9 @@ export const RECOGNISED_BUILT_IN_DEFINITIONS: readonly {
   readonly tools: readonly string[];
 }[] = [
   { systemPrompt: DEFAULT_CHAT_SYSTEM_PROMPT, tools: DEFAULT_CHAT_TOOLS },
-  { systemPrompt: DEFAULT_CHAT_SYSTEM_PROMPT, tools: BUILT_IN_CHAT_TOOLS_V5 },
-  { systemPrompt: DEFAULT_CHAT_SYSTEM_PROMPT, tools: BUILT_IN_CHAT_TOOLS_V4 },
+  { systemPrompt: BUILT_IN_CHAT_PROMPT_V4, tools: DEFAULT_CHAT_TOOLS },
+  { systemPrompt: BUILT_IN_CHAT_PROMPT_V4, tools: BUILT_IN_CHAT_TOOLS_V5 },
+  { systemPrompt: BUILT_IN_CHAT_PROMPT_V4, tools: BUILT_IN_CHAT_TOOLS_V4 },
   { systemPrompt: BUILT_IN_CHAT_PROMPT_V3, tools: BUILT_IN_CHAT_TOOLS_V3 },
   { systemPrompt: BUILT_IN_CHAT_PROMPT_V2, tools: BUILT_IN_CHAT_TOOLS_V1 },
   { systemPrompt: BUILT_IN_CHAT_PROMPT_V1, tools: BUILT_IN_CHAT_TOOLS_V1 },

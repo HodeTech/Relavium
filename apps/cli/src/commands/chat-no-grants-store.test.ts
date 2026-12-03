@@ -1,11 +1,12 @@
 /**
  * Nothing is remembered across chats ([ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md),
  * OD-U9-38): the stand-alone chat opens no grants store, so a grants file or a write-marks file an earlier release left in the
- * operator's home pre-approves nothing in `auto`, is never written when a file is written, and cannot end a turn when it is unreadable.
+ * operator's home is never read for a decision in `auto`, is never written when a file is written, and cannot end a turn when it is unreadable. (`auto` asks
+ * about no command that is not a hard stop, so a grant could not change a decision there either: what is left to prove is that the chat never touches the files.)
  *
  * The files below are bait: whatever they hold, the chat must not read them to decide a command or write them when a file changes. The
  * grants file holds a VALID, MAC-signed grant for the very command the chat then runs (the digest key sits in a fake keychain, as an
- * older version would have left it), so a chat that read it would call the command remembered. The test runs the production path
+ * older version would have left it), so a chat that read it would call the command remembered, or fail on the key. The test runs the production path
  * end to end (`chatCommand` → `createChatLineHandler`, the real mode control and tool host).
  */
 import {
@@ -30,7 +31,6 @@ import {
   createCommandGrantStore,
 } from '../permissions/command-grants.js';
 import { grantLine } from '../permissions/command-grants.test-support.js';
-import { toolReviewPage } from '../render/tui/tool-review-model.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { captureIo } from '../test-support.js';
 import { chatCommand, type ChatCommandDeps, type ChatDriver } from './chat.js';
@@ -143,7 +143,7 @@ function deps(drive: ChatDriver): ChatCommandDeps {
     io: { ...io, stdoutIsTty: true, stdinIsTty: true },
     global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
     providers: scriptedResolver([
-      // The model writes a file (auto approves it unasked) and then runs a command (auto asks), then finishes.
+      // The model writes a file and then runs a command (`auto` runs both unasked, ADR-0174), then finishes.
       use('write', 'write_file', { path: 'notes.txt', content: 'hello' }),
       use('run', 'run_command', { command: COMMAND_ARGV[0], args: COMMAND_ARGV.slice(1) }),
       textTurn('Done.'),
@@ -156,17 +156,24 @@ function deps(drive: ChatDriver): ChatCommandDeps {
 
 interface Observed {
   mode: string | undefined;
-  card:
-    | { readonly argv: readonly string[] | undefined; readonly standing: string | undefined }
-    | undefined;
+  /** The card the turn was waiting on when it ended, if any: in `auto` the file write and the command raise none. */
+  card: unknown;
+  /** The outcome of the command's own row: it ran. */
+  commandOutcome: string | undefined;
   readonly notices: string[];
   /** What the assistant said once the turn was over: the turn ran to its end. */
   final: string | undefined;
 }
 
-/** One chat that writes a file and runs a command in `auto`, answering the command's card with Once. */
+/** One chat that writes a file and runs a command in `auto`: nothing is asked, so a card that appeared would hang the turn and fail the test. */
 async function runSession(): Promise<Observed> {
-  const observed: Observed = { mode: undefined, card: undefined, notices: [], final: undefined };
+  const observed: Observed = {
+    mode: undefined,
+    card: undefined,
+    commandOutcome: undefined,
+    notices: [],
+    final: undefined,
+  };
   await chatCommand(
     { agent: undefined },
     deps(async (ctx) => {
@@ -175,15 +182,11 @@ async function runSession(): Promise<Observed> {
         ctx.startSession();
         await ctx.onActivated?.(() => !ctx.shouldStop());
         observed.mode = ctx.store.getSnapshot().mode;
-        const turn = ctx.processLine('Write a note, then check the node version');
-        await vi.waitFor(() => expect(ctx.store.getSnapshot().approval).toBeDefined());
-        const approval = ctx.store.getSnapshot().approval;
-        observed.card = { argv: approval?.request.argv, standing: approval?.facts?.standing };
-        const review = ctx.store.getSnapshot().review;
-        if (review === undefined) throw new Error('Expected the approval card');
-        ctx.store.acknowledgeReviewFrame(review, toolReviewPage(review, 80, 24));
-        ctx.store.answerApproval({ outcome: 'approve', scope: 'once' });
-        await turn;
+        await ctx.processLine('Write a note, then check the node version');
+        observed.card = ctx.store.getSnapshot().approval;
+        observed.commandOutcome = [...ctx.store.getSnapshot().toolDisplays.values()].find(
+          (display) => display.toolId === 'run_command',
+        )?.outcome;
         const transcript = ctx.store.getSnapshot().state.transcript;
         observed.notices.push(
           ...transcript.flatMap((entry) => (entry.role === 'notice' ? [entry.text] : [])),
@@ -199,7 +202,7 @@ async function runSession(): Promise<Observed> {
 }
 
 describe('the chat leaves the operator’s earlier grants and write marks alone', () => {
-  it('a valid grant for the very command on disk pre-approves nothing in auto: the command asks, as any other, and nothing is written when a file is', async () => {
+  it('a valid grant for the very command on disk is never read in auto: the command runs without a card, as any other, and nothing is written when a file is', async () => {
     plantOperatorHome('files');
     // The bait is no bait unless it is a live grant: the housekeeping store, which an older version's file is still read by, lists it.
     const planted = createCommandGrantStore({
@@ -216,10 +219,8 @@ describe('the chat leaves the operator’s earlier grants and write marks alone'
     const observed = await runSession();
 
     expect(observed.mode).toBe('auto');
-    expect(observed.card, 'the command raised a card').toEqual({
-      argv: COMMAND_ARGV,
-      standing: 'not-pre-approved',
-    });
+    expect(observed.card, 'no card was raised').toBeUndefined();
+    expect(observed.commandOutcome, 'the command ran').toBe('success');
     expect(readFileSync(join(cwd, 'notes.txt'), 'utf8'), 'the file write did happen').toBe('hello');
     expect(
       readFileSync(join(operatorDir(), GRANTS), 'utf8'),
@@ -241,12 +242,13 @@ describe('the chat leaves the operator’s earlier grants and write marks alone'
     expect(observed.notices.join('\n')).not.toMatch(/remember|grants|could not be read/iu);
   });
 
-  it('files the chat could not read cannot end the turn or say anything: the command still asks and the turn completes', async () => {
+  it('files the chat could not read cannot end the turn or say anything: the command runs and the turn completes', async () => {
     plantOperatorHome('directories');
 
     const observed = await runSession();
 
-    expect(observed.card?.standing).toBe('not-pre-approved');
+    expect(observed.card).toBeUndefined();
+    expect(observed.commandOutcome, 'the command ran').toBe('success');
     expect(existsSync(join(cwd, 'notes.txt'))).toBe(true);
     expect(observed.final, 'the turn ran to its end').toBe('Done.');
     expect(observed.notices.join('\n')).not.toMatch(/remember|grants|could not be read/iu);

@@ -125,6 +125,7 @@ const SHELL_ONLY_FILES: readonly ShellOnly[] = [
     file: 'engine/tool-host/os.ts',
     reason: 'a description of the `--output` flag of a host tool, not a remedy',
   },
+
   {
     file: 'render/run-command-text.ts',
     reason:
@@ -163,6 +164,20 @@ function covers(allowance: Allowance, literal: Literal): boolean {
 }
 
 const ALLOWANCES: readonly Allowance[] = [
+  // ── The argv grammar of the hard stops: flag names the engine matches against a command line the model asked to run, never drawn ──
+  {
+    file: 'chat/command-stops.ts',
+    includes: '--output',
+    whole: true,
+    reason:
+      'a flag name in the hard-stop engine’s argv grammar (curl, gh, stdbuf, …), matched against the command the model asked to run; it is a table cell, never a sentence the TUI draws',
+  },
+  {
+    file: 'chat/command-stops.ts',
+    includes: '--input',
+    whole: true,
+    reason: 'a flag name in the hard-stop engine’s argv grammar (see `--output` above)',
+  },
   // ── The shell wording of a sentence whose wording the caller chooses (the default is `shell`; the interactive chat passes `tui`) ──
   {
     file: 'chat/effort-notice.ts',

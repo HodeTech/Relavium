@@ -1,6 +1,5 @@
 import type {
   ConfirmActionHook,
-  ProcessResult,
   SessionTurnPolicy,
   ToolActionPreview,
   ToolApprovalDecision,
@@ -20,20 +19,16 @@ import {
 } from '@relavium/shared';
 
 import type { ConfinementAvailability } from '../engine/tool-host/confinement/state.js';
-import { stripTerminalControls } from '../render/sanitize.js';
 
 import type { DisplayPathRoots } from '../render/notation.js';
 import type { InstructionWriteFloor } from '../instructions/write-floor.js';
-import {
-  commandCardFacts,
-  programName,
-  type CommandCardFacts,
-  type ConfinementEscalation,
-} from './command-facts.js';
+import { commandCardFacts, type CommandCardFacts } from './command-facts.js';
 import {
   classifyCommand,
   DEFAULT_VERIFY_SCRIPTS,
   type CommandClassification,
+  type CommandProject,
+  type CommandStop,
 } from './command-classifier.js';
 import { MODE_EFFECT } from './mode-effects.js';
 import type { ApprovalWhy } from './approval-why.js';
@@ -185,10 +180,17 @@ async function promptDecision(
   return answer;
 }
 
+/** The reason row of a card no more specific fact explains. `auto` never reaches it with a person to ask: its cards name a stop, a protected path or an instruction file. */
 function modeWhy(mode: ChatMode): ApprovalWhy {
-  if (mode === 'auto') return 'auto_command_unknown';
   return mode === 'accept-edits' ? 'mode_accept_edits' : 'mode_ask';
 }
+
+const STOP_WHY: Readonly<Record<CommandStop, ApprovalWhy>> = {
+  privilege: 'stop_privilege',
+  remote: 'stop_remote',
+  outside: 'stop_outside',
+  discard: 'stop_discard',
+};
 
 function basicWhy(
   trace: DecisionTrace,
@@ -224,34 +226,21 @@ export class ApprovalCache {
   readonly #always = new Set<string>();
   /** Commands approved for the rest of this session, keyed by their exact argv (see {@link isAlwaysCommand}). */
   readonly #commands = new Set<string>();
-  readonly #deniedEscalations = new Set<string>();
-  #escalationTurn: number | undefined;
-  #escalations = 0;
   #confinementIntroduced = false;
+  #unconfinedFallbackNoted = false;
 
+  /** The first confined verify command of the chat: true once, so its notice is said once. */
   introduceConfinement(): boolean {
     if (this.#confinementIntroduced) return false;
     this.#confinementIntroduced = true;
     return true;
   }
 
-  takeConfinementOffer(turn: number, argv: readonly string[]): boolean {
-    if (this.#escalationTurn !== turn) {
-      this.#escalationTurn = turn;
-      this.#escalations = 0;
-    }
-    if (
-      this.#escalations >= 3 ||
-      this.#deniedEscalations.size >= 256 ||
-      this.#deniedEscalations.has(JSON.stringify(argv))
-    )
-      return false;
-    this.#escalations++;
+  /** The first verify command whose confined launch was refused before any process existed: true once per chat, so its notice is said once. */
+  noteUnconfinedFallback(): boolean {
+    if (this.#unconfinedFallbackNoted) return false;
+    this.#unconfinedFallbackNoted = true;
     return true;
-  }
-
-  declineConfinementOffer(argv: readonly string[]): void {
-    if (this.#deniedEscalations.size < 256) this.#deniedEscalations.add(JSON.stringify(argv));
   }
 
   #writeEpoch = 0;
@@ -417,6 +406,11 @@ export interface TurnPolicyDeps {
   readonly commandSessionGrants?: boolean;
   /** The directory a command runs in — the host's, shown on the card and the anchor of its protected-path check. */
   readonly commandCwd?: string;
+  /**
+   * What the hard stops measure "outside the project" against (the work root, the authorised roots, the system temporary directory). A REQUIRED key: a
+   * host that forgot it would run `auto` with no stop to measure, which nothing would show.
+   */
+  readonly commandProject: CommandProject;
   readonly verifyScripts?: readonly string[];
   /**
    * What the command card shortens {@link TurnPolicyDeps.commandCwd} against (the project and the home). A REQUIRED key, `undefined` when the
@@ -575,10 +569,12 @@ function commandClassification(
   deps: TurnPolicyDeps,
 ): CommandClassification {
   return classifyCommand(argv, {
-    cwd: request.preparedCommand?.cwd ?? deps.commandCwd ?? '',
+    // A command with no pinned directory runs in the work root, and the stops read it there (never the process's own directory, never `''`).
+    cwd: request.preparedCommand?.cwd ?? deps.commandCwd ?? deps.commandProject.workRoot,
     executableTrusted: request.preparedCommand?.executableTrusted ?? false,
     operands: request.preparedCommand?.operands ?? 'unknown',
     verifyScripts: deps.verifyScripts ?? DEFAULT_VERIFY_SCRIPTS,
+    ...deps.commandProject,
   });
 }
 
@@ -609,9 +605,63 @@ function throwIfAborted(signal: AbortSignalLike | undefined): void {
 }
 
 /**
+ * A command in `auto` that no hard stop, protected path or instruction file names: it runs without a card and without consulting any grant, session
+ * answer or kind ([the `auto` column](../../../../docs/reference/cli/command-permissions.md#the-auto-column-after-unit-9)). Only a verify command (C1) is
+ * given a confined disposition, and only where a profile is active and its runtime is verified ([confinement in `auto`](../../../../docs/reference/cli/command-permissions.md#confinement-in-auto)); every other command is
+ * released unconfined by the caller's explicit disposition, and a confined launch refused before any process existed runs unconfined once, with one notice.
+ */
+async function autoCommand(
+  request: ToolApprovalRequest,
+  argv: readonly string[],
+  classification: CommandClassification,
+  deps: TurnPolicyDeps,
+  trace: DecisionTrace,
+  cwd: string,
+  signal: AbortSignalLike | undefined,
+): Promise<ToolApprovalDecision> {
+  trace.scope = 'auto_pass';
+  if (classification.class !== 'C1' || request.preparedCommand === undefined)
+    return { outcome: 'approve' };
+  const confinement = await deps.confinement?.detect(signal);
+  throwIfAborted(signal);
+  if (confinement?.kind !== 'active') return { outcome: 'approve' };
+  const program = argv[0];
+  const runtimeVerified =
+    program !== undefined && (await deps.confinement?.commandAvailable?.(program, cwd)) !== false;
+  throwIfAborted(signal);
+  if (!runtimeVerified) return { outcome: 'approve' };
+  return {
+    outcome: 'approve',
+    commandDisposition: {
+      kind: 'require',
+      onConfined: () => {
+        if (deps.cache.introduceConfinement())
+          deps.notify?.(
+            'Command ran confined: no network, writes inside the workspace and scratch.',
+          );
+      },
+      // The one refusal that happens before any process exists (a toolchain or workspace input the profile cannot verify): nothing ran and
+      // nothing is replayed, so the command runs unconfined without a card. A failed confined RUN is never offered again.
+      offerToolchainRelease: (reason) => {
+        if (deps.cache.noteUnconfinedFallback())
+          deps.notify?.(
+            `Verify commands could not run confined (${
+              reason === 'workspace'
+                ? 'the workspace is not verified'
+                : 'its toolchain is not verified'
+            }); they ran unconfined.`,
+          );
+        return Promise.resolve('approve');
+      },
+    },
+  };
+}
+
+/**
  * Ask the person about a command. The session cache is keyed by the exact argv, never by tool id. The card is given the facts
  * ADR-0118 §1 lists (standing, a code carrier, a protected path, the directory) and the answers it may offer, and the answer
- * is narrowed to what was offered: a prompt that returns an answer the card did not offer gets Once, never more.
+ * is narrowed to what was offered: a prompt that returns an answer the card did not offer gets Once, never more. In `auto` a command reaches
+ * a card only for a hard stop, a protected path or an instruction file, and that card offers Once only: no grant is consulted there.
  */
 async function askAboutCommand(
   request: ToolApprovalRequest,
@@ -623,125 +673,24 @@ async function askAboutCommand(
 ): Promise<ToolApprovalDecision> {
   const classification = trace.classification ?? commandClassification(request, argv, deps);
   const savedResult = live?.preview.kind === 'saved-result';
-  const inAuto = trace.mode === 'auto';
-  const cwd = request.preparedCommand?.cwd ?? deps.commandCwd ?? '';
+  // A command with no pinned directory runs in the work root (never `''`): the card, the protected-path check and the stops read the same directory.
+  const cwd = request.preparedCommand?.cwd ?? deps.commandCwd ?? deps.commandProject.workRoot;
   const instructionPath = deps.instructionFloor?.namesCommand(argv, cwd, signal) === true;
-  const onceOnly = instructionPath || forcesOnce(classification);
+  const actsOnItsOwn = trace.mode === 'auto' && deps.canAsk !== false;
+  if (
+    actsOnItsOwn &&
+    !instructionPath &&
+    !classification.protectedPath &&
+    classification.stop === undefined
+  )
+    return autoCommand(request, argv, classification, deps, trace, cwd, signal);
   const prior =
-    savedResult || instructionPath ? undefined : personCommandApproval(classification, argv, deps);
+    actsOnItsOwn || savedResult || instructionPath
+      ? undefined
+      : personCommandApproval(classification, argv, deps);
   if (prior !== undefined) {
     trace.scope = prior;
     return { outcome: 'approve' };
-  }
-  const confinement =
-    inAuto &&
-    deps.canAsk !== false &&
-    !onceOnly &&
-    !savedResult &&
-    request.preparedCommand !== undefined &&
-    (classification.class === 'C1' || classification.class === 'C2')
-      ? await deps.confinement?.detect(signal)
-      : undefined;
-  throwIfAborted(signal);
-  const unsupportedRuntime =
-    confinement?.kind === 'active' &&
-    argv[0] !== undefined &&
-    (await deps.confinement?.commandAvailable?.(argv[0], cwd)) === false;
-  throwIfAborted(signal);
-  if (confinement?.kind === 'active' && !unsupportedRuntime) {
-    trace.scope = 'auto_pass';
-    const oneTimeReleaseFacts = () =>
-      commandCardFacts({
-        classification,
-        argv,
-        cwd,
-        paths: deps.commandPaths,
-        commandAdmitted: request.commandAdmitted === true,
-        sessionOffered: false,
-      });
-    return {
-      outcome: 'approve',
-      commandDisposition: {
-        kind: 'require',
-        onConfined: () => {
-          if (deps.cache.introduceConfinement())
-            deps.notify?.(
-              'Command ran confined: no network, writes inside the workspace and scratch.',
-            );
-        },
-        offerToolchainRelease: async (reason) => {
-          const turn = deps.decisionLog?.turnIndex();
-          if (
-            turn === undefined ||
-            signal?.aborted === true ||
-            !deps.cache.takeConfinementOffer(turn, argv)
-          )
-            return 'unavailable';
-          const fallback: DecisionTrace = {
-            ...trace,
-            scope: 'once',
-            shownAt: undefined,
-            answeredAt: undefined,
-          };
-          const answer = await promptDecision(
-            deps,
-            fallback,
-            reason === 'workspace' ? 'auto_no_confinement' : 'auto_unverified_toolchain',
-            request,
-            false,
-            signal,
-            live,
-            {
-              ...oneTimeReleaseFacts(),
-              confinementEscalation: {
-                phase: 'before',
-                reason: reason === 'workspace' ? 'unverified workspace' : 'unverified toolchain',
-              },
-            },
-          );
-          recordDecision(deps, request, fallback, toDecision(answer, request, deps.cache, false));
-          if (answer.outcome === 'approve') return 'approve';
-          deps.cache.declineConfinementOffer(argv);
-          return 'reject';
-        },
-        offerRelease: async (result) => {
-          const reason = confinementFailure(result, argv, confinement.mechanism);
-          const turn = deps.decisionLog?.turnIndex();
-          if (
-            reason === undefined ||
-            turn === undefined ||
-            signal?.aborted === true ||
-            !deps.cache.takeConfinementOffer(turn, argv)
-          )
-            return false;
-          const escalation: DecisionTrace = {
-            ...trace,
-            scope: 'once',
-            shownAt: undefined,
-            answeredAt: undefined,
-          };
-          const answer = await promptDecision(
-            deps,
-            escalation,
-            'escalation',
-            request,
-            false,
-            signal,
-            live,
-            {
-              ...oneTimeReleaseFacts(),
-              confinementEscalation: { phase: 'after', reason, exitCode: result.exitCode },
-            },
-          );
-          recordDecision(deps, request, escalation, toDecision(answer, request, deps.cache, false));
-          if (answer.outcome === 'approve') return true;
-          deps.cache.declineConfinementOffer(argv);
-          throwIfAborted(signal);
-          deps.notify?.('Kept confined: the command did not run again.');
-          return false;
-        },
-      },
-    };
   }
   // The same rule `askPerson` has (#W15-12): no remembered answer over a preview reduced to redaction markers or a delivered saved result.
   const shown = live?.preview.kind !== 'saved-result' && !isBlankPreview(request.preview);
@@ -751,20 +700,12 @@ async function askAboutCommand(
     commandAdmitted: request.commandAdmitted === true,
     cwd,
     ...(deps.commandPaths === undefined ? {} : { paths: deps.commandPaths }),
-    sessionOffered: !instructionPath && deps.commandSessionGrants === true && shown,
+    sessionOffered:
+      !actsOnItsOwn && !instructionPath && deps.commandSessionGrants === true && shown,
   });
-  const baseWhy = commandWhy(trace, classification, deps.cache, facts, savedResult);
-  let why = baseWhy;
-  if (instructionPath) why = 'instruction_file';
-  else if (baseWhy === 'auto_command_unknown') {
-    if (unsupportedRuntime) why = 'auto_unverified_toolchain';
-    else if (confinement?.kind === 'unavailable') why = 'auto_no_confinement';
-  }
-  const currentConfinement = deps.confinement?.peek();
-  const discloseConfinement =
-    inAuto &&
-    deps.confinement !== undefined &&
-    (currentConfinement === undefined || currentConfinement.kind === 'active');
+  const why = instructionPath
+    ? 'instruction_file'
+    : commandWhy(trace, classification, deps.cache, savedResult);
   const answer = await promptDecision(
     deps,
     trace,
@@ -773,7 +714,7 @@ async function askAboutCommand(
     facts.offers.session || facts.offers.kind !== undefined,
     signal,
     live,
-    discloseConfinement ? proactiveConfinementFacts(facts, classification) : facts,
+    facts,
   );
   if (answer.outcome === 'reject') {
     const decision = toDecision(answer, request, deps.cache, false);
@@ -799,79 +740,20 @@ async function askAboutCommand(
   return toDecision({ outcome: 'approve', scope }, request, deps.cache, facts.offers.session);
 }
 
-function confinementFailure(
-  result: ProcessResult,
-  argv: readonly string[],
-  mechanism: 'seatbelt' | 'bubblewrap',
-): Extract<ConfinementEscalation, { phase: 'after' }>['reason'] | undefined {
-  if (result.exitCode === 0) return undefined;
-  const tail = [
-    stripTerminalControls(result.stderr.slice(-4096)),
-    stripTerminalControls(result.stdout.slice(-4096)),
-  ].join('\n');
-  if (
-    /\b(?:network is unreachable|network access disabled by the environment|temporary failure in name resolution|could not resolve host|ENETUNREACH|ENOTFOUND|getaddrinfo)\b|\b(?:socket|connect)\b[^\r\n]{0,32}\boperation not permitted\b/iu.test(
-      tail,
-    )
-  )
-    return 'network';
-  if (
-    /\bread-only file system\b|\b(?:write|create|mkdir|open)[^\r\n]{0,160}operation not permitted\b|\boperation not permitted,[^\r\n]{0,16}(?:write|create|mkdir|open)\b/iu.test(
-      tail,
-    )
-  )
-    return 'write access';
-  if (
-    mechanism === 'seatbelt' &&
-    programName(argv[0] ?? '') === 'cp' &&
-    hasCopyLinkFlag(argv.slice(1)) &&
-    /^cp: [^\r\n]+: Operation not permitted$/mu.test(tail)
-  )
-    return 'write access';
-  return undefined;
-}
-
-function hasCopyLinkFlag(args: readonly string[]): boolean {
-  for (const arg of args) {
-    if (arg === '--' || !arg.startsWith('-')) return false;
-    if (/^-[A-Za-z]*l[A-Za-z]*$/u.test(arg)) return true;
-  }
-  return false;
-}
-
-function proactiveConfinementFacts(
-  facts: CommandCardFacts,
-  classification: CommandClassification,
-): CommandCardFacts {
-  if (classification.class !== 'C3') return facts;
-  const reason = classification.c3Reason;
-  if (reason !== 'network' && reason !== 'install' && reason !== 'privilege') return facts;
-  return {
-    ...facts,
-    confinementEscalation: {
-      phase: 'before',
-      reason: reason === 'privilege' ? 'elevated rights' : 'network',
-    },
-  };
-}
-
+/** The reason a command card gives, most specific first: an instruction file, a protected path, a hard stop, then its class ([the reason row](../../../../docs/reference/cli/command-permissions.md#the-reason-row-after-unit-9)). */
 function commandWhy(
   trace: DecisionTrace,
   classification: CommandClassification,
   cache: ApprovalCache,
-  facts: CommandCardFacts,
   savedResult: boolean,
 ): ApprovalWhy {
   if (classification.protectedPath) return 'protected_path';
+  if (classification.stop !== undefined) return STOP_WHY[classification.stop];
   if (classification.class === 'C3') return `c3_${classification.c3Reason}`;
   if (savedResult) return 'saved_result';
   if (classification.class === 'F') return 'file_op';
   if (classification.class === 'C1' && cache.verifyKind() === 'paused')
     return 'kind_paused_by_edit';
-  if (trace.mode === 'auto') {
-    if (facts.standing === 'allowlisted') return 'auto_repo_allowlist';
-    if (classification.class === 'C1') return 'auto_first_verify';
-  }
   return modeWhy(trace.mode);
 }
 
@@ -997,8 +879,12 @@ function modeDecision(
       (answer) => toDecision(answer, request, deps.cache, false),
     );
 
-  if (structural) {
-    if (live?.preview.kind === 'saved-result') return askPerson(request, deps, trace, signal, live);
+  // `auto` acts on its own once the person has accepted its risks: a file operation it was not stopped at runs, covered by undo or not (its
+  // transcript row then says `not undoable`), and a delivered saved result runs too. Every other mode keeps its cards.
+  const actsOnItsOwn = trace.mode === 'auto' && deps.canAsk !== false;
+  const savedResult = live?.preview.kind === 'saved-result';
+  if (structural && !actsOnItsOwn) {
+    if (savedResult) return askPerson(request, deps, trace, signal, live);
     if (trace.mode === 'ask' || request.coverage?.state !== 'covered' || deps.canAsk === false) {
       const why = trace.mode === 'ask' ? 'mode_ask' : 'undo_uncovered';
       return promptDecision(deps, trace, why, request, false, signal, live).then((answer) =>
@@ -1006,15 +892,13 @@ function modeDecision(
       );
     }
   }
-  const ordinaryWrite =
-    request.action === 'fs_write' &&
-    deps.isProtectedTarget?.(request) !== true &&
-    live?.preview.kind !== 'saved-result';
+  const unprotectedWrite =
+    request.action === 'fs_write' && deps.isProtectedTarget?.(request) !== true;
   if (
     deps.canAsk !== false &&
-    ((trace.mode === 'accept-edits' && ordinaryWrite) ||
-      (trace.mode === 'auto' &&
-        (ordinaryWrite || request.action === 'egress' || request.action === 'os')))
+    ((trace.mode === 'accept-edits' && unprotectedWrite && !savedResult) ||
+      (actsOnItsOwn &&
+        (unprotectedWrite || request.action === 'egress' || request.action === 'os')))
   ) {
     trace.scope = 'auto_pass';
     return { outcome: 'approve' };

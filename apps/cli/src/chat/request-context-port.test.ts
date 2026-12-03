@@ -71,6 +71,19 @@ describe('the host request-context boundary', () => {
     );
   });
 
+  it('carries whether a person can answer into the tail, only when none can (core words the auto paragraph from it)', () => {
+    const now = Date.parse('2026-11-01T05:59:00Z');
+    const host = createChatRequestContext('/sandbox/ws', () => now, '/Users/operator', 'UTC');
+    const tailOf = (turnPolicy: { hostLabel: string; canAnswer?: boolean }) =>
+      host.source({ operation: 'turn', turnPolicy }).tail;
+    expect(tailOf({ hostLabel: 'auto' })).not.toHaveProperty('canAnswer');
+    expect(tailOf({ hostLabel: 'auto', canAnswer: true })).not.toHaveProperty('canAnswer');
+    expect(tailOf({ hostLabel: 'auto', canAnswer: false })).toMatchObject({
+      mode: 'auto',
+      canAnswer: false,
+    });
+  });
+
   it.each([
     ['/Users/alice', 'unknown'],
     ['/Users', 'unknown'],

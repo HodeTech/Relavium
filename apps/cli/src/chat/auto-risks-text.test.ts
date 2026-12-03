@@ -14,9 +14,9 @@ import { describe, expect, it } from 'vitest';
 
 import { POPUP_NOTICE_MAX_COLUMNS } from '../popups/geometry.js';
 import { displayWidth } from '../render/tui/viewport.js';
+import { modeChangedNotice } from './mode-effects.js';
 import {
   ACCEPTED_NOT_APPLIED_NOTICE,
-  AUTO_ACTS_ON_ITS_OWN_NOTICE,
   AUTO_NEEDS_ACCEPTANCE_NOTICE,
   AUTO_RISKS_REFUSAL,
   AUTO_RISKS_TEXT,
@@ -109,8 +109,9 @@ describe('the text of the acceptance, version 1', () => {
 
 describe('the words around the text', () => {
   it('every notification a popup composes fits the notification channel (display width, not length)', () => {
+    // the notification after a change into `auto` is the mode's own short effect (`modeChangedNotice`, the one source), never a second copy
     for (const text of [
-      AUTO_ACTS_ON_ITS_OWN_NOTICE,
+      modeChangedNotice('auto'),
       AUTO_NEEDS_ACCEPTANCE_NOTICE,
       AUTO_RISKS_WITHDRAWN_NOTICE,
       AUTO_RISKS_WITHDRAWN_UNCONFIRMED_NOTICE,

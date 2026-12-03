@@ -3,6 +3,7 @@ import type { ApprovalDecisionRecord } from '@relavium/shared';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApprovalCache, buildTurnPolicy, type ApprovalPrompt } from './chat-mode.js';
+import { TEST_COMMAND_PROJECT } from './command-project.test-support.js';
 
 function processRequest(argv: readonly string[]): ToolApprovalRequest {
   return {
@@ -44,6 +45,7 @@ describe('ADR-0154 verify grant', () => {
       governed: new Set(['run_command', 'edit_file']),
       autoAccepted: () => true,
       commandPaths: undefined,
+      commandProject: TEST_COMMAND_PROJECT,
       instructionFloor: undefined,
       commandSessionGrants: true,
       decisionLog: {
@@ -54,13 +56,17 @@ describe('ADR-0154 verify grant', () => {
     const auto = buildTurnPolicy('auto', deps);
     const ask = buildTurnPolicy('ask', deps);
     const edits = buildTurnPolicy('accept-edits', deps);
-    finish(await auto.confirm?.(processRequest(['pnpm', 'test'])));
-    finish(await ask.confirm?.(processRequest(['pnpm', 'test', 'src/unit.test.ts'])));
+    finish(await ask.confirm?.(processRequest(['pnpm', 'test'])));
+    finish(await edits.confirm?.(processRequest(['pnpm', 'test', 'src/unit.test.ts'])));
     expect(prompt).toHaveBeenCalledTimes(1);
     finish(await edits.confirm?.(write));
     expect(cache.verifyKind()).toBe('paused');
     expect(cache.verifyPausedAt).toBeTypeOf('number');
+    // `auto` acts on its own: it neither asks nor reads the kind, so the pause it finds stays as it was.
     finish(await auto.confirm?.(processRequest(['pnpm', 'run', 'lint'])));
+    expect(cache.verifyKind()).toBe('paused');
+    expect(prompt).toHaveBeenCalledTimes(1);
+    finish(await ask.confirm?.(processRequest(['pnpm', 'run', 'lint'])));
     expect(cache.verifyKind()).toBe('live');
     expect(prompt).toHaveBeenCalledTimes(2);
     expect(
@@ -68,6 +74,7 @@ describe('ADR-0154 verify grant', () => {
     ).toEqual([
       ['kind', true, 7],
       ['kind', false, 7],
+      ['auto_pass', false, 7],
       ['auto_pass', false, 7],
       ['kind', true, 7],
     ]);
@@ -82,19 +89,20 @@ describe('ADR-0154 verify grant', () => {
     const prompt = vi.fn<ApprovalPrompt>(() =>
       Promise.resolve({ outcome: 'approve', scope: 'once' }),
     );
-    const auto = buildTurnPolicy('auto', {
+    const ask = buildTurnPolicy('ask', {
       cache,
       prompt,
       governed: new Set(['run_command']),
       autoAccepted: () => true,
       commandPaths: undefined,
+      commandProject: TEST_COMMAND_PROJECT,
       instructionFloor: undefined,
       decisionLog: undefined,
       commandSessionGrants: true,
     });
-    finish(await auto.confirm?.(processRequest(['git', 'pull'])));
-    finish(await auto.confirm?.(processRequest(exact)));
-    finish(await auto.confirm?.(processRequest(['pnpm', 'test'])));
+    finish(await ask.confirm?.(processRequest(['git', 'pull'])));
+    finish(await ask.confirm?.(processRequest(exact)));
+    finish(await ask.confirm?.(processRequest(['pnpm', 'test'])));
     expect(prompt).toHaveBeenCalledTimes(1);
     expect(cache.verifyKind()).toBe('live');
     expect(cache.isAlwaysCommand(exact)).toBe(true);
@@ -105,10 +113,11 @@ describe('ADR-0154 verify grant', () => {
     const enqueue = vi.fn(() => {
       throw new Error('fixture recorder failure');
     });
-    const policy = buildTurnPolicy('auto', {
+    const policy = buildTurnPolicy('ask', {
       cache,
       autoAccepted: () => true,
       commandPaths: undefined,
+      commandProject: TEST_COMMAND_PROJECT,
       instructionFloor: undefined,
       commandSessionGrants: true,
       governed: new Set(['run_command']),
@@ -132,17 +141,18 @@ describe('ADR-0154 verify grant', () => {
     const prompt = vi.fn<ApprovalPrompt>(() =>
       Promise.resolve({ outcome: 'approve', scope: 'always' }),
     );
-    const auto = buildTurnPolicy('auto', {
+    const ask = buildTurnPolicy('ask', {
       cache,
       prompt,
       governed: new Set(['run_command']),
       autoAccepted: () => true,
       commandPaths: undefined,
+      commandProject: TEST_COMMAND_PROJECT,
       instructionFloor: undefined,
       decisionLog: undefined,
       commandSessionGrants: true,
     });
-    for (const argv of candidates) finish(await auto.confirm?.(processRequest(argv)));
+    for (const argv of candidates) finish(await ask.confirm?.(processRequest(argv)));
     expect(prompt.mock.calls.map((call) => call[4]?.offers)).toEqual(
       candidates.map(() => ({ session: false })),
     );
@@ -159,6 +169,7 @@ describe('ADR-0154 verify grant', () => {
       cache,
       autoAccepted: () => true,
       commandPaths: undefined,
+      commandProject: TEST_COMMAND_PROJECT,
       instructionFloor: undefined,
       decisionLog: undefined,
       commandSessionGrants: true,
@@ -178,6 +189,7 @@ describe('ADR-0154 verify grant', () => {
       cache,
       autoAccepted: () => true,
       commandPaths: undefined,
+      commandProject: TEST_COMMAND_PROJECT,
       instructionFloor: undefined,
       decisionLog: undefined,
       commandSessionGrants: true,
@@ -197,11 +209,39 @@ describe('ADR-0154 verify grant', () => {
     const prompt = vi.fn<ApprovalPrompt>(() =>
       Promise.resolve({ outcome: 'approve', scope: 'once' }),
     );
+    const edits = buildTurnPolicy('accept-edits', {
+      cache,
+      prompt,
+      autoAccepted: () => true,
+      commandPaths: undefined,
+      commandProject: TEST_COMMAND_PROJECT,
+      instructionFloor: undefined,
+      decisionLog: undefined,
+      commandSessionGrants: true,
+      governed: new Set(['edit_file']),
+    });
+    finish(
+      await edits.confirm?.(write, undefined, {
+        callId: 'saved',
+        preview: { kind: 'saved-result', fields: [] },
+      }),
+    );
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(cache.verifyKind()).toBe('live');
+  });
+
+  it('runs a delivered saved result in auto without a card, and leaves the verify kind alone', async () => {
+    const cache = new ApprovalCache();
+    cache.allowVerify(cache.writeEpoch);
+    const prompt = vi.fn<ApprovalPrompt>(() =>
+      Promise.resolve({ outcome: 'approve', scope: 'once' }),
+    );
     const auto = buildTurnPolicy('auto', {
       cache,
       prompt,
       autoAccepted: () => true,
       commandPaths: undefined,
+      commandProject: TEST_COMMAND_PROJECT,
       instructionFloor: undefined,
       decisionLog: undefined,
       commandSessionGrants: true,
@@ -213,7 +253,7 @@ describe('ADR-0154 verify grant', () => {
         preview: { kind: 'saved-result', fields: [] },
       }),
     );
-    expect(prompt).toHaveBeenCalledOnce();
+    expect(prompt).not.toHaveBeenCalled();
     expect(cache.verifyKind()).toBe('live');
   });
 });

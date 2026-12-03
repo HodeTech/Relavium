@@ -22,11 +22,10 @@ import { CHAT_MODES, type ChatMode } from '@relavium/shared';
 
 import {
   announcesEffect,
-  autoModeEffect,
   autoModeRisks,
+  MODE_EFFECT,
   modeEffectForUndo,
 } from '../chat/mode-effects.js';
-import type { ConfinementState } from '../engine/tool-host/confinement/state.js';
 import type { StartupDefaultSaveResult } from '../chat/mode-settings.js';
 import type { PopupContent, PopupListRow, PopupOrigin, PopupRowControl } from './frame-model.js';
 import type { PopupSpec } from './popup-reducer.js';
@@ -71,7 +70,6 @@ export interface ModeListFacts {
   /** The saved startup default: the mode `startup` marks. `undefined` where it could not be read: no row is marked and `[s]` is offered on every row. */
   readonly startup?: ChatMode | undefined;
   readonly undoAvailable?: boolean | undefined;
-  readonly confinement?: ConfinementState | undefined;
   /** Whether the operator has accepted `auto`'s risks (ADR-0174 §3): `false` makes the `auto` row's `Enter` say `review risks`. Absent ⇒ not stated. */
   readonly autoAccepted?: boolean | undefined;
 }
@@ -132,9 +130,9 @@ export function modeContent(facts: ModeListFacts): PopupContent {
       return {
         id: mode,
         label: nameOf(mode),
-        detail: autoModeEffect(mode, facts.confinement).short,
-        effect: modeEffectForUndo(mode, facts.undoAvailable !== false, facts.confinement),
-        ...(mode === 'auto' ? { effectDetails: autoModeRisks(facts.confinement) } : {}),
+        detail: MODE_EFFECT[mode].short,
+        effect: modeEffectForUndo(mode, facts.undoAvailable !== false),
+        ...(mode === 'auto' ? { effectDetails: autoModeRisks(facts.autoAccepted === true) } : {}),
         ...(announcesEffect(mode) ? { effectTone: 'warn' as const } : {}),
         ...(tag === undefined ? {} : { tag }),
         enterVerb: modeEnterVerb(facts, mode),

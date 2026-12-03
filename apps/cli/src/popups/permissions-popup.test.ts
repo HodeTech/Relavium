@@ -13,6 +13,7 @@ import type {
   PermissionsSnapshot,
   WithdrawAnswer,
 } from '../permissions/chat-permissions.js';
+import type { ConfinementState } from '../engine/tool-host/confinement/state.js';
 import { legend } from '../render/tui/legend.js';
 import { displayWidth } from '../render/tui/viewport.js';
 import { popupFrameLines, popupBody, popupText } from './frame-model.js';
@@ -113,9 +114,8 @@ describe('the words the lists are made of (the sheet’s tests, kept: review rou
   it('says what an approval is worth in each mode, never that plan runs anything, and the Home’s note says where a command is approved', () => {
     expect(grantNote('ask')).toBe('Session-approved commands run unasked here.');
     expect(grantNote('accept-edits')).toBe(grantNote('ask'));
-    expect(grantNote('auto')).toBe(
-      'Auto runs the commands approved in this session; others still ask.',
-    );
+    // `auto` consults no approval: its note is the mode's own effect in a few words (the one source), so it never claims an approval matters there
+    expect(grantNote('auto')).toBe('Auto acts on its own; asks only at hard stops.');
     expect(grantNote('plan')).toBe('Plan mode refuses every command; nothing here runs.');
     expect(grantNote(undefined)).toBe('Nothing is approved here. Commands are approved in a chat.');
     for (const mode of ['ask', 'accept-edits', 'auto', 'plan', undefined] as const) {
@@ -247,13 +247,32 @@ describe('the lists (the sheet’s content, in a popup)', () => {
     expect(permissionsControls(FULL)).toEqual([WITHDRAW_CONTROL]);
   });
 
+  it('says what is true of confinement in each state, and never that auto asks about commands: only verify commands are confined, and nothing is asked about it', () => {
+    // a report's lines wrap at the popup's width: read them as one text
+    const wordsOf = (state: ConfinementState): string => {
+      const content = permissionsContent(EMPTY, 'auto', undefined, state);
+      return content.kind === 'report' ? content.lines.join(' ') : '';
+    };
+    const active = wordsOf({ kind: 'active', mechanism: 'seatbelt', version: '24H232' });
+    expect(active).toContain('Confinement · on · macOS Seatbelt');
+    expect(active).toContain(
+      'Verify commands run confined: no network, writes only inside the project',
+    );
+    const unavailable = wordsOf({ kind: 'unavailable', reason: 'bubblewrap-missing' });
+    expect(unavailable).toContain('Confinement · unavailable');
+    expect(unavailable).toContain('/doctor has the details.');
+    for (const text of [active, unavailable, wordsOf({ kind: 'off' })]) {
+      expect(text).not.toMatch(/Auto asks|asks first, once|never remembered|as you approve/u);
+    }
+  });
+
   it('an empty list under a confinement note is a report: the note, a blank, what is empty and what to do', () => {
     const report = permissionsContent(EMPTY, 'ask', undefined, { kind: 'off' });
     expect(report).toEqual({
       kind: 'report',
       lines: [
         'Confinement · off',
-        'Turned off in your settings. Commands run as you approve them.',
+        'Turned off in your settings. Commands run unconfined.',
         '',
         'Nothing is approved for this session.',
         'Approve a command from its card to list it here.',

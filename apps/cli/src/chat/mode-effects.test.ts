@@ -36,9 +36,10 @@ import {
 } from './mode-effects.js';
 import { runModeSettings } from './mode-settings.js';
 import { createStartingModeRuntime } from './starting-mode.js';
+import { TEST_COMMAND_PROJECT } from './command-project.test-support.js';
 
 describe('the effects', () => {
-  it('say what the policy does: plan cannot write, run a command or use the network; accept-edits edits files but still asks for commands, network and OS actions and refuses protected paths; auto still asks for a command nobody approved in this chat', () => {
+  it('say what the policy does: plan cannot write, run a command or use the network; accept-edits edits files but still asks for commands, network and OS actions and refuses protected paths; auto acts on its own and asks only at a hard stop', () => {
     expect(MODE_EFFECT.ask.full).toBe(
       'Writes, commands, network calls and OS actions ask first. Session approvals and a live verify grant still apply.',
     );
@@ -49,7 +50,7 @@ describe('the effects', () => {
       'Edits apply without asking. Moves, deletes and new folders ask unless undo covers them. Commands, network and OS ask unless approved here or by live verify. Protected paths refused.',
     );
     expect(MODE_EFFECT.auto.full).toBe(
-      'Edits, network, granted OS and MCP run unasked. Moves, deletes and new folders ask unless undo covers them. Verify asks per kind until a file edit. Other commands ask unless approved here. Protected paths are refused.',
+      'Acts on its own: edits, commands, network and MCP run unasked. It asks only before admin rights, secret files, instruction files, remote publishing or force-pushes, changes outside the project and discarding uncommitted work.',
     );
   });
 
@@ -75,7 +76,7 @@ describe('the effects', () => {
       );
     }
     expect(displayWidth(MODE_NOT_RECORDED_NOTICE)).toBeLessThanOrEqual(POPUP_NOTICE_MAX_COLUMNS);
-    expect(modeChangedNotice('auto')).toBe('auto mode · commands ask; granted actions run unasked');
+    expect(modeChangedNotice('auto')).toBe('auto mode · acts on its own; asks only at hard stops');
     expect(modeChangedNotice('accept-edits')).toBe(
       'accept-edits mode · files are edited without asking',
     );
@@ -109,7 +110,7 @@ const ACTION: Readonly<
     unredactedPreview: { host: 'example.com' },
   },
   'OS action': { toolId: 'read_clipboard', action: 'os', preview: {} },
-  // listed on the repository's allowlist (`commandAdmitted`), which never pre-approves anything in a chat
+  // listed on the repository's allowlist (`commandAdmitted`), which never pre-approves anything in a chat (in `auto` nothing is asked either)
   command: {
     toolId: 'run_command',
     action: 'process',
@@ -136,6 +137,7 @@ async function outcomeOf(
     cache,
     autoAccepted: () => true,
     commandPaths: undefined,
+    commandProject: TEST_COMMAND_PROJECT,
     instructionFloor: undefined,
     decisionLog: undefined,
   });
@@ -167,7 +169,7 @@ describe('the sentences follow the policy: each class of action, through the rea
         'file edit': 'no card',
         'network call': 'no card',
         'OS action': 'no card',
-        command: 'card',
+        command: 'no card',
       },
     ],
   ])(
@@ -188,28 +190,28 @@ describe('the sentences follow the policy: each class of action, through the rea
     // accept-edits: the file edit is the one class without a card, and the other three still ask.
     expect(MODE_EFFECT['accept-edits'].full).toContain('Edits apply without asking');
     expect(MODE_EFFECT['accept-edits'].full).toContain('Commands, network and OS ask');
-    // auto: a file edit, a network call and an OS action are unasked; the command is the one that still asks.
-    expect(MODE_EFFECT.auto.full).toContain('Edits, network, granted OS and MCP run unasked');
-    expect(MODE_EFFECT.auto.full).toContain('Other commands ask unless');
+    // auto: a file edit, a command, a network call and an OS action are all unasked; only a hard stop asks.
+    expect(MODE_EFFECT.auto.full).toContain('edits, commands, network and MCP run unasked');
+    expect(MODE_EFFECT.auto.full).toContain('It asks only before');
   });
 
-  it('auto: a command asks unless the person approved it in this chat (the allowlist never counts, and nothing is kept from an earlier chat)', async () => {
+  it('auto: a command runs unasked whatever the allowlist or the session holds, and a hard stop is the one card', async () => {
     const command = ACTION.command;
-    // listed on the allowlist, never approved: a card
-    expect(await outcomeOf('auto', command)).toBe('card');
-    // approved for the session by the person (the exact argv): no card, a file write since or not
-    expect(
-      await outcomeOf('auto', command, {
-        cache: (cache) => {
-          cache.noteWrite();
-          cache.rememberAlwaysCommand(['ls', '-la']);
-        },
-      }),
-    ).toBe('no card');
-    // a session approval of ANOTHER argv covers nothing here
+    // listed on the allowlist, never approved: no card (nothing is asked in auto)
+    expect(await outcomeOf('auto', command)).toBe('no card');
+    // the session's approvals are not consulted: another argv approved changes nothing
     expect(
       await outcomeOf('auto', command, {
         cache: (cache) => cache.rememberAlwaysCommand(['ls', '-l']),
+      }),
+    ).toBe('no card');
+    // a hard stop (administrator rights) asks, and approving it runs once
+    expect(
+      await outcomeOf('auto', {
+        ...command,
+        preview: { command: 'sudo ls' },
+        unredactedPreview: { command: 'sudo ls' },
+        argv: ['sudo', 'ls'],
       }),
     ).toBe('card');
   });

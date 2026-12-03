@@ -3880,7 +3880,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               startup: startupMode.read,
               saveStartupDefault: saveStartupMode,
               autoRisks: startupMode.autoRisks,
-              confinement: deps.confinement?.peek,
             },
           }),
     };

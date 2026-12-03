@@ -293,6 +293,11 @@ export type SessionEventSink = (event: SessionStreamEvent) => void;
  */
 export interface SessionTurnPolicy {
   readonly hostLabel?: string;
+  /**
+   * Whether a person can answer an approval or a question this turn. `false` marks a run where nobody can (a one-shot or non-interactive
+   * run): the model's per-turn observation then says what is refused instead of what is asked. Absent ⇒ a person can answer.
+   */
+  readonly canAnswer?: boolean;
   readonly onToolLiveEvent?: import('../tools/types.js').ToolLiveObserver;
   /**
    * Which of the agent's granted tools to **advertise** to the model this turn (the mode advertise-filter):

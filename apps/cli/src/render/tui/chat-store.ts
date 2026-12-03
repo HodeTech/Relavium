@@ -56,6 +56,7 @@ import {
   type InstructionCardState,
 } from './instruction-consent-card.js';
 import type { CommandCardFacts } from '../../chat/command-facts.js';
+import { rowVerb } from '../../chat/command-row-verbs.js';
 import type { ChatKey } from './chat-input.js';
 import { isInterruptKey } from './interrupt-keymap.js';
 import {
@@ -1887,8 +1888,9 @@ function denialAnswer(reason: string | undefined, unshowableCommand: boolean): A
 }
 
 /**
- * What a tool row shows as its target: the preview's, except a command's, which is its program and how many arguments it had (the
- * arguments themselves may hold a credential, and the row stays in the transcript; `/details` and the card show them).
+ * What a tool row shows as its target: the preview's, except a command's, which is its program, the one word of its first argument when that is
+ * an entry of the closed verb table (`git commit`), and how many arguments it had (the arguments themselves may hold a credential, and the row
+ * stays in the transcript; `/details` and the card show them).
  */
 function rowTarget(event: Extract<ToolLiveEvent, { phase: 'preview' }>): string | undefined {
   if (event.toolId !== 'run_command') return event.preview.target;
@@ -1896,7 +1898,9 @@ function rowTarget(event: Extract<ToolLiveEvent, { phase: 'preview' }>): string 
   const count = event.preview.fields.length - 1;
   if (program === undefined || count <= 0) return program;
   const noun = count === 1 ? 'argument' : 'arguments';
-  return `${program} (${String(count)} ${noun})`;
+  // The one word the row may add is a table entry, never the model's text (`command-row-verbs.ts`): `git commit (3 arguments)`.
+  const verb = rowVerb(program, event.preview.fields[1]?.value);
+  return `${verb === undefined ? program : `${program} ${verb}`} (${String(count)} ${noun})`;
 }
 
 function boundedDisplayText(source: string, limit: number): string {

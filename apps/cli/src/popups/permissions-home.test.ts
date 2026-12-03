@@ -263,7 +263,7 @@ describe('the repository’s allowlist, read-only under the note (the tab’s te
       omitted: 0,
     });
     expect(lines).toContain('This repository · allowlist, read-only (2 commands, 1 pattern)');
-    expect(lines).toContain('A listed command still asks in a chat; its card only says so.');
+    expect(lines).toContain('Outside auto, a listed command asks in a chat; its card says so.');
     expect(lines).toContain('command git status');
     expect(lines).toContain('command npm test');
     expect(lines).toContain('pattern git *');

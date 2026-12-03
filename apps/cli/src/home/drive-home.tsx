@@ -1186,7 +1186,6 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                   cwd: built.context.workingDir,
                   interactive: true,
                   flow: promptFlow,
-                  confinement: built.confinement?.peek,
                   ...(acceptRisks === true ? { acceptRisks } : {}),
                   target: flowText(
                     displayPath(
@@ -2560,7 +2559,6 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 cwd: deps.global.cwd,
                 interactive: true,
                 flow: promptFlow,
-                confinement: homeConfinement.peek,
                 ...(acceptRisks === true ? { acceptRisks } : {}),
                 target: flowText(
                   displayPath(startingModes.configPath, displayRoots(deps.global.cwd, homeDir)),

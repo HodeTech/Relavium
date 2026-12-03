@@ -24,6 +24,7 @@
  * made inert), wherever it is drawn: a row, an allowlist entry, the line that names what is withdrawn, the announcement.
  */
 
+import { MODE_EFFECT } from '../chat/mode-effects.js';
 import { unavailableDetail, type ConfinementState } from '../engine/tool-host/confinement/state.js';
 import { AUTO_RISKS_VERSION, type ChatMode } from '@relavium/shared';
 
@@ -114,7 +115,8 @@ export function grantNote(mode: ChatMode | undefined): string {
     case undefined:
       return 'Nothing is approved here. Commands are approved in a chat.';
     case 'auto':
-      return 'Auto runs the commands approved in this session; others still ask.';
+      // `auto` consults no approval: what it does is its one effect sentence, the same words as `/mode`'s (ADR-0174 §1).
+      return `Auto ${MODE_EFFECT.auto.short}.`;
     case 'plan':
       return 'Plan mode refuses every command; nothing here runs.';
     case 'ask':
@@ -193,7 +195,7 @@ function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
         section('confinement', `Confinement · on · ${mechanism}`),
         ...sentence(
           'confinement-body',
-          "No network. Writes only in this workspace and the session's scratch folder. A command that needs more asks first, once, and is never remembered.",
+          "Verify commands run confined: no network, writes only inside the project and the session's scratch folder.",
         ),
       ];
     }
@@ -202,16 +204,13 @@ function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
         section('confinement', 'Confinement · unavailable'),
         ...sentence(
           'confinement-body',
-          `Not confined: ${unavailableDetail(state)}. Auto asks about commands. /doctor has the details.`,
+          `Not confined: ${unavailableDetail(state)}. /doctor has the details.`,
         ),
       ];
     case 'off':
       return [
         section('confinement', 'Confinement · off'),
-        ...sentence(
-          'confinement-body',
-          'Turned off in your settings. Commands run as you approve them.',
-        ),
+        ...sentence('confinement-body', 'Turned off in your settings. Commands run unconfined.'),
       ];
   }
 }
@@ -348,14 +347,7 @@ export function permissionsContent(
     };
   }
   const rows = [
-    ...sentence(
-      'note',
-      `${mode} mode · ${
-        mode === 'auto' && confinement?.kind === 'active'
-          ? 'Auto runs commands confined, or as you approved them.'
-          : grantNote(mode)
-      }`,
-    ),
+    ...sentence('note', `${mode} mode · ${grantNote(mode)}`),
     ...(autoAccepted === undefined ? [] : sentence('auto-risks', autoRisksLine(autoAccepted))),
     ...sentence('lifetime', 'Session approvals end on /clear, a model change or resume.'),
     ...protection,
@@ -405,7 +397,10 @@ function allowlistRows(list: RepoAllowlist): PopupListRow[] {
     total <= ALLOWLIST_ENTRY_ROWS ? entries : entries.slice(0, ALLOWLIST_ENTRY_ROWS - 1);
   return [
     heading,
-    ...sentence('allowlist-note', 'A listed command still asks in a chat; its card only says so.'),
+    ...sentence(
+      'allowlist-note',
+      'Outside auto, a listed command asks in a chat; its card says so.',
+    ),
     ...shown.map((entry, at) =>
       section(
         `allowlist-entry:${String(at)}`,

@@ -16,6 +16,7 @@ import {
   namesInstructionPath,
   type InstructionFloorProbe,
 } from './write-floor.js';
+import { TEST_COMMAND_PROJECT } from '../chat/command-project.test-support.js';
 
 const root = join(tmpdir(), 'instruction-floor-fixture');
 const absolute = (...parts: string[]) => join(root, ...parts);
@@ -182,6 +183,7 @@ describe('instruction writes stay a single decision over existing grants', () =>
         governed: governedToolIds(BUILTIN_TOOLS),
         autoAccepted: () => true,
         commandPaths: undefined,
+        commandProject: TEST_COMMAND_PROJECT,
         decisionLog: undefined,
         instructionFloor: floor(),
       });

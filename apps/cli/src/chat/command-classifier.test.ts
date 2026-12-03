@@ -12,6 +12,9 @@ const context: CommandClassifyContext = {
   executableTrusted: true,
   operands: 'admitted',
   verifyScripts: DEFAULT_VERIFY_SCRIPTS,
+  workRoot: '/work',
+  authorisedRoots: ['/work'],
+  tempDir: undefined,
 };
 
 describe('command classification before permission lookup', () => {
@@ -97,17 +100,42 @@ describe('command classification before permission lookup', () => {
     expect(classifyCommand(argv, context)).toMatchObject({ class: 'C3', c3Reason });
   });
 
-  it('reports a script only at a position proved by the option grammar', () => {
-    expect(classifyCommand(['python3.12', '-u', 'tools/check.py'], context)).toMatchObject({
-      class: 'C2',
-      facts: { runsProjectCode: true, writesWorkspace: true, writesGit: true, script: 'check.py' },
+  it('names the hard stop of a command beside its class, whatever the class', () => {
+    expect(classifyCommand(['git', 'push', '--force'], context)).toMatchObject({
+      class: 'C3',
+      stop: 'remote',
     });
-    expect(classifyCommand(['python3', '--unknown', 'tools/check.py'], context)).toMatchObject({
-      class: 'C2',
-      facts: { runsProjectCode: true, writesWorkspace: true, writesGit: true },
+    expect(classifyCommand(['pnpm', 'test'], context)).not.toHaveProperty('stop');
+    expect(classifyCommand(['git', 'reset', '--hard'], context)).toMatchObject({
+      class: 'C3',
+      stop: 'discard',
     });
-    expect(classifyCommand(['python3', '--unknown', 'tools/check.py'], context)).not.toHaveProperty(
-      'facts.script',
+    expect(classifyCommand(['rm', '-rf', '/etc/x'], context)).toMatchObject({ stop: 'outside' });
+    // A command with no program is C2 and has no stop; a protected path and a stop are two facts of one command.
+    expect(classifyCommand([], context)).toEqual({ class: 'C2', protectedPath: false });
+    expect(classifyCommand(['sudo', 'cat', '.env'], context)).toMatchObject({
+      protectedPath: true,
+      stop: 'privilege',
+    });
+  });
+
+  it('measures the stops against the context: its roots, its temporary directory and its working directory', () => {
+    const rm = ['rm', '-rf', '/data/extra/old'];
+    expect(classifyCommand(rm, context)).toMatchObject({ stop: 'outside' });
+    expect(
+      classifyCommand(rm, { ...context, authorisedRoots: ['/work', '/data/extra'] }),
+    ).not.toHaveProperty('stop');
+    const tmp = ['rm', '/var/tmp/relavium-x/f'];
+    expect(classifyCommand(tmp, context)).toMatchObject({ stop: 'outside' });
+    expect(classifyCommand(tmp, { ...context, tempDir: '/var/tmp/relavium-x' })).not.toHaveProperty(
+      'stop',
+    );
+    // With no pinned directory the command runs in the work root, so `..` leaves the project; from a subdirectory it does not.
+    expect(classifyCommand(['rm', '../x'], { ...context, cwd: '' })).toMatchObject({
+      stop: 'outside',
+    });
+    expect(classifyCommand(['rm', '../x'], { ...context, cwd: '/work/sub' })).not.toHaveProperty(
+      'stop',
     );
   });
 });
@@ -342,39 +370,6 @@ it('never admits verify outside the independent grammar on the cross-product and
     }
   }
 });
-
-it.each([
-  [['ls', '-la'], false, false, false],
-  [['git', 'log', '--oneline'], false, false, false],
-  [['git', 'tag', 'v1.2.0'], false, false, true],
-  [['git', 'commit', '-m', 'fix rounding'], true, false, true],
-  [['git', 'add', '-A'], true, false, true],
-  [['git', 'merge', 'feature'], true, true, true],
-  [['make', 'release'], true, true, true, 'release'],
-  [['pnpm', 'run', 'seed'], true, true, true, 'seed'],
-  [['python3', 'tools/gen.py', '--out', 'build/x.json'], true, true, true, 'gen.py'],
-  [['python3', '-u', 'tools/gen.py'], true, true, true, 'gen.py'],
-  [['python3', '--unknown', 'tools/gen.py'], true, true, true],
-  [['node', 'scripts/migrate.js'], true, true, true, 'migrate.js'],
-  [['just', 'deploy'], true, true, true, 'deploy'],
-  [['./bin/tool'], true, true, true],
-  [['mytool', '--flag'], true, true, true],
-  [['npm', 'run', 'a b'], true, true, true],
-] as const)(
-  'derives the documented C2 facts for %j',
-  (...[argv, runsProjectCode, writesWorkspace, writesGit, script]) => {
-    expect(classifyCommand(argv, context)).toEqual({
-      class: 'C2',
-      protectedPath: false,
-      facts: {
-        runsProjectCode,
-        writesWorkspace,
-        writesGit,
-        ...(script === undefined ? {} : { script }),
-      },
-    });
-  },
-);
 
 it('requires a known executable and physically checked operands for F', () => {
   const argv = ['rm', 'src/fixture'];

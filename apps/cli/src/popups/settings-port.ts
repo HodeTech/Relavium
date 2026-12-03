@@ -26,10 +26,7 @@ import type { ChatMode, ReasoningEffort } from '@relavium/shared';
 
 import type { ModelCatalogEntry, ProviderId } from '@relavium/llm';
 
-import type {
-  ConfinementAvailability,
-  ConfinementState,
-} from '../engine/tool-host/confinement/state.js';
+import type { ConfinementAvailability } from '../engine/tool-host/confinement/state.js';
 import type { RefreshReport } from '../engine/model-refresh.js';
 import type { PermissionsPort } from '../permissions/chat-permissions.js';
 import type { AutoRisksMember } from '../chat/auto-risks-text.js';
@@ -78,7 +75,6 @@ export type StartupDefaultOutcome =
  * ADR-0148 §3, §6; MVP-11 unit 8, OD-25). Each is read when the popup opens or answers, never while it is drawn.
  */
 export interface StartupDefaultMember {
-  readonly confinement?: (() => ConfinementState | undefined) | undefined;
   /**
    * The saved startup default: the global `default_mode` the list marks `startup` and the Home opens on, or `undefined` where it could not be read
    * (a chat then marks no row `startup` and offers `[s]` on every row; the Home does not open). Never throws.

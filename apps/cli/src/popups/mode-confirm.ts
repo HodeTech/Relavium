@@ -36,7 +36,6 @@ import {
   WITHDRAW_IN_SETTINGS,
 } from '../chat/auto-risks-text.js';
 import { autoModeRisks, MODE_EFFECT } from '../chat/mode-effects.js';
-import type { ConfinementState } from '../engine/tool-host/confinement/state.js';
 import {
   runStartupDefaultSave,
   startupDefaultResultOf,
@@ -136,7 +135,6 @@ export interface ConfirmFacts {
   readonly exists: boolean;
   /** The mode in force in this chat, said to stay; absent on the Home. */
   readonly inChat?: ChatMode | undefined;
-  readonly confinement?: ConfinementState | undefined;
   readonly parts: ConfirmParts | undefined;
 }
 
@@ -163,7 +161,8 @@ export function confirmDetails(facts: ConfirmFacts): readonly string[] {
  * What the chord card says, from the writer's own message: the card's message and its body. The question is ITS OWN line:
  * - a message in a shape not known is drawn whole as the card's message (a disclosure of the writer is never dropped);
  * - without a risk sentence (every mode but `auto`) the message is the question and the body follows;
- * - with `auto`'s risk sentence the message is the risk text and the body opens with a blank row and then the question, so the question is never
+ * - with `auto`'s risk sentence the message is the risk text and the body opens with the line that the risks are accepted (this card is reached
+ *   only with the acceptance on record: without it the one question above is asked), a blank row and then the question, so the question is never
  *   wrapped into the risk's paragraph (a chord card carries no note of a flow, `native-prompt-channel.ts`: the text on it is a decision about
  *   what it says, so the risk has to be the card's own words, and it comes first).
  */
@@ -179,7 +178,7 @@ export function confirmCard(
   if (parts.risk === undefined) return { message: confirmQuestion(mode), details: body };
   return {
     message: parts.risk,
-    details: [...autoModeRisks(facts.confinement), '', confirmQuestion(mode), ...body],
+    details: [...autoModeRisks(true), '', confirmQuestion(mode), ...body],
   };
 }
 
@@ -191,7 +190,6 @@ export type StartupDefaultFlowDeps = Omit<StartupDefaultSaveOptions, 'flow' | 'n
   readonly origin: 'home' | 'chat';
   /** The mode in force in this chat (a chat only): the confirmation says it stays. */
   readonly inChat?: ChatMode | undefined;
-  readonly confinement?: (() => ConfinementState | undefined) | undefined;
   /** The file the startup default is written to, as a person reads it, already through the full scrub: drawn on the confirmation and on the Done step. */
   readonly target: string;
   /** Where a fault that escapes the flow is reported first (the host's work owner); the outcome is then a refusal, or what the flow had said. */
@@ -229,7 +227,6 @@ function adaptedFlow(
         target: deps.target,
         exists: existsSync(deps.runtime.configPath),
         inChat: deps.inChat,
-        confinement: deps.confinement?.(),
         parts: splitConfirmMessage(message, mode),
       });
       const answer = await framed.at(CONFIRM_STEP).chord({

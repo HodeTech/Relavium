@@ -238,7 +238,7 @@ describe('shared explicit mode settings', () => {
       });
       expect(f.runtime.resolve(f.cwd).startingMode.mode).toBe('auto');
       expect(f.flow.confirm).toHaveBeenCalledWith(
-        expect.stringContaining('Other commands ask unless approved here.'),
+        expect.stringContaining('It asks only before admin rights'),
         false,
       );
       expect(f.notice).toHaveBeenCalledWith(

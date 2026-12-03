@@ -15,6 +15,7 @@ import {
   type ApprovalAnswer,
   type ApprovalPrompt,
 } from './chat-mode.js';
+import { TEST_COMMAND_PROJECT } from './command-project.test-support.js';
 
 function builtin(id: string): ToolDef {
   const def = BUILTIN_TOOLS.find((d) => d.id === id);
@@ -145,6 +146,7 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
     cache: new ApprovalCache(),
     autoAccepted: () => true,
     commandPaths: undefined,
+    commandProject: TEST_COMMAND_PROJECT,
     instructionFloor: undefined,
     decisionLog: undefined,
     ...over,
@@ -610,10 +612,10 @@ describe('the /mode descriptions', () => {
     expect(MODE_DESCRIPTION['accept-edits']).toMatch(/Commands, network and OS ask/u);
   });
 
-  it('says what each mode does and nothing it does not: no plan is drafted in `plan`, and `auto` still asks for a command', () => {
+  it('says what each mode does and nothing it does not: no plan is drafted in `plan`, and `auto` asks only at a hard stop', () => {
     expect(MODE_DESCRIPTION.plan).toMatch(/cannot write, run commands or use the network/u);
     expect(MODE_DESCRIPTION.plan).not.toMatch(/draft/iu);
-    expect(MODE_DESCRIPTION.auto).toMatch(/Other commands ask unless approved here/u);
+    expect(MODE_DESCRIPTION.auto).toMatch(/It asks only before admin rights/u);
   });
 });
 
@@ -624,6 +626,7 @@ describe('accept-edits — file edits are applied without a card, everything els
     prompt: vi.fn<ApprovalPrompt>(() => Promise.resolve({ outcome: 'reject', reason: 'asked' })),
     autoAccepted: () => true,
     commandPaths: undefined,
+    commandProject: TEST_COMMAND_PROJECT,
     instructionFloor: undefined,
     decisionLog: undefined,
     ...over,
@@ -705,6 +708,7 @@ describe('provisional always decisions', () => {
     prompt: vi.fn<ApprovalPrompt>(() => Promise.resolve({ outcome: 'approve', scope: 'once' })),
     autoAccepted: () => true,
     commandPaths: undefined,
+    commandProject: TEST_COMMAND_PROJECT,
     instructionFloor: undefined,
     decisionLog: undefined,
     ...over,

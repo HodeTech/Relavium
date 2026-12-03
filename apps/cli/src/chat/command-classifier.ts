@@ -1,6 +1,7 @@
 import type { CommandClass } from '@relavium/shared';
 
 import { codeCarrier, commandFamily, namesProtectedPath, programName } from './command-facts.js';
+import { commandStop, type CommandStop } from './command-stops.js';
 
 export const DEFAULT_VERIFY_SCRIPTS = [
   'test',
@@ -14,24 +15,35 @@ export const DEFAULT_VERIFY_SCRIPTS = [
 export type { CommandClass };
 type C3Reason = 'privilege' | 'network' | 'destructive' | 'install' | 'carrier';
 
-export interface CommandFacts {
-  readonly runsProjectCode: boolean;
-  readonly writesWorkspace: boolean;
-  readonly writesGit: boolean;
-  readonly script?: string;
+export type { CommandStop };
+
+/** What the hard stops measure "outside the project" against: host facts, never the model's or the repository's words. */
+export interface CommandProject {
+  /** The work root, absolute: where a command with no pinned directory runs, and the project's first root. */
+  readonly workRoot: string;
+  /** Every authorised root of the chat (the work root is one of them): the project the stops measure "outside" against. */
+  readonly authorisedRoots: readonly string[];
+  /** The host's real system temporary directory, when it has one: it counts as inside the project, except itself. */
+  readonly tempDir: string | undefined;
 }
 
-export interface CommandClassifyContext {
+export interface CommandClassifyContext extends CommandProject {
+  /** The pinned working directory of the command; `''` when none is pinned (the stops then read the work root). */
   readonly cwd: string;
   readonly executableTrusted: boolean;
   readonly operands: 'admitted' | 'unknown' | 'protected';
   readonly verifyScripts: readonly string[];
 }
 
-export type CommandClassification = { readonly protectedPath: boolean } & (
+/** What a command is, and the hard stop it names, if any ([the hard stops](../../../../docs/reference/cli/command-permissions.md#the-hard-stops)). */
+export type CommandClassification = {
+  readonly protectedPath: boolean;
+  /** The strongest hard stop of the command line (wrappers read through), computed for every class and before any grant. */
+  readonly stop?: CommandStop;
+} & (
   | { readonly class: 'F' }
   | { readonly class: 'C1'; readonly kind: 'verify' }
-  | { readonly class: 'C2'; readonly facts: CommandFacts }
+  | { readonly class: 'C2' }
   | { readonly class: 'C3'; readonly c3Reason: C3Reason }
 );
 
@@ -56,7 +68,6 @@ const CARGO_VERIFY_FLAGS: ReadonlySet<string> = new Set([
 const JEST_VERIFY_FLAGS: ReadonlySet<string> = new Set(['--runInBand', '--silent']);
 const PYTEST_VERIFY_FLAGS: ReadonlySet<string> = new Set(['-q', '-x', '-v']);
 const NO_FLAGS: ReadonlySet<string> = new Set();
-const LS_READ_FLAGS: ReadonlySet<string> = new Set(['-a', '-l', '-la', '-al', '--all']);
 const PRIVILEGE: ReadonlySet<string> = new Set([
   'sudo',
   'doas',
@@ -162,51 +173,6 @@ const PYTHON_INSTALL: ReadonlySet<string> = new Set([
 const OTHER_INSTALL: ReadonlySet<string> = new Set(['cargo', 'go', 'gem', 'bundle']);
 const LINKED_TOOLS: ReadonlySet<string> = new Set(['open', 'xdg-open', 'certutil']);
 const PYTHON: ReadonlySet<string> = new Set(['python', 'pypy', 'py']);
-const INTERPRETERS: ReadonlySet<string> = new Set([
-  ...PYTHON,
-  'node',
-  'nodejs',
-  'deno',
-  'ruby',
-  'perl',
-  'php',
-  'lua',
-  'rscript',
-]);
-const BUILD_TOOLS: ReadonlySet<string> = new Set([
-  'make',
-  'gmake',
-  'rake',
-  'just',
-  'task',
-  'gradle',
-  'mvn',
-  'ant',
-  'bazel',
-  'ninja',
-]);
-const PYTHON_SCRIPT_FLAGS: ReadonlySet<string> = new Set([
-  '-B',
-  '-E',
-  '-I',
-  '-O',
-  '-OO',
-  '-s',
-  '-S',
-  '-u',
-]);
-const NODE_SCRIPT_FLAGS: ReadonlySet<string> = new Set(['--no-warnings', '--trace-warnings']);
-const RUBY_PERL_SCRIPT_FLAGS: ReadonlySet<string> = new Set(['-w']);
-const DEFAULT_FACTS = Object.freeze({
-  runsProjectCode: true,
-  writesWorkspace: true,
-  writesGit: true,
-});
-const READ_FACTS = Object.freeze({
-  runsProjectCode: false,
-  writesWorkspace: false,
-  writesGit: false,
-});
 
 function validOperand(path: string): boolean {
   return (
@@ -374,51 +340,6 @@ function verifyCommand(
   }
 }
 
-function scriptOperand(args: readonly string[], flags: ReadonlySet<string>): string | undefined {
-  for (let index = 0; index < args.length; index++) {
-    const argument = args[index];
-    if (argument === undefined) return undefined;
-    if (flags.has(argument)) continue;
-    if (argument === '--') return args[index + 1];
-    return argument.startsWith('-') ? undefined : argument;
-  }
-  return undefined;
-}
-
-function scriptFact(program: string, tail: readonly string[]): string | undefined {
-  const family = commandFamily(program);
-  let candidate: string | undefined;
-  if (PACKAGE_MANAGERS.has(program) && tail[0] === 'run') {
-    candidate = tail[1];
-  } else if (BUILD_TOOLS.has(program)) {
-    candidate = scriptOperand(tail, NO_FLAGS);
-  } else if (INTERPRETERS.has(family)) {
-    const flags = PYTHON.has(family)
-      ? PYTHON_SCRIPT_FLAGS
-      : family === 'node' || family === 'nodejs'
-        ? NODE_SCRIPT_FLAGS
-        : family === 'perl' || family === 'ruby'
-          ? RUBY_PERL_SCRIPT_FLAGS
-          : NO_FLAGS;
-    candidate = scriptOperand(tail, flags)?.split(/[\\/]/u).at(-1);
-  }
-  return candidate !== undefined && BARE_PROGRAM.test(candidate) ? candidate : undefined;
-}
-
-function unknownFacts(program: string, tail: readonly string[], trusted: boolean): CommandFacts {
-  if (trusted && program === 'ls' && operandsAndFlags(tail, LS_READ_FLAGS)) return READ_FACTS;
-  if (trusted && program === 'git') {
-    const [verb, ...rest] = tail;
-    if (verb === 'log' && rest.length === 1 && rest[0] === '--oneline') return READ_FACTS;
-    if ((verb === 'tag' || verb === 'branch') && operandsAndFlags(rest, NO_FLAGS))
-      return { ...READ_FACTS, writesGit: true };
-    if (verb === 'add' || verb === 'commit')
-      return { runsProjectCode: true, writesWorkspace: false, writesGit: true };
-  }
-  const script = scriptFact(program, tail);
-  return script === undefined ? DEFAULT_FACTS : { ...DEFAULT_FACTS, script };
-}
-
 /** Literal operands the host checks before admitting a verification or file operation shape. */
 export function commandOperands(argv: readonly string[]): readonly string[] {
   const [program, ...tail] = argv;
@@ -455,9 +376,16 @@ export function classifyCommand(
   argv: readonly string[],
   context: CommandClassifyContext,
 ): CommandClassification {
-  const [program, ...tail] = argv;
+  const stop = commandStop(argv, {
+    cwd: context.cwd,
+    workRoot: context.workRoot,
+    authorisedRoots: context.authorisedRoots,
+    tempDir: context.tempDir,
+  });
   const protectedPath = context.operands === 'protected' || namesProtectedPath(argv, context.cwd);
-  if (program === undefined) return { class: 'C2', facts: DEFAULT_FACTS, protectedPath };
+  const named = { protectedPath, ...(stop === undefined ? {} : { stop }) };
+  const [program, ...tail] = argv;
+  if (program === undefined) return { class: 'C2', ...named };
 
   const bounded =
     argv.length <= MAX_ARGS &&
@@ -465,17 +393,13 @@ export function classifyCommand(
   const trusted = BARE_PROGRAM.test(program) && context.executableTrusted;
   const checkedOperands = context.operands === 'admitted' && !protectedPath;
   if (bounded && trusted && checkedOperands && fileOperation(program, tail))
-    return { class: 'F', protectedPath };
+    return { class: 'F', ...named };
 
   const c3Reason = classThree(program, tail);
-  if (c3Reason !== undefined) return { class: 'C3', c3Reason, protectedPath };
+  if (c3Reason !== undefined) return { class: 'C3', c3Reason, ...named };
 
   if (bounded && trusted && checkedOperands && verifyCommand(program, tail, context.verifyScripts))
-    return { class: 'C1', kind: 'verify', protectedPath };
+    return { class: 'C1', kind: 'verify', ...named };
 
-  return {
-    class: 'C2',
-    protectedPath,
-    facts: bounded ? unknownFacts(program, tail, trusted) : DEFAULT_FACTS,
-  };
+  return { class: 'C2', ...named };
 }

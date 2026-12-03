@@ -308,7 +308,7 @@ describe('/mode in the chat the Home hosts', () => {
         const snapshot = prompt.getSnapshot();
         expect(snapshot.kind).toBe('chord');
         expect(snapshot.message).toBe(MODE_EFFECT.auto.full);
-        expect(snapshot.details.slice(2, 4)).toEqual(['', 'Save auto as your startup default?']);
+        expect(snapshot.details.slice(1, 3)).toEqual(['', 'Save auto as your startup default?']);
         expect(snapshot.popup).toMatchObject({ origin: 'chat', stepIndex: 1, stepCount: 3 });
         expect(snapshot.details).toContain('This chat stays in ask mode.');
       }, WAIT);

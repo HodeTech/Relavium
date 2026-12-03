@@ -110,8 +110,11 @@ describe('opening', () => {
     if (content?.kind !== 'list') throw new Error('Expected the approval list.');
     const text = content.rows.map(({ label }) => label).join(' ');
     expect(text).toContain('Confinement · on · macOS Seatbelt');
-    expect(text).toContain('No network. Writes only in this workspace');
-    expect(text).toContain('once, and is never remembered.');
+    expect(text).toContain(
+      'Verify commands run confined: no network, writes only inside the project',
+    );
+    expect(text).not.toContain('never remembered');
+    expect(text).not.toContain('Auto asks');
   });
 
   it('a `[d]` in the popup’s first half second is dropped without a word (nothing armed, nothing said); the next `[d]` after it arms', () => {

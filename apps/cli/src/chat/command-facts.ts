@@ -210,22 +210,6 @@ export interface CommandOffers {
   readonly kind?: 'verify';
 }
 
-export type ConfinementEscalation =
-  | {
-      readonly phase: 'before';
-      readonly reason:
-        | ConfinementEscalationReason
-        | 'unverified workspace'
-        | 'unverified toolchain';
-    }
-  | {
-      readonly phase: 'after';
-      readonly reason: ConfinementEscalationReason;
-      readonly exitCode: number;
-    };
-
-type ConfinementEscalationReason = 'network' | 'elevated rights' | 'write access';
-
 /** Everything a command card needs besides the command itself. */
 export interface CommandCardFacts {
   readonly commandClass?: CommandClassification['class'];
@@ -242,7 +226,6 @@ export interface CommandCardFacts {
    */
   readonly paths?: DisplayPathRoots | undefined;
   readonly offers: CommandOffers;
-  readonly confinementEscalation?: ConfinementEscalation;
 }
 
 export interface CommandFactsInput {

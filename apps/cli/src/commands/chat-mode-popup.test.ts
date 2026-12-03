@@ -445,7 +445,7 @@ describe('the startup default, through [s]: the hand-off to the startup-default 
       expect(popup.host.getSnapshot().open).toBe(false);
       const question = await card.asking('Save auto as your startup default?');
       expect(question.message).toBe(MODE_EFFECT.auto.full);
-      expect(question.details.slice(2, 4)).toEqual(['', 'Save auto as your startup default?']);
+      expect(question.details.slice(1, 3)).toEqual(['', 'Save auto as your startup default?']);
       expect(question.options.map((option) => option.label)).toEqual(['Save it', 'Save nothing']);
       // the operator's config exists (it holds the acceptance): saving rewrites it, and says so
       expect(question.details).toContain(CONFIRM_REWRITE_LINE);

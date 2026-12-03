@@ -263,6 +263,7 @@ function tailObservation(
   formatter: Intl.DateTimeFormat,
   timeZone: string,
   hostLabel: string | undefined,
+  canAnswer?: boolean,
 ): TailObservation | undefined {
   if (!Number.isFinite(now) || Math.abs(now) > 8.64e15) return undefined;
   const parts = new Map(formatter.formatToParts(now).map((part) => [part.type, part.value]));
@@ -307,6 +308,7 @@ function tailObservation(
     utcOffset: offset === 'GMT' ? '+00:00' : offset.slice(3),
     timeZone,
     ...(mode === undefined ? {} : { mode }),
+    ...(canAnswer === false ? { canAnswer } : {}),
   };
 }
 
@@ -833,7 +835,13 @@ export function createChatRequestContext(
           fit(bound);
         if (operation === 'idle') return stable;
         capturedNotesTokens = notes?.modelContextEnabled === true ? shown.tokens : undefined;
-        const tail = tailObservation(now(), formatter, resolvedTimeZone, turnPolicy?.hostLabel);
+        const tail = tailObservation(
+          now(),
+          formatter,
+          resolvedTimeZone,
+          turnPolicy?.hostLabel,
+          turnPolicy?.canAnswer,
+        );
         if (tail === undefined) throw new TypeError('Invalid host clock observation');
         return {
           ...stable,

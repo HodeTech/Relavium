@@ -394,6 +394,24 @@ export function fsPolicyWorkspace(policy: FsPathPolicy | undefined): string {
 }
 
 /**
+ * The roots a command's "outside the project" is measured against: the workspace, each folder the person added, and each the invocation granted
+ * (the project of [the hard stops](../../../../../docs/reference/cli/command-permissions.md#outside-the-project)). Both spellings of a root are
+ * returned (the typed one and the real one), because a command names a path as the model typed it. Reads no file and validates nothing:
+ * the capability checks the pins on every operation, and this only draws a line for a card.
+ */
+export function fsPolicyAuthorisedRoots(policy: FsPathPolicy | undefined): readonly string[] {
+  const data = policyData(policy);
+  return [
+    ...new Set(
+      [data.workspace, ...data.extra, ...data.grants].flatMap((pin) => [
+        pin.lexical,
+        pin.canonical,
+      ]),
+    ),
+  ];
+}
+
+/**
  * The canonical spelling of the directory `path` names, without building a policy: the very pin {@link fsPolicyWorkspace} returns for a
  * policy over `path` (resolved, then the native realpath). Throws {@link FsPolicyError} when it cannot be pinned (missing, not a
  * directory, unreadable).

@@ -25,6 +25,7 @@ import {
   type ReplayCut,
   type ReplayVariant,
 } from './fixtures/prepared-replay-contract.js';
+import { TEST_COMMAND_PROJECT } from '../../chat/command-project.test-support.js';
 
 const worker = fileURLToPath(new URL('./fixtures/prepared-replay-worker.ts', import.meta.url));
 const register = new URL('../fixtures/usage-coverage-crash-register.mjs', import.meta.url).href;
@@ -334,6 +335,7 @@ describe('actual registry and CLI provisional approval cache', () => {
           cache,
           autoAccepted: () => true,
           commandPaths: undefined,
+          commandProject: TEST_COMMAND_PROJECT,
           instructionFloor: undefined,
           decisionLog: undefined,
           prompt,

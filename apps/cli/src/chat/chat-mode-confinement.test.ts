@@ -6,9 +6,15 @@ import type {
   ConfinementAvailability,
   ConfinementState,
 } from '../engine/tool-host/confinement/state.js';
-import { createChatStore } from '../render/tui/chat-store.js';
-import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { ApprovalCache, buildTurnPolicy, type ApprovalPrompt } from './chat-mode.js';
+import { TEST_COMMAND_PROJECT } from './command-project.test-support.js';
+
+/**
+ * Confinement in `auto` ([the reference](../../../../docs/reference/cli/command-permissions.md#confinement-in-auto)): only a verify command is given
+ * `require`, and only where a profile is active and its runtime verified; every other command is released unconfined, with no card and no offer.
+ * POSIX paths: the hard stops measure them lexically.
+ */
+const posix = process.platform !== 'win32';
 
 const VERIFY = ['npm', 'test'];
 const COMMAND = ['git', 'status'];
@@ -20,20 +26,20 @@ function request(argv: readonly string[]): ToolApprovalRequest {
     toolId: 'run_command',
     argv,
     preview: { command: argv.join(' ') },
-    preparedCommand: { executableTrusted: true, cwd: '/fixture', operands: 'admitted' },
+    preparedCommand: { executableTrusted: true, cwd: '/work', operands: 'admitted' },
   };
 }
 
 function setup(
-  state = ACTIVE,
+  state: ConfinementState = ACTIVE,
   cache = new ApprovalCache(),
-  peek: () => ConfinementState | undefined = () => state,
   commandAvailable?: ConfinementAvailability['commandAvailable'],
 ) {
   const prompt = vi.fn<ApprovalPrompt>(() =>
     Promise.resolve({ outcome: 'approve', scope: 'once' }),
   );
   const detect = vi.fn(() => Promise.resolve(state));
+  const notify = vi.fn<(message: string) => void>();
   const enqueue = vi.fn<(record: ApprovalDecisionRecord) => void>();
   const policy = buildTurnPolicy('auto', {
     governed: new Set(['run_command']),
@@ -41,17 +47,19 @@ function setup(
     cache,
     autoAccepted: () => true,
     commandPaths: undefined,
+    commandProject: TEST_COMMAND_PROJECT,
     instructionFloor: undefined,
     commandSessionGrants: true,
     decisionLog: { enqueue, turnIndex: () => 1 },
+    notify,
     confinement: {
       detect,
-      peek,
+      peek: () => state,
       ...(commandAvailable === undefined ? {} : { commandAvailable }),
     },
   });
   if (policy.confirm === undefined) throw new Error('Expected an approval hook.');
-  return { confirm: policy.confirm, prompt, detect, enqueue };
+  return { confirm: policy.confirm, prompt, detect, notify, enqueue };
 }
 
 function required(decision: ToolApprovalDecision) {
@@ -60,202 +68,103 @@ function required(decision: ToolApprovalDecision) {
   return decision.commandDisposition;
 }
 
-describe('attempt-bound confinement in auto', () => {
-  it('uses a current session approval without waiting for detection', async () => {
-    const cache = new ApprovalCache();
-    cache.rememberAlwaysCommand(COMMAND);
-    const { confirm, prompt, detect } = setup(ACTIVE, cache);
-    await expect(confirm(request(COMMAND))).resolves.toMatchObject({
-      outcome: 'approve',
-      commandDisposition: { kind: 'release' },
-    });
+describe.skipIf(!posix)('confinement in auto', () => {
+  it('confines a verify command where a profile is active and its runtime is verified, with no card', async () => {
+    const { confirm, prompt, enqueue } = setup();
+    const disposition = required(await confirm(request(VERIFY)));
+    expect(prompt).not.toHaveBeenCalled();
+    // The unit-8 offers do not exist in `auto`: nothing asks after a failed confined run.
+    expect(disposition.offerRelease).toBeUndefined();
+    expect(enqueue.mock.calls[0]?.[0]).toMatchObject({ mode: 'auto', scope: 'auto_pass' });
+  });
+
+  it('says once per chat that a verify command ran confined', async () => {
+    const { confirm, notify } = setup();
+    required(await confirm(request(VERIFY))).onConfined?.();
+    required(await confirm(request(VERIFY))).onConfined?.();
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(
+      'Command ran confined: no network, writes inside the workspace and scratch.',
+    );
+  });
+
+  it('runs every other command unconfined with an explicit release, and never asks the confinement state', async () => {
+    const { confirm, prompt, detect } = setup();
+    for (const argv of [
+      COMMAND,
+      ['npm', 'install', 'fixture'],
+      ['rm', 'src/a.ts'],
+      ['node', 'x.js'],
+    ])
+      await expect(confirm(request(argv))).resolves.toMatchObject({
+        outcome: 'approve',
+        commandDisposition: { kind: 'release' },
+      });
     expect(prompt).not.toHaveBeenCalled();
     expect(detect).not.toHaveBeenCalled();
   });
 
-  it('preserves a live verify grant through a confined command', async () => {
-    const cache = new ApprovalCache();
-    cache.allowVerify(cache.writeEpoch);
-    const { confirm, prompt } = setup(ACTIVE, cache);
-    required(await confirm(request(COMMAND))).onConfined?.();
+  it('runs a verify command unconfined where confinement is unavailable, off or its runtime is not verified', async () => {
+    for (const state of [
+      { kind: 'unavailable', reason: 'userns-denied' },
+      { kind: 'off' },
+    ] as const) {
+      const { confirm, prompt } = setup(state);
+      await expect(confirm(request(VERIFY))).resolves.toMatchObject({
+        commandDisposition: { kind: 'release' },
+      });
+      expect(prompt).not.toHaveBeenCalled();
+    }
+    const commandAvailable = vi.fn((executable: string) => Promise.resolve(executable === 'git'));
+    const linux: ConfinementState = { kind: 'active', mechanism: 'bubblewrap', version: 'fixture' };
+    const { confirm, prompt } = setup(linux, new ApprovalCache(), commandAvailable);
     await expect(confirm(request(VERIFY))).resolves.toMatchObject({
       commandDisposition: { kind: 'release' },
     });
-    expect(cache.verifyKind()).toBe('live');
+    expect(commandAvailable).toHaveBeenCalledWith('npm', '/work');
     expect(prompt).not.toHaveBeenCalled();
   });
 
-  it('falls back to the current approval when a backend is unavailable', async () => {
-    const { confirm, prompt } = setup({ kind: 'unavailable', reason: 'userns-denied' });
-    await expect(confirm(request(COMMAND))).resolves.toMatchObject({
-      commandDisposition: { kind: 'release' },
-    });
-    expect(prompt).toHaveBeenCalledTimes(1);
-  });
-
-  it('asks about an unsupported executable while continuing to confine supported commands', async () => {
-    const linux: ConfinementState = { kind: 'active', mechanism: 'bubblewrap', version: 'fixture' };
-    const commandAvailable = vi.fn((executable: string) => Promise.resolve(executable === 'git'));
-    const { confirm, prompt } = setup(linux, new ApprovalCache(), () => linux, commandAvailable);
-    await expect(confirm(request(['custom-tool', '--version']))).resolves.toMatchObject({
-      commandDisposition: { kind: 'release' },
-    });
-    expect(prompt.mock.calls[0]?.[5]?.why).toBe('auto_unverified_toolchain');
-    required(await confirm(request(COMMAND)));
-    expect(commandAvailable).toHaveBeenCalledWith('git', '/fixture');
-    expect(prompt).toHaveBeenCalledTimes(1);
-  });
-
-  it('offers a one-time approval for a toolchain refused before launch', async () => {
-    const { confirm, prompt, enqueue } = setup({
-      kind: 'active',
-      mechanism: 'bubblewrap',
-      version: 'fixture',
-    });
-    prompt.mockResolvedValue({ outcome: 'reject' });
+  it('runs a verify command unconfined once, with one notice, when its confined launch is refused before any process exists', async () => {
+    const { confirm, prompt, notify } = setup();
     const first = required(await confirm(request(VERIFY)));
-    await expect(first.offerToolchainRelease?.()).resolves.toBe('reject');
-    const later = required(await confirm(request(VERIFY)));
-    await expect(later.offerToolchainRelease?.()).resolves.toBe('unavailable');
-    expect(prompt).toHaveBeenCalledTimes(1);
-    expect(prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false });
-    expect(prompt.mock.calls[0]?.[5]?.why).toBe('auto_unverified_toolchain');
-    expect(enqueue.mock.calls.map(([entry]) => entry.answer)).toEqual([
-      'approve',
-      'reject',
-      'approve',
-    ]);
+    await expect(first.offerToolchainRelease?.()).resolves.toBe('approve');
+    await expect(first.offerToolchainRelease?.('workspace')).resolves.toBe('approve');
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(
+      'Verify commands could not run confined (its toolchain is not verified); they ran unconfined.',
+    );
+    expect(prompt).not.toHaveBeenCalled();
   });
 
-  it('keeps the toolchain card rejection when Escape also aborts the turn', async () => {
-    const { confirm, prompt, enqueue } = setup({
-      kind: 'active',
-      mechanism: 'bubblewrap',
-      version: 'fixture',
-    });
-    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
-    const controller = new AbortController();
-    prompt.mockImplementation(store.requestApproval);
-    const disposition = required(
-      await confirm(request(VERIFY), controller.signal, {
-        callId: 'test-command',
-        preview: {
-          kind: 'operation',
-          target: VERIFY.join(' '),
-          fields: VERIFY.map((value) => ({ name: '', value })),
-        },
-      }),
-    );
-    const answer = disposition.offerToolchainRelease?.();
-    await vi.waitFor(() =>
-      expect(store.getSnapshot().approval?.request.toolId).toBe('run_command'),
-    );
-    expect(store.handleReviewInput('', { escape: true })).toBe('abort');
-    controller.abort();
-    await expect(answer).resolves.toBe('reject');
-    expect(enqueue.mock.lastCall?.[0].answer).toBe('reject');
-  });
-
-  it('discloses once-only execution outside confinement before releasing a refused workspace', async () => {
-    const { confirm, prompt } = setup({
-      kind: 'active',
-      mechanism: 'bubblewrap',
-      version: 'fixture',
-    });
-    prompt.mockResolvedValue({ outcome: 'approve', scope: 'once' });
+  it('names the workspace as the reason when that is what the profile could not verify', async () => {
+    const { confirm, notify } = setup();
     const disposition = required(await confirm(request(VERIFY)));
-    await expect(disposition.offerToolchainRelease?.('workspace')).resolves.toBe('approve');
-    expect(prompt.mock.calls[0]?.[4]).toMatchObject({
-      offers: { session: false },
-      confinementEscalation: { phase: 'before', reason: 'unverified workspace' },
-    });
-    expect(prompt.mock.calls[0]?.[5]?.why).toBe('auto_no_confinement');
+    await disposition.offerToolchainRelease?.('workspace');
+    expect(notify).toHaveBeenCalledWith(
+      'Verify commands could not run confined (the workspace is not verified); they ran unconfined.',
+    );
   });
 
-  it('offers one fresh escalation and records a denial without remembering it', async () => {
-    const { confirm, prompt, enqueue } = setup();
-    prompt.mockResolvedValue({ outcome: 'reject' });
-    const refused = { exitCode: 1, stderr: 'Read-only file system', stdout: '', durationMs: 1 };
-    const first = required(await confirm(request(COMMAND)));
-    await expect(first.offerRelease?.(refused)).resolves.toBe(false);
-    const later = required(await confirm(request(COMMAND)));
-    await expect(later.offerRelease?.(refused)).resolves.toBe(false);
+  it('does not read a session answer or the verify kind in auto, and a stop keeps its card with Once only', async () => {
+    const cache = new ApprovalCache();
+    cache.rememberAlwaysCommand(['terraform', 'apply']);
+    cache.allowVerify(cache.writeEpoch);
+    const { confirm, prompt, detect, enqueue } = setup(ACTIVE, cache);
+    await expect(confirm(request(['terraform', 'apply']))).resolves.toMatchObject({
+      outcome: 'approve',
+    });
     expect(prompt).toHaveBeenCalledTimes(1);
     expect(prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false });
-    expect(prompt.mock.calls[0]?.[4]?.confinementEscalation).toEqual({
-      phase: 'after',
-      reason: 'write access',
-      exitCode: 1,
-    });
-    expect(prompt.mock.calls[0]?.[5]?.why).toBe('escalation');
-    expect(enqueue.mock.calls.map(([entry]) => entry.answer)).toEqual([
-      'approve',
-      'reject',
-      'approve',
-    ]);
-  });
-
-  it('recognizes denied network operations when the operating system names the error first', async () => {
-    const { confirm, prompt } = setup();
-    const attempt = required(await confirm(request(COMMAND)));
-    await expect(
-      attempt.offerRelease?.({
-        exitCode: 2,
-        stderr: 'socket: Operation not permitted',
-        stdout: '',
-        durationMs: 1,
-      }),
-    ).resolves.toBe(true);
-    expect(prompt.mock.calls[0]?.[4]?.confinementEscalation).toEqual({
-      phase: 'after',
-      reason: 'network',
-      exitCode: 2,
-    });
-  });
-
-  it.each([['-l'], ['-pl'], ['-p', '-l']].map((flags) => ({ flags })))(
-    'offers a one-time release for the Seatbelt hard-link refusal from cp $flags',
-    async ({ flags }) => {
-      const { confirm, prompt } = setup();
-      const refused = {
-        exitCode: 1,
-        stderr: 'cp: fixture-copy.txt: Operation not permitted',
-        stdout: '',
-        durationMs: 1,
-      };
-      const copy = required(await confirm(request(['cp', 'fixture.txt', 'fixture-copy.txt'])));
-      await expect(copy.offerRelease?.(refused)).resolves.toBe(false);
-      expect(prompt).not.toHaveBeenCalled();
-      const link = required(
-        await confirm(request(['cp', ...flags, 'fixture.txt', 'fixture-link.txt'])),
-      );
-      await expect(link.offerRelease?.(refused)).resolves.toBe(true);
-      expect(prompt.mock.calls[0]?.[4]).toMatchObject({
-        offers: { session: false },
-        confinementEscalation: { phase: 'after', reason: 'write access', exitCode: 1 },
-      });
-    },
-  );
-
-  it('keeps commands that always ask outside the automatic confinement branch', async () => {
-    const { confirm, detect, prompt } = setup();
-    await expect(confirm(request(['npm', 'install', 'fixture']))).resolves.toMatchObject({
-      commandDisposition: { kind: 'release' },
-    });
+    expect(prompt.mock.calls[0]?.[5]?.why).toBe('stop_remote');
     expect(detect).not.toHaveBeenCalled();
-    expect(prompt.mock.calls[0]?.[4]?.confinementEscalation).toEqual({
-      phase: 'before',
-      reason: 'network',
+    // The answer a person gave at the card is recorded as theirs, once; a pass is recorded as `auto_pass`.
+    expect(enqueue.mock.calls[0]?.[0]).toMatchObject({
+      mode: 'auto',
+      scope: 'once',
+      answer: 'approve',
     });
-  });
-
-  it('discloses the outside-confinement command while detection is pending', async () => {
-    const { confirm, detect, prompt } = setup(ACTIVE, new ApprovalCache(), () => undefined);
-    await confirm(request(['npm', 'install', 'fixture']));
-    expect(detect).not.toHaveBeenCalled();
-    expect(prompt.mock.calls[0]?.[4]?.confinementEscalation).toEqual({
-      phase: 'before',
-      reason: 'network',
-    });
+    await confirm(request(VERIFY));
+    expect(enqueue.mock.calls[1]?.[0]).toMatchObject({ scope: 'auto_pass' });
   });
 });

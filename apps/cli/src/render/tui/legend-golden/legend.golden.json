@@ -205,7 +205,7 @@
     "surface=shell": "some-new-model is not in Relavium's model catalog, so its reasoning control is unknown — no tier is sent. Run `relavium models refresh` if the model is newer than the catalog."
   },
   "starting-mode-hint": {
-    "a chat starts in ask mode": "You started in ask mode. How Relavium asks: every write, command and network call waits for you.\n[Ctrl+Y] allows it once, [Ctrl+G] then Enter for this chat, [Ctrl+N] denies it.\nShift+Tab or /mode changes the mode. Plan only reads. In accept-edits and auto, edits apply without asking. Moves, deletes and new folders need undo or approval. Use /mode to configure the startup default."
+    "a chat starts in ask mode": "You started in ask mode. How Relavium asks: every write, command and network call waits for you.\n[Ctrl+Y] allows it once, [Ctrl+G] then Enter for this chat, [Ctrl+N] denies it.\nShift+Tab or /mode changes the mode. Plan only reads. In accept-edits, edits apply without asking, but moves, deletes and new folders need undo or approval. Auto acts on its own and asks only at hard stops. Use /mode to configure the startup default."
   },
   "home-view-hint": {
     "idle, nothing to continue colour=off [1]": "[/] commands · type a message to chat · Tab fill the example · [Ctrl+C] exit (twice)",
@@ -1254,7 +1254,7 @@
     "empty=session": "Nothing is approved for this session.",
     "note=grant mode=ask": "Session-approved commands run unasked here.",
     "note=grant mode=accept-edits": "Session-approved commands run unasked here.",
-    "note=grant mode=auto": "Auto runs the commands approved in this session; others still ask.",
+    "note=grant mode=auto": "Auto acts on its own; asks only at hard stops.",
     "note=grant mode=plan": "Plan mode refuses every command; nothing here runs.",
     "note=grant mode=none (the Home)": "Nothing is approved here. Commands are approved in a chat."
   },

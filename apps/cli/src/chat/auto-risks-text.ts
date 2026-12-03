@@ -69,9 +69,6 @@ export function autoRisksCanonicalText(text: AutoRisksText = AUTO_RISKS_TEXT): s
   ].join('\n');
 }
 
-/** The notification after a change into `auto` (and the one after the acceptance applied it): the short effect. */
-export const AUTO_ACTS_ON_ITS_OWN_NOTICE = 'auto mode · acts on its own; asks only at hard stops';
-
 /** What `Shift+Tab` and a typed or popup route say when `auto` is refused for want of the acceptance. */
 export const AUTO_NEEDS_ACCEPTANCE_NOTICE = 'auto needs your one-time acceptance first · /mode';
 

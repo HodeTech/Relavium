@@ -1,10 +1,13 @@
+import { realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 
 import type { AgentSession, ToolApprovalRequest, ToolDef, ToolLiveObserver } from '@relavium/core';
 
 import { isProtectedPolicyPath } from '../engine/tool-host/fs.js';
 import { AUTO_NEVER_ACCEPTED, type AutoAcceptance } from './auto-acceptance.js';
-import type { FsPathPolicy } from '../engine/tool-host/fs-policy.js';
+import { fsPolicyAuthorisedRoots, type FsPathPolicy } from '../engine/tool-host/fs-policy.js';
+import type { CommandProject } from './command-classifier.js';
 import type { DisplayPathRoots } from '../render/notation.js';
 import {
   bindStartingModePolicy,
@@ -58,6 +61,8 @@ export interface ChatModeEnv {
   readonly instructionFloor: TurnPolicyDeps['instructionFloor'];
   /** The directory a command runs in (the session workspace), shown on its card and the anchor of its protected-path check. */
   readonly commandCwd: string;
+  /** What the hard stops measure "outside the project" against (see {@link TurnPolicyDeps.commandProject}). */
+  readonly commandProject: CommandProject;
   /** What the card shortens that directory against (the project and the home); `undefined` ⇒ the card draws it as it is. A required key: see {@link TurnPolicyDeps.commandPaths}. */
   readonly commandPaths: DisplayPathRoots | undefined;
   /** Where a note for the person goes (a notice such as a paused verify kind). */
@@ -97,6 +102,28 @@ export interface MakeChatModeEnvOptions {
   readonly onAutoLost?: () => void;
 }
 
+/** The host's real system temporary directory, or `undefined` when it cannot be resolved (the stops then treat only `/tmp` as one, on POSIX). */
+function systemTempDir(): string | undefined {
+  try {
+    return realpathSync(tmpdir());
+  } catch {
+    return undefined;
+  }
+}
+
+/** The project the hard stops measure against: the policy's roots, or the workspace alone when the host has no policy. */
+function commandProjectOf(
+  workspaceDir: string,
+  fsPolicy: FsPathPolicy | undefined,
+): CommandProject {
+  const workRoot = resolve(workspaceDir);
+  return {
+    workRoot,
+    authorisedRoots: fsPolicy === undefined ? [workRoot] : fsPolicyAuthorisedRoots(fsPolicy),
+    tempDir: systemTempDir(),
+  };
+}
+
 /** Build the session-scoped {@link ChatModeEnv} (pure — no policy is applied until {@link applyChatMode}). */
 export function makeChatModeEnv(opts: MakeChatModeEnvOptions): ChatModeEnv {
   return {
@@ -119,6 +146,7 @@ export function makeChatModeEnv(opts: MakeChatModeEnvOptions): ChatModeEnv {
     instructionFloor: opts.instructionFloor,
     ...(opts.confinement === undefined ? {} : { confinement: opts.confinement }),
     commandCwd: opts.workspaceDir,
+    commandProject: commandProjectOf(opts.workspaceDir, opts.fsPolicy),
     commandPaths: opts.commandPaths,
     ...(opts.notify === undefined ? {} : { notify: opts.notify }),
     ...(opts.onAutoLost === undefined ? {} : { onAutoLost: opts.onAutoLost }),
@@ -195,6 +223,7 @@ export function applyChatMode(
     decisionLog: env.decisionLog,
     ...(env.confinement === undefined ? {} : { confinement: env.confinement }),
     commandCwd: env.commandCwd,
+    commandProject: env.commandProject,
     commandPaths: env.commandPaths,
     instructionFloor: env.instructionFloor,
     ...(env.notify === undefined ? {} : { notify: env.notify }),
@@ -203,5 +232,5 @@ export function applyChatMode(
   });
   if (selection !== undefined && policy.confirm !== undefined)
     bindStartingModePolicy(policy.confirm, selection);
-  env.session.setTurnPolicy({ ...policy, hostLabel: mode });
+  env.session.setTurnPolicy({ ...policy, hostLabel: mode, canAnswer: interactive });
 }

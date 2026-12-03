@@ -20,6 +20,8 @@ export interface TailObservation {
   readonly utcOffset: string;
   readonly timeZone: string;
   readonly mode?: (typeof MODES)[number];
+  /** `false` when no person can answer an approval or a question in this run (see {@link SessionTurnPolicy.canAnswer}); absent ⇒ one can. */
+  readonly canAnswer?: boolean;
 }
 
 export type HostNotice =
@@ -108,6 +110,31 @@ export function snapshotRequestContext(capture: RequestContextCapture): RequestC
   };
 }
 
+/**
+ * What the model is told in every `auto` turn, once, in fixed words (no class, code or rule number: those are the host's). The user chose
+ * `auto` knowing its risks, so the model works without asking and decides ordinary details itself; the few actions the host still stops at are named
+ * so the model does not plan around a prompt that will not come, or around one that cannot be answered.
+ */
+const AUTO_TURN_PARAGRAPH =
+  ' The user chose to let you work without asking. Decide ordinary details yourself and say what you assumed when you finish.';
+const AUTO_ASK_USER_SENTENCE =
+  ' Use ask_user only when you cannot continue without something only the user knows.';
+const AUTO_DIRECT_COMMANDS_SENTENCE = ' Run commands directly, not through a shell.';
+const AUTO_STOPS =
+  "administrator rights, secret files, the agent's instruction files, publishing or rewriting remote history, changes outside the project and throwing away uncommitted work";
+const AUTO_STOPS_ASKED = ` The user is still asked before ${AUTO_STOPS}.`;
+const AUTO_STOPS_REFUSED = ` In this run ${AUTO_STOPS} are refused, because no one can approve them.`;
+
+/** The `auto` paragraph of the observation: one fixed text when a person can answer, and the variant without a question tool when none can. */
+function autoParagraph(canAnswer: boolean): string {
+  return (
+    AUTO_TURN_PARAGRAPH +
+    (canAnswer ? AUTO_ASK_USER_SENTENCE : '') +
+    AUTO_DIRECT_COMMANDS_SENTENCE +
+    (canAnswer ? AUTO_STOPS_ASKED : AUTO_STOPS_REFUSED)
+  );
+}
+
 export function renderTail(tail: TailObservation): string | undefined {
   const { date, weekday, time, utcOffset } = tail;
   if (
@@ -125,7 +152,12 @@ export function renderTail(tail: TailObservation): string | undefined {
       ? tail.timeZone
       : 'unknown';
   const mode =
-    tail.mode !== undefined && MODES.includes(tail.mode) ? ' Mode: ' + tail.mode + '.' : '';
+    tail.mode !== undefined && MODES.includes(tail.mode)
+      ? ' Mode: ' +
+        tail.mode +
+        '.' +
+        (tail.mode === 'auto' ? autoParagraph(tail.canAnswer !== false) : '')
+      : '';
   return (
     '\n\n[Observation recorded by Relavium when this turn started, not typed by the user: ' +
     date +

@@ -352,7 +352,7 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
   it('names the verify kind and applies its guarded two-step answer at 80 columns', async () => {
     const f = fast();
     await f.ready();
-    f.store.setMode('auto');
+    f.store.setMode('ask');
     const argv = ['pnpm', 'test', 'src/cart.test.ts'];
     const answers: unknown[] = [];
     void f.store
@@ -366,13 +366,13 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
           commandClass: 'C1',
           offers: { session: false, kind: 'verify' },
         },
-        { why: 'auto_first_verify', onShown: () => undefined },
+        { why: 'mode_ask', onShown: () => undefined },
       )
       .then((answer) => answers.push(answer))
       .catch(() => undefined);
     await vi.waitFor(() => {
-      expect(f.text()).toContain('Approval needed Â· auto mode');
-      expect(f.text()).toContain('Asked because: first verify command this session');
+      expect(f.text()).toContain('Approval needed Â· ask mode');
+      expect(f.text()).toContain('Asked because: ask mode asks before every action');
       expect(f.text()).toContain('[Ctrl+G] Allow this kind');
     });
     await seen();

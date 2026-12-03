@@ -405,15 +405,26 @@ describe('buildChatSession', () => {
               mode !== 'plan' && (action === 'process' || (action === 'write' && mode === 'ask')),
           ).length;
           const before = mode === 'plan' ? 0 : mode === 'ask' ? (interleaved ? 9 : 8) : 6;
+          // `auto` acts on its own (ADR-0174): none of these commands is a hard stop, so not one card is raised, where it used to ask for the six
           const after =
-            mode === 'plan' ? 0 : mode === 'ask' ? (interleaved ? 8 : 6) : interleaved ? 5 : 4;
+            mode === 'plan' || mode === 'auto'
+              ? 0
+              : mode === 'ask'
+                ? interleaved
+                  ? 8
+                  : 6
+                : interleaved
+                  ? 5
+                  : 4;
           expect(oldCards).toBe(before);
           expect(prompt).toHaveBeenCalledTimes(after);
           expect(approvals.filter((row) => row.latencyMs !== null)).toHaveLength(after);
           expect(approvals).toHaveLength(steps.length - 4);
           const write = [null, mode === 'ask' ? 'once' : 'auto_pass', mode === 'ask'];
-          const verifyAsked = ['C1', 'kind', true];
-          const verifyLive = ['C1', 'kind', false];
+          // in `auto` every row is `auto_pass` and none waited for a person (no latency): the grant and the live-verify window are not consulted
+          const verifyAsked = mode === 'auto' ? ['C1', 'auto_pass', false] : ['C1', 'kind', true];
+          const verifyLive = mode === 'auto' ? verifyAsked : ['C1', 'kind', false];
+          const tail = mode === 'auto' ? ['auto_pass', false] : ['once', true];
           expect(
             approvals.map(({ commandClass, scope, latencyMs }) => [
               commandClass,
@@ -432,9 +443,9 @@ describe('buildChatSession', () => {
                   ...(interleaved ? [write] : []),
                   interleaved ? verifyAsked : verifyLive,
                   verifyLive,
-                  ['C3', 'once', true],
-                  ['C3', 'once', true],
-                  ['F', 'once', true],
+                  ['C3', ...tail],
+                  ['C3', ...tail],
+                  ['F', ...tail],
                 ],
           );
           expect(approvals.map(({ answer, denialClass }) => [answer, denialClass])).toEqual(
@@ -1712,43 +1723,29 @@ describe('buildResumedChatSession (2.N)', () => {
       return { built, store, spawn };
     }
 
-    it('auto: a command the person approved for this session runs WITHOUT a card the next time, and only that exact one', async () => {
+    it('auto: a command runs WITHOUT a card, whether or not anything was approved before: it consults no approval', async () => {
       const { built, store, spawn } = await sessionWith('auto');
-      const first = built.session.runUserCommand('echo', ['hi']);
-      await vi.waitFor(() => expect(store.getSnapshot().approval).toBeDefined());
-      store.answerApproval({ outcome: 'approve', scope: 'always' }); // "this session"
-      expect((await first).kind).toBe('ran');
-      expect(store.getSnapshot().approval).toBeUndefined();
-      const again = await built.session.runUserCommand('echo', ['hi']);
-      expect(again.kind).toBe('ran');
-      expect(spawn, 'the second run needed no card').toHaveBeenCalledTimes(2);
+      expect((await built.session.runUserCommand('echo', ['hi'])).kind).toBe('ran');
+      expect((await built.session.runUserCommand('echo', ['hello'])).kind).toBe('ran');
+      expect(spawn, 'both ran').toHaveBeenCalledTimes(2);
       expect(store.getSnapshot().approval, 'no card was published').toBeUndefined();
-      const other = built.session.runUserCommand('echo', ['hello']);
-      await vi.waitFor(() => expect(store.getSnapshot().approval).toBeDefined());
-      store.answerApproval({ outcome: 'reject' });
-      expect((await other).kind).toBe('denied');
-      expect(spawn).toHaveBeenCalledTimes(2);
     });
 
-    it('auto: a command only the repository’s allowlist admits STILL raises a card, and the card says where it stands', async () => {
+    it('auto: the repository’s allowlist neither asks nor is needed: a command it names runs without a card, like any other', async () => {
       const { built, store, spawn } = await sessionWith('auto', { allowedCommands: ['echo hi'] });
-      const pending = built.session.runUserCommand('echo', ['hi']);
-      await vi.waitFor(() => expect(store.getSnapshot().approval).toBeDefined());
-      expect(store.getSnapshot().approval?.request.commandAdmitted).toBe(true);
-      expect(store.getSnapshot().approval?.facts?.standing).toBe('allowlisted');
-      expect(spawn).not.toHaveBeenCalled();
-      store.answerApproval({ outcome: 'approve', scope: 'once' });
-      expect((await pending).kind).toBe('ran');
+      expect((await built.session.runUserCommand('echo', ['hi'])).kind).toBe('ran');
+      expect(store.getSnapshot().approval).toBeUndefined();
       expect(spawn).toHaveBeenCalledTimes(1);
     });
 
-    it('auto: anything else raises a card (the hard edge), and declining it runs nothing and is the person’s denial, not an allowlist error', async () => {
+    it('auto: a hard stop raises a card that offers Once only, and declining it runs nothing and is the person’s denial, not an allowlist error', async () => {
       const { built, store, spawn } = await sessionWith('auto');
-      const pending = built.session.runUserCommand('echo', ['hi']);
+      const pending = built.session.runUserCommand('sudo', ['ls']);
       await vi.waitFor(() =>
-        expect(store.getSnapshot().approval?.request.argv).toEqual(['echo', 'hi']),
+        expect(store.getSnapshot().approval?.request.argv).toEqual(['sudo', 'ls']),
       );
       expect(store.getSnapshot().approval?.request.commandAdmitted).toBe(false);
+      expect(store.getSnapshot().approval?.facts?.offers).toEqual({ session: false });
       store.answerApproval({ outcome: 'reject' });
       const outcome = await pending;
       expect(outcome.kind).toBe('denied');

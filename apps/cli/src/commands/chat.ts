@@ -1,4 +1,3 @@
-import { unavailableDetail, type ConfinementState } from '../engine/tool-host/confinement/state.js';
 import { homedir } from 'node:os';
 import type { NotesExportAttention } from '../notes/notices.js';
 import type { SubmittedNoteSource } from '../notes/quote-sources.js';
@@ -88,7 +87,6 @@ import {
 import { activeSource } from '../skills/active.js';
 import {
   effortAnnouncement,
-  type ChatModeMember,
   type ModelsSettingsPort,
   type SettingsMembers,
   type SettingsPort,
@@ -2142,19 +2140,12 @@ export function createChatModeControl(
       : {}),
     ...(interactive ? { onToolLiveEvent: store.applyToolLiveEvent } : {}),
   });
-  let confinementStatusShown = false;
-  const showUnavailableConfinement = (mode: ChatMode, state?: ConfinementState) => {
-    if (mode !== 'auto' || state?.kind !== 'unavailable' || confinementStatusShown) return;
-    confinementStatusShown = true;
-    store.notice(
-      `Commands are not confined (${unavailableDetail(state)}). Current approvals still apply.`,
-    );
-  };
+  // Detection is warmed once the chat is up, so the first command of an `auto` turn does not pay for the probe: nothing is said about the
+  // result (in `auto` only verify commands run confined, where a profile is active, and nothing asks about it; ADR-0174 §4). A failed probe
+  // is the policy's own to meet when it decides a command (`autoCommand` awaits the same detection).
   if (interactive)
     setImmediate(() => {
-      void built.confinement?.detect().then((state) => {
-        showUnavailableConfinement(store.getSnapshot().mode, state);
-      });
+      void built.confinement?.detect().catch(() => undefined);
     });
   const refuseWhileRunning = refuseModeChangeWhileRunning(store, opts.announce);
   const initialMode = interactive ? (built.startingMode?.mode ?? store.getSnapshot().mode) : 'ask';
@@ -2264,11 +2255,8 @@ export function createChatModeControl(
       if (changes) {
         // A change into a mode with no word of its own (a narrowing: the status line is its confirmation) withdraws the word of the mode it
         // left, which would otherwise stay on the row for its few seconds claiming authority the chat no longer has.
-        const confinement = built.confinement?.peek();
-        if (announcesEffect(effective))
-          opts.announce?.(modeChangedNotice(effective, confinement), 'mode');
+        if (announcesEffect(effective)) opts.announce?.(modeChangedNotice(effective), 'mode');
         else opts.announce?.('', 'mode');
-        showUnavailableConfinement(effective, confinement);
       }
       if (needsAcceptance) {
         if (opts.announce === undefined) store.notice(AUTO_NEEDS_ACCEPTANCE_NOTICE);
@@ -2400,7 +2388,6 @@ function chatModeSettings(
   startup: ChatReplDeps['readStartupDefault'],
   autoRisks: ChatReplDeps['autoRisks'],
   undoAvailable: () => boolean,
-  confinement: ChatModeMember['confinement'],
 ): SettingsMembers['mode'] {
   if (save === undefined || autoRisks === undefined) return undefined;
   return {
@@ -2411,7 +2398,6 @@ function chatModeSettings(
       return store.getSnapshot().mode;
     },
     undoAvailable,
-    ...(confinement === undefined ? {} : { confinement }),
     apply: (mode) => control.onModeChange(mode),
     startup: startup ?? (() => undefined),
     autoRisks,
@@ -2891,7 +2877,7 @@ export function createChatLineHandler(
       // host's notification. The mode control has announced a change into `accept-edits` or `auto` and said why a refused change did not
       // happen; a narrowing, or a mode already in force, is confirmed here.
       if (applied && (from === mode || !announcesEffect(mode)))
-        announce(modeChangedNotice(mode, built.confinement?.peek()), 'mode');
+        announce(modeChangedNotice(mode), 'mode');
     },
     // `/effort [tier]` (ADR-0066 §5): set the session's reasoning-effort override, or (bare `/effort`) show the
     // current tier + explain each option. Applying pushes the SESSION override on the SAME instance — a per-turn
@@ -3512,7 +3498,6 @@ export function createChatLineHandler(
             deps.readStartupDefault,
             deps.autoRisks,
             () => built.undo?.describe().available === true,
-            built.confinement?.peek,
           ),
           // `/permissions` (ADR-0137 §2, as a popup: ADR-0148 §10): this session's approvals over the cache this chat holds, read when the popup
           // opens and again after a withdrawal; the note above them reads the mode now.
@@ -4324,7 +4309,6 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
                 cwd: built.context.workingDir,
                 interactive,
                 flow: native.flow,
-                confinement: built.confinement?.peek,
                 ...(acceptRisks === true ? { acceptRisks } : {}),
                 target: flowText(
                   displayPath(

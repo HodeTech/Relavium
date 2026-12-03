@@ -27,6 +27,7 @@ import {
   type ApprovalAnswer,
   type ApprovalPrompt,
 } from './chat-mode.js';
+import { TEST_COMMAND_PROJECT } from './command-project.test-support.js';
 
 let workspace: string;
 beforeEach(() => {
@@ -45,13 +46,20 @@ const write = (): ToolApprovalRequest => ({
   unredactedPreview: { path: 'notes.md' },
 });
 
-const command = (): ToolApprovalRequest => ({
+const processRequest = (argv: readonly string[]): ToolApprovalRequest => ({
   toolId: 'run_command',
   action: 'process',
-  argv: ['git', 'status'],
-  preview: { command: 'git status' },
+  argv,
+  preview: { command: argv.join(' ') },
   preparedCommand: { executableTrusted: true, cwd: '/fixture', operands: 'admitted' },
 });
+
+/** A verify command: the one command `auto` runs confined, where a profile is active. */
+const command = (): ToolApprovalRequest => processRequest(['npm', 'test']);
+
+/** A command that stops `auto`: it changes things outside the project. */
+const stopCommand = (): ToolApprovalRequest =>
+  processRequest(['rm', '-rf', '/etc/relavium-fixture']);
 
 /** A prompt that refuses and counts: a card that was raised is a call that was decided by the person, never by the mode. */
 function refusingPrompt() {
@@ -142,12 +150,15 @@ describe('a command that runs confined', () => {
     ).toBe('mode_ask');
   });
 
-  it('a command nobody approved or confined asks in `auto` even while the record stands', async () => {
+  it('a command that is not confined runs unasked in `auto` while the record stands, and a hard stop asks', async () => {
     const stub = acceptanceStub();
     const prompt = refusingPrompt();
     const confirm = policyIn('auto', { stub, prompt, workspaceDir: workspace });
-    expect((await confirm(command())).outcome).toBe('reject');
+    expect((await confirm(processRequest(['git', 'status']))).outcome).toBe('approve');
+    expect(prompt).not.toHaveBeenCalled();
+    expect((await confirm(stopCommand())).outcome).toBe('reject');
     expect(prompt).toHaveBeenCalledTimes(1);
+    expect(prompt.mock.calls[0]?.[5]?.why).toBe('stop_outside');
   });
 });
 
@@ -236,6 +247,7 @@ describe('a policy built while the acceptance did not stand', () => {
       cache: new ApprovalCache(),
       autoAccepted: () => accepted,
       commandPaths: undefined,
+      commandProject: TEST_COMMAND_PROJECT,
       instructionFloor: undefined,
       decisionLog: undefined,
     });
@@ -254,6 +266,7 @@ describe('a policy built while the acceptance did not stand', () => {
         cache: new ApprovalCache(),
         autoAccepted: () => accepted,
         commandPaths: undefined,
+        commandProject: TEST_COMMAND_PROJECT,
         instructionFloor: undefined,
         decisionLog: undefined,
       }),
@@ -293,9 +306,9 @@ function policyIn(
 }
 
 describe('an answer the person gave at a card while the record is withdrawn', () => {
-  /** What `auto` still asks about: a command no session approval or confinement covers, and a structural write to a protected path. */
+  /** What `auto` still asks about: a command that names a hard stop, and a structural write to a protected path. */
   const cards = [
-    { what: 'a command that needs a card', request: command },
+    { what: 'a command that needs a card', request: stopCommand },
     {
       what: 'a protected path',
       request: (): ToolApprovalRequest => ({

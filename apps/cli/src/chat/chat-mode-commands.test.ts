@@ -10,6 +10,7 @@ import {
 } from './chat-mode.js';
 import type { ChatMode } from '@relavium/shared';
 import type { CommandCardFacts } from './command-facts.js';
+import { TEST_COMMAND_PROJECT } from './command-project.test-support.js';
 
 /**
  * ADR-0118 §1's table for commands, row by row, through the real mode policy: what each mode does with a command that the allowlist
@@ -53,6 +54,7 @@ function rig(
   const policy = buildTurnPolicy(mode, {
     autoAccepted: () => true,
     commandPaths: undefined,
+    commandProject: TEST_COMMAND_PROJECT,
     instructionFloor: undefined,
     decisionLog: undefined,
     governed: new Set(['run_command']),
@@ -136,43 +138,58 @@ describe('plan refuses a command with the mode’s fixed text, which returns to 
   });
 });
 
-describe('auto has a hard edge: only a command the OPERATOR pre-approved runs without a card (ADR-0118 §1, round 2 ruling)', () => {
-  it('an allowlisted command still shows a card: the list is the repository’s file, not the operator’s consent', async () => {
-    const r = rig('auto');
-    expect(await r.confirm(command(LS, true), undefined, undefined)).toEqual({
-      outcome: 'approve',
-    });
-    expect(r.asked()).toBe(1);
-    expect(r.facts()?.standing).toBe('allowlisted');
-  });
+describe('auto acts on its own: a command asks only at a hard stop, a protected path or an instruction file (ADR-0174)', () => {
+  it.each([true, false])(
+    'an ordinary command runs with no card, whether the repository lists it (%s) or not',
+    async (admitted) => {
+      const r = rig('auto');
+      expect(await r.confirm(command(LS, admitted), undefined, undefined)).toEqual({
+        outcome: 'approve',
+      });
+      expect(r.asked()).toBe(0);
+    },
+  );
 
-  it('a command approved earlier this session runs', async () => {
+  it('runs a command of every class without a card: a verify, a file operation and a command that always asks elsewhere', async () => {
     const r = rig('auto');
-    r.cache.rememberAlwaysCommand(LS);
-    await r.confirm(command(LS, false), undefined, undefined);
+    for (const argv of [
+      ['pnpm', 'test'],
+      ['rm', 'src/a.ts'],
+      ['npm', 'install', 'x'],
+      ['curl', 'https://example.com'],
+    ])
+      expect(await r.confirm(command(argv, false), undefined, undefined)).toEqual({
+        outcome: 'approve',
+      });
     expect(r.asked()).toBe(0);
   });
 
-  it('answering Session at the card ends the asking for that exact command, and only that one', async () => {
-    const r = rig('auto', {
-      answer: { outcome: 'approve', scope: 'always' },
-      sessionGrants: true,
-    });
-    const decision = await r.confirm(command(LS, false), undefined, undefined);
+  it('consults no session answer: a hard stop asks even for a command the person approved for the session', async () => {
+    const r = rig('auto');
+    r.cache.rememberAlwaysCommand(['fly', 'deploy']);
+    await r.confirm(command(['fly', 'deploy'], false), undefined, undefined);
     expect(r.asked()).toBe(1);
-    if (decision.outcome !== 'approve') throw new Error('expected an approval');
-    decision.onDispatchSucceeded?.();
-    await r.confirm(command(LS, false), undefined, undefined);
-    expect(r.asked(), 'the session approval the person gave covers it from here on').toBe(1);
-    await r.confirm(command(['ls'], false), undefined, undefined);
-    expect(r.asked(), 'a different argv still asks').toBe(2);
   });
 
-  it('an allowlisted command asks every time: answering Once adds nothing for the next call', async () => {
-    const r = rig('auto');
-    await r.confirm(command(LS, true), undefined, undefined);
-    await r.confirm(command(LS, true), undefined, undefined);
-    expect(r.asked()).toBe(2);
+  it('a hard-stop card offers Once only: a Session answer is floored to Once and the same command asks again', async () => {
+    const r = rig('auto', { answer: { outcome: 'approve', scope: 'always' }, sessionGrants: true });
+    const stop = command(['fly', 'deploy'], false);
+    const decision = await r.confirm(stop, undefined, undefined);
+    expect(r.asked()).toBe(1);
+    expect(r.facts()?.offers).toEqual({ session: false });
+    expect(r.lastCacheable()).toBe(false);
+    if (decision.outcome !== 'approve') throw new Error('expected an approval');
+    decision.onDispatchSucceeded?.();
+    await r.confirm(stop, undefined, undefined);
+    expect(r.asked(), 'nothing was remembered').toBe(2);
+  });
+
+  it('a rejection at a hard-stop card refuses the command', async () => {
+    const r = rig('auto', { answer: { outcome: 'reject' } });
+    expect(await r.confirm(command(['sudo', 'ls'], false), undefined, undefined)).toEqual({
+      outcome: 'reject',
+    });
+    expect(r.asked()).toBe(1);
   });
 
   describe('after the session approved a file write', () => {
@@ -207,29 +224,6 @@ describe('auto has a hard edge: only a command the OPERATOR pre-approved runs wi
       await plan.confirm(WRITE, undefined, undefined);
       expect(plan.cache.verifyKind()).toBe('live');
     });
-  });
-
-  it('anything else asks, and a rejection refuses it', async () => {
-    const r = rig('auto', { answer: { outcome: 'reject' } });
-    expect(await r.confirm(command(LS, false), undefined, undefined)).toEqual({
-      outcome: 'reject',
-    });
-    expect(r.asked()).toBe(1);
-  });
-
-  it('a command request whose admitted flag is ABSENT is not pre-approved: auto asks', async () => {
-    const r = rig('auto');
-    await r.confirm(
-      {
-        toolId: 'run_command',
-        action: 'process',
-        preview: { command: 'ls -la' },
-        argv: ['ls', '-la'],
-      },
-      undefined,
-      undefined,
-    );
-    expect(r.asked()).toBe(1);
   });
 
   it.each([false, true])(
@@ -384,6 +378,7 @@ describe('the command card: facts and offers (ADR-0118 §1)', () => {
     const policy = buildTurnPolicy(options.mode ?? 'ask', {
       autoAccepted: () => true,
       commandPaths: undefined,
+      commandProject: TEST_COMMAND_PROJECT,
       instructionFloor: undefined,
       decisionLog: undefined,
       governed: new Set(['run_command']),
@@ -421,7 +416,7 @@ describe('the command card: facts and offers (ADR-0118 §1)', () => {
     expect(asked(r)?.standing).toBe(standing);
   });
 
-  it.each<ChatMode>(['ask', 'accept-edits', 'auto'])(
+  it.each<ChatMode>(['ask', 'accept-edits'])(
     '%s: the card offers Session for an ordinary command and the verify kind for a test command, and no other answer',
     async (mode) => {
       const ordinary = cardRig({ mode, answer: ONCE });
@@ -479,11 +474,28 @@ describe('the command card: facts and offers (ADR-0118 §1)', () => {
     expect(asked(r)?.offers).toEqual({ session: false });
   });
 
-  it('auto asks for an unknown command with the same facts and offers Session', async () => {
+  it('auto asks only at a hard stop, and that card offers Once only whatever the host offers', async () => {
     const r = cardRig({ mode: 'auto', answer: ONCE });
     await r.confirm(command(['npm', 'test'], false), undefined, undefined);
+    expect(r.prompt, 'an ordinary command runs').not.toHaveBeenCalled();
+    await r.confirm(command(['git', 'push', '--force'], false), undefined, undefined);
     expect(r.prompt).toHaveBeenCalledOnce();
-    expect(asked(r)).toMatchObject({ standing: 'not-pre-approved', offers: { session: true } });
+    expect(asked(r)).toMatchObject({ standing: 'not-pre-approved', offers: { session: false } });
+    expect(r.prompt.mock.calls[0]?.[5]?.why).toBe('stop_remote');
+  });
+
+  it.each([
+    [['sudo', 'ls'], 'stop_privilege'],
+    [['git', 'push', '--force'], 'stop_remote'],
+    [['rm', '-rf', '/etc/x'], 'stop_outside'],
+    [['git', 'reset', '--hard'], 'stop_discard'],
+    [['sudo', 'cat', '.env'], 'protected_path'],
+  ] as const)('%j is asked because %s, in every mode', async (argv, why) => {
+    for (const mode of ['ask', 'accept-edits', 'auto'] as const) {
+      const r = cardRig({ mode, answer: ONCE });
+      await r.confirm(command(argv, false), undefined, undefined);
+      expect(r.prompt.mock.calls[0]?.[5]?.why, mode).toBe(why);
+    }
   });
 });
 
@@ -494,6 +506,7 @@ describe('the command card hook: what reaches the prompt', () => {
     const policy = buildTurnPolicy('ask', {
       autoAccepted: () => true,
       commandPaths: undefined,
+      commandProject: TEST_COMMAND_PROJECT,
       instructionFloor: undefined,
       decisionLog: undefined,
       governed: new Set(['run_command']),
@@ -557,6 +570,7 @@ describe('a session approval and the protected path of the directory this chat r
     const policy = buildTurnPolicy(mode, {
       autoAccepted: () => true,
       commandPaths: undefined,
+      commandProject: TEST_COMMAND_PROJECT,
       instructionFloor: undefined,
       decisionLog: undefined,
       governed: new Set(['run_command', 'fs_write']),
@@ -636,7 +650,7 @@ describe('a file moved, created or deleted pauses the verify kind once it happen
       // The next verify command asks, as it does after any file write.
       const askedBefore = r.asked();
       await r.confirm(VERIFY, undefined, undefined);
-      expect(r.asked() - askedBefore).toBe(1);
+      expect(r.asked() - askedBefore, 'in auto nothing asks').toBe(mode === 'auto' ? 0 : 1);
     },
   );
 });

@@ -14,7 +14,7 @@
 import { CHAT_MODES, type ChatMode } from '@relavium/shared';
 import { describe, expect, it, vi } from 'vitest';
 
-import { MODE_EFFECT, modeChangedNotice } from '../chat/mode-effects.js';
+import { AUTO_RISK_ROWS, MODE_EFFECT, modeChangedNotice } from '../chat/mode-effects.js';
 import { withGlyphForm } from '../render/tui/glyphs.js';
 import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
 import { displayWidth } from '../render/tui/viewport.js';
@@ -131,6 +131,28 @@ describe('the list: one step, no rail', () => {
     }
   });
 
+  it('auto states the four `Risk:` rows until the risks are accepted, then the one line that says where to withdraw; no other mode states either', () => {
+    const detailsOf = (facts: ModeListFacts): Partial<Record<ChatMode, readonly string[]>> => {
+      const content = modeContent(facts);
+      if (content.kind !== 'list') throw new Error('a list');
+      return Object.fromEntries(
+        content.rows
+          .filter((row) => modeOfRow(row.id) !== undefined)
+          .map((row) => [row.id, row.effectDetails]),
+      );
+    };
+    for (const autoAccepted of [undefined, false] as const)
+      expect(detailsOf({ ...chat('ask'), autoAccepted }).auto, String(autoAccepted)).toEqual(
+        AUTO_RISK_ROWS,
+      );
+    expect(detailsOf({ ...chat('ask'), autoAccepted: true }).auto).toEqual([
+      'Risks accepted · /settings',
+    ]);
+    for (const facts of [chat('ask'), { ...chat('ask'), autoAccepted: true }, home('ask')])
+      for (const mode of ['ask', 'plan', 'accept-edits'] as const)
+        expect(detailsOf(facts)[mode], mode).toBeUndefined();
+  });
+
   it('the intro, then each mode: its name in one column, its effect in a few words, its whole effect, and the Enter and letters of its row', () => {
     const content = modeContent(chat('accept-edits', 'plan'));
     if (content.kind !== 'list') throw new Error('a list');
@@ -185,10 +207,13 @@ describe('what is drawn: the grid', () => {
       ' › ask           every action asks first        this chat · startup',
       '   plan          read-only, nothing is changed',
       '   accept-edits  files are edited without asking',
-      '   auto          commands ask; granted actions run unasked',
+      '   auto          acts on its own; asks only at hard stops',
       '',
       ' Writes, commands, network calls and OS actions ask first. Session',
       ' approvals and a live verify grant still apply.',
+      '',
+      '',
+      '',
       '',
       '',
       '',
@@ -203,10 +228,13 @@ describe('what is drawn: the grid', () => {
       '   ask           every action asks first        this chat · startup',
       ' › plan          read-only, nothing is changed',
       '   accept-edits  files are edited without asking',
-      '   auto          commands ask; granted actions run unasked',
+      '   auto          acts on its own; asks only at hard stops',
       '',
       ' Read-only: nothing is changed; the agent cannot write, run',
       ' commands or use the network.',
+      '',
+      '',
+      '',
       '',
       '',
       '',
@@ -228,12 +256,15 @@ describe('what is drawn: the grid', () => {
     const heights = new Set(CHAT_MODES.map((mode) => drawn(chat('ask', 'ask'), mode).length));
     expect(heights.size).toBe(1);
     expect(trimmed(drawn(chat('ask', 'ask'), 'auto')).slice(7, -2)).toEqual([
-      ' Edits, network, granted OS and MCP run unasked. Moves, deletes and',
-      ' new folders ask unless undo covers them. Verify asks per kind',
-      ' until a file edit. Other commands ask unless approved here.',
-      ' Protected paths are refused.',
-      ' Risk: network, MCP and OS grants run unasked, even on queued turns',
-      ' Risk: approved commands may run changed code outside confinement',
+      ' Acts on its own: edits, commands, network and MCP run unasked. It',
+      ' asks only before admin rights, secret files, instruction files,',
+      ' remote publishing or force-pushes, changes outside the project and',
+      ' discarding uncommitted work.',
+      ' Risk: commands run unasked, with your permissions',
+      ' Risk: text the agent reads can steer what it runs',
+      ' Risk: network, MCP and OS actions run unasked, even on queued',
+      ' turns',
+      ' Risk: undo does not cover what commands change',
     ]);
   });
 
@@ -244,10 +275,13 @@ describe('what is drawn: the grid', () => {
       rowWith('  ask           every action asks first', 'startup'),
       ' › plan          read-only, nothing is changed',
       '   accept-edits  files are edited without asking',
-      '   auto          commands ask; granted actions run unasked',
+      '   auto          acts on its own; asks only at hard stops',
       '',
       ' Read-only: nothing is changed; the agent cannot write, run',
       ' commands or use the network.',
+      '',
+      '',
+      '',
       '',
       '',
       '',
@@ -307,7 +341,7 @@ describe('what is drawn: the grid', () => {
     const auto = trimmed(drawn(chat('auto', 'auto'), 'plan')).find((row) =>
       row.startsWith('   auto'),
     );
-    expect(auto).toBe('   auto          commands ask; granted action…  this chat · startup');
+    expect(auto).toBe('   auto          acts on its own; asks only a…  this chat · startup');
     // at 100 columns accept-edits fits whole
     expect(
       trimmed(drawn(chat('accept-edits', 'accept-edits'), 'plan', 100, 30)).find((row) =>
@@ -371,7 +405,7 @@ describe('the effect under the list without colour: a leading mark carries the w
 
   it.each([
     ['accept-edits', 3],
-    ['auto', 6],
+    ['auto', 9],
   ] as const)(
     '%s without colour: the effect starts with `! `, and takes no more rows than with colour (%i) at 80 and 100 columns, alternate and inline',
     (mode, rowCount) => {
@@ -388,7 +422,7 @@ describe('the effect under the list without colour: a leading mark carries the w
           );
           expect(coloured.length).toBeLessThanOrEqual(rowCount);
           expect(coloured.map((row) => row.trim()).join(' ')).toContain(
-            mode === 'auto' ? 'Protected paths are refused.' : 'Protected paths refused.',
+            mode === 'auto' ? 'discarding uncommitted work.' : 'Protected paths refused.',
           );
           // colour on: the amber text alone, no mark (the maintainer's frames)
           expect(coloured[0]).not.toMatch(/^ ! /u);
@@ -934,18 +968,13 @@ describe('what the startup default says on the host’s channel once the flow ha
 });
 
 it.each(['alt', 'inline'] as const)(
-  'shows both auto risk lines before selection at 80×24 in %s',
+  'shows all four auto risk rows before selection at 80×24 in %s, whole (a row may wrap, none is cut)',
   (renderer) => {
-    const screen = drawn(
-      { ...chat('ask'), confinement: { kind: 'active', mechanism: 'seatbelt', version: '24H232' } },
-      'auto',
-      80,
-      24,
-      renderer,
-      false,
-    ).join('\n');
-    expect(screen).toContain('Risk: network, MCP and OS grants run unasked, even on queued turns');
-    expect(screen).toContain('Risk: approved commands may run changed code outside confinement');
+    const screen = drawn(chat('ask'), 'auto', 80, 24, renderer, false).join('\n');
+    // a row that wraps is still whole: read the screen with its line breaks and padding folded to one space
+    const flat = screen.replace(/\s+/gu, ' ');
+    expect(AUTO_RISK_ROWS).toHaveLength(4);
+    for (const row of AUTO_RISK_ROWS) expect(flat).toContain(row);
     expect(screen).toContain('Enter use in this chat');
     expect(screen).toContain('Esc close');
   },

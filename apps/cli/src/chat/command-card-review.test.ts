@@ -263,7 +263,7 @@ describe('the transcript row of a command names the program and how many argumen
         preview: bare(argv),
       });
     }
-    expect(store.getSnapshot().toolDisplays.get('c-one')?.target).toBe('git (1 argument)');
+    expect(store.getSnapshot().toolDisplays.get('c-one')?.target).toBe('git status (1 argument)');
     expect(store.getSnapshot().toolDisplays.get('c-none')?.target).toBe('ls');
   });
 

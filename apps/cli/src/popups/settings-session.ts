@@ -89,7 +89,6 @@ function modeFacts(member: ModeSettingsPort): ModeListFacts | undefined {
       : {
           surface: 'home',
           startup,
-          confinement: member.confinement?.(),
           autoAccepted: member.autoRisks.accepted(),
         };
   return {
@@ -97,7 +96,6 @@ function modeFacts(member: ModeSettingsPort): ModeListFacts | undefined {
     current: member.current(),
     startup,
     undoAvailable: member.undoAvailable?.(),
-    confinement: member.confinement?.(),
     autoAccepted: member.autoRisks.accepted(),
   };
 }
@@ -113,7 +111,7 @@ function useInThisChat(
   picked: ChatMode,
 ): boolean {
   if (member.current() === picked) {
-    port.announce(modeChangedNotice(picked, member.confinement?.()), 'mode');
+    port.announce(modeChangedNotice(picked), 'mode');
     return true;
   }
   const applied = member.apply(picked);
