@@ -2445,6 +2445,34 @@ Both ARM64 samples are conditional under G3. The differences between
 hosted runs reinforce the need to repeat the complete evidence on a
 pinned tree for each configuration.
 
+Three local runs on `18946a99` and build 26A434 matched 19 of 20
+workloads in every run. In each run the stock Make command received
+the classified pre-launch refusal and both stock Git commands matched.
+Added warm child p95 on `true` was 8.38, 8.86, and 8.44 ms. The
+nested probe reported the expected state in 16.78, 17.03, and 16.93 ms.
+Twenty fresh processes on the same commit measured detection at
+67.25 ms median and 84.19 ms p95. The first ten recorded 41.35 ms
+median from the initial Seatbelt spawn through close and 10.53 ms
+median for the first workload child. These repetitions covered the
+current workload, launcher, approval, provider and timing fixtures.
+The remaining containment and lifecycle cases still gate the profile.
+
+The [hosted Xcode recheck](https://github.com/HodeTech/Relavium/actions/runs/46997785372)
+matched all 17 ecosystem pairs on macOS 15 ARM64 build 24H232. The
+two stock Git rows matched and the stock Make row produced its recorded
+pre-launch refusal. Added warm child p95 on `true` was 29.82 ms.
+The nested probe returned the expected state in 65.29 ms.
+The macOS 26 ARM64 job on build 25G332 also matched all 17 ecosystem
+pairs and completed successfully. It returned the expected nested state
+in 33.40 ms and measured 38.14 ms warm child p95 added, which remains
+in the conditional G3 band.
+
+The Intel job on build 24G830 matched the same 19 of 20 workloads,
+including the stock Make refusal. Its `true` child p95 added was
+49.55 ms. It returned `nested-sandbox` in 136.67 ms and failed
+the 100 ms G5 deadline. The run therefore finished with five successful
+jobs and one failed job. The production qualification list is empty.
+
 This checkpoint leaves the complete
 containment and lifecycle corpus, hosted workload and negative checks,
 and three same-tree full matrix runs open.
