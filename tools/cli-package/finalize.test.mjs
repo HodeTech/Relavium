@@ -1148,8 +1148,14 @@ test('only a named candidate CLI build emits maps, and those maps embed no sourc
   // The real tsup config, compiled by tsup's own esbuild and evaluated beside a copy of the CLI
   // manifest and installation, with and without the candidate variable.
   const cli = fileURLToPath(new URL('../../apps/cli/', import.meta.url));
-  const directory = join(scratch, 'tsup-config');
-  mkdirSync(directory);
+  const workspace = join(scratch, 'tsup-config');
+  const directory = join(workspace, 'apps', 'cli');
+  mkdirSync(directory, { recursive: true });
+  const fingerprints = { corpusHash: 'a'.repeat(64), harnessHash: 'b'.repeat(64) };
+  write(
+    join(workspace, 'tools', 'reviewer-eval', 'fingerprints.mjs'),
+    `export const reviewerFingerprints = () => (${JSON.stringify(fingerprints)});\n`,
+  );
   const source = readFileSync(join(cli, 'tsup.config.ts'), 'utf8');
   writeFileSync(
     join(directory, 'config.mjs'),
@@ -1166,7 +1172,11 @@ test('only a named candidate CLI build emits maps, and those maps embed no sourc
     )});
 const options = {};
 config.esbuildOptions?.(options, { format: 'esm' });
-process.stdout.write(JSON.stringify({ sourcemap: config.sourcemap, options }));`;
+process.stdout.write(JSON.stringify({
+  sourcemap: config.sourcemap,
+  options,
+  fingerprints: JSON.parse(config.define.__RELAVIUM_REVIEWER_FINGERPRINTS__),
+}));`;
     const result = spawnSync(process.execPath, ['--input-type=module', '--eval', script], {
       env,
       encoding: 'utf8',
@@ -1178,8 +1188,9 @@ process.stdout.write(JSON.stringify({ sourcemap: config.sourcemap, options }));`
   assert.deepEqual(evaluate(join(scratch, 'private-staging')), {
     sourcemap: true,
     options: { sourcesContent: false },
+    fingerprints,
   });
-  assert.deepEqual(evaluate(undefined), { sourcemap: false, options: {} });
+  assert.deepEqual(evaluate(undefined), { sourcemap: false, options: {}, fingerprints });
 });
 
 test('keeps exact staged and public modes whatever the umask', { skip: !posixModes }, async () => {
