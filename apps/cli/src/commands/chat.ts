@@ -260,6 +260,7 @@ import { createMentionReader, type MentionReader } from '../render/tui/mention.j
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import { sanitizeUntrustedInline, stringifyJsonLine } from '../render/sanitize.js';
 import { instructionDisplayPath } from '../render/tui/instruction-consent-card.js';
+import { nestedDeferredNotice } from '../chat/instruction-session.js';
 import {
   createEffectJournalPort,
   createEffectJournalStore,
@@ -2068,6 +2069,7 @@ export function createChatModeControl(
     | 'instructionFloor'
     | 'confinement'
     | 'notes'
+    | 'instructions'
   >,
   store: ChatStoreController,
   opts: {
@@ -2147,6 +2149,9 @@ export function createChatModeControl(
     setImmediate(() => {
       void built.confinement?.detect().catch(() => undefined);
     });
+  // In `auto` a nested instruction source that needs approval does not stall the turn: it is named in a notice and offered after it (ADR-0174
+  // §3.6). The session asks the store, so a narrowing out of `auto` or a mode change between turns is read as it stands.
+  built.instructions?.setDeferNested(() => store.getSnapshot().mode === 'auto');
   const refuseWhileRunning = refuseModeChangeWhileRunning(store, opts.announce);
   const initialMode = interactive ? (built.startingMode?.mode ?? store.getSnapshot().mode) : 'ask';
   store.setMode(initialMode);
@@ -2207,6 +2212,8 @@ export function createChatModeControl(
         store.notice('Files were reverted: verify commands ask again in this chat.');
     },
     onAbort: () => {
+      // A turn the person stopped leaves no offers behind: the sheet would open on the screen they just took back.
+      built.instructions?.dropDeferred();
       built.session.abort(); // void-returning: block body so it never forwards abort()'s return value
     },
     beforeTurn: narrowAuto,
@@ -3148,6 +3155,10 @@ export function createChatLineHandler(
             if (admit === undefined) emitOutput(notice);
             else pendingNotices.push(notice);
           }
+          for (const name of touched?.deferred ?? []) {
+            if (admit === undefined) emitOutput(nestedDeferredNotice(name));
+            else pendingNotices.push(nestedDeferredNotice(name));
+          }
           skippedContext += touched?.skipped ?? 0;
         } catch {
           if (cancelled()) return;
@@ -3182,11 +3193,13 @@ export function createChatLineHandler(
       }
       const finishQuotes =
         admit === undefined ? undefined : built.notes?.stageSubmitted(admit.noteSources, sent);
+      let turnEnded = false;
       try {
         persister.beginUserTurn(line, display);
         built.undo?.preparePromptLabel(display ?? line);
         modeControl.beforeTurn();
         await built.session.sendMessage(line);
+        turnEnded = true;
       } finally {
         stopWatchingDispatch?.();
         finishQuotes?.();
@@ -3195,7 +3208,10 @@ export function createChatLineHandler(
           admit.refuse('Waiting messages kept · review before retrying');
         }
         built.undo?.preparePromptLabel(undefined);
+        // A turn that did not end normally leaves no offers behind.
+        if (!turnEnded) built.instructions?.dropDeferred();
       }
+      if (!cancelled()) await offerDeferredInstructions(admit?.signal);
       if (skillName !== undefined) {
         if (built.session.lastRequestComposition() !== priorRequest)
           emitOutput(`skill ${skillName} started · /skills`);
@@ -3203,6 +3219,33 @@ export function createChatLineHandler(
       }
     } finally {
       built.skills?.discardTurn();
+    }
+  }
+
+  /**
+   * What `auto` left unasked during the turn (a nested instruction source that needs approval, ADR-0174 §3.6) is offered now, the way the
+   * chat would have asked in the turn; an approved source is active from the next turn.
+   */
+  async function offerDeferredInstructions(signal: AbortSignal | undefined): Promise<void> {
+    const instructions = built.instructions;
+    const actor = built.skills;
+    if (instructions === undefined || actor === undefined) return;
+    actor.prepareTurn();
+    try {
+      const activated = await instructions.offerDeferred(signal);
+      if (activated.length === 0) return;
+      persister.withRecordSlot(
+        (slot) => actor.commitIdle(slot.sequenceNumber),
+        () => false,
+      );
+      for (const { kind, path } of activated)
+        emitOutput(
+          `${kind} active: ${instructionDisplayPath(path)} · from the next turn · /context`,
+        );
+    } catch {
+      emitOutput(REQUEST_CONTEXT_FAULT_NOTICE);
+    } finally {
+      actor.discardTurn();
     }
   }
 

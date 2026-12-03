@@ -7,6 +7,7 @@ import type { InstructionBudget } from '../instructions/budget.js';
 import {
   InstructionLoader,
   measureInstructions,
+  type DeferredAdmission,
   type InstructionConsentDelegate,
   type InstructionNoticeFact,
   type InstructionSnapshot,
@@ -21,7 +22,7 @@ import { formatLineChanges } from '../render/notation.js';
 import { redactSourceExcerpt } from '../render/sanitize.js';
 import { scrubConsentText } from '../render/tui/run-card-model.js';
 import type { ChatRequestContext } from './request-context-port.js';
-import { SkillTouches } from '../skills/touch.js';
+import { SkillTouches, type TouchActivation } from '../skills/touch.js';
 
 interface InstructionSessionOptions {
   readonly cwd: string;
@@ -37,6 +38,22 @@ interface InstructionSessionOptions {
 type ContextFit = ReturnType<ChatRequestContext['fitInstructions']>;
 const retainedLoaders = new WeakMap<ChatRequestContext, InstructionLoader>();
 const touchBySnapshot = new WeakMap<InstructionSnapshot, SkillTouches>();
+/** The most touched files whose nested instruction sources wait for an offer after the turn (ADR-0174 §3.6); more are dropped. */
+const MAX_DEFERRED_OFFERS = 16;
+
+/** What a touch of a file found: how many sources did not fit, how many stayed out, which became active, and which wait for approval. */
+interface TouchOutcome {
+  readonly limited: number;
+  readonly skipped: number;
+  readonly activated: readonly TouchActivation[];
+  /** The paths of the nested sources that need the person's approval and were not waited for (`auto` only). */
+  readonly deferred: readonly string[];
+}
+
+/** The notice for a nested instruction source that `auto` did not wait for: it is offered once the turn is over (ADR-0174 §3.6). */
+export function nestedDeferredNotice(path: string): string {
+  return `Not loaded: ${safePath(path)} needs your approval. It will be offered after this turn.`;
+}
 
 /** Per-surface custody of a loader and its current model projection. The loader itself can be reseated. */
 export function createInstructionSession(opts: InstructionSessionOptions) {
@@ -55,6 +72,11 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
   let notifiedSnapshot: InstructionSnapshot | undefined;
   let projectedSnapshot = retained?.current();
   const notifiedSheds = new Set<number>();
+  // `auto` acts on its own, so a nested source that needs approval does not stall the turn: it is left out, named in a notice, and offered
+  // after the turn (ADR-0174 §3.6). The chat sets this before each turn from the mode it is in.
+  let deferNested: () => boolean = () => false;
+  const deferredTouches = new Set<string>();
+  const deferredIncludes = new Map<string, InstructionSource>();
   if (option.mode === 'off') context.fitInstructions(undefined, undefined);
 
   function project(snapshot: InstructionSnapshot): void {
@@ -118,6 +140,49 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
     return initial;
   }
 
+  const deferredOffers = (): number => deferredTouches.size + deferredIncludes.size;
+
+  async function touchSources(
+    canonical: string,
+    sameTurn: boolean,
+    callerSignal: AbortSignal | undefined,
+    defer: boolean,
+  ): Promise<TouchOutcome | undefined> {
+    const current = loader.current();
+    const actor = context.skills;
+    if (
+      current?.root === undefined ||
+      actor === undefined ||
+      option.mode === 'off' ||
+      signal.aborted
+    )
+      return undefined;
+    const active = callerSignal === undefined ? signal : AbortSignal.any([signal, callerSignal]);
+    let touches = touchBySnapshot.get(current);
+    if (touches === undefined) {
+      touches = new SkillTouches(current.root, opts.home ?? homedir(), option.config.extraFiles);
+      touchBySnapshot.set(current, touches);
+    }
+    const deferred: DeferredAdmission = { sources: [], includes: [] };
+    const result = await touches.touch(
+      actor,
+      canonical,
+      sameTurn,
+      active,
+      (sources) => loader.admitTouched(sources, option, active, defer ? deferred : undefined),
+      (paths) => loader.observeAdditionalPaths(paths),
+    );
+    if (deferred.sources.length > 0 && deferredOffers() < MAX_DEFERRED_OFFERS)
+      deferredTouches.add(canonical);
+    for (const include of deferred.includes)
+      if (deferredOffers() < MAX_DEFERRED_OFFERS)
+        deferredIncludes.set(`${include.path}\0${include.sha256}`, include);
+    return {
+      ...result,
+      deferred: [...new Set([...deferred.sources, ...deferred.includes].map(({ path }) => path))],
+    };
+  }
+
   return {
     option,
     loader,
@@ -128,30 +193,44 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
         ? undefined
         : readNestedInstruction(root, opts.home ?? homedir(), path, option.config.extraFiles);
     },
-    touchFile: async (canonical: string, sameTurn: boolean, callerSignal?: AbortSignal) => {
-      const current = loader.current();
-      const actor = context.skills;
-      if (
-        current?.root === undefined ||
-        actor === undefined ||
-        option.mode === 'off' ||
-        signal.aborted
-      )
-        return undefined;
-      const active = callerSignal === undefined ? signal : AbortSignal.any([signal, callerSignal]);
-      let touches = touchBySnapshot.get(current);
-      if (touches === undefined) {
-        touches = new SkillTouches(current.root, opts.home ?? homedir(), option.config.extraFiles);
-        touchBySnapshot.set(current, touches);
-      }
-      return touches.touch(
-        actor,
+    touchFile: (
+      canonical: string,
+      sameTurn: boolean,
+      callerSignal?: AbortSignal,
+    ): Promise<TouchOutcome | undefined> =>
+      touchSources(
         canonical,
         sameTurn,
-        active,
-        (sources) => loader.admitTouched(sources, option, active),
-        (paths) => loader.observeAdditionalPaths(paths),
-      );
+        callerSignal,
+        option.mode === 'interactive' && deferNested(),
+      ),
+    /** Whether a nested source that needs approval is left for after the turn (`auto`) or asked about where it stands. */
+    setDeferNested: (when: () => boolean): void => {
+      deferNested = when;
+    },
+    /** Offer what a turn left unasked, one sheet per touched file, and say which sources became active (from the next turn). */
+    offerDeferred: async (callerSignal?: AbortSignal): Promise<readonly TouchActivation[]> => {
+      const paths = [...deferredTouches];
+      const includes = [...deferredIncludes.values()];
+      deferredTouches.clear();
+      deferredIncludes.clear();
+      const activated: TouchActivation[] = [];
+      for (const path of paths) {
+        if (signal.aborted || callerSignal?.aborted === true) return activated;
+        const outcome = await touchSources(path, false, callerSignal, false);
+        activated.push(...(outcome?.activated ?? []));
+      }
+      if (includes.length > 0 && !signal.aborted && callerSignal?.aborted !== true) {
+        const active =
+          callerSignal === undefined ? signal : AbortSignal.any([signal, callerSignal]);
+        await loader.admitIncludes(includes, option, active);
+      }
+      return activated;
+    },
+    /** Forget what a turn left unasked (the turn was stopped: its offers do not outlive it). */
+    dropDeferred: (): void => {
+      deferredTouches.clear();
+      deferredIncludes.clear();
     },
     get environmentBody() {
       return context.environmentBody;

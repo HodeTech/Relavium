@@ -134,6 +134,7 @@ import { SHORT_PROMPT_CACHE_LIFETIME_NOTICE } from './repl-info.js';
 import {
   createInstructionSession,
   instructionNotices,
+  nestedDeferredNotice,
   type InstructionSession,
 } from './instruction-session.js';
 
@@ -823,6 +824,9 @@ function buildSessionRuntime(
               `${kind} active: ${instructionDisplayPath(name)} · from the next turn · /context`,
             );
           }
+          // `auto` does not wait for a nested source that needs approval: it names it, and the chat offers it after the turn.
+          for (const name of result?.deferred ?? [])
+            ownedContextFault?.(nestedDeferredNotice(name));
           if (
             result !== undefined &&
             result.skipped > 0 &&

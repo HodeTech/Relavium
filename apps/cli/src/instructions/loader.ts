@@ -238,6 +238,12 @@ function scanSources(scan: SkillsScan | undefined): InstructionSource[] {
 }
 
 /** This instance holds a checked snapshot, including across a model reseat. A view supplies each new prompt. */
+/** What a touch left unasked (ADR-0174 §3.6): the nested sources that need approval, and the includes of those already approved. */
+export interface DeferredAdmission {
+  readonly sources: InstructionSource[];
+  readonly includes: InstructionSource[];
+}
+
 export class InstructionLoader {
   private readonly estimates: Map<string, number>;
   private readonly pendingWithdrawals: Set<string>;
@@ -292,12 +298,17 @@ export class InstructionLoader {
         };
   }
 
-  /** Additional checked project bytes use the same ledger and confirmation as the startup snapshot. */
+  /**
+   * Additional checked project bytes use the same ledger and confirmation as the startup snapshot. With `deferred`, a source that needs the
+   * person's approval is not asked about and not waited for: it is appended there and left out of the result (ADR-0174 §3.6, `auto`'s
+   * nested instruction files), so the caller can offer it once the turn is over.
+   */
   async admitAdditional(
     sources: readonly InstructionSource[],
     option: InstructionsOption,
     signal: AbortSignal,
     allowQuestion = true,
+    deferred?: InstructionSource[],
   ): Promise<ReadonlySet<InstructionSource>> {
     if (sources.length === 0 || option.mode === 'off') return new Set();
     if (option.mode === 'trust_flag') return new Set(sources);
@@ -310,6 +321,10 @@ export class InstructionLoader {
       allowQuestion,
     );
     if (option.mode !== 'interactive' || questions.length === 0) return allowed;
+    if (deferred !== undefined) {
+      for (const { source } of questions) deferred.push(source);
+      return allowed;
+    }
     const choice = await option.confirm(
       { questions, purpose: 'load', ledgerUnreadable: ledger.kind === 'unavailable' },
       signal,
@@ -401,8 +416,9 @@ export class InstructionLoader {
     sources: readonly InstructionSource[],
     option: InstructionsOption,
     signal: AbortSignal,
+    deferred?: DeferredAdmission,
   ): Promise<ReadonlySet<InstructionSource>> {
-    const allowed = await this.admitAdditional(sources, option, signal);
+    const allowed = await this.admitAdditional(sources, option, signal, true, deferred?.sources);
     const root = this.snapshot?.root;
     if (root === undefined || allowed.size === 0) return allowed;
     const budget = newIncludeBudget();
@@ -411,7 +427,23 @@ export class InstructionLoader {
       return tree === undefined ? [] : includedSources(tree);
     });
     this.observeAdditionalPaths(budget.paths);
-    const admitted = await this.admitAdditional(targets, option, signal);
+    const admitted = await this.admitAdditional(targets, option, signal, true, deferred?.includes);
+    this.rememberIncludes(admitted);
+    return allowed;
+  }
+
+  /** The includes an earlier touch left unasked (ADR-0174 §3.6), asked about now: an approved one is projected from the next request. */
+  async admitIncludes(
+    includes: readonly InstructionSource[],
+    option: InstructionsOption,
+    signal: AbortSignal,
+  ): Promise<ReadonlySet<InstructionSource>> {
+    const admitted = await this.admitAdditional(includes, option, signal);
+    this.rememberIncludes(admitted);
+    return admitted;
+  }
+
+  private rememberIncludes(admitted: ReadonlySet<InstructionSource>): void {
     for (const child of admitted) {
       this.additionalIncludes.add(sourceVersion(child));
       if (this.additionalIncludes.size > MAX_PROCESS_SKIPS) {
@@ -419,7 +451,6 @@ export class InstructionLoader {
         if (oldest !== undefined) this.additionalIncludes.delete(oldest);
       }
     }
-    return allowed;
   }
 
   projectActiveIncludes(
