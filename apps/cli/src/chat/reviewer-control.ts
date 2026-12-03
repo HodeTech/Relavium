@@ -87,21 +87,24 @@ function reviewerModelOf(built: ReviewerBuilt): {
 }
 
 let promptHash: string | undefined;
-declare const __RELAVIUM_REVIEWER_FINGERPRINTS__: {
-  readonly corpusHash: string;
-  readonly harnessHash: string;
-};
+declare const __RELAVIUM_REVIEWER_CORPUS_HASH__: string;
+declare const __RELAVIUM_REVIEWER_HARNESS_HASH__: string;
 
 /** Whether the model the reviewer would use is on the checked list for the shipped prompt and its own request parameters. */
 function isChecked(model: Extract<ReviewerModelResult, { readonly ok: true }>): boolean {
-  if (typeof __RELAVIUM_REVIEWER_FINGERPRINTS__ === 'undefined') return false;
+  if (
+    typeof __RELAVIUM_REVIEWER_CORPUS_HASH__ === 'undefined' ||
+    typeof __RELAVIUM_REVIEWER_HARNESS_HASH__ === 'undefined'
+  )
+    return false;
   promptHash ??= createHash('sha256').update(REVIEWER_SYSTEM_PROMPT).digest('hex');
   return isReviewerChecked({
     provider: model.provider,
     model: model.model,
     promptVersion: REVIEWER_PROMPT_VERSION,
     promptHash,
-    ...__RELAVIUM_REVIEWER_FINGERPRINTS__,
+    corpusHash: __RELAVIUM_REVIEWER_CORPUS_HASH__,
+    harnessHash: __RELAVIUM_REVIEWER_HARNESS_HASH__,
     request: {
       maxOutputTokens: model.request.maxOutputTokens,
       temperature: model.request.temperature,

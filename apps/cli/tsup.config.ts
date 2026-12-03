@@ -10,6 +10,7 @@ import { reviewerFingerprints } from '../../tools/reviewer-eval/fingerprints.mjs
 const { version } = JSON.parse(
   readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
 ) as { version: string };
+const { corpusHash, harnessHash } = reviewerFingerprints();
 
 /**
  * The CLI distribution bundle (2.L, [ADR-0051](../../docs/decisions/0051-cli-distribution-thin-bundle-private-engine.md)).
@@ -108,7 +109,8 @@ export default defineConfig({
   define: {
     __RELAVIUM_CLI_VERSION__: JSON.stringify(version),
     __RELAVIUM_CLI_NATIVE_PACKAGED__: 'true',
-    __RELAVIUM_REVIEWER_FINGERPRINTS__: JSON.stringify(reviewerFingerprints()),
+    __RELAVIUM_REVIEWER_CORPUS_HASH__: JSON.stringify(corpusHash),
+    __RELAVIUM_REVIEWER_HARNESS_HASH__: JSON.stringify(harnessHash),
   },
   // The inlined `@relavium/db` resolves its drizzle migrations via `new URL('../drizzle', import.meta.url)`,
   // which — once bundled — points beside THIS bundle, not the db package. So ship the migration set alongside

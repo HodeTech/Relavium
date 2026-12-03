@@ -1175,7 +1175,10 @@ config.esbuildOptions?.(options, { format: 'esm' });
 process.stdout.write(JSON.stringify({
   sourcemap: config.sourcemap,
   options,
-  fingerprints: JSON.parse(config.define.__RELAVIUM_REVIEWER_FINGERPRINTS__),
+  fingerprints: {
+    corpusHash: JSON.parse(config.define.__RELAVIUM_REVIEWER_CORPUS_HASH__),
+    harnessHash: JSON.parse(config.define.__RELAVIUM_REVIEWER_HARNESS_HASH__),
+  },
 }));`;
     const result = spawnSync(process.execPath, ['--input-type=module', '--eval', script], {
       env,
