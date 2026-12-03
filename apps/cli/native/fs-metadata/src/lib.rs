@@ -23,6 +23,8 @@ mod linux;
 mod linux_overlay_inspection;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod macos_managed_admission;
 #[allow(dead_code)]
 mod profile_api;
 #[allow(dead_code)]

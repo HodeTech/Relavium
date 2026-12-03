@@ -68,6 +68,9 @@ interface NativeMetadataProtocol {
   protocolVersion(): unknown;
   linuxOverlayEntryHasNoAttributes?: (fd: number) => unknown;
   linuxOverlayBookkeepingAttributesSupported?: (fd: number, role: number) => unknown;
+  openMacosManagedAdmission?: (request: MacosManagedAdmissionRequest) => Promise<unknown>;
+  recheckMacosManagedAdmission?: (handle: unknown) => unknown;
+  releaseMacosManagedAdmission?: (handle: unknown) => unknown;
   syncPrivateUndoDescriptor?(fd: number, path: string, flush?: boolean): Promise<unknown>;
   syncPermissionStateNow?(fd: number, path: string, flush: boolean): void;
 }
@@ -193,6 +196,67 @@ export async function loadLinuxOverlayInspection(): Promise<LinuxOverlayInspecti
     entry: (fd) => entry.call(addon, fd) === true,
     bookkeeping: (fd, role) => bookkeeping.call(addon, fd, linuxBookkeepingRole[role]) === true,
   };
+}
+
+export interface MacosManagedAdmissionRequest {
+  readonly imagePath: string;
+  readonly mountPath: string;
+  readonly mountedDevice: string;
+  readonly imageIdentity: string;
+  readonly mountIdentity: string;
+  readonly checkout: string;
+  readonly view: string;
+  readonly protectedPaths: readonly string[];
+}
+
+export interface MacosManagedAdmission {
+  recheck(): boolean;
+  release(): void;
+}
+
+/** Open only after the host has checked the owned image and the OS attachment. */
+export async function openMacosManagedAdmission(
+  request: MacosManagedAdmissionRequest,
+): Promise<MacosManagedAdmission | undefined> {
+  if (process.platform !== 'darwin') return undefined;
+  const unavailable = () => new HostDeniedError('managed macOS project admission is unavailable');
+  try {
+    const addon = await loadNativeMetadataProtocol();
+    const open = addon.openMacosManagedAdmission;
+    const recheck = addon.recheckMacosManagedAdmission;
+    const release = addon.releaseMacosManagedAdmission;
+    if (
+      typeof open !== 'function' ||
+      typeof recheck !== 'function' ||
+      typeof release !== 'function'
+    )
+      return undefined;
+    const handle = await open.call(addon, request);
+    let released = false;
+    let valid = true;
+    return {
+      recheck() {
+        if (released || !valid) return false;
+        try {
+          valid = recheck.call(addon, handle) === true;
+        } catch {
+          valid = false;
+        }
+        return valid;
+      },
+      release() {
+        if (released) return;
+        try {
+          if (release.call(addon, handle) !== true) throw unavailable();
+          released = true;
+        } catch {
+          throw unavailable();
+        }
+      },
+    };
+  } catch {
+    throw unavailable();
+  }
 }
 
 /** Host-private opaque handles; callers own every returned native promise until it settles. */

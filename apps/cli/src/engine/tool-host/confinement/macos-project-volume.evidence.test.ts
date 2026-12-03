@@ -25,6 +25,10 @@ import { expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { createNodeFsCapability } from '../fs.js';
+import {
+  openMacosManagedAdmission,
+  type MacosManagedAdmissionRequest,
+} from '../fs-native-metadata.js';
 import { exerciseManagedDispatch } from './macos-managed-dispatch.test-support.js';
 
 // Fixed, disposable workload. This profile and fixture never receive a user command or path.
@@ -317,6 +321,45 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         await mkdir(view, { mode: 0o700 });
         run('/bin/cp', ['-c', join(checkout, 'input.txt'), join(view, 'input.txt')]);
         expect((await lstat(view, { bigint: true })).dev).toBe(mountRoot.dev);
+        const missingConfig = join(home, 'config.json');
+        const nativeRequest: MacosManagedAdmissionRequest = {
+          imagePath: image,
+          mountPath: mountpoint,
+          mountedDevice: `/dev/${attached.facts.DeviceIdentifier}`,
+          imageIdentity: backing,
+          mountIdentity: identity(mountRoot),
+          checkout: 'checkout',
+          view: 'view',
+          protectedPaths: [home, missingConfig],
+        };
+        const expectNativeRefusal = async (request: MacosManagedAdmissionRequest) => {
+          // Release even if an unexpected success would fail the assertion.
+          const unexpected = await openMacosManagedAdmission(request);
+          unexpected?.release();
+        };
+        for (const request of [
+          { ...nativeRequest, mountIdentity: '0:0:0' },
+          { ...nativeRequest, imageIdentity: '0:0:0' },
+          { ...nativeRequest, protectedPaths: [join(view, 'missing')] },
+          { ...nativeRequest, view: 'checkout' },
+        ]) {
+          await expect(expectNativeRefusal(request)).rejects.toThrow(
+            'managed macOS project admission is unavailable',
+          );
+        }
+        const invalidated = await openMacosManagedAdmission(nativeRequest);
+        if (invalidated === undefined)
+          throw new Error('The native admission adapter is unavailable.');
+        try {
+          expect(invalidated.recheck()).toBe(true);
+          await writeFile(missingConfig, '{}\n', { flag: 'wx', mode: 0o600 });
+          expect(invalidated.recheck()).toBe(false);
+          await rm(missingConfig);
+          expect(invalidated.recheck()).toBe(false);
+        } finally {
+          invalidated.release();
+        }
+        expect(invalidated.recheck()).toBe(false);
         const pin = async (path: string, directory: boolean) => {
           const handle = await open(
             path,
@@ -426,42 +469,50 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           await assertPreparedView();
           expect(admit()).toEqual({ entries: 1, bytes: fixtureInput.length });
           await recheckAttachment();
-          managedDispatch = await exerciseManagedDispatch({
-            checkout,
-            checkoutHandle,
-            view,
-            viewHandle,
-            home,
-            device: mountRoot.dev,
-            expectedInput: fixtureInput,
-            signal,
-            verifyImage: () => {
-              expect(identity(fstatSync(imageHandle.fd, { bigint: true }))).toBe(backing);
-              expect(identity(lstatSync(image, { bigint: true }))).toBe(backing);
-              expect(identity(fstatSync(mountHandle.fd, { bigint: true }))).toBe(
-                identity(mountRoot),
-              );
-              expect(identity(lstatSync(mountpoint, { bigint: true }))).toBe(identity(mountRoot));
-            },
-            verifyInputs: (entries) => {
-              expect(admit()).toMatchObject({ entries });
-            },
-            verifyOutputMetadata: (fd) => {
-              expect(inspectInputs(host.fd, ['check-output'], fd)).toEqual({ ordinary: true });
-            },
-            addTestAttribute: (path) => {
-              run('/usr/bin/xattr', ['-w', 'user.relavium-fixture', 'ordinary test', path]);
-            },
-            verifySignature: (path, identifier) => {
-              run('/usr/bin/codesign', [
-                '--verify',
-                '--strict',
-                '--test-requirement',
-                `=anchor apple and identifier "${identifier}"`,
-                path,
-              ]);
-            },
-          });
+          const native = await openMacosManagedAdmission(nativeRequest);
+          if (native === undefined) throw new Error('The native admission adapter is unavailable.');
+          try {
+            await recheckAttachment();
+            managedDispatch = await exerciseManagedDispatch({
+              checkout,
+              checkoutHandle,
+              view,
+              viewHandle,
+              home,
+              device: mountRoot.dev,
+              expectedInput: fixtureInput,
+              signal,
+              verifyImage: () => {
+                expect(native.recheck()).toBe(true);
+                expect(identity(fstatSync(imageHandle.fd, { bigint: true }))).toBe(backing);
+                expect(identity(lstatSync(image, { bigint: true }))).toBe(backing);
+                expect(identity(fstatSync(mountHandle.fd, { bigint: true }))).toBe(
+                  identity(mountRoot),
+                );
+                expect(identity(lstatSync(mountpoint, { bigint: true }))).toBe(identity(mountRoot));
+              },
+              verifyInputs: (entries) => {
+                expect(admit()).toMatchObject({ entries });
+              },
+              verifyOutputMetadata: (fd) => {
+                expect(inspectInputs(host.fd, ['check-output'], fd)).toEqual({ ordinary: true });
+              },
+              addTestAttribute: (path) => {
+                run('/usr/bin/xattr', ['-w', 'user.relavium-fixture', 'ordinary test', path]);
+              },
+              verifySignature: (path, identifier) => {
+                run('/usr/bin/codesign', [
+                  '--verify',
+                  '--strict',
+                  '--test-requirement',
+                  `=anchor apple and identifier "${identifier}"`,
+                  path,
+                ]);
+              },
+            });
+          } finally {
+            native.release();
+          }
           expect(admit()).toEqual({ entries: 1, bytes: fixtureInput.length });
           refuseAdmission('filesystem-separation', viewHandle.fd);
 
