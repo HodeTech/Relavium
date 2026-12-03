@@ -754,7 +754,7 @@ The platform criteria below govern activation under [ADR-0168](../../../decision
 12. **A12** The status line has no confinement part (a test); `status-line.test.ts` and `chat-status-line.test.ts` are unchanged.
 13. **A13** A verified confined result preserves the exit code and output cap (P07, P08). The attempt shares its configured timeout across preparation, execution and publication. A verified non-zero result adds the fixed trailer of §2.7. For unconfirmed publication use the [workspace outcome contract](../../../reference/cli/command-permissions.md#confinement-in-auto-and-the-escalation-card).
 14. **A14** No render path spawns; `peek()` does no work.
-15. **A15** The diff adds no npm dependency, no lockfile line, only the native adapter inspection and its tests under ADR-0163, with no new Cargo dependency.
+15. **A15** The diff adds no npm dependency, no lockfile line, only the native adapter inspection and its tests under ADR-0163, with no new Cargo dependency. The [ADR-0178](../../../decisions/0178-managed-macos-admission-retains-native-descriptors.md) follow-up also permits the defined Darwin admission operations and their tests in the existing adapter.
 16. **A16** On Windows no wrapper is searched or spawned and every surface says `unavailable` with its reason; the runbook rows exist.
 17. **A17** The CI job exists, runs the corpora on the gate legs, uploads the results and is advisory; the fake-provider tests run in `ci-work`.
 18. **A18** The documents of §10 are updated and agree with the code; the rigor round has no blocker, high or medium finding; the security sitting is recorded.
