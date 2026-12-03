@@ -1745,6 +1745,23 @@ lookup for it. `--no-alt-screen`, `--no-mouse` and `--color` are accepted and in
 Instructions, rules and skills follow [the headless admission and flag contract](instruction-files.md#8-headless-and-the-flags).
 Their notices go to stderr. Quiet mode retains safety notices such as a skipped source that needs approval.
 
+**Proposed: `--mode` for a one-shot run — MVP-5 unit 9** ([ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), Accepted 2026-12-03; D103). `relavium chat -p "<prompt>" --mode auto`
+runs the one turn in `auto`: every granted tool is advertised, a command or edit runs without a card, and every hard stop is refused
+with the existing *unavailable* text, naming the stop, which returns to the model. `ask_user` and the Notes tools stay hidden and MCP stays off, as in every print run.
+`--mode` takes `ask` (the default) or `auto` and is accepted only with `-p`. `--accept-auto-risks <version>` acknowledges the text of `auto`'s risks for that one run (for automation with no operator at a terminal), is valid only with `-p --mode auto`, writes nothing, and the run prints `auto risks (version <N>) accepted for this run by --accept-auto-risks.` The policy is
+[command-permissions.md](command-permissions.md#auto-without-a-person)'s.
+
+| Invocation fault | Diagnostic (exit `2`) |
+|------------------|-------------------------|
+| `--mode` without `-p` | `chat: --mode is only for one-shot runs (-p).` |
+| `--mode` with a value other than `ask` or `auto` | Parser diagnostic |
+| `--mode auto` without the operator's current acceptance of `auto`'s risks and without `--accept-auto-risks` | `chat: --mode auto needs your acceptance: run relavium, open /mode and choose auto, or pass --accept-auto-risks <N> for this run.` |
+| `--accept-auto-risks` without `-p` or without `--mode auto` | `chat: --accept-auto-risks is only for a one-shot run with --mode auto.` |
+| `--accept-auto-risks <n>` where `<n>` is not this build's version | `chat: auto's risks are version <current>; read them below and pass --accept-auto-risks <current> to accept them for this run.` followed by the text of [the acceptance](command-permissions.md#the-acceptance) |
+
+Admission happens before a session starts: a refused run starts no session, connects no MCP server, sends no provider request and
+writes nothing. A print run never writes the acceptance.
+
 In text mode, stdout contains the final assistant reply with one trailing newline after a successful turn. The driver waits
 for completion, strips terminal controls and prints the reply once as plain text. Drafts before tool calls, tool results and
 reasoning tokens never appear on stdout. A successful turn with no final text leaves stdout empty and writes
@@ -1825,9 +1842,11 @@ command, no flag and no status segment**; no flag, environment variable, reposit
 | `/cost` | its own `Reviewer` line (the calls the reviewer made, priced like any other) |
 | a tool line | the suffix `· reviewed` on a command it let run without a card (while the call is in flight `· reviewing`, proposed — OD-U9-11) |
 | the transcript | two notices: at session start while the reviewer is `on` (`Reviewer is on: a second model may approve unfamiliar commands without asking. It can be wrong · /permissions`, where confinement is unavailable the text reads `… It can be wrong. They run unconfined here · /permissions`) and on the first command it approved in a session (`A command ran without asking because the reviewer approved it. The reviewer can be wrong · /permissions`); the closed set is [chat-session.md §3](chat-session.md#3-notice-lines-a-closed-set) |
-| a command card | `Asked because: the reviewer was not sure` when it declined to decide |
+| a command card | `Asked because: <the stop's words> · the reviewer was not sure` when it declined to decide |
 
 `-p` runs in `ask`, so the reviewer never acts there; the plain and `--json` drivers show none of this and `agent run` builds no reviewer.
+
+**Proposed changes — MVP-5 unit 9** ([ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), Accepted 2026-12-03; D103). After unit 9 the reviewer answers only the reviewable hard stops of an interactive `auto` chat (`stop_remote`, `stop_outside`, `stop_discard`); a C2 command in `auto` runs without a card. `/permissions` says `It can be wrong.` and how to turn it off while it is `on`, and gains one line for `auto` itself: `auto: risks accepted` or `auto: risks not accepted · /mode`. `/mode` replaces the reviewer clause and the risk rows with those of [chat-session.md](chat-session.md#4-the-mode-text-when-os-confinement-is-active)'s unit 9 block, and choosing `auto` before its risks are accepted opens the `Risks` step ([command-permissions.md](command-permissions.md#the-acceptance)). `/settings` gains the `auto mode risks` row (its action withdraws the acceptance) and the `command time limit` row. `-p --mode auto` runs with no reviewer ([above](#one-shot--p---print)).
 
 ### Descriptors, manifest and machine output
 

@@ -35,6 +35,8 @@ default. Validate every supplied value before resolving: a shadowed workspace
 `accept-edits` or `auto` is still a strict-config error. Diagnostics name the file and key, never echo
 arbitrary rejected values. Repository files cannot set the hint key.
 
+*Proposed, MVP-5 unit 9 (D103, [ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)):* `default_mode = "auto"` takes effect only while `[preferences].auto_risks_accepted` holds the current version of `auto`'s disclosure; otherwise the chat starts in `ask` with one notice and is not refused ([command-permissions.md](../cli/command-permissions.md#the-acceptance)). `relavium chat -p … --mode auto` is the one flag that selects `auto`, and it needs the same acceptance.
+
 For interactive invocations, read and admit a live startup-auto authority
 before model/tool work. Old, pending and replacement hosts share its revocation
 state. Clear, reseat and resume resolve the current preference at the session
@@ -747,6 +749,8 @@ The one exception is a **lower-only** token budget, below.
 | `prompt_cache_ttl` | string | `"5m"` | `"5m"`, `"1h"` | The cache lifetime requested through `LlmRequest.cache.ttl`. **`"1h"` is accepted and stored but is treated as `"5m"`** (a one-hour lifetime is never sent) **until the catalog states a one-hour cache-write rate** (ADR-0150, OD-C1, OD-C2). Inert when `prompt_cache` is `"off"` and on an adapter that ignores the hint. A cache write is priced from the catalog's per-tier cache-write rates, which ADR-0150 requires to be fixed before the first cache request is sent. | U1 |
 | `confinement` | string | `"auto"` | `"auto"`, `"off"` | `"auto"`: run commands inside OS confinement on a qualified and available macOS or Linux host. Other hosts retain the existing command approval policy and show the reason. `"off"`: never. It can only narrow what a command may do; a repository file cannot set it and the model cannot toggle it. Windows reports "unavailable" with a reason. | U8 |
 | `verify_scripts` | array of strings | `["test", "lint", "typecheck", "type-check", "check", "build"]` | at most 32† entries; each matches `^[A-Za-z0-9][A-Za-z0-9:_.-]{0,63}$`†; a duplicate is rejected; `[]` is valid (`proposed — OD-CFG2`) | The script names the command classifier treats as verification (class C1) in `pnpm run <name>`, `npm run <name>`, `yarn run <name>` and `bun run <name>`. An exact match: no prefix, no glob, no case folding. A name outside the list is class C2 (it asks). | U2 |
+| `auto_risks_accepted` | integer | absent | an integer ≥ 1; absent, malformed or lower than the current version means not accepted | The version of `auto`'s risk disclosure that the operator accepted ([ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), Accepted 2026-12-03; D103). Without the current version no route enters `auto`. Written only by the `/mode` acceptance and removed only by the `/settings` withdrawal, through the global writer with its rewrite disclosure; never by a flag, an environment variable, a repository file, a tool or a model; a print run never writes it. The rules and the text are [command-permissions.md](../cli/command-permissions.md#the-acceptance)'s | U9 |
+| `command_timeout_seconds` | integer | `120` | 10 to 600† | The time limit of a chat's `run_command` and `!` (ADR-0174 §7, Accepted 2026-12-03). A command that reaches it is stopped and its result, with `[host: the command did not finish within <N> s and was stopped]`, returns to the model; it is never retried. It covers the whole chat session, including `chat --agent`, because the process capability belongs to the session; `agent run`, workflows and other surfaces keep 30 s and 120 s | U9 |
 
 ### `[instructions]`
 
@@ -816,10 +820,12 @@ its answer can do are the ADR's and the unit plan's, not this page's. **The revi
 
 | Key | Type | Default | Accepted values or bounds | Effect | Unit |
 |---|---|---|---|---|---|
-| `mode` | string | `"off"` | `"off"`, `"shadow"`, `"on"` | `"off"`: the reviewer never runs and no call is made. `"shadow"`: the call is made and its answer is only **recorded** (`shadow_approve` or `shadow_abstain` in the decision record); the card appears exactly as without a reviewer, and the call is also made where confinement is active, so a contributor can measure it there. `"on"`: an `approve` lets one eligible command run without a card, once, never remembered, exactly as an unconfined `auto` command runs today; every other consulted outcome (an abstain, a timeout, an error, a budget refusal) shows the card with the one code `reviewer_abstained`; a call that is **not made** (the cap reached, the failure breaker tripped, a pause for the turn, the gate saying no) is a skip, and the card shows its usual reason. `shadow` is a value the drafting pass added to the maintainer's ruling and the maintainer may strike (`proposed — OD-CFG6`; [Awaiting the maintainer](../../roadmap/phases/mvp-5.md#awaiting-the-maintainer)). | U9 |
+| `mode` | string | `"off"` | `"off"`, `"shadow"`, `"on"` | *(The D101 form; unit 9's changes are in the paragraph under this table: the domain becomes the reviewable hard stops, and a budget refusal is a skip.)* `"off"`: the reviewer never runs and no call is made. `"shadow"`: the call is made and its answer is only **recorded** (`shadow_approve` or `shadow_abstain` in the decision record); the card appears exactly as without a reviewer, and the call is also made where confinement is active, so a contributor can measure it there. `"on"`: an `approve` lets one eligible command run without a card, once, never remembered, exactly as an unconfined `auto` command runs today; every other consulted outcome (an abstain, a timeout, an error, a budget refusal) shows the card with the one code `reviewer_abstained`; a call that is **not made** (the cap reached, the failure breaker tripped, a pause for the turn, the gate saying no) is a skip, and the card shows its usual reason. `shadow` is a value the drafting pass added to the maintainer's ruling and the maintainer may strike (`proposed — OD-CFG6`; [Awaiting the maintainer](../../roadmap/phases/mvp-5.md#awaiting-the-maintainer)). | U9 |
 | `model` | string | `"session"` | `"session"`, or a catalog model id | `"session"`: the model the session is bound to at call time (it moves with a `/models` reseat) and that session's provider key. An id is the model to call instead; it is checked **when the session is built and at every reseat**, not at parse time (the parse stays pure): it must exist in the catalog, be a chat model, have a price row, belong to **the session's provider**, and the provider must have a key (ADR-0158 §9). A failure leaves the reviewer unavailable for the session with a closed reason: it makes no call, the card appears as without a reviewer, and `/doctor` and `/permissions` say why (`proposed — OD-CFG7`). A reviewer on a different provider would be a new egress and is not offered. | U9 |
 | `timeout_ms` | integer | `8000` | 2,000 to 30,000† | The deadline of one reviewer call. Reaching it is an abstain (`timeout`), never an approval. | U9 |
-| `max_calls_per_session` | integer | `200` | 1 to 1,000† | Calls one session may make. A command that would be the next call is not sent: that is a skip, not an abstain, and the card appears with its usual reason. The cap is a drafting-pass addition (`proposed — OD-CFG6`; [Awaiting the maintainer](../../roadmap/phases/mvp-5.md#awaiting-the-maintainer)). | U9 |
+| `max_calls_per_session` | integer | `50` (200 before D103) | 1 to 1,000† | Calls one session may make. A command that would be the next call is not sent: that is a skip, not an abstain, and the card appears with its usual reason. The cap is a drafting-pass addition (`proposed — OD-CFG6`; [Awaiting the maintainer](../../roadmap/phases/mvp-5.md#awaiting-the-maintainer)). | U9 |
+
+**Proposed changes — MVP-5 unit 9 (D103; [ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) and [ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md), both Proposed).** After unit 9 a C2 command in `auto` runs without a card, so the domain described above no longer exists: the reviewer is consulted only for the reviewable hard stops (`stop_remote`, `stop_outside`, `stop_discard`) of an interactive `auto` chat whose acceptance is current, and never in `-p --mode auto`. With `model = "session"` it is available only when the session's model and provider were chosen by operator-owned layers (`model_not_operator` otherwise); a model whose reasoning cannot be disabled is unavailable (`reasoning_required`). A budget refusal is a skip, not an abstain. The schema carries no `.default()`: absent keys take their defaults in code.
 
 **What turning it on changes in a request.** The reviewer call is its own request, made by the session itself through an accounted
 engine entry on the session's provider key (a key never enters a prompt); its usage is ordinary session spend (an ordinary `cost:updated`, counted against the session's budget caps) and is tagged in the host's in-memory tally for `/cost`; there is no event field and no column. `mode = "off"` is also the kill switch: it restores the behaviour before the unit with no release (a test).
@@ -834,6 +840,8 @@ prompt_cache = "auto"
 prompt_cache_ttl = "5m"
 confinement = "auto"
 verify_scripts = ["test", "lint", "typecheck", "type-check", "check", "build"]
+command_timeout_seconds = 120     # unit 9 (D103, proposed)
+# auto_risks_accepted is absent by default and is written only by the /mode acceptance (unit 9, D103, proposed)
 
 [instructions]
 enabled = true
@@ -864,7 +872,7 @@ max_store_mb = 1024
 mode = "off"
 model = "session"
 timeout_ms = 8000
-max_calls_per_session = 200
+max_calls_per_session = 50
 ```
 
 ```toml
@@ -949,3 +957,7 @@ ones that need the maintainer are also in [Awaiting the maintainer](../../roadma
    reject the values just outside; an absent table behaves as `mode = "off"` and a session with `off` makes **no** reviewer
    request (a wire-level assertion on the scripted provider, not a mock call count); a model id the catalog or the key store
    lacks leaves the reviewer unavailable and the card appears (never an approval).
+7. *(Unit 9, D103, proposed.)* `[preferences].auto_risks_accepted` and `command_timeout_seconds` in a project or workspace
+   file fail the strict parse; `auto_risks_accepted` accepts an integer ≥ 1 and refuses `0`, a negative number, a float and a
+   string; `command_timeout_seconds` accepts 10 and 600 and refuses 9 and 601; an older `auto_risks_accepted` reads as not
+   accepted.

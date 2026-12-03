@@ -521,6 +521,8 @@ owns the metadata refusal and independent evidence requirements.
 
 ### 3.8 The `auto` policy and per-attempt disposition
 
+> **D103 note, 2026-12-03.** When [unit 9](unit-9-reviewer.md) lands, `auto` no longer asks about commands, so the rows below that produce a card, the escalation card, the toolchain offer and the reactive offer end in `auto`, together with their codes (`escalation`, `auto_no_confinement`, `auto_unverified_toolchain`); only a verify command (C1) runs confined there, where a profile is active, and a failed confined run returns to the model ([ADR-0174](../../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) §1, OD-U9-39). The provider, detection, wrapper and qualification work of this unit are unchanged.
+
 `modeDecision`'s `auto` arm gains one branch, after the protected-path check and before `askAboutCommand`. `ask`, `accept-edits` and `plan` are unchanged (their cards issue a release on approval; their behaviour is exactly today's).
 
 | Mode | Class (unit 2) | Confinement active | Not active (unavailable or off) |

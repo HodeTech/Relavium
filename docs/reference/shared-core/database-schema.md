@@ -1622,7 +1622,7 @@ Postgres counterpart is designed.
 | `answer` | TEXT | NOT NULL — `CHECK` in (`approve`, `reject`) |
 | `denial_class` | TEXT | NULL — `CHECK` null or in (`user`, `mode`, `unavailable`): the three classes of [ADR-0117](../../decisions/0117-a-denied-tool-call-returns-to-the-model.md). Cross-column `CHECK`: present **iff** `answer = 'reject'` |
 | `latency_ms` | INTEGER | NULL — milliseconds from card shown to answered; **`NULL` when no card was shown** (a mode's own rule, a headless refusal), which is what makes a card countable; otherwise a safe non-negative integer |
-| `reviewer` | TEXT | NULL — **created with the table by unit 2's migration** (nothing writes it until unit 9). `CHECK` null or in (`approve`, `abstain`, `timeout`, `error`, `shadow_approve`, `shadow_abstain`): the outcome of the optional reviewer for this decision; null when it was not consulted. Cross-column validity (store boundary, not `CHECK`): non-null only when `action_class = 'process'`, `command_class = 'C2'` and `mode = 'auto'`; `reviewer = 'approve'` iff `scope = 'reviewer_pass'`. Never a prompt, reasoning text or command text |
+| `reviewer` | TEXT | NULL — **created with the table by unit 2's migration** (nothing writes it until unit 9). `CHECK` null or in (`approve`, `abstain`, `timeout`, `error`, `shadow_approve`, `shadow_abstain`): the outcome of the optional reviewer for this decision; null when it was not consulted. Cross-column validity (store boundary, not `CHECK`): non-null only when `action_class = 'process'`, `command_class = 'C2'` and `mode = 'auto'` (*proposed, unit 9, D103: `command_class` of any value, since the reviewer answers the reviewable hard stops of every class*); `reviewer = 'approve'` iff `scope = 'reviewer_pass'`; no `denial_class` on a `reviewer_pass` row. Never a prompt, reasoning text or command text |
 
 ```sql
 CREATE INDEX idx_approval_decisions_session ON approval_decisions (session_id, id DESC);
@@ -1639,10 +1639,10 @@ without a table rebuild):
 | `once` | one call, one answer; also the scope of every `reject` | any class |
 | `session` | an exact-argv approval kept for the session | `process` |
 | `kind` | a session grant for a *kind* of command (the verify kind) | `process`, `command_class = 'C1'` |
-| `remember` | a project-remembered command grant | `process` |
+| `remember` | a project-remembered command grant (*no writer after unit 9 if the maintainer retires Remember, OD-U9-38; old rows stay readable*) | `process` |
 | `tool_always` | a tool-level always grant (`Ctrl+G` on the tool), withdrawable from `/permissions` | any class |
 | `auto_pass` | approved by a rule of the mode (or of OS confinement) with no card shown | any class; the `mode` column says which rule |
-| `reviewer_pass` | *(written by unit 9)* approved by the reviewer with no card shown; not remembered, creates no grant | `process`, `command_class = 'C2'`, `mode = 'auto'`, `reviewer = 'approve'` |
+| `reviewer_pass` | *(written by unit 9)* approved by the reviewer with no card shown; not remembered, creates no grant | `process`, `mode = 'auto'`, `reviewer = 'approve'`; `command_class = 'C2'` before D103, any class with a reviewable hard stop after it ([ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md), Accepted 2026-12-03) |
 
 `command_class` meanings (C0 free, C1 session-grantable verify, F file-structure command shown but still asked, C2 default,
 C3 carrier, network, privilege, destructive or install) are owned by ADR-0154 and

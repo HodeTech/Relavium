@@ -275,3 +275,5 @@ The session contract's pin list is the canonical one (capture once, never persis
 > **Implementation clarification (2026-11-30).** The idempotence test in §7 applies when the
 > already-sanitised text fits the input limit. Escapes can expand the result beyond that limit.
 > Apply the input cap before scanning raw text and sanitise each source once before framing.
+
+> **Amended 2026-12-03 by [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (D103).** The mode sentence the model reads in `auto` changes to the one ADR-0174 §4 gives, and the built-in agent's changed prompt enters the recognition list so an older session still reads as built-in. This takes effect when unit 9 ships.

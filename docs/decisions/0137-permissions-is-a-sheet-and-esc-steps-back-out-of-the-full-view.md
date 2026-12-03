@@ -335,3 +335,5 @@ The notes of 2026-11-22 ("the chat's `/permissions` stays the docked sheet") and
 - **§5, the legend grammar** is the language of every surface ([ADR-0145](0145-the-cli-has-one-surface-language.md) §3), and the withdrawal's second step shows `(wait)` on `Enter withdraw` while the dwell runs.
 
 > **Amended 2026-11-30 by [ADR-0154](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md).** ADR-0154 extends the permissions popup with verify kinds, tool-level session grants and content-free recent decisions. The existing guarded withdrawal flow also applies to withdrawable kind and tool rows.
+
+> **Amended 2026-12-03 by [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (D103, OD-U9-38).** The `/permissions` sheet's Remembered section retires with the remembered grants, and the sheet gains one line, `auto: risks accepted (version N)` or `auto: risks not accepted · /mode`. This takes effect when unit 9 ships.

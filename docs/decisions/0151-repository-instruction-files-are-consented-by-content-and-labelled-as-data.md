@@ -329,3 +329,5 @@ Measurable pins (each a test that fails without the rule; the mutation of the ru
 Unit 3 passed local acceptance on `development` at `928a79f5`. The
 [acceptance record](../roadmap/phases/mvp-5/implementation-log.md#u3-local-acceptance)
 records the review dispositions, terminal timings, verification gate and remaining platform evidence.
+
+> **Amended 2026-12-03 by [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (D103).** In `auto` a nested instruction source that needs consent does not stall the turn: it is not loaded, one notice names it, and the consent sheet opens after the turn. The sheet at chat open is unchanged. This takes effect when unit 9 ships.

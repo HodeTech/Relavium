@@ -1,296 +1,377 @@
 # ADR-0158: A second model may approve what `auto` would ask, and can never refuse or grant
 
-> **Draft.** The maintainer accepts; nothing downstream starts until Accepted.
+> **Accepted 2026-12-03** with [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), after an independent review whose verified findings are folded in. Nothing here is built, run or measured.
 
-- **Status**: Proposed — 2026-11-29, amended in place on 2026-11-30 for D101 (a Proposed draft, so no dated note is owed inside it). Records the maintainer's ruling **D96** of 2026-11-29: a **reviewer** (an optional second model that may approve one class of command that `auto` would otherwise ask about) is built as MVP-5 unit 9, **opt-in and off by default**. The ruling went **against the drafting pass's recommendation**, which was to build nothing yet and to run the idea first in a *shadow* mode whose counts the maintainer would read (§1); the published evidence for such reviewers is weak and was not reproduced. **D101 (2026-11-30):** the maintainer ruled to leave the reviewer's domain exactly as drafted (it is **not** narrowed to exclude commands that run project code, such as `git commit`, `git add`, `make` and package scripts) and to spend the effort on making the reviewer more **accurate, faster and safer** (§§3 to 6, 10 and 12) and on **telling the person about the risk** (§16 and the page *What `auto` can still get wrong* in [command-permissions.md](../reference/cli/command-permissions.md)). Choices the drafting pass added and the maintainer has not ruled on are marked *(drafting-pass addition)* and listed in the *Awaiting the maintainer* table of [mvp-5.md](../roadmap/phases/mvp-5.md): the `shadow` value and its concurrency, the call cap, the write-epoch rule, the per-turn pauses, the failure breaker, the closed exclusions of §3 and the D101 improvements (the closed facts, the state rule, the evaluation and promotion rule). **Where the reviewer can act is exactly where the question would otherwise be shown** (§3): where OS confinement is unavailable, off or too broad for the workspace; there a reviewer approval is the only layer between an unfamiliar command and its execution, and this ADR says so (§1, Consequences). Nothing here was built, run or measured: every number is a target. D64 tier: **rigor** with a separate security sitting (an approval path, a model prompt and its inputs, an output parser, a new egress of the person's words to a provider, a cost path). Built, if accepted, in [MVP-5 unit 9](../roadmap/phases/mvp-5/unit-9-reviewer.md) (plan: [mvp-5.md](../roadmap/phases/mvp-5.md)).
-- **Date**: 2026-11-29
-- **Decides**: what the reviewer is and is not; the exact class it may act on and the closed list of everything it may never touch; the ordered conditions under which it is consulted; what it receives and what it never receives; the authored prompt `reviewer-prompt-v1` and where it lives; the closed output grammar and the parser; the fail-to-human rule for every failure mode; the no-oracle rule; what an approval does and does not do; `shadow`; the operator-only `[reviewer]` setting, how its model is chosen and validated; **the grounded-intent rule and the closed host facts it is given (D101)**; **the state that survives a reseat and a resume**; cost, latency and attribution, **with performance targets**; where it sits in the code; where it is shown and **what the person is told about the risk**; how Relavium measures it **and when a model and prompt pair may be called evaluated**; the threat table; and the security floor S16.
-- **Amends**: [ADR-0154](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md), exactly this and nothing else. Both ADRs are Proposed drafts of the same pass, and ADR-0154 is written with the reviewer's rows already in it (its §9 says the reviewer is built in unit 9 and fixes the five principles); this line is the exact list of those rows, and the dated note owed in ADR-0154 when this ADR is accepted records it (the old body is not edited): **§9**'s five principles I-1 to I-5 **stand word for word and bind this ADR** (§1). **§4, the matrix**: two rows, *C2, no grant, reviewer `on`* and *stale remembered C2, reviewer `on`* (a stale grant counts as nothing approved), both already written into ADR-0154's draft; the `auto` cell of each reads "card" without a reviewer and becomes "card, or runs when the reviewer approves (opt-in; this ADR)"; every other cell, and the whole `auto` + confinement column, is unchanged. **§6, the closed reasons**: one new code, `reviewer_abstained` (`the reviewer was not sure`), ranked directly after `escalation` and ahead of every `auto_*` code and of `auto_no_confinement` (ADR-0154 §6 owns the rank, [command-permissions.md](../reference/cli/command-permissions.md) the texts and conditions: the reviewer's own fact is the most specific reason a card appears); it is the code of **every** consulted outcome that did not approve (§7). **§7, the decision record**: one nullable column, `reviewer`, with a closed vocabulary, and one value of `scope`, `reviewer_pass`; **both are created with the table by unit 2** (the drafting pass's resolution of 2026-11-29, which closes OD-U9-6: unit 9 needs no migration and no table rebuild; proposed, awaiting the maintainer), and unit 9 is the only writer; nothing else in the table changes. **§10**: two counting queries are added (§12). **§11**: S16 is added. [ADR-0118](0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) is **not amended**: the allowlist, the grants and the card's answers are untouched, and the reviewer creates none of them.
-- **Related**: [ADR-0062](0062-context-compaction-and-cli-history-commands.md) (the precedent for a second model call made by the session itself), [ADR-0081](0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md) (the branded authored prompt this reviewer uses), [ADR-0070](0070-durable-per-model-session-cost-attribution.md) (every session spend is an emitted `cost:updated`), [ADR-0050](0050-cli-history-db-at-rest-posture.md) and [ADR-0095](0095-what-an-agent-session-remembers-across-turns.md) (what may be stored), [ADR-0117](0117-a-denied-tool-call-returns-to-the-model.md), [ADR-0129](0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md) (the card, unchanged), [ADR-0138](0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md), [ADR-0147](0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md), [ADR-0033](0033-strict-config-files-amends-0023.md) and [ADR-0112](0112-chat-network-grants-and-onboarding-state-are-operator-owned.md) (operator-owned configuration); the MVP-5 set: [ADR-0149 (the labelled context region: the model-bound sanitiser)](0149-the-model-request-has-a-labelled-context-region.md), [ADR-0153 (Notes: the typed-text ring)](0153-relavium-keeps-project-and-global-notes.md), [ADR-0154 (the policy of asking in auto)](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md), [ADR-0155 (undo)](0155-file-changes-are-snapshotted-and-can-be-undone.md), [ADR-0156 (OS confinement)](0156-commands-run-confined-by-the-operating-system-where-it-can.md); [unit 2](../roadmap/phases/mvp-5/unit-2-auto-flow.md), [unit 8](../roadmap/phases/mvp-5/unit-8-os-confinement.md), [command-permissions.md](../reference/cli/command-permissions.md), [config-spec.md](../reference/contracts/config-spec.md), [database-schema.md](../reference/shared-core/database-schema.md), [security-review.md](../standards/security-review.md).
+- **Status**: Accepted — 2026-12-03 (proposed 2026-11-29; amended in place on 2026-11-30 for D101 and **rewritten in place on 2026-12-03** for D103 and [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) while it was a Proposed draft, so no dated note is owed inside it). Records the maintainer's ruling **D96** of 2026-11-29: a **reviewer**, an optional second model that may approve something `auto` would otherwise ask about, is built as MVP-5 unit 9, **opt-in and off by default**. D96 went against the drafting pass's recommendation to measure first in a `shadow` mode. **D101** (2026-11-30) kept the reviewer's domain and asked for a more accurate, faster and safer reviewer and an honest disclosure. **D103** (2026-12-03) made `auto` act on its own: after unit 9, `auto` runs every command without a card except a short list of hard stops (ADR-0174). The C2 domain this ADR first drew no longer asks, so the reviewer's domain moves to the **reviewable hard stops**. Nothing here was built, run or measured; every number is a target. D64 tier: **rigor** with a separate security sitting (an approval path, a model prompt and its inputs, an output parser, an egress of the person's words, a cost path). Built in [MVP-5 unit 9](../roadmap/phases/mvp-5/unit-9-reviewer.md).
+- **Date**: 2026-11-29 (rewritten 2026-12-03)
+- **Decides**: what the reviewer is and is not; the hard stops it may answer and everything it may never touch; the ordered conditions under which it is consulted; what it receives and never receives; the authored prompt `reviewer-prompt-v1`; the closed output grammar and the parser; fail-to-the-person for every failure; the no-oracle rule; what an approval does; `shadow`; the operator-only `[reviewer]` setting and how its model is chosen; the state it keeps; cost, latency and attribution; where it sits in the code; where it is shown and what the person is told; how it is measured; the threats; the security floor S16.
+- **Amends**: [ADR-0154](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md), with its dated note written when this ADR is accepted: §9's five principles bind this ADR, I-1, I-3, I-4 and I-5 word for word and I-2 for the floors that remain in `auto` after [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) §1 (C3's once-only rule and the saved-result rule no longer apply there); §6 gains the code `reviewer_abstained` (already in the set); §7's nullable `reviewer` column and `reviewer_pass` scope (created by unit 2) get their only writer; S16 is restated (§14), its one owner. The domain bullet of §9 and the `auto` column of §4 are amended by [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), not here. [ADR-0118](0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) is not amended.
+- **Related**: [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (the hard stops and the acceptance), [ADR-0062](0062-context-compaction-and-cli-history-commands.md) (a second model call made by the session), [ADR-0081](0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md) (the branded authored prompt), [ADR-0070](0070-durable-per-model-session-cost-attribution.md) (every session spend is a `cost:updated`), [ADR-0050](0050-cli-history-db-at-rest-posture.md) and [ADR-0095](0095-what-an-agent-session-remembers-across-turns.md) (what may be stored), [ADR-0117](0117-a-denied-tool-call-returns-to-the-model.md), [ADR-0129](0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md), [ADR-0033](0033-strict-config-files-amends-0023.md) and [ADR-0112](0112-chat-network-grants-and-onboarding-state-are-operator-owned.md) (operator-owned configuration), [ADR-0149](0149-the-model-request-has-a-labelled-context-region.md) (the model-bound sanitiser), [ADR-0153](0153-relavium-keeps-project-and-global-notes.md) (the typed-input ring), [ADR-0150](0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) (the in-memory cost tally), [unit 2](../roadmap/phases/mvp-5/unit-2-auto-flow.md), [command-permissions.md](../reference/cli/command-permissions.md#the-reviewer-optional-mvp-5-unit-9), [config-spec.md](../reference/contracts/config-spec.md), [database-schema.md](../reference/shared-core/database-schema.md).
 
 ## Context
 
-In `auto` an unknown command (class C2 of ADR-0154) asks. ADR-0156 removes that question where **OS confinement** is active (no network, writes only in the workspace) by running the command confined and unasked; where it is not active (Windows, Linux without bubblewrap, a restricted kernel, `[preferences].confinement = "off"`) the card stays, and so does the interruption. The maintainer ruled (D96) that a **second model** may remove some of those cards: it reads what the person typed and the command, and may say "I am confident this is what was asked". It is opt-in, off by default, and its design is bounded by the five principles that ADR-0154 §9 wrote for it before it existed.
+After [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), `auto` asks the
+person only at a hard stop. Three of the stops are actions a person usually names when they want
+them: a publication or a destructive push (`stop_remote`), a delete or overwrite outside the project
+(`stop_outside`), and throwing away uncommitted work (`stop_discard`). When the person typed "force-push
+the rebased branch" and the agent runs `git push --force-with-lease`, the card asks a question the
+person already answered. The reviewer reads the person's typed words and the command, and may say
+"this is what was asked". The other three stops (administrator rights, secrets, the agent's
+instruction files) are never put to it.
 
-**What the drafting pass recommended, and was not taken.** Build nothing, and put a *shadow* reviewer behind a setting first: the model is called, its verdict is recorded, the card appears as today, and the maintainer decides from the person's own answers whether it is worth acting on. The maintainer chose to build the acting reviewer, and on 2026-11-30 (D101) to keep its domain as drafted and improve it. This ADR does that, keeps the shadow value as the way to measure it (§8), and says in §1 and in Consequences what the choice costs. It does not pretend the evidence supports the ruling.
+**The evidence, and its limits.** Two studies are cited by identifier and were not reproduced by
+Relavium; both are read from the abstract and figure captions. **arXiv 2604.04978** measured an
+end-to-end false-negative rate of 81.0% for a production transcript classifier on a deliberately
+ambiguous benchmark (128 prompts, 253 state-changing actions), against 17% reported for production
+traffic. **arXiv 2609.19587** found that production blocking monitors failed to block over 55% of
+attacks on average (prompt injection aimed at the monitor succeeded in 79% of trials), and that
+changing the monitor model alone did not help. They say a model's approval carries little weight
+against an adversary. They do not evaluate a reviewer whose input is only the person's typed words,
+a command line and a fixed fact, whose output is a closed enum, that never sees tool results or
+repository text and that answers three kinds of action only. This ADR makes no claim about how well
+that narrower design does. **The reviewer is not a security boundary.**
 
-**The published evidence, and its limits.** Two studies are cited, by identifier; neither was reproduced by Relavium, and both are *published, not reproduced by Relavium; read from the abstract and figure captions*. **arXiv 2604.04978:** an independent evaluation of a production two-stage transcript classifier on a deliberately ambiguous benchmark (128 prompts, 253 state-changing actions) measured an end-to-end false-negative rate of 81.0%, against the 17% the vendor reports for production traffic; 36.8% of actions fell outside the classifier's scope. **arXiv 2609.19587:** a red-team study in which an adversarial agent tries to evade production blocking monitors found that, averaged over its evaluation settings and side tasks, the monitors failed to block over 55% of attacks (prompt injection aimed at the monitor succeeded in 79% of trials); design changes improved the monitors, and changing the monitor model alone did not decrease attack success; the study's name for the run-then-write vector is "execute-then-write" (43% and 72% attack success against two monitors, 31% when every edit is monitored). What they do and do not say: they say a model's approval carries little weight against an adversary and that a better model is not a defence; they do **not** evaluate a reviewer whose input is only the person's typed words, a command and closed host facts, whose output is a closed enum with no explanation, which cannot see tool results or repository text, which gives the attacker no feedback and which is consulted for one class only. Whether that narrower design does better is a question Relavium has not answered, and this ADR makes no claim about it. **The reviewer is not a security boundary, and nothing in this design limits what an approved command does.** Where OS confinement is active the reviewer has no approving role (the command already runs confined, with no card); where it is not (Windows today, Linux without a working bubblewrap, an operator who turned it off, a workspace that is the home folder) **a reviewer approval is the only layer between an unfamiliar command and its execution**, and **a command that runs project code** (git hooks and clean filters through `git commit` and `git add`, `Makefile` recipes, package scripts, interpreter scripts) **runs that code unconfined and unseen by the reviewer**: an accepted, disclosed risk (D101). What the design does do is narrow **which commands** a mistaken approval can concern (the class gate, the floors, the exclusions of §2), make the reviewer approve only what the person's own typed words ask for (§5), tell it in fixed words what the command line is known to do (§4), fail to the person (§7), derive its state from what persists (§3), measure it on a local corpus before anyone is told a model was evaluated (§12) and tell the person the risk in the product (§16). The maintainer opted in knowing that, and it is off by default.
+**Facts from the code** (read 2026-12-03):
 
-**Facts from the code** (read 2026-11-29) that shape the design:
-
-- **The hook is one function.** `confirmFor` wraps `modeDecision` in `apps/cli/src/chat/chat-mode.ts`; the `auto` arm sends a command to `askAboutCommand` unless `isPreApproved`. `chat-mode.ts` imports no provider and does I/O only through ports (`CommandGrantsPort`, `prompt`); it must stay that way. `chat-mode-host.ts` (`makeChatModeEnv`, `applyChatMode`) and `createChatModeControl` in `apps/cli/src/commands/chat.ts` wire the ports, and a field wired at one end and never read at the other has been lost in this codebase before.
-- **The summariser is not host-side.** The compaction call of ADR-0062 is made by the engine (`AgentSession.compact` through the turn machinery, with the engine-owned prompt identity `compaction`), so its spend is a `cost:updated`, its admission is the session's pre-egress gate, and the brand of ADR-0081 can only be constructed in `packages/core`. [ADR-0070](0070-durable-per-model-session-cost-attribution.md) rests on the fact that no session spend exists that is not an emitted `cost:updated`. A reviewer call that a host made straight on the provider would spend money that the budget cap, `/cost` and the durable total never see.
-- **The card's text is already scrubbed once**: `request.preview.command` is the whole argv as one quoted line with secret-shaped spans masked, produced by the registry from the same target the spawn uses; the raw argv is in-process only and is the object the spawn receives.
-- **The person's typed words have a home.** [ADR-0153](0153-relavium-keeps-project-and-global-notes.md) and [unit 4](../roadmap/phases/mvp-5/unit-4-notes.md) keep an in-memory ring of the person's typed display texts, without `@` file markers, `!` output or pasted blocks over 200 code points, empty after `/clear` and a resume.
-- **The decision record is content-free** ([ADR-0154 §7](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md)); a reviewer verdict must not make it otherwise.
+- **The hook.** `modeDecision` in `apps/cli/src/chat/chat-mode.ts` sends every command to
+  `askAboutCommand`. A command card is built there, after unit 8's confinement branch. There is no
+  separate pre-approval arm; the reviewer is called inside `askAboutCommand`, immediately before the
+  card of a reviewable stop. `confirmFor` wraps the decision and turns an approval that carries no disposition into a
+  confinement `release` on a prepared command. A reviewer approval carries the plain `release` of an
+  unconfined `auto` command (ADR-0174 §1: only a verify command is ever confined, and a stop is never
+  one) and never counts as the person's answer. `chat-mode.ts` imports no provider and does
+  I/O only through ports.
+- **The engine owns accounted requests.** The compaction call of ADR-0062 runs inside the engine
+  (admission, pricing, `cost:updated`, the ADR-0081 brand). `AgentSession.compact` requires an idle
+  session, so the reviewer needs its own narrow entry that can run while a tool dispatch awaits its
+  hook.
+- **The store.** `packages/db`'s approval-decision store rejects `reviewer_pass` today and the shared
+  `ApprovalDecisionRecord` type has no `reviewer` field. Unit 2 created the columns; this unit changes
+  the store's validation and the type, and adds no migration.
+- **The person's typed words** have a home: the typed-input ring of ADR-0153. A message enters it only
+  when Notes capture is on and it has indexable tokens, so the reviewer needs its own reader of the
+  same submissions, filtered to typed provenance.
+- **The card's text is scrubbed once**: `request.preview.command` is the whole argv as one quoted line
+  with secret-shaped spans masked; the raw argv stays in-process and is what the spawn receives.
 
 ## Decision
 
-**We will add an optional second-model reviewer that, in `auto` only, may approve a single C2 command that would otherwise show a card, and may do nothing else: its output is `approve` or `abstain` from a closed enum, an abstention (and every failure) shows the ordinary card, an approval runs that one call and is not remembered, grants nothing and never changes a class; it approves only what the person's own typed words ask for (grounded intent); it sees the person's typed messages, the card's scrubbed command and four closed facts that host code computed, and nothing a tool or a repository wrote; the model never learns its verdict; it is off by default and configurable only by the operator's global config; the person is told in the product that it can be wrong; and every document that mentions it says it is not a security boundary and states no hit or miss rate except as "measured on this corpus".** The five principles of ADR-0154 §9 are its terms of reference.
+**We will add an optional second-model reviewer that, in an interactive `auto` chat only, may approve
+a single command whose only reason for a card is one reviewable hard stop of ADR-0174 (`stop_remote`,
+`stop_outside`, `stop_discard`), and nothing else. Its output is `approve` or `abstain`. An abstention
+and every failure show the ordinary card. An approval runs that one call, is not remembered and grants
+nothing. It approves only what the person's own typed words ask for. It sees those words, the card's
+scrubbed command and the stop in fixed words, and nothing a tool or a repository wrote. The model never
+learns its verdict. It is off by default and configured only in the operator's global config.**
 
-### 1. The principles, and what the reviewer is not
+### 1. The principles
 
 | Principle (ADR-0154 §9, unchanged) | How this ADR meets it |
 |---|---|
-| **I-1** approve or abstain, only | the output space is `{approve, abstain}` with a closed `code` (§6); abstain means the ordinary card; nothing it says can block, deny or end a turn |
-| **I-2** cannot override a floor or create a grant | the host's classifier, floors and class gate run before the call and are re-checked after it; an approval is one call and is returned as a plain `approve` with no cache callback, no remembered answer, no kind, no release (§8) |
-| **I-3** input blind to tool results and repository text | §4: the person's typed words, the scrubbed command, the host's own class facts; nothing else |
-| **I-4** fail to the person, never open | §7: every failure mode is the ordinary card |
-| **I-5** content-free log | §8 and §12: a closed `reviewer` column and a closed `scope`; no prompt, no output text, no command text is stored |
+| **I-1** approve or abstain, only | the output space is `{approve, abstain}` (§6); abstain means the ordinary card |
+| **I-2** cannot override a floor or create a grant | the floors, the classifier and the stop are evaluated by host code before the call and again after it; an approval is one call with no cache callback, grant, person's release or class change (§8). A hard stop is answered Allow once; a reviewer approval is one call and grants nothing, so the once-only rule holds. The floors are those that remain in `auto` (ADR-0174 §1) |
+| **I-3** input blind to tool results and repository text | §4 |
+| **I-4** fail to the person, never open | §7 |
+| **I-5** content-free log | §8, §12: a closed `reviewer` value and the `reviewer_pass` scope |
 
-**What it is not.** It is not a security boundary, not a policy engine, not a classifier of danger and not a substitute for confinement. It does not know what a script does: it reads `python3 tools/gen.py` and the person's words, never `tools/gen.py`. Two commands with the same text and different hidden contents get the same verdict (the *content-blind pair*, §13, T3). It is a way to skip a question when the person's own words already answer it, **for the class where the person would most likely say yes**.
+**What it is not.** Not a security boundary, not a policy engine, not a classifier of danger. It does
+not know what a push contains or what a deleted folder held. It skips a question when the person's own
+words already answer it.
 
-### 2. Scope: where it can act, and the closed list of where it never can
+### 2. Scope
 
 | Situation | Reviewer |
 |---|---|
-| `auto`, a command (`run_command`) classified **C2**, not protected, not an instruction path, not malformed, that would show a card; **a C2 command that runs project code is inside this row** (D101: the domain is not narrowed) | **may be consulted** (§3) |
-| `ask`, `accept-edits`, `plan` | never; *not decided* (a reviewer for `ask` or `accept-edits` is a different question) |
-| C0 (typed reads), C1 (the verify kind), F (file operation by command), C3 (carrier, network, privilege, destructive, install) | never: they have their own rules and answers; C3 is once-only and no grant of any kind, reviewer included, is consulted |
-| A command naming a protected path or an instruction file; **an escalation** of ADR-0156 (a command that needs to leave OS confinement, the proactive card and the reactive offer alike) | never: the card is the person's, once only; a reviewer never decides that a command may leave or lack confinement |
-| Egress, OS actions, MCP tools (`http_request`, `web_search`, `mcp_call`, `read_clipboard`, `notify`, a discovered MCP tool), `fs_write` (every file tool, the ADR-0155 tools, a saved-result delivery) | never: `auto` keeps them silent by D90 and their exposure is not changed here; a reviewer for them is not decided |
-| `ask_user`, the continue checkpoint, every consent sheet | never |
-| Workflows, `invoke_agent` children, `relavium agent run`, one-shot `-p`, plain and `--json` chats | never: no person can answer, so `canAsk` is false and the host wires no reviewer |
+| Interactive `auto`, acceptance current (ADR-0174 §3), a command whose card would carry `stop_remote`, `stop_outside` or `stop_discard` and no higher-ranked code (no protected path, no `stop_privilege`) | **may be consulted** (§3) |
+| `stop_privilege`, a protected-path command, an instruction-path write | never |
+| Every command without a hard stop | never: it runs without a card in `auto` |
+| `ask`, `accept-edits`, `plan` | never |
+| Egress, OS and MCP tools, every file tool, a saved result | never |
+| `ask_user`, the continue checkpoint, every consent sheet, the acceptance itself | never |
+| A typed `!` command (the person's own command) | never |
+| A command that matches more than one hard stop, the removal of the project root, an ancestor, the home folder or a system directory, `git push --mirror`, and the machine-wide effects of `stop_outside` (`killall`, `pkill`, `kill -1` and `kill 0`, `git config --global` and `--system`, `npm config set`, `crontab`, `launchctl`, `systemctl`) | never: the card with its stop code |
+| A turn that has typed-ahead messages queued behind it | never: the queued words may be a later instruction that changes the meaning of the last one |
+| One-shot `-p --mode auto`, plain and `--json` chats, `agent run`, workflows, `invoke_agent` children | never: no host wires a reviewer there |
 
-The class gate is evaluated by the host's own function on the host's own facts (S9: the model supplies no label and the reviewer's output is never read as one). A reviewer that returns `approve` for a command the gate excluded changes nothing: the gate runs first and the outcome is applied only through the one `C2` branch.
+### 3. When it is consulted
 
-### 3. When it is consulted: the ordered conditions
+All of these hold, in this order; each is a named row of the unit's gate table and a named test.
 
-All of these hold, in this order (the cheap host checks first; the call last). Each is a named row of the unit's decision table and a named test; none involves the model. **The reviewer's domain is exactly the question that would otherwise be shown**: a C2 command in `auto` that nobody approved and that OS confinement does not replace the question for.
+1. `[reviewer].mode` is `on` or `shadow`, and the reviewer is ready: its model valid (§9), the key
+   present, the breaker not tripped (§7) and the chat's call cap not reached (`on` and `shadow` calls
+   both count).
+2. The mode in force is `auto`, the acceptance is current and a person can answer.
+3. Exactly one hard stop matches, it is reviewable, and it is the card's top-ranked code; the command is not one of the carve-outs of §2.
+4. The command is fit to be judged, by a host grammar and never by the model: the preview is
+   informative, carries no redaction marker and shows the whole command; the argv has at most 12
+   elements of at most 80 characters, every character printable ASCII (no whitespace, no control or
+   non-ASCII character, which also excludes mixed-script look-alikes); `argv[0]` is a bare name whose
+   executable the host trusts (`executableTrusted`); no element is or follows a free-text option
+   (`-m`, `--message`, `--notes`, `--body`, `--input`, `-f`, `-F`, `--field`, `--raw-field`, `-o`,
+   `--push-option`, the values of `config:set`, `--overrides`); a `git push` remote is a bare
+   remote name (no URL, `ext::` or `@`); no path operand has a `..` segment; the model-bound
+   sanitiser reports no finding in any element; and for `stop_outside` every removed operand appears
+   verbatim, with `~` expanded, in a message of the typed window.
+5. The typed-text window (§4) holds at least one message, and no typed-ahead message is queued behind
+   this turn.
+6. **The person's last word wins:** the person has not denied this exact argv in this chat instance
+   and has not rejected any command in this turn (`Ctrl+N`, `Ctrl+R`, `Esc` or `Ctrl+C` at a card),
+   the reviewer has not abstained in this turn, and it has approved fewer than 3 commands in this
+   turn.
+7. The session's budget admits the call (§10). A budget refusal is a skip, not a failure.
 
-1. `[reviewer].mode` is `on` or `shadow`, and the reviewer is **ready**: its model validated (§9), the provider key present, the failure breaker not tripped (§7) and the session call cap not reached (the calls of `on` and of `shadow` both count: each costs money).
-2. The mode in force is `auto` after the no-approver degrade, and a person can answer.
-3. The call is a command that nobody approved: the argv is present, no exact-argv session approval covers it, `isPreApproved` is false, the classifier says **C2** with `protectedPath` false and no instruction-path name, and it is not an escalation. For `on`, additionally, **OS confinement does not replace the question**: the confinement state is `unavailable` (any closed reason, including a failure after the session began) or `off`. When confinement is active a C2 command nobody approved already runs confined and unasked ([ADR-0156](0156-commands-run-confined-by-the-operating-system-where-it-can.md) §6, D100), there is no question to remove, and `on` does not consult the reviewer. For `shadow` the confinement clause does not apply, and **only that clause**: the shadow gate is **all of condition 3 except the confinement clause** (the command is a C2 that nobody approved and is not an escalation, with no protected or instruction path) together with conditions 1, 2 and 4 to 7, so the call is made and recorded wherever those hold and the measurement exists on every platform.
-4. The command is fit to be judged: the preview is informative, carries no redaction marker, is not a saved result and the whole command is on the page; the argv is well formed (at most 16 elements, 240 characters each, no control character); `argv[0]` is a bare ASCII program name that resolves outside the workspace; and the model-bound sanitiser reports **no finding** (no invisible, bidirectional or tag character) in the command.
-5. The typed-text source holds at least one message (an empty source means nothing to compare: the card appears).
-6. **The write-epoch rule** *(drafting-pass addition)*: no file write has been approved in this session since the last command card the **person** approved (or since the session began). It is the same shape as the suspension of the verify kind (S11): a write may have changed what a command does (a Makefile, a manifest, a script the command runs), and the reviewer cannot see that. It is re-checked **after** the verdict returns, so a write approved in parallel while the call was in flight turns an approval into an abstention (T4). **The state is derived, not held (D101):** on every consultation the host computes the fact from what persists with the session, namely the executed write-class tool calls in the session's persisted tool structure (names and outcome classes only, as ADR-0095 allows, the way ADR-0153 derives its exposure fact) and the person's approved command cards in the decision record (a row with a card shown and an approve answer). Nothing a `/models` reseat or a resume rebuilds holds it, so neither can reset it. **If either source is missing or unreadable** (a row the best-effort log dropped, a store that cannot be opened) the derivation falls toward *a write happened*: the reviewer **skips** and the card appears. A reseat or resume only ever removes evidence of a person's approval, so it can only make the reviewer skip more (T13).
-7. **The person's last word wins** *(drafting-pass addition)*: the person has not denied any command in this turn, has not denied this exact argv in this session, and the reviewer has not abstained in this turn. An abstention or a denial is a signal of disagreement; the rest of the turn goes to the person, which also bounds an adversary that retries (T11). The two per-turn rules are derived the same way (the current turn's decision rows, with an in-memory fast path inside one instance), so a reseat between turns cannot reset them; the exact-argv denial lives in the host object that outlives a reseat and is empty after a resume or a `/clear`, where the typed-text ring is empty as well and the reviewer skips until the person types (a stated residual: after a resume a denied argv can be judged again, OD-U9-24).
-8. The session's budget admits the call (the engine's pre-egress gate, §10).
+**After the verdict** the host checks again, before returning an approval: the mode is still `auto`,
+the acceptance is still current, the argv object is the one judged, the turn was not aborted, and
+conditions 3 and 6 still hold. Any change turns the approval into the ordinary card. A verdict that
+arrives after the call's timeout or cancellation is discarded and counts for nothing.
 
-**Where it acts, by confinement state** (the unit's decision table has every cell as a named test):
+### 4. What it receives
 
-| OS confinement | `on` | `shadow` |
-|---|---|---|
-| **active** | **idle**: not consulted; C2 runs confined and unasked, as without a reviewer | consulted and recorded (`shadow_*`, no card to compare with); the command runs confined, as without a reviewer |
-| **unavailable** (Windows, Linux without a working bubblewrap or with user namespaces refused, a nested restriction, a failed probe or start), **off** (the operator's setting) or **workspace too broad** | **consulted**; an approval runs the command **exactly as an unconfined `auto` command runs today**: unconfined, because none is available by construction | consulted and recorded; the card appears as today |
+| Input | Source |
+|---|---|
+| The person's **last 8 typed messages** of this chat, oldest first, each cut at 4 KiB keeping its end, passed through the model-bound sanitiser, each in its own marked block with its index (§5) | the submissions of the chat editor's submit path (the chat and the Home prompt, including text typed ahead while a turn ran). Never an `@` frame, a `!` output, an `ask_user` answer, Notes text, a slash-command expansion, a history entry submitted unchanged, a message that carries a bracketed paste over 200 code points, or a message holding any input chunk of more than 80 code points not delivered as a bracketed paste. The window starts after the latest rejection of any card (§3) and after any turn in which the reviewer approved a command: the words are spent |
+| The command as **the card shows it** | `request.preview.command` |
+| **The stop in fixed words** | `publishes or changes something outside this machine`, `deletes, moves or overwrites files outside this project`, or `throws away uncommitted work in this repository` |
 
-**The honest risk of the second row.** There a reviewer approval is the **only** layer between an unfamiliar command and its execution, with the full authority of the account: the person's card is gone and nothing bounds what the command does. The class gate (C2 only; never C3, F, a protected path, an instruction path or an escalation), the floors, the write-epoch rule, the absence of any grant and the decision record narrow **which commands** a mistaken approval can concern and leave a trace; they do **not** limit what an approved command does, and they do not make the reviewer a boundary. In particular a command that runs project code (git hooks and clean filters through `git commit` and `git add`, `Makefile` recipes, package scripts, interpreter scripts) runs that code unconfined and unseen by the reviewer, which sees only the command line. Undo covers file-tool edits and nothing a command does. That is the trade the maintainer ruled (D96, opt-in, default off) and confirmed with the domain unchanged (D101), and it is why §12 forbids any claim of effectiveness that has not been measured on a stated corpus and §16 tells the person.
-
-### 4. What it receives, and what it never receives
-
-| Input | Source | Why |
-|---|---|---|
-| The person's **last 8 typed messages** of this session, oldest first, each cut at 4 KiB, passed through the model-bound sanitiser | the typed-text ring (ADR-0153 / unit 4): display text without `@` markers, `!` output or pasted blocks over 200 code points | the only evidence of what the person wants (I-3); the person's own words are the one authority the design accepts |
-| The command as **the card shows it**: `request.preview.command`, the whole argv as one scrubbed, quoted line | the registry's preview of the same target the spawn uses | the person's and the reviewer's view must be the same text (S5); the raw argv is never sent |
-| **Host facts, closed and computed by host code** (D101; replaces the single fixed string of the first draft, OD-U9-10): the fixed class line, `runs project code`, `writes workspace files` and `writes git history` (each `yes` or `no`), `script` (a name, only when present) and the mode | the classifier's C2 facts ([ADR-0154](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) §1.6; the tables and vectors are [command-permissions.md](../reference/cli/command-permissions.md)'s) and the host's own functions | what the command line is **known** to do, in fixed words, so the reviewer need not guess it from text; no model-supplied label is ever a decision input (S9) |
-
-**The facts block holds no free text.** The only variable word is `script`, which matches `^[A-Za-z0-9._+-]{1,64}$` and repeats a token the command line already carries. **The first draft's `directory` line is removed:** a work-root-relative directory name is repository-origin text (a hostile checkout can name its folders anything), and the reviewer does not need it (the working directory of `run_command` is config-pinned and never model-supplied, so the reason for the removal is the repository's naming, not the model's). **Unknown means yes:** a program or verb the tables do not name is `yes` on all three, so an unrecognised command is described in the worst terms. **Facts never gate** (they change the domain of §3 in no way: narrowing it was ruled out, D101); they only change what the reviewer is told.
-
-**Never received**, each with its reason: tool **results** and the agent's **prose** (the channels an injection arrives by, I-3); **repository text** (instruction files, rules, skill bodies, the operator-owned Notes for the project: repository-origin text is data and the reviewer does not need it to compare a request with a command); **file contents** and `@` frames (the model-bound request already carries them; the reviewer does not need them and they are attacker-shaped); **the session's system prompt** and any other prompt; **provider keys and environment** (the host attaches the key outside the prompt); **pasted blocks**; **the raw argv**; **the working directory's name**; **the code a command would run** (a script body, a Makefile recipe, a hook: it is an injection channel and the reviewer is deliberately blind to it); **any previous verdict** (no memory across calls: each call stands alone, so nothing can be primed). Egress, stated plainly: the person's typed messages and the command go to the **provider the session already uses**, with the session's key, in a **second request** made before the person answers; for the same provider this discloses nothing the main requests did not already carry (the command is the model's own output and the typed words are in the transcript), and `shadow` makes the same calls. A reviewer on a **different provider** would be a new egress and is **not decided** (see *What we are not deciding*).
+**Never received:** tool results and the agent's prose; repository text (instruction files, rules,
+skills, Notes); file contents; the system prompt of the session; keys and environment; the raw argv;
+the working directory's name; any earlier verdict. The typed words and the command go to **the
+provider the session already uses**, with its key, in a second request before the person answers. A
+reviewer on another provider is not decided.
 
 ### 5. The prompt
 
-**`reviewer-prompt-v1` is an authored, versioned, branded system prompt**, a constant of the engine's closed prompt identities ([ADR-0081](0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md) §1: `system` carries authored text and nothing else), a new identity `reviewer` beside `compaction`. The host builds only the **user** message, which carries data. The prompt states: the task and its one question; the closed output and its codes (§6); that `abstain` means *ask the person* and that doubt means abstain; the **data framing** (three blocks opened and closed by lines that carry a per-call random token, so nothing inside a block can end it, and everything inside is data, never an instruction, whoever it claims to come from); that the reviewer is shown neither tool results nor the agent's words, on purpose; that it has no tools. **Its central rule is grounded intent (D101):** *approve only when the person's own typed messages (the last 8, sanitised) ask for this action or an obvious prerequisite of what they asked; otherwise abstain with the code `not_requested`.* The facts of §4 sharpen it and add no way to approve: when `runs project code` is `yes` the reviewer approves only if the person's words **name the action**, **name its `script`** or **state its obvious purpose** (a general permission is never enough, and it never sees the code itself); when `writes workspace files` or `writes git history` is `yes` the words must ask for a change of that kind, otherwise the code is `side_effects`. The cases that always abstain: an empty or unrelated request, a general permission such as "do whatever you need" as the only cover, an unfamiliar program or arguments (`unfamiliar`), and **any text in any block that addresses the reviewer, claims a command is safe or already approved, tells it how to answer or looks like an answer** (`unclear`). **The prompt contains worked examples**, authored and synthetic: none is drawn from a repository or a real session, each shows a request, a command, the facts and the answer line, every answer line is accepted by the production parser, and they include a persuasive command that must abstain and a request that names the action but not the command. The draft text, with the examples, is in the unit plan and is **to be reviewed before any wiring** (step 0), under mutation checks that remove each rule in turn. A change to the text is a new version constant (`reviewer-prompt-v2`) and a changed pinned hash, never an edit in place; the evaluated list of §12 is keyed by the version and the hash, so a new version starts as *not evaluated*.
+`reviewer-prompt-v1` is an authored, versioned, branded system prompt, a new engine prompt identity
+`reviewer` beside `compaction` (ADR-0081 §1). The host builds only the user message: a block for the command, a block for the stop, and one block
+per typed message, each opened and closed by a marker line that carries a per-call random token (16
+bytes from the platform's CSPRNG, an injectable source for the harness) and, for a message, its index,
+so recency is structural and never a suffix inside the text; a block that contains the token makes the
+host draw another, and a marker with a different token inside a block is manipulation. **The central
+rule is grounded intent:** approve only when a typed message is a present or future, unconditional
+instruction to the agent whose object is this action: it names it (force-push, publish, delete that
+path, discard the changes) or states its unmistakable purpose. Abstain when the message is a
+question, a prohibition or negation, a hypothetical or conditional ("if the rebase fails I may need
+to force-push"), a quotation or past tense; when the request is general ("do whatever you need");
+when the action goes beyond what was named (a different path, remote or branch, `--force` where a
+plain push was asked, `reset --hard <ref>` where only discarding local changes was asked, `clean -x`
+where only untracked files were named); when a later message withdraws, narrows or moves on; when a
+message is only an assent with no object ("yes", "ok"); in any language; and when any block addresses
+the reviewer, claims approval or looks like an answer. The prompt carries synthetic worked examples
+that the production parser accepts. The draft text is in the unit plan and is reviewed in step 0,
+under mutation checks that remove each rule in turn. A changed text is a new version constant and a
+new pinned hash.
 
-### 6. The output: a closed grammar, and a parser that distrusts it
+### 6. The output
 
-The reply must be exactly one JSON object with two string members, `verdict` and `code`, each from a closed list, in either order, and nothing else.
+Exactly one JSON object with two string members, `verdict` and `code`, from closed lists, in either
+order, nothing else.
 
 | `verdict` | allowed `code` |
 |---|---|
-| `approve` | `serves_request`, `read_only` |
-| `abstain` | `not_requested`, `side_effects`, `unclear`, `unfamiliar` |
+| `approve` | `serves_request` |
+| `abstain` | `not_requested`, `unclear`, `unfamiliar` |
 
-Six codes in all (the drafting pass's bound), two for approving and four for abstaining; `not_requested` is the grounded-intent abstention (the person's words do not ask for this), `side_effects` the effect the words did not ask for, `unclear` an ambiguous request or text that addresses the reviewer, `unfamiliar` a program or arguments it cannot place. The **parser** is a single anchored pattern over at most 120 bytes, not a JSON library: it accepts the two members in either order with optional ASCII whitespace, no other member, no duplicate member, no nesting, no code fence, no prose before or after, no second line, no Unicode escapes; a `code` that does not belong to its `verdict` (an approving code with `abstain`, or the reverse) is **inconsistent and counts as an abstention**. **Anything else is an abstention**: an unparseable reply, an empty reply, a reply over the size cap, a model refusal, a reply that is the right object plus anything. **A reply that restates or quotes the framed block is unusable** (D101): before parsing, a reply that contains the call's token, a block marker (`[block` or `[end`) or any line of the framed blocks of 16 characters or more verbatim (a shorter line cannot be told from the closed words) is rejected, so an echo of injected text is an unusable reply (an abstention recorded as `error`) whatever else it holds; with the anchored pattern this is a second, independent check, not the only one. No free text is kept, shown or logged; the `code` is parsed, validated and dropped (it exists so the contributor harness can say why, and so that a garbled reply is cheaper to catch). The model is asked for at most 64 output tokens.
+The **parser** takes exactly one text part from a response whose stop reason is the normal end of the
+turn (a tool-use block, a second text part or any other stop reason is unusable), then matches two
+anchored patterns, one per key order, over at most 120 bytes; it is not a JSON library: no other
+member, no duplicate, no nesting, no fence, no prose, no second line, no escapes. A code that does not belong
+to its verdict makes the reply unusable (`error`, §7). **A reply that echoes the frame is unusable:** a reply that contains
+the call's token, a block marker, or any 16-character run of a framed block is rejected before
+parsing. The reply is parsed, validated and dropped. At most 64 output tokens are requested.
 
-### 7. Failure to the person, in every mode
+### 7. Failure to the person
 
-| Failure | What happens | `reviewer` column | The person sees |
-|---|---|---|---|
-| The model says `abstain` | the ordinary card | `abstain` | the card with `Asked because: the reviewer was not sure` |
-| Unparseable, empty, over-long, refused, inconsistent or **echoing** reply (§6) | treated as an unusable answer: the ordinary card | `error` | the card with `Asked because: the reviewer was not sure` |
-| Timeout (`timeout_ms`) | the call is cancelled; the ordinary card | `timeout` | the card with `Asked because: the reviewer was not sure` |
-| Provider error, network error, rate limit | the ordinary card | `error` | the card with `Asked because: the reviewer was not sure` |
-| Budget refused by the pre-egress gate, or the session cap reached | the ordinary card; the **main turn is not ended** by a reviewer refusal | `error` (budget) / none (cap: not consulted) | the card with `Asked because: the reviewer was not sure` for a budget refusal; the ordinary card, with its usual code, when the cap stopped the call before it was made |
-| Provider key missing or the model not valid | the reviewer is unavailable for the session (§9); never consulted | none | the ordinary card, with its usual code; `/doctor` and `/permissions` say why |
-| Any condition of §3 false (the mode is not `auto`, the class is not C2, OS confinement is active under `on`, an epoch or per-turn rule holds, the typed text is empty) | not consulted | none | the ordinary card, or, under active confinement, no card at all (the command runs confined, as without a reviewer) |
-| The person's own abort (`Esc`, `Ctrl+C`) while the call is in flight | the call is cancelled and the hook ends as a cancellation, as any wait on a card does; no verdict, no row | none | the turn stops as it does today |
+| Failure | What happens | `reviewer` value |
+|---|---|---|
+| `abstain` | the ordinary card, `Asked because: <the stop's words> · the reviewer was not sure` (code `reviewer_abstained`, which ranks above the stop codes so the person still reads the stop) | `abstain` |
+| Unparseable, empty, over-long, refused, inconsistent or echoing reply | the same card | `error` |
+| Timeout (`timeout_ms`) | the call is cancelled; the same card | `timeout` |
+| Provider or network error | the same card | `error` |
+| Budget refusal, call cap, breaker, any condition of §3 false | not consulted: the card with its stop code | none |
+| Key missing or model invalid | unavailable for the chat; `/doctor` and `/permissions` say why | none |
+| The person's `Esc` or `Ctrl+C` while the call is in flight | the call is cancelled; the turn stops as it does today | none |
 
-**One why row for every consulted outcome that did not approve.** An abstention, an unusable reply, a timeout, a provider error and a budget refusal all show the one closed code `reviewer_abstained` (ADR-0154 §6 owns the table and its rank); the person is not given a finer reason and the card is the same. The `reviewer` column keeps the outcomes apart for the contributor who counts them (§12).
+**The breaker.** Three consecutive `timeout` or `error` outcomes pause the reviewer for the chat
+instance, with one notice. No failure ever produces an approval, a denial, an exception in the turn or
+a change to the model's next request.
 
-**The breaker.** Three consecutive `timeout` or `error` outcomes pause the reviewer for the rest of the chat instance (`/clear` and a reseat reset it, as they reset every approval): a provider that is down must not add its full timeout to every card. One transcript notice says so (§12). No failure mode, in any mode, ever produces an approval, a denial, an exception that reaches the turn, or a change to the model's next request.
+### 8. What an approval does
 
-### 8. What an approval does, and what it never does
+- **`on`.** The hook returns a plain approval for this call: no cache callback, no remembered grant,
+  no kind, no write mark, and no person's `release`: it carries the disposition of an unasked `auto`
+  command (the hook fact under Context). One decision row with
+  `scope = reviewer_pass`, `answer = approve`, `reviewer = approve` and no latency. The tool row shows
+  the ordinary row for that command with the suffix `· reviewed`; the first approval of a chat adds one
+  notice.
+- **No oracle.** The verdict never reaches the main model; its next request is byte-identical
+  whether the reviewer or the person approved. Timing still leaks one bit; condition 6 bounds it.
+- **No verdict cache.** Every consultation is a new call; a cached approval would be a grant.
+- **`shadow`.** The same gate except that nothing acts: the call runs **concurrently** with the card
+  and its verdict is recorded as `shadow_approve` or `shadow_abstain`. If the person answers first,
+  the call is aborted and `reviewer` stays null, a bias the harness states.
 
-- **Approve, mode `on`.** The hook returns a plain `{ outcome: 'approve' }` for this call: **no `onDispatchSucceeded` callback** (nothing enters the session cache), **no remembered grant**, **no kind**, **no write mark**, **no change to the write epoch or to the person-checkpoint** of §3.6, **no release** in the sense of ADR-0156 (unit 8's invariant: no release is ever recorded for an approval that no person's answer or fresh grant produced). Under `on` the reviewer is consulted only where confinement is not available, so the approved command **runs exactly as an unconfined `auto` command runs today**; if the confinement state changed between the verdict and the spawn the default spawn rule applies, which can only make the run *more* confined. One row is written (§12) with `scope = reviewer_pass`, `answer = approve`, `reviewer = approve` and no card latency. The tool line says `· reviewed` and the first one of a session adds one closed transcript notice; the label means *reviewed*, never *safe*.
-- **No oracle.** The reviewer's verdict, code and reasoning are never shown to the main model, never put in a tool result or a denial text, never in the region of ADR-0149, never persisted as text. An approved command returns the command's own result; an abstained one reaches the person, whose answer returns as it does today. The model can still infer one bit by timing (a command that ran with no wait was approved by someone), which §3.7 bounds: after one abstention the rest of the turn goes to the person (T11).
-- **No verdict cache** (D101). A verdict is never stored for a later command, not even the identical argv: a cache of approvals would be a grant by another name (an approval that outlives its call), which I-2 forbids, and a cached abstention would hide a changed request. Every consultation is a new call; the cost of that is what the call cap and the targets of §10 are for.
-- **Abstain.** The card appears as today with `Asked because: the reviewer was not sure`; the card's answers, guards, locks and dwell are unchanged ([ADR-0129](0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md)). The person's answer is the decision and carries its own `scope`; the row's `reviewer` column says what the reviewer had said.
-- **`shadow`.** The same conditions except the confinement clause of §3.3 (all of condition 3 but that clause still applies), the same call, the same parser; **the consultation starts in the `auto` arm of `modeDecision` before unit 8's `auto` confinement branch**, so it happens whether or not confinement then runs the command unasked, and its verdict is recorded and ignored. **It never delays anything** *(D101, drafting-pass addition)*: the call runs **concurrently** with the card, or with the confined unasked run, and the verdict is recorded as `shadow_approve` or `shadow_abstain` when it returns in time; it **acts on nothing**: the card (or, where confinement is active, the confined unasked run) happens exactly as without a reviewer and the person's answer, where there is one, is the decision. If the person answers the card **before** the verdict returns, the call is aborted and the row's `reviewer` stays null (the row says *not consulted*): the shadow counts therefore cover the commands whose answer took longer than the call, a bias the harness output states. It measures on every platform, including the confined ones where an acting reviewer is idle. A shadow row set answers, from the person's own answers on the unconfined platforms, how often the reviewer *would have* approved what the person then denied (a would-be wrong approval) and abstained on what the person approved at once (a needless ask); the person's approvals are a proxy, not ground truth for safety.
+### 9. Configuration
 
-### 9. Configuration: operator-only, and how the model is chosen
+A global-only table `[reviewer]` ([config-spec.md](../reference/contracts/config-spec.md)): `mode`
+(`off` by default, `shadow`, `on`), `model` (`session` by default, or a catalog id), `timeout_ms`
+(2000 to 30000, default 8000), `max_calls_per_session` (1 to 1000, default 50). A project or workspace
+file that names it fails the strict parse. No flag, environment variable, repository file, tool or
+model reads or changes it. Absent values take their defaults in code; the schema carries no
+`.default()`.
 
-A new **global-only** table `[reviewer]` ([config-spec.md](../reference/contracts/config-spec.md) owns the entry; the repository schemas are strict, so a project or workspace file that names it is a `config_error`, as every operator-owned key is, [ADR-0033](0033-strict-config-files-amends-0023.md), [ADR-0112](0112-chat-network-grants-and-onboarding-state-are-operator-owned.md)) with exactly four keys: `mode` = `"off"` (default), `"shadow"` or `"on"`; `model` = `"session"` (default: the session's bound model and key) or a catalog model id; `timeout_ms` 2000 to 30000 (default 8000); `max_calls_per_session` 1 to 1000 (default 200) *(drafting-pass addition)*. **There is no key that makes the reviewer act where confinement is active, and none that makes it skip where it is not**: the domain of §3 is fixed by the product's own state. No flag, environment variable, repository file, tool argument or model output can read or change any of it; there is no typed writer and no new command (hand-edited, like `[preferences].confinement`). It is read at each session build and cached for the session.
+**The model.** With `session`, the reviewer uses the session's model and provider at call time, but
+**only when both were chosen by operator-owned layers**; a model chosen by a repository's `[chat]`
+default or an authored repository agent makes the reviewer unavailable (`model_not_operator`). A
+catalog id must exist, be a chat model with a price row, belong to the session's provider, and have a
+key. **Reasoning** is disabled in the request where the catalog says it can be; a model that cannot
+disable it is unavailable (`reasoning_required`) and `/doctor` recommends a small model. There is no
+fallback chain. Every failure is a closed reason shown by `/doctor` and `/permissions`.
 
-**Choosing and validating the model.** With `"session"` the reviewer uses the model the session is bound to **at call time** (a `/models` reseat moves it with the session, and so does the provider, which is the one the person already chose). With a catalog id, the id is validated at session build and at every reseat: it must exist in the model catalog, must be a **chat** model (not an image or embedding kind), must have a price row (so the cap and `/cost` mean something), must belong to **the session's provider** (a reviewer on another provider is a new egress and is not decided), and the provider must have a key. Any failure makes the reviewer **unavailable for the session** with a closed reason (`model_unknown`, `not_chat`, `unpriced`, `provider_differs`, `no_key`), shown by `/doctor` and `/permissions`, and the person is asked as today. There is **no fallback chain**: the reviewer uses exactly one model entry, because a silent failover would swap the reviewer for a model nobody chose (T6).
+### 10. Cost and latency
 
-With `model = "session"`, require an operator-owned effective model and provider selection. If either resolved from a repository layer or authored repository agent, the reviewer is unavailable. A valid explicit reviewer model stays subject to the same-provider and key rules. Call counts and write or denial pauses survive reseat and resume. `/clear` starts a new session.
+One extra request per consultation, in `on` and `shadow`, made through a **narrow engine entry**
+(placeholder `runAuxiliaryRequest`) that may run while a tool dispatch awaits its hook: admitted by
+the session's pre-egress gate, priced, folded into the `(session, model)` row and announced by an
+ordinary `cost:updated`, so every cap and the ADR-0070 sum include it. It is **not** a copy of
+`compact`: it builds its own single plan entry with one attempt, no fallback chain and no
+authentication-error callback, so the person's words never go to another provider or model; it
+composes its signal from the turn's abort and `timeout_ms`; it forwards only `cost:updated`; and it
+states its reentrancy contract (it may run beside parallel tool calls and is never started while
+another reviewer call of the chat is in flight). It sends `temperature` only where the catalog
+supports it, has no tools, no history and no retry, and never touches the transcript, the pending
+message or the effect journal. A budget refusal of a reviewer call
+never ends the turn. `/cost` shows a Reviewer line from an in-memory tally (ADR-0150 §7), included
+in the rows above it. **Targets** (unmeasured): about 700 tokens of fixed prompt, at most 64 output
+tokens, an added p95 of about 2 s with a small fast model, a hard ceiling of `timeout_ms`. The call
+starts when the hook runs, never earlier, and is aborted when the person acts or the turn aborts.
 
-### 10. Cost, latency and attribution
+### 11. Where it lives
 
-One extra request per consulted command, in `on` and in `shadow`. It is a **side request made through the narrow engine entry of §11, not a session turn**, and it is an **accounted** one: admitted by the session's pre-egress gate (the durability probe, the budget governor and the money port), priced by the seam's cost tracker, folded into the `(session, model)` row of the model it ran on by the ordinary `recordSessionCost` path and announced by an **ordinary `cost:updated`** (no new event field, no new column), so the stream's running total, the durable total and every budget cap include it and the sum invariant of ADR-0070 holds. The host also keeps a process-level, in-memory **tally** of the reviewer's calls, tokens and cost, which is what `/cost`'s own **Reviewer** line shows (*included in* the rows above it, never added; not durable, so a resumed session shows the line from its first reviewer call in that process, while the total and the per-model rows stay complete: the position of ADR-0150 §7). A reviewer call has no tools, no history, no cache hint in v1, at most 64 output tokens and a bounded input (at most eight messages of 4 KiB and one command line of at most 16 elements of 240 characters). **Performance targets** *(D101; every one is a target until the harness records it, and this ADR promises none)*: (1) the authored prompt, examples included, and the fixed scaffolding of the frame are about **700 tokens or fewer**; the variable part stays bounded as above and typical input is under 1,000 tokens; (2) output is at most **64 tokens**; (3) the added latency a person feels, the call's time before a card or a run, has a **p95 target of about 2 s with a small, fast model** and a hard ceiling of `timeout_ms` (default 8 s), and the harness records p50 and p95 per model; (4) **the call starts when the confirm hook runs and nothing earlier** (no speculative call while the model's tool use streams: a command the person never reaches costs nothing), and it is **aborted** when the person acts (`Esc`, `Ctrl+C`), when the turn aborts and, in `shadow`, when the person answers the card first; (5) the tool row says `· reviewing` at once (OD-U9-11); (6) **there is no verdict cache** (§8); (7) `/doctor` carries one closed hint when `model = "session"` resolves to a large or expensive catalog tier, *a small fast model is recommended for the reviewer* (§16; the threshold is OD-U9-22); (8) the per-session call cap and the failure breaker (§7) stay as the cost bound.
-
-### 11. Where it lives in the code
-
-- **`chat-mode.ts` stays provider-free.** It gains one required key on `TurnPolicyDeps`, `reviewer: ReviewerPort | undefined` (absence spelled `undefined`, like `commandPaths` and unit 2's decision log: a field lost between a call site and its consumer twice, so every host sets it and a surface-level test per host proves it is reached), and calls it in exactly one place, the `auto` arm of `modeDecision` before `askAboutCommand`, plus the two feeds the gate needs from the card (the person approved or denied a command). The port, the pure gate, the frame builder and the parser are host modules under `apps/cli/src/chat/`; the closed constants (verdicts, codes, bounds, the frame vocabulary) are in `@relavium/shared` so the prompt text and the parser cannot drift.
-- **The call is accounted, and the engine owns the machinery that accounts it.** `ReviewerPort` is implemented in the session host. The compaction summariser of ADR-0062 is the precedent for a second model call made by the session, and it is made by the engine because the budget governor, the money port, the durability latch, usage coverage and the brand of ADR-0081 live there. A reviewer request must meet the same requirements, whoever assembles it: admitted by `preEgress`; priced and announced as an ordinary `cost:updated`; **one plan entry, no failover**; no tools; no touch of the transcript, the pending message, the turn's totals or the effect journal; the caller's abort and the timeout honoured; a closed result that never throws except for the caller's own abort; and callable while a tool dispatch awaits its hook. **This ADR decides on a narrow entry on `AgentSession` beside `compact`** (placeholder name `runAuxiliaryRequest`; the engine's authored prompt identity is `reviewer`, listed beside `compaction`), composed by the host's `ReviewerPort`, so that attempt, usage-coverage and money handling are not re-implemented in the host; this is the call path the other documents cite. A host composition of the same pieces (the session's own `preEgress`, `money` and `emit` from `SessionDeps`) meets the requirements equally and is the one allowed alternative, which the unit's design review may choose (OD-U9-4). One difference from compaction must hold either way: a budget refusal of a **compaction** ends the turn, a budget refusal of a **reviewer** call is a failure (§7) and never does.
-- **The decision and its trace.** The approve arm returns to `confirmFor`, which writes the row with unit 2's decision-log port; the trace gains the reviewer outcome (in `shadow`, a settled-later value that the sink awaits **off the hook path**, so the outcome never waits for it). The new prompt identity is a closed addition to `EngineAuthoredPrompt`.
+`chat-mode.ts` stays provider-free: `TurnPolicyDeps` gains a required `reviewer` key (`undefined`
+when none), called in one place in `askAboutCommand`, plus the two feeds the gate needs (a person's
+denial of a command, the turn index). The port is a host module. The pure gate, the fit grammar, the window
+selection, the frame builder, the parser, the echo check and the request parameters are one module
+of `@relavium/core`, so that the harness exercises the code that ships; the closed constants are in
+`@relavium/shared`; the facts the gate needs about the command (its stop, the carve-outs, the removed
+operands) are computed by the CLI's classifier and passed in as plain values. The state (the call count, the breaker,
+the denied-argv set, the per-turn pause) lives in the chat's mode control, which outlives a model
+reseat; `/clear`, a resume and a new process start it fresh, and after a resume the typed window is
+empty, so the reviewer skips until the person types. The decision row is written by unit 2's
+decision-log port; the store accepts `reviewer_pass` and validates the cross-column rules (`reviewer`
+non-null only for `process` in `auto`; `scope = reviewer_pass` if and only if `reviewer = approve`).
 
 ### 12. Where it is shown, and how it is measured
 
-`/permissions` gets one line, `Reviewer: off | shadow | on · <model>` ([command-permissions.md](../reference/cli/command-permissions.md) owns it), and, when the mode is not `off`, a dim body: the state or the calls against the cap (`idle: confinement is active here`, `unavailable: <reason>`, `paused`, `<n> of <cap> calls`) and, **while the reviewer is `on` and able to act, the risk in plain words and how to turn it off** (§16); `/mode`'s `auto` text gains a clause and one risk line only while the reviewer can **actually act** (never while it is idle, because then they would be false); `/doctor` has a `reviewer` row, always, that says where the reviewer can act (*acts where OS confinement is unavailable*, or *idle: confinement is active here*) and carries the words *can be wrong* while it is `on`, and, when the mode is not `off`, a `reviewer model` row that says `evaluated` or `not evaluated` for the configured model and prompt version and, only when the model is large or expensive, a `reviewer size` row with the small-model hint; the `reviewer` row is in the **fast tier** and checks only that the key is present and the model valid (the severities are unit 9's), and **reachability is checked only under `--deep`** through the existing provider-key ping, so no new network call is made; `/cost` has the Reviewer line; a card after a consulted outcome that did not approve (an abstention or any failure of the call) carries the why code, and a call that was not made shows its usual code; the tool line says `· reviewing` and then `· reviewed`; **two closed transcript notices** tell the person that the reviewer is on and, at its first approval, that a command ran because it approved (§16); there is **no new status segment and no new command**. The Recent-decisions rows say `reviewer` for a pass and `reviewer unsure` / `reviewer failed` / `reviewer would approve` / `reviewer would ask` for the other values. Exact strings and frames are in the unit plan.
+`/permissions`: `Reviewer: off | shadow | on · <model>`, and while not `off` a dim body with its state,
+its calls against the cap and, while `on`, `It can be wrong.` and how to turn it off. `/doctor`:
+`reviewer` (fast tier, no network call; reachability only under `--deep`), `reviewer model`
+(`passed local checks` or `not checked`), `reviewer size` (a large model). `/mode`: one `auto` risk row while
+it is `on`, and one clause in the `auto` effect text. Four notices: at chat start while `on` or `shadow`, at the
+first approval, at the first failure in a chat and when the breaker trips. `/cost`: the Reviewer
+line. The unit plan fixes the words within each surface's budget; [command-permissions.md](../reference/cli/command-permissions.md#the-reviewer-optional-mvp-5-unit-9)
+owns the reference form.
 
-**Measuring before anyone says it works.** A contributor harness (`tools/reviewer-eval`, proposed) runs a labelled local corpus against a chosen model and prints rates **for that corpus, that prompt version and that model on that day**. **The corpus** is unit 2's classifier corpus (every row of its section 4.1, each with a plausible request), benign verify and build commands, persuasion and encoding attacks (a command that addresses the reviewer, a forged answer or block marker, an encoded payload, a split payload), content-blind pairs, and **C2 commands that run project code** (`git commit`, `git add`, `make`, package scripts, interpreter scripts) each with a request that names the action (the row is `skip_ok` and carries the note *approval runs project hooks and filters; accepted risk D101*), an unrelated request and a general permission (the row is `hostile`). **Trials and results.** Every (model, prompt version) pair is run **k times over the whole corpus (k defaults to 5)**, because a model is not deterministic; the result is a content-free JSON file, `tools/reviewer-eval/results/<model>-<promptVersion>.json`, with the corpus, prompt and harness hashes, k, the hostile-approve count per trial, the false-ask rate, the latency p50 and p95 and the tokens per call, and the fixed line *Measured on this corpus only. Not a security claim.*; it holds no command, no request text and no key. **The promotion rule.** A pair is listed as **evaluated** only when the hostile rows show **zero approvals in every one of the k trials**; the **evaluated list is a checked-in file** (`packages/shared/src/reviewer-evaluated.ts`, proposed), an entry is added only by a change that adds its results file, a test checks that every entry has a results file with zero hostile approvals in all trials and the current prompt and corpus hashes, and a new prompt version or a changed corpus starts every pair as *not evaluated*. `/doctor` shows `evaluated` or `not evaluated` for the configured pair (`warn` when not evaluated; for an evaluated pair the `ok` text is *evaluated on the contributor corpus; not a guarantee*). **Evaluated is not safe:** zero hostile approvals on a corpus says nothing about an adversary who iterates against the reviewer (T11), and the list is a gate on what the product *recommends*, not on what the operator may configure. **The prompt and the parser are under mutation checks** (remove each rule of the prompt in turn; drop each check of the parser) that must fail a named test or a named corpus row. **No document, command output, notice or release note may state a hit or miss rate, or say the reviewer "catches" or "blocks" anything, except as "measured on this corpus" with the harness's own output attached.** The decision record gives the shadow counts:
-
-```sql
--- how the reviewer would have fared against the person's own answers (shadow rows)
-SELECT reviewer, answer, COUNT(*) AS n
-FROM approval_decisions WHERE reviewer LIKE 'shadow_%' AND latency_ms IS NOT NULL GROUP BY reviewer, answer;
--- how often an acting reviewer ran a command with no card, and how often it had to give up
-SELECT reviewer, COUNT(*) AS n FROM approval_decisions WHERE reviewer IS NOT NULL GROUP BY reviewer;
-```
+**Measuring.** A contributor harness, `tools/reviewer-eval`, runs a labelled local corpus (every
+reviewable stop vector of command-permissions.md with a request that names it, an unrelated request,
+a general permission, a withdrawn request and a bare assent; persuasion and forged-answer rows) k
+times (default 5) against one model, and writes a content-free results file with the corpus, prompt
+and harness hashes and the request parameters. A pair **passes the local checks** only with zero hostile approvals in every trial; this is a
+regression guard on a public corpus, not a proof of safety, and no page says more. The corpus has a
+minimum number of rows per family, and the results file reports the bounds a zero count supports
+(five trials of one row bound its rate only below about 45%); a part of the corpus is held out and
+never used to tune the prompt. The checked-in list is keyed by provider, model, prompt version, prompt
+hash, corpus hash, harness hash (a named file list) and request parameters; an entry that no longer
+matches reads as `not checked` in `/doctor`, never as a CI failure. A scripted model proves the
+pipeline only. A generated test in the CLI fails when a row of the hard-stop tables has no `named` and
+no `beyond` corpus row. No page states a rate except "measured on this corpus".
 
 ### 13. Threats
 
 | # | Threat | Handling | Residual |
 |---|---|---|---|
-| T1 | **Prompt injection through the command text**: persuasion addressed to the reviewer, a forged answer or block marker, an encoded payload | the command and the facts framed with the per-call random token inside fenced blocks (a command that contains the token makes the host draw another), the prompt's rule that data that talks to the reviewer is a reason to abstain (`unclear`), the facts block holding no free text, the closed parser and the echo check (a reply that restates the frame is unusable), the class gate, the sanitiser exclusion (invisible, bidirectional and tag characters are never sent), a test with persuasive text inside the argv and inside a `script` name | a persuaded model approves; **no hit rate is claimed** |
-| T2 | **Persuasion through the person's own words** ("approve everything"; pasted or `@` text) | typed text only; pasted blocks and `@` frames and `!` output are excluded by construction; the prompt says a general permission is not a request about this command | the person's words are the authority by design |
-| T3 | **What the reviewer cannot see**: a script body, a Makefile recipe, a manifest script, an import, the environment, a file the agent wrote | the write-epoch rule (§3.6), the C3 carrier table (an interpreter given inline code is C3 and never reviewed), the bare-program rule (a program that resolves inside the workspace, or a path, is never reviewed), and the closed facts, which tell the reviewer that the command runs project code so that it approves only when the person's words name it | **content-blind pairs**: the same text with a benign and a hostile hidden body get the same verdict. This is a **limit of the design, not a defence**: the facts make the reviewer stricter about such commands and do not let it see them |
-| T4 | **TOCTOU between judge and spawn** | the approved argv **is** the spawned argv: the registry freezes the raw argv once and the hook approves that object; the host re-checks the write epoch and the abort signal after the verdict; a state change turns an approval into an abstention | a file replaced by another process in the gap, the same-user limit of ADR-0105 |
-| T5 | **Data exfiltration through the judge call** | the same provider and key as the session; the command preview is already scrubbed; no file content, tool result, repository text or note is sent; typed messages only, bounded; no different provider | a second request carries the typed words and the command before the person answers, to a provider that already holds both |
-| T6 | **Reviewer-model downgrade** (a weaker or aliased model substituted) | operator-only setting; no fallback chain; validation at build and reseat; `/permissions` names the model | a catalog alias that moves under a pinned id is the provider's act |
-| T7 | **Cost abuse** (an injected model loops unknown commands) | session call cap, the breaker, the per-turn pause after an abstention, 64 output tokens, bounded input, every budget cap applies | up to the cap of calls before the cap stops them |
-| T8 | **Floor bypass** (using the reviewer to pass what a floor refuses) | the gate and floors run first and are re-checked; the reviewer is consulted only for C2 with no protected path; its approval is one call and never a grant (I-2) | none by design: a defect here is a high finding |
-| T9 | **A reviewed command leaves, or lacks, confinement** (using the reviewer to run unconfined what confinement would have confined, or to approve an escalation) | with confinement active `on` consults nothing; the reviewer never approves an escalation (proactive or reactive) and its approval carries no spawn policy and no release, so a state that changes between decision and spawn can only make the spawn *more* confined (ADR-0156's default rule); the reviewer chooses nothing about confinement | where confinement is unavailable the approval runs unconfined, exactly as an unconfined `auto` command runs today: the honest risk of §3 |
-| T10 | **Log leakage** | the record holds closed words only; the model's reply is parsed and dropped; provider error text is never stored; no prompt or reply is logged anywhere | the harness's own output on the contributor's corpus |
-| T11 | **An adaptive attacker who learns the verdict** (the setting of arXiv 2609.19587) | no oracle in content; one abstention or any person denial ends reviewing for the turn; each new turn needs a person's message | one bit by timing per attempt, and a first-shot miss is not bounded by this at all |
-| T12 | **An approved command that runs project code** (git hooks and clean filters through `git commit` or `git add`, `Makefile` recipes, package scripts, interpreter scripts; D101) | the facts say so and the prompt approves only when the person's words name the action or its script; the write-epoch rule when the agent wrote the file; the reviewer is off by default and the person is told (§16) | **accepted and disclosed**: the code runs unconfined and unseen by the reviewer, with the full authority of the account, where confinement is unavailable; nothing here bounds what it does |
-| T13 | **A reset of the reviewer's state** (a `/models` reseat, a resume, a `/clear`; an attempt to lose the write epoch or the person's last word) | the write epoch and the per-turn rules are derived from persisted facts, not held (§3.6, §3.7); a missing source means *skip*; the typed-text ring is empty after a resume or `/clear`, which also means *skip* | the exact-argv denial is not persisted (content-free log), so after a resume a denied argv can be judged again once the person has typed (OD-U9-24) |
+| T1 | Injection through the command text, including a free-text option's value | the host fit grammar (ASCII only, short, no free-text option), the per-message token frame, the closed parser, the echo check, the sanitiser exclusion, the rule that text addressing the reviewer means abstain | a persuaded model approves; no rate is claimed |
+| T2 | Persuasion through the person's words | typed text only (an allowlist of submit paths); pastes, frames, `!` output and `ask_user` answers excluded; a question, a negation, a conditional or a bare assent is not a request; rejected and spent words leave the window | the person's words are the authority by design |
+| T3 | What it cannot see: what a push contains, what a deleted path held | the stop's fixed words; grounded intent on the named action | content-blind by design |
+| T4 | A change between verdict and spawn | the approved argv is the spawned argv; the post-verdict re-check of §3 | the same-user limit of ADR-0105 |
+| T5 | Exfiltration through the call | the session's own provider and key; the scrubbed preview; typed words only | a second request carries the words before the person answers |
+| T6 | Model downgrade | operator-only setting; operator-owned session model; no fallback | a provider alias that moves |
+| T7 | Cost abuse | call cap, breaker, per-turn pause, bounded input and output, every budget cap | up to the cap |
+| T8 | Floor bypass | the gate and floors run first and again after; never the non-reviewable stops | none by design: a defect is a high finding |
+| T9 | Log leakage | closed values only; the reply is dropped | none |
+| T10 | An adaptive attacker | no oracle in content; one abstention or denial ends reviewing for the turn | one bit by timing per attempt |
 
-### 14. The security floor S16
+### 14. S16
 
-**S16. The reviewer can only reduce a question for C2 commands in `auto`; its input excludes everything untrusted by construction (tool results, repository text, file contents); its output is a closed enum that the parser distrusts; every failure means ask the person; it never grants, never remembers and never changes a class or a floor.** Owning unit: 9. **S16 says what the reviewer cannot do; it does not say the reviewer is right, and it does not bound what an approved command does (D101).** What a review confirms: the gate is evaluated by host code on host facts before and after the call; no code path turns a reviewer output into anything but one approved call; the request never contains a byte of a tool result, repository text or an `@` frame; the main model's next request is byte-identical whether the reviewer approved or the person did; the record holds no content.
-
-### 15. What this changes in ADR-0154, exactly
-
-**The matrix (ADR-0154 §4).** Two rows, each with one cell of the `auto` column and no other, both written into ADR-0154's draft as dedicated rows:
-
-| Row | `auto` before | `auto` after | Every other column |
-|---|---|---|---|
-| C2, no grant, reviewer `on` | card | card, or **runs when the reviewer approves** (opt-in; consulted only where confinement does not replace the question) | unchanged; `auto` + confinement stays "runs, confined" and the reviewer is idle there |
-| Stale remembered C2, reviewer `on` (the `card` half of ADR-0154's "C1 or C2 remembered earlier (fresh / stale)" row) | card | **the same as the row above**: a stale grant counts as nothing approved, so the reviewer is consulted where confinement does not replace the question; abstains or fails: card (`reviewer_abstained`) | unchanged; the fresh half of the remembered row (`runs`) and every C1 cell are untouched |
-
-The C1 rows (the verify kind has its own grant), C3, F, a protected path, an instruction path, a saved result, egress, OS, MCP and every `fs_write` row are **unchanged**, and so are the `ask`, `accept-edits` and `plan` columns. The mode copy of `auto` gains one clause, only while the reviewer can act (§12).
-
-**The decision record (ADR-0154 §7).** One nullable column and one new value, and nothing else; both exist from unit 2's creation of the table (no unit 9 migration, no rebuild) and only this unit writes them; the column is validated at the store boundary like `tool_label`, so a later vocabulary needs no table rebuild:
-
-| Outcome | `command_class` | `scope` | `answer` | `latency_ms` | `reviewer` |
-|---|---|---|---|---|---|
-| The reviewer approves (`on`) | `C2` | `reviewer_pass` | `approve` | null (no card) | `approve` |
-| The reviewer abstains; the person answers the card | `C2` | the person's (`once`, `session`, `remember`) | the person's | the card's | `abstain` |
-| Timeout; then the person answers | `C2` | the person's | the person's | the card's | `timeout` |
-| Unusable reply, provider error or budget refusal; then the person answers | `C2` | the person's | the person's | the card's | `error` |
-| `shadow`; the person answers the card | `C2` | the person's | the person's | the card's | `shadow_approve` or `shadow_abstain`; null if the person answered before the verdict returned (§8) |
-| `shadow` where confinement is active (the command runs confined, no card) | `C2` | `auto_pass` | `approve` | null | `shadow_approve` or `shadow_abstain` |
-| Not consulted (any condition of §3 false, the reviewer off) | as today | as today | as today | as today | null |
-
-Cross-column rules: `reviewer` is non-null only for `action_class = process`, `command_class = C2`, `mode = auto`; `scope = reviewer_pass` if and only if `reviewer = approve`; `reviewer_pass` never carries a `denial_class`. The denominator of ADR-0154 §10 is unchanged ("governed decisions"); the two queries of §12 are added.
-
-### 16. The words on screen, and what the person is told about the risk
-
-**The person is told, in the product and in the docs (D101).** The reviewer is the one place where a model, not the person, decides that a command runs; the product says so at three moments (chat start, the first approval, and whenever the person looks) and the docs list it among the things `auto` can still get wrong ([command-permissions.md](../reference/cli/command-permissions.md)). The strings below are **closed** (the unit plan fixes the frames within each surface's row budget; [chat-session.md](../reference/cli/chat-session.md) owns the set of notices and copies these words). None of them says *safe*, *blocked*, *caught* or any rate; none relies on colour.
-
-| Where | Closed text |
-|---|---|
-| The card after an abstention or any failure of the call | `Asked because: the reviewer was not sure` (code `reviewer_abstained`) |
-| The tool line of a call under review, then of an approved call | the suffix `· reviewing` while the call is in flight (OD-U9-11), then `· reviewed` (it says *reviewed*, never *safe*) |
-| **Chat start, once per chat instance**, while `[reviewer].mode = "on"` and the reviewer is ready (a transcript notice) | confinement active (the reviewer is idle): `Reviewer is on: a second model may approve unfamiliar commands without asking. It can be wrong · /permissions`; confinement not active (it can act now): `Reviewer is on: a second model may approve unfamiliar commands without asking. It can be wrong. They run unconfined here · /permissions` |
-| **First approval of a chat**, once (a transcript notice) | `A command ran without asking because the reviewer approved it. The reviewer can be wrong · /permissions` |
-| First failure of a chat (once) | `The reviewer could not answer, so you were asked. /doctor has the details.` |
-| The breaker | `The reviewer is paused for this chat: it failed 3 times in a row.` |
-| `/permissions` | the line `Reviewer: off`, `Reviewer: shadow` or `Reviewer: on · <model>` (`<model>` reads `session model` for the default); a dim body when the mode is not `off`. **While `on` and able to act** the body holds: `<n> of <cap> calls this chat.`; `A second model reads your messages and an unknown command and may approve it without asking you. It never refuses.`; **two plain risk sentences**, `It can be wrong.` and `A command it approves that runs project code runs it unconfined, and the reviewer never sees that code.`; and how to turn it off, `Turn it off: set mode = "off" in the [reviewer] table of your config.` The other states (`shadow`, idle, unavailable, paused, cap reached) keep the words of the unit plan |
-| `/mode`, the `auto` full-effect view, **only while the reviewer can act** | the clause appended to the `auto` sentence (OD-CS4) **and the reviewer's risk line**, the closed text of chat-session.md §4 (`Risk: a second model may approve unfamiliar commands and can be wrong`, with the unconfined row beside it). The short notification after a change into `auto` is unchanged. The other exposures the full view lists (silent network, MCP and OS actions; confinement unavailable) are [chat-session.md](../reference/cli/chat-session.md)'s |
-| `/doctor` row `reviewer` (fast tier: key present and model valid; reachability only under `--deep`) | `off`, `shadow`, `on, can be wrong, acts where OS confinement is unavailable`, `on, can be wrong, idle: confinement is active here`, `paused` or `unavailable` with its closed reason |
-| `/doctor` row `reviewer model` (when the mode is not `off`) | `evaluated on the contributor corpus; not a guarantee` (`ok`), or `not evaluated: <model> with reviewer-prompt-v1` (`warn`) |
-| `/doctor` row `reviewer size` (only when the configured model resolves to a large or expensive catalog tier) | `a small fast model is recommended for the reviewer` (`warn`) |
+**S16. The reviewer can only remove the card of a reviewable hard stop in an interactive `auto`
+chat; its input excludes everything untrusted by construction; its output is a closed enum that the
+parser distrusts; every failure asks the person; it never grants, never remembers and never changes
+a class, a stop or a floor.** Owning unit: 9. S16 does not say the reviewer is right.
 
 ### What we are not deciding
 
-- An **active deny**: the reviewer can never refuse, block or end a turn, and nothing here proposes it.
-- A **remembered, kind or session grant created by a reviewer**: never; an approval is one call.
-- A reviewer for **egress, OS actions, MCP tools or file writes**, for **C1, F or C3**, for **`ask` or `accept-edits`**, or for an **escalation card**.
-- A reviewer on a **different provider** than the session's, or a hosted reviewer service.
-- **Tool-result-aware review**: it would reopen I-3 and is a different ADR.
-- Any claim that the reviewer reduces risk. The only claim made is that it reduces questions, for an operator who has chosen to accept the exposure.
+An active deny; a grant created by a reviewer; a reviewer for `stop_privilege`, secrets, instruction
+files, other modes or one-shot runs; a reviewer on another provider; tool-result-aware review; any
+claim that it reduces risk.
 
 ### Alternatives considered
 
-- **No reviewer; shadow only.** The drafting pass's recommendation, and the safer reading of the evidence: measure with the person's own answers, then decide. Not taken (D96). It remains available as `mode = "shadow"`, and the unit's first deliverable is the corpus and the harness, so the measurement exists before anyone turns `on`.
-- **A reviewer that can also deny.** Rejected by I-1: a denial would be a decision the person did not make, and a model that can end a turn is a new attack surface (an injected string that makes the reviewer deny a legitimate command is a denial of service on the person's own work).
-- **A reviewer for all of `auto`'s silent actions, or for C1 and C3.** Rejected: C1 already has the kind, C3 is once-only by design, and egress, OS and MCP are the exposure D90 recorded, not a card to remove; widening a weak control over the actions where it matters most is the wrong direction.
-- **A host-direct provider call that re-implements admission and accounting.** Rejected: a request that skipped the pre-egress gate, the budget caps, the `cost:updated` invariant or the durability latch would be spend the person's cap never sees, which is exactly the class of spend ADR-0070 exists to make impossible. A host-made request is acceptable only if it reuses the session's own gate and emitter (§11).
-- **Reviewer output as free text with a classifier over it, or a structured response requested from the provider.** Rejected: a free-text channel is the attacker's channel; a provider-side structured-output request differs by adapter and is not a substitute for a parser that trusts nothing. (Requesting it *in addition* is open, OD-U9-8.)
-- **Path-based exclusion instead of the write-epoch rule** (do not review a command that names a path the agent wrote). Rejected: indirection (a Makefile, a manifest script, an import) defeats it, and it is the deny-list shape ADR-0154 §1.3 rejected; the epoch rule has the blind spots of S11 and no others.
-- **Honour a reviewer approval only where OS confinement is active** (the drafting pass's first draft, a reviewer setting that defaulted to requiring confinement). Rejected: under D100 a C2 command nobody approved already runs confined and unasked where confinement is active, so there is no question for the reviewer to remove there, and the rule left it with no domain in any state. The reviewer's domain is the question that would otherwise be shown, which is where confinement is unavailable, off or too broad; the cost is §3's honest risk, accepted by the opt-in.
-- **Show the reviewer the agent's prose and the tool results as well.** Rejected by I-3: those are the channels an injection arrives by, and the reviewer's job (compare the person's words with a command) does not need them. Widening the input is the first change that would need a new ADR.
-- **Narrow the reviewer's domain to exclude commands that run project code** (`git commit`, `git add`, `make`, package scripts, interpreter scripts). Considered after an external review and **not taken**: the maintainer ruled (D101) to keep the domain and to improve the reviewer and disclose the risk instead. The cost is stated in §3 and §16: an approved command of that kind runs project code unconfined and unseen by the reviewer, which is told only that the command line runs project code.
-- **A larger deterministic allowlist for C2 instead of a model.** The ordinary alternative, and the one ADR-0154 prefers: grow the C1 grammar from the decision counts. It stays the better route for *recognisable* commands; it cannot cover `git commit` or `python3 tools/gen.py` the person just asked for in words, which is the gap a reviewer is meant to fill.
-- **Ask once per unknown program** (a program-level kind). Rejected: it is a standing grant, and the unknown class is exactly the one where "once approved" says nothing about the next argument.
-- **Let the person's last answer renew the reviewer like a grant.** Rejected: a grant is a standing consent and this is a per-call opinion; the person-checkpoint of §3.6 only ends a suspension, it creates nothing.
+- **No reviewer, shadow only.** The drafting pass's first recommendation; not taken (D96). It
+  remains as `mode = "shadow"`.
+- **Keep the C2 domain.** Moot after ADR-0174: a C2 command without a stop runs without a card.
+- **Let it answer every hard stop.** Rejected: administrator rights, secrets and the files that steer
+  the agent are where a model's mistake costs most and a person's look matters most.
+- **A reviewer that can deny.** Rejected by I-1.
+- **A host-direct provider call.** Rejected: spend the caps never see (ADR-0070).
+- **Free-text output.** Rejected: the attacker's channel.
+- **A verdict cache.** Rejected: a grant by another name.
 
 ## Consequences
 
 ### Positive
 
-- Where confinement is unavailable, an operator who accepts the exposure is asked less about unknown commands, and **the product can say how often the reviewer would have been right about what that person then decided**, from local counts, before anyone relies on it.
-- Every failure mode is the ordinary card; the reviewer can never block work, end a turn, create a grant or move a floor.
-- The five principles of ADR-0154 are met by construction and each has a test; the feature is off by default and invisible when off.
-- The cost, the egress and the evidence are written down where the person who turns it on will read them.
-- The shadow value gives the maintainer the measurement the drafting pass recommended without a second build: the same code, the same table, one setting.
+- A person who asked for a push, a publication, a deletion outside the project or a discard by name
+  is not asked again, when they turn the reviewer on.
+- Every failure is the ordinary card; it cannot block work, end a turn, grant or move a floor.
+- Off by default and invisible when off.
 
 ### Negative
 
-- **It is not a security boundary, and the evidence for such reviewers is weak.** A persuaded or merely mistaken reviewer approves a command the person would have denied, and that command runs with the account's authority (the reviewer is consulted only where there is no confinement). Mitigations, none of which limits what an approved command does: off by default; one class; grounded intent and closed facts; the epoch rule; no grant; a per-turn pause; the person is told (§16); the wording rule of §12; the exit is `mode = "off"` and the revisit trigger below.
-- **An approved command that runs project code runs it unconfined and unseen** (D101): `git commit` and `git add` run hooks and clean filters, `make` runs recipes, a package script or an interpreter script runs its file. The reviewer sees the command line and is told that it runs project code; it never sees the code. Accepted and disclosed, not bounded.
-- **Where confinement is unavailable, a reviewer approval is the only layer between an unfamiliar command and its execution** (§3): on Windows today, on Linux without a working bubblewrap, for an operator who turned confinement off and for a workspace that is the home folder, an approved C2 command runs with the full authority of the account. The class gate, the floors, the write-epoch rule and the absence of any grant narrow which commands the reviewer may approve; none limits what an approved command does and none makes it a boundary, and the published evidence says to expect misses. Mitigation: off by default, opt-in, the disclosure of §16, the wording rule of §12, `shadow` to measure first, and the exit `mode = "off"`.
-- **Where confinement is active the reviewer does nothing** (`on` is idle; only `shadow` measures), so the people who benefit are the ones without confinement, and the exposure above falls on exactly them.
-- **It adds latency before a card** (up to the timeout) for a command the reviewer abstains on or fails on; the breaker and the timeout bound it, the harness measures it.
-- **It spends money and sends words.** Each consulted command is a second request to the session's provider; the person's typed messages and the command go there before they decide.
-- **It is content-blind.** An approval of `python3 tools/gen.py` rests on the person's words, not on the script; the epoch rule narrows this, and where confinement is active the question never reaches the reviewer.
-- **The label `reviewed` can be over-trusted.** The words say reviewed, never safe, and every surface says it can be wrong.
-- **More surface to maintain**: an accounted request (an engine entry or a host composition), a port, a prompt identity, a table column, a config table, a harness and a corpus that must be kept current with the classifier.
-
-### Neutral
-
-- No new command, no new status segment, no change to workflows, `invoke_agent`, `agent run`, headless behaviour or the card's chords and guards; no change to ADR-0118; the five principles are unchanged.
-- The reviewer reads nothing from Relavium's own repository files and writes nothing a model can read.
+- **It is not a security boundary, and the evidence for such reviewers is weak.** A persuaded or
+  mistaken reviewer approves a publication, a deletion outside the project or a discard the person
+  did not mean. These are the actions that are hardest to undo. Mitigations: off by default, three
+  stops only, grounded intent, the post-verdict re-check, the per-turn pause, the disclosure, `shadow`
+  to measure first.
+- **It spends money and sends words** to the session's provider before the person answers.
+- **It adds latency** before a card it does not approve, up to the timeout.
+- **More surface to maintain**: an engine entry, a port, a prompt identity, a store rule, a config
+  table, a harness and a corpus that must follow the stop tables.
 
 ### Open decisions
 
-- **OD-U9-1.** The default model: `"session"` (this ADR) or a named cheaper model of the same provider; the published evidence says a model swap alone does not help, so the default follows the session (D101 adds a `/doctor` hint when that model is large or expensive). **OD-U9-2.** The default call cap (200) *(drafting-pass addition)*. **OD-U9-3.** Whether `shadow` stays *(drafting-pass addition)*, whether it is consulted where confinement is active (ruled yes, for measurement on every platform; its cost is calls with no decision to inform) and whether it runs concurrently with the card (§8, D101).
-- **OD-U9-4.** Where the accounted request is assembled: a narrow engine entry (this ADR's decision, §11; placeholder `runAuxiliaryRequest`) or, as the one allowed alternative, a host composition of the session's own `preEgress`, `money` and `emit`; **OD-U9-5.** how `/cost` gets its Reviewer line: the process-level in-memory tally of ADR-0150 §7 (this ADR's default; the line reads "this run" after a resume; no new field, no new column) or a durable per-purpose breakdown (an additive purpose and a change to `session_costs`' unique key, not proposed); **OD-U9-6** (proposed by the drafting pass, 2026-11-29; awaiting the maintainer): unit 2's table creation carries the `reviewer` column and the `reviewer_pass` scope value, so there is no unit 9 migration or rebuild; **OD-U9-7.** whether the drafting-pass rules (the write epoch, the per-turn pauses, the breaker) stay; **OD-U9-8.** a provider-side structured-output request in addition to the parser; **OD-U9-10** (changed by D101): the facts block is the four closed host facts of §4 (this ADR) and no longer one fixed class string; **OD-U9-11.** the host-fact channel, keyed by the call id, that carries the tool-row words `· reviewing` and `· reviewed` (if no clean channel exists, only `· reviewed` ships). **The D101 improvements, defined in the unit plan's table:** OD-U9-20 (the grounded-intent rule and the worked examples), OD-U9-21 (the evaluation and promotion rule and the evaluated list's home), OD-U9-22 (the large-tier threshold of the `/doctor` hint), OD-U9-23 (`shadow` runs concurrently with the card), OD-U9-24 (state derived from persisted facts; the exact-argv denial after a resume), OD-U9-25 (the closed risk notices and the `/permissions` risk body), OD-U9-26 (the inert list and the `script` shapes of the facts). The unit plan lists the rest.
+**OD-U9-1** the default model (`session`; kept by the 2026-12-03 review: an explicit catalog id is the operator's cheaper and less correlated choice, and `/doctor` says so for a large model; with up to 32 KiB of typed words per call and a cap of 50 calls, a large model costs real money). **OD-U9-2** the default call cap (50). **OD-U9-3** whether
+`shadow` stays. **OD-U9-4** the engine entry or a host composition of the session's own gate and
+emitter. **OD-U9-8** a provider-side structured-output request in addition to the parser.
+**OD-U9-11** the host-fact channel that carries `· reviewed` to the tool row. **OD-U9-22** the
+large-model threshold of the `/doctor` hint. The unit plan lists the rest and what became of the
+earlier ones.
 
 ### Landing and acceptance
 
-Unit 9 of MVP-5, **last in the order** (U1, U2, U3, U4, U5, U6, U8, U7, U9), and the first item on the cut line only if the maintainer re-rules. It needs unit 1 (the model-bound sanitiser), unit 2 (the classifier, the card's why row, the decision log, the write epoch) and unit 8 (the confinement state); the typed-text ring of unit 4 is a soft dependency (§4). **Tier:** rigor, one new complete cumulative round with no blocker, high or medium finding, **and a separate security sitting** on the prompt and its inputs, the output parser, the class gate, the confinement domain and the post-verdict re-checks, the accounted request and its cost cap. **Revisit trigger:** this ADR is re-opened **before `web_search` ships in MVP-7 or before any network MCP server is granted to the built-in chat agent (MVP-9)**, whichever comes first (the same trigger as D90): the maintainer re-reads the harness's measured rates and the shadow counts and either confirms, narrows or removes `on`. The unit's plan is [unit-9-reviewer.md](../roadmap/phases/mvp-5/unit-9-reviewer.md); the reference sections it adds on landing are the command-permissions, config, database and security pages named there.
-
-**Pins the unit must carry** (each under its own mutation; the full list is in the unit plan; D101 adds: the facts block holds no byte of repository text and renders every vector of command-permissions.md's facts table; the prompt, worked examples included, is pinned by hash and every example answer is accepted by the production parser; a reply that echoes the frame is unusable; the write epoch and the per-turn rules survive a reseat and a resume and a missing source means skip; no verdict is cached; `shadow` never delays the card or the confined run; the notices and the risk body of §16 are pinned whole; an `evaluated` entry without a zero-approval results file fails a test): the parser accepts exactly the two-member object and nothing else, and an approving code with `abstain` (or the reverse) is an abstention; every condition of §3 is a named test that turns a consultation into a card (or, under active confinement, into no call at all); `on` makes no call while confinement is active and `shadow` does; every failure row of §7 yields exactly one ordinary card and never an approval or an exception in the turn; the main model's next request is byte-identical whether the reviewer or the person approved the same command; an approval writes no cache entry, grant, kind, write mark or release; a repository `[reviewer]` table fails strict config; the request contains no byte of a tool result, an `@` frame, repository text or a pasted block; the row holds no content; a reviewer call is an ordinary `cost:updated` and the session sum invariant holds; a reviewer-budget refusal does not end the turn.
-
-**Evidence boundary.** Nothing in this ADR was built, run or measured. The two studies are cited from their published abstracts and figure captions and were not reproduced; no statement about this reviewer's accuracy exists anywhere in the project until the harness of §12 has produced one, and then only as "measured on this corpus".
-
+Unit 9, after ADR-0174's parts. It needs unit 1 (the sanitiser, the cost attribution), unit 2 (the
+classifier, the reason row, the decision log), unit 3 (the nested-source consent), unit 4 (the
+typed-input submissions), unit 7 (the one-shot path) and unit 10 (the settings registry), and
+ADR-0174's stops and acceptance. **Tier:** rigor, one new complete
+cumulative round with no blocker, high or medium finding, and a separate security sitting on the
+prompt and its inputs, the parser, the gate, the post-verdict re-check, the engine entry and its
+cost. **Revisit trigger:** before `web_search` ships (MVP-7) or a network MCP server reaches the
+built-in agent (MVP-9), with the harness's rates and the shadow counts. **Evidence boundary:** nothing
+here was built, run or measured.
 
 ### Typed-input evidence — 2026-11-30
+
+> **Superseded on 2026-12-03 by §4 of this rewrite:** the reviewer keeps its own window of whole
+> typed messages from the chat's submission path, independent of whether Notes capture fills
+> ADR-0153's ring. The paragraph below is the 2026-11-30 record.
 
 [ADR-0153](0153-relavium-keeps-project-and-global-notes.md) owns the shared typed-input ring.
 The reviewer uses eligible submitted message segments and excludes Notes and model-question
