@@ -2726,6 +2726,63 @@ of the verified Git and system attributes paths. With the earlier Node
 controls this gives five scoped workload observations. The integrated
 20-command corpus and platform qualification still govern activation.
 
+#### macOS managed project volume workload corpus
+
+On ARM64 Darwin 27.0.0, build `26A434`, the disposable
+[corpus runner](../../../../tools/confinement-spike/macos-managed-corpus.py)
+reused the shared V01–V20 workload definitions in a separate APFS image.
+The direct and fixed Seatbelt lanes use the same toolchain versions and
+synthetic project inputs. The fixtures use the installed developer tools,
+the lockfile-pinned Node packages, hash-pinned Python packages and a
+checksum-pinned Node 22.23.1 distribution. These fixture runtime roots
+are set by the runner. The production route still needs verified runtime
+admission.
+
+All 20 commands matched on exit status, normalized streams and observed
+path changes. V04 and V05 cache output stayed private. Three ordinary
+text outputs matched byte for byte across lanes and were created in
+disposable publication checkouts with the native checked writer. These
+were V02's `out.txt` and V16/V17's `Cargo.lock`. V18 compiled and ran its
+fixture successfully. The output check refused to publish its executable.
+That leaves 19 rows eligible under this fixture's publication scope.
+The runner also read ordinary files inside the project, confirmed a read
+of a synthetic host file was denied there, and observed `EXDEV` on both
+cross-volume link and clone controls using disposable files.
+
+The companion changed-tree control used the same fixed profile and a
+5,000-file tree. Paired added p95 for refresh and a `true` launch was
+14.71 ms unchanged, 15.35 ms with one edit and 18.46 ms with 50 edits,
+with 20 pairs per case. Those controlled refresh results exclude source
+enrollment, integrated admission, recovery and publication.
+
+| Cohort cache state | Direct command sum | Staging, confined commands and checked creates | Budget reference |
+| --- | ---: | ---: | ---: |
+| Fresh | 8.057 s | 9.220 s | 8.759 s |
+| Reused | 4.463 s | 4.876 s | 4.986 s |
+
+The confined column sums per-command staging, execution, inspection and
+cleanup windows with the three checked creates. One earlier reused-cache
+sample was 5.798 s against the 5.781 s reference. These component sums
+exclude attachment and test-process startup. The gate still requires
+five repetitions of the complete sequential verify loop.
+
+Use a configured macOS ARM64 developer environment, repository
+dependencies, the built native file adapter, Python 3.11+, Go, and a Rust
+toolchain with Clippy. To reproduce both the fresh and reused-cache cohorts
+on separate matched cache lanes:
+
+```sh
+fixture=$(mktemp -d /private/tmp/relavium-managed-corpus.XXXXXX)
+RELAVIUM_MACOS_CORPUS_RUST=nightly-2026-01-15 \
+  python3.11 tools/confinement-spike/macos-managed-corpus.py "$fixture"
+```
+
+The runner keeps the JSON reports in the private fixture directory and
+detaches the identified image. The broader replacement and stale-file
+controls remain in the earlier managed-volume fixture. The production
+qualification registry stays empty pending the ADR-0177 admission and
+verify-loop evidence and the ADR-0175 platform qualification.
+
 ### U7 design acceptance
 
 The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)
