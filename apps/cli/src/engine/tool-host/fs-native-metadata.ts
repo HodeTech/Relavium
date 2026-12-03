@@ -73,7 +73,7 @@ interface NativeMetadataProtocol {
   recheckMacosManagedAdmission?: (handle: unknown) => unknown;
   checkMacosManagedInputs?: (handle: unknown, phase: number) => unknown;
   releaseMacosManagedAdmission?: (handle: unknown) => unknown;
-  claimMacosProjectDirectory?: (directory: string) => Promise<unknown>;
+  claimMacosProjectDirectory?: (directory: string, expectedIdentity?: string) => Promise<unknown>;
   recheckMacosProjectDirectory?: (handle: unknown) => Promise<unknown>;
   releaseMacosProjectDirectory?: (handle: unknown) => unknown;
   syncPrivateUndoDescriptor?(fd: number, path: string, flush?: boolean): Promise<unknown>;
@@ -229,6 +229,7 @@ export interface MacosProjectDirectoryLease {
 /** Own the verified project directory before the host opens enrollment records or an image. */
 export async function claimMacosProjectDirectory(
   directory: string,
+  expectedIdentity?: string,
 ): Promise<MacosProjectDirectoryLease | undefined> {
   if (process.platform !== 'darwin') return undefined;
   const unavailable = () => new HostDeniedError('managed macOS project custody is unavailable');
@@ -249,7 +250,8 @@ export async function claimMacosProjectDirectory(
       typeof release !== 'function'
     )
       return undefined;
-    const handle = await claim.call(addon, directory);
+    if (expectedIdentity !== undefined && expectedIdentity.length > 100) throw unavailable();
+    const handle = await claim.call(addon, directory, expectedIdentity);
     let pending: Promise<boolean> | undefined;
     let disposal: Promise<void> | undefined;
     let closing = false;

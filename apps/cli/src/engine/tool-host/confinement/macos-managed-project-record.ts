@@ -1,27 +1,30 @@
-import { linkSync, unlinkSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 
 import {
-  appendStateFile,
-  assertStateFilePath,
   instructionStateChild,
   instructionStateDirectory,
   readStateFile,
   syncStateDirectory,
   withStateFile,
 } from '../../../instructions/owned-state.js';
+import { createNativeProcessController } from '../../../process/native-process-owner.js';
 import { HostDeniedError } from '../errors.js';
+import { captureRequiredCreationMask } from '../fs-creation-mask.js';
 import {
   checkedPermissionStateSync,
   claimMacosProjectDirectory,
+  loadNativeMetadataWriteAdapter,
   preparePermissionState,
 } from '../fs-native-metadata.js';
+import { runNativeStage } from '../fs-native-write.js';
+import { normalizeNodeFsIdentity } from '../fs-stage-inventory.js';
 import { macosAttachmentIdentity } from './macos-managed-attachment.js';
 
 const PROJECTS_DIRECTORY = 'managed-projects';
 const ENROLLMENT_NAME = 'enrollment.json';
-const PENDING_ENROLLMENT_NAME = 'enrollment.pending';
 const MAX_RECORD_BYTES = 8192;
 const projectName = z
   .string()
@@ -51,8 +54,16 @@ type Enrollment = z.infer<typeof enrollment>;
 
 export interface MacosManagedProjectRecord {
   readonly directory: string;
+  verify(): Promise<void>;
   read(): Promise<Enrollment | undefined>;
   enroll(source: EnrollmentOrigin): Promise<void>;
+}
+
+/** Publication may have reached disk. Keep the image and reconcile the record under custody. */
+export class MacosEnrollmentUnconfirmed extends HostDeniedError {
+  constructor() {
+    super('managed macOS project enrollment could not be confirmed');
+  }
 }
 
 function refused() {
@@ -85,7 +96,8 @@ export async function withMacosManagedProjectRecord<T>(
   syncStateDirectory(records, verifyDirectory);
   const project = instructionStateChild(records, name, create);
   if (project === undefined) return undefined;
-  const lease = await claimMacosProjectDirectory(project.path);
+  const projectIdentity = macosAttachmentIdentity(project.stat);
+  const lease = await claimMacosProjectDirectory(project.path, projectIdentity);
   if (lease === undefined) return undefined;
   let available = true;
   const verify = async (): Promise<void> => {
@@ -99,7 +111,6 @@ export async function withMacosManagedProjectRecord<T>(
       syncStateDirectory(state, flushDirectory);
     }
     await verify();
-    const projectIdentity = macosAttachmentIdentity(project.stat);
     const read = async (): Promise<Enrollment | undefined> => {
       await verify();
       const saved = withStateFile(project, ENROLLMENT_NAME, 'read', (file) => {
@@ -121,6 +132,7 @@ export async function withMacosManagedProjectRecord<T>(
 
     return await use({
       directory: project.path,
+      verify,
       read,
       async enroll(source) {
         if (!create || (await read()) !== undefined) throw refused();
@@ -131,20 +143,44 @@ export async function withMacosManagedProjectRecord<T>(
           JSON.stringify({ ...checked.data, version: 1, projectIdentity }) + '\n',
         );
         if (bytes.length > MAX_RECORD_BYTES) throw refused();
-        const pending = withStateFile(project, PENDING_ENROLLMENT_NAME, 'new', (file) => {
-          check(file.fd, file.path, false);
-          const written = appendStateFile(file, file.stat, [bytes]);
-          // Publish the synced record without replacing any enrolled identity.
-          const target = join(project.path, ENROLLMENT_NAME);
-          assertStateFilePath(project, file.path, written);
-          linkSync(file.path, target);
-          unlinkSync(file.path);
-          assertStateFilePath(project, target, written);
-          return written;
-        });
-        if (pending === undefined) throw refused();
-        syncStateDirectory(project, flushDirectory);
-        await verify();
+        const adapter = await loadNativeMetadataWriteAdapter();
+        if (typeof adapter.preparePrivateNewMetadata !== 'function') throw refused();
+        const processes = createNativeProcessController();
+        const mask = async () => {
+          const value = await captureRequiredCreationMask(
+            processes,
+            adapter.requiresCreationMaskProbe() === true,
+          );
+          await verify();
+          return value;
+        };
+        const stageMask = await mask();
+        const owner = normalizeNodeFsIdentity(project.stat);
+        const prepared = await adapter.preparePrivateNewMetadata(
+          join(project.path, ENROLLMENT_NAME),
+          stageMask,
+          owner.dev.toString(),
+          owner.ino.toString(),
+        );
+        try {
+          await runNativeStage({
+            adapter,
+            prepared,
+            before: null,
+            after: bytes,
+            home: realpathSync.native(home),
+            nonce: randomUUID().replaceAll('-', ''),
+            stageMask,
+            creationMask: mask,
+          });
+          await verify();
+        } catch {
+          throw new MacosEnrollmentUnconfirmed();
+        } finally {
+          await adapter.releaseNewMetadata(prepared).catch(() => {
+            throw new MacosEnrollmentUnconfirmed();
+          });
+        }
       },
     });
   } finally {

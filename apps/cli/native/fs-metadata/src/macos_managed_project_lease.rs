@@ -49,6 +49,7 @@ fn verify_private_route(
 
 pub struct OpenProjectLease {
     directory: String,
+    expected_identity: Option<String>,
     deadline: Instant,
 }
 
@@ -61,6 +62,13 @@ impl Task for OpenProjectLease {
         let path = path_parts(&self.directory, true)?;
         let mut graph = Graph::new()?;
         let project = graph.open_path(0, &path, self.deadline)?;
+        if self
+            .expected_identity
+            .as_deref()
+            .is_some_and(|expected| !matches_identity(graph.dirs[project].binding, expected))
+        {
+            return Err(refused());
+        }
         let provenance = verify_private_route(&graph, project, self.deadline)?;
         crate::stage_index::lock(&graph.dirs[project].file).map_err(|_| refused())?;
         if verify_private_route(&graph, project, self.deadline)? != provenance {
@@ -82,9 +90,13 @@ impl Task for OpenProjectLease {
 }
 
 #[napi]
-pub fn claim_macos_project_directory(directory: String) -> AsyncTask<OpenProjectLease> {
+pub fn claim_macos_project_directory(
+    directory: String,
+    expected_identity: Option<String>,
+) -> AsyncTask<OpenProjectLease> {
     AsyncTask::new(OpenProjectLease {
         directory,
+        expected_identity,
         deadline: Instant::now() + MAX_WORK_TIME,
     })
 }
