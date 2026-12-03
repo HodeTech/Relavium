@@ -30,6 +30,7 @@ import { createNodeFsCapability } from '../fs.js';
 import {
   loadNativeMetadataProtocol,
   openMacosManagedAdmission,
+  type MacosManagedAdmission,
   type MacosManagedAdmissionRequest,
 } from '../fs-native-metadata.js';
 import {
@@ -112,6 +113,16 @@ function refusesAdmission(error: unknown, reason: string): boolean {
 function p95(values: readonly number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   return Math.round((sorted[Math.ceil(sorted.length * 0.95) - 1] ?? 0) * 100) / 100;
+}
+
+async function releaseWithFixtureCustody(admission: MacosManagedAdmission | undefined) {
+  if (admission === undefined) return;
+  try {
+    await admission.release();
+  } catch (error) {
+    if (error instanceof MacosAttachmentReleaseUnconfirmed) throw error;
+    throw new MacosAttachmentReleaseUnconfirmed(admission);
+  }
 }
 
 it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_VOLUME'] !== '1')(
@@ -377,7 +388,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               });
             return;
           }
-          await unexpected?.release();
+          await releaseWithFixtureCustody(unexpected);
           throw new Error('Expected the managed attachment to refuse.');
         };
         const addon = await loadNativeMetadataProtocol();
@@ -420,7 +431,11 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                 {
                   ...inspector,
                   async images(probeSignal) {
-                    if (++cancellationReads === 2) controller.abort(cancelled);
+                    if (++cancellationReads === 2) {
+                      controller.abort(cancelled);
+                      await new Promise<void>((done) => setImmediate(done));
+                      expect(attachmentReleases).toBe(1);
+                    }
                     return await inspector.images(probeSignal);
                   },
                 },
@@ -432,6 +447,39 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           expect(attachmentReleases).toBe(2);
         } finally {
           addon.releaseMacosManagedAdmission = releaseNative;
+        }
+        let releaseAllowed = false;
+        let releaseAttempts = 0;
+        addon.releaseMacosManagedAdmission = (handle) => {
+          releaseAttempts++;
+          return releaseAllowed && releaseNative.call(addon, handle);
+        };
+        let retryable: MacosManagedAdmission | undefined;
+        try {
+          retryable = await openVerifiedMacosManagedAdmission(
+            attachment,
+            admittedPaths,
+            inspector,
+            signal,
+          );
+          if (retryable === undefined) throw new Error('Expected a retryable attachment lease.');
+          const disposal = await Promise.allSettled([retryable.release(), retryable.release()]);
+          for (const result of disposal) {
+            expect(result.status).toBe('rejected');
+            if (result.status === 'rejected') {
+              expect(result.reason).toBeInstanceOf(MacosAttachmentReleaseUnconfirmed);
+              expect(result.reason).toHaveProperty('admission', retryable);
+            }
+          }
+          expect(releaseAttempts).toBe(1);
+          expect(await retryable.recheck()).toBe(false);
+          releaseAllowed = true;
+          await releaseWithFixtureCustody(retryable);
+          expect(releaseAttempts).toBe(2);
+        } finally {
+          releaseAllowed = true;
+          addon.releaseMacosManagedAdmission = releaseNative;
+          await releaseWithFixtureCustody(retryable);
         }
         for (const invalidAttachment of [
           { ...attachment, mountIdentity: '0:0:0' },
@@ -464,7 +512,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             return;
           }
           // Release even if an unexpected success would fail the assertion.
-          await unexpected?.release();
+          await releaseWithFixtureCustody(unexpected);
           throw new Error('Expected the native admission adapter to refuse.');
         };
         for (const request of [
@@ -487,7 +535,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           expect(await invalidated.prepareInputs()).toBe(false);
           expect(await invalidated.recheck()).toBe(false);
         } finally {
-          await invalidated.release();
+          await releaseWithFixtureCustody(invalidated);
         }
         expect(await invalidated.recheck()).toBe(false);
         const nestedParent = join(mountpoint, 'private');
@@ -502,7 +550,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           expect(await aclLease.recheck()).toBe(false);
           await expectNativeRefusal(nestedRequest);
         } finally {
-          await aclLease.release();
+          await releaseWithFixtureCustody(aclLease);
           run('/bin/chmod', ['-N', nestedParent]);
           await rm(nestedParent, { recursive: true });
         }
@@ -514,7 +562,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           run('/usr/bin/xattr', ['-w', fixtureAttribute, 'fixture metadata', view]);
           expect(await attributeLease.recheck()).toBe(false);
         } finally {
-          await attributeLease.release();
+          await releaseWithFixtureCustody(attributeLease);
           run('/usr/bin/xattr', ['-d', fixtureAttribute, view]);
         }
         const pin = async (path: string, directory: boolean) => {
@@ -682,7 +730,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               },
             });
           } finally {
-            await native.release();
+            await releaseWithFixtureCustody(native);
           }
           expect(admit()).toEqual({ entries: 1, bytes: fixtureInput.length });
           refuseAdmission('filesystem-separation', viewHandle.fd);
@@ -779,7 +827,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             await rm(viewExtra);
             expect(await receipt.prepareInputs()).toBe(true);
           } finally {
-            await receipt.release();
+            await releaseWithFixtureCustody(receipt);
           }
           const checkEditedBaseline = async (path: string, reason: string) => {
             const deadline = AbortSignal.timeout(8_000);
@@ -986,11 +1034,11 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             openVerifiedMacosManagedAdmission(attachment, admittedPaths, inspector, signal),
           );
           const inFlight = different.recheck();
-          await different.release();
+          await releaseWithFixtureCustody(different);
           expect(await inFlight).toBe(false);
           expect(await different.recheck()).toBe(false);
         } finally {
-          await different.release();
+          await releaseWithFixtureCustody(different);
         }
         await expect(assertIdentity()).rejects.toThrow('The project volume identity changed.');
         await expect(bindMount(image)).rejects.toThrow('The mounted device does not belong');

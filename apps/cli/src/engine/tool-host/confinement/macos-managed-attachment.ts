@@ -11,10 +11,12 @@ const diskIdentifier = z
   .regex(/^disk[0-9]+(?:s[0-9]+)+$/u)
   .max(59);
 const volumeUuid = z.string().uuid();
+const boundedArray = (limit: number) =>
+  z.custom<unknown[]>((value) => Array.isArray(value) && value.length <= limit);
 const attachedImage = z.object({
   'image-path': z.string().max(4096),
-  'system-entities': z
-    .array(
+  'system-entities': boundedArray(32).pipe(
+    z.array(
       z.object({
         'mount-point': z.string().max(4096).optional(),
         'dev-entry': z
@@ -22,10 +24,10 @@ const attachedImage = z.object({
           .regex(/^\/dev\/disk[0-9]+(?:s[0-9]+)*$/u)
           .max(64),
       }),
-    )
-    .max(32),
+    ),
+  ),
 });
-const imageRegistry = z.object({ images: z.array(attachedImage).max(128) });
+const imageRegistry = z.object({ images: boundedArray(128).pipe(z.array(attachedImage)) });
 const volumeInfo = z.object({
   DeviceIdentifier: diskIdentifier,
   FilesystemType: z.literal('apfs'),
@@ -67,6 +69,20 @@ export class MacosAttachmentReleaseUnconfirmed extends HostDeniedError {
   constructor(readonly admission: MacosManagedAdmission) {
     super('managed macOS project attachment release is unconfirmed');
   }
+}
+
+function withAttachmentCustody(native: MacosManagedAdmission): MacosManagedAdmission {
+  const admission: MacosManagedAdmission = {
+    ...native,
+    async release() {
+      try {
+        await native.release();
+      } catch {
+        throw new MacosAttachmentReleaseUnconfirmed(admission);
+      }
+    },
+  };
+  return admission;
 }
 
 function canonicalPath(path: string): boolean {
@@ -140,24 +156,29 @@ export async function openVerifiedMacosManagedAdmission(
   if (
     !canonicalPath(expected.imagePath) ||
     !canonicalPath(expected.mountPath) ||
-    !volumeUuid.safeParse(expected.volumeUuid).success
+    !volumeUuid.safeParse(expected.volumeUuid).success ||
+    paths.protected.length > 128
   )
     throw refused();
+  const checkout = paths.checkout;
+  const view = paths.view;
+  const protectedPaths = [...paths.protected];
   let native: MacosManagedAdmission | undefined;
   const deadline = AbortSignal.timeout(3_000);
   const work = signal === undefined ? deadline : AbortSignal.any([signal, deadline]);
   try {
     await observe(expected, inspector, work);
-    native = await openMacosManagedAdmission({
+    const acquired = await openMacosManagedAdmission({
       imagePath: expected.imagePath,
       imageIdentity: expected.imageIdentity,
       mountPath: expected.mountPath,
       mountedDevice: expected.mountedDevice,
       mountIdentity: expected.mountIdentity,
-      checkout: paths.checkout,
-      view: paths.view,
-      protectedPaths: paths.protected,
+      checkout,
+      view,
+      protectedPaths,
     });
+    native = acquired === undefined ? undefined : withAttachmentCustody(acquired);
     work.throwIfAborted();
     if (native === undefined) return undefined;
     await observe(expected, inspector, work);
@@ -165,13 +186,7 @@ export async function openVerifiedMacosManagedAdmission(
     work.throwIfAborted();
     return native;
   } catch {
-    if (native !== undefined) {
-      try {
-        await native.release();
-      } catch {
-        throw new MacosAttachmentReleaseUnconfirmed(native);
-      }
-    }
+    await native?.release();
     signal?.throwIfAborted();
     throw refused();
   }
