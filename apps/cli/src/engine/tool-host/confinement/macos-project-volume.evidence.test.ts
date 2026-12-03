@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { constants } from 'node:fs';
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -9,7 +10,9 @@ import {
   readdir,
   realpath,
   rm,
+  rmdir,
   writeFile,
+  type FileHandle,
 } from 'node:fs/promises';
 import { release, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,6 +37,19 @@ const volumeInfo = z.object({
   DeviceIdentifier: z.string().regex(/^disk\d+s\d+$/u),
   FilesystemType: z.literal('apfs'),
   VolumeUUID: z.string().uuid(),
+});
+
+const imageList = z.object({
+  images: z.array(z.object({ 'image-path': z.string() }).passthrough()),
+});
+const attachedImage = z.object({
+  'image-path': z.string(),
+  'system-entities': z.array(
+    z.object({
+      'mount-point': z.string().optional(),
+      'dev-entry': z.string().regex(/^\/dev\/disk\d+(?:s\d+)*$/u),
+    }),
+  ),
 });
 
 const fixtureInput = 'relavium-fixture\n';
@@ -62,6 +78,13 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
     const secondImage = join(root, 'second.sparseimage');
     const hostDevice = (await lstat(root, { bigint: true })).dev;
     const signal = AbortSignal.timeout(45_000);
+    const ownedImages = new Map<string, string>();
+    const pins: FileHandle[] = [];
+    const releasePins = async () => {
+      const results = await Promise.allSettled(pins.splice(0).map((handle) => handle.close()));
+      if (results.some((result) => result.status === 'rejected'))
+        throw new Error('A disposable project descriptor did not close.');
+    };
     const env = {
       HOME: home,
       TMPDIR: root,
@@ -83,26 +106,58 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       });
     const hdiutil = (...args: string[]) => run('/usr/bin/hdiutil', args);
     const git = (cwd: string, ...args: string[]) => run('/usr/bin/git', args, cwd).trim();
+    const decodePlist = (input: string): unknown =>
+      JSON.parse(run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '--', '-'], root, input));
     const inspectMount = () =>
-      volumeInfo.parse(
-        JSON.parse(
-          run(
-            '/usr/bin/plutil',
-            ['-convert', 'json', '-o', '-', '--', '-'],
-            root,
-            run('/usr/sbin/diskutil', ['info', '-plist', mountpoint]),
-          ),
-        ),
-      );
-
-    // Cleanup never recursively traverses a mounted image, even when a test assertion fails.
-    const detach = async () => {
-      if ((await lstat(mountpoint, { bigint: true })).dev !== hostDevice)
-        hdiutil('detach', mountpoint);
-      if ((await lstat(mountpoint, { bigint: true })).dev !== hostDevice)
-        throw new Error('The disposable fixture did not detach.');
+      volumeInfo.parse(decodePlist(run('/usr/sbin/diskutil', ['info', '-plist', mountpoint])));
+    const attachedImages = () =>
+      imageList
+        .parse(decodePlist(hdiutil('info', '-plist')))
+        .images.filter((row) => ownedImages.has(row['image-path']))
+        .map((row) => attachedImage.parse(row));
+    const checkBacking = async (path: string) => {
+      const existing = await lstat(path, { bigint: true });
+      if (!existing.isFile() || identity(existing) !== ownedImages.get(path))
+        throw new Error('The fixture backing image identity changed.');
     };
-    const createImage = (path: string) =>
+    const bindMount = async (path: string) => {
+      await checkBacking(path);
+      const image = attachedImages().find((row) => row['image-path'] === path);
+      const volume = image?.['system-entities'].find(
+        (entry) => entry['mount-point'] === mountpoint,
+      );
+      const facts = inspectMount();
+      const directory = await lstat(mountpoint, { bigint: true });
+      if (
+        volume?.['dev-entry'] !== `/dev/${facts.DeviceIdentifier}` ||
+        !directory.isDirectory() ||
+        directory.dev === hostDevice
+      )
+        throw new Error('The mounted device does not belong to the fixture image.');
+      return { facts, directory };
+    };
+
+    // Re-identify a fixture attachment before detaching. Preserve any unidentified mount.
+    const detach = async () => {
+      for (const row of attachedImages()) {
+        const path = row['image-path'];
+        const entities = row['system-entities'];
+        const mounted = entities.filter((entry) => entry['mount-point'] !== undefined);
+        const local = mounted.find((entry) => entry['mount-point'] === mountpoint);
+        if (mounted.length > Number(local !== undefined))
+          throw new Error('Unexpected fixture mount path.');
+        await checkBacking(path);
+        if (local !== undefined) await bindMount(path);
+        const device =
+          local?.['dev-entry'] ??
+          entities.find((entry) => /^\/dev\/disk\d+$/u.test(entry['dev-entry']))?.['dev-entry'];
+        if (device === undefined) throw new Error('Could not identify the disposable attachment.');
+        hdiutil('detach', device);
+      }
+      if ((await lstat(mountpoint, { bigint: true })).dev !== hostDevice)
+        throw new Error('An unverified attachment occupies the fixture mountpoint.');
+    };
+    const createImage = async (path: string) => {
       hdiutil(
         'create',
         '-size',
@@ -115,7 +170,16 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         'RelaviumFixture',
         path,
       );
-    const attach = (path: string) =>
+      await chmod(path, 0o600);
+      ownedImages.set(path, identity(await lstat(path, { bigint: true })));
+    };
+    const attach = async (path: string) => {
+      await checkBacking(path);
+      if (
+        (await lstat(mountpoint, { bigint: true })).dev !== hostDevice ||
+        (await readdir(mountpoint)).length !== 0
+      )
+        throw new Error('Expected an empty underlying mountpoint.');
       hdiutil(
         'attach',
         '-nobrowse',
@@ -126,6 +190,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         mountpoint,
         path,
       );
+      return bindMount(path);
+    };
 
     await mkdir(mountpoint, { mode: 0o700 });
     try {
@@ -147,22 +213,20 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       const revision = git(seed, 'rev-parse', 'HEAD');
 
       const created = performance.now();
-      createImage(image);
+      await createImage(image);
       const imageCreationMs = performance.now() - created;
       const imageHandle = await open(image, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
         const backing = identity(await imageHandle.stat({ bigint: true }));
         const attaching = performance.now();
-        attach(image);
+        const attached = await attach(image);
         const imageAttachMs = performance.now() - attaching;
-        const mount = inspectMount();
-        const mountRoot = await lstat(mountpoint, { bigint: true });
-        expect(mountRoot.isDirectory()).toBe(true);
-        expect(mountRoot.dev).not.toBe(hostDevice);
+        const mountRoot = attached.directory;
 
         const assertIdentity = async () => {
           signal.throwIfAborted();
           if (
+            identity(await imageHandle.stat({ bigint: true })) !== backing ||
             identity(await lstat(image, { bigint: true })) !== backing ||
             identity(await lstat(mountpoint, { bigint: true })) !== identity(mountRoot)
           )
@@ -178,13 +242,54 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         await mkdir(view, { mode: 0o700 });
         run('/bin/cp', ['-c', join(checkout, 'input.txt'), join(view, 'input.txt')]);
         expect((await lstat(view, { bigint: true })).dev).toBe(mountRoot.dev);
+        const pin = async (path: string, directory: boolean) => {
+          const handle = await open(
+            path,
+            constants.O_RDONLY |
+              constants.O_NOFOLLOW |
+              (directory ? constants.O_DIRECTORY : constants.O_NONBLOCK),
+          );
+          pins.push(handle);
+          const stat = await handle.stat({ bigint: true });
+          expect(stat.dev).toBe(mountRoot.dev);
+          if (directory) expect(stat.isDirectory()).toBe(true);
+          else {
+            expect(stat.isFile()).toBe(true);
+            expect(stat.nlink).toBe(1n);
+            expect(stat.size).toBe(BigInt(fixtureInput.length));
+          }
+          return async () => {
+            expect(await realpath(path)).toBe(path);
+            expect(identity(await lstat(path, { bigint: true }))).toBe(identity(stat));
+            expect(identity(await handle.stat({ bigint: true }))).toBe(identity(stat));
+            if (!directory) {
+              const { buffer, bytesRead } = await handle.read({
+                buffer: Buffer.alloc(fixtureInput.length + 1),
+                position: 0,
+              });
+              expect(bytesRead).toBe(fixtureInput.length);
+              expect(buffer.subarray(0, bytesRead).toString('utf8')).toBe(fixtureInput);
+            }
+          };
+        };
+        const checks = [
+          await pin(mountpoint, true),
+          await pin(checkout, true),
+          await pin(view, true),
+          await pin(join(checkout, 'input.txt'), false),
+          await pin(join(view, 'input.txt'), false),
+        ];
+        const assertPreparedView = async () => {
+          await assertIdentity();
+          await Promise.all(checks.map((check) => check()));
+        };
         const confined = (program: string, args: readonly string[]) =>
           run(
             '/usr/bin/sandbox-exec',
             ['-D', `VIEW=${view}`, '-p', seatbelt, program, ...args],
             view,
           );
-        await assertIdentity();
+        await assertPreparedView();
         const generate = '{ print $0; print "generated" > "result.txt" }';
         const commandStart = performance.now();
         expect(confined('/usr/bin/awk', [generate, 'input.txt'])).toBe(fixtureInput);
@@ -222,8 +327,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         );
         try {
           expect(prepared.before).toBeNull();
-          await assertIdentity();
-          expect(await readFile(join(checkout, 'input.txt'), 'utf8')).toBe(fixtureInput);
+          await assertPreparedView();
           await prepared.execute(signal);
         } finally {
           await prepared.release();
@@ -233,14 +337,14 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
 
         const attribute = 'user.relavium-fixture';
         run('/usr/bin/xattr', ['-w', attribute, 'opaque fixture metadata', target]);
+        const replaceStart = performance.now();
         const ready = await prepareWrite(
           { kind: 'write', path: target, content: replacementOutput },
           signal,
         );
-        const replaceStart = performance.now();
         try {
           expect(ready.before).toBe(fixtureOutput);
-          await assertIdentity();
+          await assertPreparedView();
           await ready.execute(signal);
         } finally {
           await ready.release();
@@ -253,23 +357,27 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
 
         // Exercise the same native writer when another legitimate application owns the
         // new value by the time the prepared replacement is considered for publication.
+        const staleAttempt = AbortSignal.timeout(8_000);
         const replacement = await prepareWrite(
           { kind: 'write', path: target, content: 'another revision\n' },
-          signal,
+          staleAttempt,
         );
         try {
           expect(replacement.before).toBe(replacementOutput);
           await writeFile(target, 'operator edit\n');
-          await expect(replacement.execute(signal)).rejects.toThrow();
+          await expect(replacement.execute(staleAttempt)).rejects.toMatchObject({
+            reason: 'stale_file',
+          });
           expect(await readFile(target, 'utf8')).toBe('operator edit\n');
         } finally {
           await replacement.release();
         }
+        await assertPreparedView();
 
         const timed = async (restricted: boolean) => {
           const start = performance.now();
           if (restricted) {
-            await assertIdentity();
+            await assertPreparedView();
             expect(confined('/usr/bin/true', [])).toBe('');
           } else expect(run('/usr/bin/true', [], view)).toBe('');
           return performance.now() - start;
@@ -283,14 +391,15 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           samples.push(restrictedFirst ? first - second : second - first);
         }
 
+        await releasePins();
         await detach();
-        createImage(secondImage);
-        attach(secondImage);
-        expect(inspectMount().VolumeUUID).not.toBe(mount.VolumeUUID);
+        await createImage(secondImage);
+        const replacementMount = await attach(secondImage);
+        expect(replacementMount.facts.VolumeUUID).not.toBe(attached.facts.VolumeUUID);
         await expect(assertIdentity()).rejects.toThrow('The project volume identity changed.');
         await detach();
-        attach(image);
-        expect(inspectMount().VolumeUUID).toBe(mount.VolumeUUID);
+        const reopened = await attach(image);
+        expect(reopened.facts.VolumeUUID).toBe(attached.facts.VolumeUUID);
         expect(identity(await lstat(image, { bigint: true }))).toBe(backing);
         expect(await readFile(target, 'utf8')).toBe('operator edit\n');
         await detach();
@@ -306,7 +415,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             checkedCreateMs,
             checkedReplacementMs,
             preparedViewLaunchAddedP95Ms: p95(samples),
-            ordinaryVerifiedCheckout: true,
+            fixedRevisionCheckoutObserved: true,
             replacementMountRefused: true,
             originalImageReopened: true,
             concurrentEditPreserved: true,
@@ -316,7 +425,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         await imageHandle.close();
       }
     } finally {
+      await releasePins();
       await detach();
+      await rmdir(mountpoint);
       await rm(root, { recursive: true, force: true });
     }
   },
