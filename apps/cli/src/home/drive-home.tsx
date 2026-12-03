@@ -96,6 +96,7 @@ import {
 } from '../chat/persister.js';
 import { loadResolvedConfig } from '../config/load.js';
 import { chatTurnLimitFields } from '../config/resolve.js';
+import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
 import { createStartingModeRuntime, startingModeConfigObserver } from '../chat/starting-mode.js';
 import { readStartupDefault } from '../chat/startup-default.js';
 import { activateStartingModeHint } from '../chat/starting-mode-hint.js';
@@ -1171,7 +1172,18 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             // The `/mode` popup's `[s]` (ADR-0148 §3, §6; MVP-11 unit 8, OD-25): the startup-default writer's own flow on the Home's native
             // prompt, framed as the popup's confirmation (`Mode · Confirm · Done`), while this conversation is the one in front; what it came
             // to is returned for the popup to say or draw, and a fault after it is this chat's work owner's. Loaded when first asked for.
-            saveStartupDefault: async (mode, inChat) => {
+            autoRisks: autoRisksMemberOf(
+              startingModes,
+              () => built.context.workingDir,
+              () =>
+                flowText(
+                  displayPath(
+                    startingModes.configPath,
+                    displayRoots(built.context.workingDir, homeDir),
+                  ),
+                ),
+            ),
+            saveStartupDefault: async (mode, inChat, acceptRisks) => {
               const { saveChatStartupDefault } = await import('../popups/mode-confirm.js');
               return saveChatStartupDefault(
                 {
@@ -1180,6 +1192,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                   interactive: true,
                   flow: promptFlow,
                   confinement: built.confinement?.peek,
+                  ...(acceptRisks === true ? { acceptRisks } : {}),
                   target: flowText(
                     displayPath(
                       startingModes.configPath,
@@ -2351,13 +2364,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             changed: changeProbe.bump,
           },
         },
-        openSettings: ({ command, section, chat, closed }) => {
+        openSettings: ({ command, section, risksFirst, chat, closed }) => {
           openOnHome((host) =>
             openSettings({
               host,
               port: chat,
               command,
               section,
+              ...(risksFirst === true ? { risksFirst } : {}),
               origin: chat.surface === 'home' ? 'home' : 'chat',
               ...(chat.surface === 'home' && command === 'operator'
                 ? {
@@ -2557,7 +2571,15 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         confinement: homeConfinement,
         startupMode: {
           read: () => readStartupDefault(startingModes, deps.global.cwd),
-          save: async (mode) => {
+          autoRisks: autoRisksMemberOf(
+            startingModes,
+            () => deps.global.cwd,
+            () =>
+              flowText(
+                displayPath(startingModes.configPath, displayRoots(deps.global.cwd, homeDir)),
+              ),
+          ),
+          save: async (mode, acceptRisks) => {
             const { saveHomeStartupDefault } = await import('../popups/mode-home.js');
             return saveHomeStartupDefault(
               {
@@ -2566,6 +2588,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 interactive: true,
                 flow: promptFlow,
                 confinement: homeConfinement.peek,
+                ...(acceptRisks === true ? { acceptRisks } : {}),
                 target: flowText(
                   displayPath(startingModes.configPath, displayRoots(deps.global.cwd, homeDir)),
                 ),

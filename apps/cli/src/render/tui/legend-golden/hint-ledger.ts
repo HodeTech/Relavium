@@ -35,6 +35,18 @@ export const NOT_A_LEGEND: readonly NotALegend[] = [
     reason: 'the key sequence label in the /help table, with its description in the next column',
   },
   {
+    file: 'chat/auto-risks-text.ts',
+    contains: 'Esc stops a turn at any time',
+    reason:
+      'a sentence of the text a person reads before accepting `auto` (ADR-0174 §3); it names a key in prose and is not a legend',
+  },
+  {
+    file: 'popups/auto-risks-settings.ts',
+    contains: 'Enter reads the text',
+    reason:
+      'the effect sentence of the `/settings` row for the acceptance of `auto`; it names a key in prose and is not a legend',
+  },
+  {
     file: 'render/tui/legend-golden/',
     reason:
       'this directory: the recorders drive the producers and quote what they say, and the guard’s own tables and tests name keys; none of it is shown to a person',

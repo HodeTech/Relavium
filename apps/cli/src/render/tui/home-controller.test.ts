@@ -2210,7 +2210,7 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       const onModeChange = vi.fn();
       const c = await inChat(makeSession({ onModeChange }));
       c.handleKey('', { tab: true, shift: true });
-      expect(onModeChange).toHaveBeenCalledWith('plan'); // default ask → plan
+      expect(onModeChange).toHaveBeenCalledWith('plan', 'cycle'); // default ask → plan
     });
 
     // D64 round 2, D6, on the Home: the same production mode control the standalone chat has. A mode picked while a

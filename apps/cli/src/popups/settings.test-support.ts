@@ -16,11 +16,13 @@ import { currentStep, visibleRows, type PopupKey } from './popup-reducer.js';
 import type {
   ModeSettingsPort,
   SettingsKind,
+  SettingsOpenRequest,
   SettingsPort,
   SettingsSurface,
   StartupDefaultOutcome,
 } from './settings-port.js';
 import { openSettingsPopup } from './settings-session.js';
+import { autoRisksFake } from './auto-risks.test-support.js';
 
 /** An `/effort` member over `model` and `tiers`, the tier in force `current`, every apply recorded (and moving the tier in force). */
 export function fakeEffort(
@@ -56,15 +58,24 @@ export function fakeModeMember(options: {
   readonly current?: ChatMode;
   readonly startup?: ChatMode | undefined;
   readonly accepts?: boolean;
+  /** Whether `auto`'s risks are accepted (default: they are, so the existing routes are unchanged). */
+  readonly autoAccepted?: boolean;
   readonly outcome?: StartupDefaultOutcome | (() => StartupDefaultOutcome | Promise<never>);
 }) {
   const scope = options.scope ?? 'chat';
   let now: ChatMode = options.current ?? 'ask';
   const applied: ChatMode[] = [];
   const saved: ChatMode[] = [];
+  /** For every hand-off, whether it asked for the acceptance of `auto`'s risks to be written with the default (ADR-0174 §3). */
+  const acceptedWithSave: boolean[] = [];
   const startup = (): ChatMode | undefined => options.startup;
-  const saveStartupDefault = (mode: ChatMode): Promise<StartupDefaultOutcome> => {
+  const autoRisks = autoRisksFake({ accepted: options.autoAccepted ?? true });
+  const saveStartupDefault = (
+    mode: ChatMode,
+    acceptRisks?: true,
+  ): Promise<StartupDefaultOutcome> => {
     saved.push(mode);
+    acceptedWithSave.push(acceptRisks === true);
     const outcome = options.outcome ?? ({ kind: 'said' } as const);
     return typeof outcome === 'function'
       ? Promise.resolve().then(outcome)
@@ -72,11 +83,12 @@ export function fakeModeMember(options: {
   };
   const member: ModeSettingsPort =
     scope === 'home'
-      ? { scope, startup, saveStartupDefault }
+      ? { scope, startup, saveStartupDefault, autoRisks }
       : {
           scope,
           startup,
           saveStartupDefault,
+          autoRisks,
           current: () => now,
           apply: (mode) => {
             applied.push(mode);
@@ -84,7 +96,7 @@ export function fakeModeMember(options: {
             return options.accepts ?? true;
           },
         };
-  return { member, applied, saved, mode: (): ChatMode => now };
+  return { member, applied, saved, acceptedWithSave, autoRisks, mode: (): ChatMode => now };
 }
 
 export const ENTER: PopupKey = { return: true };
@@ -113,8 +125,10 @@ export function settingsRig() {
     members: Partial<SettingsPort>,
     command: SettingsKind,
     surface: SettingsSurface = 'standalone-chat',
+    extra: Pick<SettingsOpenRequest, 'risksFirst'> = {},
   ): PopupOpenResult =>
     openSettingsPopup({
+      ...extra,
       host,
       port: {
         surface,

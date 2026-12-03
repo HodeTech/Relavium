@@ -28,6 +28,7 @@ import {
   type ModeListFacts,
 } from './mode-popup.js';
 import { openPermissionsPopup } from './permissions-session.js';
+import { openRisks, type RisksPurpose } from './risks-session.js';
 import { macrotask, startPopupWork } from './popup-work.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import {
@@ -84,13 +85,19 @@ function modeFacts(member: ModeSettingsPort): ModeListFacts | undefined {
   if (member.scope === 'home')
     return startup === undefined
       ? undefined
-      : { surface: 'home', startup, confinement: member.confinement?.() };
+      : {
+          surface: 'home',
+          startup,
+          confinement: member.confinement?.(),
+          autoAccepted: member.autoRisks.accepted(),
+        };
   return {
     surface: 'chat',
     current: member.current(),
     startup,
     undoAvailable: member.undoAvailable?.(),
     confinement: member.confinement?.(),
+    autoAccepted: member.autoRisks.accepted(),
   };
 }
 
@@ -129,19 +136,30 @@ function openMode(request: SettingsOpenRequest): PopupOpenResult {
   const member = port.mode;
   if (member === undefined) return MISSING;
 
-  /** What a finished hand-off asks of the host: a notification (the flow's, a refusal) or the list again; nothing else. */
-  const settle = (outcome: StartupDefaultOutcome): void => {
+  /**
+   * What a finished hand-off asks of the host: a notification (the flow's, a refusal) or the list again; nothing else. A hand-off that carried the
+   * acceptance and was stepped back from returns to `Risks` (the card writes nothing on `Esc`, the acceptance included), over the list.
+   */
+  const settle = (outcome: StartupDefaultOutcome, acceptRisks: boolean): void => {
     if (outcome.kind === 'notice') port.announce(outcome.text);
-    else if (outcome.kind === 'back') present();
+    else if (outcome.kind === 'back') {
+      const reopened = present();
+      if (reopened.opened && acceptRisks) openRisksOver(reopened.context, 'startup');
+    }
   };
 
   /** The startup-default writer's flow for `picked`, started as work once the key that asked has been handled to its end (its first card is a frame of its own). */
-  const handOff = (picked: ChatMode): void => {
+  const handOff = (picked: ChatMode, acceptRisks = false): void => {
     startPopupWork(
       port.workOwner,
       async () => {
         await macrotask();
-        settle(await member.saveStartupDefault(picked));
+        settle(
+          await (acceptRisks
+            ? member.saveStartupDefault(picked, true)
+            : member.saveStartupDefault(picked)),
+          acceptRisks,
+        );
       },
       () => {
         // A fault of the hand-off itself (an owner that no longer admits work: the flow never ran) is the owner's (`startPopupWork` reports it),
@@ -151,6 +169,25 @@ function openMode(request: SettingsOpenRequest): PopupOpenResult {
     );
   };
 
+  /**
+   * `Risks` over the list `context` is (ADR-0174 §3): the popup stays open through it. `use` writes the record at its confirmation and applies `auto`
+   * to this chat; `startup` hands over to the startup-default flow, whose one card writes the record with the default.
+   */
+  const openRisksOver = (context: PopupContext, purpose: RisksPurpose): PopupOpenResult =>
+    openRisks({
+      parent: context,
+      origin,
+      purpose,
+      risks: member.autoRisks,
+      workOwner: port.workOwner,
+      proceed: () => {
+        // Closed first, as every answer is: what the setter says is drawn on the hint row at once, and the writer's card has the screen to itself.
+        context.close();
+        if (purpose === 'startup') handOff('auto', true);
+        else if (member.scope === 'chat') useInThisChat(port, member, 'auto');
+      },
+    });
+
   /** Open the list on the mode in force (a chat) or the saved startup default (the Home): the first open and a step back alike. */
   const present = (): PopupOpenResult => {
     const facts = modeFacts(member);
@@ -158,7 +195,20 @@ function openMode(request: SettingsOpenRequest): PopupOpenResult {
       port.announce(MODE_NOT_COMPLETED);
       return MISSING;
     }
+    /** Whether choosing `picked` needs the text first, and for which purpose: `auto` that the operator has not accepted and that is not already in force. */
+    const risksFor = (picked: ChatMode, save: boolean): RisksPurpose | undefined => {
+      if (picked !== 'auto' || member.autoRisks.accepted()) return undefined;
+      if (member.scope === 'home') return facts.startup === picked ? undefined : 'startup';
+      if (save) return 'startup';
+      return member.current() === picked ? undefined : 'use';
+    };
     const answered = (context: PopupContext, picked: ChatMode, save: boolean): void => {
+      const purpose = risksFor(picked, save);
+      if (purpose !== undefined) {
+        // The popup stays open: `Risks` is a child step over the list, and `Esc` returns to it.
+        openRisksOver(context, purpose);
+        return;
+      }
       // Closed first: what the setter then says is drawn on the hint row at once, and the writer's first card has the screen to itself.
       context.close();
       if (member.scope === 'chat' && !save) useInThisChat(port, member, picked);
@@ -166,7 +216,7 @@ function openMode(request: SettingsOpenRequest): PopupOpenResult {
         port.announce(startupAlreadyAnnouncement(picked), 'mode');
       else handOff(picked);
     };
-    return host.openForUser(modeSpec(origin, facts), {
+    const opened = host.openForUser(modeSpec(origin, facts), {
       enter: (context, row) => {
         const picked = modeOfRow(row?.id);
         if (picked !== undefined) answered(context, picked, false);
@@ -177,6 +227,15 @@ function openMode(request: SettingsOpenRequest): PopupOpenResult {
           answered(context, picked, true);
       },
     });
+    // A typed `/mode auto` without the acceptance opens the list with `Risks` over it (ADR-0174 §3): the same popup, the same steps.
+    if (
+      opened.opened &&
+      request.risksFirst === true &&
+      risksFor('auto', false) === 'use' &&
+      member.scope === 'chat'
+    )
+      openRisksOver(opened.context, 'use');
+    return opened;
   };
   return present();
 }

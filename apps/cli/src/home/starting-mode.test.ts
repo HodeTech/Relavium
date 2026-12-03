@@ -71,7 +71,7 @@ async function fixture(
   const writeMode = (mode: ChatMode, hintShown = true) =>
     writeFileSync(
       configPath,
-      `[preferences]\ndefault_mode="${mode}"\n${hintShown ? 'default_mode_hint_shown=true\n' : ''}`,
+      `[preferences]\nauto_risks_accepted=1\ndefault_mode="${mode}"\n${hintShown ? 'default_mode_hint_shown=true\n' : ''}`,
     );
   writeMode(options.mode ?? 'ask', options.hintShown ?? true);
   const hintRecorded = () =>

@@ -265,6 +265,7 @@ export const OTHER_OPERATOR_SETTINGS = {
   'preferences.keychain_unavailable_acknowledged': 'Internal onboarding state',
   'preferences.first_run_setup_skipped': 'Internal onboarding state',
   'preferences.default_mode_hint_shown': 'Internal onboarding state',
+  'preferences.auto_risks_accepted': 'Mode popup acceptance and the Settings withdrawal',
   'instructions.max_tokens': 'File-only context budget',
   'instructions.max_file_tokens': 'File-only per-file context budget',
   'instructions.extra_files': 'File-only source list',

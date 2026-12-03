@@ -39,6 +39,7 @@ function setup(
     governed: new Set(['run_command']),
     prompt,
     cache,
+    autoAccepted: () => true,
     commandPaths: undefined,
     instructionFloor: undefined,
     commandSessionGrants: true,

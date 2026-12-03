@@ -37,6 +37,13 @@ import { CLI_VERSION } from '../version.js';
 
 import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
 import { INLINE_LIST_MAX_ROWS } from './geometry.js';
+import {
+  AUTO_RISKS_ROW_ID,
+  AUTO_RISKS_WITHDRAW_KEY,
+  autoRisksRow,
+  openAutoRisksReader,
+  openAutoRisksWithdrawal,
+} from './auto-risks-settings.js';
 import { openHistoryMaintenance } from './history-maintenance-session.js';
 import type { OperatorSettingsPort, SettingsSection } from './operator-settings-port.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
@@ -330,6 +337,8 @@ export function openOperatorSettings(
           id === 'models' && atHome ? 'Choose the model and effort for new chats.' : undefined,
       }),
     );
+    // The acceptance of `auto`'s risks (ADR-0174 §3): read, and withdraw while it stands. It can never be written from here.
+    if (port.autoRisks !== undefined) rows.push(autoRisksRow(port.autoRisks, [SEARCH, PATH]));
     const confinement = request.port.permissions?.confinement?.peek();
     if (confinement !== undefined)
       rows.push({
@@ -858,7 +867,7 @@ export function openOperatorSettings(
         else if (step === 1) {
           const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === selected?.id);
           if (row !== undefined) openSection(context, row.section, settingId(row));
-          else if (selected?.id.startsWith('link:') === true)
+          else if (selected?.id.startsWith('link:') === true || selected?.id === AUTO_RISKS_ROW_ID)
             openSection(context, 'models', selected.id);
           else if (selected?.id === 'install' || selected?.id === 'maintenance')
             openSection(context, selected.id);
@@ -887,6 +896,8 @@ export function openOperatorSettings(
           }
           const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === selected?.id);
           if (row !== undefined) openRow(context, steps, row);
+          if (selected?.id === AUTO_RISKS_ROW_ID && port.autoRisks !== undefined)
+            openAutoRisksReader(context, origin, port.autoRisks);
           const link = LINKS.find(({ id }) => `link:${id}` === selected?.id);
           if (link !== undefined) {
             context.close();
@@ -920,6 +931,22 @@ export function openOperatorSettings(
         } else if (key === RESET.key && steps !== undefined) {
           const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === selected?.id);
           if (row !== undefined) commit(context, { row, steps }, null);
+          else if (
+            key === AUTO_RISKS_WITHDRAW_KEY &&
+            selected?.id === AUTO_RISKS_ROW_ID &&
+            port.autoRisks?.accepted() === true
+          )
+            openAutoRisksWithdrawal({
+              parent: context,
+              origin,
+              port: port.autoRisks,
+              file: target,
+              workOwner: request.port.workOwner,
+              announce: (text) => request.port.announce(text),
+              settled: () => {
+                read(context);
+              },
+            });
         }
       },
       chord: (context) => {

@@ -282,6 +282,9 @@ export const GlobalConfigSchema = z
         prompt_cache_ttl: z.enum(['5m', '1h']).optional(),
         default_mode: ChatModeSchema.optional(),
         default_mode_hint_shown: z.boolean().optional(),
+        // The version of the text of `auto`'s risks the operator accepted (ADR-0174 §3). Operator-only like every `[preferences]` key; written
+        // only by the closed acceptance setter, never by a flag, an environment variable, a repository file, a tool or a model.
+        auto_risks_accepted: z.number().int().min(1).optional(),
         default_model: z.string().optional(),
         // The provider that serves `default_model`, PERSISTED at pick time (ADR-0059 — the provider is authoritative,
         // never re-inferred from the id). Written alongside `default_model` by the `/models` picker + the onboarding

@@ -436,6 +436,12 @@ export interface TurnPolicyDeps {
    * The confirm floor still refuses if the model names a hidden tool. Absent ⇒ `true`.
    */
   readonly canAsk?: boolean;
+  /**
+   * Whether the operator has accepted the current text of `auto`'s risks (ADR-0174 §3), read LIVE: the policy is built once per mode change and
+   * the engine takes it once per turn, so the `auto` arm reads this on every confirm call. `auto` without it is `ask`, whatever route asked for
+   * it (the backstop). A REQUIRED key, so that a host that forgot it does not silently run `auto` unaccepted or silently never run it.
+   */
+  readonly autoAccepted: () => boolean;
   /** The session once/always memory. */
   readonly cache: ApprovalCache;
   /**
@@ -488,7 +494,10 @@ export function buildTurnPolicy(requested: ChatMode, deps: TurnPolicyDeps): Sess
   // action without one (accept-edits, auto) is never honoured — it degrades to `ask`, which asks every time and so
   // refuses through the non-interactive prompt. `plan` already refuses everything and stays as it is.
   const mode: ChatMode =
-    !canAsk && (requested === 'accept-edits' || requested === 'auto') ? 'ask' : requested;
+    (!canAsk && (requested === 'accept-edits' || requested === 'auto')) ||
+    (requested === 'auto' && !deps.autoAccepted())
+      ? 'ask'
+      : requested;
   const advertise = advertiseFor(mode, deps.governed, canAsk);
   const confirm = confirmFor(mode, deps);
   const live = deps.onToolLiveEvent === undefined ? {} : { onToolLiveEvent: deps.onToolLiveEvent };
@@ -1038,8 +1047,11 @@ function structuralWrite(request: ToolApprovalRequest): boolean {
   return request.action === 'fs_write' && STRUCTURAL_TOOLS.has(request.toolId);
 }
 
-function confirmFor(mode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHook {
+function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHook {
   return async (request, signal, live): Promise<ToolApprovalDecision> => {
+    // The acceptance is read on every decision (ADR-0174 §3): a withdrawal in this process narrows the very next call of a running turn, and
+    // an `auto` policy built before the acceptance was withdrawn decides as `ask` from then on.
+    const mode: ChatMode = builtMode === 'auto' && !deps.autoAccepted() ? 'ask' : builtMode;
     const argv = commandArgv(request);
     const trace: DecisionTrace = {
       scope: 'once',

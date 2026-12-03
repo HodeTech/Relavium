@@ -37,7 +37,12 @@ export type PopupRoute =
   | { readonly kind: 'doctor'; readonly deep: boolean }
   | { readonly kind: 'report'; readonly line: ParsedReportLine }
   | { readonly kind: 'operator-settings'; readonly section?: SettingsSection }
-  | { readonly kind: 'settings'; readonly command: SettingsKind };
+  | {
+      readonly kind: 'settings';
+      readonly command: SettingsKind;
+      /** A typed `/mode auto` without the acceptance: the popup opens with `Risks` over its list (ADR-0174 §3). */
+      readonly risksFirst?: true;
+    };
 
 /** What the host has wired, as far as the routing needs it. */
 export interface PopupRouteAvailability {
@@ -75,6 +80,19 @@ function settingsRoute(line: string, settings: SettingsPort | undefined): PopupR
     );
     return section === undefined ? undefined : { kind: 'operator-settings', section: section.id };
   }
+  // A typed `/mode auto` that the operator has not accepted opens the `/mode` popup on `Risks` instead of applying (ADR-0174 §3); with the
+  // acceptance, or on a host without the chat's member, it is the command's own dispatch, as before.
+  const mode = settings.mode;
+  if (
+    name === '/mode' &&
+    argument?.toLowerCase() === 'auto' &&
+    rest.length === 0 &&
+    mode?.scope === 'chat' &&
+    settingsAvailable(settings, 'mode') &&
+    mode.current() !== 'auto' &&
+    !mode.autoRisks.accepted()
+  )
+    return { kind: 'settings', command: 'mode', risksFirst: true };
   const setting = parseSettingsLine(line);
   return setting !== undefined && settingsAvailable(settings, setting.kind)
     ? { kind: 'settings', command: setting.kind }

@@ -143,6 +143,7 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
     governed: governedToolIds(BUILTIN_TOOLS),
     prompt: vi.fn<ApprovalPrompt>(() => Promise.resolve({ outcome: 'approve', scope: 'once' })),
     cache: new ApprovalCache(),
+    autoAccepted: () => true,
     commandPaths: undefined,
     instructionFloor: undefined,
     decisionLog: undefined,
@@ -553,6 +554,38 @@ describe('buildTurnPolicy — the mode → { advertise, confirm } mapping', () =
     await acceptPolicy.confirm!(req());
     expect(prompt).toHaveBeenCalledTimes(2); // auto's prompt + ask's prompt (no short-circuit)
   });
+
+  it('auto without the operator’s acceptance decides exactly as ask does: every governed action raises a card (ADR-0174 §3 backstop)', async () => {
+    const decide = async (mode: 'ask' | 'auto', autoAccepted: boolean) => {
+      const prompt = vi.fn<ApprovalPrompt>(() =>
+        Promise.resolve<ApprovalAnswer>({ outcome: 'reject', reason: 'asked' }),
+      );
+      const policy = buildTurnPolicy(mode, deps({ prompt, autoAccepted: () => autoAccepted }));
+      const outcomes: string[] = [];
+      for (const request of GOVERNED_REQUESTS)
+        outcomes.push((await successful(policy.confirm!(request))).outcome);
+      return { outcomes, asked: prompt.mock.calls.length };
+    };
+    const asked = await decide('ask', true);
+    const unaccepted = await decide('auto', false);
+    expect(unaccepted).toEqual(asked);
+    expect(unaccepted.asked, 'a card for each of the four').toBe(GOVERNED_REQUESTS.length);
+    // The control: the same four with the acceptance do not all raise a card, so the check above measures the gate and not the fixture.
+    expect((await decide('auto', true)).asked).toBeLessThan(GOVERNED_REQUESTS.length);
+  });
+
+  it('a withdrawal after the policy was built narrows the VERY NEXT decision of the same policy (the flag is read per call, not at build)', async () => {
+    let accepted = true;
+    const prompt = vi.fn<ApprovalPrompt>(() =>
+      Promise.resolve<ApprovalAnswer>({ outcome: 'approve', scope: 'once' }),
+    );
+    const policy = buildTurnPolicy('auto', deps({ prompt, autoAccepted: () => accepted }));
+    expect(await successful(policy.confirm!(req()))).toEqual({ outcome: 'approve' });
+    expect(prompt).not.toHaveBeenCalled();
+    accepted = false;
+    expect(await successful(policy.confirm!(req()))).toEqual({ outcome: 'approve' });
+    expect(prompt, 'the second write raised a card').toHaveBeenCalledTimes(1);
+  });
 });
 
 async function successful(decision: Promise<import('@relavium/core').ToolApprovalDecision>) {
@@ -589,6 +622,7 @@ describe('accept-edits — file edits are applied without a card, everything els
     governed: governedToolIds(BUILTIN_TOOLS),
     cache: new ApprovalCache(),
     prompt: vi.fn<ApprovalPrompt>(() => Promise.resolve({ outcome: 'reject', reason: 'asked' })),
+    autoAccepted: () => true,
     commandPaths: undefined,
     instructionFloor: undefined,
     decisionLog: undefined,
@@ -669,6 +703,7 @@ describe('provisional always decisions', () => {
     governed: governedToolIds(BUILTIN_TOOLS),
     cache: new ApprovalCache(),
     prompt: vi.fn<ApprovalPrompt>(() => Promise.resolve({ outcome: 'approve', scope: 'once' })),
+    autoAccepted: () => true,
     commandPaths: undefined,
     instructionFloor: undefined,
     decisionLog: undefined,

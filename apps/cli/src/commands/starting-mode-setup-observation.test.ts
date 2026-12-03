@@ -52,7 +52,7 @@ afterEach(() => {
 function globalMode(mode: 'ask' | 'auto'): void {
   writeFileSync(
     join(home, '.relavium', 'config.toml'),
-    `[preferences]\ndefault_mode = "${mode}"\n`,
+    `[preferences]\nauto_risks_accepted = 1\ndefault_mode = "${mode}"\n`,
   );
 }
 function deps() {

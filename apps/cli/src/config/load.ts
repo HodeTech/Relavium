@@ -292,7 +292,10 @@ export function loadRepositoryConfig(cwd: string, home: string) {
   };
 }
 
-type OperatorSetting = 'standard_env_key_consent' | 'keychain_unavailable_acknowledged';
+type OperatorSetting =
+  | 'standard_env_key_consent'
+  | 'keychain_unavailable_acknowledged'
+  | 'auto_risks_accepted';
 
 function projectOperatorPreference(data: unknown): OperatorSetting | undefined {
   if (typeof data !== 'object' || data === null || !('preferences' in data)) return undefined;
@@ -301,6 +304,7 @@ function projectOperatorPreference(data: unknown): OperatorSetting | undefined {
   if (Object.hasOwn(preferences, 'standard_env_key_consent')) return 'standard_env_key_consent';
   if (Object.hasOwn(preferences, 'keychain_unavailable_acknowledged'))
     return 'keychain_unavailable_acknowledged';
+  if (Object.hasOwn(preferences, 'auto_risks_accepted')) return 'auto_risks_accepted';
   return undefined;
 }
 
@@ -311,6 +315,7 @@ function operatorIssue(error: ZodError): OperatorSetting | undefined {
     if (issue.path[1] === 'standard_env_key_consent') return 'standard_env_key_consent';
     if (issue.path[1] === 'keychain_unavailable_acknowledged')
       return 'keychain_unavailable_acknowledged';
+    if (issue.path[1] === 'auto_risks_accepted') return 'auto_risks_accepted';
   }
   return undefined;
 }

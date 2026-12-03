@@ -139,6 +139,7 @@ async function outcomeOf(
     governed: new Set(['write_file', 'http_request', 'read_clipboard', 'run_command']),
     prompt,
     cache,
+    autoAccepted: () => true,
     commandPaths: undefined,
     instructionFloor: undefined,
     decisionLog: undefined,

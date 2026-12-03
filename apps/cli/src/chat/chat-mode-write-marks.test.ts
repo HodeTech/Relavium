@@ -89,6 +89,7 @@ function chat(
 ) {
   const prompt = vi.fn<ApprovalPrompt>(() => Promise.resolve(answer));
   const policy = buildTurnPolicy(mode, {
+    autoAccepted: () => true,
     commandPaths: undefined,
     instructionFloor: undefined,
     decisionLog: undefined,

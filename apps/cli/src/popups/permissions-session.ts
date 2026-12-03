@@ -100,6 +100,7 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
             permissions.mode?.() ?? 'ask',
             result,
             permissions.confinement?.peek(),
+            permissions.autoAccepted?.(),
           ),
       permissionsControls(snapshot),
     );

@@ -341,7 +341,7 @@ export interface HomeChatSession {
   /** Mid-turn abort (EA7) — abort the in-flight turn, keeping the session alive (Esc). Present once wired. */
   readonly onAbort?: () => void;
   /** Switch the chat mode (Shift+Tab / `/mode`) — re-applies the turn policy on the same session (ADR-0057). */
-  readonly onModeChange?: (mode: ChatMode) => void;
+  readonly onModeChange?: (mode: ChatMode, via?: 'cycle') => void;
   /** The `@`-mention completion reader (2.5.D, ADR-0061) — a READ-ONLY fs jail at the session's fs-scope tier +
    *  workspace, so in-Home `@`-completion browses + injects files through the identical confidentiality floor +
    *  listing-gate as the session's tools. Present once wired; absent ⇒ `@` is a literal char. */
@@ -753,6 +753,8 @@ export interface HomeControllerDeps {
     | {
         readonly read: StartupDefaultMember['startup'];
         readonly save: StartupDefaultMember['saveStartupDefault'];
+        /** The acceptance of `auto`'s risks (ADR-0174 §3), over the invocation's one runtime. */
+        readonly autoRisks: StartupDefaultMember['autoRisks'];
       }
     | undefined;
   readonly confinement?: NonNullable<SettingsPort['permissions']>['confinement'];
@@ -928,6 +930,8 @@ export interface HomeControllerDeps {
     | ((request: {
         readonly command: SettingsKind | 'operator';
         readonly section?: SettingsSection | undefined;
+        /** A typed `/mode auto` without the acceptance: the popup opens with `Risks` over its list (ADR-0174 §3). */
+        readonly risksFirst?: true | undefined;
         readonly chat: SettingsPort;
         /** Told when the popup closes, however it closed (a bare `relavium permissions` ends with its popup: MVP-11 unit 8). */
         readonly closed?: (() => void) | undefined;
@@ -3799,6 +3803,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    */
   const saveStartupMode: StartupDefaultMember['saveStartupDefault'] = async (
     mode,
+    acceptRisks,
   ): Promise<StartupDefaultOutcome> => {
     const port = deps.startupMode;
     if (port === undefined || exiting) return { kind: 'closed' };
@@ -3813,7 +3818,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     };
     if (!present({ submitBusy: true })) return { kind: 'closed' };
     try {
-      return await port.save(mode);
+      return await (acceptRisks === true ? port.save(mode, true) : port.save(mode));
     } finally {
       if (!exiting) present({ submitBusy: false, ...(state.mode === 'home' ? statusPatch() : {}) });
     }
@@ -3874,6 +3879,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               scope: 'home',
               startup: startupMode.read,
               saveStartupDefault: saveStartupMode,
+              autoRisks: startupMode.autoRisks,
               confinement: deps.confinement?.peek,
             },
           }),
@@ -4436,6 +4442,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         deps.openSettings?.({
           command: route.kind === 'settings' ? route.command : 'operator',
           ...(route.kind === 'operator-settings' ? { section: route.section } : {}),
+          ...(route.kind === 'settings' && route.risksFirst === true
+            ? { risksFirst: true as const }
+            : {}),
           chat: settings,
         });
       return;
@@ -4777,7 +4786,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         // security round 1). `submitBusy` is not the gate: it also covers a running turn, whose refusal is the mode control's own notice.
         if (buildInFlight !== undefined) return;
         // Shift+Tab: advance the chat mode on the SAME session (ADR-0057; no reseat) — parity with `relavium chat`.
-        active.onModeChange?.(nextMode(active.store.getSnapshot().mode));
+        active.onModeChange?.(nextMode(active.store.getSnapshot().mode), 'cycle');
         return;
       case 'toggle-reasoning':
         // Ctrl+T: flip the "thinking" panel (2.5.H) — a pure store-view toggle, no session effect. Parity with `relavium chat`.

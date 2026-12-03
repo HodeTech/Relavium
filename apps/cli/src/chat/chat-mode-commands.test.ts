@@ -52,6 +52,7 @@ function rig(
   });
   const remembered = new Set((options.remembered ?? []).map((argv) => JSON.stringify(argv)));
   const policy = buildTurnPolicy(mode, {
+    autoAccepted: () => true,
     commandPaths: undefined,
     instructionFloor: undefined,
     decisionLog: undefined,
@@ -224,6 +225,7 @@ describe('auto has a hard edge: only a command the OPERATOR pre-approved runs wi
     it('a write accepted in accept-edits counts for a later auto turn of the same session', async () => {
       const cache = new ApprovalCache();
       const edits = buildTurnPolicy('accept-edits', {
+        autoAccepted: () => true,
         commandPaths: undefined,
         instructionFloor: undefined,
         decisionLog: undefined,
@@ -393,6 +395,7 @@ describe('the command card: facts, offers and the Remember answer (ADR-0118 §1,
     const notes: string[] = [];
     const prompt = vi.fn<ApprovalPrompt>(() => Promise.resolve(options.answer));
     const policy = buildTurnPolicy(options.mode ?? 'ask', {
+      autoAccepted: () => true,
       commandPaths: undefined,
       instructionFloor: undefined,
       decisionLog: undefined,
@@ -617,6 +620,7 @@ describe('the command card hook, round 1 test review: what reaches the prompt an
     const cache = new ApprovalCache();
     const prompt = vi.fn<ApprovalPrompt>(() => Promise.resolve(answer));
     const policy = buildTurnPolicy('ask', {
+      autoAccepted: () => true,
       commandPaths: undefined,
       instructionFloor: undefined,
       decisionLog: undefined,
@@ -707,6 +711,7 @@ describe('the command card hook, round 1 test review: what reaches the prompt an
       governed: new Set(['fs_write']),
       prompt,
       cache,
+      autoAccepted: () => true,
       commandPaths: undefined,
       instructionFloor: undefined,
       decisionLog: undefined,
@@ -729,6 +734,7 @@ describe('the command card hook, round 1 test review: what reaches the prompt an
     const notes: string[] = [];
     const cache = new ApprovalCache();
     const policy = buildTurnPolicy('ask', {
+      autoAccepted: () => true,
       commandPaths: undefined,
       instructionFloor: undefined,
       decisionLog: undefined,
@@ -775,6 +781,7 @@ describe('a remembered grant that a recorded file write outdated, a listed comma
       Promise.resolve(options.answer ?? { outcome: 'approve', scope: 'once' }),
     );
     const policy = buildTurnPolicy(mode, {
+      autoAccepted: () => true,
       commandPaths: undefined,
       instructionFloor: undefined,
       decisionLog: undefined,
@@ -924,6 +931,7 @@ describe('a Remember answered while the call is being cancelled leaves no grant 
     });
     const remember = vi.fn(options.remember);
     const policy = buildTurnPolicy('ask', {
+      autoAccepted: () => true,
       commandPaths: undefined,
       instructionFloor: undefined,
       decisionLog: { turnIndex: () => 1, enqueue: (record) => decisions.push(record) },

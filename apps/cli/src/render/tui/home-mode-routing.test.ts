@@ -20,6 +20,7 @@ import {
   type HomeController,
   type HomeControllerDeps,
 } from './home-controller.js';
+import { autoRisksFake } from '../../popups/auto-risks.test-support.js';
 
 const EMPTY: HomeSnapshot = {
   failedRuns: [],
@@ -58,6 +59,7 @@ const SAID: StartupDefaultOutcome = { kind: 'said' };
 const startupMode = () => ({
   read: vi.fn(() => 'plan' as const),
   save: vi.fn((): Promise<StartupDefaultOutcome> => Promise.resolve(SAID)),
+  autoRisks: autoRisksFake(),
 });
 
 describe('the typed /mode opens the popup host’s list over the Home’s own member', () => {
@@ -91,6 +93,7 @@ describe('the typed /mode opens the popup host’s list over the Home’s own me
         new Promise<StartupDefaultOutcome>((resolve) => {
           finish = resolve;
         }),
+      autoRisks: autoRisksFake(),
     };
     const { c, opened } = home({ startupMode: port });
     type(c, '/mode');

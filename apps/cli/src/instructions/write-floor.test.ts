@@ -180,6 +180,7 @@ describe('instruction writes stay a single decision over existing grants', () =>
         prompt,
         cache,
         governed: governedToolIds(BUILTIN_TOOLS),
+        autoAccepted: () => true,
         commandPaths: undefined,
         decisionLog: undefined,
         instructionFloor: floor(),

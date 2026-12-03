@@ -27,7 +27,10 @@ function fixture(initial: ChatMode = 'auto', interactive = true) {
   mkdirSync(join(home, '.relavium'), { recursive: true });
   mkdirSync(cwd);
   const configPath = join(home, '.relavium', 'config.toml');
-  writeFileSync(configPath, `[preferences]\ndefault_mode = "${initial}"\ntheme = "kept"\n`);
+  writeFileSync(
+    configPath,
+    `[preferences]\nauto_risks_accepted = 1\ndefault_mode = "${initial}"\ntheme = "kept"\n`,
+  );
   const runtime = createStartingModeRuntime(loadResolvedConfig({ cwd, home }), interactive);
   const answers: Array<string | symbol> = [];
   const confirmations: Array<boolean | symbol> = [];
@@ -276,7 +279,7 @@ describe('shared explicit mode settings', () => {
       f.flow.confirm.mockImplementationOnce(() => {
         writeFileSync(
           f.configPath,
-          `[preferences]\ndefault_mode="${source === 'invalid' ? 'PRIVATE_INVALID_MODE' : source}"\n`,
+          `[preferences]\nauto_risks_accepted=1\ndefault_mode="${source === 'invalid' ? 'PRIVATE_INVALID_MODE' : source}"\n`,
         );
         return Promise.resolve(true);
       });
@@ -334,7 +337,7 @@ describe('shared explicit mode settings', () => {
       await ready;
       writeFileSync(
         f.configPath,
-        `[preferences]\ndefault_mode = "${observation === 'narrower' ? 'plan' : 'private-invalid'}"`,
+        `[preferences]\nauto_risks_accepted = 1\ndefault_mode = "${observation === 'narrower' ? 'plan' : 'private-invalid'}"`,
       );
       if (observation === 'narrower') f.runtime.read(f.cwd);
       else expect(() => f.runtime.read(f.cwd)).toThrow();

@@ -1067,7 +1067,7 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
       const was = m.store.getSnapshot().mode;
       pressAll(m, 'mode');
       await vi.waitFor(() => expect(onModeChange).toHaveBeenCalledOnce());
-      expect(onModeChange).toHaveBeenCalledWith(nextMode(was));
+      expect(onModeChange).toHaveBeenCalledWith(nextMode(was), 'cycle');
     } finally {
       m.unmount();
     }

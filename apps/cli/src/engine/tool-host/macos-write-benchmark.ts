@@ -28,6 +28,7 @@ const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host: { fs: host } }
 const policy = buildTurnPolicy('auto', {
   governed: governedToolIds(BUILTIN_TOOLS),
   cache: new ApprovalCache(),
+  autoAccepted: () => true,
   commandPaths: undefined,
   instructionFloor: undefined,
   decisionLog: undefined,

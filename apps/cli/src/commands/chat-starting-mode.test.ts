@@ -60,7 +60,9 @@ describe('standalone starting mode construction', () => {
     mkdirSync(join(home, '.relavium'), { recursive: true });
     writeFileSync(
       join(home, '.relavium', 'config.toml'),
-      `[preferences]\ndefault_mode = "${mode}"\n`,
+      // The operator has accepted `auto`'s risks (ADR-0174 §3), so a configured `auto` is one the tests below can observe; the acceptance itself is
+      // covered by starting-mode-acceptance.test.ts.
+      `[preferences]\nauto_risks_accepted = 1\ndefault_mode = "${mode}"\n`,
     );
   }
   function writeProject(mode: string): void {
@@ -166,7 +168,13 @@ describe('standalone starting mode construction', () => {
         expect(() => {
           if (retainedFailure !== undefined) throw retainedFailure;
         }, 'W2_STARTUP_LIVE_CONFIG_OBSERVATION').toThrow('revoked');
-      expect(explicitFailure).toBeUndefined();
+      // An explicit `auto` is the person's own choice and survives a later file change, but it needs the operator's acceptance, which is read again
+      // when it is asked for (ADR-0174 §3): a file that can no longer be read proves none, so that request is refused and the revoked policy stays.
+      if (observed === 'invalid')
+        expect(() => {
+          if (explicitFailure !== undefined) throw explicitFailure;
+        }).toThrow('revoked');
+      else expect(explicitFailure).toBeUndefined();
     },
   );
 

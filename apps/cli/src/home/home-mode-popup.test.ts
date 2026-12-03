@@ -55,7 +55,8 @@ const NONE: Key = {
   numLock: false,
 };
 
-const CONFIG = '[preferences]\ndefault_mode="ask"\ndefault_mode_hint_shown=true\n';
+const CONFIG =
+  '[preferences]\nauto_risks_accepted=1\ndefault_mode="ask"\ndefault_mode_hint_shown=true\n';
 
 async function fixture() {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'relavium-home-mode-popup-')));

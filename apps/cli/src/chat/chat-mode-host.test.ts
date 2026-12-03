@@ -10,6 +10,7 @@ import {
 } from '@relavium/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { acceptanceStub } from './auto-acceptance.test-support.js';
 import { applyChatMode, makeChatModeEnv } from './chat-mode-host.js';
 import { type ApprovalPrompt } from './chat-mode.js';
 
@@ -161,6 +162,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
       tools: BUILTIN_TOOLS,
       workspaceDir: workspace,
       prompt: promptSpy,
+      autoAcceptance: acceptanceStub().acceptance,
     });
     applyChatMode(env, 'auto');
     const confirm = policies[0]?.confirm;
@@ -173,5 +175,60 @@ describe('makeChatModeEnv + applyChatMode', () => {
     // …a protected write falls back to the prompt.
     await confirm!(req({ path: '.git/config' }, { path: '.git/config' }));
     expect(promptSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('without the operator’s acceptance a request for `auto` is applied as `ask` (ADR-0174 §3 backstop): the policy is labelled `ask` and cards every write', async () => {
+    const { session, policies } = fakeSession();
+    const promptSpy = vi.fn<ApprovalPrompt>(() => Promise.resolve({ outcome: 'reject' }));
+    const env = makeChatModeEnv({
+      commandPaths: undefined,
+      instructionFloor: undefined,
+      session,
+      tools: BUILTIN_TOOLS,
+      workspaceDir: workspace,
+      prompt: promptSpy,
+      autoAcceptance: acceptanceStub(undefined).acceptance,
+    });
+    applyChatMode(env, 'auto');
+    expect(policies[0]?.hostLabel).toBe('ask');
+    await policies[0]?.confirm?.(req({ path: 'ok.md' }, { path: 'ok.md' }));
+    expect(
+      promptSpy,
+      'an unaccepted auto must not approve a write without a card',
+    ).toHaveBeenCalledTimes(1);
+  });
+
+  it('a host that is given no acceptance at all runs no `auto` (it is not accepted by default)', () => {
+    const { session, policies } = fakeSession();
+    const env = makeChatModeEnv({
+      commandPaths: undefined,
+      instructionFloor: undefined,
+      session,
+      tools: BUILTIN_TOOLS,
+      workspaceDir: workspace,
+      prompt,
+    });
+    applyChatMode(env, 'auto');
+    expect(policies[0]?.hostLabel).toBe('ask');
+  });
+
+  it('the acceptance is read when `auto` is applied: a record withdrawn before the apply gives `ask`, one accepted gives `auto`', () => {
+    const { session, policies } = fakeSession();
+    const stub = acceptanceStub();
+    const env = makeChatModeEnv({
+      commandPaths: undefined,
+      instructionFloor: undefined,
+      session,
+      tools: BUILTIN_TOOLS,
+      workspaceDir: workspace,
+      prompt,
+      autoAcceptance: stub.acceptance,
+    });
+    applyChatMode(env, 'auto');
+    stub.acceptance.recordWithdrawn();
+    applyChatMode(env, 'auto');
+    stub.acceptance.recordAccepted();
+    applyChatMode(env, 'auto');
+    expect(policies.map((policy) => policy?.hostLabel)).toEqual(['auto', 'ask', 'auto']);
   });
 });

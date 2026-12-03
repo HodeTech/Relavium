@@ -24,7 +24,7 @@
  */
 
 import { unavailableDetail, type ConfinementState } from '../engine/tool-host/confinement/state.js';
-import type { ChatMode } from '@relavium/shared';
+import { AUTO_RISKS_VERSION, type ChatMode } from '@relavium/shared';
 
 import type {
   PermissionEntry,
@@ -360,6 +360,13 @@ export function recentDecisionsContent(
   return { kind: 'report', lines };
 }
 
+/** The line under the mode note: whether `auto`'s risks are accepted (ADR-0174 §3), and where to change it. */
+export function autoRisksLine(accepted: boolean): string {
+  return accepted
+    ? `auto: risks accepted (version ${AUTO_RISKS_VERSION})`
+    : 'auto: risks not accepted · /mode';
+}
+
 /**
  * The lists, read now, in the chat's mode: what a grant is worth in it ({@link grantNote}), what the last withdrawal said when the list alone
  * does not show it, then the project's remembered commands and this session's approvals, each row's effect the sentence that says what
@@ -370,6 +377,7 @@ export function permissionsContent(
   mode: ChatMode,
   result?: WithdrawAnswer,
   confinement?: ConfinementState,
+  autoAccepted?: boolean,
 ): PopupContent {
   const entries = permissionEntries(snapshot);
   const protection = confinementRows(confinement);
@@ -394,6 +402,7 @@ export function permissionsContent(
           : grantNote(mode)
       }`,
     ),
+    ...(autoAccepted === undefined ? [] : sentence('auto-risks', autoRisksLine(autoAccepted))),
     ...sentence('lifetime', 'Session approvals end on /clear, a model change or resume.'),
     ...protection,
     ...resultRows(result),

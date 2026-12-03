@@ -51,6 +51,8 @@ const INTRO_ROW = 'intro';
 export const MODE_USE_VERB = 'use in this chat';
 /** What `Enter` says on the mode that is already in force (or already the startup default on the Home): nothing changes. */
 export const MODE_KEEP_VERB = 'keep';
+/** What `Enter` says on `auto` while its risks are not accepted (ADR-0174 §3): it opens `Risks` over the list, and nothing is applied or saved by it. */
+export const MODE_REVIEW_RISKS_VERB = 'review risks';
 /** What `Enter` says on the Home on a mode that is not the saved startup default: it opens the confirmation of the persistent write. */
 export const MODE_SET_STARTUP_VERB = 'set as startup default';
 /** The letter that opens the persistent write's confirmation in a chat, and its two verbs: the whole one and the one written where the row is short. */
@@ -70,6 +72,8 @@ export interface ModeListFacts {
   readonly startup?: ChatMode | undefined;
   readonly undoAvailable?: boolean | undefined;
   readonly confinement?: ConfinementState | undefined;
+  /** Whether the operator has accepted `auto`'s risks (ADR-0174 §3): `false` makes the `auto` row's `Enter` say `review risks`. Absent ⇒ not stated. */
+  readonly autoAccepted?: boolean | undefined;
 }
 
 /** The mode a row stands for, or `undefined` for a row that is none (the intro). */
@@ -88,9 +92,14 @@ export function modeStateWords(facts: ModeListFacts, mode: ChatMode): string | u
 
 /** What `Enter` says on `mode`'s row (see the module header). */
 export function modeEnterVerb(facts: ModeListFacts, mode: ChatMode): string {
+  const review = mode === 'auto' && facts.autoAccepted === false;
   if (facts.surface === 'home')
-    return mode === facts.startup ? MODE_KEEP_VERB : MODE_SET_STARTUP_VERB;
-  return mode === facts.current ? MODE_KEEP_VERB : MODE_USE_VERB;
+    return mode === facts.startup
+      ? MODE_KEEP_VERB
+      : review
+        ? MODE_REVIEW_RISKS_VERB
+        : MODE_SET_STARTUP_VERB;
+  return mode === facts.current ? MODE_KEEP_VERB : review ? MODE_REVIEW_RISKS_VERB : MODE_USE_VERB;
 }
 
 /** The letters `mode`'s row answers to: `[s]` in a chat, unless the mode already is the startup default; none on the Home (its `Enter` is the write). */

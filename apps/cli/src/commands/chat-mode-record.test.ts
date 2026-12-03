@@ -10,6 +10,7 @@
  * calls and its `processLine` a typed line takes), and `createChatLineHandler` over a real session, store and persister for what the host
  * binds with `setAnnouncer`.
  */
+import { acceptanceStub } from '../chat/auto-acceptance.test-support.js';
 import { noInstructions } from '../instructions/options.js';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -118,7 +119,7 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
     mkdirSync(join(home, '.relavium'), { recursive: true });
     writeFileSync(
       join(home, '.relavium', 'config.toml'),
-      `[preferences]\ndefault_mode = "${mode}"\n`,
+      `[preferences]\nauto_risks_accepted = 1\ndefault_mode = "${mode}"\n`,
     );
   }
   function deps(drive: ChatDriver, interactive = true, turns = 0): ChatCommandDeps {
@@ -291,6 +292,7 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
   );
 
   it('Shift+Tab and a typed /mode each record the change before it applies; the starting mode records nothing', async () => {
+    writeGlobal('ask'); // the operator has accepted auto's risks (ADR-0174 §3)
     const modes: ChatMode[] = [];
     let transcriptNotices: string[] = [];
     await chatCommand(
@@ -334,6 +336,7 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
   });
 
   it('a change whose record cannot be written is refused: the mode, the footer and the turn policy stay, and the session still sends', async () => {
+    writeGlobal('ask'); // the operator has accepted auto's risks (ADR-0174 §3)
     let afterRefusal: ChatMode | undefined;
     let sent = false;
     await chatCommand(
@@ -553,6 +556,7 @@ describe('createChatLineHandler over a real session, store and persister: what t
         store: chat,
         persister,
         doctorProbes: { keychain: () => undefined, config: () => undefined, toolHost: {} },
+        autoAcceptance: acceptanceStub().acceptance,
       },
       {
         keychain,

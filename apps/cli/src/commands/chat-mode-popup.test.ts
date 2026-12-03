@@ -31,7 +31,13 @@ import type { Key } from 'ink';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MODE_EFFECT, MODE_NOT_RECORDED_NOTICE, modeChangedNotice } from '../chat/mode-effects.js';
-import { CONFIRM_CREATES_LINE } from '../popups/mode-confirm.js';
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
+import {
+  acceptAndSaveStartupQuestion,
+  acceptedAndSavedSentence,
+  WITHDRAW_IN_SETTINGS,
+} from '../chat/auto-risks-text.js';
+import { CONFIRM_REWRITE_LINE } from '../popups/mode-confirm.js';
 import { scriptedResolver } from '../chat/test-support.js';
 import { manualClock } from '../popups/doctor.test-support.js';
 import { createPopupHost } from '../popups/popup-host.js';
@@ -123,6 +129,12 @@ afterEach(() => {
 });
 
 const configPath = (): string => join(home, '.relavium', 'config.toml');
+
+/** The operator has accepted `auto`'s risks (ADR-0174 §3); written BEFORE the chat starts, which reads it once and then re-reads it before a turn. */
+const ACCEPTED = '[preferences]\nauto_risks_accepted = 1\n';
+const acceptRisks = (): void => {
+  writeFileSync(configPath(), ACCEPTED);
+};
 
 function deps(drive: ChatDriver, interactive = true): ChatCommandDeps {
   const { io } = captureIo();
@@ -318,6 +330,7 @@ describe('the /mode member a chat session hands its driver', () => {
 
 describe('this chat, through the popup', () => {
   it('applies through the one setter: recorded first, the effect announced by the setter alone, nothing in the transcript', async () => {
+    acceptRisks();
     let announced: string[] = [];
     let notices: string[] = [];
     await interactiveChat(async (ctx) => {
@@ -336,6 +349,7 @@ describe('this chat, through the popup', () => {
   });
 
   it('a widening whose record cannot be written: the popup closes, the setter’s refusal is the one word, and the mode stays', async () => {
+    acceptRisks();
     let announced: string[] = [];
     await interactiveChat(async (ctx) => {
       const popup = modePopupOver(ctx);
@@ -354,6 +368,7 @@ describe('this chat, through the popup', () => {
   });
 
   it('a narrowing whose record cannot be written still applies through the popup, and says nothing about the row', async () => {
+    acceptRisks();
     let announced: string[] = [];
     await interactiveChat(async (ctx) => {
       const member = ctx.settings?.mode;
@@ -425,6 +440,7 @@ describe('the startup default the list marks is the one saved NOW', () => {
 describe('the startup default, through [s]: the hand-off to the startup-default writer, framed as the confirmation popup', () => {
   it('auto asks its confirmation on the chat’s native prompt (the Ctrl+Y card, defaulting to No); declining writes nothing, the chat’s mode stays, and the host’s channel says so', async () => {
     let card: ReturnType<typeof nativeCard> | undefined;
+    acceptRisks();
     await interactiveChat(async (ctx) => {
       card = nativeCard(ctx);
       const popup = modePopupOver(ctx);
@@ -434,8 +450,8 @@ describe('the startup default, through [s]: the hand-off to the startup-default 
       expect(question.message).toBe(MODE_EFFECT.auto.full);
       expect(question.details.slice(2, 4)).toEqual(['', 'Save auto as your startup default?']);
       expect(question.options.map((option) => option.label)).toEqual(['Save it', 'Save nothing']);
-      // no config file exists yet in this operator home: saving creates it, and says so (it would say it rewrites an existing one)
-      expect(question.details).toContain(CONFIRM_CREATES_LINE);
+      // the operator's config exists (it holds the acceptance): saving rewrites it, and says so
+      expect(question.details).toContain(CONFIRM_REWRITE_LINE);
       expect(question.details).toContain('This chat stays in ask mode.');
       expect(question.popup).toMatchObject({ origin: 'chat', stepIndex: 1, stepCount: 3 });
       card.key({ ctrl: true }, 'n'); // Ctrl+N: the explicit No
@@ -444,12 +460,72 @@ describe('the startup default, through [s]: the hand-off to the startup-default 
       // what it came to, in a few words on the host's channel (the transcript says nothing)
       await vi.waitFor(() => expect(popup.announced).toEqual(['Startup default unchanged']));
     });
-    expect(existsSync(configPath())).toBe(false);
+    expect(readFileSync(configPath(), 'utf8')).toBe(ACCEPTED);
     expect(modeRecords()).toEqual([]);
     // The writer's own selection was never drawn: the only question the card asked was the confirmation.
     expect(card?.kinds.some((kind) => kind.includes('Choose a global startup default'))).toBe(
       false,
     );
+  });
+
+  /** Read the whole of `Risks` (every row seen on a frame that was shown), then answer it: the popup hands over to the writer's confirmation. */
+  function readRisksAndContinue(popup: ReturnType<typeof modePopupOver>): void {
+    popup.settle(); // the opening guard of the frame that just appeared passes before a key may scroll it
+    for (let i = 0; i < 12; i += 1) {
+      popup.press({ pageDown: true });
+      popup.host.shown(popup.host.getSnapshot());
+    }
+    popup.settle();
+    popup.press(ENTER);
+  }
+
+  it('`[s]` on auto without the operator’s acceptance shows Risks first, then ONE confirmation that asks the acceptance and the default together; declining writes nothing', async () => {
+    let announced: string[] = [];
+    await interactiveChat(async (ctx) => {
+      const card = nativeCard(ctx);
+      const popup = modePopupOver(ctx);
+      popup.press(END, 's');
+      expect(popup.host.getSnapshot().open, 'Risks is a child over the list').toBe(true);
+      expect(popup.host.getSnapshot().frame?.spec.id).toBe('risks');
+      readRisksAndContinue(popup);
+      const question = await card.asking(acceptAndSaveStartupQuestion());
+      expect(question.details).toContain(
+        `Writes auto_risks_accepted = ${String(AUTO_RISKS_VERSION)} and default_mode = auto.`,
+      );
+      expect(question.details.join('\n'), 'the risk sentence is not repeated').not.toContain(
+        'Risk:',
+      );
+      card.key({ ctrl: true }, 'n');
+      await vi.waitFor(() => expect(card.ui.getSnapshot().active).toBe(false));
+      expect(ctx.store.getSnapshot().mode).toBe('ask');
+      await vi.waitFor(() => expect(popup.announced).toEqual(['Startup default unchanged']));
+      announced = popup.announced;
+    });
+    expect(announced).toEqual(['Startup default unchanged']);
+    expect(existsSync(configPath()), 'declining writes neither key').toBe(false);
+    expect(modeRecords()).toEqual([]);
+  });
+
+  it('confirmed: both keys are published together, the Done step says what was accepted and where to withdraw, and the chat itself stays where it was', async () => {
+    await interactiveChat(async (ctx) => {
+      const card = nativeCard(ctx);
+      const popup = modePopupOver(ctx);
+      popup.press(END, 's');
+      readRisksAndContinue(popup);
+      await card.asking(acceptAndSaveStartupQuestion());
+      card.key({ ctrl: true }, 'y');
+      const done = await card.done();
+      expect(done.final).toBe('ok');
+      expect(done.message).toBe(acceptedAndSavedSentence());
+      expect(done.details).toContain(WITHDRAW_IN_SETTINGS);
+      card.key({ return: true });
+      await vi.waitFor(() => expect(card.ui.getSnapshot().active).toBe(false));
+      expect(ctx.store.getSnapshot().mode, 'saving a default never changes this chat').toBe('ask');
+    });
+    const written = readFileSync(configPath(), 'utf8');
+    expect(written).toContain(`auto_risks_accepted = ${String(AUTO_RISKS_VERSION)}`);
+    expect(written).toContain('default_mode = "auto"');
+    expect(modeRecords()).toEqual([]);
   });
 
   it('confirmed: published through the visibly admitted card, the config written, the Done step names the file, the chat’s mode stays, nothing in the transcript', async () => {
@@ -481,6 +557,7 @@ describe('the startup default, through [s]: the hand-off to the startup-default 
   });
 
   it('the confirmation says the chat stays in the mode it is in NOW: a chat moved to plan first says plan, not the mode it started in', async () => {
+    acceptRisks();
     await interactiveChat(async (ctx) => {
       const card = nativeCard(ctx);
       const member = ctx.settings?.mode;

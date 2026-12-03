@@ -1,8 +1,10 @@
 import type { ChatLimitKey, ChatMode } from '@relavium/shared';
 import type { HistoryArchiveStore } from '@relavium/db';
 
+import { withdrawAutoRisks } from '../chat/auto-risks-store.js';
 import { startingModeConfigObserver, type StartingModeRuntime } from '../chat/starting-mode.js';
 import type { LoadedConfig } from '../config/load.js';
+import type { OperatorAutoRisksPort } from './auto-risks-settings.js';
 import type { SettingValue, SettingsSection } from '../config/operator-settings.js';
 import type { GlobalOptions } from '../process/options.js';
 import {
@@ -36,6 +38,8 @@ export interface OperatorSettingsPort {
   readonly assertMaintenanceAdmitting?: () => void;
   readonly activeLimits?: () => Readonly<Record<ChatLimitKey, number | undefined>>;
   readonly activeMode?: () => ChatMode;
+  /** The acceptance of `auto`'s risks: its row's read and its closed withdrawal (ADR-0174 §3). */
+  readonly autoRisks?: OperatorAutoRisksPort;
 }
 
 export function createOperatorSettingsPort(
@@ -43,6 +47,8 @@ export function createOperatorSettingsPort(
   cwd: string,
   global: Pick<GlobalOptions, 'configPath' | 'noAltScreen' | 'noMouse'>,
   assertAdmitting: () => void,
+  /** The chat in front moves out of `auto` now when the acceptance is withdrawn (its per-turn step); other chats follow at their next turn. */
+  afterWithdrawn?: () => void,
 ): OperatorSettingsPort {
   const observer = startingModeConfigObserver(runtime.authority);
   const explicit = global.configPath !== undefined;
@@ -64,5 +70,11 @@ export function createOperatorSettingsPort(
     prepare: (id, value) => prepareOperatorSetting(id, value, writeOptions()),
     prepareRestore: () => preparePreferenceRestore(writeOptions()),
     assertAdmitting,
+    autoRisks: {
+      accepted: runtime.authority.acceptance.accepted,
+      stored: runtime.authority.acceptance.stored,
+      withdraw: () => withdrawAutoRisks(runtime, cwd),
+      ...(afterWithdrawn === undefined ? {} : { afterWithdrawn }),
+    },
   };
 }

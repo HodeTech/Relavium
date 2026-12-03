@@ -18,6 +18,7 @@ import { KEYS } from './home-host.js';
 import { popupBoxOf } from './popup-fixture.js';
 import type { PopupBox } from './properties.js';
 import type { Variant } from './variants.js';
+import { autoRisksFake } from '../../../popups/auto-risks.test-support.js';
 
 /**
  * The settings popups in the surface matrix ([ADR-0148](../../../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
@@ -83,6 +84,7 @@ export function settingsPortFor(surface: SettingsSurface): SettingsPort {
       },
       startup: () => 'ask',
       saveStartupDefault: () => Promise.resolve({ kind: 'closed' }),
+      autoRisks: autoRisksFake(),
     },
   };
 }

@@ -332,6 +332,7 @@ describe('actual registry and CLI provisional approval cache', () => {
         const policy = buildTurnPolicy('ask', {
           governed: new Set(['write_file']),
           cache,
+          autoAccepted: () => true,
           commandPaths: undefined,
           instructionFloor: undefined,
           decisionLog: undefined,

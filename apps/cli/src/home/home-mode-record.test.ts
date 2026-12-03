@@ -42,7 +42,10 @@ async function fixture(options: FixtureOptions = {}) {
   mkdirSync(join(home, '.relavium'), { recursive: true });
   mkdirSync(cwd);
   // The startup hint already shown, so no first-chat hint flow holds the keyboard.
-  writeFileSync(configPath, '[preferences]\ndefault_mode="ask"\ndefault_mode_hint_shown=true\n');
+  writeFileSync(
+    configPath,
+    '[preferences]\nauto_risks_accepted=1\ndefault_mode="ask"\ndefault_mode_hint_shown=true\n',
+  );
   const client = createClient(':memory:');
   runMigrations(client.db);
   const store = createSessionStore(client.db);

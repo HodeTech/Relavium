@@ -58,8 +58,8 @@ import { createChatStore } from '../render/tui/chat-store.js';
 import { wrapTranscript } from '../render/tui/chat-projection.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { applyChatMode, makeChatModeEnv } from './chat-mode-host.js';
-import { ApprovalCache } from './chat-mode.js';
-import type { ApprovalDecisionRecord, ChatMode } from '@relavium/shared';
+import { ApprovalCache, nextMode } from './chat-mode.js';
+import { AUTO_RISKS_VERSION, type ApprovalDecisionRecord, type ChatMode } from '@relavium/shared';
 import { createFsPathPolicy } from '../engine/tool-host/fs-policy.js';
 import { createNodeGitReadCapability } from '../engine/tool-host/git-read.js';
 import { createChatRequestContext } from './request-context-port.js';
@@ -86,6 +86,9 @@ import {
   unresolvedResolver,
 } from './test-support.js';
 import { createInMemoryEffectJournal } from '@relavium/core';
+import { acceptanceStub } from './auto-acceptance.test-support.js';
+import type { Announce } from '../popups/notifications.js';
+import { AUTO_NEEDS_ACCEPTANCE_NOTICE, AUTO_WITHDRAWN_NOTICE } from './auto-risks-text.js';
 
 // Unit hosts use an explicit reference allocator. Persistence integration tests use the real SQLite port.
 async function buildChatSession(opts: Parameters<typeof buildFreshSession>[0]) {
@@ -380,6 +383,7 @@ describe('buildChatSession', () => {
               workspaceDir: repo,
               commandPaths: undefined,
               instructionFloor: undefined,
+              autoAcceptance: acceptanceStub().acceptance,
               commandSessionGrants: true,
               prompt,
               decisionLog: {
@@ -1706,6 +1710,7 @@ describe('buildResumedChatSession (2.N)', () => {
       const control = createChatModeControl(built, store, {
         commandGrants: { matches: (argv) => remembered.has(JSON.stringify(argv)) },
         commandPaths: undefined,
+        autoAcceptance: acceptanceStub().acceptance,
       });
       control.onModeChange(mode);
       built.session.start();
@@ -2804,7 +2809,10 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
         });
         const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
         const prompt = vi.spyOn(store, 'requestApproval');
-        createChatModeControl(built, store, { commandPaths: undefined }).onModeChange('auto');
+        createChatModeControl(built, store, {
+          commandPaths: undefined,
+          autoAcceptance: acceptanceStub().acceptance,
+        }).onModeChange('auto');
         built.session.start();
         await built.session.sendMessage('write a protected file');
         built.session.cancel();
@@ -4124,5 +4132,130 @@ describe('what the /agent sheet is told of the session: the tools the host wires
     expect(built).not.toHaveProperty('agentSourceLabel');
     built.session.cancel();
     await built.recordedEvents;
+  });
+});
+
+describe('createChatModeControl: `auto` needs the operator’s current acceptance (ADR-0174 §3)', () => {
+  async function control(
+    options: {
+      accepted?: unknown;
+      initial?: ChatMode;
+      recordModeChange?: (from: ChatMode, to: ChatMode) => boolean;
+    } = {},
+  ) {
+    const built = await build();
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const notice = vi.spyOn(store, 'notice');
+    const announce = vi.fn<Announce>();
+    const accept = acceptanceStub('accepted' in options ? options.accepted : AUTO_RISKS_VERSION);
+    const recorded: [ChatMode, ChatMode][] = [];
+    const ctl = createChatModeControl(built, store, {
+      commandPaths: undefined,
+      autoAcceptance: accept.acceptance,
+      announce,
+      recordModeChange: (from, to) => {
+        recorded.push([from, to]);
+        return options.recordModeChange?.(from, to) ?? true;
+      },
+    });
+    const finish = async () => {
+      built.session.cancel();
+      await built.recordedEvents;
+    };
+    return { ctl, store, notice, announce, accept, recorded, finish };
+  }
+
+  it('an explicit request for `auto` without the acceptance is refused, says why, and changes nothing', async () => {
+    const t = await control({ accepted: undefined });
+    expect(t.ctl.onModeChange('auto')).toBe(false);
+    expect(t.store.getSnapshot().mode).toBe('ask');
+    expect(t.announce).toHaveBeenCalledWith(AUTO_NEEDS_ACCEPTANCE_NOTICE, 'mode');
+    expect(t.recorded, 'a refusal records no change of authority').toEqual([]);
+    await t.finish();
+  });
+
+  it('with no announcer the same refusal is a notice in the transcript, so the key is never silent', async () => {
+    const built = await build();
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const notice = vi.spyOn(store, 'notice');
+    const ctl = createChatModeControl(built, store, {
+      commandPaths: undefined,
+      autoAcceptance: acceptanceStub(undefined).acceptance,
+    });
+    expect(ctl.onModeChange('auto')).toBe(false);
+    expect(notice).toHaveBeenCalledWith(AUTO_NEEDS_ACCEPTANCE_NOTICE);
+    built.session.cancel();
+    await built.recordedEvents;
+  });
+
+  it('`Shift+Tab` skips `auto`: accept-edits → ask, applied, with the reason after it', async () => {
+    const t = await control({ accepted: undefined });
+    expect(t.ctl.onModeChange('accept-edits')).toBe(true);
+    t.announce.mockClear();
+    expect(t.ctl.onModeChange(nextMode('accept-edits'), 'cycle')).toBe(true);
+    expect(t.store.getSnapshot().mode).toBe('ask');
+    expect(t.announce.mock.calls.at(-1)).toEqual([AUTO_NEEDS_ACCEPTANCE_NOTICE, 'mode']);
+    expect(t.recorded.at(-1)).toEqual(['accept-edits', 'ask']);
+    await t.finish();
+  });
+
+  it('with the acceptance, `auto` is applied and says what it does; a stale in-process value does not outvote the file', async () => {
+    const t = await control();
+    expect(t.ctl.onModeChange('auto')).toBe(true);
+    expect(t.store.getSnapshot().mode).toBe('auto');
+    expect(t.announce.mock.calls.map(([text]) => text).join('\n')).toContain('auto');
+    // The record was withdrawn elsewhere after this process last looked: the request re-reads before it widens.
+    t.ctl.onModeChange('ask');
+    t.accept.set(undefined);
+    expect(t.ctl.onModeChange('auto')).toBe(false);
+    expect(t.store.getSnapshot().mode).toBe('ask');
+    await t.finish();
+  });
+
+  it('a withdrawal seen before a turn moves a chat in `auto` to `ask`, records the narrowing, and says so; an unchanged record does nothing', async () => {
+    const t = await control();
+    t.ctl.onModeChange('auto');
+    t.recorded.length = 0;
+    t.notice.mockClear();
+    t.ctl.beforeTurn?.();
+    expect(t.store.getSnapshot().mode, 'still accepted: untouched').toBe('auto');
+    expect(t.recorded).toEqual([]);
+    t.accept.set(undefined);
+    t.ctl.beforeTurn?.();
+    expect(t.store.getSnapshot().mode).toBe('ask');
+    expect(t.recorded).toEqual([['auto', 'ask']]);
+    expect(t.notice).toHaveBeenCalledWith(AUTO_WITHDRAWN_NOTICE);
+    t.notice.mockClear();
+    t.ctl.beforeTurn?.();
+    expect(t.notice, 'said once, not at every turn').not.toHaveBeenCalled();
+    await t.finish();
+  });
+
+  it('a record that cannot be read at the turn is not an acceptance: the chat narrows (fail closed)', async () => {
+    const t = await control();
+    t.ctl.onModeChange('auto');
+    t.accept.set(new Error('unreadable'));
+    t.ctl.beforeTurn?.();
+    expect(t.store.getSnapshot().mode).toBe('ask');
+    await t.finish();
+  });
+
+  it('the narrowing applies even when its record cannot be written (ADR-0148 §6: a narrowing is never refused)', async () => {
+    const t = await control({ recordModeChange: () => false });
+    t.ctl.onModeChange('auto');
+    t.accept.set(undefined);
+    t.ctl.beforeTurn?.();
+    expect(t.store.getSnapshot().mode).toBe('ask');
+    await t.finish();
+  });
+
+  it('a chat that is not in `auto` never reads the file at a turn', async () => {
+    const t = await control();
+    const before = t.accept.reads();
+    t.ctl.beforeTurn?.();
+    t.ctl.onModeChange('plan');
+    t.ctl.beforeTurn?.();
+    expect(t.accept.reads()).toBe(before);
+    await t.finish();
   });
 });

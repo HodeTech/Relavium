@@ -1,10 +1,23 @@
-import { ToolDeniedByUserError, type ConfirmActionHook } from '@relavium/core';
-import type { ChatMode } from '@relavium/shared';
+import { statSync } from 'node:fs';
 
-import { loadResolvedConfig, type LoadedConfig, type LoadConfigOptions } from '../config/load.js';
+import { ToolDeniedByUserError, type ConfirmActionHook } from '@relavium/core';
+import { GlobalConfigSchema, isAutoRisksAccepted, type ChatMode } from '@relavium/shared';
+
+import {
+  loadConfigFile,
+  loadResolvedConfig,
+  type LoadedConfig,
+  type LoadConfigOptions,
+} from '../config/load.js';
 import type { ResolvedChatConfig } from '../config/resolve.js';
 import type { ConfigReadObserver } from '../config/write.js';
 import { CliError } from '../process/errors.js';
+import {
+  AUTO_NEVER_ACCEPTED,
+  createAutoAcceptance,
+  versionOf,
+  type AutoAcceptance,
+} from './auto-acceptance.js';
 
 export interface StartingModePreference {
   readonly mode: ChatMode;
@@ -36,6 +49,8 @@ export function loadStartingModeConfig(
   try {
     const loaded = loadResolvedConfig(options);
     authority.observe(startingModePreference(loaded));
+    // Every strict load of an invocation sees the operator's record afresh, so a session build, a reseat, a `/clear` and a resume read it.
+    authority.acceptance.observe(loaded.globalConfig?.preferences?.auto_risks_accepted);
     return loaded;
   } catch (error) {
     authority.revoke();
@@ -57,30 +72,73 @@ export interface StartingModeRuntime {
   };
 }
 
+/**
+ * The stored acceptance, read from the operator's global file, parsed again only when the file's identity, size or times changed since the last
+ * read (the host asks before every turn; a file that did not change cannot have withdrawn anything). A file that cannot be stamped is read every
+ * time, and a read that throws is the caller's fail-closed `not accepted`.
+ */
+function cachedAcceptanceRead(path: string): () => unknown {
+  let seen: string | undefined;
+  let value: unknown;
+  return () => {
+    let stamp: string | undefined;
+    try {
+      const stat = statSync(path);
+      stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+    } catch {
+      stamp = undefined;
+    }
+    if (stamp !== undefined && stamp === seen) return value;
+    seen = undefined;
+    value = loadConfigFile(path, GlobalConfigSchema)?.preferences?.auto_risks_accepted;
+    seen = stamp;
+    return value;
+  };
+}
+
 /** Selected operator file and authority are pinned once for every host in an invocation. */
 export function createStartingModeRuntime(
   initial: LoadedConfig,
   interactive: boolean,
 ): StartingModeRuntime {
-  const authority = new StartingModeAuthority(interactive, startingModePreference(initial));
+  const acceptance = createAutoAcceptance({
+    initial: initial.globalConfig?.preferences?.auto_risks_accepted,
+    // The global operator file only: a repository layer can never carry the record (the strict schemas refuse it).
+    read: cachedAcceptanceRead(initial.globalConfigPath),
+  });
+  const authority = new StartingModeAuthority(
+    interactive,
+    startingModePreference(initial),
+    acceptance,
+  );
   const read = (cwd: string): LoadedConfig =>
     loadStartingModeConfig(authority, {
       cwd,
       home: initial.homeDir,
       configPath: initial.globalConfigPath,
     });
+  const writeDirectories = (cwd: string): readonly string[] =>
+    initial.cwd === undefined || initial.cwd === cwd ? [cwd] : [cwd, initial.cwd];
   return Object.freeze({
     authority,
     homeDir: initial.homeDir,
     configPath: initial.globalConfigPath,
-    configWriteDirectories(cwd: string) {
-      return initial.cwd === undefined || initial.cwd === cwd ? [cwd] : [cwd, initial.cwd];
-    },
+    configWriteDirectories: writeDirectories,
     read,
     resolve(cwd: string) {
       const loaded = read(cwd);
       const preference = startingModePreference(loaded);
-      const startingMode = authority.resolve(() => preference);
+      // A configured `auto` start needs the operator's current acceptance (ADR-0174 §3): without it the chat starts in `ask` with one notice,
+      // never a throw, and the revoked startup authority says the configured `auto` was not honoured.
+      const stored = loaded.globalConfig?.preferences?.auto_risks_accepted;
+      const withheld = preference.mode === 'auto' && !isAutoRisksAccepted(stored);
+      const effective: StartingModePreference = withheld
+        ? { ...preference, mode: 'ask' }
+        : preference;
+      const resolved = authority.resolve(() => effective);
+      const startingMode = withheld
+        ? Object.freeze({ ...resolved, acceptanceNotice: acceptanceNoticeFor(stored) })
+        : resolved;
       return Object.freeze({ loaded, startingMode, preference });
     },
   });
@@ -90,6 +148,17 @@ export interface ChatModeSelection {
   readonly mode: ChatMode;
   readonly origin: 'configured' | 'explicit';
   readonly authority: StartingModeAuthority;
+  /** Present when a configured `auto` start was not honoured for want of the current acceptance: the one transcript notice the chat shows. */
+  readonly acceptanceNotice?: string | undefined;
+}
+
+/** The notice of a configured `auto` start that was not honoured: never accepted, or accepted for an older text (ADR-0174 §3). */
+export const STARTED_IN_ASK_NEVER = "Started in ask mode: accept auto's risks in /mode to use it.";
+export const STARTED_IN_ASK_CHANGED =
+  "Started in ask mode: auto's risks changed since you accepted them · /mode";
+export function acceptanceNoticeFor(stored: unknown): string {
+  // A stored version that is valid but not accepted is an OLDER one (the current text changed since); anything else was never accepted.
+  return versionOf(stored) === undefined ? STARTED_IN_ASK_NEVER : STARTED_IN_ASK_CHANGED;
 }
 
 /** A non-auto global observation necessarily rules out effective auto at every repository layer. */
@@ -105,11 +174,18 @@ export function startingModeConfigObserver(authority: StartingModeAuthority): Co
 /** One invocation owns this state, including every retained/pending/replacement host. */
 export class StartingModeAuthority {
   readonly interactive: boolean;
+  /** The live acceptance of `auto`'s risks, shared by every host of this invocation (ADR-0174 §3). */
+  readonly acceptance: AutoAcceptance;
   private autoAdmitted: boolean;
   private revision = 0;
 
-  constructor(interactive: boolean, initial: StartingModePreference) {
+  constructor(
+    interactive: boolean,
+    initial: StartingModePreference,
+    acceptance: AutoAcceptance = AUTO_NEVER_ACCEPTED,
+  ) {
     this.interactive = interactive;
+    this.acceptance = acceptance;
     this.autoAdmitted =
       interactive &&
       initial.mode === 'auto' &&

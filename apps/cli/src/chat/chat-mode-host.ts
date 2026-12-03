@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import type { AgentSession, ToolApprovalRequest, ToolDef, ToolLiveObserver } from '@relavium/core';
 
 import { isProtectedPolicyPath } from '../engine/tool-host/fs.js';
+import { AUTO_NEVER_ACCEPTED, type AutoAcceptance } from './auto-acceptance.js';
 import type { FsPathPolicy } from '../engine/tool-host/fs-policy.js';
 import type { DisplayPathRoots } from '../render/notation.js';
 import {
@@ -41,6 +42,8 @@ export interface ChatModeEnv {
   readonly session: Pick<AgentSession, 'setTurnPolicy'>;
   /** Governed tool ids (the plan advertise hide-set) — derived once from the session's granted defs. */
   readonly governed: ReadonlySet<string>;
+  /** The live acceptance of `auto`'s risks (ADR-0174 §3): the invocation's, or never for a host that cannot ask a person. */
+  readonly autoAcceptance: AutoAcceptance;
   /** The session once/always memory (shared across mode changes — an "always" persists until the session ends). */
   readonly cache: ApprovalCache;
   /** The REPL's interactive approval card (accept-edits, and auto's protected-path fallback): `Ctrl+Y` allow, `Ctrl+G` allow for
@@ -68,6 +71,11 @@ export interface ChatModeEnv {
 export interface MakeChatModeEnvOptions {
   readonly interactive?: boolean;
   readonly startingModeAuthority?: StartingModeAuthority;
+  /**
+   * The live acceptance of `auto`'s risks when no starting-mode authority carries it (a unit test of the policy alone); the authority's own wins,
+   * and absent both nothing is accepted: `auto` then decides as `ask` (ADR-0174 §3).
+   */
+  readonly autoAcceptance?: AutoAcceptance;
   readonly onToolLiveEvent?: ToolLiveObserver;
   readonly session: Pick<AgentSession, 'setTurnPolicy'>;
   /** The session's granted tool defs (built-ins + discovered MCP) — the governed hide-set is derived from these. */
@@ -101,6 +109,8 @@ export function makeChatModeEnv(opts: MakeChatModeEnvOptions): ChatModeEnv {
     session: opts.session,
     ...(opts.onToolLiveEvent === undefined ? {} : { onToolLiveEvent: opts.onToolLiveEvent }),
     governed: governedToolIds(opts.tools),
+    autoAcceptance:
+      opts.startingModeAuthority?.acceptance ?? opts.autoAcceptance ?? AUTO_NEVER_ACCEPTED,
     cache: new ApprovalCache(),
     prompt: opts.prompt,
     ...(opts.commandGrants === undefined ? {} : { commandGrants: opts.commandGrants }),
@@ -150,9 +160,14 @@ export function applyChatMode(
   initial?: ChatModeSelection,
 ): void {
   const interactive = env.interactive && (env.startingModeAuthority?.interactive ?? true);
-  const mode = interactive ? requested : 'ask';
+  // The backstop of ADR-0174 §3: whatever route asked for `auto`, without the operator's current acceptance the mode in force is `ask`. The
+  // policy then built also decides as `ask`, so a route that forgot the check can never run `auto` unaccepted.
+  const accepted = requested !== 'auto' || env.autoAcceptance.accepted();
+  const mode = interactive && accepted ? requested : 'ask';
   const selection =
-    interactive && initial !== undefined ? initial : env.startingModeAuthority?.explicit(mode);
+    interactive && accepted && initial !== undefined
+      ? initial
+      : env.startingModeAuthority?.explicit(mode);
   if (
     selection !== undefined &&
     (selection.authority !== env.startingModeAuthority || selection.mode !== mode)
@@ -160,6 +175,7 @@ export function applyChatMode(
     throw new Error('Chat mode selection does not belong to this host.');
   const policy = buildTurnPolicy(mode, {
     governed: env.governed,
+    autoAccepted: env.autoAcceptance.accepted,
     ...(env.onToolLiveEvent === undefined ? {} : { onToolLiveEvent: env.onToolLiveEvent }),
     prompt: env.prompt,
     cache: env.cache,

@@ -377,7 +377,7 @@ interface ChatAppProps {
    *  the passthrough at the createElement site (exactOptionalPropertyTypes) can forward an absent `ctx.onAbort`. */
   readonly onAbort?: (() => void) | undefined;
   /** Switch the chat mode (Shift+Tab cycle) — re-applies the turn policy on the same session (ADR-0057). */
-  readonly onModeChange: (mode: ChatMode) => void;
+  readonly onModeChange: (mode: ChatMode, via?: 'cycle') => void;
   /** Set the reasoning-effort tier (ADR-0066 §5): a per-turn session override, NO reseat. `| undefined` for the createElement passthrough. */
   readonly onSetEffort?: ((effort: ReasoningEffort) => void) | undefined;
   /**
@@ -2488,6 +2488,9 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           port: settingsPort,
           command: route.kind === 'settings' ? route.command : 'operator',
           ...(route.kind === 'operator-settings' ? { section: route.section } : {}),
+          ...(route.kind === 'settings' && route.risksFirst === true
+            ? { risksFirst: true as const }
+            : {}),
           origin: 'chat',
         });
     } else if (props.reports !== undefined) {
@@ -3257,7 +3260,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         return;
       case 'cycle-mode':
         // Shift+Tab: advance the mode (read fresh from the store, not the render closure) + re-apply the policy.
-        props.onModeChange(nextMode(props.store.getSnapshot().mode));
+        // `cycle`: the mode control skips `auto` while it is not accepted (ADR-0174 §3) and says so.
+        props.onModeChange(nextMode(props.store.getSnapshot().mode), 'cycle');
         return;
       case 'toggle-reasoning':
         // Ctrl+T: flip the "thinking" panel (2.5.H) — a pure store-view toggle, no session effect. Works mid-turn.

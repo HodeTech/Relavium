@@ -31,6 +31,7 @@ import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { captureIo } from '../test-support.js';
 import { TURN_COMPLETED, TURN_STARTED } from './chat-mode-control.test-support.js';
+import { acceptanceStub } from '../chat/auto-acceptance.test-support.js';
 import { createChatLineHandler, type ChatLineHandler } from './chat.js';
 
 const keychain: KeychainStore = { get: () => null, set: () => undefined, delete: () => false };
@@ -125,6 +126,7 @@ async function made(): Promise<Rig> {
       store: chat,
       persister,
       doctorProbes: { keychain: () => undefined, config: () => undefined, toolHost: {} },
+      autoAcceptance: acceptanceStub().acceptance,
     },
     {
       keychain,

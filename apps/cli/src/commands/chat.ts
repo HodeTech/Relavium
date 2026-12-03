@@ -135,6 +135,7 @@ import {
   filePublicationFor,
   MODE_DESCRIPTION,
   MODE_LABEL,
+  nextMode,
   nonInteractiveApprovalPrompt,
   parseMode,
   type ApprovalPrompt,
@@ -143,6 +144,7 @@ import {
   type CommandGrantsPort,
 } from '../chat/chat-mode.js';
 import { applyChatMode, makeChatModeEnv } from '../chat/chat-mode-host.js';
+import { AUTO_NEEDS_ACCEPTANCE_NOTICE, AUTO_WITHDRAWN_NOTICE } from '../chat/auto-risks-text.js';
 import {
   effortRejectedNote,
   effortRowLabel,
@@ -175,11 +177,14 @@ import { faultForTranscript } from '../config/config-error-text.js';
 import { loadResolvedConfig, resolveHomeDir, type LoadedConfig } from '../config/load.js';
 import { chatTurnLimitFields } from '../config/resolve.js';
 import { findProjectConfigDir } from '../config/paths.js';
+import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
 import {
   createStartingModeRuntime,
   startingModeConfigObserver,
   type StartingModeRuntime,
 } from '../chat/starting-mode.js';
+import type { AutoRisksMember } from '../chat/auto-risks-text.js';
+import type { AutoAcceptance } from '../chat/auto-acceptance.js';
 import { runSessionPicker } from '../home/session-picker.js';
 import { runStandaloneNativeFlow } from './standalone-native-flow.js';
 import { prepareRestoredHistory, retryRestoredHistory } from '../chat/restore-history.js';
@@ -519,7 +524,7 @@ export interface ChatDriveContext {
    * fail-closed approval regime) on the SAME session instance (no reseat). The ink driver wires `Shift+Tab`
    * (cycle) + the `/mode` command to this. Absent on a driver that has no mode UI (the mode stays the default).
    */
-  readonly onModeChange?: (mode: ChatMode) => void;
+  readonly onModeChange?: (mode: ChatMode, via?: 'cycle') => void;
   /**
    * Set the reasoning-effort tier ([ADR-0066](../../../../docs/decisions/0066-normalized-reasoning-effort-control.md) §5)
    * — pushes the SESSION override + updates the footer on the SAME session (no reseat). The ink driver wires the
@@ -723,7 +728,13 @@ interface ChatReplDeps {
   readonly saveStartupDefault?: (
     mode: ChatMode,
     inChat: ChatMode,
+    acceptRisks?: true,
   ) => Promise<StartupDefaultOutcome>;
+  /**
+   * The acceptance of `auto`'s risks as the `/mode` popup reads and writes it (ADR-0174 §3), over the invocation's one runtime. Wired with
+   * {@link saveStartupDefault}, by the same hosts: a chat without it has no `/mode` popup.
+   */
+  readonly autoRisks?: AutoRisksMember;
   /**
    * The saved startup default (the global `default_mode`), read when the `/mode` popup opens so its list marks `startup`; `undefined` where it
    * could not be read. Wired with {@link saveStartupDefault}, by the same hosts.
@@ -1902,6 +1913,11 @@ function missingKeyGuard(
 /** What the shared REPL loop needs: a built (fresh or resumed) session, its store/persister, and how to open it. */
 interface ReplWiring {
   readonly startingModes?: StartingModeRuntime;
+  /**
+   * The live acceptance of `auto`'s risks for a line handler built over a session with no starting-mode authority (a unit test of the handler
+   * alone); the authority's own wins, and absent both nothing is accepted (ADR-0174 §3).
+   */
+  readonly autoAcceptance?: AutoAcceptance;
   readonly built: BuiltChatSession;
   readonly opened: OpenedSessionStore;
   readonly store: ChatStoreController;
@@ -1961,7 +1977,14 @@ export interface ChatModeControl {
    * `accept-edits` or `auto` is announced with its effect. Returns whether the requested mode (a non-interactive session clamps it to
    * `ask`) is in force now: `false` for a refusal, which has already said why.
    */
-  readonly onModeChange: (mode: ChatMode) => boolean;
+  readonly onModeChange: (mode: ChatMode, via?: 'cycle') => boolean;
+  /**
+   * The host's step before it hands the engine a turn (a queued turn included): `auto` is in force only while the operator's acceptance still
+   * stands ([ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) §3). The record can be
+   * withdrawn in another chat or another process, so this re-reads it (cached by the file's stamp); a chat in `auto` whose acceptance is gone moves
+   * to `ask` and says so. A read that fails counts as not accepted. A turn already running finishes.
+   */
+  readonly beforeTurn: () => void;
   /**
    * Set the session's reasoning-effort tier ([ADR-0066](../../../../docs/decisions/0066-normalized-reasoning-effort-control.md) §5)
    * — the `/effort` command + the `/models` effort sub-step wire to this. It pushes the SESSION override (a per-turn
@@ -2083,6 +2106,11 @@ export function createChatModeControl(
      * could not be recorded did not happen. Never the transcript. Absent ⇒ nothing is announced.
      */
     readonly announce?: Announce;
+    /**
+     * The live acceptance of `auto`'s risks when the build carries no starting-mode authority (a unit test of the control alone); the authority's
+     * own wins, and absent both nothing is accepted (ADR-0174 §3).
+     */
+    readonly autoAcceptance?: AutoAcceptance;
   },
 ): ChatModeControl {
   // The interactive prompt is the store's `requestApproval`, answered by the ink UI / Home controller. On a
@@ -2101,6 +2129,7 @@ export function createChatModeControl(
     ...(built.startingMode === undefined
       ? {}
       : { startingModeAuthority: built.startingMode.authority }),
+    ...(opts.autoAcceptance === undefined ? {} : { autoAcceptance: opts.autoAcceptance }),
     session: built.session,
     tools: built.tools,
     workspaceDir: built.context.workingDir,
@@ -2145,6 +2174,9 @@ export function createChatModeControl(
   const initialMode = interactive ? (built.startingMode?.mode ?? store.getSnapshot().mode) : 'ask';
   store.setMode(initialMode);
   applyChatMode(modeEnv, initialMode, interactive ? built.startingMode : undefined);
+  // A configured `auto` start without the operator's current acceptance began in `ask` (ADR-0174 §3): one notice says why, never a refusal.
+  if (interactive && built.startingMode?.acceptanceNotice !== undefined)
+    store.notice(built.startingMode.acceptanceNotice);
   // ADR-0066/0071: seed the footer's effort indicator from the session's initial effective tier (override ??
   // agent), shown only when the bound model actually has a tier to control. Mirrors applyChatMode's seed above.
   //
@@ -2184,7 +2216,18 @@ export function createChatModeControl(
     onAbort: () => {
       built.session.abort(); // void-returning: block body so it never forwards abort()'s return value
     },
-    onModeChange: (mode) => {
+    beforeTurn: () => {
+      // ADR-0174 §3: `auto` is in force only while the operator's acceptance stands. The record can be withdrawn in another chat or process, and
+      // the engine takes this chat's policy once per turn, so the host re-reads it before every turn (a queued one included) and narrows here.
+      if (!interactive || store.getSnapshot().mode !== 'auto') return;
+      if (modeEnv.autoAcceptance.reread()) return;
+      opts.recordModeChange?.('auto', 'ask'); // a narrowing: its record is best effort (ADR-0148 §6)
+      store.setMode('ask');
+      applyChatMode(modeEnv, 'ask');
+      opts.announce?.('', 'mode');
+      store.notice(AUTO_WITHDRAWN_NOTICE);
+    },
+    onModeChange: (requested, via) => {
       // The engine takes the turn policy ONCE, when a turn starts, so a mode applied mid-turn cannot reach the turn
       // that is running: the footer would show `ask` while that turn's later writes were still approved without a
       // card. Both surfaces (this chat and the Home) reach the mode only through here, so the refusal lives here.
@@ -2193,6 +2236,20 @@ export function createChatModeControl(
         // built with no channel says it in the transcript instead, so the key is never silent.
         refuseWhileRunning();
         return false;
+      }
+      // ADR-0174 §3: `auto` needs the operator's current acceptance, read again here (a withdrawal made elsewhere must not be widened past by a
+      // stale value). Without it an explicit request is refused and `Shift+Tab` skips `auto` (accept-edits → ask); each says why. The words are
+      // said AFTER the change is applied, so the word a narrowing withdraws does not take them off the row.
+      let mode = requested;
+      let needsAcceptance = false;
+      if (interactive && mode === 'auto' && !modeEnv.autoAcceptance.reread()) {
+        needsAcceptance = true;
+        if (via !== 'cycle') {
+          if (opts.announce === undefined) store.notice(AUTO_NEEDS_ACCEPTANCE_NOTICE);
+          else opts.announce(AUTO_NEEDS_ACCEPTANCE_NOTICE, 'mode');
+          return false;
+        }
+        mode = nextMode('auto');
       }
       const effective = interactive ? mode : 'ask';
       const from = store.getSnapshot().mode;
@@ -2220,6 +2277,10 @@ export function createChatModeControl(
           opts.announce?.(modeChangedNotice(effective, confinement), 'mode');
         else opts.announce?.('', 'mode');
         showUnavailableConfinement(effective, confinement);
+      }
+      if (needsAcceptance) {
+        if (opts.announce === undefined) store.notice(AUTO_NEEDS_ACCEPTANCE_NOTICE);
+        else opts.announce(AUTO_NEEDS_ACCEPTANCE_NOTICE, 'mode');
       }
       return true;
     },
@@ -2389,19 +2450,24 @@ function chatModeSettings(
   store: Pick<ChatStoreController, 'getSnapshot'>,
   save: ChatReplDeps['saveStartupDefault'],
   startup: ChatReplDeps['readStartupDefault'],
+  autoRisks: ChatReplDeps['autoRisks'],
   undoAvailable: () => boolean,
   confinement: ChatModeMember['confinement'],
 ): SettingsMembers['mode'] {
-  if (save === undefined) return undefined;
+  if (save === undefined || autoRisks === undefined) return undefined;
   return {
     scope: 'chat',
     current: () => store.getSnapshot().mode,
     undoAvailable,
     ...(confinement === undefined ? {} : { confinement }),
-    apply: control.onModeChange,
+    apply: (mode) => control.onModeChange(mode),
     startup: startup ?? (() => undefined),
+    autoRisks,
     // The confirmation says the chat stays in the mode it is in NOW (read at the hand-off, after the list has closed).
-    saveStartupDefault: (mode) => save(mode, store.getSnapshot().mode),
+    saveStartupDefault: (mode, acceptRisks) =>
+      acceptRisks === true
+        ? save(mode, store.getSnapshot().mode, true)
+        : save(mode, store.getSnapshot().mode),
   };
 }
 
@@ -2423,6 +2489,7 @@ export function createChatLineHandler(
     | 'sendGuard'
     | 'startingModes'
     | 'modelCatalog'
+    | 'autoAcceptance'
   >,
   deps: ChatReplDeps,
 ): ChatLineHandler {
@@ -2508,6 +2575,7 @@ export function createChatLineHandler(
     // chat and the chat the Home hosts both build their handler here, so both keys and every typed or popup change reach this one record.
     recordModeChange: (from, to) => persister.appendRecord({ kind: 'mode_change', from, to }),
     announce,
+    ...(wiring.autoAcceptance === undefined ? {} : { autoAcceptance: wiring.autoAcceptance }),
   });
   const noticesStopped = (): boolean =>
     workOwner !== undefined &&
@@ -3181,6 +3249,7 @@ export function createChatLineHandler(
       try {
         persister.beginUserTurn(line, display);
         built.undo?.preparePromptLabel(display ?? line);
+        modeControl.beforeTurn();
         await built.session.sendMessage(line);
       } finally {
         stopWatchingDispatch?.();
@@ -3323,6 +3392,7 @@ export function createChatLineHandler(
     },
     onAbort: modeControl.onAbort,
     onModeChange: modeControl.onModeChange,
+    beforeTurn: modeControl.beforeTurn,
     onSetEffort: modeControl.onSetEffort,
     commandApprovals: modeControl.commandApprovals,
     noteUndoWrite: modeControl.noteUndoWrite,
@@ -3451,6 +3521,7 @@ export function createChatLineHandler(
                     built.context.workingDir,
                     deps.global,
                     () => built.workOwner?.assertAdmitting(),
+                    modeControl.beforeTurn,
                   ),
                   activeLimits: () => ({
                     ...built.session.turnLimits,
@@ -3491,6 +3562,7 @@ export function createChatLineHandler(
             store,
             deps.saveStartupDefault,
             deps.readStartupDefault,
+            deps.autoRisks,
             () => built.undo?.describe().available === true,
             built.confinement?.peek,
           ),
@@ -3503,6 +3575,7 @@ export function createChatLineHandler(
               'chat',
             ),
             mode: () => store.getSnapshot().mode,
+            ...(deps.autoRisks === undefined ? {} : { autoAccepted: deps.autoRisks.accepted }),
             ...(built.confinement === undefined ? {} : { confinement: built.confinement }),
           },
         }
@@ -4283,7 +4356,18 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
           // The `/mode` popup's `[s]` (ADR-0148 §3, §6; MVP-11 unit 8): the startup-default writer's own flow on this chat's native prompt, framed
           // as the confirmation popup (`Mode · Confirm · Done`), with the publication's visibly admitted frame; what it came to is returned for
           // the popup to settle (its Done step, one notification, a step back), and a fault after it is the session's work owner's.
-          saveStartupDefault: async (mode: ChatMode, inChat: ChatMode) => {
+          autoRisks: autoRisksMemberOf(
+            runtime,
+            () => built.context.workingDir,
+            () =>
+              flowText(
+                displayPath(
+                  runtime.configPath,
+                  displayRoots(built.context.workingDir, built.operatorHomeDir),
+                ),
+              ),
+          ),
+          saveStartupDefault: async (mode: ChatMode, inChat: ChatMode, acceptRisks?: true) => {
             // Loaded when first asked for, as the popups are (`lazy-load.test.ts`): the confirmation is the popup code's.
             const { saveChatStartupDefault } = await import('../popups/mode-confirm.js');
             return saveChatStartupDefault(
@@ -4293,6 +4377,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
                 interactive,
                 flow: native.flow,
                 confinement: built.confinement?.peek,
+                ...(acceptRisks === true ? { acceptRisks } : {}),
                 target: flowText(
                   displayPath(
                     runtime.configPath,

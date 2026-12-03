@@ -42,6 +42,16 @@ describe('operator preference diagnostic boundary', () => {
       `[preferences]\nkeychain_unavailable_acknowledged = "${marker}"\n`,
       'keychain_unavailable_acknowledged',
     ],
+    [
+      'wrong acceptance type',
+      `[preferences]\nauto_risks_accepted = "${marker}"\n`,
+      'auto_risks_accepted',
+    ],
+    [
+      'acceptance below the first version',
+      `[preferences]\nauto_risks_accepted = 0\n`,
+      'auto_risks_accepted',
+    ],
   ] as const;
 
   it.each(globalCases)(
@@ -78,6 +88,7 @@ describe('operator preference diagnostic boundary', () => {
       for (const [setting, value] of [
         ['standard_env_key_consent', `"${marker}"`],
         ['keychain_unavailable_acknowledged', `"${marker}"`],
+        ['auto_risks_accepted', '1'],
       ] as const) {
         writeFileSync(join(project, '.relavium', name), `[preferences]\n${setting} = ${value}\n`);
         let caught: unknown;

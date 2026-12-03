@@ -320,6 +320,55 @@ export function prepareDefaultChatMode(
   );
 }
 
+/**
+ * The acceptance of `auto`'s risks (ADR-0174 §3): a closed operator-only setter that can write `auto_risks_accepted = <version>` and nothing
+ * else. `defaultMode`, when given, is written in the SAME publication (the startup-default path saves the acceptance and `default_mode = auto`
+ * together, one write at one confirmation), so the file never holds a startup `auto` without its acceptance.
+ */
+export function prepareAutoRisksAccepted(
+  version: number,
+  home: string = homedir(),
+  targetPath?: string,
+  observer?: ConfigReadObserver,
+  cwd?: string | readonly string[],
+  defaultMode?: ChatMode,
+): PreparedConfigWrite {
+  if (!Number.isInteger(version) || version < 1)
+    throw new CliError('invalid_invocation', 'The acceptance version is not valid.');
+  return preparePreferenceWrite(
+    (existing) => ({
+      ...existing.preferences,
+      // Never lowered: a newer build's record (a higher version) stays, so two installed builds never overwrite each other's.
+      auto_risks_accepted: Math.max(version, existing.preferences?.auto_risks_accepted ?? 0),
+      ...(defaultMode === undefined ? {} : { default_mode: defaultMode }),
+    }),
+    home,
+    targetPath,
+    observer,
+    cwd,
+  );
+}
+
+/** The withdrawal of the acceptance: removes `auto_risks_accepted` and touches no other key. Idempotent. */
+export function prepareAutoRisksWithdrawn(
+  home: string = homedir(),
+  targetPath?: string,
+  observer?: ConfigReadObserver,
+  cwd?: string | readonly string[],
+): PreparedConfigWrite {
+  return preparePreferenceWrite(
+    (existing) => {
+      const rest = { ...existing.preferences };
+      delete rest.auto_risks_accepted;
+      return rest;
+    },
+    home,
+    targetPath,
+    observer,
+    cwd,
+  );
+}
+
 export function prepareChatModeHintShown(
   home: string = homedir(),
   targetPath?: string,

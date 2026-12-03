@@ -42,6 +42,7 @@ describe('ADR-0154 verify grant', () => {
       cache,
       prompt,
       governed: new Set(['run_command', 'edit_file']),
+      autoAccepted: () => true,
       commandPaths: undefined,
       instructionFloor: undefined,
       commandSessionGrants: true,
@@ -85,6 +86,7 @@ describe('ADR-0154 verify grant', () => {
       cache,
       prompt,
       governed: new Set(['run_command']),
+      autoAccepted: () => true,
       commandPaths: undefined,
       instructionFloor: undefined,
       decisionLog: undefined,
@@ -105,6 +107,7 @@ describe('ADR-0154 verify grant', () => {
     });
     const policy = buildTurnPolicy('auto', {
       cache,
+      autoAccepted: () => true,
       commandPaths: undefined,
       instructionFloor: undefined,
       commandSessionGrants: true,
@@ -134,6 +137,7 @@ describe('ADR-0154 verify grant', () => {
       cache,
       prompt,
       governed: new Set(['run_command']),
+      autoAccepted: () => true,
       commandPaths: undefined,
       instructionFloor: undefined,
       commandGrants: { matches },
@@ -156,6 +160,7 @@ describe('ADR-0154 verify grant', () => {
     const cache = new ApprovalCache();
     const ask = buildTurnPolicy('ask', {
       cache,
+      autoAccepted: () => true,
       commandPaths: undefined,
       instructionFloor: undefined,
       decisionLog: undefined,
@@ -174,6 +179,7 @@ describe('ADR-0154 verify grant', () => {
     const cache = new ApprovalCache();
     const ask = buildTurnPolicy('ask', {
       cache,
+      autoAccepted: () => true,
       commandPaths: undefined,
       instructionFloor: undefined,
       decisionLog: undefined,
@@ -197,6 +203,7 @@ describe('ADR-0154 verify grant', () => {
     const auto = buildTurnPolicy('auto', {
       cache,
       prompt,
+      autoAccepted: () => true,
       commandPaths: undefined,
       instructionFloor: undefined,
       decisionLog: undefined,

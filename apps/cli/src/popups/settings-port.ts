@@ -32,6 +32,7 @@ import type {
 } from '../engine/tool-host/confinement/state.js';
 import type { RefreshReport } from '../engine/model-refresh.js';
 import type { PermissionsPort } from '../permissions/chat-permissions.js';
+import type { AutoRisksMember } from '../chat/auto-risks-text.js';
 import type { Surface } from '../render/surface.js';
 import type { PopupOrigin } from './frame-model.js';
 import type { Announce } from './notifications.js';
@@ -89,7 +90,13 @@ export interface StartupDefaultMember {
    * its publication, and what it came to as an outcome. Never rejects. Started as work once the list has closed; the chat's own mode does not
    * change.
    */
-  readonly saveStartupDefault: (mode: ChatMode) => Promise<StartupDefaultOutcome>;
+  readonly saveStartupDefault: (
+    mode: ChatMode,
+    /** `auto` only: the person has read the text; the ONE confirmation then writes the acceptance together with the default (ADR-0174 §3). */
+    acceptRisks?: true,
+  ) => Promise<StartupDefaultOutcome>;
+  /** The acceptance of `auto`'s risks: which routes to `auto` need the text first. */
+  readonly autoRisks: AutoRisksMember;
 }
 
 /**
@@ -241,6 +248,8 @@ export interface PermissionsSettingsPort {
    * (its port is the project's: no session, no mode, and its note names none: MVP-11 unit 8).
    */
   readonly mode?: (() => ChatMode) | undefined;
+  /** A chat's: whether `auto`'s risks are accepted now, said on one line under the mode note (ADR-0174 §3). Absent ⇒ the line is not drawn. */
+  readonly autoAccepted?: (() => boolean) | undefined;
   readonly confinement?: ConfinementAvailability;
 }
 
@@ -352,6 +361,8 @@ export interface SettingsOpenRequest {
   readonly command: SettingsKind | 'operator';
   readonly section?: SettingsSection | undefined;
   readonly origin: PopupOrigin;
+  /** A typed `/mode auto` without the acceptance: the `/mode` popup opens with `Risks` over its list (ADR-0174 §3). */
+  readonly risksFirst?: true | undefined;
   /** Reuses the Home's local diagnostics after the settings frame has closed. */
   readonly openDoctor?: (() => Promise<void>) | undefined;
   /**

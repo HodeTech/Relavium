@@ -12,6 +12,8 @@ import type {
 import { vi } from 'vitest';
 
 import type { CommandGrantsPort } from '../chat/chat-mode.js';
+import type { AutoAcceptance } from '../chat/auto-acceptance.js';
+import { acceptanceStub } from '../chat/auto-acceptance.test-support.js';
 import { buildChatSession } from '../chat/session-host.js';
 import { scriptedResolver } from '../chat/test-support.js';
 import { resolveConfig } from '../config/resolve.js';
@@ -71,6 +73,8 @@ export async function realModeControl(options?: {
   readonly commandPaths?: DisplayPathRoots | ((workspace: string) => DisplayPathRoots);
   /** `false` builds the control with NO notification channel (a host that has none); by default it has the chat handler's. */
   readonly announce?: false;
+  /** The operator's acceptance of `auto`'s risks (ADR-0174 §3); by default the current text is accepted, so a test of a mode change can reach `auto`. */
+  readonly autoAcceptance?: AutoAcceptance;
 }): Promise<RealModeControl> {
   const workspace = mkdtempSync(join(tmpdir(), 'relavium-mode-control-'));
   const built = await buildChatSession({
@@ -99,6 +103,7 @@ export async function realModeControl(options?: {
           },
         }),
     ...(options?.commandGrants === undefined ? {} : { commandGrants: options.commandGrants }),
+    autoAcceptance: options?.autoAcceptance ?? acceptanceStub().acceptance,
     commandPaths:
       typeof options?.commandPaths === 'function'
         ? options.commandPaths(workspace)

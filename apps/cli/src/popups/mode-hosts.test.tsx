@@ -21,6 +21,7 @@ import { KEYS } from '../render/tui/surface-matrix/home-host.js';
 import { APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
 import type { Variant } from '../render/tui/surface-matrix/variants.js';
 import type { SettingsPort } from './settings-port.js';
+import { autoRisksFake } from './auto-risks.test-support.js';
 
 type Host = 'chat' | 'standalone-chat';
 const HOSTS: readonly Host[] = ['chat', 'standalone-chat'];
@@ -53,6 +54,7 @@ function settingsWith(withMode: boolean) {
           mode: {
             scope: 'chat' as const,
             current: () => current,
+            autoRisks: autoRisksFake(),
             apply: (mode: ChatMode) => {
               applied.push(mode);
               current = mode;
