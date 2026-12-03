@@ -2821,6 +2821,48 @@ designated protected routes, complete mount topology and admitted
 runtime inputs open. The results support separate enrollment-time
 content verification and warm freshness checks under ADR-0177.
 
+#### macOS managed project dispatch and publication
+
+The [managed dispatch fixture](../../../../apps/cli/src/engine/tool-host/confinement/macos-managed-dispatch.test-support.ts)
+uses the normal CLI process host, its Seatbelt startup receipt, native
+child lifetime management and the prepared file writer. Its confinement
+adapter is injected only by the opt-in test. The already identified APFS
+mount, backing image, source, view and admitted regular inputs are
+rechecked around the selected command. Open input descriptors remain
+owned until the process host finishes cleanup. The fixture verifies
+Apple signatures with the exact identifiers for the fixed Seatbelt
+wrapper, Bash, `awk` and `true`. It rechecks the named system routes
+and file identities before launch and publication.
+
+The fixed `awk` workload exercised both creation and replacement of an
+ordinary text file through the checked writer. Edits to a view input
+and to an existing view file selected for replacement refused launch.
+An ordinary source edit after the child completed refused publication.
+The in-place replacement kept its admitted view file identity through
+the bounded output read. A new same-content file at that path was refused.
+The test profile limits output changes to file creation and data writes.
+The native observation of the output descriptor refuses unsupported
+flags, ACLs and xattrs, and a host-side test xattr stopped publication.
+Failure after the writer prepared a replacement retained the newer
+destination contents and returned the existing uncertainty outcome.
+The controls checked that both release callbacks remained unused.
+
+On local ARM64 Darwin 27.0.0 build `26A434`, final scoped runs measured
+9.09–15.46 ms paired added p95 on `true` across 20 interleaved pairs
+after four confined warm-ups per run. Creation took 106–113 ms through
+dispatch, including 93–94 ms in publication. Replacement took 72–85 ms
+and 58–67 ms. Signature verification and attachment are setup costs
+outside these timings. The output-free measurement includes
+admission of the small fixture, launch, result collection, output inspection
+and cleanup.
+
+The full runtime dependency admission, the bounded refresh of a real
+managed checkout through dispatch, designation and verification of
+protected host routes, and the sequential 20-command gate remain open.
+The test injects the confinement adapter at the CLI process boundary.
+The production auto coordinator, command effect journal and integrated
+platform evidence under ADR-0175 and ADR-0177 remain separate gates.
+
 ### U7 design acceptance
 
 The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)
