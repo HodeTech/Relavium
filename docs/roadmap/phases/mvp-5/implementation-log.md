@@ -2633,6 +2633,64 @@ activation decision unchanged. Resume this route only with evidence of a
 different volume capability. An alternative macOS mechanism needs to meet
 the same E6 requirement and profile gates before production integration.
 
+#### macOS managed project volume prototype
+
+The maintainer accepted [ADR-0177](../../../decisions/0177-macos-confinement-can-qualify-an-isolated-project-volume.md)
+on 2026-12-03. The [local evidence fixture](../../../../apps/cli/src/engine/tool-host/confinement/macos-project-volume.evidence.test.ts)
+runs with `RELAVIUM_MACOS_PROJECT_VOLUME=1 pnpm --filter relavium exec vitest run src/engine/tool-host/confinement/macos-project-volume.evidence.test.ts`.
+It creates a dedicated APFS sparse image and checks out a fixed revision from
+a disposable repository. It binds the backing file, OS attachment, and pinned
+mount descriptor, and rechecks the confined input paths and bytes. A fixed
+Seatbelt workload creates and replaces text in a private view. The ordinary
+native-backed writer publishes both results on the mounted project, preserves
+the xattr on replacement, and refuses a prepared operation with `stale_file`
+when a newer edit exists. The original input is unchanged. A
+second disposable image is refused at the original mountpoint, and the
+original image is independently identified and reopened. Cleanup detaches
+only an identified fixture attachment and removes the empty mountpoint
+before deleting scratch artifacts.
+
+Two independent review rounds and a separate static security sitting led to
+the image-to-device readback, descriptor checks, owned detach, comparable
+publication timings and exact `stale_file` assertion. This establishes scoped
+prototype behavior. It leaves integrated command-effect journaling and
+cross-process project recovery open.
+
+The final two fixture runs measured image creation at 1.01–1.02 s and
+attachment plus image-to-device binding at 286–288 ms. A fresh subprocess
+attachment lookup took 129–136 ms. The fixed, prepared-view `true` launch
+plus descriptor-mounted-device and input checks added 11.67 and 12.58 ms
+at p95 across 60 interleaved pairs per run. It excludes view preparation
+and the subprocess attachment lookup. Checked create took 93–105 ms and
+replacement took 66–76 ms, including preparation, the checked effect and
+release. The combined fixture and native metadata command passed all nine
+tests. CLI lint on the fixture and CLI typecheck passed.
+
+Separate controls on ARM64 Darwin 27.0.0, build `26A434`, measured a simple
+descriptor `fstatfs` lookup at 0.87 μs mean over 2,000 calls. It reported the
+same device as Disk Utility. A descriptor-relative bulk inventory returned
+regular-entry identity, timestamps, mode, owner, link count and size for 5,000
+synthetic files in 3.65 ms p95 across 27 warm runs. The volume did not return
+a usable recursive generation counter. The inventory measures attribute
+retrieval. It leaves complete tree comparison, data and xattr proof, and
+freshness across execution open. Full preparation of the same-sized synthetic
+tree required 412–447 ms in the earlier clone control in ADR-0177. A fresh
+full clone per warm verify command is outside the launch budget.
+
+The V01–V03-style controls used the official Node 22.23.1 ARM64 executable
+checked against the release checksum. The narrow prototype matched version
+output, an ordinary workspace write and a Node test with a private scratch
+write. The fixture needed the specific OpenSSL configuration path and
+metadata lookup of canonical ancestors. The other toolchains and the
+integrated G2 corpus remain open. These equivalence controls do not count
+as production platform qualification.
+
+The production list stays empty while the project enrollment workflow,
+admitted runtime closures, bounded changed-tree refresh and verified
+publication are being proven. Apply E6, G2, G3 and the existing verify-loop
+wall time limit before integrating the candidate. Activation still needs all
+applicable profile evidence under ADR-0175.
+
 ### U7 design acceptance
 
 The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)
