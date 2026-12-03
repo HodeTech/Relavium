@@ -1,6 +1,6 @@
 import { basename, join } from 'node:path';
 
-import type { GlobalConfig } from '@relavium/shared';
+import { REVIEWER_SESSION_MODEL, type GlobalConfig } from '@relavium/shared';
 
 import type { LoadedConfig } from '../config/load.js';
 import {
@@ -37,6 +37,9 @@ import { CLI_VERSION } from '../version.js';
 
 import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
 import { INLINE_LIST_MAX_ROWS } from './geometry.js';
+import { currentProviderOf } from './models-popup.js';
+import { scrubPopupText } from './popup-text.js';
+import { reviewerModelOfRow, reviewerModelPicker } from './reviewer-model-picker.js';
 import {
   AUTO_RISKS_ROW_ID,
   AUTO_RISKS_WITHDRAW_KEY,
@@ -100,6 +103,10 @@ interface PendingSave {
 }
 
 function valueLabel(row: OperatorSetting, value: SettingValue | undefined): string {
+  if (row.kind === 'model')
+    return value === undefined || value === REVIEWER_SESSION_MODEL
+      ? 'Session model'
+      : scrubPopupText(String(value));
   if (value === undefined) return 'Off';
   if (typeof value === 'boolean') return value ? 'On' : 'Off';
   if (row.kind === 'choice')
@@ -208,6 +215,20 @@ export function openOperatorSettings(
       },
       { name: 'Config file', back: list, content: pathStep },
     );
+  }
+  // The reviewer model's own list (its options depend on the provider in play, so no static radio can hold them): one step, back to Models.
+  const modelsList = sectionSteps.get('models')?.list;
+  let pickStep: number | undefined;
+  if (modelsList !== undefined) {
+    pickStep = specs.length;
+    specs.push({
+      name: 'Reviewer model',
+      back: modelsList,
+      content: { kind: 'list', rows: [] },
+      filter: true,
+      legendKeep: ['Enter'],
+      closeGivesWay: true,
+    });
   }
   const maintenance = sectionSteps.get('maintenance')?.list;
   const restore = specs.length;
@@ -789,6 +810,30 @@ export function openOperatorSettings(
     } else publish(context, current, prepared);
   };
 
+  /** The reviewer's model list for the provider in play (a chat's, or the one new chats start on); `undefined` when it cannot be known here. */
+  const reviewerPicker = (row: OperatorSetting) => {
+    const models = request.port.models;
+    if (models === undefined) return undefined;
+    try {
+      const { entries } = models.load();
+      const sessionModel = models.current();
+      const known = currentProviderOf(entries, sessionModel, models.currentProvider());
+      // The provider as the catalog types it: a provider no entry names has no list to offer.
+      const provider = entries.find((entry) => entry.provider === known)?.provider;
+      if (provider === undefined) return undefined;
+      return reviewerModelPicker({
+        entries,
+        provider,
+        sessionModel,
+        configured: String(configuredSetting(config(), row) ?? row.default),
+        scope: models.scope,
+        providerName: models.providerName,
+      });
+    } catch {
+      return undefined;
+    }
+  };
+
   const openRow = (context: PopupContext, steps: SectionSteps, row: OperatorSetting): void => {
     const current: Draft = { row, steps };
     const value = configuredSetting(config(), row) ?? row.default;
@@ -805,6 +850,22 @@ export function openOperatorSettings(
         });
         context.goToStep(steps.number);
         break;
+      case 'model': {
+        const picker = reviewerPicker(row);
+        if (picker === undefined || pickStep === undefined) {
+          context.notify('Choose this chat’s model first: /models.');
+          break;
+        }
+        draft = current;
+        context.setContent(pickStep, {
+          kind: 'list',
+          lead: picker.lead,
+          rows: picker.rows,
+          initialRow: picker.initialRow,
+        });
+        context.goToStep(pickStep);
+        break;
+      }
       case 'choice':
         draft = current;
         context.setContent(steps.choice, {
@@ -874,7 +935,9 @@ export function openOperatorSettings(
           }
           context.setContent(step, pending.summary, [], false);
           context.armReviewedChord();
-        } else if (step === 0 && selected !== undefined) openSection(context, selected.id);
+        } else if (step === pickStep && draft?.row.kind === 'model' && selected !== undefined)
+          commit(context, draft, reviewerModelOfRow(selected.id) ?? null);
+        else if (step === 0 && selected !== undefined) openSection(context, selected.id);
         else if (step === 1) {
           const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === selected?.id);
           if (row !== undefined) openSection(context, row.section, settingId(row));

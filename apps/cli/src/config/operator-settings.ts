@@ -3,6 +3,7 @@ import {
   COMMAND_TIMEOUT_SECONDS,
   NOTE_DEFAULTS,
   REVIEWER_BOUNDS,
+  REVIEWER_SESSION_MODEL,
   SKILL_DEFAULTS,
   UNDO_DEFAULTS,
   UNDO_RETENTION_DAYS,
@@ -47,7 +48,7 @@ type EditableFields = {
   skills: 'enabled';
   undo: 'enabled' | 'retention_days';
   catalog: 'auto_refresh';
-  reviewer: 'mode' | 'timeout_ms' | 'max_calls_per_session';
+  reviewer: 'mode' | 'model' | 'timeout_ms' | 'max_calls_per_session';
 };
 
 type SettingLocation = {
@@ -82,6 +83,11 @@ export type OperatorSetting = SettingLocation &
         readonly kind: 'choice';
         readonly default: string;
         readonly options: readonly { readonly value: string; readonly label: string }[];
+      }
+    | {
+        /** A catalog model id, chosen from a list the session builds when it opens (the options depend on the provider in play). */
+        readonly kind: 'model';
+        readonly default: string;
       }
   );
 
@@ -259,8 +265,8 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
       { value: 'off', label: 'Off' },
     ],
   },
-  // The optional second model (ADR-0158 section 9). Operator-only: these rows write the operator's own file, never a repository's. `reviewer.model` stays
-  // file-only (below): a model id is valid only for the provider a chat is using, which a static list cannot know.
+  // The optional second model (ADR-0158 section 9). Operator-only: these rows write the operator's own file, never a repository's. The model's list is not
+  // static (a model id is valid only for the provider a chat is using), so its row opens a picker the session builds from the catalog.
   {
     section: 'models',
     table: 'reviewer',
@@ -276,6 +282,17 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
       { value: 'shadow', label: 'Shadow' },
       { value: 'on', label: 'On' },
     ],
+  },
+  {
+    section: 'models',
+    table: 'reviewer',
+    name: 'model',
+    label: 'Reviewer model',
+    detail:
+      'The model that answers. Session uses this chat’s own model; a small, fast model of the same provider costs far less and answers sooner.',
+    kind: 'model',
+    default: REVIEWER_SESSION_MODEL,
+    timing: 'chat',
   },
   {
     section: 'models',
@@ -347,8 +364,6 @@ export const OTHER_OPERATOR_SETTINGS = {
   'undo.max_store_mb': 'File-only store quota',
   update_channel: 'File-only pending update-channel work',
   mcp_servers: 'File-only structured registrations',
-  'reviewer.model':
-    'File-only: a model id is valid only for the provider a chat uses (ADR-0158 §9)',
 };
 
 export function settingId(row: OperatorSetting): string {
@@ -372,6 +387,8 @@ export function settingValueFits(row: OperatorSetting, value: SettingValue): boo
       return typeof value === 'boolean';
     case 'choice':
       return row.options.some((option) => option.value === value);
+    case 'model':
+      return typeof value === 'string' && value.length >= 1 && value.length <= 200;
     case 'count':
       return (
         typeof value === 'number' &&
