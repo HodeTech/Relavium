@@ -1686,6 +1686,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           noteToStore(budgetWarningText(warning));
         const build = (workOwner?: SessionWorkOwner) =>
           (deps.buildResumedSession ?? buildResumedChatSession)({
+            reseated: true,
             requestContext: 'chat',
             notesConfig: start.loaded.config.notes,
             undoConfig: start.loaded.config.undo,

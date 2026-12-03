@@ -1,10 +1,10 @@
-import { parseAgent, type AgentDefinition } from '@relavium/core';
+import { AgentParseError, parseAgent, type AgentDefinition } from '@relavium/core';
 import type { LlmProviderId, ReasoningEffort } from '@relavium/shared';
 
 import { KNOWN_PROVIDER_IDS, KNOWN_PROVIDERS } from '../engine/providers.js';
 import { sourceLabel } from '../process/source-label.js';
 import { resolveYamlSource } from '../workflows/resolve.js';
-import { buildDefaultChatAgent } from './default-agent.js';
+import { buildDefaultChatAgent, DEFAULT_CHAT_AGENT_ID } from './default-agent.js';
 
 export interface ResolveChatAgentOptions {
   readonly cwd: string;
@@ -116,8 +116,15 @@ export function resolveChatAgentSource(
   // The source label rides into `AgentParseError.message`, which the CLI now promotes to the user
   // (process/errors.ts). An absolute path there is what the error contract forbids, so it is relative
   // before it is handed over — `artifact` keeps the real path for the caller's own use.
-  return {
-    agent: parseAgent(source.yaml, { source: sourceLabel(opts.cwd, source.path) }),
-    artifact: source.path,
-  };
+  const label = sourceLabel(opts.cwd, source.path);
+  const agent = parseAgent(source.yaml, { source: label });
+  // The built-in agent is told apart from an authored one by its id alone (the reviewer's model origin reads it: ADR-0158 section 9), so no file
+  // may carry that id, or a cloned repository could pass its own model off as the operator's.
+  if (agent.id === DEFAULT_CHAT_AGENT_ID)
+    throw new AgentParseError(
+      'agent_validation',
+      `${label}: the id "${DEFAULT_CHAT_AGENT_ID}" is reserved for the built-in chat agent; give this agent another id`,
+      ['id'],
+    );
+  return { agent, artifact: source.path };
 }

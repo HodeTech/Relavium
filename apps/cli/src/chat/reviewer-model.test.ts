@@ -154,31 +154,35 @@ describe('where the session’s model came from', () => {
   const builtIn = { id: DEFAULT_CHAT_AGENT_ID, model: 'chosen' };
 
   it('is the operator’s for the built-in agent when no layer chose the model, or the operator’s own layer did', () => {
-    expect(modelOriginOf(builtIn, {})).toBe('operator');
-    expect(modelOriginOf(builtIn, { defaultModel: 'chosen', defaultModelSource: 'global' })).toBe(
-      'operator',
-    );
-    expect(modelOriginOf(builtIn, { defaultModel: 'chosen', defaultModelSource: 'none' })).toBe(
-      'operator',
-    );
+    expect(modelOriginOf(builtIn, {}, 'fresh')).toBe('operator');
+    expect(
+      modelOriginOf(builtIn, { defaultModel: 'chosen', defaultModelSource: 'global' }, 'fresh'),
+    ).toBe('operator');
+    expect(
+      modelOriginOf(builtIn, { defaultModel: 'chosen', defaultModelSource: 'none' }, 'fresh'),
+    ).toBe('operator');
   });
 
   it('is the repository’s when a project or workspace layer chose the model the session still runs', () => {
     for (const source of ['project', 'workspace'] as const)
-      expect(modelOriginOf(builtIn, { defaultModel: 'chosen', defaultModelSource: source })).toBe(
-        'repository',
-      );
+      expect(
+        modelOriginOf(builtIn, { defaultModel: 'chosen', defaultModelSource: source }, 'fresh'),
+      ).toBe('repository');
   });
 
   it('is the operator’s once they switched away from the repository’s choice', () => {
     expect(
-      modelOriginOf(builtIn, { defaultModel: 'repo-choice', defaultModelSource: 'project' }),
+      modelOriginOf(
+        builtIn,
+        { defaultModel: 'repo-choice', defaultModelSource: 'project' },
+        'fresh',
+      ),
     ).toBe('operator');
   });
 
   it('is the repository’s for an authored agent, whatever the layers say', () => {
     expect(
-      modelOriginOf({ id: 'my-agent', model: 'chosen' }, { defaultModelSource: 'global' }),
+      modelOriginOf({ id: 'my-agent', model: 'chosen' }, { defaultModelSource: 'global' }, 'fresh'),
     ).toBe('repository');
   });
 });

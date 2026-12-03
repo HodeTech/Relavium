@@ -819,8 +819,12 @@ export function createChatStore(
     if (checkpoint === undefined || settling === undefined) return;
     const rounds = checkpoint.rounds;
     clearCheckpoint();
-    // Remember a "stop" for the turn's summary line: the engine ends the turn with `turn_limit`, and the view says who stopped it.
-    if (answer === 'stop') state = checkpointStopped(state, rounds);
+    // Remember a "stop" for the turn's summary line: the engine ends the turn with `turn_limit`, and the view says who stopped it. It is also the
+    // person's word on what came before it, as an `Esc` at any card is: the words typed earlier are spent (ADR-0158 section 3).
+    if (answer === 'stop') {
+      state = checkpointStopped(state, rounds);
+      reviewerState.personSpoke();
+    }
     settling.resolve(answer);
     flush();
   };

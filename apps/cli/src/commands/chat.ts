@@ -4095,6 +4095,7 @@ async function buildReseatWiring(
   const askPort = createAskUserPort();
   const build = (workOwner?: SessionWorkOwner) =>
     deps.buildResumedSession({
+      reseated: true,
       requestContext: 'chat',
       notesConfig: start.loaded.config.notes,
       undoConfig: chatIsInteractive(deps.io, deps.global) ? start.loaded.config.undo : undefined,

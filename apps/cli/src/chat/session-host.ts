@@ -111,7 +111,7 @@ import {
   unpricedModelNote,
 } from './effort-notice.js';
 import { resolveChatAgentSource, type ResolvedChatAgent } from './agent-source.js';
-import { modelOriginOf, type ModelOrigin } from './reviewer-model.js';
+import { modelOriginOf, type ModelBuild, type ModelOrigin } from './reviewer-model.js';
 import { isBuiltInChatAgent } from './default-agent.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import { instructionDisplayPath } from '../render/tui/instruction-consent-card.js';
@@ -1866,7 +1866,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
         ? {}
         : { agentSourceLabel: sourceLabel(opts.cwd, mcpArtifact) }),
       context,
-      ...sessionBuildMetadata(opts, agent, hasKey, false),
+      ...sessionBuildMetadata(opts, agent, hasKey, 'fresh'),
       contextWindowTokens,
       tools: deps.tools,
       emitSessionEvent: emit,
@@ -2086,6 +2086,11 @@ export interface BuildResumedChatSessionOptions extends Pick<
    * before the REPL would make impossible. Absent/`false` (a model reseat or non-interactive resume) ⇒ refuse.
    */
   readonly deferMissingKey?: boolean;
+  /**
+   * The session is the chat just ended, rebuilt under a model the person picked in `/models` (ADR-0059 reseat), not a saved session coming back: the
+   * model is the person's own choice, which the reviewer's model origin reads as the operator's (ADR-0158 section 9). Absent ⇒ a resume.
+   */
+  readonly reseated?: boolean;
   /**
    * Sink for a WITHHELD reasoning tier (ADR-0071 §6) — see {@link BuildChatSessionOptions.onEffortWithheld}. A
    * RESUMED session is where a stale tier is likeliest: the snapshot carries the tier the agent was authored
@@ -2308,7 +2313,12 @@ export async function buildResumedChatSession(
         return visibleToolGrants(sessionAgent.tools ?? [], skills);
       },
       context,
-      ...sessionBuildMetadata(opts, agent, memoizedHasKey(providers), true),
+      ...sessionBuildMetadata(
+        opts,
+        agent,
+        memoizedHasKey(providers),
+        opts.reseated === true ? 'reseat' : 'resumed',
+      ),
       contextWindowTokens,
       tools: deps.tools,
       emitSessionEvent: emit,
@@ -2617,8 +2627,8 @@ function sessionBuildMetadata(
   >,
   agent: { readonly id: string; readonly model: string },
   hasKey: (provider: ProviderId) => boolean,
-  // Stated by each builder, never defaulted: a resumed chat's model origin is read by a stricter rule (ADR-0158 section 9).
-  resumed: boolean,
+  // Stated by each builder, never defaulted: a resumed chat's model origin is read by a stricter rule, a reseated one by a looser (ADR-0158 section 9).
+  build: ModelBuild,
 ): Pick<
   BuiltChatSession,
   | 'startingMode'
@@ -2632,7 +2642,7 @@ function sessionBuildMetadata(
   | 'providerHasKey'
 > {
   return {
-    modelOrigin: modelOriginOf(agent, opts.chat, resumed),
+    modelOrigin: modelOriginOf(agent, opts.chat, build),
     providerHasKey: hasKey,
     ...(opts.chat.reviewer === undefined ? {} : { reviewer: opts.chat.reviewer }),
     ...(opts.startingMode === undefined ? {} : { startingMode: opts.startingMode }),

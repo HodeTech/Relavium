@@ -20,13 +20,18 @@ import { DEFAULT_CHAT_AGENT_ID } from './default-agent.js';
 /** Who chose the session's model and provider: the operator's layers (global config, a `/models` pick, an invocation) or a repository's. */
 export type ModelOrigin = 'operator' | 'repository';
 
+/** How the session was built: from nothing, from a saved session (a resume), or from the chat just ended under a model the person picked in `/models`. */
+export type ModelBuild = 'fresh' | 'resumed' | 'reseat';
+
 /**
  * Where the session's model came from, read from what the host knows (ADR-0158 section 9). An authored agent is the repository's until proven
  * otherwise (its file may have come with a clone); the built-in agent's model is the repository's only when a project or workspace layer set the
  * chat's default model and the session still runs exactly that one. A model the operator picked (`/models`) or that no layer set is the operator's.
  *
  * A RESUMED chat keeps the model it was saved with, and nothing saved says who chose it: a repository default that has since gone would look like
- * the operator's. So a resumed chat's model is the operator's only when the operator's own global config names it as the default now.
+ * the operator's. So a resumed chat's model is the operator's only when the operator's own global config names it as the default now. A RESEAT is
+ * the opposite case: the person has just picked this very model in `/models`, so it is theirs by construction (the chat's start-time defaults say
+ * nothing about it).
  */
 export function modelOriginOf(
   agent: { readonly id: string; readonly model: string },
@@ -34,10 +39,11 @@ export function modelOriginOf(
     readonly defaultModel?: string | undefined;
     readonly defaultModelSource?: 'project' | 'workspace' | 'global' | 'none' | undefined;
   },
-  resumed = false,
+  build: ModelBuild,
 ): ModelOrigin {
   if (agent.id !== DEFAULT_CHAT_AGENT_ID) return 'repository';
-  if (resumed)
+  if (build === 'reseat') return 'operator';
+  if (build === 'resumed')
     return chat.defaultModelSource === 'global' && agent.model === chat.defaultModel
       ? 'operator'
       : 'repository';

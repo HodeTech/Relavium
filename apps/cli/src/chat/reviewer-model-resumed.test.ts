@@ -13,28 +13,28 @@ const builtIn = { id: DEFAULT_CHAT_AGENT_ID, model: 'chosen' };
 describe('where a resumed chat’s model came from', () => {
   it('is the operator’s when their own global default names the model the chat runs', () => {
     expect(
-      modelOriginOf(builtIn, { defaultModel: 'chosen', defaultModelSource: 'global' }, true),
+      modelOriginOf(builtIn, { defaultModel: 'chosen', defaultModelSource: 'global' }, 'resumed'),
     ).toBe('operator');
   });
 
   it('is the repository’s when no layer is known to have chosen it (the repository default may have gone since)', () => {
-    expect(modelOriginOf(builtIn, {}, true)).toBe('repository');
-    expect(modelOriginOf(builtIn, { defaultModelSource: 'none' }, true)).toBe('repository');
+    expect(modelOriginOf(builtIn, {}, 'resumed')).toBe('repository');
+    expect(modelOriginOf(builtIn, { defaultModelSource: 'none' }, 'resumed')).toBe('repository');
     expect(
-      modelOriginOf(builtIn, { defaultModel: 'chosen', defaultModelSource: 'none' }, true),
+      modelOriginOf(builtIn, { defaultModel: 'chosen', defaultModelSource: 'none' }, 'resumed'),
     ).toBe('repository');
   });
 
   it('is the repository’s when the global default is another model than the one the chat runs', () => {
     expect(
-      modelOriginOf(builtIn, { defaultModel: 'other', defaultModelSource: 'global' }, true),
+      modelOriginOf(builtIn, { defaultModel: 'other', defaultModelSource: 'global' }, 'resumed'),
     ).toBe('repository');
   });
 
   it('is the repository’s for a project or workspace default, as for a fresh chat', () => {
     for (const source of ['project', 'workspace'] as const)
       expect(
-        modelOriginOf(builtIn, { defaultModel: 'chosen', defaultModelSource: source }, true),
+        modelOriginOf(builtIn, { defaultModel: 'chosen', defaultModelSource: source }, 'resumed'),
       ).toBe('repository');
   });
 
@@ -43,13 +43,12 @@ describe('where a resumed chat’s model came from', () => {
       modelOriginOf(
         { id: 'my-agent', model: 'chosen' },
         { defaultModel: 'chosen', defaultModelSource: 'global' },
-        true,
+        'resumed',
       ),
     ).toBe('repository');
   });
 
   it('leaves a fresh chat as it was: no layer, no repository, the operator’s', () => {
-    expect(modelOriginOf(builtIn, {}, false)).toBe('operator');
-    expect(modelOriginOf(builtIn, {})).toBe('operator');
+    expect(modelOriginOf(builtIn, {}, 'fresh')).toBe('operator');
   });
 });

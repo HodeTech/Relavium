@@ -766,8 +766,12 @@ function askReviewer(
   }
   return (async (): Promise<ReviewerAsked> => {
     const outcome = await reviewer.consult(question, state, signal);
-    // The person's `Esc` or `Ctrl+C` while the call ran: the turn stops as it does anywhere else.
-    if (outcome.kind === 'cancelled') throwIfAborted(signal);
+    // The person's `Esc` or `Ctrl+C` while the call ran: the turn stops as it does anywhere else. It is also their word on this command, as an `Esc` at
+    // its card would have been: the words they typed are spent and this argv is denied, so the next turn's retry meets a card, not the reviewer.
+    if (outcome.kind === 'cancelled') {
+      if (signal?.aborted === true) reviewer.personRejected(argv);
+      throwIfAborted(signal);
+    }
     if (outcome.kind === 'approve') {
       trace.scope = 'reviewer_pass';
       trace.reviewer = 'approve';

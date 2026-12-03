@@ -315,9 +315,11 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
     }
     if (end.kind === 'budget') {
       state.refundCall();
-      return { kind: 'skip', reason: 'budget' };
+      if (signal?.aborted !== true) return { kind: 'skip', reason: 'budget' };
+      return { kind: 'cancelled' };
     }
-    if (end.kind === 'cancelled') {
+    // A provider can report failure while handling an abort. The person's stop takes precedence over that result.
+    if (signal?.aborted === true || end.kind === 'cancelled') {
       state.releaseCall();
       return { kind: 'cancelled' };
     }
@@ -336,7 +338,7 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
         chatMode: live.chatMode(),
         acceptanceCurrent: live.acceptanceCurrent(),
         argv: live.argv(),
-        aborted: signal?.aborted === true,
+        aborted: Boolean(signal?.aborted),
         stillReviewable: stillReviewable(question, now, host.home),
         argvDenied: state.argvDenied(question.argv),
         turnRejected: state.turnRejected,
@@ -368,9 +370,12 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
     let seen: 'shadow_approve' | 'shadow_abstain' | undefined;
     void awaitEnd(call)
       .then((end) => {
-        if (end.kind === 'cancelled' || end.kind === 'budget') {
-          if (end.kind === 'budget') state.refundCall();
-          else state.releaseCall();
+        if (end.kind === 'budget') {
+          state.refundCall();
+          return;
+        }
+        if (cancelled || signal?.aborted === true || end.kind === 'cancelled') {
+          state.releaseCall();
           return;
         }
         if (end.kind === 'timeout' || end.kind === 'error') {
@@ -379,7 +384,7 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
         }
         const verdict = end.verdict === 'approve' ? 'shadow_approve' : 'shadow_abstain';
         state.endCall(verdict);
-        if (!cancelled) seen = verdict;
+        seen = verdict;
       })
       .catch(() => {
         // A shadow call changes nothing; a ledger fault surfaces on the turn's own next request.
