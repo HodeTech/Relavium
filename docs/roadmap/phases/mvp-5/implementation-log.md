@@ -2863,6 +2863,74 @@ The test injects the confinement adapter at the CLI process boundary.
 The production auto coordinator, command effect journal and integrated
 platform evidence under ADR-0175 and ADR-0177 remain separate gates.
 
+#### macOS managed project sequential verification
+
+The [managed corpus runner](../../../../tools/confinement-spike/macos-managed-corpus.py)
+executes V01–V20 in order five times per lane on local ARM64 Darwin 27.0.0
+build `26A434`. The confined lane uses the CLI process host and Seatbelt
+startup receipt. The separate direct lane runs the same fixed commands
+and input definitions. The runner compares exit status, normalized
+streams and observed path effects. It requires the three checked text
+publications and the explicit V18 executable omission.
+
+The native observer and writer use the actual confined output descriptor.
+The host compares the reread published digest to both the direct result
+and the confined observation. The disposable checkout receiving each
+publication is a separate parcel. It does not model production source
+publication and command-effect journaling. The runner waits for explicit
+process group retirement and the worker's release acknowledgment before
+detaching. An unverified shutdown retains the fixture attachment.
+
+The two lanes use separate cache directories. Vitest, ESLint and
+TypeScript have separate Seatbelt profiles for their installed package
+and link sets: 57 roots and 86 aliases, 86 roots and 107 aliases, and
+3 roots and 1 alias. The fixture checks the Node image digest and binds
+the signed Apple Git image to the executable selected for the workload.
+Installed compiler roots and the package closure still require product
+admission and provenance.
+
+Two private synthetic host directories exercise the provider's canonical
+operator-relative paths. Direct controls establish that 30 ordinary test
+entries exist in one tree and that the corresponding 30 paths are absent
+in the other. All four fixture profiles deny the present entries and
+return no bytes from the missing paths. The route lease rechecks both
+trees around each confined command. A protected root on the managed
+filesystem is refused.
+
+The measured fixture wall includes per-case staging, inventory and
+cleanup in both lanes and the checked writer and parcel cleanup in the
+confined lane. Setup and worker startup precede those intervals. The
+command-sum reference applies the same formula to only the timed direct
+command calls. It excludes staging and sequencing gaps from the
+denominator. Both references are prototype measurements.
+
+| Round | Cache state | Direct fixture | Confined fixture | Fixture reference | Command-sum reference |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Fresh | 8.828 s | 7.869 s | 9.570 s | 9.506 s |
+| 2 | Reused | 5.113 s | 5.619 s | 5.669 s | 5.581 s |
+| 3 | Reused | 5.175 s | 5.316 s | 5.733 s | 5.665 s |
+| 4 | Reused | 4.968 s | 5.399 s | 5.516 s | 5.439 s |
+| 5 | Reused | 4.842 s | 5.268 s | 5.384 s | 5.321 s |
+
+All five pairs matched the 20 command observations and verified three
+actual publications per confined lane. The five confined lanes met the
+fixture reference. One warm round exceeded the stricter command-sum
+reference by 38 ms. A previous confined-first run also showed sensitivity
+to fresh host caches. The final read-only controls leave production
+runtime admission, the real protected routes and the integrated
+exact-profile qualification open.
+
+The disposable image is capped at 1,536 MiB. The fixture bounds its
+inventories at 8,192 entries, the protected route descriptors at 128
+and each ordinary text output at 64 KiB. The workload and cooperative
+worker shutdown have independent time bounds. Production admission
+still needs aged-state and recovery evidence before setting the
+corresponding production limits.
+
+The final metadata hardening added an explicit executable-mode refusal
+for text outputs. The focused managed-dispatch and process/metadata
+suite passed after that addition.
+
 ### U7 design acceptance
 
 The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)
