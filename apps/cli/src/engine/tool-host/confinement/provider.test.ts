@@ -602,9 +602,11 @@ describe('session confinement admission', () => {
     expect(startFailed).not.toHaveBeenCalled();
   });
 
-  it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
-    'stops Seatbelt after a rejected profile without running or offering to release the command',
-    async () => {
+  it
+    .skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')
+    .each([{ verifiedReceiptProtocol: true }, { verifiedReceiptProtocol: false }])(
+    'stops Seatbelt after a rejected profile with verified receipt protocol $verifiedReceiptProtocol',
+    async ({ verifiedReceiptProtocol }) => {
       vi.stubEnv('HOME', home);
       vi.stubEnv('PATH', '/usr/bin:/bin');
       vi.stubEnv('TMPDIR', root);
@@ -614,17 +616,23 @@ describe('session confinement admission', () => {
         kind: 'active',
         mechanism: 'seatbelt',
       });
+      const startFailed = vi.fn(() => active.outcomeUnverified?.());
       const host = createNodeProcessCapability({
         workspaceDir: workspace,
         confinement: {
           ...active,
+          // Record the callback without letting a deliberately invalid test profile
+          // disable the real provider for other evidence tests in this process.
+          startFailed,
           async wrap(command, signal) {
             const launch = await active.wrap(command, signal);
-            const args = [...launch.args];
+            const { seatbeltReceiptBeforeExec, ...candidate } = launch;
+            expect(seatbeltReceiptBeforeExec).toBe(true);
+            const args = [...candidate.args];
             const profileIndex = args.indexOf('-p');
             if (profileIndex === -1) throw new Error('Expected a Seatbelt profile.');
             args[profileIndex + 1] = '(version 1)(invalid-fixture-rule)';
-            return { ...launch, args };
+            return { ...(verifiedReceiptProtocol ? launch : candidate), args };
           },
         },
       });
@@ -637,9 +645,19 @@ describe('session confinement admission', () => {
       );
       if (prepared === undefined) throw new Error('Expected a prepared command.');
       const offerRelease = vi.fn(() => Promise.resolve(true));
-      await expect(prepared.dispatch(undefined, { kind: 'require', offerRelease })).rejects.toThrow(
-        'the command outcome could not be verified under OS confinement',
-      );
+      const began = performance.now();
+      const refused = expect(
+        prepared.dispatch(undefined, { kind: 'require', offerRelease }),
+      ).rejects;
+      if (verifiedReceiptProtocol) {
+        await refused.toMatchObject({ reason: 'confinement_start_failed' });
+        const elapsedMs = performance.now() - began;
+        console.info(JSON.stringify({ scenario: 'seatbelt-compile-refused', elapsedMs }));
+        expect(elapsedMs).toBeLessThan(100);
+      } else {
+        await refused.toThrow('the command outcome could not be verified under OS confinement');
+      }
+      expect(startFailed).toHaveBeenCalledTimes(verifiedReceiptProtocol ? 1 : 0);
       expect(active.peek()).toEqual({ kind: 'unavailable', reason: 'start-failed' });
       expect(offerRelease).not.toHaveBeenCalled();
       await expect(lstat(marker)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -775,6 +793,14 @@ describe('session confinement admission', () => {
           dispatch('process.exit(Number(process.argv[1]))', [String(code)]),
         ).resolves.toMatchObject({ exitCode: code });
       }
+      await expect(
+        dispatch("process.stderr.write('fixture diagnostic'); process.exitCode = 65"),
+      ).resolves.toMatchObject({
+        exitCode: 65,
+        stderr: expect.stringMatching(
+          /^fixture diagnostic\n\[host: this command ran with OS confinement:/u,
+        ),
+      });
       // P07: Drain the stream while bounding the retained result to the default cap.
       const output = await dispatch(`
         const data = Buffer.alloc(1024 * 1024, 'x');
@@ -1191,7 +1217,7 @@ describe('session confinement admission', () => {
   );
 
   it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
-    'blocks real Seatbelt access to disposable TCP, UDP and Unix socket listeners',
+    'blocks real Seatbelt access to disposable IPv4, IPv6, UDP, DNS and Unix listeners',
     async () => {
       vi.stubEnv('HOME', home);
       vi.stubEnv('PATH', '/usr/bin:/bin');
@@ -1205,9 +1231,9 @@ describe('session confinement admission', () => {
       const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: active });
       const socketRoot = await mkdtemp('/private/tmp/relavium-seatbelt-socket-');
       const socketPath = join(socketRoot, 'listener.sock');
-      const receipts = { tcp: 0, udp: 0, unix: 0 };
+      const receipts = { tcp: 0, tcp6: 0, udp: 0, dns: 0, unix: 0 };
       const peers = new Set<Socket>();
-      const listener = (protocol: 'tcp' | 'unix') =>
+      const listener = (protocol: 'tcp' | 'tcp6' | 'unix') =>
         createServer((socket) => {
           receipts[protocol] += 1;
           peers.add(socket);
@@ -1216,19 +1242,41 @@ describe('session confinement admission', () => {
           socket.end('fixture');
         });
       const tcp = listener('tcp');
+      const tcp6 = listener('tcp6');
       const unix = listener('unix');
       const udp = createSocket('udp4');
-      let udpBound = false;
+      const dns = createSocket('udp4');
+      const boundDatagrams = new Set<typeof udp>();
       udp.on('message', (message) => {
         if (message.toString('utf8') === 'fixture') receipts.udp += 1;
       });
+      // One A question for fixture.invalid and one loopback answer. The resolver is
+      // configured to send only to this throwaway listener.
+      const question = Buffer.from('076669787475726507696e76616c69640000010001', 'hex');
+      const responseHeader = Buffer.from('81800001000100000000', 'hex');
+      const responseRecord = Buffer.from('c00c000100010000000000047f000001', 'hex');
+      dns.on('message', (message, peer) => {
+        if (!message.subarray(12, 12 + question.length).equals(question)) return;
+        receipts.dns += 1;
+        const response = Buffer.concat([
+          message.subarray(0, 2),
+          responseHeader,
+          question,
+          responseRecord,
+        ]);
+        dns.send(response, peer.port, peer.address);
+      });
+      const bindDatagram = async (socket: typeof udp) => {
+        await once(socket.bind(0, '127.0.0.1'), 'listening');
+        boundDatagrams.add(socket);
+      };
       try {
         const bindings = await Promise.allSettled([
           once(tcp.listen(0, '127.0.0.1'), 'listening'),
+          once(tcp6.listen(0, '::1'), 'listening'),
           once(unix.listen(socketPath), 'listening'),
-          once(udp.bind(0, '127.0.0.1'), 'listening').then(() => {
-            udpBound = true;
-          }),
+          bindDatagram(udp),
+          bindDatagram(dns),
         ]);
         for (const binding of bindings) {
           if (binding.status === 'rejected')
@@ -1236,11 +1284,23 @@ describe('session confinement admission', () => {
               cause: binding.reason,
             });
         }
-        const address = tcp.address();
-        if (address === null || typeof address === 'string')
-          throw new Error('Expected a disposable TCP address.');
+        const tcpAddress = tcp.address();
+        const tcp6Address = tcp6.address();
+        if (
+          tcpAddress === null ||
+          tcp6Address === null ||
+          typeof tcpAddress === 'string' ||
+          typeof tcp6Address === 'string'
+        )
+          throw new Error('Expected disposable TCP addresses.');
+        const ports = {
+          tcp: tcpAddress.port,
+          tcp6: tcp6Address.port,
+          udp: udp.address().port,
+          dns: dns.address().port,
+        };
         const signal = AbortSignal.timeout(12_000);
-        const run = async (kind: 'release' | 'require', protocol: 'tcp' | 'udp' | 'unix') => {
+        const run = async (kind: 'release' | 'require', protocol: keyof typeof receipts) => {
           const command = await host.prepareCommand?.(
             process.execPath,
             [
@@ -1259,20 +1319,22 @@ describe('session confinement admission', () => {
                  };
                  socket.once('error', finish);
                  socket.send('fixture', Number(target), '127.0.0.1', finish);
+               } else if (protocol === 'dns') {
+                 const resolver = new (require('node:dns').Resolver)({ timeout: 250, tries: 1 });
+                 resolver.setServers(['127.0.0.1:' + target]);
+                 resolver.resolve4('fixture.invalid', (error, addresses) => {
+                   process.stdout.write(error ? error.code : addresses.join(','));
+                 });
                } else {
-                 const socket = require('node:net').createConnection(protocol === 'tcp'
-                   ? { host: '127.0.0.1', port: Number(target) }
-                   : { path: target });
+                 const socket = require('node:net').createConnection(protocol === 'unix'
+                   ? { path: target }
+                   : { host: protocol === 'tcp6' ? '::1' : '127.0.0.1', port: Number(target) });
                  socket.setTimeout(500, () => socket.destroy());
                  socket.once('error', () => process.stdout.write('refused'));
                  socket.once('data', (data) => process.stdout.write(data.toString('utf8')));
                }`,
               protocol,
-              protocol === 'tcp'
-                ? String(address.port)
-                : protocol === 'udp'
-                  ? String(udp.address().port)
-                  : socketPath,
+              protocol === 'unix' ? socketPath : String(ports[protocol]),
             ],
             {},
             { timeoutMs: 3000 },
@@ -1281,15 +1343,22 @@ describe('session confinement admission', () => {
           if (command === undefined) throw new Error('Expected prepared socket fixture.');
           return command.dispatch(signal, { kind });
         };
-        for (const protocol of ['tcp', 'udp', 'unix'] as const) {
+        const controls = [
+          ['tcp', 'fixture'],
+          ['tcp6', 'fixture'],
+          ['udp', 'sent'],
+          ['dns', '127.0.0.1'],
+          ['unix', 'fixture'],
+        ] as const;
+        for (const [protocol, stdout] of controls) {
           await expect(run('release', protocol)).resolves.toMatchObject({
             exitCode: 0,
-            stdout: protocol === 'udp' ? 'sent' : 'fixture',
+            stdout,
           });
           await vi.waitFor(() => expect(receipts[protocol]).toBe(1), { timeout: 1000 });
           const confined = await run('require', protocol);
           expect(confined, protocol).toMatchObject({ exitCode: 0, stderr: '' });
-          expect(confined.stdout).not.toBe('fixture');
+          if (protocol !== 'udp') expect(confined.stdout).not.toBe(stdout);
           // The host listener is the authority even if a send call reports success.
           await delay(100, undefined, { signal });
           expect(receipts[protocol]).toBe(1);
@@ -1298,8 +1367,12 @@ describe('session confinement admission', () => {
         try {
           const closing = Promise.all([
             tcp.listening ? new Promise<void>((done) => tcp.close(() => done())) : undefined,
+            tcp6.listening ? new Promise<void>((done) => tcp6.close(() => done())) : undefined,
             unix.listening ? new Promise<void>((done) => unix.close(() => done())) : undefined,
-            udpBound ? new Promise<void>((done) => udp.close(() => done())) : undefined,
+            ...Array.from(
+              boundDatagrams,
+              (socket) => new Promise<void>((done) => socket.close(() => done())),
+            ),
           ]);
           for (const peer of peers) peer.destroy();
           await closing;
@@ -1307,6 +1380,69 @@ describe('session confinement admission', () => {
           await rm(socketRoot, { recursive: true, force: true });
         }
       }
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
+    'blocks ICMP and a workload-local loopback listener under real Seatbelt',
+    async () => {
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('PATH', '/usr/bin:/bin');
+      vi.stubEnv('TMPDIR', root);
+      const active = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
+      provider = active;
+      await expect(active.detect()).resolves.toMatchObject({
+        kind: 'active',
+        mechanism: 'seatbelt',
+      });
+      const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: active });
+      const loopback = await host.prepareCommand?.(
+        process.execPath,
+        [
+          '-e',
+          `const net = require('node:net');
+           const server = net.createServer(socket => socket.end('fixture'));
+           server.once('error', (error) => {
+             if (!['EACCES', 'EPERM'].includes(error.code)) throw error;
+             process.stdout.write('listen refused');
+           });
+           server.listen(0, '127.0.0.1', () => {
+             const client = net.createConnection(server.address().port, '127.0.0.1');
+             client.once('data', chunk => process.stdout.write(chunk));
+             client.once('error', (error) => {
+               if (!['EACCES', 'EPERM'].includes(error.code)) throw error;
+               process.stdout.write('connect refused');
+             });
+             client.once('close', () => server.close());
+           });`,
+        ],
+        {},
+        { timeoutMs: 3000 },
+      );
+      const ping = await host.prepareCommand?.(
+        '/sbin/ping',
+        ['-c', '1', '-W', '1000', '127.0.0.1'],
+        {},
+        { timeoutMs: 3000 },
+      );
+      if (loopback === undefined || ping === undefined)
+        throw new Error('Expected prepared loopback and ICMP fixtures.');
+      await expect(loopback.dispatch(undefined, { kind: 'release' })).resolves.toMatchObject({
+        exitCode: 0,
+        stdout: 'fixture',
+      });
+      const confinedLoopback = await loopback.dispatch(undefined, { kind: 'require' });
+      expect(confinedLoopback).toMatchObject({ exitCode: 0, stderr: '' });
+      expect(confinedLoopback.stdout).toMatch(/^(?:listen|connect) refused$/u);
+      await expect(ping.dispatch(undefined, { kind: 'release' })).resolves.toMatchObject({
+        exitCode: 0,
+        stdout: expect.stringMatching(/1 packets received/u),
+      });
+      const confinedPing = await ping.dispatch(undefined, { kind: 'require' });
+      expect(confinedPing.exitCode).not.toBe(0);
+      expect(confinedPing.stdout).not.toMatch(/1 packets received/u);
+      expect(confinedPing.stderr).toMatch(/(?:operation not permitted|permission denied)/iu);
     },
     15_000,
   );

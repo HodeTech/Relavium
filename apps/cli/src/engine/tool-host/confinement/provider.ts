@@ -97,6 +97,7 @@ interface Launch {
 
 export interface ConfinedLaunch extends Launch {
   readonly mechanism: Mechanism;
+  readonly seatbeltReceiptBeforeExec?: true;
   readonly runtimeFds?: readonly number[];
   readonly verifiesRuntimeBeforeExec?: boolean;
   readonly recheck?: () => void;
@@ -563,6 +564,7 @@ function buildLaunch(
   return {
     executable: backend.executable,
     mechanism: backend.mechanism,
+    seatbeltReceiptBeforeExec: true,
     args: [
       '-D',
       `WORKSPACE=${workspace.root}`,

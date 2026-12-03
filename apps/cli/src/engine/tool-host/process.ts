@@ -681,8 +681,11 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     const stdout = new BoundedBuffer(opts.maxBufferBytes);
     const status = mechanism === undefined ? undefined : new BoundedBuffer(4_096);
     const statusPipe = child.stdio[3];
-    if (statusPipe instanceof Readable && status !== undefined)
+    if (statusPipe instanceof Readable && status !== undefined) {
       statusPipe.on('data', (chunk: Buffer) => status.push(chunk));
+      // A pipe fault makes an absent receipt inconclusive.
+      statusPipe.on('error', () => undefined);
+    }
     const runtimeProof = preparedLaunch?.verifiesRuntimeBeforeExec
       ? new BoundedBuffer(16)
       : undefined;
@@ -743,6 +746,14 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
       cleanup();
       void native.whenClosed.then(() =>
         finish(() => {
+          const receipt =
+            status !== undefined &&
+            !status.truncated &&
+            statusPipe instanceof Readable &&
+            statusPipe.readableEnded &&
+            statusPipe.errored === null
+              ? status.text()
+              : undefined;
           // POSIX cancellation reports a null code; Windows taskkill reports a nonzero native exit code.
           // An already observed exit never starts timeout cancellation, and natural success keeps code 0.
           if (opts.toolchainRelease === true && failed && !spawned) {
@@ -765,8 +776,19 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
           } else if (timedOut && (code === null || (process.platform === 'win32' && code !== 0))) {
             reject(new ProcessCapabilityError(`the command timed out after ${opts.timeoutMs}ms`));
           } else if (
+            mechanism === 'seatbelt' &&
+            preparedLaunch?.seatbeltReceiptBeforeExec === true &&
+            !timedOut &&
+            code === 65 &&
+            receipt === ''
+          ) {
+            // sandbox-exec reports a profile compilation error with exit 65.
+            // The fixed helper must write the dedicated receipt before any payload can exec.
+            opts.confinement?.startFailed();
+            reject(new ToolPreparationError('confinement_start_failed'));
+          } else if (
             mechanism !== undefined &&
-            !confinedCompletion(mechanism, status?.text() ?? '', code ?? 1)
+            (receipt === undefined || !confinedCompletion(mechanism, receipt, code ?? 1))
           ) {
             opts.confinement?.outcomeUnverified?.();
             reject(new ProcessDeniedError(CONFINEMENT_UNKNOWN_OUTCOME));
