@@ -1549,6 +1549,13 @@ separated by colons. The checkout and view are relative to the mount and
 must designate disjoint directories. The host supplies the complete
 protected route list for the selected workspace and operator.
 
+The host obtains the image registry and volume facts through fixed
+read-only `hdiutil` and `diskutil` calls, and decodes the resulting plists
+through `plutil`. The subprocess owner joins the utility on cancellation,
+pipe failure or an over-limit response. Each output is capped at 128 KiB.
+The fresh handoff costs a separate observation from the later per-command
+route and input rechecks.
+
 The adapter opens directory components relative to held descriptors. It
 verifies named entries and the filesystem identity of each held directory.
 It verifies ownership enforcement on the project and image filesystems and

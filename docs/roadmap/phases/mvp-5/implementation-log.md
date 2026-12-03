@@ -2984,6 +2984,33 @@ source and invocation-view ownership before using this evidence for
 production dispatch. Host enrollment, recovery and exact-profile
 qualification remain open.
 
+### macOS managed attachment observation and custody
+
+**2026-12-03.** The host checks the attaching owner's receipt against
+the OS image registry and mounted APFS volume before and after native
+acquisition. Commit `baf88d68` adds the handshake. The two reviews and
+separate D64 check led to `8c0705a0` and `ba954aa8`. They bind the fresh
+mount identity, route cancellation to the observer, and reserve custody
+while native release is unconfirmed. The fixture rejects a conflicting
+claim, a different UUID and a replacement mount. It keeps the lease
+closed to new checks after a failed release and retries cleanup on the
+same handle.
+
+Commits `c41ac1cb` and `32132ec0` use owned asynchronous Apple system
+utilities. The disposal tests check that cancellation, stdout failure
+and stderr failure request a stop and wait for both physical close
+and the owner's cleanup acknowledgment. Two timed attachment admissions
+took 158–320 ms after the fixture had already inspected the mounted disk.
+The small warm dispatch fixture reused its admission and added 9.77–19.09 ms
+at p95. The 5,002-entry native input recheck recorded 8.50–10.97 ms at p95.
+These local samples measure separate stages and workloads. The focused
+suite passed 48 tests.
+
+Enrollment, exclusive attachment ownership and recovery in the product
+remain open. The production route also needs independent source-version
+stability, verified runtime and result custody, and the exact-profile
+acceptance runs before automatic confinement can activate.
+
 ### U7 design acceptance
 
 The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)

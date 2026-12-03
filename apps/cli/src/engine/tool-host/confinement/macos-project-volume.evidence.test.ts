@@ -271,8 +271,20 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       for (const fault of ['abort', 'stdout', 'stderr'] as const) {
         const observation = new AbortController();
         const observationCancelled = new Error('Fixture stopped an active OS observer.');
+        const watchdog = AbortSignal.timeout(3_000);
+        const observationSignal = AbortSignal.any([observation.signal, watchdog]);
+        const closeDeadline = new Promise<never>((_, reject) => {
+          watchdog.addEventListener(
+            'abort',
+            () => reject(new Error('The fixture observer did not close in time.')),
+            { once: true },
+          );
+        });
         let stopRequests = 0;
+        let liveAtFault = false;
+        let closed = false;
         let childClosed: () => void = () => undefined;
+        let stopFixtureChild: () => void = () => undefined;
         let allowOwnerClose: () => void = () => undefined;
         const physicalClose = new Promise<void>((resolve) => {
           childClosed = resolve;
@@ -288,8 +300,15 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               ...reservation,
               bindChild(child) {
                 reservation.bindChild(child);
-                child.on('close', childClosed);
-                setImmediate(() => {
+                stopFixtureChild = () => {
+                  child.kill('SIGKILL');
+                };
+                child.on('close', () => {
+                  closed = true;
+                  childClosed();
+                });
+                queueMicrotask(() => {
+                  liveAtFault = child.exitCode == null && child.signalCode == null;
                   if (fault === 'abort') observation.abort(observationCancelled);
                   else {
                     const stream: unknown = Reflect.get(child, fault);
@@ -297,7 +316,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                       observation.abort(new Error('The fixture observer stream was missing.'));
                       return;
                     }
-                    stream.emit('error', new Error('Fixture observer stream failed.'));
+                    stream.destroy(new Error('Fixture observer stream failed.'));
                   }
                 });
               },
@@ -310,7 +329,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           },
         });
         let settled = false;
-        const inspection = interruptedInspector.images(observation.signal).finally(() => {
+        const inspection = interruptedInspector.images(observationSignal).finally(() => {
           settled = true;
         });
         const outcome =
@@ -320,12 +339,14 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                 'managed macOS project attachment observation failed',
               );
         try {
-          await physicalClose;
+          await Promise.race([physicalClose, closeDeadline]);
           await new Promise<void>((done) => setImmediate(done));
+          expect(liveAtFault).toBe(true);
           expect(stopRequests).toBeGreaterThan(0);
           expect(settled).toBe(false);
         } finally {
           allowOwnerClose();
+          if (!closed) stopFixtureChild();
           await outcome;
         }
       }

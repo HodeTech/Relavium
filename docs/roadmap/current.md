@@ -141,7 +141,9 @@ on 2026-12-03. The existing Darwin adapter now retains the managed
 project and protected route descriptors and compares the prepared source
 and view in the disposable APFS fixture. The
 [native input evidence](phases/mvp-5/implementation-log.md#macos-native-managed-input-observation)
-records the command-host checks and their limits. Product enrollment,
+records the command-host checks and their limits. The
+[attachment evidence](phases/mvp-5/implementation-log.md#macos-managed-attachment-observation-and-custody)
+records the verified OS observation and release controls. Product enrollment,
 stable version and runtime custody, checked publication and exact-profile
 qualification remain required for activation.
 
