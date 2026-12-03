@@ -1,0 +1,124 @@
+//! Exclusive custody of a private operator project directory, on its held descriptor.
+use super::*;
+
+pub struct ProjectLeaseHandle(Arc<Mutex<Option<ProjectLease>>>);
+
+struct ProjectLease {
+    graph: Graph,
+    project: usize,
+    valid: bool,
+}
+
+fn verify_private_route(graph: &Graph, project: usize, deadline: Instant) -> Result<()> {
+    let user = unsafe { libc::geteuid() };
+    for (index, directory) in graph.dirs.iter().enumerate() {
+        check_deadline(deadline)?;
+        let owner = directory.binding.uid;
+        let permissions = directory.binding.mode;
+        let system_sticky = owner == 0 && permissions & 0o1000 != 0 && index != project;
+        if directory.filesystem.kind != b"apfs"
+            || directory.filesystem.flags & libc::MNT_IGNORE_OWNERSHIP as u32 != 0
+            || (owner != user && owner != 0)
+            || (permissions & 0o022 != 0 && !system_sticky)
+        {
+            return Err(refused());
+        }
+        if owner == user && !system_sticky {
+            crate::macos::verify_permission_state(&directory.file).map_err(|_| refused())?;
+        } else if crate::macos::capture_acl(directory.file.as_raw_fd())
+            .map_err(|_| refused())?
+            .is_some()
+        {
+            return Err(refused());
+        }
+    }
+    let directory = &graph.dirs[project];
+    if directory.binding.uid != user || directory.binding.mode & 0o7777 != 0o700 {
+        return Err(refused());
+    }
+    private_metadata(&directory.file)?;
+    graph.recheck(deadline)
+}
+
+pub struct OpenProjectLease {
+    directory: String,
+    deadline: Instant,
+}
+
+impl Task for OpenProjectLease {
+    type Output = ProjectLeaseHandle;
+    type JsValue = External<ProjectLeaseHandle>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let path = path_parts(&self.directory, true)?;
+        let mut graph = Graph::new()?;
+        let project = graph.open_path(0, &path, self.deadline)?;
+        verify_private_route(&graph, project, self.deadline)?;
+        crate::stage_index::lock(&graph.dirs[project].file).map_err(|_| refused())?;
+        verify_private_route(&graph, project, self.deadline)?;
+        Ok(ProjectLeaseHandle(Arc::new(Mutex::new(Some(
+            ProjectLease {
+                graph,
+                project,
+                valid: true,
+            },
+        )))))
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(External::new(output))
+    }
+}
+
+#[napi]
+pub fn claim_macos_project_directory(directory: String) -> AsyncTask<OpenProjectLease> {
+    AsyncTask::new(OpenProjectLease {
+        directory,
+        deadline: Instant::now() + MAX_WORK_TIME,
+    })
+}
+
+pub struct RecheckProjectLease {
+    lease: Arc<Mutex<Option<ProjectLease>>>,
+    deadline: Instant,
+}
+
+impl Task for RecheckProjectLease {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(self.lease.try_lock().ok().is_some_and(|mut lease| {
+            let Some(lease) = lease.as_mut() else {
+                return false;
+            };
+            lease.valid &= verify_private_route(&lease.graph, lease.project, self.deadline).is_ok();
+            lease.valid
+        }))
+    }
+
+    fn resolve(&mut self, _env: Env, valid: Self::Output) -> Result<Self::JsValue> {
+        Ok(valid)
+    }
+}
+
+#[napi]
+pub fn recheck_macos_project_directory(
+    handle: External<ProjectLeaseHandle>,
+) -> AsyncTask<RecheckProjectLease> {
+    AsyncTask::new(RecheckProjectLease {
+        lease: Arc::clone(&handle.0),
+        deadline: Instant::now() + MAX_WORK_TIME,
+    })
+}
+
+#[napi]
+pub fn release_macos_project_directory(handle: External<ProjectLeaseHandle>) -> bool {
+    match handle.0.try_lock() {
+        Ok(mut lease) => {
+            lease.take();
+            true
+        }
+        Err(_) => false,
+    }
+}

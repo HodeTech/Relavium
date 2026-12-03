@@ -14,6 +14,8 @@ use napi_derive::napi;
 
 #[path = "macos_managed_inputs.rs"]
 mod inputs;
+#[path = "macos_managed_project_lease.rs"]
+mod project_lease;
 
 const MAX_PATH: usize = 4096;
 const MAX_DEPTH: usize = 32;

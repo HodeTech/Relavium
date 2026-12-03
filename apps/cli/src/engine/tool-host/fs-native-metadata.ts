@@ -73,6 +73,9 @@ interface NativeMetadataProtocol {
   recheckMacosManagedAdmission?: (handle: unknown) => unknown;
   checkMacosManagedInputs?: (handle: unknown, phase: number) => unknown;
   releaseMacosManagedAdmission?: (handle: unknown) => unknown;
+  claimMacosProjectDirectory?: (directory: string) => Promise<unknown>;
+  recheckMacosProjectDirectory?: (handle: unknown) => Promise<unknown>;
+  releaseMacosProjectDirectory?: (handle: unknown) => unknown;
   syncPrivateUndoDescriptor?(fd: number, path: string, flush?: boolean): Promise<unknown>;
   syncPermissionStateNow?(fd: number, path: string, flush: boolean): void;
 }
@@ -216,6 +219,58 @@ export interface MacosManagedAdmission {
   prepareInputs(): Promise<boolean>;
   recheckInputs(scope: 'source-and-view' | 'source'): Promise<boolean>;
   release(): Promise<void>;
+}
+
+export interface MacosProjectDirectoryLease {
+  recheck(): Promise<boolean>;
+  release(): Promise<void>;
+}
+
+/** Own the verified project directory before the host opens enrollment records or an image. */
+export async function claimMacosProjectDirectory(
+  directory: string,
+): Promise<MacosProjectDirectoryLease | undefined> {
+  if (process.platform !== 'darwin') return undefined;
+  const unavailable = () => new HostDeniedError('managed macOS project custody is unavailable');
+  try {
+    if (directory.length > 4096 || Buffer.byteLength(directory) > 4096) throw unavailable();
+    const addon = await loadNativeMetadataProtocol();
+    if (addon.macosManagedAdmissionVersion?.() !== 1) return undefined;
+    const claim = addon.claimMacosProjectDirectory;
+    const recheck = addon.recheckMacosProjectDirectory;
+    const release = addon.releaseMacosProjectDirectory;
+    if (claim === undefined || recheck === undefined || release === undefined) return undefined;
+    const handle = await claim.call(addon, directory);
+    let pending: Promise<boolean> | undefined;
+    let disposal: Promise<void> | undefined;
+    let closing = false;
+    return {
+      recheck() {
+        if (closing) return Promise.resolve(false);
+        pending ??= Promise.resolve()
+          .then(async () => (await recheck.call(addon, handle)) === true && !closing)
+          .catch(() => false)
+          .finally(() => {
+            pending = undefined;
+          });
+        return pending;
+      },
+      release() {
+        closing = true;
+        disposal ??= Promise.resolve(pending)
+          .then(() => {
+            if (release.call(addon, handle) !== true) throw unavailable();
+          })
+          .catch(() => {
+            disposal = undefined;
+            throw unavailable();
+          });
+        return disposal;
+      },
+    };
+  } catch {
+    throw unavailable();
+  }
 }
 
 const macosInputPhase = { prepare: 0, 'source-and-view': 1, source: 2 } as const;
