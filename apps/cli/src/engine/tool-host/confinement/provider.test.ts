@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
@@ -16,6 +16,7 @@ import {
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -604,9 +605,9 @@ describe('session confinement admission', () => {
 
   it
     .skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')
-    .each([{ verifiedReceiptProtocol: true }, { verifiedReceiptProtocol: false }])(
-    'stops Seatbelt after a rejected profile with verified receipt protocol $verifiedReceiptProtocol',
-    async ({ verifiedReceiptProtocol }) => {
+    .each(['intact receipt pipe', 'unverified receipt protocol', 'faulted receipt pipe'] as const)(
+    'stops Seatbelt after a rejected profile with %s',
+    async (scenario) => {
       vi.stubEnv('HOME', home);
       vi.stubEnv('PATH', '/usr/bin:/bin');
       vi.stubEnv('TMPDIR', root);
@@ -617,8 +618,26 @@ describe('session confinement admission', () => {
         mechanism: 'seatbelt',
       });
       const startFailed = vi.fn(() => active.outcomeUnverified?.());
+      const native = createNativeProcessController();
       const host = createNodeProcessCapability({
         workspaceDir: workspace,
+        nativeProcesses: {
+          ...native,
+          async reserve(kind) {
+            const reservation = await native.reserve(kind);
+            if (scenario !== 'faulted receipt pipe') return reservation;
+            return {
+              ...reservation,
+              bindChild(child) {
+                reservation.bindChild(child);
+                const status = child instanceof ChildProcess ? child.stdio[3] : undefined;
+                if (!(status instanceof Readable))
+                  throw new Error('Expected a private receipt pipe.');
+                queueMicrotask(() => status.destroy(new Error('fixture receipt fault')));
+              },
+            };
+          },
+        },
         confinement: {
           ...active,
           // Record the callback without letting a deliberately invalid test profile
@@ -632,7 +651,7 @@ describe('session confinement admission', () => {
             const profileIndex = args.indexOf('-p');
             if (profileIndex === -1) throw new Error('Expected a Seatbelt profile.');
             args[profileIndex + 1] = '(version 1)(invalid-fixture-rule)';
-            return { ...(verifiedReceiptProtocol ? launch : candidate), args };
+            return { ...(scenario === 'unverified receipt protocol' ? candidate : launch), args };
           },
         },
       });
@@ -649,7 +668,7 @@ describe('session confinement admission', () => {
       const refused = expect(
         prepared.dispatch(undefined, { kind: 'require', offerRelease }),
       ).rejects;
-      if (verifiedReceiptProtocol) {
+      if (scenario === 'intact receipt pipe') {
         await refused.toMatchObject({ reason: 'confinement_start_failed' });
         const elapsedMs = performance.now() - began;
         console.info(JSON.stringify({ scenario: 'seatbelt-compile-refused', elapsedMs }));
@@ -657,7 +676,7 @@ describe('session confinement admission', () => {
       } else {
         await refused.toThrow('the command outcome could not be verified under OS confinement');
       }
-      expect(startFailed).toHaveBeenCalledTimes(verifiedReceiptProtocol ? 1 : 0);
+      expect(startFailed).toHaveBeenCalledTimes(scenario === 'intact receipt pipe' ? 1 : 0);
       expect(active.peek()).toEqual({ kind: 'unavailable', reason: 'start-failed' });
       expect(offerRelease).not.toHaveBeenCalled();
       await expect(lstat(marker)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -793,13 +812,15 @@ describe('session confinement admission', () => {
           dispatch('process.exit(Number(process.argv[1]))', [String(code)]),
         ).resolves.toMatchObject({ exitCode: code });
       }
-      await expect(
-        dispatch("process.stderr.write('fixture diagnostic'); process.exitCode = 65"),
-      ).resolves.toMatchObject({
-        exitCode: 65,
-        stderr: expect.stringMatching(
-          /^fixture diagnostic\n\[host: this command ran with OS confinement:/u,
-        ),
+      const programFailure = await dispatch(
+        "process.stderr.write('fixture diagnostic'); process.exitCode = 65",
+      );
+      expect(programFailure.exitCode).toBe(65);
+      expect(programFailure.stderr).toMatch(
+        /^fixture diagnostic\n\[host: this command ran with OS confinement:/u,
+      );
+      await expect(dispatch("process.kill(process.pid, 'SIGTERM')")).resolves.toMatchObject({
+        exitCode: 1,
       });
       // P07: Drain the stream while bounding the retained result to the default cap.
       const output = await dispatch(`
@@ -1247,8 +1268,15 @@ describe('session confinement admission', () => {
       const udp = createSocket('udp4');
       const dns = createSocket('udp4');
       const boundDatagrams = new Set<typeof udp>();
-      udp.on('message', (message) => {
-        if (message.toString('utf8') === 'fixture') receipts.udp += 1;
+      let datagramError: Error | undefined;
+      udp.on('error', (error) => {
+        datagramError ??= error;
+      });
+      dns.on('error', (error) => {
+        datagramError ??= error;
+      });
+      udp.on('message', () => {
+        receipts.udp += 1;
       });
       // One A question for fixture.invalid and one loopback answer. The resolver is
       // configured to send only to this throwaway listener.
@@ -1256,15 +1284,17 @@ describe('session confinement admission', () => {
       const responseHeader = Buffer.from('81800001000100000000', 'hex');
       const responseRecord = Buffer.from('c00c000100010000000000047f000001', 'hex');
       dns.on('message', (message, peer) => {
-        if (!message.subarray(12, 12 + question.length).equals(question)) return;
         receipts.dns += 1;
+        if (!message.subarray(12, 12 + question.length).equals(question)) return;
         const response = Buffer.concat([
           message.subarray(0, 2),
           responseHeader,
           question,
           responseRecord,
         ]);
-        dns.send(response, peer.port, peer.address);
+        dns.send(response, peer.port, peer.address, (error) => {
+          if (error !== null) datagramError ??= error;
+        });
       });
       const bindDatagram = async (socket: typeof udp) => {
         await once(socket.bind(0, '127.0.0.1'), 'listening');
@@ -1362,6 +1392,7 @@ describe('session confinement admission', () => {
           // The host listener is the authority even if a send call reports success.
           await delay(100, undefined, { signal });
           expect(receipts[protocol]).toBe(1);
+          expect(datagramError).toBeUndefined();
         }
       } finally {
         try {
@@ -1422,9 +1453,9 @@ describe('session confinement admission', () => {
       );
       const ping = await host.prepareCommand?.(
         '/sbin/ping',
-        ['-c', '1', '-W', '1000', '127.0.0.1'],
+        ['-n', '-c', '1', '-W', '1000', '-t', '2', '127.0.0.1'],
         {},
-        { timeoutMs: 3000 },
+        { timeoutMs: 6000 },
       );
       if (loopback === undefined || ping === undefined)
         throw new Error('Expected prepared loopback and ICMP fixtures.');
@@ -1434,11 +1465,10 @@ describe('session confinement admission', () => {
       });
       const confinedLoopback = await loopback.dispatch(undefined, { kind: 'require' });
       expect(confinedLoopback).toMatchObject({ exitCode: 0, stderr: '' });
-      expect(confinedLoopback.stdout).toMatch(/^(?:listen|connect) refused$/u);
-      await expect(ping.dispatch(undefined, { kind: 'release' })).resolves.toMatchObject({
-        exitCode: 0,
-        stdout: expect.stringMatching(/1 packets received/u),
-      });
+      expect(confinedLoopback.stdout).toBe('listen refused');
+      const directPing = await ping.dispatch(undefined, { kind: 'release' });
+      expect(directPing.exitCode).toBe(0);
+      expect(directPing.stdout).toMatch(/1 packets received/u);
       const confinedPing = await ping.dispatch(undefined, { kind: 'require' });
       expect(confinedPing.exitCode).not.toBe(0);
       expect(confinedPing.stdout).not.toMatch(/1 packets received/u);
