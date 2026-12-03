@@ -11,12 +11,14 @@ import {
   realpath,
   rm,
   rmdir,
+  symlink,
   writeFile,
   type FileHandle,
 } from 'node:fs/promises';
 import { release, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -63,6 +65,7 @@ const attachedImage = z.object({
     z.object({
       'mount-point': z.string().optional(),
       'dev-entry': z.string().regex(/^\/dev\/disk\d+(?:s\d+)*$/u),
+      'content-hint': z.string().optional(),
     }),
   ),
 });
@@ -70,6 +73,26 @@ const attachedImage = z.object({
 const fixtureInput = 'relavium-fixture\n';
 const fixtureOutput = 'generated\n';
 const replacementOutput = 'replacement\n';
+const admissionResult = z.object({
+  entries: z.number().int().nonnegative(),
+  bytes: z.number().int().nonnegative(),
+});
+const measuredAdmissionResult = admissionResult.extend({
+  fullReadMs: z.number().nonnegative(),
+  inventoryP95Ms: z.number().nonnegative(),
+});
+
+function refusesAdmission(error: unknown, reason: string): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'status' in error &&
+    error.status === 1 &&
+    'stderr' in error &&
+    typeof error.stderr === 'string' &&
+    error.stderr.trim() === reason
+  );
+}
 
 function identity(value: { dev: bigint; ino: bigint; birthtimeNs: bigint }): string {
   return `${value.dev}:${value.ino}:${value.birthtimeNs}`;
@@ -92,6 +115,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
     const image = join(root, 'project.sparseimage');
     const secondImage = join(root, 'second.sparseimage');
     const mountProbe = join(root, 'observe-mount');
+    const admissionProbe = join(root, 'observe-inputs');
     const hostDevice = (await lstat(root, { bigint: true })).dev;
     const signal = AbortSignal.timeout(45_000);
     const ownedImages = new Map<string, string>();
@@ -164,9 +188,14 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           throw new Error('Unexpected fixture mount path.');
         await checkBacking(path);
         if (local !== undefined) await bindMount(path);
+        const wholeDisks = entities.filter(
+          (entry) =>
+            entry['content-hint'] === 'GUID_partition_scheme' &&
+            /^\/dev\/disk\d+$/u.test(entry['dev-entry']),
+        );
         const device =
           local?.['dev-entry'] ??
-          entities.find((entry) => /^\/dev\/disk\d+$/u.test(entry['dev-entry']))?.['dev-entry'];
+          (wholeDisks.length === 1 ? wholeDisks[0]?.['dev-entry'] : undefined);
         if (device === undefined) throw new Error('Could not identify the disposable attachment.');
         hdiutil('detach', device);
       }
@@ -216,6 +245,20 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       const source = join(root, 'observe-mount.c');
       await writeFile(source, mountProbeSource, { mode: 0o600 });
       run('/usr/bin/clang', ['-Wall', '-Wextra', '-Werror', source, '-o', mountProbe]);
+      run('/usr/bin/clang', [
+        '-Wall',
+        '-Wextra',
+        '-Werror',
+        '-O2',
+        fileURLToPath(
+          new URL(
+            '../../../../../../tools/confinement-spike/macos-project-admission.c',
+            import.meta.url,
+          ),
+        ),
+        '-o',
+        admissionProbe,
+      ]);
       git(seed, 'init', '--quiet');
       await writeFile(join(seed, 'input.txt'), fixtureInput);
       git(seed, 'add', '--', 'input.txt');
@@ -235,7 +278,10 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       const created = performance.now();
       await createImage(image);
       const imageCreationMs = performance.now() - created;
-      const imageHandle = await open(image, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const imageHandle = await open(
+        image,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
       try {
         const backing = identity(await imageHandle.stat({ bigint: true }));
         const attaching = performance.now();
@@ -312,9 +358,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           await pin(join(checkout, 'input.txt'), false),
           await pin(join(view, 'input.txt'), false),
         ];
-        const [mountHandle] = pins;
-        if (mountHandle === undefined)
-          throw new Error('The fixture mount descriptor was not pinned.');
+        const [mountHandle, , viewHandle] = pins;
+        if (mountHandle === undefined || viewHandle === undefined)
+          throw new Error('The fixture directories were not pinned.');
         const descriptorMount = () =>
           execFileSync(mountProbe, [], {
             cwd: root,
@@ -331,6 +377,89 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           expect(descriptorMount()).toBe(mountFingerprint);
           await Promise.all(checks.map((check) => check()));
         };
+        const host = await open(
+          home,
+          constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+        );
+        const inspectInputs = (hostFd: number, args: readonly string[]): unknown =>
+          JSON.parse(
+            execFileSync(admissionProbe, args, {
+              cwd: root,
+              env,
+              encoding: 'utf8',
+              timeout: 5_000,
+              maxBuffer: 1024,
+              stdio: ['ignore', 'pipe', 'pipe', mountHandle.fd, hostFd],
+            }),
+          );
+        const admit = (hostFd = host.fd) => admissionResult.parse(inspectInputs(hostFd, []));
+        const refuseAdmission = (reason: string, hostFd?: number) => {
+          try {
+            admit(hostFd);
+          } catch (error) {
+            if (refusesAdmission(error, reason)) return;
+            throw error;
+          }
+          throw new Error(`Expected input admission to refuse with ${reason}.`);
+        };
+        let inputAdmission: z.infer<typeof measuredAdmissionResult> & {
+          firstMs: number;
+          fullCommandP95Ms: number;
+        };
+        try {
+          await assertPreparedView();
+          expect(admit()).toEqual({ entries: 1, bytes: fixtureInput.length });
+          refuseAdmission('filesystem-separation', viewHandle.fd);
+
+          const sourceInputs = join(checkout, 'admission-inputs');
+          const viewInputs = join(view, 'admission-inputs');
+          const modifiedName = 'file-0000';
+          const bytes = Buffer.alloc(4096, 65);
+          await mkdir(sourceInputs);
+          for (let start = 0; start < 5000; start += 64) {
+            await Promise.all(
+              Array.from({ length: Math.min(64, 5000 - start) }, (_, index) =>
+                writeFile(
+                  join(sourceInputs, `file-${String(start + index).padStart(4, '0')}`),
+                  bytes,
+                ),
+              ),
+            );
+          }
+          run('/bin/cp', ['-cR', sourceInputs, viewInputs]);
+          const expected = { entries: 5002, bytes: 5000 * bytes.length + fixtureInput.length };
+          const t0 = performance.now();
+          expect(admit()).toEqual(expected);
+          const firstMs = performance.now() - t0;
+          const warm: number[] = [];
+          for (let index = 0; index < 12; index++) {
+            const start = performance.now();
+            expect(admit()).toEqual(expected);
+            warm.push(performance.now() - start);
+          }
+          const measured = measuredAdmissionResult.parse(inspectInputs(host.fd, ['benchmark']));
+          expect(measured).toMatchObject(expected);
+          inputAdmission = { ...measured, firstMs, fullCommandP95Ms: p95(warm) };
+
+          const ordinaryFile = join(viewInputs, modifiedName);
+          await writeFile(ordinaryFile, Buffer.alloc(bytes.length, 66));
+          refuseAdmission('input-bytes');
+          await writeFile(ordinaryFile, bytes);
+          run('/usr/bin/xattr', ['-w', 'user.relavium-fixture', 'ordinary test', ordinaryFile]);
+          refuseAdmission('metadata-unsupported');
+          run('/usr/bin/xattr', ['-d', 'user.relavium-fixture', ordinaryFile]);
+          await symlink(modifiedName, join(sourceInputs, 'local-alias'));
+          await symlink(modifiedName, join(viewInputs, 'local-alias'));
+          refuseAdmission('input-type');
+          await Promise.all([
+            rm(sourceInputs, { recursive: true }),
+            rm(viewInputs, { recursive: true }),
+          ]);
+          await assertPreparedView();
+          expect(admit()).toEqual({ entries: 1, bytes: fixtureInput.length });
+        } finally {
+          await host.close();
+        }
         const confined = (program: string, args: readonly string[]) =>
           run(
             '/usr/bin/sandbox-exec',
@@ -472,6 +601,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             kernel: release(),
             osBuild: run('/usr/bin/sw_vers', ['-buildVersion']).trim(),
             imageCreationMs,
+            inputAdmission,
             imageAttachMs,
             attachmentRecheckMs,
             privateCommandMs,
