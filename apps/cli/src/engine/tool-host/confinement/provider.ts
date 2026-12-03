@@ -141,9 +141,9 @@ const LINUX_WRAPPERS = [
 ];
 const LINUX_DASH = '/usr/bin/dash';
 const LINUX_DASH_ALIASES = ['/bin/sh', '/usr/bin/sh'];
+const WORKSPACE_METADATA_ROOTS = ['.git', '.relavium'];
 const PROTECTED_ROOTS = [
-  '.git',
-  '.relavium',
+  ...WORKSPACE_METADATA_ROOTS,
   PROJECT_INSTRUCTION_FILE,
   LOCAL_INSTRUCTION_FILE,
   PROJECT_SKILLS_PATH[0],
@@ -186,43 +186,60 @@ const CREDENTIAL_FILES = [
   '.terraformrc',
   '.envrc',
 ];
+const OPERATOR_CREDENTIAL_PATHS = [...CREDENTIAL_DIRECTORIES, ...CREDENTIAL_FILES];
 
 function operatorCredentialPath(home: string, path: string): boolean {
-  return [...CREDENTIAL_DIRECTORIES, ...CREDENTIAL_FILES].some((name) =>
-    isWithinFsRoot(join(home, name), path),
-  );
+  return OPERATOR_CREDENTIAL_PATHS.some((name) => isWithinFsRoot(join(home, name), path));
 }
 
-const denyRead = (name: string) => `(subpath (string-append (param "OPERATOR_HOME") "/${name}"))`;
+function seatbeltWorkspaceOverlapsCredentials(home: string, root: string): boolean {
+  const fold = (value: string): string => value.split('/').map(foldPathComponent).join('/');
+  const foldedRoot = fold(root);
+  return OPERATOR_CREDENTIAL_PATHS.some((name) => {
+    const credentialPath = fold(join(home, name));
+    return isWithinFsRoot(credentialPath, foldedRoot) || isWithinFsRoot(foldedRoot, credentialPath);
+  });
+}
 
 function seatbeltProfile(
   protectedNames: readonly string[],
-  instructionNames: readonly string[],
+  suffixNames: readonly string[],
 ): string {
-  const suffixes = instructionNames.map(
+  const suffixes = suffixNames.map(
     (name) =>
       `(string-append "^" (regex-quote (param "WORKSPACE")) "/(.*/)?" (param "${name}") "(/|$)")`,
   );
   return `
 (version 1)
+(define operator-paths
+  (regex (string-append "^" (regex-quote (param "OPERATOR_HOME"))
+                       "/(" (param "OPERATOR_CREDENTIAL_SUFFIXES") ")(/|$)")))
 (deny default)
-(allow file-read* process-exec* process-fork sysctl-read)
+(allow file-read* process-exec* process-fork)
+(allow sysctl-read
+  (sysctl-name "kern.osrelease" "kern.ostype" "kern.osversion" "kern.osproductversion"
+               "kern.version" "kern.hostname" "kern.boottime" "kern.argmax" "kern.maxfilesperproc")
+  (sysctl-name-regex "^hw[.]"))
 (allow signal (target same-sandbox))
-(deny file-read* ${[...CREDENTIAL_DIRECTORIES, ...CREDENTIAL_FILES].map(denyRead).join(' ')})
+(deny file-read* operator-paths)
 (allow file-write* (subpath (param "WORKSPACE")) (subpath (param "SCRATCH")) (literal "/dev/null"))
+(deny file-link)
+(deny file-write* operator-paths)
 (deny file-write* ${protectedNames.map((name) => `(subpath (param "${name}"))`).join(' ')})
 (deny file-write* (regex ${suffixes.join(' ')}))
 (deny network*)
 `;
 }
 
-function instructionSuffixPattern(suffix: string): string {
+function seatbeltSuffixPattern(suffix: string): string {
   return Array.from(suffix, (character) => {
     if (/^[A-Za-z]$/u.test(character))
       return `[${character.toUpperCase()}${character.toLowerCase()}]`;
     return /[\\^$.*+?()[\]{}|]/u.test(character) ? `\\${character}` : character;
   }).join('');
 }
+
+const OPERATOR_CREDENTIAL_PATTERN = OPERATOR_CREDENTIAL_PATHS.map(seatbeltSuffixPattern).join('|');
 
 /** The fixed Seatbelt helper reports after the profile applies. It closes the side channel before exec. */
 const SEATBELT_STARTED = `printf 'relavium-ready\\n' >&3 || exit 125; exec 3>&-; exec "$@"`;
@@ -507,7 +524,8 @@ function buildLaunch(
   const paths = protectedPaths;
   if (backend.mechanism !== 'seatbelt') throw new Error('Linux publication is unavailable.');
   const protectedNames = paths.map((_, index) => `PROTECTED_${index}`);
-  const instructionNames = instructionSuffixes.map((_, index) => `INSTRUCTION_${index}`);
+  const suffixes = [...new Set([...WORKSPACE_METADATA_ROOTS, ...instructionSuffixes])];
+  const suffixNames = suffixes.map((_, index) => `SUFFIX_${index}`);
   return {
     executable: backend.executable,
     mechanism: backend.mechanism,
@@ -518,16 +536,18 @@ function buildLaunch(
       `SCRATCH=${scratch}`,
       '-D',
       `OPERATOR_HOME=${workspace.home}`,
+      '-D',
+      `OPERATOR_CREDENTIAL_SUFFIXES=${OPERATOR_CREDENTIAL_PATTERN}`,
       ...paths.flatMap((path, index) => [
         '-D',
         `${protectedNames[index]}=${join(workspace.root, path)}`,
       ]),
-      ...instructionSuffixes.flatMap((suffix, index) => [
+      ...suffixes.flatMap((suffix, index) => [
         '-D',
-        `${instructionNames[index]}=${instructionSuffixPattern(suffix)}`,
+        `${suffixNames[index]}=${seatbeltSuffixPattern(suffix)}`,
       ]),
       '-p',
-      seatbeltProfile(protectedNames, instructionNames),
+      seatbeltProfile(protectedNames, suffixNames),
       '/bin/sh',
       '-c',
       SEATBELT_STARTED,
@@ -1471,7 +1491,10 @@ export function createSessionConfinement(
     ]);
     if (root === parse(root).root || isWithinFsRoot(root, home))
       return unavailable('workspace-too-broad');
-    if (process.platform === 'linux' && operatorCredentialPath(home, root))
+    if (
+      (process.platform === 'darwin' && seatbeltWorkspaceOverlapsCredentials(home, root)) ||
+      (process.platform === 'linux' && operatorCredentialPath(home, root))
+    )
       return unavailable('workspace-protection');
     if (process.platform === 'linux' && options.hasExtraFilesystemRoots?.())
       return unavailable('workspace-extra-roots');
@@ -1706,7 +1729,7 @@ export function createSessionConfinement(
           const protects = (path: string): boolean => {
             const folded = foldPath(path);
             return (
-              folded.split('/').some((name) => name === '.git' || name === '.relavium') ||
+              folded.split('/').some((name) => WORKSPACE_METADATA_ROOTS.includes(name)) ||
               fixed.some((name) => folded === name || folded.startsWith(`${name}/`)) ||
               suffixRules.some(
                 (name) =>

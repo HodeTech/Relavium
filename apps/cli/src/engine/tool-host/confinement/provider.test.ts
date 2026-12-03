@@ -444,6 +444,23 @@ describe('session confinement admission', () => {
     },
   );
 
+  it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
+    'refuses a workspace inside an operator credential directory',
+    async () => {
+      const credentialDirectory = process.platform === 'darwin' ? 'gH' : 'gh';
+      const credentialWorkspace = join(home, '.config', credentialDirectory, 'workspace');
+      await mkdir(credentialWorkspace, { recursive: true });
+      provider = createSessionConfinement(
+        { workspace: credentialWorkspace, home },
+        new Set(['seatbelt', 'bubblewrap']),
+      );
+      await expect(provider.detect()).resolves.toEqual({
+        kind: 'unavailable',
+        reason: 'workspace-protection',
+      });
+    },
+  );
+
   it('refuses require before spawning when the backend cannot apply the policy', async () => {
     const marker = join(workspace, 'written');
     const wrap = vi.fn<SessionConfinement['wrap']>(() =>
@@ -687,6 +704,8 @@ describe('session confinement admission', () => {
           '.git/config',
           '.git/hooks/pre-commit',
           '.relavium/project.toml',
+          'nested/.GiT/hooks/pre-commit',
+          'nested/.ReLaViUm/project.toml',
           'AGENTS.md',
           '.agents/skills/fixture/SKILL.md',
         ].map((name) => ({
@@ -796,6 +815,123 @@ describe('session confinement admission', () => {
   );
 
   it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
+    'refuses a Seatbelt workspace containing credentials and admits a sibling project',
+    async () => {
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('PATH', '/usr/bin:/bin');
+      vi.stubEnv('TMPDIR', root);
+      const configurationDir = join(home, '.config');
+      const projectDir = join(configurationDir, 'gh-tools');
+      await mkdir(projectDir, { recursive: true });
+      const overlapping = createSessionConfinement(
+        { workspace: configurationDir, home },
+        new Set(['seatbelt']),
+      );
+      try {
+        await expect(overlapping.detect()).resolves.toEqual({
+          kind: 'unavailable',
+          reason: 'workspace-protection',
+        });
+      } finally {
+        await overlapping.close();
+      }
+      const active = createSessionConfinement(
+        { workspace: projectDir, home },
+        new Set(['seatbelt']),
+      );
+      provider = active;
+      await expect(active.detect()).resolves.toMatchObject({
+        kind: 'active',
+        mechanism: 'seatbelt',
+      });
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
+    'prevents new hard links and starts Seatbelt workloads without a controlling terminal',
+    async () => {
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('PATH', '/usr/bin:/bin');
+      vi.stubEnv('TMPDIR', root);
+      const active = createSessionConfinement({ workspace, home }, new Set(['seatbelt']));
+      provider = active;
+      await expect(active.detect()).resolves.toMatchObject({
+        kind: 'active',
+        mechanism: 'seatbelt',
+      });
+      const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: active });
+      const signal = AbortSignal.timeout(12_000);
+      await writeFile(join(workspace, 'fixture-source.txt'), 'fixture');
+      const link = await host.prepareCommand?.(
+        process.execPath,
+        [
+          '-e',
+          `const fs = require('node:fs');
+           try {
+             fs.linkSync('fixture-source.txt', 'fixture-link.txt');
+             process.stdout.write('linked');
+           } catch (error) {
+             if (!['EACCES', 'EPERM'].includes(error.code)) throw error;
+             process.stdout.write('denied');
+           }`,
+        ],
+        {},
+        { timeoutMs: 3000 },
+        signal,
+      );
+      if (link === undefined) throw new Error('Expected a prepared link fixture.');
+      await expect(link.dispatch(signal, { kind: 'release' })).resolves.toMatchObject({
+        exitCode: 0,
+        stdout: 'linked',
+      });
+      const fixtureLink = join(workspace, 'fixture-link.txt');
+      await expect(readFile(fixtureLink, 'utf8')).resolves.toBe('fixture');
+      await rm(fixtureLink);
+      await expect(link.dispatch(signal, { kind: 'require' })).resolves.toMatchObject({
+        exitCode: 0,
+        stdout: 'denied',
+      });
+      await expect(lstat(fixtureLink)).rejects.toMatchObject({ code: 'ENOENT' });
+
+      const terminalCheck = `const fs = require('node:fs');
+        try {
+          fs.closeSync(fs.openSync('/dev/tty', 'r'));
+          process.stdout.write('terminal opened');
+        } catch (error) {
+          if (!['EACCES', 'EPERM', 'ENXIO', 'ENODEV'].includes(error.code)) throw error;
+          process.stdout.write('terminal unavailable');
+        }`;
+      expect(
+        execFileSync(
+          '/usr/bin/script',
+          ['-q', '/dev/null', process.execPath, '-e', terminalCheck],
+          {
+            cwd: workspace,
+            env: { HOME: home, PATH: '/usr/bin:/bin', TMPDIR: root },
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+            timeout: 3000,
+          },
+        ),
+      ).toContain('terminal opened');
+      const terminal = await host.prepareCommand?.(
+        process.execPath,
+        ['-e', terminalCheck],
+        {},
+        { timeoutMs: 3000 },
+        signal,
+      );
+      if (terminal === undefined) throw new Error('Expected a prepared terminal fixture.');
+      await expect(terminal.dispatch(signal, { kind: 'require' })).resolves.toMatchObject({
+        exitCode: 0,
+        stdout: 'terminal unavailable',
+      });
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_CONFINEMENT_EVIDENCE'] !== '1')(
     'reaps a real Seatbelt process group on timeout and cancellation',
     async () => {
       vi.stubEnv('HOME', home);
@@ -810,6 +946,14 @@ describe('session confinement admission', () => {
       const host = createNodeProcessCapability({ workspaceDir: workspace, confinement: active });
       for (const stop of ['timeout', 'abort'] as const) {
         const marker = join(workspace, `child-${stop}`);
+        const leaf = `process.on('SIGTERM', () => {});
+          require('node:fs').writeFileSync(process.argv[1] + '-leaf', String(process.pid));
+          setTimeout(() => {}, 8000);`;
+        const worker = `const { spawn } = require('node:child_process');
+          require('node:fs').writeFileSync(process.argv[1], String(process.pid));
+          const child = spawn(process.execPath, ['-e', ${JSON.stringify(leaf)}, process.argv[1]], { stdio: 'ignore' });
+          child.on('exit', () => process.exit(0));
+          setTimeout(() => {}, 8000);`;
         const controller = new AbortController();
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]);
         const command = await host.prepareCommand?.(
@@ -817,10 +961,7 @@ describe('session confinement admission', () => {
           [
             '-e',
             `const { spawn } = require('node:child_process');
-             const program = ${JSON.stringify(
-               "require('node:fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 8000);",
-             )};
-             const child = spawn(process.execPath, ['-e', program, process.argv[1]], { stdio: 'ignore' });
+             const child = spawn(process.execPath, ['-e', ${JSON.stringify(worker)}, process.argv[1]], { stdio: 'ignore' });
              child.on('exit', () => process.exit(0));
              setTimeout(() => {}, 8000);`,
             marker,
@@ -835,15 +976,18 @@ describe('session confinement admission', () => {
           (error: unknown) => ({ error }),
         );
         try {
-          const pid = await vi.waitFor(
+          const pids = await vi.waitFor(
             async () => {
-              const value = Number(await readFile(marker, 'utf8'));
-              expect(Number.isSafeInteger(value) && value > 0).toBe(true);
-              return value;
+              const values = (
+                await Promise.all([readFile(marker, 'utf8'), readFile(`${marker}-leaf`, 'utf8')])
+              ).map(Number);
+              expect(values.every((pid) => Number.isSafeInteger(pid) && pid > 0)).toBe(true);
+              expect(new Set(values).size).toBe(2);
+              return values;
             },
             { timeout: 2500 },
           );
-          expect(() => process.kill(pid, 0)).not.toThrow();
+          for (const pid of pids) expect(() => process.kill(pid, 0)).not.toThrow();
           if (stop === 'abort') controller.abort();
           const outcome = await completion;
           expect(outcome).toHaveProperty(
@@ -852,13 +996,15 @@ describe('session confinement admission', () => {
           );
           await vi.waitFor(
             () => {
-              try {
-                process.kill(pid, 0);
-              } catch (error) {
-                expect(error).toMatchObject({ code: 'ESRCH' });
-                return;
+              for (const pid of pids) {
+                try {
+                  process.kill(pid, 0);
+                } catch (error) {
+                  expect(error).toMatchObject({ code: 'ESRCH' });
+                  continue;
+                }
+                throw new Error('A fixture descendant is still running.');
               }
-              throw new Error('The fixture descendant is still running.');
             },
             { timeout: 1000 },
           );
