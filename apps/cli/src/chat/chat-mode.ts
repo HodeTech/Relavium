@@ -902,7 +902,7 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       classification: argv === undefined ? undefined : commandClassification(request, argv, deps),
     };
     let decision = await modeDecision(request, deps, trace, argv, signal, live);
-    // Deciding a call can take a while (a command's grants, its confinement and its availability are looked up first). An approval `auto` gave
+    // Deciding a call can take a while (a command's confinement and its availability are looked up first). An approval `auto` gave
     // without showing a card (a pass, or a session-approved command) is therefore confirmed against the record once more: withdrawn meanwhile, the
     // call is decided again as `ask`. An answer a person gave at a card is theirs and stands.
     if (

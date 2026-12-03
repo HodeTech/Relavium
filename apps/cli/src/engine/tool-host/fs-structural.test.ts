@@ -165,6 +165,26 @@ describe('checked structural file tools', () => {
     }
   });
 
+  it('reports a revert of two changes as one change', async () => {
+    const { session, workspace, prepare, undoWorkspace } = await fixture();
+    const release = session.bind(undoWorkspace);
+    try {
+      for (const path of ['first', 'second']) {
+        const create = await prepare({ kind: 'mkdir', path });
+        await create.execute();
+        await create.release();
+      }
+      const plan = await session.preview(1);
+      const mutated = vi.fn<() => void>();
+      expect(await session.revert(plan, mutated)).toMatchObject({ deleted: 2 });
+      expect(existsSync(join(workspace, 'first'))).toBe(false);
+      expect(existsSync(join(workspace, 'second'))).toBe(false);
+      expect(mutated, 'two undone entries, one report').toHaveBeenCalledOnce();
+    } finally {
+      await release();
+    }
+  });
+
   it('keeps a file when the final Undo host preflight refuses, and reports no change', async () => {
     const { session, workspace, prepare, undoWorkspace } = await fixture();
     const release = session.bind(undoWorkspace);

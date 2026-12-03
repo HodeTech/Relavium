@@ -1219,7 +1219,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         repetition: 'single',
         negated: false,
         required: false,
-        description: 'delete every remembered command and the key, for every project',
+        description: 'delete every remembered command, for every project, and its key',
         conflicts: [],
       },
     ],

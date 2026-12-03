@@ -78,11 +78,16 @@ function unavailable(reason: CommandGrantUnavailable | 'full', homeDir: string):
         `The remembered-command file ${stripTerminalControls(commandGrantsPath(homeDir))} could not be read, so nothing in it is listed. Its entries have no effect any more; \`relavium permissions revoke --all\` removes it.`,
       );
     case 'unwritable':
-      return new CliError(
-        'storage_unavailable',
-        'The remembered-command file cannot be changed here (it is a link, has several names or is not writable). Its entries have no effect any more; remove it by hand.',
-      );
+      // The code keeps its fixed text (the policy replaces any message), so the way out is said on stderr by `explainUnwritable`.
+      return new CliError('storage_unavailable', '');
   }
+}
+
+/** What the fixed storage text cannot say: a directory, a link or a read-only file at the path is the person's to remove. */
+function explainUnwritable(deps: PermissionsDeps): void {
+  deps.io.writeErr(
+    'The remembered-command file cannot be changed here (it is a directory, a link, has several names or is not writable). Its entries have no effect any more; remove it by hand.\n',
+  );
 }
 
 /** Output that cannot be delivered is its own failure, never a report of success. */
@@ -136,7 +141,7 @@ export function permissionsListCommand(deps: PermissionsDeps): ExitCode {
     deps,
     `Remembered commands for this project (${listed.grants.length}):\n${lines.join('')}` +
       'They have no effect any more: no command runs unasked because of them. They are listed only so you can delete them.\n' +
-      'Revoke one with `relavium permissions revoke <number>`, or delete all of them, and the key, with `relavium permissions revoke --all`.\n',
+      'Revoke one with `relavium permissions revoke <number>`, or delete all of them with `relavium permissions revoke --all`.\n',
   );
   return EXIT_CODES.success;
 }
@@ -149,26 +154,35 @@ export function permissionsRevokeCommand(
   return args.all ? revokeAll(deps) : revokeOne(args, deps);
 }
 
-/** What `revoke --all` says, in the words of what it did: the key is named as removed only when the keychain took the deletion. */
-function revokeAllText(removed: boolean, keyRemoved: boolean): string {
+/** What `revoke --all` says, in the words of what it did: the key is named as removed only when the keychain held one and deleted it. */
+function revokeAllText(removed: boolean, key: 'removed' | 'absent' | 'kept'): string {
   if (!removed) return 'There were no remembered commands to remove.\n';
-  const tail = 'They had no effect any more; this only deletes what was on disk.\n';
-  return keyRemoved
-    ? `Removed every remembered command, for every project, and the key that verified them. ${tail}`
-    : `Removed every remembered command, for every project. The key that verified them could not be removed from the OS keychain, which is harmless without the file. ${tail}`;
+  const tail = 'They have no effect any more; this only deletes what is on disk.\n';
+  const head = 'Removed every remembered command, for every project';
+  switch (key) {
+    case 'removed':
+      return `${head}, and the key that verified them. ${tail}`;
+    case 'absent':
+      return `${head}. ${tail}`;
+    case 'kept':
+      return `${head}. The key that verified them could not be removed from the OS keychain, which is harmless without the file. ${tail}`;
+  }
 }
 
-/** `revoke --all`: delete every remembered command, for every project, with the key. */
+/** `revoke --all`: delete every remembered command, for every project, and the key when the keychain takes the deletion. */
 function revokeAll(deps: PermissionsDeps): ExitCode {
   // The recovery needs no project root and no readable file. It also forgets the digest key (best effort: a locked keychain is
   // ignored), so an older copy of the file restored later stops validating.
   const homeDir = homeOf(deps);
   const removed = removeCommandGrantsFile(homeDir, deps.keychain ?? createOsKeychainStore());
-  if (!removed.ok) throw unavailable(removed.reason, homeDir);
+  if (!removed.ok) {
+    explainUnwritable(deps);
+    throw unavailable(removed.reason, homeDir);
+  }
   if (deps.global.json) {
     writeRecords(deps, [{ action: 'revoke-all', removed: removed.removed }]);
   } else {
-    write(deps, revokeAllText(removed.removed, removed.keyRemoved));
+    write(deps, revokeAllText(removed.removed, removed.key));
   }
   return EXIT_CODES.success;
 }
@@ -190,6 +204,7 @@ function revokeOne(args: PermissionsRevokeArgs, deps: PermissionsDeps): ExitCode
         'There is no remembered command with that number. `relavium permissions list` shows the numbers.',
       );
     }
+    if (revoked.reason === 'unwritable') explainUnwritable(deps);
     throw unavailable(revoked.reason, homeDir);
   }
   if (deps.global.json) {
@@ -205,7 +220,7 @@ function revokeOne(args: PermissionsRevokeArgs, deps: PermissionsDeps): ExitCode
   } else {
     write(
       deps,
-      `Revoked remembered command ${args.index}: ${sanitizeInline(revoked.program)}, ${revoked.args} ${revoked.args === 1 ? 'argument' : 'arguments'}. It had no effect any more; the entry is now marked deleted. The numbers have changed: \`relavium permissions list\` shows them.\n`,
+      `Revoked remembered command ${args.index}: ${sanitizeInline(revoked.program)}, ${revoked.args} ${revoked.args === 1 ? 'argument' : 'arguments'}. It has no effect any more; the entry is now marked deleted. The numbers have changed: \`relavium permissions list\` shows them.\n`,
     );
   }
   return EXIT_CODES.success;

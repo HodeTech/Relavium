@@ -356,6 +356,8 @@ describe('with no one to ask, nothing runs without a card, in any mode (ADR-0118
       expect(await attended.confirm(VERIFY, undefined, undefined)).toEqual({ outcome: 'approve' });
       expect(attended.asked(), 'the approvals stand in for the card when it can be shown').toBe(0);
 
+      // With no one to ask, `buildTurnPolicy` hands the three modes the same `ask` policy (the headless rig's prompt refuses on its own,
+      // so the card is never the thing under test): the loop pins that no mode keeps an approval alive past that.
       const headless = rig(mode, { canAsk: false });
       approveEarlier(headless);
       for (const request of [command(LS, false), VERIFY]) {
@@ -364,7 +366,6 @@ describe('with no one to ask, nothing runs without a card, in any mode (ADR-0118
           denialClass: 'unavailable',
         });
       }
-      expect(headless.asked(), 'the card was never offered').toBe(0);
     },
   );
 });

@@ -36,7 +36,7 @@ function workRoot(root: string, cwd: string, via: WorkRoot['via']): WorkRoot {
   return { root, cwd, via, key };
 }
 
-/** Instructions, Notes and skills share this root. Command grants keep their existing root. */
+/** Instructions, Notes and skills share this root. The retired command grants' housekeeping keeps its own root (`projectStateRoot`). */
 export function resolveWorkRoot(cwd: string, home: string): WorkRoot {
   const requested = resolve(cwd);
   const start = canonicalProjectPath(requested);

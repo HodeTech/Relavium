@@ -107,6 +107,16 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     expect(command?.rejectHint).toBe('Open /permissions and press [d] on a row to withdraw it.');
   });
 
+  it('/permissions says what each surface shows: the Home the repository’s allowlist (nothing is approved there), a chat what it approved', () => {
+    expect(placementOf('permissions', 'home')?.description).toBe(
+      'The repository’s command allowlist; approvals live in a chat.',
+    );
+    for (const surface of ['standalone-chat', 'home-chat'] as const)
+      expect(placementOf('permissions', surface)?.description, surface).toBe(
+        'See what this session approved and the recent decisions; [d] withdraws an approval.',
+      );
+  });
+
   it('/agent takes no argument and is a chat command: one capability, in the chat palette and /help, not in the bare Home’s palette (ADR-0140 §3)', async () => {
     const spy = spyContext();
     const command = REPL_COMMANDS_BY_NAME.get('agent');

@@ -41,7 +41,10 @@ import { SEEDED_AT as AT, grantLine } from './command-grants.test-support.js';
 class FakeKeychain implements KeychainStore {
   readonly entries = new Map<string, string>();
   failure: 'none' | 'throws' = 'none';
+  /** How many times the key was asked for, whether or not the keychain answered. */
+  reads = 0;
   get(account: string): string | null {
+    this.reads += 1;
     if (this.failure === 'throws') throw new KeychainUnavailableError('locked');
     return this.entries.get(account) ?? null;
   }
@@ -339,6 +342,7 @@ describe('revoking', () => {
       'no file: nothing to name, and a locked keychain (a headless machine) is not an error',
     ).toEqual({ ok: false, reason: 'no-such-grant' });
     expect(store().list(), 'and nothing to list').toEqual({ ok: true, grants: [] });
+    expect(keychain.reads, 'neither answer touched the keychain').toBe(0);
     keychain.failure = 'none';
     expect(store().revoke(1)).toEqual({ ok: false, reason: 'no-such-grant' });
     expect(keychain.entries.size, 'a revoke never generates the key').toBe(0);
@@ -406,13 +410,17 @@ describe('revokeAll', () => {
     appendFileSync(file(), '\nnot json\n');
     const grants = store();
     expect(grants.list().ok).toBe(false);
-    expect(grants.revokeAll()).toEqual({ ok: true, removed: true, keyRemoved: true });
+    expect(grants.revokeAll()).toEqual({ ok: true, removed: true, key: 'removed' });
     expect(existsSync(file())).toBe(false);
     expect(
       keychain.entries.has(COMMAND_GRANTS_KEY_ACCOUNT),
       'the store’s own revokeAll forgets the key too',
     ).toBe(false);
-    expect(grants.revokeAll()).toEqual({ ok: true, removed: false, keyRemoved: true });
+    expect(grants.revokeAll(), 'the second time there is no key to delete').toEqual({
+      ok: true,
+      removed: false,
+      key: 'absent',
+    });
     expect(grants.list()).toEqual({ ok: true, grants: [] });
   });
 
@@ -497,7 +505,7 @@ describe('the bounds (ADR-0118 §2), kept for reading', () => {
       listed.ok && listed.grants,
       'the grant is still readable; --all is the recovery',
     ).toHaveLength(1);
-    expect(removeCommandGrantsFile(home)).toEqual({ ok: true, removed: true, keyRemoved: false });
+    expect(removeCommandGrantsFile(home)).toEqual({ ok: true, removed: true, key: 'kept' });
   });
 
   it('a revoke needs room for its tombstone bytes: a file within 256 bytes of the size bound refuses it', () => {
@@ -599,7 +607,7 @@ describe('the file protocol', () => {
     expect(grants.revoke(1)).toEqual({ ok: false, reason: 'unreadable' });
     expect(readFileSync(target, 'utf8'), 'nothing was written through the link').toBe('');
     // The recovery removes the link itself and leaves what it pointed at.
-    expect(removeCommandGrantsFile(home)).toEqual({ ok: true, removed: true, keyRemoved: false });
+    expect(removeCommandGrantsFile(home)).toEqual({ ok: true, removed: true, key: 'kept' });
     expect(existsSync(target)).toBe(true);
     expect(() => lstatSync(file())).toThrow();
   });
@@ -793,7 +801,7 @@ describe('revoke --all forgets the key, so a restored older copy stops validatin
     expect(removeCommandGrantsFile(home, keychain)).toEqual({
       ok: true,
       removed: true,
-      keyRemoved: true,
+      key: 'removed',
     });
     expect(keychain.entries.has(COMMAND_GRANTS_KEY_ACCOUNT)).toBe(false);
     writeFile(backup.toString('utf8')); // the dotfile sync / backup restore
@@ -813,7 +821,7 @@ describe('revoke --all forgets the key, so a restored older copy stops validatin
     expect(removeCommandGrantsFile(home, keychain), 'the key is NOT reported removed').toEqual({
       ok: true,
       removed: true,
-      keyRemoved: false,
+      key: 'kept',
     });
     expect(existsSync(file())).toBe(false);
     expect(
@@ -828,7 +836,7 @@ describe('revoke --all forgets the key, so a restored older copy stops validatin
     expect(removeCommandGrantsFile(home, keychain)).toEqual({
       ok: true,
       removed: false,
-      keyRemoved: false,
+      key: 'kept',
     });
     expect(keychain.entries.has(COMMAND_GRANTS_KEY_ACCOUNT)).toBe(true);
   });
@@ -836,7 +844,7 @@ describe('revoke --all forgets the key, so a restored older copy stops validatin
   it('the store’s own revokeAll with a locked keychain removes the file and leaves the key', () => {
     seed(NPM_TEST());
     keychain.failure = 'throws';
-    expect(store().revokeAll()).toEqual({ ok: true, removed: true, keyRemoved: false });
+    expect(store().revokeAll()).toEqual({ ok: true, removed: true, key: 'kept' });
     expect(existsSync(file())).toBe(false);
     expect(keychain.entries.has(COMMAND_GRANTS_KEY_ACCOUNT)).toBe(true);
   });
@@ -853,14 +861,24 @@ describe('revoke --all forgets the key, so a restored older copy stops validatin
     expect(removeCommandGrantsFile(home, keychain)).toEqual({
       ok: true,
       removed: false,
-      keyRemoved: true,
+      key: 'removed',
     });
     expect(keychain.entries.size).toBe(0);
   });
 
+  it('says there was no key to delete when the keychain held none (a reset keychain, a file from another machine)', () => {
+    writeFile(`\n${NPM_TEST()}\n`);
+    expect(keychain.entries.size).toBe(0);
+    expect(removeCommandGrantsFile(home, keychain)).toEqual({
+      ok: true,
+      removed: true,
+      key: 'absent',
+    });
+  });
+
   it('leaves the key alone when no keychain is given (a caller with none to reach)', () => {
     seed(NPM_TEST());
-    expect(removeCommandGrantsFile(home)).toEqual({ ok: true, removed: true, keyRemoved: false });
+    expect(removeCommandGrantsFile(home)).toEqual({ ok: true, removed: true, key: 'kept' });
     expect(keychain.entries.has(COMMAND_GRANTS_KEY_ACCOUNT)).toBe(true);
   });
 
@@ -871,16 +889,22 @@ describe('revoke --all forgets the key, so a restored older copy stops validatin
 
     it('clears the write marks, their claim and a crashed temporary, and nothing else in the folder', () => {
       seed(NPM_TEST());
-      for (const name of [...legacy, crashed, 'history-note.json', '.command-write-marks.keep'])
-        writeFileSync(join(folder(), name), '{}');
+      // Other writers keep live temporaries in this very folder (the config writer's `config.toml.<id>.tmp`, an owned-state
+      // writer's `.<name>.<id>.tmp`): only the marks file's own crashed temporary may go.
+      const stays = [
+        'history-note.json',
+        '.command-write-marks.keep',
+        '.command-write-marks.json.bak',
+        '.command-write.json.1234.tmp',
+        'config.toml.1234.tmp',
+        '.some-other-state.1234.tmp',
+      ];
+      for (const name of [...legacy, crashed, ...stays]) writeFileSync(join(folder(), name), '{}');
       expect(removeCommandGrantsFile(home, keychain)).toMatchObject({ ok: true, removed: true });
       for (const name of [...legacy, crashed])
         expect(existsSync(join(folder(), name)), `${name} is gone`).toBe(false);
-      expect(existsSync(join(folder(), 'history-note.json')), 'an unrelated file stays').toBe(true);
-      expect(
-        existsSync(join(folder(), '.command-write-marks.keep')),
-        'a name that is not a crashed temporary stays',
-      ).toBe(true);
+      for (const name of stays)
+        expect(existsSync(join(folder(), name)), `${name} is not ours to remove`).toBe(true);
     });
 
     it('clears them even when there is no grants file, without saying a grants file was removed', () => {

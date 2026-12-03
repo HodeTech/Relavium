@@ -154,10 +154,11 @@ export type RevokeResult =
 
 /**
  * `removed: false` means there was no file to remove; a file that could not be removed is a failure, never "nothing to remove".
- * `keyRemoved` is whether the digest key was deleted from the keychain: a keychain that cannot be reached leaves it, which is harmless.
+ * `key` is what became of the digest key: `removed` (the keychain deleted it), `absent` (there was none to delete: a reset keychain, or a
+ * file from another machine) or `kept` (the keychain could not be reached, or none was given), which is harmless without the file.
  */
 export type RevokeAllResult =
-  | { readonly ok: true; readonly removed: boolean; readonly keyRemoved: boolean }
+  | { readonly ok: true; readonly removed: boolean; readonly key: 'removed' | 'absent' | 'kept' }
   | { readonly ok: false; readonly reason: 'unwritable' };
 
 /** The housekeeping store for ONE project root. */
@@ -400,7 +401,7 @@ function removeLegacyWriteMarks(folder: string): void {
 /**
  * Remove the whole file, for every project, and (best effort) the digest key: the recovery that needs no project root and no
  * readable file. Deleting the key is what makes a restored older copy of the file stop validating, and it clears an unusable
- * keychain entry; a keychain that cannot be reached is ignored (`keyRemoved: false` says so), because the file is gone either way.
+ * keychain entry; a keychain that cannot be reached is ignored (`key: 'kept'` says so), because the file is gone either way.
  * A file that cannot be removed is a failure, never "nothing to remove" (and then the key is kept, so the grants still verify).
  * An unlink removes a symlink itself, not what it points at.
  */
@@ -419,16 +420,14 @@ export function removeCommandGrantsFile(
     }
   }
   removeLegacyWriteMarks(dirname(path));
-  let keyRemoved = false;
+  let key: 'removed' | 'absent' | 'kept' = 'kept';
   try {
-    if (keychain !== undefined) {
-      keychain.delete(COMMAND_GRANTS_KEY_ACCOUNT);
-      keyRemoved = true;
-    }
+    if (keychain !== undefined)
+      key = keychain.delete(COMMAND_GRANTS_KEY_ACCOUNT) ? 'removed' : 'absent';
   } catch {
     // A locked key is harmless once the file is gone.
   }
-  return { ok: true, removed, keyRemoved };
+  return { ok: true, removed, key };
 }
 
 /** One line of the grants file, classified: a revocation, a grant whose MAC verifies, a record this key did not make, or a line that is neither. */

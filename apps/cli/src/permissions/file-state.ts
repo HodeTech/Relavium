@@ -38,13 +38,7 @@ export type RegularFileRead =
       readonly privateFile: boolean;
     }
   | { readonly kind: 'absent' }
-  | {
-      readonly kind: 'refused';
-      /** Why, in words a notice can finish ("it is a symbolic link"). */
-      readonly why: string;
-      /** The refusal is one `revoke --all` cannot clear (a directory in the way): the notice says to remove it by hand. */
-      readonly byHand: boolean;
-    };
+  | { readonly kind: 'refused' };
 
 /**
  * Read the file as a regular file only. An `lstat` refuses a symlink on every platform; the open then does not follow one and
@@ -59,9 +53,9 @@ export function readRegularFile(
 ): RegularFileRead {
   const seen = statState(path);
   if (seen === undefined) return { kind: 'absent' };
-  if (seen === 'error') return { kind: 'refused', why: 'it cannot be inspected', byHand: false };
+  if (seen === 'error') return { kind: 'refused' };
   if (seen.isSymbolicLink()) {
-    return { kind: 'refused', why: 'it is a symbolic link', byHand: false };
+    return { kind: 'refused' };
   }
   let fd: number | undefined;
   try {
@@ -70,12 +64,12 @@ export function readRegularFile(
       constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
     );
     const info = fstatSync(fd);
-    if (info.isDirectory()) return { kind: 'refused', why: 'it is a directory', byHand: true };
+    if (info.isDirectory()) return { kind: 'refused' };
     if (!info.isFile()) {
-      return { kind: 'refused', why: 'it is not a regular file', byHand: false };
+      return { kind: 'refused' };
     }
     if (info.size > bound) {
-      return { kind: 'refused', why: 'it is larger than the size bound', byHand: false };
+      return { kind: 'refused' };
     }
     checkFile?.(fd, path);
     const buffer = Buffer.alloc(info.size);
@@ -95,7 +89,7 @@ export function readRegularFile(
         (uid === undefined || (info.uid === uid && (info.mode & 0o777) === FILE_MODE)),
     };
   } catch {
-    return { kind: 'refused', why: 'it cannot be read', byHand: false };
+    return { kind: 'refused' };
   } finally {
     if (fd !== undefined) closeSync(fd);
   }

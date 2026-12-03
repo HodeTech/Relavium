@@ -906,7 +906,11 @@ the live tables; retire *What `auto` can still get wrong* and the Remember secti
 [database-schema.md](../../../reference/shared-core/database-schema.md) (the `reviewer` writer and rules),
 [surface-language.md](../../../reference/cli/surface-language.md) (the `Risks` step and the notices),
 [settings.md](../../../reference/cli/settings.md) (the two rows, the action-only row kind and the section they join),
-[home.md](../../../reference/cli/home.md) (the Home's `/mode` `Enter` on `auto`),
+[home.md](../../../reference/cli/home.md) (the Home's `/mode` `Enter` on `auto`; the `/permissions` section, which still describes Remember and a withdrawable list),
+[windows-interrupt-evidence.md](../../../runbooks/windows-interrupt-evidence.md) (the Status line and rows 13, 16 and 43 still name `Ctrl+O`, "Remember two commands" and the Home's withdrawable list: rewrite them for the session answer and the empty Home `/permissions`, or the owed real-terminal evidence cannot be produced),
+[keychain-and-secrets.md](../../../reference/desktop/keychain-and-secrets.md) (the command-grants key, now housekeeping only),
+[instruction-files.md](../../../reference/cli/instruction-files.md) (a dangling `commandGrantRoot` sentence; the root is `projectStateRoot` now),
+the README tour image (`assets/readme/src/frames/home-tour.json` and the rendered GIF still show the palette row "Remembered commands for this project; [d] withdraws one."; rebuild with `assets/readme/src/build.mjs`),
 [security-review.md](../../../standards/security-review.md) (the `auto` contract, the stops, the
 acceptance, S16 restated), the glossary (`auto`, hard stop, reviewer, Remember), and the dated
 acceptance notes on the ADRs ADR-0174 amends (0154, 0130, 0118, 0138, 0160, 0117, 0155, 0116, 0148,

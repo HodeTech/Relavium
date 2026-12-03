@@ -656,7 +656,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
   {
     name: 'permissions',
     label: 'Permissions',
-    // `read`: opening it changes nothing; a withdrawal is a keypress inside it (the chat's popup, the Home's tab), never a typed argument.
+    // `read`: opening it changes nothing; a withdrawal is a keypress inside the chat's popup, never a typed argument.
     effect: 'read',
     rejectHint: `Open /permissions and press ${keyToken('d')} on a row to withdraw it.`,
     run: (ctx) => ctx.managePermissions(),
@@ -665,7 +665,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       home: {
         group: 'setup',
         rank: 40,
-        description: 'The repository’s command allowlist; nothing is approved outside a chat.',
+        description: 'The repository’s command allowlist; approvals live in a chat.',
         surface: 'popup',
       },
       ...inChats({

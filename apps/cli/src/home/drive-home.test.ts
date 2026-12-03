@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
@@ -3317,7 +3317,7 @@ workflow:
       return props.popups;
     };
 
-    it('opens without any selectable row: nothing is approved outside a chat, and no store is read', async () => {
+    it('opens without any selectable row: nothing is approved outside a chat', async () => {
       let captured: RootAppProps | undefined;
       const { deps } = makeDeps((p) => (captured = p));
       const drivePromise = driveHome({ ...deps, openPermissions: true });
@@ -3339,6 +3339,56 @@ workflow:
         0,
       );
       popups.input('', { escape: true });
+      expect(await drivePromise).toBe(EXIT_CODES.success);
+    });
+
+    it('lists the project’s own allowlist, read again from disk every time the popup opens', async () => {
+      // The wired-but-dead field once more: a port that listed nothing (or the list it read at startup) would still pass every
+      // test that only reads the fixed sentence. The project's `[chat]` allowlist is the one thing this popup exists to show.
+      const configFile = join(cwd, '.relavium', 'project.toml');
+      mkdirSync(dirname(configFile), { recursive: true });
+      writeFileSync(
+        configFile,
+        '[chat]\nallowed_commands = ["npm test", "npm run lint", "node --version"]\nallowed_command_globs = ["git log *", "make *"]\n',
+      );
+      let captured: RootAppProps | undefined;
+      const { deps } = makeDeps((p) => (captured = p));
+      const drivePromise = driveHome(deps);
+      const props = captured;
+      if (props === undefined) throw new Error('the injected render was never invoked');
+      const popups = hostOf(props);
+      const shown = (): string => {
+        const frame = popups.getSnapshot().frame;
+        const content = frame?.steps[frame.stepIndex]?.content;
+        return content?.kind === 'report' ? content.lines.join('\n') : '';
+      };
+      type(props, '/permissions');
+      props.controller.handleKey('', ENTER);
+      await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('permissions'), {
+        timeout: WAIT_MS,
+      });
+      expect(shown()).toContain('npm test');
+      // The two lists are told apart by their counts (3 and 2 here, so a swap shows); the rows show the commands first.
+      expect(shown()).toContain('(3 commands, 2 patterns)');
+      popups.input('', { escape: true });
+      expect(popups.getSnapshot().open).toBe(false);
+
+      // Another terminal edits the repository's config while this Home stays open: the next open lists the new entries, not the old.
+      writeFileSync(
+        configFile,
+        '[chat]\nallowed_commands = ["cargo test", "cargo build"]\nallowed_command_globs = ["ls *", "cat *", "pwd *"]\n',
+      );
+      type(props, '/permissions');
+      props.controller.handleKey('', ENTER);
+      await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('permissions'), {
+        timeout: WAIT_MS,
+      });
+      expect(shown()).toContain('cargo test');
+      expect(shown()).toContain('(2 commands, 3 patterns)');
+      expect(shown()).not.toContain('npm test');
+      popups.input('', { escape: true });
+      props.controller.handleKey('c', CTRL_C);
+      props.controller.handleKey('c', CTRL_C);
       expect(await drivePromise).toBe(EXIT_CODES.success);
     });
 

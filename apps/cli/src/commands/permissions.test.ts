@@ -2,6 +2,7 @@ import {
   appendFileSync,
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -15,12 +16,13 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  COMMAND_GRANT_LIMITS,
   COMMAND_GRANTS_KEY_ACCOUNT,
   canonicalRoot,
   commandGrantsPath,
 } from '../permissions/command-grants.js';
 import { grantLine } from '../permissions/command-grants.test-support.js';
-import { CliError } from '../process/cli-error.js';
+import { CliError, projectCliError } from '../process/cli-error.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
@@ -40,7 +42,10 @@ import { buildPermissionsRevokeArgs } from './permissions-input.js';
 class FakeKeychain implements KeychainStore {
   readonly entries = new Map<string, string>();
   locked = false;
+  /** How many times the key was asked for, whether or not the keychain answered. */
+  reads = 0;
   get(account: string): string | null {
+    this.reads += 1;
     if (this.locked) throw new KeychainUnavailableError('locked');
     return this.entries.get(account) ?? null;
   }
@@ -143,6 +148,7 @@ describe('relavium permissions list', () => {
       revoke.message,
       'a revoke with no file is "no such number", not "unlock the keychain"',
     ).toContain('There is no remembered command with that number');
+    expect(keychain.reads, 'neither the list nor the revoke asked the keychain').toBe(0);
   });
 
   it('lists this project’s entries by number, program name, argument count and date, says they have no effect, and says nothing else', () => {
@@ -157,7 +163,7 @@ describe('relavium permissions list', () => {
         '  2. git  (2 arguments)  remembered 2026-11-19T12:00:00.000Z\n' +
         '  3. git  (0 arguments)  remembered 2026-11-19T12:00:00.000Z\n' +
         'They have no effect any more: no command runs unasked because of them. They are listed only so you can delete them.\n' +
-        'Revoke one with `relavium permissions revoke <number>`, or delete all of them, and the key, with `relavium permissions revoke --all`.\n',
+        'Revoke one with `relavium permissions revoke <number>`, or delete all of them with `relavium permissions revoke --all`.\n',
     );
   });
 
@@ -301,6 +307,55 @@ describe('relavium permissions list', () => {
   });
 });
 
+describe('what a refused revoke says (the words a person reads, after the CLI error policy)', () => {
+  const shown = (error: CliError): string => projectCliError(error)?.message ?? '';
+
+  it('a file at its line bound says the entries have no effect and that --all removes it', () => {
+    remembered(project, ['npm', 'test']);
+    appendFileSync(
+      file(),
+      Array.from({ length: COMMAND_GRANT_LIMITS.lines - 1 }, (_, at) =>
+        JSON.stringify({ v: 1, revoked: `filler-${String(at)}`, at: REMEMBERED_AT }),
+      ).join('\n') + '\n',
+    );
+    const failure = refusal(() => permissionsRevokeCommand({ all: false, index: 1 }, deps().deps));
+    expect(shown(failure)).toContain('no effect any more');
+    expect(shown(failure)).toContain('revoke --all');
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'a file that cannot be changed (a hard link) keeps its storage code and exit, and stderr says it is the person’s to remove',
+    () => {
+      remembered(project, ['npm', 'test']);
+      linkSync(file(), join(home, 'second-name'));
+      const run = deps();
+      const failure = refusal(() => permissionsRevokeCommand({ all: false, index: 1 }, run.deps));
+      expect(failure.code).toBe('storage_unavailable');
+      expect(failure.exitCode).toBe(EXIT_CODES.workflowFailed);
+      expect(run.err()).toContain('remove it by hand');
+      expect(run.err()).toContain('no effect any more');
+    },
+  );
+
+  it('--all with a directory at the path says the same on stderr', () => {
+    mkdirSync(file(), { recursive: true });
+    const run = deps();
+    const failure = refusal(() => permissionsRevokeCommand({ all: true }, run.deps));
+    expect(failure.code).toBe('storage_unavailable');
+    expect(run.err()).toContain('remove it by hand');
+  });
+
+  it('--all with a file and no key in the keychain does not claim the key was removed', () => {
+    remembered(project, ['npm', 'test']);
+    keychain.entries.clear();
+    const run = deps();
+    expect(permissionsRevokeCommand({ all: true }, run.deps)).toBe(EXIT_CODES.success);
+    expect(run.out()).toBe(
+      'Removed every remembered command, for every project. They have no effect any more; this only deletes what is on disk.\n',
+    );
+  });
+});
+
 describe('relavium permissions revoke', () => {
   /** What `permissions list` prints for this project, so a test can see what a revoke left. */
   function listing(cwd = project): string {
@@ -309,13 +364,13 @@ describe('relavium permissions revoke', () => {
     return run.out();
   }
 
-  it('revokes the numbered entry, says it had no effect, leaves the others, and the numbers close up', () => {
+  it('revokes the numbered entry, says it has no effect, leaves the others, and the numbers close up', () => {
     remembered(project, ['npm', 'test']);
     remembered(project, ['git', 'status']);
     const run = deps();
     expect(permissionsRevokeCommand({ all: false, index: 1 }, run.deps)).toBe(EXIT_CODES.success);
     expect(run.out()).toBe(
-      'Revoked remembered command 1: npm, 1 argument. It had no effect any more; the entry is now marked deleted. The numbers have changed: `relavium permissions list` shows them.\n',
+      'Revoked remembered command 1: npm, 1 argument. It has no effect any more; the entry is now marked deleted. The numbers have changed: `relavium permissions list` shows them.\n',
     );
     const after = listing();
     expect(after).toContain('1. git');
@@ -339,13 +394,13 @@ describe('relavium permissions revoke', () => {
     expect(listing(other)).toContain('1. git');
   });
 
-  it('--all removes the file for every project, says they had no effect, and says so honestly the second time', () => {
+  it('--all removes the file for every project, says they have no effect, and says so honestly the second time', () => {
     remembered(project, ['npm', 'test']);
     remembered(other, ['git', 'push']);
     const first = deps();
     expect(permissionsRevokeCommand({ all: true }, first.deps)).toBe(EXIT_CODES.success);
     expect(first.out()).toBe(
-      'Removed every remembered command, for every project, and the key that verified them. They had no effect any more; this only deletes what was on disk.\n',
+      'Removed every remembered command, for every project, and the key that verified them. They have no effect any more; this only deletes what is on disk.\n',
     );
     expect(existsSync(file())).toBe(false);
     expect(listing(other)).toBe('No remembered commands for this project.\n');
@@ -459,7 +514,7 @@ describe('relavium permissions revoke', () => {
       'the locked keychain refused the delete: the key stays, as command-permissions.md says',
     ).toBe(key);
     expect(run.out(), 'and the command does not claim the key went when the keychain kept it').toBe(
-      'Removed every remembered command, for every project. The key that verified them could not be removed from the OS keychain, which is harmless without the file. They had no effect any more; this only deletes what was on disk.\n',
+      'Removed every remembered command, for every project. The key that verified them could not be removed from the OS keychain, which is harmless without the file. They have no effect any more; this only deletes what is on disk.\n',
     );
     expect(run.err(), 'the failure of the key is ignored, not printed').toBe('');
   });

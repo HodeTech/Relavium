@@ -61,7 +61,7 @@ describe('descriptor authority and legacy compatibility (ADR-0110 Step 6)', () =
           {
             name: 'all',
             type: 'boolean',
-            description: 'delete every remembered command and the key, for every project',
+            description: 'delete every remembered command, for every project, and its key',
           },
         ],
         effect: 'destructive',

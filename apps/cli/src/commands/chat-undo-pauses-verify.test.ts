@@ -1,6 +1,6 @@
 /**
  * A revert of files changes the project the same way a write does, so a verify command the person allowed for this chat asks again
- * ([ADR-0154](../../../../docs/decisions/0154-a-verify-command-kind-is-allowed-for-the-chat-until-a-file-is-written.md)): the mode control's
+ * ([ADR-0154](../../../../docs/decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md)): the mode control's
  * `noteUndoWrite` pauses the kind and says so once, and the undo popup is handed that very function as the port's `markMutation`, which
  * its confirmed revert passes to the undo session (`undo-session.ts`; the session calling it once per revert is `fs-structural.test.ts`'s).
  *
