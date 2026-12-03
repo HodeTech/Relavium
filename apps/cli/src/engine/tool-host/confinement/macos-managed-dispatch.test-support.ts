@@ -49,7 +49,8 @@ interface Fixture {
   readonly expectedInput: string;
   readonly signal: AbortSignal;
   readonly verifyImage: () => void;
-  readonly verifyAdmission: () => Promise<void>;
+  readonly prepareAdmission: () => Promise<void>;
+  readonly verifyAdmissionSource: () => Promise<void>;
   readonly verifyInputs: (entries: number) => void;
   readonly verifyOutputMetadata: (fd: number) => void;
   readonly addTestAttribute: (path: string) => void;
@@ -249,7 +250,7 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
         verify();
         verifyNames(replaces, replaces);
         fixture.verifyInputs(replaces ? 3 : 2);
-        await fixture.verifyAdmission();
+        await fixture.prepareAdmission();
         verify();
 
         return {
@@ -294,7 +295,7 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
             }
             if (scenario === 'output-metadata-changed') fixture.addTestAttribute(output);
             if (scenario === 'output-mode-changed') await chmod(output, 0o700);
-            await fixture.verifyAdmission();
+            await fixture.verifyAdmissionSource();
             verify(true);
             verifyNames(replaces, !benchmark);
             if (benchmark) return;
@@ -320,7 +321,7 @@ export async function exerciseManagedDispatch(fixture: Fixture) {
             );
             try {
               expect(prepared.before).toBe(replaces ? original : null);
-              await fixture.verifyAdmission();
+              await fixture.verifyAdmissionSource();
               verify(true);
               expect(stamp(lstatSync(output, { bigint: true }))).toBe(version);
               if (scenario === 'destination-conflict') await writeFile(target, edited);

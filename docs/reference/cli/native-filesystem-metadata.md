@@ -1567,5 +1567,19 @@ Invalid facts, ambiguous paths or inspection failures produce a closed host
 error. A refused recheck invalidates the host lease. Release waits for the
 outstanding recheck before closing the descriptors. The owner awaits release
 before detaching the attachment, after all consumers have finished.
-The route lease covers filesystem custody. Content receipts, process
-admission and platform qualification each require their own evidence.
+The managed content receipt compares the checkout and private view through
+the retained roots. The comparison covers names, file bytes, ownership,
+ordinary mode and the admitted attribute profile. The checkout's root
+`.git` directory is excluded after verifying its type and device. The view
+may contain ordinary files and directories. Links, unexpected entries,
+unsupported metadata and changes during observation refuse the receipt.
+
+The native walk bounds each side to 8,192 entries, a maximum of 24
+directory levels, 8 MiB per file and 64 MiB of file content. The retained
+route descriptors and temporary walk descriptors share the 128-descriptor
+limit. A stale or refused content receipt must be prepared again. Before
+launch the host can recheck both trees. After launch the source recheck
+allows the view to contain command effects for a separate publication
+check. A content receipt covers neither the path executed by the child
+nor the result eligible for publication. Process admission and platform
+qualification require their own evidence.

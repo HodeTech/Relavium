@@ -517,6 +517,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           fullCommandP95Ms: number;
         };
         let managedDispatch: Awaited<ReturnType<typeof exerciseManagedDispatch>>;
+        let nativeAdmission: { readonly prepareMs: number; readonly recheckP95Ms: number };
         try {
           await assertPreparedView();
           expect(admit()).toEqual({ entries: 1, bytes: fixtureInput.length });
@@ -534,8 +535,11 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               device: mountRoot.dev,
               expectedInput: fixtureInput,
               signal,
-              verifyAdmission: async () => {
-                expect(await native.recheck()).toBe(true);
+              prepareAdmission: async () => {
+                expect(await native.prepareInputs()).toBe(true);
+              },
+              verifyAdmissionSource: async () => {
+                expect(await native.recheckInputs('source')).toBe(true);
               },
               verifyImage: () => {
                 expect(identity(fstatSync(imageHandle.fd, { bigint: true }))).toBe(backing);
@@ -607,6 +611,36 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           inputAdmission = { ...measured, firstMs, fullCommandP95Ms: p95(warm) };
 
           const ordinaryFile = join(viewInputs, modifiedName);
+          const receipt = await openMacosManagedAdmission(nativeRequest);
+          if (receipt === undefined) throw new Error('The native input receipt is unavailable.');
+          try {
+            const started = performance.now();
+            expect(await receipt.prepareInputs()).toBe(true);
+            const prepareMs = performance.now() - started;
+            const samples: number[] = [];
+            for (let sample = 0; sample < 20; sample++) {
+              const start = performance.now();
+              expect(await receipt.recheckInputs('source-and-view')).toBe(true);
+              samples.push(performance.now() - start);
+            }
+            nativeAdmission = { prepareMs, recheckP95Ms: p95(samples) };
+
+            await writeFile(ordinaryFile, Buffer.alloc(bytes.length, 66));
+            expect(await receipt.recheckInputs('source')).toBe(true);
+            expect(await receipt.recheckInputs('source-and-view')).toBe(false);
+            expect(await receipt.prepareInputs()).toBe(false);
+            await writeFile(ordinaryFile, bytes);
+            expect(await receipt.prepareInputs()).toBe(true);
+
+            const sourceFile = join(sourceInputs, modifiedName);
+            await writeFile(sourceFile, Buffer.alloc(bytes.length, 66));
+            expect(await receipt.recheckInputs('source')).toBe(false);
+            await writeFile(sourceFile, bytes);
+            expect(await receipt.prepareInputs()).toBe(true);
+            expect(await receipt.recheckInputs('source-and-view')).toBe(true);
+          } finally {
+            await receipt.release();
+          }
           const checkEditedBaseline = async (path: string, reason: string) => {
             const deadline = AbortSignal.timeout(8_000);
             const child = spawn(admissionProbe, ['check-after-edit'], {
@@ -831,6 +865,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             osBuild: run('/usr/bin/sw_vers', ['-buildVersion']).trim(),
             imageCreationMs,
             inputAdmission,
+            nativeAdmission,
             managedDispatch,
             imageAttachMs,
             attachmentRecheckMs,

@@ -71,6 +71,7 @@ interface NativeMetadataProtocol {
   macosManagedAdmissionVersion?: () => unknown;
   openMacosManagedAdmission?: (request: MacosManagedAdmissionRequest) => Promise<unknown>;
   recheckMacosManagedAdmission?: (handle: unknown) => unknown;
+  checkMacosManagedInputs?: (handle: unknown, phase: number) => unknown;
   releaseMacosManagedAdmission?: (handle: unknown) => unknown;
   syncPrivateUndoDescriptor?(fd: number, path: string, flush?: boolean): Promise<unknown>;
   syncPermissionStateNow?(fd: number, path: string, flush: boolean): void;
@@ -212,8 +213,13 @@ export interface MacosManagedAdmissionRequest {
 
 export interface MacosManagedAdmission {
   recheck(): Promise<boolean>;
+  prepareInputs(): Promise<boolean>;
+  recheckInputs(scope: 'source-and-view' | 'source'): Promise<boolean>;
   release(): Promise<void>;
 }
+
+const macosInputPhase = { prepare: 0, 'source-and-view': 1, source: 2 } as const;
+type MacosCheck = 'routes' | keyof typeof macosInputPhase;
 
 function boundedMacosAdmissionRequest(request: MacosManagedAdmissionRequest): boolean {
   const bounded = (value: string, limit: number) =>
@@ -246,36 +252,49 @@ export async function openMacosManagedAdmission(
       return undefined;
     const open = addon.openMacosManagedAdmission;
     const recheck = addon.recheckMacosManagedAdmission;
+    const checkInputs = addon.checkMacosManagedInputs;
     const release = addon.releaseMacosManagedAdmission;
     if (
       typeof open !== 'function' ||
       typeof recheck !== 'function' ||
+      typeof checkInputs !== 'function' ||
       typeof release !== 'function'
     )
       return undefined;
     if (!boundedMacosAdmissionRequest(request)) throw unavailable();
     const handle = await open.call(addon, request);
-    let pending: Promise<boolean> | undefined;
+    let pending: { check: MacosCheck; result: Promise<boolean> } | undefined;
     let disposal: Promise<void> | undefined;
     let valid = true;
-    const verify = async () => {
+    const verify = async (check: MacosCheck) => {
+      let verified: boolean;
       try {
-        valid = (await recheck.call(addon, handle)) === true;
+        verified =
+          (await (check === 'routes'
+            ? recheck.call(addon, handle)
+            : checkInputs.call(addon, handle, macosInputPhase[check]))) === true;
       } catch {
-        valid = false;
+        verified = false;
       }
-      return valid && disposal === undefined;
+      if (check === 'routes' && !verified) valid = false;
+      return verified && disposal === undefined;
+    };
+    const run = (check: MacosCheck) => {
+      if (disposal !== undefined || !valid) return Promise.resolve(false);
+      if (pending !== undefined)
+        return pending.check === check ? pending.result : Promise.resolve(false);
+      const result = verify(check).finally(() => {
+        pending = undefined;
+      });
+      pending = { check, result };
+      return result;
     };
     return {
-      recheck() {
-        if (disposal !== undefined || !valid) return Promise.resolve(false);
-        pending ??= verify().finally(() => {
-          pending = undefined;
-        });
-        return pending;
-      },
+      recheck: () => run('routes'),
+      prepareInputs: () => run('prepare'),
+      recheckInputs: (scope) => run(scope),
       release() {
-        disposal ??= Promise.resolve(pending).then(() => {
+        disposal ??= Promise.resolve(pending?.result).then(() => {
           try {
             if (release.call(addon, handle) !== true) throw unavailable();
           } catch {

@@ -12,6 +12,9 @@ use napi::bindgen_prelude::{AsyncTask, External};
 use napi::{Env, Error, Result, Status, Task};
 use napi_derive::napi;
 
+#[path = "macos_managed_inputs.rs"]
+mod inputs;
+
 const MAX_PATH: usize = 4096;
 const MAX_DEPTH: usize = 32;
 // The remaining descriptor belongs to the image itself.
@@ -95,7 +98,7 @@ fn file_stat(file: &File) -> Result<libc::stat> {
     Ok(unsafe { result.assume_init() })
 }
 
-fn entry(parent: &File, name: &CString) -> Result<Option<Binding>> {
+fn named_stat(parent: &File, name: &std::ffi::CStr) -> Result<Option<libc::stat>> {
     let mut result = MaybeUninit::<libc::stat>::uninit();
     let status = unsafe {
         libc::fstatat(
@@ -106,7 +109,7 @@ fn entry(parent: &File, name: &CString) -> Result<Option<Binding>> {
         )
     };
     if status == 0 {
-        Ok(Some(Binding::new(&unsafe { result.assume_init() })))
+        Ok(Some(unsafe { result.assume_init() }))
     } else if io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT) {
         Ok(None)
     } else {
@@ -114,7 +117,11 @@ fn entry(parent: &File, name: &CString) -> Result<Option<Binding>> {
     }
 }
 
-fn open_at(parent: &File, name: &CString, flags: libc::c_int) -> Result<File> {
+fn entry(parent: &File, name: &CString) -> Result<Option<Binding>> {
+    Ok(named_stat(parent, name)?.map(|stat| Binding::new(&stat)))
+}
+
+fn open_at(parent: &File, name: &std::ffi::CStr, flags: libc::c_int) -> Result<File> {
     let fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) };
     if fd < 0 {
         return Err(refused());
@@ -392,6 +399,9 @@ struct Admission {
     image_filesystem: Filesystem,
     image_metadata: Option<Vec<u8>>,
     private_routes: Vec<(usize, Option<Vec<u8>>)>,
+    checkout: usize,
+    view: usize,
+    inputs: Option<inputs::Receipt>,
 }
 
 impl Admission {
@@ -414,6 +424,31 @@ impl Admission {
             }
         }
         check_deadline(deadline)
+    }
+
+    fn check_inputs(&mut self, check: InputCheck, deadline: Instant) -> Result<()> {
+        self.recheck(deadline)?;
+        let source = &self.graph.dirs[self.checkout].file;
+        let view = &self.graph.dirs[self.view].file;
+        match check {
+            InputCheck::Prepare => {
+                self.inputs = None;
+                let descriptors = MAX_DIRECTORIES - self.graph.dirs.len();
+                let proof = inputs::Receipt::capture(source, view, descriptors, deadline)?;
+                self.recheck(deadline)?;
+                self.inputs = Some(proof);
+            }
+            InputCheck::Both | InputCheck::Source => {
+                self.inputs.as_ref().ok_or_else(refused)?.verify(
+                    source,
+                    view,
+                    matches!(check, InputCheck::Source),
+                    deadline,
+                )?;
+                self.recheck(deadline)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -521,8 +556,10 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
     let checkout_route =
         graph.open_project_route(mount_index, &checkout_parts, &mount, deadline)?;
     let view_route = graph.open_project_route(mount_index, &view_parts, &mount, deadline)?;
-    let checkout = graph.dirs[*checkout_route.last().ok_or_else(refused)?].binding;
-    let view = graph.dirs[*view_route.last().ok_or_else(refused)?].binding;
+    let checkout_index = *checkout_route.last().ok_or_else(refused)?;
+    let view_index = *view_route.last().ok_or_else(refused)?;
+    let checkout = graph.dirs[checkout_index].binding;
+    let view = graph.dirs[view_index].binding;
     // Comparing identities also covers alternate APFS case and normalization spellings.
     if checkout_route
         .iter()
@@ -564,6 +601,9 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
         image_filesystem,
         image_metadata,
         private_routes,
+        checkout: checkout_index,
+        view: view_index,
+        inputs: None,
     };
     lease.recheck(deadline)?;
     Ok(lease)
@@ -603,6 +643,14 @@ pub fn open_macos_managed_admission(
 pub struct RecheckManagedAdmission {
     held: Arc<Mutex<Option<Admission>>>,
     deadline: Instant,
+    inputs: Option<InputCheck>,
+}
+
+#[derive(Clone, Copy)]
+enum InputCheck {
+    Prepare,
+    Both,
+    Source,
 }
 
 impl Task for RecheckManagedAdmission {
@@ -610,9 +658,18 @@ impl Task for RecheckManagedAdmission {
     type JsValue = bool;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(self.held.try_lock().ok().is_some_and(|held| {
-            held.as_ref()
-                .is_some_and(|admission| admission.recheck(self.deadline).is_ok())
+        Ok(self.held.try_lock().ok().is_some_and(|mut held| {
+            let Some(admission) = held.as_mut() else {
+                return false;
+            };
+            if let Some(check) = self.inputs {
+                if admission.check_inputs(check, self.deadline).is_err() {
+                    admission.inputs = None;
+                    return false;
+                }
+                return true;
+            }
+            admission.recheck(self.deadline).is_ok()
         }))
     }
 
@@ -628,7 +685,26 @@ pub fn recheck_macos_managed_admission(
     AsyncTask::new(RecheckManagedAdmission {
         held: Arc::clone(&handle.0),
         deadline: Instant::now() + MAX_WORK_TIME,
+        inputs: None,
     })
+}
+
+#[napi]
+pub fn check_macos_managed_inputs(
+    handle: External<ManagedAdmissionHandle>,
+    phase: u32,
+) -> Result<AsyncTask<RecheckManagedAdmission>> {
+    let inputs = match phase {
+        0 => InputCheck::Prepare,
+        1 => InputCheck::Both,
+        2 => InputCheck::Source,
+        _ => return Err(refused()),
+    };
+    Ok(AsyncTask::new(RecheckManagedAdmission {
+        held: Arc::clone(&handle.0),
+        deadline: Instant::now() + MAX_WORK_TIME,
+        inputs: Some(inputs),
+    }))
 }
 
 #[napi]
