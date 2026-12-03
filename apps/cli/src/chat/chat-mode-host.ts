@@ -180,9 +180,17 @@ export function applyChatMode(
     (selection.authority !== env.startingModeAuthority || selection.mode !== mode)
   )
     throw new Error('Chat mode selection does not belong to this host.');
+  // The backstop above has just read the record, and the policy's build-time check of `auto` takes that answer instead of reading it again (a
+  // withdrawal between the two reads would build `ask` under an `auto` footer). Every decision after that reads the record itself.
+  let buildCheck = mode === 'auto';
+  const autoAccepted = (): boolean => {
+    if (!buildCheck) return env.autoAcceptance.reread();
+    buildCheck = false;
+    return true;
+  };
   const policy = buildTurnPolicy(mode, {
     governed: env.governed,
-    autoAccepted: env.autoAcceptance.reread,
+    autoAccepted,
     ...(env.onToolLiveEvent === undefined ? {} : { onToolLiveEvent: env.onToolLiveEvent }),
     prompt: env.prompt,
     cache: env.cache,

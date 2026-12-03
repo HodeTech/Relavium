@@ -73,11 +73,20 @@ describe('the `/settings` row for auto’s risks', () => {
       const { content } = currentStep(state.host.getSnapshot().frame!).state;
       return content.kind === 'report' ? content.lines : [];
     };
+    /** The letters and the `Enter` the highlighted row offers now, as the frame's legend is built from them. */
+    const offered = (): {
+      readonly controls: readonly string[];
+      readonly enter: string | undefined;
+    } => {
+      const { spec } = currentStep(state.host.getSnapshot().frame!);
+      return { controls: (spec.controls ?? []).map((control) => control.key), enter: spec.enter };
+    };
     return {
       ...state,
       key,
       toRow,
       lines,
+      offered,
       runtime,
       afterWithdrawn,
       row: () => state.rows().all.find((line) => line.startsWith('auto mode risks')),
@@ -168,5 +177,43 @@ describe('the `/settings` row for auto’s risks', () => {
     t.key('', ESC);
     expect(readFileSync(configPath(), 'utf8')).toContain('auto_risks_accepted');
     expect(t.runtime.authority.acceptance.accepted()).toBe(true);
+  });
+
+  it('in the search results the row is opened, never withdrawn: `[d]` is not offered there and `Enter` still goes to the setting', () => {
+    const t = rig('[preferences]\nauto_risks_accepted = 1\n');
+    t.toRow();
+    // The control of the case below: the section's own list does offer the withdrawal while the acceptance stands.
+    expect(t.offered().controls).toContain('d');
+    t.key('/');
+    t.settle();
+    t.host.paste('auto mode risks');
+    expect(t.rows().all).toEqual(['Models & permissions / auto mode risks accepted (version 1)']);
+    expect(t.rows().highlighted).toBe(AUTO_RISKS_ROW_ID);
+    expect(t.offered().controls).not.toContain('d');
+    expect(t.offered().enter).toBe('go to setting');
+    // `Enter` goes to the row in its own section, where the withdrawal is offered: nothing opened over the results.
+    const depth = t.host.getSnapshot().depth;
+    t.key('', ENTER);
+    expect(t.host.getSnapshot().depth).toBe(depth);
+    expect(t.rows().highlighted).toBe(AUTO_RISKS_ROW_ID);
+    expect(t.offered().controls).toContain('d');
+  });
+
+  it('a `d` on a row drawn as accepted, after the record went elsewhere, draws the list again: the row reads `not accepted`, has no `[d]`, and nothing opens', () => {
+    const t = rig('[preferences]\nauto_risks_accepted = 1\ntheme = "kept"\n');
+    t.toRow();
+    expect(t.row()).toBe('auto mode risks accepted (version 1)');
+    expect(t.offered().controls).toContain('d');
+    // Another process, or another popup, withdrew the acceptance after this list was drawn.
+    writeFileSync(configPath(), '[preferences]\ntheme = "kept"\n');
+    const depth = t.host.getSnapshot().depth;
+    t.key('d');
+    expect(t.host.getSnapshot().depth).toBe(depth); // no withdrawal line opened
+    expect(t.row()).toBe('auto mode risks not accepted');
+    expect(t.offered().controls).not.toContain('d');
+    expect(t.rows().highlighted).toBe(AUTO_RISKS_ROW_ID);
+    expect(readFileSync(configPath(), 'utf8')).toBe('[preferences]\ntheme = "kept"\n');
+    expect(t.afterWithdrawn).not.toHaveBeenCalled();
+    expect(t.announced).toEqual([]);
   });
 });

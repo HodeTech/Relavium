@@ -19,6 +19,7 @@ import {
 import { acceptAndSaveWriterQuestion } from './auto-risks-text.js';
 import { MODE_EFFECT } from './mode-effects.js';
 import {
+  runModeSettings,
   runStartupDefaultSave,
   type ModeSettingsOptions,
   type StartupDefaultSaveOptions,
@@ -142,4 +143,31 @@ describe('saving `auto` as the startup default with the acceptance', () => {
     await runStartupDefaultSave({ ...f.options, acceptRisks: true }, 'auto');
     expect(readFileSync(f.configPath, 'utf8')).toContain('auto_risks_accepted = 7');
   });
+});
+
+describe('the picker of the current mode in a chat', () => {
+  it('never offers `auto` (it needs the text and the acceptance, and is chosen in `/mode`), and a chat already in `auto` opens on the startup-default row', async () => {
+    const f = fixture('ask');
+    const onCurrentMode = vi.fn<(mode: ChatMode) => void>();
+
+    await runModeSettings({ ...f.options, currentMode: () => 'auto', onCurrentMode });
+
+    const question = f.flow.select.mock.calls[0]?.[0];
+    const offered = question?.options.map((option) => option.value) ?? [];
+    expect(offered).not.toContain('auto');
+    expect(offered).toContain('save-startup');
+    expect(question?.initialValue, 'a row that is offered, not the `auto` that is not').toBe(
+      'save-startup',
+    );
+    expect(onCurrentMode).not.toHaveBeenCalled();
+  });
+
+  it.each(['ask', 'plan', 'accept-edits'] as const)(
+    'a chat in `%s` opens on its own mode',
+    async (current) => {
+      const f = fixture('ask');
+      await runModeSettings({ ...f.options, currentMode: () => current, onCurrentMode: vi.fn() });
+      expect(f.flow.select.mock.calls[0]?.[0].initialValue).toBe(current);
+    },
+  );
 });

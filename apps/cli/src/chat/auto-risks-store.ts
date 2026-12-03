@@ -33,13 +33,16 @@ export type AutoRisksRuntime = Pick<
   'authority' | 'homeDir' | 'configPath' | 'configWriteDirectories'
 >;
 
-/** The closed reason a writer's failure is named by: never its message, which can carry a path. */
-function refusalOf(cause: unknown): string {
+/**
+ * The closed reason a writer's failure is named by: never its message, which can carry a path. `reading` is whether the failure came while the
+ * writer was reading the file it starts from (preparing the write); a generic config error that comes while publishing is a write that failed.
+ */
+function refusalOf(cause: unknown, reading: boolean): string {
   if (cause instanceof ConfigWriteRefusedError) return AUTO_RISKS_REFUSAL.symlink;
   if (cause instanceof ConfigRevisionChangedError) return AUTO_RISKS_REFUSAL.changed;
   if (cause instanceof RepositoryConfigTargetError) return AUTO_RISKS_REFUSAL.repository;
   // The file this write started from could not be read or no longer parses (the size refusal is a write limit, not a read).
-  if (cause instanceof ConfigError && !(cause instanceof ConfigWriteSizeError))
+  if (reading && cause instanceof ConfigError && !(cause instanceof ConfigWriteSizeError))
     return AUTO_RISKS_REFUSAL.unreadable;
   return AUTO_RISKS_REFUSAL.failed;
 }
@@ -49,13 +52,21 @@ function publish(
   prepare: () => { readonly publish: () => { readonly durability: 'confirmed' | 'unconfirmed' } },
   settled: () => void,
 ): AutoRisksWriteResult {
+  let prepared: ReturnType<typeof prepare>;
   try {
-    const result = prepare().publish();
-    settled();
-    return { kind: 'saved', durability: result.durability };
+    prepared = prepare();
   } catch (cause) {
-    return { kind: 'refused', reason: refusalOf(cause) };
+    return { kind: 'refused', reason: refusalOf(cause, true) };
   }
+  let durability: 'confirmed' | 'unconfirmed';
+  try {
+    durability = prepared.publish().durability;
+  } catch (cause) {
+    return { kind: 'refused', reason: refusalOf(cause, false) };
+  }
+  // Published: the live record follows (a plain assignment), and a refusal can no longer be said.
+  settled();
+  return { kind: 'saved', durability };
 }
 
 /** A `--config` file the operator chose is written where it is; the default operator file is the writers' own default. */

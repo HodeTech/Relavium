@@ -5,10 +5,12 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { autoRisksCanonicalText } from '../chat/auto-risks-text.js';
+import { AUTO_RISKS_TEXT, autoRisksCanonicalText } from '../chat/auto-risks-text.js';
 import { glyph } from '../render/tui/glyphs.js';
+import { displayWidth } from '../render/tui/viewport.js';
 import { CTRL } from './doctor.test-support.js';
 import { currentStep } from './popup-reducer.js';
+import { POPUP_TEXT_COLUMNS } from './popup-text.js';
 import { risksReportLines } from './risks-session.js';
 import {
   chooseAuto,
@@ -33,6 +35,52 @@ describe('the text on screen is the canonical text', () => {
         .split(glyph('bullet'))
         .join('-');
       expect(normalised(drawn)).toBe(normalised(autoRisksCanonicalText()));
+    },
+  );
+});
+
+describe('the text on screen fits the popup', () => {
+  /** The lines of the closed text that are never wrapped (a title, the two leads, the closing): the narrowest a popup can be and draw them whole. */
+  const FIXED = [
+    AUTO_RISKS_TEXT.title,
+    AUTO_RISKS_TEXT.acceptLead,
+    AUTO_RISKS_TEXT.stopsLead,
+    AUTO_RISKS_TEXT.closing,
+  ];
+  const NARROWEST = Math.max(...FIXED.map((line) => displayWidth(line)));
+
+  /** With the older-version line first (a stored version below the current one) and without it. */
+  const STORED = [
+    ['without the changed-text line', undefined],
+    ['with the changed-text line', 0],
+  ] as const;
+
+  /** The popup's lines, and the check that the changed-text line is there exactly when an older version is stored (so both forms are really measured). */
+  const linesOf = (stored: number | undefined, columns?: number): string[] => {
+    const lines = risksReportLines(stored, undefined, columns);
+    expect(lines.some((line) => line.startsWith('This text changed'))).toBe(stored !== undefined);
+    return lines;
+  };
+
+  it.each(STORED)(
+    'at the real popup width no line is wider than the popup, %s',
+    (_label, stored) => {
+      // The control: the closed text has paragraphs and items wider than a popup, so it is the wrapping that makes the lines fit.
+      expect(displayWidth(AUTO_RISKS_TEXT.intro)).toBeGreaterThan(POPUP_TEXT_COLUMNS);
+      expect(
+        Math.max(...[...AUTO_RISKS_TEXT.risks, ...AUTO_RISKS_TEXT.stops].map(displayWidth)),
+      ).toBeGreaterThan(POPUP_TEXT_COLUMNS);
+      for (const line of linesOf(stored))
+        expect(displayWidth(line), line).toBeLessThanOrEqual(POPUP_TEXT_COLUMNS);
+    },
+  );
+
+  it.each(STORED)(
+    'at the narrowest width that holds the fixed lines, every line still fits, %s',
+    (_label, stored) => {
+      expect(NARROWEST).toBeLessThan(POPUP_TEXT_COLUMNS); // the control: this is a narrower popup than the real one
+      for (const line of linesOf(stored, NARROWEST))
+        expect(displayWidth(line), line).toBeLessThanOrEqual(NARROWEST);
     },
   );
 });

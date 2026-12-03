@@ -5,11 +5,15 @@
  * persister (the send site: a typed line and a queued one both take the step before the engine sees the turn).
  */
 import { noInstructions } from '../instructions/options.js';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { SessionTurnPolicy } from '@relavium/core';
+import {
+  createInMemoryEffectJournal,
+  type SessionTurnPolicy,
+  type ToolApprovalRequest,
+} from '@relavium/core';
 import {
   createClient,
   createSessionStore,
@@ -18,16 +22,20 @@ import {
   type DbClient,
   type SessionStore,
 } from '@relavium/db';
-import { NOTE_DEFAULTS } from '@relavium/shared';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { StreamChunk } from '@relavium/llm';
+import { AUTO_RISKS_VERSION, NOTE_DEFAULTS } from '@relavium/shared';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
+import { createAutoAcceptance } from '../chat/auto-acceptance.js';
 import { acceptanceStub } from '../chat/auto-acceptance.test-support.js';
 import { AUTO_UNREADABLE_NOTICE, AUTO_WITHDRAWN_NOTICE } from '../chat/auto-risks-text.js';
 import { createSessionPersister } from '../chat/persister.js';
 import { buildChatSession, type BuiltChatSession } from '../chat/session-host.js';
-import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import { scriptedResolver, stop, textTurn } from '../chat/test-support.js';
 import { resolveConfig } from '../config/resolve.js';
 import { ChatNotes } from '../notes/port.js';
+import { autoRisksFake } from '../popups/auto-risks.test-support.js';
+import type { Announce } from '../popups/notifications.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import type { QueuedTurnAdmission } from '../render/tui/queue-host.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
@@ -101,13 +109,16 @@ describe('the step before a turn, on the mode control over a real built session'
     const pushes = vi.spyOn(built.session, 'setTurnPolicy');
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     const stub = acceptanceStub();
+    const announce = vi.fn<Announce>();
     const control = createChatModeControl({ ...built, notes }, store, {
       commandPaths: undefined,
       autoAcceptance: stub.acceptance,
+      announce,
     });
     expect(control.onModeChange('auto')).toBe(true);
     expect(store.getSnapshot().mode).toBe('auto');
-    return { control, store, stub, setNotesMode, pushes };
+    announce.mockClear(); // what changing into `auto` said is not under test
+    return { control, store, stub, setNotesMode, pushes, announce };
   }
 
   it('moves the Notes to `ask` with the chat when the acceptance was withdrawn, and leaves them alone while it stands', async () => {
@@ -163,6 +174,89 @@ describe('the step before a turn, on the mode control over a real built session'
     expect(t.pushes.mock.calls.length, 'one push for the narrowing').toBe(before + 1);
     expect(labelOf(t.pushes.mock.calls.at(-1)?.[0])).toBe('ask');
   });
+
+  it('withdraws the word `auto` put on the host’s notification row when the chat leaves `auto`, so it never claims authority the chat no longer has', async () => {
+    const t = await inAuto();
+    t.control.beforeTurn();
+    expect(t.announce, 'the record stands: the word stays').not.toHaveBeenCalled();
+    t.stub.set(undefined);
+    t.control.beforeTurn();
+    // An empty text under the mode topic is the withdrawal of the previous word.
+    expect(t.announce).toHaveBeenCalledExactlyOnceWith('', 'mode');
+  });
+});
+
+/** One write the model asks for: governed, so the mode decides it. */
+const writeRequest: ToolApprovalRequest = {
+  toolId: 'write_file',
+  action: 'fs_write',
+  preview: { path: 'out.txt' },
+  unredactedPreview: { path: 'out.txt' },
+};
+const writeTurn = (): StreamChunk[] => [
+  { type: 'tool_call_start', id: 'w1', name: 'write_file' },
+  {
+    type: 'tool_call_delta',
+    id: 'w1',
+    argsJsonDelta: JSON.stringify({ path: 'out.txt', content: 'x' }),
+  },
+  { type: 'tool_call_end', id: 'w1' },
+  stop('tool_use'),
+];
+
+describe('the mode control over a real session, between turns and inside one', () => {
+  const closers: (() => Promise<void>)[] = [];
+  afterEach(async () => {
+    for (const close of closers.splice(0)) await close();
+  });
+
+  /** A control over a real built session whose cards the test answers by refusing, counted; nothing is in `auto` yet. */
+  async function control(
+    acceptance: ReturnType<typeof acceptanceStub>['acceptance'],
+    resolver = scriptedResolver([]),
+  ) {
+    const built = await buildPlain(resolver);
+    closers.push(async () => {
+      built.session.cancel();
+      await built.whenHostSafeToClose();
+      await built.closeOutputStore?.();
+      await built.closeMcp?.();
+    });
+    const notes = new ChatNotes(home, cwd, NOTE_DEFAULTS, false, false);
+    const setNotesMode = vi.spyOn(notes, 'setMode');
+    const pushes = vi.spyOn(built.session, 'setTurnPolicy');
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const cards = vi
+      .spyOn(store, 'requestApproval')
+      .mockImplementation(() => Promise.resolve({ outcome: 'reject', reason: 'asked' }));
+    const ctl = createChatModeControl({ ...built, notes }, store, {
+      commandPaths: undefined,
+      autoAcceptance: acceptance,
+    });
+    return { built, ctl, store, cards, pushes, setNotesMode };
+  }
+
+  it('a change into `auto` is applied from the one read it made: a record withdrawn right after cannot leave the footer on `auto` over an `ask` policy', async () => {
+    // The file says accepted at the first read and gone at every one after it.
+    const reads: unknown[] = [AUTO_RISKS_VERSION];
+    const t = await control(
+      createAutoAcceptance({ initial: AUTO_RISKS_VERSION, read: () => reads.shift() }),
+    );
+
+    expect(t.ctl.onModeChange('auto')).toBe(true);
+
+    expect(t.store.getSnapshot().mode).toBe('auto');
+    const applied = t.pushes.mock.calls.at(-1)?.[0];
+    expect(labelOf(applied), 'the policy agrees with the footer').toBe('auto');
+    // The record is gone by the next look: the very next call is asked about, whatever the footer says, and the next turn's step narrows the chat.
+    const confirm = applied?.confirm;
+    if (confirm === undefined) throw new Error('Expected an approval hook.');
+    expect((await confirm(writeRequest)).outcome).toBe('reject');
+    expect(t.cards, 'the write raised a card').toHaveBeenCalledTimes(1);
+    t.ctl.beforeTurn();
+    expect(t.store.getSnapshot().mode).toBe('ask');
+    expect(labelOf(t.pushes.mock.calls.at(-1)?.[0])).toBe('ask');
+  });
 });
 
 describe('the send site: the chat’s line handler over a real session, store and persister', () => {
@@ -171,6 +265,9 @@ describe('the send site: the chat’s line handler over a real session, store an
     readonly chat: ChatStoreController;
     readonly built: BuiltChatSession;
     readonly accept: ReturnType<typeof acceptanceStub>;
+    /** The cards the chat drew (each is answered with a refusal). */
+    readonly cards: MockInstance<ChatStoreController['requestApproval']>;
+    readonly notes: ChatNotes;
     readonly dispose: () => Promise<void>;
   }
   let client: DbClient;
@@ -188,19 +285,27 @@ describe('the send site: the chat’s line handler over a real session, store an
     for (const made of rigs.splice(0)) await made.dispose();
   });
 
-  /** An interactive chat in `auto`, the acceptance held by a stub the test controls; `onRequest` runs when the model is called. */
+  /**
+   * An interactive chat in `auto`, the acceptance held by a stub the test controls; `onRequest` runs when the model is called. A turn is the
+   * text the model says, or the chunks it streams.
+   */
   async function inAuto(
-    turns: readonly string[],
+    turns: readonly (string | StreamChunk[])[],
     onRequest?: (accept: ReturnType<typeof acceptanceStub>) => void,
+    extra?: { readonly modeMember?: boolean },
   ): Promise<Rig> {
     const accept = acceptanceStub();
-    const built = await buildPlain(
+    const plain = await buildPlain(
       scriptedResolver(
-        turns.map((text) => textTurn(text)),
+        turns.map((turn) => (typeof turn === 'string' ? textTurn(turn) : turn)),
         'anthropic',
         () => onRequest?.(accept),
       ),
     );
+    // A governed write is a retained effect: the journal the persister's database would back is a memory one here.
+    plain.attachEffectJournal((correlation) => createInMemoryEffectJournal(correlation));
+    const notes = new ChatNotes(home, cwd, NOTE_DEFAULTS, false, false);
+    const built: BuiltChatSession = { ...plain, notes };
     let id = 0;
     const persister = createSessionPersister({
       usageStore: createSessionUsageStore(client.db),
@@ -218,6 +323,9 @@ describe('the send site: the chat’s line handler over a real session, store an
       uuid: () => `withdrawal-row-${String(id++)}`,
     });
     const chat = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const cards = vi
+      .spyOn(chat, 'requestApproval')
+      .mockImplementation(() => Promise.resolve({ outcome: 'reject', reason: 'asked' }));
     const { io } = captureIo();
     const handler = createChatLineHandler(
       {
@@ -232,6 +340,13 @@ describe('the send site: the chat’s line handler over a real session, store an
         keychain,
         io: { ...io, stdoutIsTty: true, stdinIsTty: true },
         global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
+        // The `/mode` popup's member exists only where the startup default can be saved and the acceptance is shown.
+        ...(extra?.modeMember === true
+          ? {
+              saveStartupDefault: () => Promise.resolve({ kind: 'closed' }),
+              autoRisks: autoRisksFake(),
+            }
+          : {}),
       },
     );
     persister.start();
@@ -241,6 +356,8 @@ describe('the send site: the chat’s line handler over a real session, store an
       chat,
       built,
       accept,
+      cards,
+      notes,
       dispose: async () => {
         persister.close();
         built.session.cancel();
@@ -268,6 +385,44 @@ describe('the send site: the chat’s line handler over a real session, store an
     begin: () => true,
     commit: () => true,
     refuse: vi.fn<(notice: string) => void>(),
+  });
+
+  it('a governed call of a running turn that finds the record gone moves the chat to `ask` there: footer, policy, Notes and record, one notice, and the call is asked about', async () => {
+    // The record is withdrawn as the model is called: gone by the time its write is decided, with no turn boundary between the two.
+    const r = await inAuto([writeTurn(), 'done'], (accept) => accept.set(undefined));
+    const setNotesMode = vi.spyOn(r.notes, 'setMode');
+    const pushes = vi.spyOn(r.built.session, 'setTurnPolicy');
+
+    await r.handler.processLine('write it');
+
+    expect(r.cards, 'the write was asked about, not approved on its own').toHaveBeenCalledTimes(1);
+    expect(existsSync(join(cwd, 'out.txt'))).toBe(false);
+    expect(r.chat.getSnapshot().mode).toBe('ask');
+    expect(labelOf(pushes.mock.calls.at(-1)?.[0])).toBe('ask');
+    // The turn began in `auto` and told the Notes so; the narrowing then told them `ask`, once, and nothing after it said otherwise.
+    expect(setNotesMode.mock.calls.map(([mode]) => mode)).toEqual(['auto', 'ask']);
+    expect(modeRecords()).toEqual(['ask→auto', 'auto→ask']);
+    expect(notices(r.chat).filter((text) => text === AUTO_WITHDRAWN_NOTICE)).toHaveLength(1);
+    // The next turn's step finds the chat already in `ask`: the words are not said again.
+    r.handler.beforeTurn();
+    expect(notices(r.chat).filter((text) => text === AUTO_WITHDRAWN_NOTICE)).toHaveLength(1);
+    expect(modeRecords()).toEqual(['ask→auto', 'auto→ask']);
+  });
+
+  it('the `/mode` popup reads the mode in force from a chat whose record went elsewhere while it was idle: it opens on `ask`, and says so once', async () => {
+    const r = await inAuto(['unused'], undefined, { modeMember: true });
+    const mode = r.handler.settings?.mode;
+    if (mode?.scope !== 'chat') throw new Error('no /mode member of a chat');
+    expect(mode.current(), 'the control: the record stands').toBe('auto');
+    expect(notices(r.chat)).toEqual([]);
+
+    r.accept.set(undefined); // withdrawn in another chat, with no turn here to notice
+
+    expect(mode.current()).toBe('ask');
+    expect(r.chat.getSnapshot().mode).toBe('ask');
+    expect(notices(r.chat).filter((text) => text === AUTO_WITHDRAWN_NOTICE)).toHaveLength(1);
+    expect(mode.current()).toBe('ask');
+    expect(notices(r.chat).filter((text) => text === AUTO_WITHDRAWN_NOTICE)).toHaveLength(1);
   });
 
   it('keeps `auto` for a line sent while the acceptance stands, and says nothing', async () => {

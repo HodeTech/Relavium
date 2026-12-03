@@ -5,6 +5,8 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
+
 import { AUTO_NEVER_ACCEPTED, createAutoAcceptance, versionOf } from './auto-acceptance.js';
 
 describe('createAutoAcceptance', () => {
@@ -78,6 +80,39 @@ describe('createAutoAcceptance', () => {
     expect(acceptance.accepted()).toBe(true);
     acceptance.observe(undefined);
     expect(acceptance.accepted()).toBe(false);
+  });
+
+  it('a read that failed once is not blamed again: a later read that finds the key absent says the record is gone, not that it could not be read', () => {
+    let stored: unknown = new Error('the file is unreadable');
+    const acceptance = createAutoAcceptance({
+      initial: 1,
+      read: () => {
+        if (stored instanceof Error) throw stored;
+        return stored;
+      },
+    });
+    expect(acceptance.reread()).toBe(false);
+    expect(acceptance.readFailed()).toBe(true);
+    stored = undefined; // the file is readable again and holds no record
+    expect(acceptance.reread()).toBe(false);
+    expect(acceptance.readFailed()).toBe(false);
+  });
+
+  it('accepting here never lowers a newer build’s record this process has seen, and with none stored records the current version', () => {
+    // A newer build wrote version 3; this one knows version 1.
+    let stored: unknown = 3;
+    const newer = createAutoAcceptance({ initial: undefined, read: () => stored });
+    expect(newer.reread()).toBe(true);
+    expect(newer.stored()).toBe(3);
+    newer.recordAccepted();
+    expect(newer.stored(), 'the newer record stays').toBe(3);
+    expect(newer.accepted()).toBe(true);
+
+    stored = undefined;
+    const none = createAutoAcceptance({ initial: undefined, read: () => stored });
+    none.recordAccepted();
+    expect(none.stored()).toBe(AUTO_RISKS_VERSION);
+    expect(none.accepted()).toBe(true);
   });
 
   it('the stored version is kept apart from whether it is accepted', () => {

@@ -15,10 +15,13 @@ import { describe, expect, it } from 'vitest';
 import { POPUP_NOTICE_MAX_COLUMNS } from '../popups/geometry.js';
 import { displayWidth } from '../render/tui/viewport.js';
 import {
+  ACCEPTED_NOT_APPLIED_NOTICE,
   AUTO_ACTS_ON_ITS_OWN_NOTICE,
   AUTO_NEEDS_ACCEPTANCE_NOTICE,
+  AUTO_RISKS_REFUSAL,
   AUTO_RISKS_TEXT,
   AUTO_RISKS_WITHDRAWN_NOTICE,
+  AUTO_RISKS_WITHDRAWN_UNCONFIRMED_NOTICE,
   acceptAndSaveStartupQuestion,
   acceptAndSaveWriterQuestion,
   acceptAndUseQuestion,
@@ -105,13 +108,42 @@ describe('the text of the acceptance, version 1', () => {
 });
 
 describe('the words around the text', () => {
-  it('every notification fits the notification channel', () => {
+  it('every notification a popup composes fits the notification channel (display width, not length)', () => {
     for (const text of [
       AUTO_ACTS_ON_ITS_OWN_NOTICE,
       AUTO_NEEDS_ACCEPTANCE_NOTICE,
       AUTO_RISKS_WITHDRAWN_NOTICE,
+      AUTO_RISKS_WITHDRAWN_UNCONFIRMED_NOTICE,
+      ACCEPTED_NOT_APPLIED_NOTICE,
     ])
       expect(displayWidth(text), text).toBeLessThanOrEqual(POPUP_NOTICE_MAX_COLUMNS);
+  });
+
+  it('the unconfirmed withdrawal still says `not confirmed on disk` inside the channel, where a longer notice would be cut', () => {
+    const said = 'not confirmed on disk';
+    const end = AUTO_RISKS_WITHDRAWN_UNCONFIRMED_NOTICE.indexOf(said) + said.length;
+    expect(end, 'the notice says it').toBeGreaterThanOrEqual(said.length);
+    expect(displayWidth(AUTO_RISKS_WITHDRAWN_UNCONFIRMED_NOTICE.slice(0, end))).toBeLessThanOrEqual(
+      POPUP_NOTICE_MAX_COLUMNS,
+    );
+  });
+
+  it('each closed reason of a refused save has its own next step, and a reason nobody named gets the plain one', () => {
+    const file = '~/.relavium/config.toml';
+    const next = Object.fromEntries(
+      Object.entries(AUTO_RISKS_REFUSAL).map(([name, reason]) => [
+        name,
+        configNotWritableNext(file, reason),
+      ]),
+    );
+    expect(next).toEqual({
+      symlink: `${file} is a link: replace it with a regular file, or edit the file it points to by hand.`,
+      changed: `${file} changed while saving. Try again.`,
+      unreadable: `${file} could not be read: fix or remove it, then try again.`,
+      repository: `${file} belongs to this repository and is read-only here: use a file of your own with --config, or leave --config out.`,
+      failed: `Try again, or check that ${file} is writable.`,
+    });
+    expect(configNotWritableNext(file, 'something else entirely')).toBe(next['failed']);
   });
 
   it('the questions name the version they accept', () => {

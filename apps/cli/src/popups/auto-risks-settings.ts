@@ -157,14 +157,14 @@ export function openAutoRisksWithdrawal(request: AutoRisksWithdrawal): PopupOpen
               result.durability === 'unconfirmed'
                 ? AUTO_RISKS_WITHDRAWN_UNCONFIRMED_NOTICE
                 : AUTO_RISKS_WITHDRAWN_NOTICE;
-            // The parent reads its rows again and the popup closes (whatever the read does); then the chat in front narrows, and the others
-            // do before their next action.
+            // The parent reads its rows again; whatever that does, the popup closes and the chat in front narrows (the others do before their
+            // next action).
             try {
               request.settled();
             } finally {
               context.close();
+              port.afterWithdrawn?.();
             }
-            port.afterWithdrawn?.();
             request.announce(savedNotice);
             return Promise.resolve();
           },

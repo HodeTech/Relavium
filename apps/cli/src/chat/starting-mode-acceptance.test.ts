@@ -3,7 +3,16 @@
  * §3): a configured `auto` start needs the operator's current acceptance, the closed writers publish and withdraw it through the one global file
  * and move the live value, and an acceptance withdrawn by another writer is seen at the next re-read (the host's step before each turn).
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -118,18 +127,21 @@ describe('the closed writers', () => {
     expect(acceptance.accepted()).toBe(true);
   });
 
-  it('a write that is refused changes nothing, names a CLOSED reason (never the path), and leaves the live value as it was', () => {
-    const f = fixture('[preferences]\ntheme = "kept"\n');
-    const real = join(f.root, 'real.toml');
-    writeFileSync(real, '[preferences]\ntheme = "kept"\n');
-    rmSync(f.configPath);
-    symlinkSync(real, f.configPath);
-    const result = acceptAutoRisks(f.runtime, f.cwd);
-    expect(result).toEqual({ kind: 'refused', reason: AUTO_RISKS_REFUSAL.symlink });
-    expect(JSON.stringify(result)).not.toContain(f.root);
-    expect(f.runtime.authority.acceptance.accepted()).toBe(false);
-    expect(readFileSync(real, 'utf8')).not.toContain('auto_risks_accepted');
-  });
+  it.skipIf(process.platform === 'win32')(
+    'a write that is refused changes nothing, names a CLOSED reason (never the path), and leaves the live value as it was',
+    () => {
+      const f = fixture('[preferences]\ntheme = "kept"\n');
+      const real = join(f.root, 'real.toml');
+      writeFileSync(real, '[preferences]\ntheme = "kept"\n');
+      rmSync(f.configPath);
+      symlinkSync(real, f.configPath);
+      const result = acceptAutoRisks(f.runtime, f.cwd);
+      expect(result).toEqual({ kind: 'refused', reason: AUTO_RISKS_REFUSAL.symlink });
+      expect(JSON.stringify(result)).not.toContain(f.root);
+      expect(f.runtime.authority.acceptance.accepted()).toBe(false);
+      expect(readFileSync(real, 'utf8')).not.toContain('auto_risks_accepted');
+    },
+  );
 
   it('`withdrawAutoRisks` removes only the key, narrows the live value at once, and is idempotent', () => {
     const f = fixture('[preferences]\nauto_risks_accepted = 1\ntheme = "kept"\n');
@@ -190,6 +202,29 @@ describe('re-reading before a turn', () => {
     expect(acceptance.reread()).toBe(false);
     expect(acceptance.accepted()).toBe(false);
     rmSync(f.configPath);
+    expect(acceptance.reread()).toBe(false);
+  });
+
+  it('a file that stays unreadable is not an acceptance on any look at it, however often the host looks: a failed read is never remembered as a good one', () => {
+    const f = fixture('[preferences]\nauto_risks_accepted = 1\n');
+    const acceptance = f.runtime.authority.acceptance;
+    expect(acceptance.reread(), 'the control: the file is read and accepted once').toBe(true);
+    writeFileSync(f.configPath, '[preferences\nnot toml');
+    for (let look = 1; look <= 3; look += 1)
+      expect(acceptance.reread(), `look ${String(look)} at the unreadable file`).toBe(false);
+  });
+
+  it('a file rewritten in place to a record of the same size is read again: what tells it apart is more than its length', () => {
+    const f = fixture('[preferences]\nauto_risks_accepted = 1\n');
+    const acceptance = f.runtime.authority.acceptance;
+    expect(acceptance.reread()).toBe(true);
+    const before = readFileSync(f.configPath);
+    // `1` becomes `0`, which is not a version: same bytes in number, a different record. The clock of a file system can be coarse, so the
+    // modification time is moved explicitly: the host must not depend on two writes landing in different ticks.
+    writeFileSync(f.configPath, '[preferences]\nauto_risks_accepted = 0\n');
+    expect(statSync(f.configPath).size).toBe(before.length);
+    const later = new Date(Date.now() + 5000);
+    utimesSync(f.configPath, later, later);
     expect(acceptance.reread()).toBe(false);
   });
 

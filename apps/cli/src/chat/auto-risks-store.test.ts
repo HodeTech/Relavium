@@ -4,6 +4,7 @@
  * file is written where it is, a repository layer is never a target, and the `/mode` popup's member shows the file's truth.
  */
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,7 +18,7 @@ import { dirname, join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { loadResolvedConfig } from '../config/load.js';
+import { loadResolvedConfig, MAX_CONFIG_BYTES } from '../config/load.js';
 import { globalConfigPath } from '../config/write.js';
 import {
   createAutoAcceptance,
@@ -186,21 +187,66 @@ describe('publishing the acceptance', () => {
     expect(acceptance.accepted()).toBe(false);
   });
 
-  it('a config that is a symbolic link is refused as a link and the file it points to is untouched', () => {
-    const f = layout('[preferences]\ntheme = "kept"\n');
-    const real = join(f.root, 'real.toml');
-    writeFileSync(real, '[preferences]\ntheme = "kept"\n');
+  // A directory that cannot be written to is a permission model of POSIX; a process with the root user's rights writes through it.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'a config directory that cannot be created is refused as a failed write, not as an unreadable file',
+    () => {
+      const f = layout('');
+      rmSync(join(f.home, '.relavium'), { recursive: true });
+      const acceptance = acceptanceOver(undefined, () => undefined);
+      const runtime = runtimeOver(f, hookedAuthority(acceptance), f.configPath);
+      chmodSync(f.home, 0o500);
+      try {
+        expect(acceptAutoRisks(runtime, f.cwd)).toEqual({
+          kind: 'refused',
+          reason: AUTO_RISKS_REFUSAL.failed,
+        });
+        expect(acceptance.accepted(), 'a refused write leaves the live value as it was').toBe(
+          false,
+        );
+      } finally {
+        chmodSync(f.home, 0o700);
+      }
+    },
+  );
+
+  it('a config that fits today but would not once the key is added is refused as a failed write, not as an unreadable file, and stays as it was', () => {
+    // A file just under the loader's limit: it reads, and one more line would not fit.
+    const head = '[preferences]\ntheme = "';
+    const tail = '"\n';
+    const held = `${head}${'a'.repeat(MAX_CONFIG_BYTES - 5 - head.length - tail.length)}${tail}`;
+    const f = layout(held);
+    expect(Buffer.byteLength(held)).toBe(MAX_CONFIG_BYTES - 5);
     const acceptance = acceptanceOver(undefined, () => undefined);
-    const authority = hookedAuthority(acceptance);
-    rmSync(f.configPath);
-    symlinkSync(real, f.configPath);
-    expect(acceptAutoRisks(runtimeOver(f, authority, f.configPath), f.cwd)).toEqual({
+    const runtime = runtimeOver(f, hookedAuthority(acceptance), f.configPath);
+
+    expect(acceptAutoRisks(runtime, f.cwd)).toEqual({
       kind: 'refused',
-      reason: AUTO_RISKS_REFUSAL.symlink,
+      reason: AUTO_RISKS_REFUSAL.failed,
     });
-    expect(readFileSync(real, 'utf8')).toBe('[preferences]\ntheme = "kept"\n');
+
+    expect(readFileSync(f.configPath, 'utf8')).toBe(held);
     expect(acceptance.accepted()).toBe(false);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'a config that is a symbolic link is refused as a link and the file it points to is untouched',
+    () => {
+      const f = layout('[preferences]\ntheme = "kept"\n');
+      const real = join(f.root, 'real.toml');
+      writeFileSync(real, '[preferences]\ntheme = "kept"\n');
+      const acceptance = acceptanceOver(undefined, () => undefined);
+      const authority = hookedAuthority(acceptance);
+      rmSync(f.configPath);
+      symlinkSync(real, f.configPath);
+      expect(acceptAutoRisks(runtimeOver(f, authority, f.configPath), f.cwd)).toEqual({
+        kind: 'refused',
+        reason: AUTO_RISKS_REFUSAL.symlink,
+      });
+      expect(readFileSync(real, 'utf8')).toBe('[preferences]\ntheme = "kept"\n');
+      expect(acceptance.accepted()).toBe(false);
+    },
+  );
 });
 
 describe('an explicit --config file', () => {

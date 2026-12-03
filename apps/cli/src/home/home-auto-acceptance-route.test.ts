@@ -18,7 +18,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { acceptAndSaveStartupQuestion } from '../chat/auto-risks-text.js';
 import { buildChatSession } from '../chat/session-host.js';
 import { scriptedResolver, textTurn } from '../chat/test-support.js';
-import type { PopupKey } from '../popups/popup-reducer.js';
+import { currentStep, type PopupKey } from '../popups/popup-reducer.js';
 import { acknowledgeWrite } from '../process/io.js';
 import { RootApp, type RootAppProps } from '../render/tui/home-app.js';
 import { APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
@@ -56,6 +56,9 @@ const NONE: Key = {
 /** The saved startup default is `auto`, and the acceptance was never given. */
 const AUTO_NOT_ACCEPTED =
   '[preferences]\ndefault_mode="auto"\ndefault_mode_hint_shown=true\ntheme="kept"\n';
+/** The saved startup default is `auto` and the acceptance stands. */
+const AUTO_ACCEPTED =
+  '[preferences]\ndefault_mode="auto"\ndefault_mode_hint_shown=true\ntheme="kept"\nauto_risks_accepted=1\n';
 /** A saved default of `ask`, no acceptance: a chat starts in `ask`, and typing `/mode auto` is what asks for the text. */
 const ASK_NOT_ACCEPTED = '[preferences]\ndefault_mode="ask"\ndefault_mode_hint_shown=true\n';
 
@@ -167,6 +170,11 @@ async function fixture(config: string) {
   };
   const mode = (): ChatMode | undefined =>
     mounted.controller.getSnapshot().session?.store.getSnapshot().mode;
+  /** What `Enter` says on the highlighted row of the popup now (the legend's verb). */
+  const enterVerb = (): string | undefined => {
+    const frame = mounted.popups?.getSnapshot().frame;
+    return frame === undefined ? undefined : currentStep(frame).spec.enter;
+  };
   const popupStep = (): string | undefined => {
     const frame = mounted.popups?.getSnapshot().frame;
     return frame === undefined ? undefined : `${frame.spec.id}:${String(frame.stepIndex)}`;
@@ -232,6 +240,7 @@ async function fixture(config: string) {
     ready,
     mode,
     popupStep,
+    enterVerb,
     pressFrom,
     press,
     readThrough,
@@ -341,6 +350,32 @@ describe('a typed `/mode auto` in the chat the Home hosts, without the acceptanc
       expect(f.popupStep()).toBe('mode:0');
       expect(f.mode()).toBe('ask');
       expect(readFileSync(f.configPath, 'utf8')).toBe(ASK_NOT_ACCEPTED);
+      await f.pressFrom('mode:0', { escape: true });
+    } finally {
+      await f.close();
+    }
+    expect(f.error()).toBeUndefined();
+  });
+});
+
+describe('the bare Home whose `/mode` list was drawn while `auto` was accepted', () => {
+  it('`Enter` on the startup default after another process withdrew the acceptance opens the text, not "already your startup default"', async () => {
+    const f = await fixture(AUTO_ACCEPTED);
+    try {
+      await vi.waitFor(() => expect(f.mounted.controller.getSnapshot().mode).toBe('home'), WAIT);
+      f.command('/mode');
+      await vi.waitFor(() => expect(f.popupStep()).toBe('mode:0'), WAIT);
+      // The control: the list was drawn from an accepted record, so `Enter` on the startup default says `keep`, and the text was not asked for.
+      expect(f.enterVerb()).toBe('keep');
+      // Another process withdraws the acceptance (the key is gone, the saved default stays) while this list stays open.
+      writeFileSync(f.configPath, AUTO_NOT_ACCEPTED);
+      await f.pressFrom('mode:0', ENTER);
+      expect(f.popupStep()).toBe('risks:0'); // the record read again, not the list as it was drawn
+      await f.pressFrom('risks:0', { escape: true });
+      expect(f.popupStep()).toBe('mode:0');
+      expect(readFileSync(f.configPath, 'utf8'), 'reading the text writes nothing').toBe(
+        AUTO_NOT_ACCEPTED,
+      );
       await f.pressFrom('mode:0', { escape: true });
     } finally {
       await f.close();
