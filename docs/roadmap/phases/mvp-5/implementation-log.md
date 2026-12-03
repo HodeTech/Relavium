@@ -2959,6 +2959,31 @@ The route lease is available to the disposable fixture. The managed
 source and view receipt, host enrollment, runtime and publication
 binding, and exact-profile production qualification remain open.
 
+### macOS native managed input observation
+
+**2026-12-03.** Commit `768ad435` adds bounded descriptor-relative
+comparison for ordinary source and view entries. The first review and
+the separate D64 sitting led to `9ca24217` and `6aeee71f`. They bind
+each opened directory to the managed filesystem, keep a witnessed
+route failure permanent, read only the bytes valid in Darwin directory
+records, and exercise both-tree verification before the actual fixture
+command starts. The existing source-only verification runs before the
+fixture accepts command output for publication.
+
+On ARM64 Darwin 27.0.0 build `26A434`, the native comparison on 5,002
+entries took about 249 ms and reused observation took 11.51 ms p95.
+The paired dispatch with the small fixture added 11.71 ms at p95.
+These measure different workloads. The mounted fixture covered changed
+source and view bytes, nested filesystem custody, a file over the size
+bound, unsupported metadata, a link and an unexpected file. The focused
+suite and the isolated committed CLI typecheck passed.
+
+The [native contract](../../../reference/cli/native-filesystem-metadata.md#macos-managed-volume-admission)
+defines the serial observation. The product needs independent stable
+source and invocation-view ownership before using this evidence for
+production dispatch. Host enrollment, recovery and exact-profile
+qualification remain open.
+
 ### U7 design acceptance
 
 The maintainer approved [ADR-0157](../../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)
