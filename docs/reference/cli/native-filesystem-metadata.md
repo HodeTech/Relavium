@@ -1536,7 +1536,7 @@ and independent review remain required.
 ## macOS managed volume admission
 
 [ADR-0178](../../decisions/0178-managed-macos-admission-retains-native-descriptors.md)
-adds an optional, host-private Darwin capability, currently at managed version 3.
+adds an optional, host-private Darwin capability, currently at managed version 4.
 The host supplies canonical absolute backing-image and mount paths after it
 checks the owned image's association with the attached APFS volume. The host
 verification requires the fresh receipt from the owner that attached the
@@ -1588,11 +1588,13 @@ The [ADR-0179](../../decisions/0179-managed-macos-cleanup-targets-a-retained-dis
 candidate owns its teardown separately from a command's admission. On a host
 with descriptor-based unmount, it keeps the APFS root open for events and
 invokes ordinary unmount through that descriptor. It verifies the whole
-image's I/O Kit provider and registry identity, opens the same device
-exclusively after unmount, and attempts eject once. The host reconciles the
-kernel media identity, the restored mount directory, and the image registry
-before settling the receipt. A candidate without that capability does not
-begin a new managed attachment.
+image's I/O Kit provider, verifies that the mounted APFS volume leads to the
+same disk-image driver, opens the device exclusively after unmount, and
+attempts eject once. The host verifies that the original kernel media,
+disk-image services and helper instance have disappeared, that the original
+mount directory was restored, and that the utility inventory confirms the
+result before settling the receipt. A candidate without that capability does
+not begin a new managed attachment.
 The managed content receipt compares the checkout and private view through
 the retained roots. The comparison covers names, file bytes, ownership,
 ordinary mode and the admitted attribute profile. The checkout's root

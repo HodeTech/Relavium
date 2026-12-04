@@ -55,7 +55,7 @@ const attachmentFacts = z
     mountIdentity: identity,
     backingOwner: z.string().regex(/^\d{1,10}:\d{1,20}:\d{1,6}$/u),
     wholeDisk: z.string().regex(/^\/dev\/disk\d{1,10}$/u),
-    media: z.string().regex(/^[0-9a-f-]{36}:\d{1,20}$/iu),
+    media: z.string().regex(/^[0-9a-f-]{36}(?::\d{1,20}){3}$/iu),
   })
   .strict();
 const attachmentFields = z
@@ -66,7 +66,7 @@ const attachmentFields = z
   })
   .strict();
 const attachment = z.discriminatedUnion('phase', [
-  attachmentFields.extend({ phase: z.literal('attaching') }),
+  attachmentFields.extend({ phase: z.enum(['attaching', 'not-started']) }),
   attachmentFields.extend({
     phase: z.enum(['mounted', 'unmounting', 'ejecting', 'detached']),
     facts: attachmentFacts,
@@ -87,10 +87,12 @@ function validAttachmentTransition(
   if (previous === undefined) return next.phase === 'attaching';
   if (previous.imageIdentity !== next.imageIdentity || previous.mountBefore !== next.mountBefore)
     return false;
-  if (previous.phase === 'detached')
+  if (previous.phase === 'detached' || previous.phase === 'not-started')
     return next.phase === 'attaching' && previous.operation !== next.operation;
   if (previous.operation !== next.operation || next.phase === 'attaching') return false;
-  if (previous.phase === 'attaching') return next.phase === 'mounted';
+  if (previous.phase === 'attaching')
+    return next.phase === 'mounted' || next.phase === 'not-started';
+  if (!('facts' in previous) || !('facts' in next)) return false;
   if (
     previous.facts.mountIdentity !== next.facts.mountIdentity ||
     previous.facts.wholeDisk !== next.facts.wholeDisk ||
@@ -98,9 +100,9 @@ function validAttachmentTransition(
     previous.facts.media !== next.facts.media
   )
     return false;
-  if (previous.phase === 'mounted') return next.phase === 'unmounting';
+  if (previous.phase === 'mounted') return next.phase === 'unmounting' || next.phase === 'detached';
   if (previous.phase === 'unmounting')
-    return next.phase === 'unmounting' || next.phase === 'ejecting';
+    return next.phase === 'unmounting' || next.phase === 'ejecting' || next.phase === 'detached';
   return next.phase === 'ejecting' || next.phase === 'detached';
 }
 
@@ -219,8 +221,13 @@ export async function withMacosManagedProjectRecord<T>(
         throw new MacosAttachmentReceiptUnconfirmed();
       }
     };
-    const readAttachment = async (): Promise<MacosAttachmentReceipt | undefined> =>
-      decodeAttachment(await readBytes(ATTACHMENT_NAME));
+    const readAttachment = async (): Promise<MacosAttachmentReceipt | undefined> => {
+      try {
+        return decodeAttachment(await readBytes(ATTACHMENT_NAME));
+      } catch {
+        throw new MacosAttachmentReceiptUnconfirmed();
+      }
+    };
     const write = async (
       name: string,
       before: Awaited<ReturnType<typeof readBytes>>,

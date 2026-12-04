@@ -85,7 +85,11 @@ interface NativeMetadataProtocol {
   stepMacosManagedTeardown?: (handle: unknown, eject: boolean) => Promise<unknown>;
   releaseMacosManagedTeardown?: (handle: unknown) => unknown;
   readMacosManagedTeardownIdentity?: (handle: unknown) => unknown;
-  macosManagedMediaAbsent?: (identity: string) => Promise<unknown>;
+  macosManagedMediaAbsent?: (
+    identity: string,
+    owner: string,
+    priorBootOnly: boolean,
+  ) => Promise<unknown>;
   syncPrivateUndoDescriptor?(fd: number, path: string, flush?: boolean): Promise<unknown>;
   syncPermissionStateNow?(fd: number, path: string, flush: boolean): void;
 }
@@ -234,11 +238,16 @@ export interface MacosManagedAdmission {
 export interface MacosProjectDirectoryLease {
   recheck(): Promise<boolean>;
   readonly openTeardown?: (request: MacosManagedTeardownRequest) => Promise<MacosManagedTeardown>;
-  readonly mediaAbsent?: (identity: string) => Promise<boolean>;
+  readonly mediaAbsent?: (
+    identity: string,
+    owner: string,
+    priorBootOnly?: boolean,
+  ) => Promise<boolean>;
   release(): Promise<void>;
 }
 
 export interface MacosManagedTeardownRequest {
+  readonly imagePath: string;
   readonly mountPath: string;
   readonly mountIdentity: string;
   readonly mountedDevice: string;
@@ -279,7 +288,7 @@ function macosTeardownPort(
     return {};
   }
   const failed = () => new HostDeniedError('managed macOS project teardown is unavailable');
-  const validIdentity = (value: string) => /^[0-9a-f-]{36}:\d{1,20}$/iu.test(value);
+  const validIdentity = (value: string) => /^[0-9a-f-]{36}(?::\d{1,20}){3}$/iu.test(value);
   const openTeardown = async (
     request: MacosManagedTeardownRequest,
   ): Promise<MacosManagedTeardown> => {
@@ -309,13 +318,16 @@ function macosTeardownPort(
   };
   return {
     openTeardown,
-    async mediaAbsent(value) {
-      return validIdentity(value) && (await absent.call(addon, value).catch(() => false)) === true;
+    async mediaAbsent(value, owner, priorBootOnly = false) {
+      return (
+        validIdentity(value) &&
+        (await absent.call(addon, value, owner, priorBootOnly).catch(() => false)) === true
+      );
     },
   };
 }
 
-const MACOS_MANAGED_ADMISSION_VERSION = 3;
+const MACOS_MANAGED_ADMISSION_VERSION = 4;
 
 /** An incomplete native artifact cannot start the managed attachment operation. */
 export async function macosImageBackingObserver(): Promise<

@@ -223,22 +223,18 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       for (const row of attachedImages()) {
         const path = row['image-path'];
         const entities = row['system-entities'];
+        if (
+          entities.every(
+            (entry) => lstatSync(entry['dev-entry'], { throwIfNoEntry: false }) === undefined,
+          )
+        )
+          continue;
         const mounted = entities.filter((entry) => entry['mount-point'] !== undefined);
         const local = mounted.find((entry) => entry['mount-point'] === mountpoint);
-        if (mounted.length > Number(local !== undefined))
+        if (mounted.length !== 1 || local === undefined)
           throw new Error('Unexpected fixture mount path.');
-        await checkBacking(path);
-        if (local !== undefined) await bindMount(path);
-        const wholeDisks = entities.filter(
-          (entry) =>
-            entry['content-hint'] === 'GUID_partition_scheme' &&
-            /^\/dev\/disk\d+$/u.test(entry['dev-entry']),
-        );
-        const device =
-          local?.['dev-entry'] ??
-          (wholeDisks.length === 1 ? wholeDisks[0]?.['dev-entry'] : undefined);
-        if (device === undefined) throw new Error('Could not identify the disposable attachment.');
-        hdiutil('detach', device);
+        await bindMount(path);
+        hdiutil('detach', local['dev-entry']);
       }
       if ((await lstat(mountpoint, { bigint: true })).dev !== hostDevice)
         throw new Error('An unverified attachment occupies the fixture mountpoint.');
@@ -604,7 +600,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         try {
           delete addon.macosManagedAdmissionVersion;
           expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
-          for (const stale of [1, 2]) {
+          for (const stale of [1, 2, 3]) {
             addon.macosManagedAdmissionVersion = () => stale;
             expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
             expect(
@@ -1187,6 +1183,11 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             expect(reopened.attachment.volumeUuid).toBe(attached.facts.VolumeUUID);
             expect(identity(await lstat(enrolled, { bigint: true }))).toBe(backing);
             expect(await readFile(outputPath, 'utf8')).toBe('operator edit\n');
+            const active = await record.readAttachment();
+            if (active?.phase !== 'mounted') throw new Error('Missing mounted receipt.');
+            expect(await record.mediaAbsent?.(active.facts.media, active.facts.backingOwner)).toBe(
+              false,
+            );
             await expect(
               attachEnrolledMacosProject(record, inspectionProcesses, signal),
             ).rejects.toBeInstanceOf(HostDeniedError);
@@ -1209,7 +1210,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
 
         if (reopening === true) {
           // The durable eject intent survives loss of the caller after the OS has detached.
-          await withMacosManagedProjectRecord(home, name, false, async (record) => {
+          let unresolvedCloseObserved = false;
+          const project = withMacosManagedProjectRecord(home, name, false, async (record) => {
             const interrupted = await attachEnrolledMacosProject(
               {
                 ...record,
@@ -1228,13 +1230,45 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             const saved = await record.readAttachment();
             if (saved?.phase !== 'ejecting') throw new Error('Missing durable eject intent.');
             expect(lstatSync(saved.facts.wholeDisk, { throwIfNoEntry: false })).toBeUndefined();
+            unresolvedCloseObserved = true;
           });
+          await project
+            .catch((error: unknown) => {
+              if (!unresolvedCloseObserved) throw error;
+              expect(error).toBeInstanceOf(MacosAttachmentReceiptUnconfirmed);
+              return true;
+            })
+            .then((reported) => {
+              expect(reported).toBe(true);
+            });
           await withMacosManagedProjectRecord(home, name, false, async (record) => {
             expect((await record.readAttachment())?.phase).toBe('ejecting');
             const recovered = await attachEnrolledMacosProject(record, inspectionProcesses, signal);
             await recovered.close();
             expect((await record.readAttachment())?.phase).toBe('detached');
           });
+          for (const checkpoint of ['attaching', 'mounted'] as const) {
+            await withMacosManagedProjectRecord(home, name, false, async (record) => {
+              const controller = new AbortController();
+              const stopped = new Error('The fixture cancelled at the durable checkpoint.');
+              await expect(
+                attachEnrolledMacosProject(
+                  {
+                    ...record,
+                    async saveAttachment(receipt) {
+                      await record.saveAttachment(receipt);
+                      if (receipt.phase === checkpoint) controller.abort(stopped);
+                    },
+                  },
+                  inspectionProcesses,
+                  AbortSignal.any([signal, controller.signal]),
+                ),
+              ).rejects.toBe(stopped);
+              expect((await record.readAttachment())?.phase).toBe(
+                checkpoint === 'attaching' ? 'not-started' : 'detached',
+              );
+            });
+          }
           await withMacosManagedProjectRecord(home, name, false, async (record) => {
             const settled = await record.readAttachment();
             if (settled?.phase !== 'detached') throw new Error('Missing fixture teardown receipt.');
@@ -1252,7 +1286,17 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             ).rejects.toBeInstanceOf(MacosAttachmentReceiptUnconfirmed);
             expect((await record.readAttachment())?.phase).toBe('attaching');
             const images = imageList.parse(await inspector.images(signal)).images;
-            expect(images.some((row) => row['image-path'] === enrolled)).toBe(false);
+            expect(
+              images
+                .filter((row) => row['image-path'] === enrolled)
+                .every((row) =>
+                  attachedImage
+                    .parse(row)
+                    [
+                      'system-entities'
+                    ].every((entry) => lstatSync(entry['dev-entry'], { throwIfNoEntry: false }) === undefined),
+                ),
+            ).toBe(true);
           });
           expect(
             (await lstat(join(enrolled, '..', MANAGED_MACOS_MOUNT), { bigint: true })).dev,

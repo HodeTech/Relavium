@@ -18,6 +18,7 @@ extern "C" {
         iterator: *mut u32,
     ) -> i32;
     fn IOIteratorNext(iterator: u32) -> u32;
+    fn IOIteratorIsValid(iterator: u32) -> u32;
     fn IOObjectConformsTo(object: u32, class: *const libc::c_char) -> u32;
     fn IORegistryEntryGetRegistryEntryID(object: u32, identifier: *mut u64) -> i32;
     fn IORegistryEntryGetParentEntry(
@@ -44,6 +45,9 @@ extern "C" {
     fn CFGetTypeID(value: *const libc::c_void) -> usize;
     fn CFNumberGetTypeID() -> usize;
     fn CFNumberGetValue(number: *const libc::c_void, kind: isize, value: *mut libc::c_void) -> u8;
+    fn CFDataGetTypeID() -> usize;
+    fn CFDataGetLength(data: *const libc::c_void) -> isize;
+    fn CFDataGetBytePtr(data: *const libc::c_void) -> *const u8;
     fn CFRelease(object: *const libc::c_void);
 }
 
@@ -102,15 +106,49 @@ fn boot_identifier() -> Result<String> {
 
 pub struct VerifyOriginalMedia {
     identity: String,
+    helper: String,
+    prior_boot_only: bool,
+}
+
+fn service_absent(number: u64) -> Result<bool> {
+    let matching = unsafe { IORegistryEntryIDMatching(number) };
+    if matching.is_null() {
+        return Err(refused());
+    }
+    let mut iterator = 0;
+    if unsafe { IOServiceGetMatchingServices(0, matching, &mut iterator) } != 0 {
+        return Err(refused());
+    }
+    if iterator == 0 {
+        return Ok(true);
+    }
+    let iterator = Service(iterator);
+    let matched = unsafe { IOIteratorNext(iterator.0) };
+    if matched != 0 {
+        drop(Service(matched));
+        return Ok(false);
+    }
+    if unsafe { IOIteratorIsValid(iterator.0) } == 0 {
+        return Err(refused());
+    }
+    Ok(true)
 }
 
 impl Task for VerifyOriginalMedia {
     type Output = bool;
     type JsValue = bool;
     fn compute(&mut self) -> Result<Self::Output> {
-        let (boot, number) = self.identity.split_once(':').ok_or_else(refused)?;
-        let number = number.parse::<u64>().map_err(|_| refused())?;
-        if number == 0
+        let mut ids = self.identity.split(':');
+        let boot = ids.next().ok_or_else(refused)?;
+        let mut expected = [0; 3];
+        for value in &mut expected {
+            *value = ids
+                .next()
+                .and_then(|text| text.parse::<u64>().ok())
+                .filter(|value| *value != 0)
+                .ok_or_else(refused)?;
+        }
+        if ids.next().is_some()
             || boot.len() != 36
             || !boot
                 .bytes()
@@ -121,25 +159,15 @@ impl Task for VerifyOriginalMedia {
         if boot != boot_identifier()? {
             return Ok(true);
         }
-        let matching = unsafe { IORegistryEntryIDMatching(number) };
-        if matching.is_null() {
-            return Err(refused());
+        if self.prior_boot_only {
+            return Ok(false);
         }
-        let mut iterator = 0;
-        if unsafe { IOServiceGetMatchingServices(0, matching, &mut iterator) } != 0 {
-            return Err(refused());
+        for value in expected {
+            if !service_absent(value)? {
+                return Ok(false);
+            }
         }
-        // The measured IOKit profile can report a successful lookup with no iterator.
-        if iterator == 0 {
-            return Ok(true);
-        }
-        let iterator = Service(iterator);
-        let matched = unsafe { IOIteratorNext(iterator.0) };
-        if matched == 0 {
-            return Ok(true);
-        }
-        drop(Service(matched));
-        Ok(false)
+        Ok(image_owner::helper_exited(&self.helper) == Some(true))
     }
     fn resolve(&mut self, _env: Env, absent: Self::Output) -> Result<Self::JsValue> {
         Ok(absent)
@@ -147,8 +175,16 @@ impl Task for VerifyOriginalMedia {
 }
 
 #[napi]
-pub fn macos_managed_media_absent(identity: String) -> AsyncTask<VerifyOriginalMedia> {
-    AsyncTask::new(VerifyOriginalMedia { identity })
+pub fn macos_managed_media_absent(
+    identity: String,
+    helper: String,
+    prior_boot_only: bool,
+) -> AsyncTask<VerifyOriginalMedia> {
+    AsyncTask::new(VerifyOriginalMedia {
+        identity,
+        helper,
+        prior_boot_only,
+    })
 }
 
 impl Service {
@@ -187,7 +223,7 @@ impl Service {
         Ok(value)
     }
 
-    fn verify_disk_image(&self) -> Result<u64> {
+    fn verify_disk_image(&self, path: &[u8], pid: i32) -> Result<[u64; 3]> {
         let driver = self.parent()?;
         let provider = driver.parent()?;
         let drive = provider.parent()?;
@@ -196,20 +232,44 @@ impl Service {
             || !provider.is(c"IODiskImageBlockStorageDeviceOutKernel")
             || !drive.is(c"IOHDIXHDDriveOutKernel")
             || !drive.parent()?.is(c"IOHDIXController")
+            || drive.number(c"hdid-pid")? != pid
+            || drive.number(c"owner-uid")? as u32 != unsafe { libc::geteuid() }
+            || !drive.path_matches(path)?
         {
             return Err(refused());
         }
-        self.id()
+        Ok([self.id()?, provider.id()?, drive.id()?])
     }
 
-    fn number(&self, key: &CStr) -> Result<i32> {
+    fn property(&self, key: &CStr) -> Result<CfObject> {
         // CFString.h kCFStringEncodingUTF8 and CFNumber.h kCFNumberSInt32Type.
         let key = CfObject::owned(unsafe {
             CFStringCreateWithCString(std::ptr::null(), key.as_ptr(), 0x0800_0100)
         })?;
-        let property = CfObject::owned(unsafe {
+        CfObject::owned(unsafe {
             IORegistryEntryCreateCFProperty(self.0, key.0, std::ptr::null(), 0)
-        })?;
+        })
+    }
+
+    fn path_matches(&self, expected: &[u8]) -> Result<bool> {
+        let data = self.property(c"image-path")?;
+        if unsafe { CFGetTypeID(data.0) != CFDataGetTypeID() } {
+            return Err(refused());
+        }
+        let length = unsafe { CFDataGetLength(data.0) };
+        if length <= 0 || length as usize > MAX_PATH + 1 {
+            return Err(refused());
+        }
+        let pointer = unsafe { CFDataGetBytePtr(data.0) };
+        if pointer.is_null() {
+            return Err(refused());
+        }
+        let stored = unsafe { std::slice::from_raw_parts(pointer, length as usize) };
+        Ok(stored == expected || stored.strip_suffix(&[0]) == Some(expected))
+    }
+
+    fn number(&self, key: &CStr) -> Result<i32> {
+        let property = self.property(key)?;
         let mut result = 0i32;
         if unsafe {
             CFGetTypeID(property.0) != CFNumberGetTypeID()
@@ -246,6 +306,7 @@ pub fn supports_macos_managed_teardown() -> bool {
 
 #[napi(object)]
 pub struct TeardownRequest {
+    pub image_path: String,
     pub mount_path: String,
     pub mount_identity: String,
     pub mounted_device: String,
@@ -270,6 +331,8 @@ struct Teardown {
     mount_binding: Binding,
     mount_fs: Filesystem,
     disk: Service,
+    media: [u64; 3],
+    image_path: String,
     bsd: CString,
     raw: CString,
     image_pid: i32,
@@ -300,6 +363,7 @@ impl OpenTeardown {
             || !suffix.bytes().all(|byte| byte.is_ascii_digit())
             || !is_mounted_device(&req.mounted_device)
             || req.mount_path.len() > MAX_PATH
+            || req.image_path.len() > MAX_PATH
             || req.backing_owner.len() > 40
         {
             return Err(refused());
@@ -335,6 +399,7 @@ impl OpenTeardown {
             return Err(refused());
         }
         let disk = Service::named(&bsd)?;
+        let media = disk.verify_disk_image(req.image_path.as_bytes(), req.image_pid)?;
         let result = Teardown {
             lease: self.lease.clone(),
             root,
@@ -344,6 +409,8 @@ impl OpenTeardown {
             mount_binding,
             mount_fs,
             disk,
+            media,
+            image_path: req.image_path.clone(),
             bsd,
             raw,
             image_pid: req.image_pid,
@@ -365,7 +432,11 @@ impl Teardown {
                 != Some(self.image_binding)
             || image_owner::prove_backing(&self.image, self.image_pid, deadline).as_deref()
                 != Some(self.backing_owner.as_str())
-            || self.disk.verify_disk_image()? != Service::named(&self.bsd)?.verify_disk_image()?
+            || self
+                .disk
+                .verify_disk_image(self.image_path.as_bytes(), self.image_pid)?
+                != self.media
+            || Service::named(&self.bsd)?.id()? != self.media[0]
         {
             return Err(refused());
         }
@@ -380,7 +451,25 @@ impl Teardown {
         {
             return Err(refused());
         }
-        Ok(())
+        // Bind the held filesystem's APFS volume through its physical-store ancestry
+        // to the exact disk-image driver retained when the attachment was admitted.
+        let leaf = self
+            .mount_fs
+            .source
+            .strip_prefix(b"/dev/")
+            .ok_or_else(refused)?;
+        let leaf = CString::new(leaf).map_err(|_| refused())?;
+        let mut service = Service::named(&leaf)?;
+        if !service.is(c"AppleAPFSVolume") {
+            return Err(refused());
+        }
+        for _ in 0..8 {
+            service = service.parent()?;
+            if service.id()? == self.media[0] {
+                return Ok(());
+            }
+        }
+        Err(refused())
     }
 
     fn unmount(&mut self, deadline: Instant) -> Result<&'static str> {
@@ -457,7 +546,8 @@ impl Task for OpenTeardown {
     type JsValue = External<TeardownHandle>;
     fn compute(&mut self) -> Result<Self::Output> {
         let teardown = self.capture()?;
-        let identity = format!("{}:{}", boot_identifier()?, teardown.disk.id()?);
+        let [whole, provider, drive] = teardown.media;
+        let identity = format!("{}:{whole}:{provider}:{drive}", boot_identifier()?);
         Ok(TeardownHandle(
             Arc::new(Mutex::new(Some(teardown))),
             identity,

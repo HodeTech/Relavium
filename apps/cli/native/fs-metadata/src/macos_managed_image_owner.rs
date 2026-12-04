@@ -15,6 +15,42 @@ const MAX_PROCESS_FILES: usize = 128;
 const PROC_PIDFDVNODEINFO: libc::c_int = 1;
 const SYSTEM_HELPER: &[u8] = b"/System/Library/PrivateFrameworks/DiskImages.framework/Versions/A/Resources/diskimages-helper";
 
+pub(super) fn helper_exited(witness: &str) -> Option<bool> {
+    let mut parts = witness.split(':');
+    let pid = parts
+        .next()?
+        .parse::<i32>()
+        .ok()
+        .filter(|value| *value > 0)?;
+    let seconds = parts.next()?.parse::<u64>().ok()?;
+    let micros = parts.next()?.parse::<u64>().ok()?;
+    if parts.next().is_some() || micros > 999_999 {
+        return None;
+    }
+    let mut info = MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let length = size_of::<libc::proc_bsdinfo>() as i32;
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            length,
+        )
+    };
+    if read == length {
+        let info = unsafe { info.assume_init() };
+        return (info.pbi_pid == pid as u32)
+            .then_some((info.pbi_start_tvsec, info.pbi_start_tvusec) != (seconds, micros));
+    }
+    if unsafe { libc::kill(pid, 0) } != 0
+        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    {
+        return Some(true);
+    }
+    None
+}
+
 #[repr(C)]
 struct ProcFileInfo {
     open_flags: u32,
