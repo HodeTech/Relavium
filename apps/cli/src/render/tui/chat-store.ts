@@ -441,6 +441,7 @@ export function createChatStore(
   let queue = EMPTY_QUEUE;
   let readReachedCap: (() => number | undefined) | undefined;
   let turnStopRequested = false;
+  let managedCommandNeedsAttention = false;
   let observeQueuedTurn: (() => void) | undefined;
   let queueControls: QueueControls | undefined;
   let queueFrame:
@@ -1504,16 +1505,23 @@ export function createChatStore(
       if (fresh) {
         if (event.type === 'session:turn_started') {
           turnStopRequested = false;
+          managedCommandNeedsAttention = false;
           queue = startQueueWork(queue);
+        }
+        if (event.type === 'agent:tool_result' && event.managedCommandAttention !== undefined) {
+          managedCommandNeedsAttention = true;
+          queue = pauseQueue(queue);
         }
         if (event.type === 'session:turn_completed') {
           turnStopRequested = false;
           queue = settleQueueTurn(
             queue,
-            event.stopReason === 'stop' &&
+            !managedCommandNeedsAttention &&
+              event.stopReason === 'stop' &&
               event.error === undefined &&
               event.interruption === undefined,
-            state.status === 'running' &&
+            !managedCommandNeedsAttention &&
+              state.status === 'running' &&
               event.stopReason === 'aborted' &&
               event.error === undefined &&
               (event.interruption === undefined || event.interruption.reason === 'aborted'),

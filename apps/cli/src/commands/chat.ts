@@ -250,6 +250,7 @@ import { MODE_CHANGE_RUNNING_NOTICE } from '../render/tui/chat-input.js';
 import {
   errorRecoveryHint,
   contextOverflowRemedy,
+  formatManagedCommandAttention,
   formatToolCall,
   projectDenialExplanation,
 } from '../render/tui/chat-projection.js';
@@ -5520,6 +5521,10 @@ export function makePlainPrinter(
         io.writeOut(`\n${annotation}\n`);
         return;
       }
+      case 'agent:tool_result':
+        if (event.managedCommandAttention !== undefined)
+          io.writeErr(`${formatManagedCommandAttention(event.managedCommandAttention.progress)}\n`);
+        return;
       case 'session:compacting':
         if (event.reason !== 'manual') io.writeErr('compacting: summarizing the conversation…\n');
         return;

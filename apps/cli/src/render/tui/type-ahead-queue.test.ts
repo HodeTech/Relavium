@@ -32,6 +32,37 @@ function add(state: QueueState, text: string): QueueState {
 }
 
 describe('type-ahead ownership', () => {
+  it('keeps the queued batch paused after a stop with unverified managed effects', () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const stamp = { sessionId: 'session', timestamp: '2026-12-04T00:00:00.000Z' };
+    store.apply({ ...stamp, sequenceNumber: 0, type: 'session:turn_started' });
+    store.updateQueue((queue) => add(add(queue, 'first'), 'second'));
+    store.updateQueue(stopAndContinueQueue);
+    store.apply({
+      ...stamp,
+      sequenceNumber: 1,
+      type: 'agent:tool_result',
+      nodeId: 'node',
+      toolId: 'run_command',
+      success: false,
+      outputSummary: 'Managed command effects need attention.',
+      managedCommandAttention: {},
+    });
+    store.updateQueue(stopAndContinueQueue);
+    store.apply({
+      ...stamp,
+      sequenceNumber: 2,
+      type: 'session:turn_completed',
+      stopReason: 'aborted',
+      tokensUsed: { input: 0, output: 0 },
+    });
+    const { queue } = store.getSnapshot();
+    expect(queue.items.map((draft) => draft.text)).toEqual(['first', 'second']);
+    expect(queue.paused).toBe(true);
+    expect(claimQueued(queue, false).release).toBeUndefined();
+    expect(claimQueued(queue, true).release?.messages).toEqual(queue.items);
+  });
+
   it('waits for the exact composer stop and keeps a failed or superseded stop paused', () => {
     const waiting = add(add(EMPTY_QUEUE, 'first'), 'second');
     const stopping = stopAndContinueQueue(waiting);

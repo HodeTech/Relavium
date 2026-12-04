@@ -6,6 +6,7 @@ import {
   type SessionStopReason,
   type UsageCoverage,
 } from '@relavium/shared';
+import { formatManagedCommandAttention } from './chat-projection.js';
 
 /**
  * The pure, framework-free view model for the `relavium chat` ink REPL (workstream **2.M**) — the session
@@ -671,18 +672,10 @@ export function reduceSessionEvent(
               liveToolCalls: markResolved(base.liveToolCalls, event.toolId, event.success),
             };
       if (event.managedCommandAttention === undefined) return next;
-      const progress = event.managedCommandAttention.progress;
-      const details =
-        progress === undefined
-          ? 'The outcome of the confined command needs verification.'
-          : [
-              `The confined command exited with code ${String(progress.exitCode)}.`,
-              `${String(progress.confirmedWrites)} file ${progress.confirmedWrites === 1 ? 'write' : 'writes'} confirmed.`,
-              ...(progress.publication === 'complete' ? [] : ['Publication needs verification.']),
-              ...(progress.pendingWrite ? ['One later write needs verification.'] : []),
-              ...(progress.cleanup === 'released' ? [] : ['Cleanup needs verification.']),
-            ].join(' ');
-      return appendNotice(next, `${details} Inspect the workspace before repeating the command.`);
+      return appendNotice(
+        next,
+        formatManagedCommandAttention(event.managedCommandAttention.progress),
+      );
     }
 
     case 'cost:updated':

@@ -1,6 +1,10 @@
 import type { ToolDisplay } from './tool-display.js';
 import { UNDO_REASON } from '../../undo/coverage-display.js';
-import { looksLikeContextOverflow, type Memory } from '@relavium/shared';
+import {
+  looksLikeContextOverflow,
+  type ManagedCommandProgress,
+  type Memory,
+} from '@relavium/shared';
 
 import { sanitizeInline, sanitizeUntrustedInline, stripTerminalControls } from '../sanitize.js';
 import { parseMarkdown, layoutMarkdown, type MarkdownBlock } from '../markdown/index.js';
@@ -31,6 +35,22 @@ import { clipLine } from './sheet-frame.js';
  */
 
 export { stripTerminalControls };
+
+export function formatManagedCommandAttention(
+  progress: ManagedCommandProgress | undefined,
+): string {
+  const details =
+    progress === undefined
+      ? 'The outcome of the confined command needs verification.'
+      : [
+          `The confined command exited with code ${String(progress.exitCode)}.`,
+          `${String(progress.confirmedWrites)} file ${progress.confirmedWrites === 1 ? 'write' : 'writes'} confirmed.`,
+          ...(progress.publication === 'complete' ? [] : ['Publication needs verification.']),
+          ...(progress.pendingWrite ? ['One later write needs verification.'] : []),
+          ...(progress.cleanup === 'released' ? [] : ['Cleanup needs verification.']),
+        ].join(' ');
+  return `${details} Inspect the workspace before repeating the command.`;
+}
 
 /** The max length of a typed denial reason (`[c]`, Step 14) — bounds what rides the `ToolDeniedByUserError` into
  *  the turn outcome / `--json` / logs, so a pasted wall of text can't blow up one error line. */

@@ -1421,11 +1421,12 @@ function announceToolStart(params: AgentTurnParams, call: ToolCallPart): void {
  * Whether a failed dispatch RAN: the registry handed the call to the tool and the tool threw (`execution_failed`), or a
  * command started and was stopped (`timed_out`, `unverified`). Every other failure is a refusal decided before the tool ran
  * — an unknown tool, invalid arguments, a grant, policy or user denial, a missing capability, a held effect identity, a
- * command that could not be started (`start_failed`) — and has no span worth reporting. A failure that ends the turn never
- * emits a result, so only the first kind reaches an `agent:tool_result` at all.
+ * command that could not be started (`start_failed`) — and has no span worth reporting. A managed command with
+ * uncertain effects also emits an `agent:tool_result` when the turn ends or is cancelled.
  */
 function dispatchRanAndThrew(err: unknown): boolean {
   if (err instanceof ToolCommandStoppedError) return err.code !== 'start_failed';
+  if (err instanceof ToolCancelledError) return err.managedCommandAttention !== undefined;
   return err instanceof ToolDispatchError && err.code === 'execution_failed';
 }
 
