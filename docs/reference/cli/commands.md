@@ -38,8 +38,9 @@ checkout. See [ADR-0181](../../decisions/0181-managed-macos-provisioning-retains
 
 `relavium chat --managed NAME` opens the enrolled workspace for an interactive
 session. The checkout is mounted during the session, and shutdown waits for
-entered work. Automatic command confinement uses the platform qualification
-in the [Unit 8 acceptance criteria](../../roadmap/phases/mvp-5/unit-8-os-confinement.md#8-acceptance-criteria).
+entered work. For [Node test confinement](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md),
+start Relavium with the official signed Node binary and put its directory on
+`PATH` so Auto resolves `node` to that same binary.
 
 ## Output modes
 

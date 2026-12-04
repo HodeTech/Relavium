@@ -14,7 +14,11 @@ const UNAVAILABLE = {
   'windows-platform': 'Windows has no supported confinement yet',
   'macos-version': 'macOS 15 or later is required for confinement',
   'macos-version-unknown': 'the macOS version could not be verified',
+  'managed-checkout-required':
+    'macOS confinement requires a managed checkout. Enroll with relavium init --managed',
   'qualification-pending': 'confinement verification is pending on this platform',
+  'node-launch-unverified':
+    'the managed Node launch could not be verified. Check that this chat uses an official signed Node installation',
   'node-test-opt-in': 'in-process Node tests can use confinement after you enable it in settings',
   'seatbelt-missing': 'sandbox-exec is missing',
   'bubblewrap-missing': 'bubblewrap is not installed',

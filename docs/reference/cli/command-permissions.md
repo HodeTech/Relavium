@@ -818,10 +818,10 @@ A command the person approved or remembered runs as approved, so a remembered co
 
 ### Confinement availability
 
-Production qualification is pending for macOS and Linux. While confinement
-is unavailable, accepted `auto` runs commands unconfined under its hard-stop
-policy. See the
-[release decision](../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md).
+The first [managed macOS Node profiles](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md)
+are available for opt-in. While confinement is unavailable, accepted `auto`
+runs commands unconfined under its hard-stop policy. See the
+[general rollout decision](../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md).
 
 `/doctor` and `/permissions` use this closed vocabulary. Home describes readiness for a new
 chat. An open chat shows its own confinement result. The `Confinement` row in
@@ -834,7 +834,10 @@ the `/doctor` quick report reads that status on open and on `[r]`.
 | `linux-workspace-output` | Linux could not verify the workspace view or changes |
 | `macos-version` | macOS 15 or later is required for confinement |
 | `macos-version-unknown` | the macOS version could not be verified |
+| `managed-checkout-required` | macOS confinement requires a managed checkout. Enroll with relavium init --managed |
 | `nested-sandbox` | this process is already inside a sandbox |
+| `node-launch-unverified` | the managed Node launch could not be verified. Check that this chat uses an official signed Node installation |
+| `node-test-opt-in` | in-process Node tests can use confinement after you enable it in settings |
 | `overlay-unavailable` | bubblewrap does not support the required copy-on-write workspace |
 | `platform` | this platform has no supported confinement |
 | `probe-failed` | a test run under confinement failed |

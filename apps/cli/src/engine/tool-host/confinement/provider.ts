@@ -1988,7 +1988,7 @@ export function createSessionConfinement(
       candidateMechanisms === undefined &&
       options.managedMacos === undefined
     )
-      return unavailable('workspace-protection');
+      return unavailable('managed-checkout-required');
     const matches = qualifications.filter(
       ({ mechanism, arch, kernel, version }) =>
         mechanism === found.mechanism &&
@@ -2092,7 +2092,7 @@ export function createSessionConfinement(
         await view.prepareLaunch('', executable, true, deadline);
       } catch {
         nodeTestQualified = false;
-        if (!generalQualified) return unavailable('qualification-pending');
+        if (!generalQualified) return unavailable('node-launch-unverified');
       }
       if (nodeTestQualified) {
         try {
