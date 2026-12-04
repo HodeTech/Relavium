@@ -37,7 +37,20 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         expect(await record.read()).toBeUndefined();
         await expect(
           record.enroll({ ...fixed, mount: { ...fixed.mount, directoryIdentity: '1:2:3' } }),
-        ).rejects.toThrow('attachment is unavailable');
+        ).rejects.toThrow('mount route is unavailable');
+        const nestedParent = join(home, ...Array.from({ length: 32 }, () => 'nested'));
+        const nested = join(nestedParent, 'mount');
+        await mkdir(nested, { mode: 0o700, recursive: true });
+        await expect(
+          record.enroll({
+            ...fixed,
+            mount: {
+              path: nested,
+              parentIdentity: macosAttachmentIdentity(await lstat(nestedParent, { bigint: true })),
+              directoryIdentity: macosAttachmentIdentity(await lstat(nested, { bigint: true })),
+            },
+          }),
+        ).rejects.toThrow('mount route is unavailable');
         expect(await record.read()).toBeUndefined();
         await record.enroll(fixed);
         await expect(record.enroll(fixed)).rejects.toThrow('enrollment is unavailable');

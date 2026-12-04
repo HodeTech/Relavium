@@ -645,7 +645,7 @@ impl Task for OpenManagedAdmission {
 
 #[napi]
 pub fn macos_managed_admission_version() -> u32 {
-    7
+    8
 }
 
 #[napi]

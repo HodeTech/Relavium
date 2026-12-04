@@ -87,6 +87,9 @@ const volumeInfo = z.object({
   DeviceIdentifier: z.string().regex(/^disk\d+s\d+$/u),
   FilesystemType: z.literal('apfs'),
   VolumeUUID: z.string().uuid(),
+  APFSPhysicalStores: z.tuple([
+    z.object({ APFSPhysicalStore: z.string().regex(/^disk\d+s\d+$/u) }),
+  ]),
 });
 
 const imageList = z.object({
@@ -211,18 +214,25 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
     const bindMount = async (path: string) => {
       await checkBacking(path);
       const image = attachedImages().find((row) => row['image-path'] === path);
-      const volume = image?.['system-entities'].find(
-        (entry) => entry['mount-point'] === mountpoint,
-      );
+      const entities = image?.['system-entities'] ?? [];
+      const mounted = entities.filter((entry) => entry['mount-point'] === mountpoint);
       const facts = inspectMount();
       const directory = await lstat(mountpoint, { bigint: true });
+      const store = '/dev/' + facts.APFSPhysicalStores[0].APFSPhysicalStore;
+      const disk = store.slice(0, store.lastIndexOf('s'));
       if (
-        volume?.['dev-entry'] !== `/dev/${facts.DeviceIdentifier}` ||
+        mounted.length !== 1 ||
+        mounted[0]?.['dev-entry'] !== `/dev/${facts.DeviceIdentifier}` ||
+        !entities.some((entry) => entry['dev-entry'] === store) ||
+        !entities.some(
+          (entry) =>
+            entry['dev-entry'] === disk && entry['content-hint'] === 'GUID_partition_scheme',
+        ) ||
         !directory.isDirectory() ||
         directory.dev === hostDevice
       )
         throw new Error('The mounted device does not belong to the fixture image.');
-      return { facts, directory };
+      return { facts, directory, disk };
     };
 
     // Legacy fixture transition for disposable hosts. Platform qualification
@@ -241,15 +251,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         const local = mounted.find((entry) => entry['mount-point'] === mountpoint);
         if (mounted.length !== 1 || local === undefined)
           throw new Error('Unexpected fixture mount path.');
-        await bindMount(path);
-        const whole = entities.filter(
-          (entry) =>
-            entry['content-hint'] === 'GUID_partition_scheme' &&
-            /^\/dev\/disk\d+$/u.test(entry['dev-entry']),
-        );
-        if (whole.length !== 1 || whole[0] === undefined)
-          throw new Error('Expected one whole disk in the disposable image inventory.');
-        run('/usr/bin/hdiutil', ['detach', whole[0]['dev-entry']], root, undefined, 20_000);
+        const current = await bindMount(path);
+        run('/usr/bin/hdiutil', ['detach', current.disk], root, undefined, 20_000);
       }
       if ((await lstat(mountpoint, { bigint: true })).dev !== hostDevice)
         throw new Error('An unverified attachment occupies the fixture mountpoint.');
@@ -615,7 +618,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         try {
           delete addon.macosManagedAdmissionVersion;
           expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
-          for (const stale of [1, 2, 3, 4, 5, 6]) {
+          for (const stale of [1, 2, 3, 4, 5, 6, 7]) {
             addon.macosManagedAdmissionVersion = () => stale;
             expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
             expect(
@@ -1143,6 +1146,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
 
         await releasePins();
         await detach();
+        if (addon.supportsMacosManagedTeardown?.() !== true)
+          throw new Error('The managed volume evidence requires retained teardown support.');
         await createImage(secondImage);
         const replacementMount = await attach(secondImage);
         expect(replacementMount.facts.VolumeUUID).not.toBe(attached.facts.VolumeUUID);
@@ -1199,8 +1204,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         });
         if (enrolled === undefined) throw new Error('Expected the fixture enrollment.');
         const reopening = await withMacosManagedProjectRecord(home, name, false, async (record) => {
-          const openTeardown = record.openTeardown;
-          if (openTeardown === undefined) return 'teardown-unavailable';
+          const openMountRoute = record.openMountRoute;
+          if (openMountRoute === undefined)
+            throw new Error('The mount custody port is unavailable.');
           const movedMount = join(managedParent, 'original-volume');
           await rename(registeredMount, movedMount);
           try {
@@ -1285,19 +1291,28 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           const reopened = await attachEnrolledMacosProject(
             {
               ...record,
-              async openTeardown(request) {
-                const teardown = await openTeardown(request);
-                try {
-                  expect(
-                    await teardown.ownsDeviceBindings([request.mountedDevice, request.wholeDisk]),
-                  ).toBe(true);
-                  expect(await record.devicesAbsent?.([request.mountedDevice])).toBe(false);
-                  expect(await teardown.ownsDeviceBindings(['/dev/null'])).toBe(false);
-                  return teardown;
-                } catch (error) {
-                  teardown.release();
-                  throw error;
-                }
+              async openMountRoute(routeRequest) {
+                const route = await openMountRoute(routeRequest);
+                return {
+                  ...route,
+                  async openTeardown(request) {
+                    const teardown = await route.openTeardown(request);
+                    try {
+                      expect(
+                        await teardown.ownsDeviceBindings([
+                          request.mountedDevice,
+                          request.wholeDisk,
+                        ]),
+                      ).toBe(true);
+                      expect(await record.devicesAbsent?.([request.mountedDevice])).toBe(false);
+                      expect(await teardown.ownsDeviceBindings(['/dev/null'])).toBe(false);
+                      return teardown;
+                    } catch (error) {
+                      teardown.release();
+                      throw error;
+                    }
+                  },
+                };
               },
               verify() {
                 if (closeRequested && !commandFinished) enteredTeardownEarly = true;
@@ -1328,6 +1343,43 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                 await joined;
                 expect(attachment.volumeUuid).toBe(attached.facts.VolumeUUID);
                 const workspaceDir = join(attachment.mountPath, 'checkout');
+                const custodyPaths = {
+                  checkout: 'custody-source',
+                  view: 'custody-view',
+                  protected: admittedPaths.protected,
+                };
+                for (const path of [custodyPaths.checkout, custodyPaths.view]) {
+                  const directory = join(attachment.mountPath, path);
+                  await mkdir(directory, { mode: 0o700 });
+                  await writeFile(join(directory, 'input.txt'), fixtureInput, { mode: 0o600 });
+                }
+                const custody = await openVerifiedMacosManagedAdmission(
+                  attachment,
+                  custodyPaths,
+                  inspector,
+                  signal,
+                );
+                if (custody === undefined) throw new Error('Expected enrolled route admission.');
+                try {
+                  expect(await custody.prepareInputs()).toBe(true);
+                  expect(await custody.recheckInputs('source')).toBe(true);
+                  await chmod(managedParent, 0o755);
+                  try {
+                    expect(await custody.recheckInputs('source')).toBe(false);
+                    await expectAttachmentRefusal(() =>
+                      openVerifiedMacosManagedAdmission(
+                        attachment,
+                        custodyPaths,
+                        inspector,
+                        signal,
+                      ),
+                    );
+                  } finally {
+                    await chmod(managedParent, 0o700);
+                  }
+                } finally {
+                  await releaseWithFixtureCustody(custody);
+                }
                 const processHost = createNodeProcessCapability({ workspaceDir });
                 const command = await processHost.prepareCommand?.(
                   '/bin/cat',
@@ -1395,9 +1447,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           expect((await record.readAttachment())?.phase).toBe('detached');
           return true;
         });
-        expect(reopening).toBe(
-          addon.supportsMacosManagedTeardown?.() === true ? true : 'teardown-unavailable',
-        );
+        expect(reopening).toBe(true);
 
         if (reopening === true) {
           for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -1480,6 +1530,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             preparedViewLaunchAddedP95Ms: p95(samples),
             fixedRevisionCheckoutObserved: true,
             replacementMountRefused: true,
+            enrolledRouteRecheckedAtAdmissionAndPublication: reopening === true,
             originalImageReopened: reopening === true,
             retainedTeardownPassed: reopening === true,
             concurrentEditPreserved: true,

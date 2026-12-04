@@ -1,7 +1,7 @@
 //! Candidate non-forced teardown for an enrolled, locally attached sparse APFS image.
 use std::ffi::CStr;
 
-use super::project_lease::ProjectLeaseHandle;
+use super::project_lease::{verify_private_route, ProjectLeaseHandle};
 use super::*;
 
 // Darwin SDK <sys/disk.h>: _IO('d', 21). No payload, force, or retry.
@@ -390,11 +390,180 @@ pub fn supports_macos_managed_teardown() -> bool {
 }
 
 #[napi(object)]
+pub struct MountRouteRequest {
+    pub path: String,
+    pub parent_identity: String,
+    pub directory_identity: String,
+}
+
+struct MountRoute {
+    path: String,
+    graph: Graph,
+    parent: usize,
+    parent_metadata: Option<Vec<u8>>,
+    name: CString,
+    base: File,
+    base_binding: Binding,
+    base_metadata: Option<Vec<u8>>,
+}
+
+impl MountRoute {
+    fn parent(&self) -> &Directory {
+        &self.graph.dirs[self.parent]
+    }
+
+    fn verify(&self, deadline: Instant) -> Result<()> {
+        if verify_private_route(&self.graph, self.parent, deadline)? != self.parent_metadata
+            || Binding::new(&file_stat(&self.base)?) != self.base_binding
+            || private_metadata(&self.base)? != self.base_metadata
+            || descriptor_path(&self.base)? != self.path.as_bytes()
+        {
+            return Err(refused());
+        }
+        check_deadline(deadline)
+    }
+
+    fn verify_unmounted(&self, deadline: Instant) -> Result<()> {
+        self.verify(deadline)?;
+        if named_stat(&self.parent().file, &self.name)?.map(|stat| Binding::new(&stat))
+            != Some(self.base_binding)
+            || !inputs::is_empty_directory(&self.base)?
+        {
+            return Err(refused());
+        }
+        check_deadline(deadline)
+    }
+}
+
+pub struct MountRouteHandle(Arc<Mutex<Option<Arc<MountRoute>>>>);
+
+pub struct OpenMountRoute {
+    lease: ProjectLeaseHandle,
+    request: MountRouteRequest,
+    deadline: Instant,
+}
+
+impl Task for OpenMountRoute {
+    type Output = MountRouteHandle;
+    type JsValue = External<MountRouteHandle>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        self.lease.verified_directory(self.deadline)?;
+        let req = &self.request;
+        let parts = path_parts(&req.path, true)?;
+        let (name, parent_parts) = parts.split_last().ok_or_else(refused)?;
+        if parts
+            .iter()
+            .any(|part| part.as_bytes().eq_ignore_ascii_case(b".relavium"))
+        {
+            return Err(refused());
+        }
+        let mut graph = Graph::new()?;
+        let parent = graph.open_path(0, parent_parts, self.deadline)?;
+        let directory = &graph.dirs[parent];
+        if !matches_identity(directory.binding, &req.parent_identity) {
+            return Err(refused());
+        }
+        let parent_metadata = verify_private_route(&graph, parent, self.deadline)?;
+        let base = open_at(
+            &directory.file,
+            name,
+            libc::O_EVTONLY | libc::O_CLOEXEC | libc::O_DIRECTORY | libc::O_NOFOLLOW,
+        )?;
+        let base_binding = Binding::new(&file_stat(&base)?);
+        if !base_binding.is_directory()
+            || base_binding.device != directory.binding.device
+            || base_binding.uid != directory.binding.uid
+            || base_binding.mode & 0o7777 != 0o700
+            || filesystem(&base)? != directory.filesystem
+            || !matches_identity(base_binding, &req.directory_identity)
+        {
+            return Err(refused());
+        }
+        let base_metadata = private_metadata(&base)?;
+        let route = MountRoute {
+            path: req.path.clone(),
+            graph,
+            parent,
+            parent_metadata,
+            name: name.clone(),
+            base,
+            base_binding,
+            base_metadata,
+        };
+        route.verify_unmounted(self.deadline)?;
+        Ok(MountRouteHandle(Arc::new(Mutex::new(Some(Arc::new(
+            route,
+        ))))))
+    }
+
+    fn resolve(&mut self, _env: Env, value: Self::Output) -> Result<Self::JsValue> {
+        Ok(External::new(value))
+    }
+}
+
+#[napi]
+pub fn open_macos_managed_mount_route(
+    lease: External<ProjectLeaseHandle>,
+    request: MountRouteRequest,
+) -> AsyncTask<OpenMountRoute> {
+    AsyncTask::new(OpenMountRoute {
+        lease: (*lease).clone(),
+        request,
+        deadline: Instant::now() + MAX_WORK_TIME,
+    })
+}
+
+pub struct CheckMountRoute {
+    route: Arc<Mutex<Option<Arc<MountRoute>>>>,
+    unmounted: bool,
+    deadline: Instant,
+}
+
+impl Task for CheckMountRoute {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let state = self.route.try_lock().map_err(|_| refused())?;
+        let route = state.as_ref().ok_or_else(refused)?;
+        if self.unmounted {
+            route.verify_unmounted(self.deadline)?;
+        } else {
+            route.verify(self.deadline)?;
+        }
+        Ok(true)
+    }
+
+    fn resolve(&mut self, _env: Env, value: Self::Output) -> Result<Self::JsValue> {
+        Ok(value)
+    }
+}
+
+#[napi]
+pub fn check_macos_managed_mount_route(
+    handle: External<MountRouteHandle>,
+    unmounted: bool,
+) -> AsyncTask<CheckMountRoute> {
+    AsyncTask::new(CheckMountRoute {
+        route: Arc::clone(&handle.0),
+        unmounted,
+        deadline: Instant::now() + MAX_WORK_TIME,
+    })
+}
+
+#[napi]
+pub fn release_macos_managed_mount_route(handle: External<MountRouteHandle>) -> bool {
+    handle.0.try_lock().is_ok_and(|mut route| {
+        route.take();
+        true
+    })
+}
+
+#[napi(object)]
 pub struct TeardownRequest {
     pub mount_path: String,
     pub mount_identity: String,
-    pub mount_parent_identity: String,
-    pub unmounted_mount_identity: String,
     pub mounted_device: String,
     pub whole_disk: String,
     pub image_identity: String,
@@ -413,11 +582,7 @@ struct Teardown {
     root: File,
     image: File,
     image_binding: Binding,
-    mount_route: Graph,
-    mount_parent: usize,
-    mount_parent_metadata: Option<Vec<u8>>,
-    mount_name: CString,
-    unmounted_mount_identity: String,
+    route: Arc<MountRoute>,
     mount: File,
     mount_binding: Binding,
     mount_fs: Filesystem,
@@ -436,11 +601,12 @@ pub struct TeardownHandle(Arc<Mutex<Option<Teardown>>>, String);
 
 pub struct OpenTeardown {
     lease: ProjectLeaseHandle,
+    route: Arc<Mutex<Option<Arc<MountRoute>>>>,
     request: TeardownRequest,
     deadline: Instant,
 }
 
-fn backing_path(file: &File) -> Result<Vec<u8>> {
+fn descriptor_path(file: &File) -> Result<Vec<u8>> {
     let mut path = [0u8; libc::PATH_MAX as usize];
     if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, path.as_mut_ptr()) } < 0 {
         return Err(refused());
@@ -484,30 +650,20 @@ impl OpenTeardown {
         if !matches_identity(image_binding, &req.image_identity) {
             return Err(refused());
         }
-        let mount_parts = path_parts(&req.mount_path, true)?;
-        let (mount_name, parent_parts) = mount_parts.split_last().ok_or_else(refused)?;
-        if mount_parts
-            .iter()
-            .any(|name| name.as_bytes().eq_ignore_ascii_case(b".relavium"))
-        {
+        let route = self
+            .route
+            .try_lock()
+            .map_err(|_| refused())?
+            .clone()
+            .ok_or_else(refused)?;
+        if route.path != req.mount_path {
             return Err(refused());
         }
-        let mut mount_route = Graph::new()?;
-        let mount_parent = mount_route.open_path(0, parent_parts, self.deadline)?;
-        let parent = &mount_route.dirs[mount_parent];
-        let uid = unsafe { libc::geteuid() };
-        if !matches_identity(parent.binding, &req.mount_parent_identity)
-            || parent.binding.uid != uid
-            || parent.binding.mode & 0o7777 != 0o700
-            || parent.filesystem.flags & libc::MNT_IGNORE_OWNERSHIP as u32 != 0
-        {
-            return Err(refused());
-        }
-        let mount_parent_metadata = private_metadata(&parent.file)?;
+        route.verify(self.deadline)?;
         // O_EVTONLY retains the root vnode while allowing non-forced APFS unmount once users close.
         let mount = open_at(
-            &parent.file,
-            mount_name,
+            &route.parent().file,
+            &route.name,
             libc::O_EVTONLY | libc::O_CLOEXEC | libc::O_DIRECTORY | libc::O_NOFOLLOW,
         )?;
         let mount_binding = Binding::new(&file_stat(&mount)?);
@@ -523,18 +679,14 @@ impl OpenTeardown {
             return Err(refused());
         }
         let disk = Service::named(&bsd)?;
-        let image_path = backing_path(&image)?;
+        let image_path = descriptor_path(&image)?;
         let media = disk.verify_disk_image(&image_path, req.image_pid)?;
         let result = Teardown {
             lease: self.lease.clone(),
             root,
             image,
             image_binding,
-            mount_route,
-            mount_parent,
-            mount_parent_metadata,
-            mount_name: mount_name.clone(),
-            unmounted_mount_identity: req.unmounted_mount_identity.clone(),
+            route,
             mount,
             mount_binding,
             mount_fs,
@@ -556,12 +708,7 @@ impl OpenTeardown {
 
 impl Teardown {
     fn verify_image(&self, deadline: Instant) -> Result<()> {
-        self.mount_route.recheck(deadline)?;
-        if private_metadata(&self.mount_route.dirs[self.mount_parent].file)?
-            != self.mount_parent_metadata
-        {
-            return Err(refused());
-        }
+        self.route.verify(deadline)?;
         let project = self.lease.verified_directory(deadline)?;
         if Binding::new(&file_stat(&project)?) != Binding::new(&file_stat(&self.root)?)
             || named_stat(&self.root, c"project.sparseimage")?.map(|s| Binding::new(&s))
@@ -572,7 +719,7 @@ impl Teardown {
                 .disk
                 .verify_disk_image(&self.image_path, self.image_pid)?
                 != self.media
-            || backing_path(&self.image)? != self.image_path
+            || descriptor_path(&self.image)? != self.image_path
             || Service::named(&self.bsd)?.id()? != self.media[0]
         {
             return Err(refused());
@@ -583,11 +730,7 @@ impl Teardown {
     fn verify_mount(&self) -> Result<()> {
         if Binding::new(&file_stat(&self.mount)?) != self.mount_binding
             || filesystem(&self.mount)? != self.mount_fs
-            || named_stat(
-                &self.mount_route.dirs[self.mount_parent].file,
-                &self.mount_name,
-            )?
-            .map(|s| Binding::new(&s))
+            || named_stat(&self.route.parent().file, &self.route.name)?.map(|s| Binding::new(&s))
                 != Some(self.mount_binding)
         {
             return Err(refused());
@@ -667,28 +810,12 @@ impl Teardown {
         Ok("uncertain")
     }
 
-    fn verify_restored_mount(&self) -> Result<()> {
-        let parent = &self.mount_route.dirs[self.mount_parent];
-        let restored = named_stat(&parent.file, &self.mount_name)?
-            .map(|stat| Binding::new(&stat))
-            .ok_or_else(refused)?;
-        if !restored.is_directory()
-            || restored.device != parent.binding.device
-            || restored.uid != unsafe { libc::geteuid() }
-            || restored.mode & 0o7777 != 0o700
-            || !matches_identity(restored, &self.unmounted_mount_identity)
-        {
-            return Err(refused());
-        }
-        Ok(())
-    }
-
     fn eject(&mut self, deadline: Instant) -> Result<&'static str> {
         if !matches!(self.phase, Phase::Unmounted) {
             return Err(refused());
         }
         self.verify_image(deadline)?;
-        self.verify_restored_mount()?;
+        self.route.verify_unmounted(deadline)?;
         // Acquire exclusive storage access after the filesystem is unmounted. Observe the
         // same live I/O Kit object before and after opening, and keep the descriptor through
         // this sole dispatch. Eject can orphan a minor even when the syscall reports failure.
@@ -726,7 +853,7 @@ impl Teardown {
             return Err(refused());
         }
         self.verify_image(deadline)?;
-        self.verify_restored_mount()?;
+        self.route.verify_unmounted(deadline)?;
         self.phase = Phase::Settled;
         if unsafe { libc::ioctl(raw.as_raw_fd(), DISK_EJECT) } == 0 {
             Ok("ejected")
@@ -761,10 +888,12 @@ pub fn read_macos_managed_teardown_identity(handle: External<TeardownHandle>) ->
 #[napi]
 pub fn open_macos_managed_teardown(
     lease: External<ProjectLeaseHandle>,
+    route: External<MountRouteHandle>,
     request: TeardownRequest,
 ) -> AsyncTask<OpenTeardown> {
     AsyncTask::new(OpenTeardown {
         lease: (*lease).clone(),
+        route: Arc::clone(&route.0),
         request,
         deadline: Instant::now() + MAX_WORK_TIME,
     })

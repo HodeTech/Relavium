@@ -100,6 +100,16 @@ impl Drop for DirectoryStream {
     }
 }
 
+pub(super) fn is_empty_directory(directory: &File) -> Result<bool> {
+    let mut entries = DirectoryStream::open(directory)?;
+    while let Some(name) = entries.next()? {
+        if name.as_c_str() != c"." && name.as_c_str() != c".." {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 struct Budget<'a> {
     device: libc::dev_t,
     volume: &'a Filesystem,

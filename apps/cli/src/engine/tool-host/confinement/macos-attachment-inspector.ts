@@ -29,7 +29,11 @@ async function run(
   const owner = await native.reserve('group');
   let child: ChildProcess;
   try {
-    await beforeSpawn?.();
+    if (beforeSpawn !== undefined) {
+      signal.throwIfAborted();
+      owner.assertAdmitting();
+      await beforeSpawn();
+    }
     signal.throwIfAborted();
     owner.assertAdmitting();
     child = spawn(executable, args, {

@@ -23,7 +23,7 @@ import {
 import { runNativeStage } from '../fs-native-write.js';
 import { normalizeNodeFsIdentity } from '../fs-stage-inventory.js';
 import { isProtectedPath } from '../fs.js';
-import { macosAttachmentIdentity, verifyEmptyMacosMountRoute } from './macos-managed-attachment.js';
+import { macosAttachmentIdentity } from './macos-managed-attachment.js';
 
 const PROJECTS_DIRECTORY = 'managed-projects';
 const ENROLLMENT_NAME = 'enrollment.json';
@@ -200,7 +200,7 @@ export interface MacosManagedProjectRecord {
   readAttachment(): Promise<MacosAttachmentReceipt | undefined>;
   saveAttachment(receipt: MacosAttachmentReceipt): Promise<void>;
   holdAttachment(release: () => Promise<void>): () => void;
-  readonly openTeardown?: MacosProjectDirectoryLease['openTeardown'];
+  readonly openMountRoute?: MacosProjectDirectoryLease['openMountRoute'];
   readonly attachmentBoot?: string;
   readonly devicesAbsent?: MacosProjectDirectoryLease['devicesAbsent'];
   readonly mediaAbsent?: MacosProjectDirectoryLease['mediaAbsent'];
@@ -222,6 +222,12 @@ export class MacosAttachmentReceiptUnconfirmed extends HostDeniedError {
 
 function refused() {
   return new HostDeniedError('managed macOS project enrollment is unavailable');
+}
+
+class MacosEnrollmentRouteRefused extends HostDeniedError {
+  constructor() {
+    super('managed macOS project mount route is unavailable');
+  }
 }
 
 function permissionCheck() {
@@ -382,7 +388,8 @@ export async function withMacosManagedProjectOutcome<T>(
         });
         if (outcome === undefined) throw refused();
         await verify();
-      } catch {
+      } catch (error) {
+        if (error instanceof MacosEnrollmentRouteRefused) throw error;
         throw uncertain();
       } finally {
         await (
@@ -407,26 +414,32 @@ export async function withMacosManagedProjectOutcome<T>(
           if (attachmentRelease === release) attachmentRelease = undefined;
         };
       },
-      ...(lease.openTeardown === undefined ? {} : { openTeardown: lease.openTeardown }),
+      ...(lease.openMountRoute === undefined ? {} : { openMountRoute: lease.openMountRoute }),
       ...(lease.attachmentBoot === undefined ? {} : { attachmentBoot: lease.attachmentBoot }),
       ...(lease.devicesAbsent === undefined ? {} : { devicesAbsent: lease.devicesAbsent }),
       ...(lease.mediaAbsent === undefined ? {} : { mediaAbsent: lease.mediaAbsent }),
       async enroll(source) {
         if (!create || (await read()) !== undefined) throw refused();
         const checked = enrollmentOrigin.safeParse(source);
-        if (!checked.success) throw refused();
+        if (!checked.success || lease.openMountRoute === undefined) throw refused();
+        const route = await lease.openMountRoute(checked.data.mount).catch(() => {
+          throw new MacosEnrollmentRouteRefused();
+        });
         const verifyEnrollment = async () => {
           await verify();
-          await verifyEmptyMacosMountRoute(checked.data.mount, check);
+          if (!(await route.recheck('unmounted'))) throw new MacosEnrollmentRouteRefused();
         };
-        await verifyEnrollment();
-        await write(
-          ENROLLMENT_NAME,
-          undefined,
-          encode({ ...checked.data, version: 1, projectIdentity }),
-          () => new MacosEnrollmentUnconfirmed(),
-          verifyEnrollment,
-        );
+        try {
+          await write(
+            ENROLLMENT_NAME,
+            undefined,
+            encode({ ...checked.data, version: 1, projectIdentity }),
+            () => new MacosEnrollmentUnconfirmed(),
+            verifyEnrollment,
+          );
+        } finally {
+          route.release();
+        }
       },
       async saveAttachment(receipt) {
         if (writingAttachment) throw new MacosAttachmentReceiptUnconfirmed();

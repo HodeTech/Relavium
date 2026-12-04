@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { constants, type BigIntStats } from 'node:fs';
-import { lstat, open, opendir, realpath, type FileHandle } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { lstat, open, type FileHandle } from 'node:fs/promises';
+import { isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 
@@ -13,6 +13,7 @@ import {
   macosImageBackingObserver,
   openMacosManagedAdmission,
   type MacosManagedAdmission,
+  type MacosManagedMountRoute,
   type MacosManagedTeardown,
 } from '../fs-native-metadata.js';
 import {
@@ -56,6 +57,7 @@ const attachedImage = attachmentEntities.extend({
 const imageRegistry = z.object({ images: boundedArray(128).pipe(z.array(attachedImage)) });
 type ImageInventory = z.infer<typeof imageRegistry>['images'];
 const retiredInventoryEntries = Symbol('retired managed image inventory entries');
+const enrolledMountRoute = Symbol('enrolled managed mount route');
 
 function claimsAttachment(
   row: z.infer<typeof attachedImage>,
@@ -100,6 +102,7 @@ interface MacosAttachmentLocation {
 
 export interface OwnedMacosAttachment extends MacosAttachmentLocation {
   readonly backingOwner: string;
+  readonly [enrolledMountRoute]?: () => Promise<boolean>;
 }
 
 /** Decoded output of the host's bounded hdiutil and diskutil observations. */
@@ -111,60 +114,6 @@ export interface MacosAttachmentInspector {
 
 export function macosAttachmentIdentity(value: Pick<BigIntStats, 'dev' | 'ino' | 'birthtimeNs'>) {
   return `${value.dev}:${value.ino}:${value.birthtimeNs}`;
-}
-
-export async function verifyEmptyMacosMountRoute(
-  route: {
-    readonly path: string;
-    readonly parentIdentity: string;
-    readonly directoryIdentity: string;
-  },
-  checkPermissions: NonNullable<ReturnType<typeof checkedPermissionStateSync>>,
-): Promise<void> {
-  const parentPath = dirname(route.path);
-  const operator = BigInt(process.geteuid?.() ?? -1);
-  const flags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
-  const matches = (stat: BigIntStats, identity: string) =>
-    stat.isDirectory() &&
-    stat.uid === operator &&
-    (stat.mode & 0o7777n) === 0o700n &&
-    macosAttachmentIdentity(stat) === identity;
-  try {
-    const parent = await open(parentPath, flags);
-    try {
-      const directory = await open(route.path, flags);
-      try {
-        const parentStat = await parent.stat({ bigint: true });
-        const directoryStat = await directory.stat({ bigint: true });
-        if (
-          !matches(parentStat, route.parentIdentity) ||
-          !matches(directoryStat, route.directoryIdentity) ||
-          parentStat.dev !== directoryStat.dev
-        )
-          throw refused();
-        checkPermissions(parent.fd, parentPath, false);
-        checkPermissions(directory.fd, route.path, false);
-        const entries = await opendir(route.path, { bufferSize: 1 });
-        try {
-          if ((await entries.read()) !== null) throw refused();
-        } finally {
-          await entries.close();
-        }
-        if (
-          (await realpath(route.path)) !== route.path ||
-          !matches(await lstat(parentPath, { bigint: true }), route.parentIdentity) ||
-          !matches(await lstat(route.path, { bigint: true }), route.directoryIdentity)
-        )
-          throw refused();
-      } finally {
-        await directory.close();
-      }
-    } finally {
-      await parent.close();
-    }
-  } catch {
-    throw refused();
-  }
 }
 
 function refused(): HostDeniedError {
@@ -222,9 +171,18 @@ function wholeDisk(attachment: z.infer<typeof attachmentEntities>): string {
   return whole[0]['dev-entry'];
 }
 
-function withAttachmentCustody(native: MacosManagedAdmission): MacosManagedAdmission {
+function withAttachmentCustody(
+  native: MacosManagedAdmission,
+  verifyRoute: OwnedMacosAttachment[typeof enrolledMountRoute],
+): MacosManagedAdmission {
+  const checked = async (check: () => Promise<boolean>) =>
+    (verifyRoute === undefined || (await verifyRoute())) &&
+    (await check()) &&
+    (verifyRoute === undefined || (await verifyRoute()));
   const admission: MacosManagedAdmission = {
-    ...native,
+    recheck: () => checked(() => native.recheck()),
+    prepareInputs: () => checked(() => native.prepareInputs()),
+    recheckInputs: (scope) => checked(() => native.recheckInputs(scope)),
     async release() {
       try {
         await native.release();
@@ -432,17 +390,17 @@ export async function attachEnrolledMacosProject(
   const boot = record.attachmentBoot;
   const mediaAbsent = record.mediaAbsent;
   const devicesAbsent = record.devicesAbsent;
+  const openMountRoute = record.openMountRoute;
   if (
     checkPermissions === undefined ||
     observeBacking === undefined ||
     boot === undefined ||
-    record.openTeardown === undefined ||
+    openMountRoute === undefined ||
     mediaAbsent === undefined ||
     devicesAbsent === undefined
   )
     throw refused();
   const operator = BigInt(process.geteuid?.() ?? -1);
-  const verifyEmptyMount = () => verifyEmptyMacosMountRoute(registeredMount, checkPermissions);
   const image = await open(
     imagePath,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -457,17 +415,26 @@ export async function attachEnrolledMacosProject(
   let settled = false;
   let pendingReceipt = false;
   let observed: MacosAttachmentLocation | undefined;
+  let route: MacosManagedMountRoute | undefined;
   let teardown: MacosManagedTeardown | undefined;
   let cleanup: Promise<void> | undefined;
   let closed = false;
   let finishing = false;
   const users = new EgressWorkScope();
   let forget: (() => void) | undefined;
-  const release = async () => {
+  const releaseAttachment = async () => {
     teardown?.release();
     teardown = undefined;
     if (!closed) await image.close();
     closed = true;
+  };
+  const release = async () => {
+    try {
+      await releaseAttachment();
+    } finally {
+      route?.release();
+      route = undefined;
+    }
   };
   const fileIdentity = async () => {
     const current = await image.stat({ bigint: true });
@@ -503,7 +470,11 @@ export async function attachEnrolledMacosProject(
     )
       throw new MacosAttachmentReceiptUnconfirmed();
     phase = 'mountpoint';
-    await verifyEmptyMount();
+    const mountedRoute = await openMountRoute(registeredMount);
+    route = mountedRoute;
+    const verifyEmptyMount = async () => {
+      if (!(await mountedRoute.recheck('unmounted'))) throw refused();
+    };
     const readRegistry = async () => imageRegistry.parse(await inspector.images(signal)).images;
     const registry = await readRegistry();
     phase = 'attachment registry';
@@ -616,11 +587,9 @@ export async function attachEnrolledMacosProject(
     await fileIdentity();
     await record.verify();
     phase = 'native custody';
-    const nativeTeardown = await record.openTeardown({
+    const nativeTeardown = await mountedRoute.openTeardown({
       mountPath,
       mountIdentity: initialLocation.mountIdentity,
-      mountParentIdentity: registeredMount.parentIdentity,
-      unmountedMountIdentity: registeredMount.directoryIdentity,
       imageIdentity: saved.imageIdentity,
       mountedDevice: initialLocation.mountedDevice,
       wholeDisk: disk,
@@ -662,7 +631,13 @@ export async function attachEnrolledMacosProject(
     const retired = [...history.values()]
       .filter(({ media }) => keep.has(media))
       .map(({ media, backingOwner, wholeDisk }) => ({ media, backingOwner, wholeDisk }));
-    const attachment: OwnedMacosAttachment = Object.freeze({ ...location, backingOwner });
+    const verifyMountedRoute = () => mountedRoute.recheck('mounted');
+    if (!(await verifyMountedRoute())) throw refused();
+    const attachment: OwnedMacosAttachment = Object.freeze({
+      ...location,
+      backingOwner,
+      [enrolledMountRoute]: verifyMountedRoute,
+    });
     const facts = {
       mountIdentity: location.mountIdentity,
       backingOwner,
@@ -766,12 +741,13 @@ export async function attachEnrolledMacosProject(
         throw new MacosManagedAttachmentBusy();
       }
       // A settled native error can still have removed this image. Prove the result without replay.
-      await release();
+      await releaseAttachment();
       phase = 'detachment observation';
       if (!(await confirmDetached(deadline)))
         throw new MacosManagedAttachmentUnconfirmed(location, phase);
       if (macosAttachmentIdentity(await lstat(imagePath, { bigint: true })) !== saved.imageIdentity)
         throw new MacosManagedAttachmentUnconfirmed(location, phase);
+      await release();
       await record.verify();
       phase = 'detached receipt';
       await save('detached');
@@ -785,7 +761,10 @@ export async function attachEnrolledMacosProject(
     return {
       async withAttachment(use) {
         if (finishing) throw refused();
-        return users.retainWork(() => use(attachment));
+        return users.retainWork(async () => {
+          if (!(await verifyMountedRoute())) throw refused();
+          return use(attachment);
+        });
       },
       close() {
         cleanup ??= close().catch((error: unknown) => {
@@ -850,6 +829,8 @@ export async function openVerifiedMacosManagedAdmission(
   try {
     const observeBacking = await macosImageBackingObserver();
     if (observeBacking === undefined) return undefined;
+    const verifyRoute = expected[enrolledMountRoute];
+    if (verifyRoute !== undefined && !(await verifyRoute())) throw refused();
     image = await open(
       expected.imagePath,
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -872,7 +853,7 @@ export async function openVerifiedMacosManagedAdmission(
       view,
       protectedPaths,
     });
-    native = acquired === undefined ? undefined : withAttachmentCustody(acquired);
+    native = acquired === undefined ? undefined : withAttachmentCustody(acquired, verifyRoute);
     work.throwIfAborted();
     if (native === undefined) return undefined;
     const currentOwner = await assertBackingOwner(

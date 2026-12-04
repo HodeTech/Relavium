@@ -33,7 +33,7 @@ struct ProjectLease {
     valid: bool,
 }
 
-fn verify_private_route(
+pub(super) fn verify_private_route(
     graph: &Graph,
     project: usize,
     deadline: Instant,
