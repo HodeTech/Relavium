@@ -209,6 +209,14 @@ function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
             ? `In Auto, ${nodeCommand ?? 'explicit in-process Node tests'} can run confined. Tests share one process. The OS blocks subprocesses and network access.`
             : "Verify commands run confined: no network, writes only inside the project and the session's scratch folder.",
         ),
+        ...(state.nodeTestsOnly !== true &&
+        state.nodeTestExecution !== undefined &&
+        nodeCommand !== undefined
+          ? sentence(
+              'confinement-node-tests',
+              `In Auto, ${nodeCommand} can run confined. Tests share one process.`,
+            )
+          : []),
       ];
     }
     case 'unavailable':

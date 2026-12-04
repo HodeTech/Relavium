@@ -3609,10 +3609,22 @@ exercised the separate-process and physical-media paths without rebooting macOS.
 The operator opt-in now has a settings row under **Models & permissions**. It
 starts Off, checks the verified managed macOS profile before publication, and
 applies to the next eligible managed chat. The runtime checks the exact platform
-and Node version again, then limits Auto admission to the explicit in-process
-verification form. The `/mode`, `/permissions`, and `/doctor` readouts distinguish
-the limited profile. The production qualification list is empty while acceptance
-continues.
+and Node version again. The launched, signed runtime reports the same full Node
+version before it can enter the selected tests. General qualification does not
+admit the in-process form without its own opt-in and runtime qualification.
+`/clear` and model reseats reload the preference. Settings and `/mode` update when
+the managed check completes, and `/mode`, `/permissions`, and `/doctor` show the
+limited scope and version-specific command. The production qualification list
+is empty while acceptance continues.
+
+On ARM64 Darwin 27.0.0 build 26A434, signed Node 22.23.1 and 24.22.3 produced
+the same test output and file bytes when run directly and through managed Auto,
+after normalizing reporter timings. In the same fixture, a started workload
+that reached its deadline retired and released its private view. Its pending
+file never reached the checkout. The no-output warm controls added 21.34 ms
+and 16.50 ms at p95, respectively. The Node 24 test host used the matching
+SQLite prebuild in a disposable directory while the checkout command retained
+its normal launch environment. These are scoped fixture runs.
 
 The [macOS 26 hosted run](https://github.com/HodeTech/Relavium/actions/runs/47306300819)
 exhausted three attempts to acquire the unmounted image's raw media for eject.
@@ -3620,12 +3632,18 @@ The native path now drops the retired filesystem descriptor after confirmed
 unmount. It allows more pre-eject busy retries within the existing eight-second
 window, with the same held media and route checks before every attempt.
 
+Two later macOS 26 runs passed retained-media teardown in the mounted fixture,
+then refused the checkout-based Auto candidate during preparation. The
+advisory fixture now reports the refusal's cause for investigation.
+[First run](https://github.com/HodeTech/Relavium/actions/runs/47311111651) ·
+[Second run](https://github.com/HodeTech/Relavium/actions/runs/47312838466)
+
 ### MVP-5 close-out checks
 
 | Area | Evidence and remaining checks |
 | --- | --- |
 | U1–U7 | Each unit has a local acceptance record above. The [waiting-message follow-up](#u7-single-follow-up-turn) and [opt-in limits](#opt-in-session-and-tool-round-limits) govern the latest queue and composer behavior. |
-| U8 | The implementation closed under [ADR-0168](../../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md). [Managed macOS enrollment and checkout recovery](#descriptor-bound-macos-checkout-enrollment) have local native evidence. Automatic activation requires the actual confined command and checked publication under the managed owner, and [exact-profile qualification](unit-8-os-confinement.md#8-acceptance-criteria). |
+| U8 | The implementation closed under [ADR-0168](../../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md). The [limited macOS option](#limited-managed-macos-verification-candidate) exercised the Auto command and checked publication in the managed checkout locally. Automatic activation still requires bounded interruption recovery and [exact-profile qualification](unit-8-os-confinement.md#8-acceptance-criteria). |
 | U9 | [Implementation and review](#u9-cumulative-review-and-local-evidence) passed local validation. The [reviewer harness](../../../../tools/reviewer-eval/README.md) verifies the offline pipeline. A real-provider measurement needs a selected model and its configured credential. Reviewer defaults to Off. |
 | U10 | [Operator settings and maintenance](#u10-maintenance-acceptance) passed local acceptance. The [settings reference](../../../reference/cli/settings.md) describes the available actions and platform limits. |
 | Final gate | The [phase exit criteria](../mvp-5.md#9-acceptance-and-exit-criteria) require the final-head gate and hosted checks. The [Windows terminal runbook](../../../runbooks/windows-interrupt-evidence.md) and the [manual usability protocol](../mvp-5.md#24-success-measures) hold the real-terminal and participant evidence requirements. |

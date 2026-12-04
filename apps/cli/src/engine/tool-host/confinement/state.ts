@@ -79,13 +79,16 @@ export function confinementDetail(state: ConfinementState): string {
       return 'off, turned off in your settings';
     case 'unavailable':
       return `unavailable, ${unavailableDetail(state)}${command === undefined ? '' : `. Once enabled, Auto can confine ${command}. Tests share one process`}`;
-    case 'active':
+    case 'active': {
       if (state.nodeTestsOnly === true)
         return command === undefined
           ? 'active in Auto for explicit in-process Node tests'
           : `active in Auto for ${command}. Tests share one process`;
-      return state.mechanism === 'seatbelt'
-        ? 'active, Seatbelt'
-        : `active, bubblewrap ${state.version}`;
+      const mechanism =
+        state.mechanism === 'seatbelt' ? 'active, Seatbelt' : `active, bubblewrap ${state.version}`;
+      if (command === undefined) return mechanism;
+      const enabled = state.nodeTestExecution !== undefined;
+      return `${mechanism}. ${enabled ? 'In Auto use' : 'Enable Node test confinement in Settings to use'} ${command}. Tests share one process`;
+    }
   }
 }

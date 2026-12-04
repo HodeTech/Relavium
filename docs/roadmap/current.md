@@ -154,8 +154,7 @@ qualification remain required for activation.
 The maintainer accepted [ADR-0179](../decisions/0179-managed-macos-cleanup-targets-a-retained-disk-object.md)
 on 2026-12-04. The [managed teardown evidence](phases/mvp-5/implementation-log.md#macos-managed-teardown-candidate)
 records descriptor-bound unmount, the local disk-image eject experiments and
-reconciliation in a second process. Automatic confinement still awaits
-product integration and qualification on the exact macOS profile.
+reconciliation in a second process.
 [ADR-0180](../decisions/0180-managed-macos-checkouts-have-a-separate-mount-root.md)
 places the checkout outside the private operator store. The
 [separate mount evidence](phases/mvp-5/implementation-log.md#separate-macos-checkout-root)
@@ -172,7 +171,9 @@ receipt reopened from SQLite. The maintainer accepted the separate limited
 macOS option in [ADR-0183](../decisions/0183-macos-command-qualification-requires-complete-workload-custody.md)
 on 2026-12-04. Its [local candidate](phases/mvp-5/implementation-log.md#limited-managed-macos-verification-candidate)
 ran an explicit in-process Node test, refused an ordinary subprocess and
-published a checked file. Activation requires interrupted-view recovery and
+published a checked file. Settings exposes the opt-in for a qualified managed
+checkout and the CLI shows its exact command. The production list has no
+qualified profiles yet. Activation requires bounded interruption recovery and
 exact-profile qualification. General automatic confinement also requires the
 broader runtime comparison.
 The [close-out checks](phases/mvp-5/implementation-log.md#mvp-5-close-out-checks)

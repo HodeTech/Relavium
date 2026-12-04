@@ -188,6 +188,30 @@ describe('the list: one step, no rail', () => {
     );
   });
 
+  it('describes the exact Node command when general and limited qualifications coexist', () => {
+    const command = 'node --test --test-isolation=none';
+    for (const nodeTestExecution of [undefined, '24'] as const) {
+      const content = modeContent({
+        ...chat('ask', 'ask'),
+        confinement: {
+          kind: 'active',
+          mechanism: 'seatbelt',
+          version: '25G332',
+          nodeTestMajor: '24',
+          ...(nodeTestExecution === undefined ? {} : { nodeTestExecution }),
+        },
+      });
+      if (content.kind !== 'list') throw new Error('a list');
+      const details = content.rows.find(({ id }) => id === 'auto')?.effectDetails?.join(' ');
+      expect(details).toContain(
+        nodeTestExecution === undefined
+          ? `Enable Node test confinement in Settings to use ${command}`
+          : `In Auto use ${command}`,
+      );
+      expect(details).toContain('Tests share one process.');
+    }
+  });
+
   it('the Home’s intro names the startup default, and no row says `this chat`', () => {
     const content = modeContent(home('plan'));
     if (content.kind !== 'list') throw new Error('a list');

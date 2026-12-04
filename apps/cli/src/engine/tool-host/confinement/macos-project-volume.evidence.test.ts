@@ -1883,6 +1883,17 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         ].join('\n'),
       );
       await writeFile(
+        join(source, 'timeout.test.mjs'),
+        [
+          "import { writeFileSync } from 'node:fs';",
+          "import { setTimeout } from 'node:timers/promises';",
+          "writeFileSync('timed-out-result.txt', 'private until completion\\n');",
+          "process.stdout.write('managed timeout test started\\n');",
+          'await setTimeout(10000);',
+          '',
+        ].join('\n'),
+      );
+      await writeFile(
         join(source, 'single.test.mjs'),
         [
           "import { strict as assert } from 'node:assert';",
@@ -1910,6 +1921,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         'check.test.mjs',
         'release.test.mjs',
         'single.test.mjs',
+        'timeout.test.mjs',
       );
       git(
         '-c',
@@ -2363,16 +2375,35 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                       },
                     );
                   };
-                  const checked = await nodeTest('check.test.mjs', 0).catch((cause: unknown) => {
-                    const observed = preparationFailure ?? cause;
-                    if (observed instanceof Error) throw observed;
-                    throw new Error('The Node verification failed.');
-                  });
+                  const direct = execFileSync(
+                    process.execPath,
+                    ['--test', isolationFlag, 'check.test.mjs'],
+                    { cwd: source, encoding: 'utf8', timeout: 5_000 },
+                  );
+                  const checked = await nodeTest('check.test.mjs', 0, [isolationFlag]).catch(
+                    (cause: unknown) => {
+                      const observed = preparationFailure ?? cause;
+                      if (observed instanceof Error) throw observed;
+                      throw new Error('The Node verification failed.');
+                    },
+                  );
                   expect(checked.output).toMatchObject({ exitCode: 0 });
                   const output = checked.output;
                   if (typeof output !== 'object' || output === null || !('stdout' in output))
                     throw new Error('Expected the verified command output.');
                   expect(output.stdout).toContain('ordinary project test');
+                  if (typeof output.stdout !== 'string')
+                    throw new Error('Expected text from the confined Node test.');
+                  const withoutDuration = (stdout: string) =>
+                    stdout
+                      .split('\n')
+                      .filter((line) => !/^\s*(?:# |ℹ )?duration_ms[ :]+[\d.]+\s*$/u.test(line))
+                      .map((line) => line.replace(/ \([\d.]+ms\)$/u, ''))
+                      .join('\n');
+                  expect(withoutDuration(output.stdout)).toBe(withoutDuration(direct));
+                  expect(await readFile(join(checkout, 'verified-node.txt'))).toEqual(
+                    await readFile(join(source, 'verified-node.txt')),
+                  );
                   const single = await nodeTest('single.test.mjs', 1, [isolationFlag]);
                   expect(single.output).toMatchObject({ exitCode: 0 });
                   if (
@@ -2480,7 +2511,41 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                   expect(await readFile(join(checkout, 'in-process-result.txt'), 'utf8')).toBe(
                     'confirmed without subprocesses\n',
                   );
-                  await expect(nodeTest('release.test.mjs', 2)).rejects.toMatchObject({
+                  const slowTest = await processHost.prepareCommand?.(
+                    'node',
+                    ['--test', isolationFlag, 'timeout.test.mjs'],
+                    {},
+                    { timeoutMs: 3_000 },
+                    signal,
+                  );
+                  if (slowTest === undefined) throw new Error('Expected a prepared timeout test.');
+                  const timedOut = await slowTest
+                    .dispatch(signal, { kind: 'require' })
+                    .catch((cause: unknown) => cause);
+                  if (!(timedOut instanceof ToolCommandStoppedError))
+                    throw new Error('Expected a managed command timeout.');
+                  expect(timedOut).toMatchObject({ code: 'timed_out', managed: true });
+                  expect(timedOut.output).toContain('managed timeout test started');
+                  await expect(lstat(join(checkout, 'timed-out-result.txt'))).rejects.toMatchObject(
+                    {
+                      code: 'ENOENT',
+                    },
+                  );
+                  const afterTimeout = await record.readAttachment();
+                  if (
+                    afterTimeout?.phase !== 'mounted' ||
+                    afterTimeout.facts.commandView === undefined
+                  )
+                    throw new Error('Expected the timed-out workload receipt.');
+                  expect(afterTimeout.facts.commandView.phase).toBe('released');
+                  await expect(
+                    lstat(join(mount, afterTimeout.facts.commandView.name)),
+                  ).rejects.toMatchObject({
+                    code: 'ENOENT',
+                  });
+                  await expect(
+                    nodeTest('release.test.mjs', 2, [isolationFlag]),
+                  ).rejects.toMatchObject({
                     code: 'unverified',
                     recoverable: false,
                     managedProgress: { publication: 'complete', cleanup: 'unconfirmed' },
@@ -2543,6 +2608,13 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                 ]);
                 expect(await readFile(join(checkout, 'verified-node.txt'), 'utf8')).toBe(
                   'ordinary project test passed\n',
+                );
+                console.log(
+                  JSON.stringify({
+                    nodeVersion: process.versions.node,
+                    limitedWorkloadEquivalent: true,
+                    timedOutWorkloadRetiredWithoutPublication: true,
+                  }),
                 );
               }
               const control = await processHost.prepareCommand?.(

@@ -1014,8 +1014,10 @@ Its managed Auto route accepts `node --test --experimental-test-isolation=none`
 on Node 22 and `node --test --test-isolation=none` on Node 24, with optional literal
 workspace operands. This mode shares one Node process across test files. The
 candidate denies subprocess creation and executable replacement before tests
-start. Existing Verify-kind grants keep their scope. Exact platform qualification
-is still required before operator activation.
+start. The signed runtime must also report the exact qualified Node version
+before tests start. The operator enables this scope under **Models & permissions**
+in `/settings`. Existing Verify-kind grants keep their scope. Exact platform
+qualification is still required before operator activation.
 
 ### The hard stops
 
