@@ -87,22 +87,53 @@ type Enrollment = z.infer<typeof enrollment>;
 export type MacosAttachmentReceipt = z.infer<typeof attachment>;
 export type MacosAttachmentMedia = z.infer<typeof attachmentMedia>;
 
+function retainsKnownMedia(
+  previous: MacosAttachmentReceipt | undefined,
+  next: MacosAttachmentReceipt,
+) {
+  const known = new Map((previous?.retired ?? []).map((witness) => [witness.media, witness]));
+  const latest =
+    previous === undefined
+      ? undefined
+      : 'facts' in previous
+        ? previous.facts
+        : previous.previousFacts;
+  if (latest !== undefined) known.set(latest.media, latest);
+  if ('facts' in next || JSON.stringify(next.previousFacts) !== JSON.stringify(latest))
+    return false;
+  const retired = next.retired ?? [];
+  return (
+    retired.length === Math.min(known.size, MAX_RETIRED_MACOS_IMAGES) &&
+    new Set(retired.map(({ media }) => media)).size === retired.length &&
+    retired.every(({ media, backingOwner, wholeDisk }) => {
+      const witness = known.get(media);
+      return witness?.backingOwner === backingOwner && witness.wholeDisk === wholeDisk;
+    })
+  );
+}
+
 function validAttachmentTransition(
   previous: MacosAttachmentReceipt | undefined,
   next: MacosAttachmentReceipt,
 ): boolean {
-  if (previous === undefined) return next.phase === 'attaching';
+  if (previous === undefined)
+    return next.phase === 'attaching' && retainsKnownMedia(previous, next);
   if (previous.imageIdentity !== next.imageIdentity || previous.mountBefore !== next.mountBefore)
     return false;
   if (previous.phase === 'detached' || previous.phase === 'not-started')
-    return next.phase === 'attaching' && previous.operation !== next.operation;
+    return (
+      next.phase === 'attaching' &&
+      previous.operation !== next.operation &&
+      retainsKnownMedia(previous, next)
+    );
   if (next.phase === 'attaching')
     return (
       previous.phase === 'attaching' &&
       previous.operation !== next.operation &&
       previous.boot !== undefined &&
       next.boot !== undefined &&
-      previous.boot.toLowerCase() !== next.boot.toLowerCase()
+      previous.boot.toLowerCase() !== next.boot.toLowerCase() &&
+      retainsKnownMedia(previous, next)
     );
   if (
     previous.operation !== next.operation ||
