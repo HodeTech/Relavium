@@ -740,6 +740,14 @@ The verify loop's cost is dominated by cold scratch caches (Go, Rust) on the fir
 
 The platform criteria below govern activation under [ADR-0168](../../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md). The MVP-5 disposition and evidence are in the [close-out record](implementation-log.md#u8-implementation-close-out).
 
+[ADR-0183](../../../decisions/0183-macos-command-qualification-requires-complete-workload-custody.md)
+adds an initially disabled option for explicitly in-process Node tests on a
+qualified managed macOS checkout. Its workload comparison uses that command
+form and its own positive corpus. The applicable containment, performance,
+lifecycle, detection, and repeatability checks still govern activation. The
+18-of-20 requirement below remains the general profile's workload gate.
+[Limited profile evidence](implementation-log.md#limited-managed-macos-verification-candidate)
+
 1. **A1** Results JSON for every gate leg are committed to the evidence record; ADR-0156 is Accepted for the families that passed, with G1–G6 stated per family.
 2. **A2** Every M row of the hostile corpus is blocked on every gate leg of an active family, each with a valid control; every K row's observed result is recorded in the ADR's "does not promise".
 3. **A3** At least 18 of 20 verify commands pass identically on every gate leg; the others fail with a closed signature.
