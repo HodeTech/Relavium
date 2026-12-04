@@ -869,7 +869,7 @@ the `/doctor` quick report reads that status on open and on `[r]`.
 | `macos-version-unknown` | the macOS version could not be verified |
 | `managed-checkout-required` | this macOS profile requires a managed checkout |
 | `nested-sandbox` | this process is already inside a sandbox |
-| `node-launch-unverified` | the managed Node launch could not be verified. Check that this chat uses an official signed Node installation |
+| `node-launch-unverified` | the selected Node runtime could not be verified. Review the signed runtime in /settings |
 | `node-test-opt-in` | in-process Node tests can use confinement after you enable it in settings |
 | `overlay-unavailable` | bubblewrap does not support the required copy-on-write workspace |
 | `platform` | this platform has no supported confinement |

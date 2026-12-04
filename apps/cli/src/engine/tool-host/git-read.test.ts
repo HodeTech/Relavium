@@ -58,30 +58,34 @@ async function changeAll() {
 }
 
 describe('typed Git reads (ADR-0154)', () => {
-  it('keeps Git from spawning when the dedicated read confinement fails verification', async () => {
-    const wrap = vi.fn(() => Promise.reject(new Error('Unexpected confined launch.')));
-    const spawnSpy = vi.mocked(spawn);
-    spawnSpy.mockClear();
-    const state = { kind: 'unavailable', reason: 'probe-failed' } as const;
-    const git = createNodeGitReadCapability({
-      workspaceDir: repo,
-      fsPolicy: createFsPathPolicy({ workspaceDir: repo }),
-      readConfinement: {
+  it.each(['probe-failed', 'macos-version-unknown'] as const)(
+    'keeps Git from spawning when the dedicated read confinement reports %s',
+    async (reason) => {
+      const wrap = vi.fn(() => Promise.reject(new Error('Unexpected confined launch.')));
+      const spawnSpy = vi.mocked(spawn);
+      spawnSpy.mockClear();
+      const state = { kind: 'unavailable', reason } as const;
+      const readConfinement = {
         detect: () => Promise.resolve(state),
         peek: () => state,
         wrap,
         startFailed: () => {},
-      },
-    });
-    await expect(git.availability?.()).rejects.toThrow(
-      'Git inspection is unavailable inside OS confinement',
-    );
-    await expect(git.inspect({ op: 'status' })).rejects.toThrow(
-      'Git inspection is unavailable inside OS confinement',
-    );
-    expect(wrap).not.toHaveBeenCalled();
-    expect(spawnSpy).not.toHaveBeenCalled();
-  });
+      };
+      const git = createNodeGitReadCapability({
+        workspaceDir: repo,
+        fsPolicy: createFsPathPolicy({ workspaceDir: repo }),
+        confinement: { ...readConfinement, gitRead: readConfinement, close: async () => {} },
+      });
+      await expect(git.availability?.()).rejects.toThrow(
+        'Git inspection is unavailable inside OS confinement',
+      );
+      await expect(git.inspect({ op: 'status' })).rejects.toThrow(
+        'Git inspection is unavailable inside OS confinement',
+      );
+      expect(wrap).not.toHaveBeenCalled();
+      expect(spawnSpy).not.toHaveBeenCalled();
+    },
+  );
 
   it('scopes status in a subdirectory and filters protected names', async () => {
     await changeAll();

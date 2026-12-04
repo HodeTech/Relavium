@@ -3825,12 +3825,14 @@ and that reads and writes outside the profile, protected writes, loopback
 and subprocess creation are denied. It caches successful checks by platform
 and runtime identity. Readiness never opens the project volume. Launch still
 verifies the live grant, runtime and checkout inputs independently.
+The macOS probes use a checked private directory under the host temporary
+root for their fixtures and verify its identity before cleanup.
 
 Typed Git uses the qualified read-only Seatbelt path with the existing
 hardened Git launcher. Status, log and the inventory used for a current-project
 copy stay bound to the live checkout. Readiness for Git is independent of the
 Node test grant. A failed policy or launch check on a supported profile refuses
-inspection and cannot release it outside confinement. The
+inspection. Failure to identify the macOS version also refuses the read. The
 [command-permissions reference](../../../reference/cli/command-permissions.md#confinement-in-auto)
 describes when this applies.
 

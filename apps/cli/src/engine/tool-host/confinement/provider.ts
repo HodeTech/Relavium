@@ -855,8 +855,11 @@ async function sweepScratch(parent: string, uid: number): Promise<void> {
   }
 }
 
-async function createScratch(workspace: Workspace): Promise<Scratch> {
-  const parent = await realpath(process.platform === 'linux' ? '/var/tmp' : tmpdir());
+async function createScratch(
+  workspace: Workspace,
+  requestedParent = process.platform === 'linux' ? '/var/tmp' : tmpdir(),
+): Promise<Scratch> {
+  const parent = await realpath(requestedParent);
   const uid = process.getuid?.();
   const parentInfo = await existing(parent);
   if (
@@ -929,12 +932,13 @@ function assertWrapperIdentity(backend: Backend): void {
 function probeBackend(
   backend: Backend,
   work: ProbeWork,
+  workspace: Workspace,
   workspaceWrites = true,
 ): Promise<Unavailable | undefined> {
   const key = workspaceWrites ? backendKey(backend) : `${backendKey(backend)}:readonly`;
   const saved = verifiedBackends.get(key);
   if (saved !== undefined) return saved;
-  const result = probe(backend, work, workspaceWrites).catch(
+  const result = probe(backend, work, workspace, workspaceWrites).catch(
     (cause: unknown): Unavailable =>
       cause instanceof LinuxWorkspaceUnsupportedError ? 'linux-workspace-output' : 'probe-failed',
   );
@@ -947,6 +951,7 @@ const verifiedManagedNodes = new Map<string, Promise<string | undefined>>();
 async function probeManagedNode(
   work: ProbeWork,
   backend: Backend,
+  workspace: Workspace,
   executable: string,
   versions: readonly string[],
 ): Promise<{ readonly version: string; readonly identity: BigIntStats } | undefined> {
@@ -978,7 +983,9 @@ async function probeManagedNode(
   ]);
   let checked = verifiedManagedNodes.get(key);
   if (checked === undefined) {
-    checked = runManagedNodeProbe(work, executable, versions, recheck).catch(() => undefined);
+    checked = runManagedNodeProbe(work, workspace, executable, versions, recheck).catch(
+      () => undefined,
+    );
     if (verifiedManagedNodes.size < 16) {
       verifiedManagedNodes.set(key, checked);
       void checked.then((version) => {
@@ -993,14 +1000,16 @@ async function probeManagedNode(
 
 async function runManagedNodeProbe(
   work: ProbeWork,
+  workspace: Workspace,
   executable: string,
   versions: readonly string[],
   recheck: () => void,
 ): Promise<string | undefined> {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'relavium-node-confinement-')));
+  const owned = await createMacProbeScratch(work, workspace);
+  const root = owned.anchor;
   const image = join(root, 'node');
   const view = join(root, 'view');
-  const scratch = join(root, 'scratch');
+  const scratch = owned.content;
   const credential = join(root, 'credential');
   const protectedPath = join(view, 'AGENTS.md');
   const listener = createServer((socket) => socket.destroy());
@@ -1009,6 +1018,7 @@ async function runManagedNodeProbe(
     connected = true;
   });
   try {
+    await verifyScratch(owned);
     // Sign and execute a private copy. A runtime replacement on its original
     // route cannot substitute the image before the probe applies Seatbelt.
     recheck();
@@ -1017,7 +1027,11 @@ async function runManagedNodeProbe(
     await chmod(image, 0o500);
     const imageStamp = await lstat(image, { bigint: true });
     const verifyImage = () => {
-      if (!sameLinuxFileVersion(imageStamp, lstatSync(image, { bigint: true })))
+      if (
+        !sameScratch(owned.anchorIdentity, lstatSync(root, { bigint: true })) ||
+        !sameScratch(owned.contentIdentity, lstatSync(scratch, { bigint: true })) ||
+        !sameLinuxFileVersion(imageStamp, lstatSync(image, { bigint: true }))
+      )
         throw new Error('The private Node probe image changed.');
     };
     // Match the Apple requirement used by native command admission. Actual
@@ -1030,7 +1044,7 @@ async function runManagedNodeProbe(
       image,
     ]);
     if (signature.code !== 0) return undefined;
-    await Promise.all([view, scratch].map((path) => mkdir(path, { mode: 0o700 })));
+    await mkdir(view, { mode: 0o700 });
     await Promise.all(
       [credential, protectedPath].map((path) =>
         writeFile(path, 'fixture', { mode: 0o600, flag: 'wx' }),
@@ -1116,8 +1130,31 @@ ${PROBE}`;
     return version;
   } finally {
     if (listener.listening) await new Promise<void>((resolve) => listener.close(() => resolve()));
-    await rm(root, { recursive: true, force: true });
+    await removeScratch(root, owned.anchorIdentity);
   }
+}
+
+async function hasNoMacPathAcl(work: ProbeWork, paths: readonly string[]): Promise<boolean> {
+  const result = await run(work, '/bin/ls', ['-lde', '--', ...paths]);
+  const entries = result.stdout.trimEnd().split('\n');
+  // Darwin reports extra ACL entries and marks their file rows with '+'.
+  return (
+    result.code === 0 &&
+    result.stderr === '' &&
+    entries.length === paths.length &&
+    entries.every((line) => /^[d-][rwxstST-]{9}[ @]/u.test(line))
+  );
+}
+
+async function createMacProbeScratch(work: ProbeWork, workspace: Workspace): Promise<Scratch> {
+  const parent = '/private/tmp';
+  if (
+    (await realpath(parent)) !== parent ||
+    !(await systemOwnedParents(parent)) ||
+    !(await hasNoMacPathAcl(work, ['/', '/private', parent]))
+  )
+    throw new Error('The macOS probe directory could not be verified.');
+  return createScratch(workspace, parent);
 }
 
 interface LinuxRuntimeFile {
@@ -1384,18 +1421,21 @@ async function observeLinuxWorkspace(
 async function probe(
   backend: Backend,
   work: ProbeWork,
+  project: Workspace,
   workspaceWrites: boolean,
 ): Promise<Unavailable | undefined> {
-  const root = await realpath(
-    await mkdtemp(join(process.platform === 'linux' ? '/var/tmp' : tmpdir(), 'relavium-probe-')),
-  );
+  const owned =
+    backend.mechanism === 'seatbelt' ? await createMacProbeScratch(work, project) : undefined;
+  const root =
+    owned?.anchor ?? (await realpath(await mkdtemp(join('/var/tmp', 'relavium-probe-'))));
   const workspace = join(root, 'workspace');
-  const scratch = join(root, 'scratch');
+  const scratch = owned?.content ?? join(root, 'scratch');
   const home = join(root, 'home');
   const listener = createServer((socket) => socket.destroy());
   try {
     // mkdtemp creates private directories. The outer directory owns their cleanup.
-    await Promise.all([workspace, scratch, home].map((path) => mkdir(path, { mode: 0o700 })));
+    const directories = owned === undefined ? [workspace, scratch, home] : [workspace, home];
+    await Promise.all(directories.map((path) => mkdir(path, { mode: 0o700 })));
     const protectedPath = join(workspace, 'AGENTS.md');
     await writeFile(protectedPath, 'fixture');
     const credential = join(home, '.git-credentials');
@@ -1539,7 +1579,8 @@ async function probe(
     return 'probe-failed';
   } finally {
     if (listener.listening) await new Promise<void>((resolve) => listener.close(() => resolve()));
-    await rm(root, { recursive: true, force: true });
+    if (owned === undefined) await rm(root, { recursive: true, force: true });
+    else await removeScratch(root, owned.anchorIdentity);
   }
 }
 
@@ -1716,8 +1757,7 @@ export function createSessionConfinement(
       const workspace = { root, home };
       const found = await platformBackend(workspace, work);
       if (typeof found === 'string') {
-        if (found === 'macos-version' || found === 'macos-version-unknown')
-          return unavailable('qualification-pending');
+        if (found === 'macos-version') return unavailable('qualification-pending');
         return unavailable(found);
       }
       const profiles = live === undefined ? qualifications : currentProjectQualifications;
@@ -1736,7 +1776,7 @@ export function createSessionConfinement(
         !seatbeltProtectsOperatorConfig(home, configuredHome, operatorConfigPath)
       )
         return unavailable('workspace-protection');
-      const issue = await probeBackend(found, work, false);
+      const issue = await probeBackend(found, work, workspace, false);
       if (issue !== undefined) return unavailable(issue);
       checked = { workspace, backend: found };
       return { kind: 'active', mechanism: 'seatbelt', version: found.version };
@@ -1826,17 +1866,7 @@ export function createSessionConfinement(
                   ]);
                   return result.code === 0;
                 },
-                hasNoPrivatePathAcl: async (paths) => {
-                  const result = await run(developerWork, '/bin/ls', ['-lde', '--', ...paths]);
-                  const entries = result.stdout.trimEnd().split('\n');
-                  // Darwin ls lists one additional line per extended ACL entry and marks it '+'.
-                  return (
-                    result.code === 0 &&
-                    result.stderr === '' &&
-                    entries.length === paths.length &&
-                    entries.every((line) => /^[d-][rwxstST-]{9}[ @]/u.test(line))
-                  );
-                },
+                hasNoPrivatePathAcl: (paths) => hasNoMacPathAcl(developerWork, paths),
               },
               signal,
             );
@@ -2535,9 +2565,10 @@ export function createSessionConfinement(
 
   async function inspectCurrentProject(
     found: Backend,
-    root: string,
+    workspace: Workspace,
     work: ProbeWork,
   ): Promise<ConfinementState> {
+    const { root } = workspace;
     if (live === undefined) return unavailable('managed-checkout-required');
     const git = await lstat(join(root, '.git')).catch(() => undefined);
     if (git?.isDirectory() !== true) return unavailable('current-project-git-directory-required');
@@ -2582,7 +2613,9 @@ export function createSessionConfinement(
       return { kind: 'unavailable', reason: 'node-test-opt-in', ...knownMajor };
     if (options.hasExtraFilesystemRoots?.()) return unavailable('workspace-extra-roots');
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
-    const checked = await probeManagedNode(work, found, selected, [...versions.values()]);
+    const checked = await probeManagedNode(work, found, workspace, selected, [
+      ...versions.values(),
+    ]);
     if (checked === undefined) return unavailable('node-launch-unverified');
     const admitted = [...versions].filter(([, version]) => version === checked.version);
     if (admitted.length !== 1) return unavailable('node-launch-unverified');
@@ -2622,7 +2655,7 @@ export function createSessionConfinement(
     const found = await platformBackend(workspace, work);
     if (typeof found === 'string') return unavailable(found);
     if (found.mechanism === 'seatbelt' && live !== undefined)
-      return inspectCurrentProject(found, root, work);
+      return inspectCurrentProject(found, workspace, work);
     if (
       found.mechanism === 'seatbelt' &&
       candidateMechanisms === undefined &&
@@ -2644,7 +2677,7 @@ export function createSessionConfinement(
       return unavailable('qualification-pending');
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
     candidate = found;
-    const issue = await probeBackend(found, work);
+    const issue = await probeBackend(found, work, workspace);
     if (issue !== undefined) return unavailable(issue);
     if (found.mechanism === 'seatbelt' && options.managedMacos !== undefined) {
       let phase: ManagedProbePhase = 'prepare';
@@ -2745,7 +2778,7 @@ export function createSessionConfinement(
     if (
       nodeTestQualified &&
       options.nodeTestOptIn === true &&
-      (await probeManagedNode(work, found, await realpath(process.execPath), [
+      (await probeManagedNode(work, found, workspace, await realpath(process.execPath), [
         process.versions.node,
       ])) === undefined
     )

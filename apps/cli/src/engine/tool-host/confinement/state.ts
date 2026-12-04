@@ -42,7 +42,7 @@ const UNAVAILABLE = {
     'choose an official signed Node executable in /settings safeguards',
   'qualification-pending': 'confinement verification is pending on this platform',
   'node-launch-unverified':
-    'the managed Node launch could not be verified. Check that this chat uses an official signed Node installation',
+    'the selected Node runtime could not be verified. Review the signed runtime in /settings',
   'node-test-opt-in': 'in-process Node tests can use confinement after you enable it in settings',
   'seatbelt-missing': 'sandbox-exec is missing',
   'bubblewrap-missing': 'bubblewrap is not installed',
