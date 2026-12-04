@@ -409,7 +409,7 @@ export interface PreparedCommandFacts {
 
 /** A host approval for the current prepared invocation. Never serialized or supplied by a tool argument. */
 export type CommandDisposition =
-  | { readonly kind: 'release'; readonly beforeRelease?: () => void }
+  | { readonly kind: 'release'; readonly enterRelease?: <T>(enter: () => T) => T }
   | {
       readonly kind: 'require';
       readonly onConfined?: () => void;

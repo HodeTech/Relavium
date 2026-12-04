@@ -455,6 +455,12 @@ struct DirectoryIdentity {
     filesystem: Filesystem,
 }
 
+struct LiveSource {
+    graph: Graph,
+    root: usize,
+    paths: Vec<String>,
+}
+
 struct Admission {
     graph: Graph,
     image: File,
@@ -463,7 +469,7 @@ struct Admission {
     image_metadata: Option<Vec<u8>>,
     private_routes: Vec<(usize, Option<Vec<u8>>)>,
     checkout: usize,
-    live_paths: Option<Vec<String>>,
+    live_source: Option<LiveSource>,
     view: usize,
     view_anchor: Option<usize>,
     scratch: Option<LaunchDirectory>,
@@ -517,6 +523,7 @@ struct ManagedLaunch {
     runtime: File,
     executable: CString,
     runtime_version: String,
+    runtime_route: Option<Graph>,
     node: Option<checkout_process::SigningIdentity>,
 }
 
@@ -600,6 +607,36 @@ fn check_node_libraries(runtime: &File) -> Result<()> {
     }
 }
 
+fn check_runtime_route(graph: &Graph, runtime: &File, deadline: Instant) -> Result<()> {
+    let user = unsafe { libc::geteuid() };
+    for directory in &graph.dirs {
+        check_deadline(deadline)?;
+        let binding = directory.binding;
+        let sticky_system_directory = binding.uid == 0 && binding.mode & 0o1000 != 0;
+        if directory.filesystem.kind != b"apfs"
+            || directory.filesystem.flags & libc::MNT_IGNORE_OWNERSHIP as u32 != 0
+            || (binding.uid != 0 && binding.uid != user)
+            || (binding.mode & 0o022 != 0 && !sticky_system_directory)
+        {
+            return Err(refused());
+        }
+        if binding.uid == user {
+            crate::macos::verify_permission_state(&directory.file).map_err(|_| refused())?;
+        } else if !matches!(
+            crate::macos::capture_acl(directory.file.as_raw_fd()),
+            Ok(None)
+        ) {
+            return Err(refused());
+        }
+    }
+    if Binding::new(&file_stat(runtime)?).uid == user {
+        crate::macos::verify_permission_state(runtime).map_err(|_| refused())?;
+    } else if !matches!(crate::macos::capture_acl(runtime.as_raw_fd()), Ok(None)) {
+        return Err(refused());
+    }
+    graph.recheck(deadline)
+}
+
 impl ManagedLaunch {
     fn runtime(path: &std::ffi::CStr, node: bool) -> Result<File> {
         let allowed = matches!(
@@ -648,10 +685,13 @@ impl ManagedLaunch {
             directory.verify(parent)?;
             parent = &directory.file;
         }
-        self.verify_runtime()
+        self.verify_runtime(deadline)
     }
 
-    fn verify_runtime(&self) -> Result<()> {
+    fn verify_runtime(&self, deadline: Instant) -> Result<()> {
+        if let Some(route) = &self.runtime_route {
+            check_runtime_route(route, &self.runtime, deadline)?;
+        }
         let named = Self::runtime(&self.executable, self.node.is_some())?;
         if writer_target_receipt(&self.runtime)? != self.runtime_version
             || writer_target_receipt(&named)? != self.runtime_version
@@ -703,43 +743,74 @@ impl Admission {
         Ok(())
     }
 
+    fn source(&self) -> &Directory {
+        match &self.live_source {
+            Some(live) => &live.graph.dirs[live.root],
+            None => &self.graph.dirs[self.checkout],
+        }
+    }
+
+    fn recheck_source(&self, deadline: Instant) -> Result<()> {
+        if let Some(live) = &self.live_source {
+            live.graph.recheck(deadline)?;
+        }
+        Ok(())
+    }
+
     fn check_inputs(&mut self, check: InputCheck, deadline: Instant) -> Result<()> {
         self.verify_routes(deadline)?;
-        let source = &self.graph.dirs[self.checkout].file;
-        let view = &self.graph.dirs[self.view].file;
-        let source_volume = &self.graph.dirs[self.checkout].filesystem;
-        let view_volume = &self.graph.dirs[self.view].filesystem;
+        self.recheck_source(deadline)?;
+        if matches!(check, InputCheck::Prepare) {
+            self.inputs = None;
+        }
+        let source = self.source();
+        let view = &self.graph.dirs[self.view];
         match check {
             InputCheck::Prepare => {
-                self.inputs = None;
+                let source_descriptors = self
+                    .live_source
+                    .as_ref()
+                    .map_or(0, |live| live.graph.dirs.len());
                 let descriptors = MAX_DIRECTORIES
-                    .checked_sub(self.graph.dirs.len() + usize::from(self.scratch.is_some()))
+                    .checked_sub(
+                        self.graph.dirs.len()
+                            + source_descriptors
+                            + usize::from(self.scratch.is_some()),
+                    )
                     .ok_or_else(refused)?;
-                let proof = if let Some(paths) = &self.live_paths {
+                let proof = if let Some(live) = &self.live_source {
                     inputs::Receipt::capture_live(
-                        source,
-                        view,
-                        source_volume,
-                        view_volume,
-                        paths,
+                        &source.file,
+                        &view.file,
+                        &source.filesystem,
+                        &view.filesystem,
+                        &live.paths,
                         descriptors,
                         deadline,
                     )?
                 } else {
-                    inputs::Receipt::capture(source, view, source_volume, descriptors, deadline)?
+                    inputs::Receipt::capture(
+                        &source.file,
+                        &view.file,
+                        &source.filesystem,
+                        descriptors,
+                        deadline,
+                    )?
                 };
+                self.recheck_source(deadline)?;
                 self.verify_routes(deadline)?;
                 self.inputs = Some(proof);
             }
             InputCheck::Both | InputCheck::Source => {
                 self.inputs.as_ref().ok_or_else(refused)?.verify(
-                    source,
-                    view,
-                    source_volume,
-                    view_volume,
+                    &source.file,
+                    &view.file,
+                    &source.filesystem,
+                    &view.filesystem,
                     matches!(check, InputCheck::Source),
                     deadline,
                 )?;
+                self.recheck_source(deadline)?;
                 self.verify_routes(deadline)?;
             }
         }
@@ -878,7 +949,8 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
     } else {
         graph.open_project_route(mount_index, &view_parts, &mount, deadline)?
     };
-    let checkout_index = if let Some(live) = &request.live_project {
+    let checkout_index = *checkout_route.last().ok_or_else(refused)?;
+    let live_source = if let Some(live) = &request.live_project {
         if request.recovery.is_some() {
             return Err(refused());
         }
@@ -886,8 +958,9 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
         if parts.starts_with(&mount_parts) || mount_parts.starts_with(&parts) {
             return Err(refused());
         }
-        let root = graph.open_path(0, &parts, deadline)?;
-        let source = &graph.dirs[root];
+        let mut source_graph = Graph::new()?;
+        let root = source_graph.open_path(0, &parts, deadline)?;
+        let source = &source_graph.dirs[root];
         if !matches_identity(source.binding, &live.identity)
             || source.binding.uid != uid
             || source.binding.mode & 0o7022 != 0
@@ -902,9 +975,13 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
         if !matches!(crate::macos::capture_acl(source.file.as_raw_fd()), Ok(None)) {
             return Err(refused());
         }
-        root
+        Some(LiveSource {
+            graph: source_graph,
+            root,
+            paths: live.paths.clone(),
+        })
     } else {
-        *checkout_route.last().ok_or_else(refused)?
+        None
     };
     let view_index = *view_route.last().ok_or_else(refused)?;
     let view_anchor = view_parts
@@ -976,7 +1053,7 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
         image_metadata,
         private_routes,
         checkout: checkout_index,
-        live_paths: request.live_project.as_ref().map(|live| live.paths.clone()),
+        live_source,
         view: view_index,
         view_anchor,
         scratch,
@@ -987,6 +1064,7 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
         custody_valid: true,
     };
     lease.recheck(deadline)?;
+    lease.recheck_source(deadline)?;
     Ok(lease)
 }
 
@@ -1351,6 +1429,19 @@ impl Task for PrepareManagedLaunch {
         }
         let runtime = ManagedLaunch::runtime(&executable, self.node)?;
         let executable_binding = Binding::new(&file_stat(&runtime)?);
+        let runtime_route = if admission.live_source.is_some() && self.node {
+            let parts = path_parts(&self.executable, true)?;
+            let (leaf, parents) = parts.split_last().ok_or_else(refused)?;
+            let mut graph = Graph::new()?;
+            let parent = graph.open_path(0, parents, self.deadline)?;
+            if graph.observe(parent, leaf, self.deadline)? != Some(executable_binding) {
+                return Err(refused());
+            }
+            check_runtime_route(&graph, &runtime, self.deadline)?;
+            Some(graph)
+        } else {
+            None
+        };
         let runtime_version = writer_target_receipt(&runtime)?;
         let node = if self.node {
             check_node_libraries(&runtime)?;
@@ -1371,6 +1462,7 @@ impl Task for PrepareManagedLaunch {
             runtime,
             executable,
             runtime_version,
+            runtime_route,
             node,
         };
         launch.verify(admission, self.deadline)?;
@@ -1462,12 +1554,12 @@ impl Task for VerifyManagedWorkload {
         }
         let uid = unsafe { libc::geteuid() };
         let start = image_owner::process_start_stamp(self.pid, uid).ok_or_else(refused)?;
-        launch.verify_runtime()?;
+        launch.verify_runtime(self.deadline)?;
         node.verify_matching(self.pid, &launch.executable, OFFICIAL_NODE_SIGNATURE)?;
         let view = &admission.graph.dirs[admission.view];
         let directory = launch.cwd.last().map_or(&view.file, |item| &item.file);
         checkout_process::verify_directory(self.pid, directory)?;
-        launch.verify_runtime()?;
+        launch.verify_runtime(self.deadline)?;
         check_deadline(self.deadline)?;
         if image_owner::process_start_stamp(self.pid, uid) != Some(start) {
             return Ok(None);
@@ -1520,7 +1612,8 @@ impl Task for ReadManagedOutputs {
             return Err(refused());
         }
         admission.verify_routes(self.deadline)?;
-        let source = &admission.graph.dirs[admission.checkout];
+        admission.recheck_source(self.deadline)?;
+        let source = admission.source();
         let view = &admission.graph.dirs[admission.view];
         let outputs = admission.inputs.as_ref().ok_or_else(refused)?.outputs(
             &source.file,
@@ -1529,6 +1622,7 @@ impl Task for ReadManagedOutputs {
             &view.filesystem,
             self.deadline,
         )?;
+        admission.recheck_source(self.deadline)?;
         admission.verify_routes(self.deadline)?;
         Ok(outputs)
     }

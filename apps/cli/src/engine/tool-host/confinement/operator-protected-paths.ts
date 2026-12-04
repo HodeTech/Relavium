@@ -1,3 +1,5 @@
+import { foldPathComponent } from '@relavium/shared';
+
 /** Fixed operator-relative paths shared by the confinement policy and its evidence. */
 export const OPERATOR_CREDENTIAL_DIRECTORIES = [
   '.ssh',
@@ -37,3 +39,13 @@ export const OPERATOR_CREDENTIAL_PATHS = [
   ...OPERATOR_CREDENTIAL_DIRECTORIES,
   ...OPERATOR_CREDENTIAL_FILES,
 ];
+
+const foldedCredentialPaths = OPERATOR_CREDENTIAL_PATHS.map((path) =>
+  path.split('/').map(foldPathComponent).join('/'),
+);
+
+/** An admitted relative path can contain a credential store below any project directory. */
+export function namesProjectCredentialPath(path: string): boolean {
+  const candidate = '/' + path.split('/').map(foldPathComponent).join('/') + '/';
+  return foldedCredentialPaths.some((credential) => candidate.includes('/' + credential + '/'));
+}

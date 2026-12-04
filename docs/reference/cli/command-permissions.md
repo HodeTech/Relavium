@@ -820,7 +820,8 @@ A command the person approved or remembered runs as approved, so a remembered co
 
 [ADR-0185](../../decisions/0185-confine-eligible-commands-from-the-current-project.md)
 covers normal interactive macOS launches. The project, chat and file tools
-stay in the current working tree. For a qualified profile and a project grant,
+stay in the current working tree. The source is a standalone Git checkout
+with its own `.git` directory. For a qualified profile and a project grant,
 an eligible Node test gets a verified private snapshot of admitted Git-visible
 files, including unstaged tracked edits and nonignored untracked files. Known
 secrets, protected project data and dependency directories are excluded.
@@ -851,6 +852,7 @@ the `/doctor` quick report reads that status on open and on `[r]`.
 |---|---|
 | `bubblewrap-missing` | bubblewrap is not installed |
 | `current-project-grant-changed` | the project grant changed. Open /settings to review the current grant |
+| `current-project-git-directory-required` | this route requires a standalone Git checkout with its own .git directory |
 | `current-project-grant-required` | grant access to this project in /settings → Models & permissions |
 | `current-project-qualification-pending` | confinement from the current project is still being verified on this macOS profile |
 | `current-project-runtime-required` | choose an official signed Node executable in /settings → Models & permissions |

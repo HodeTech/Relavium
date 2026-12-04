@@ -213,8 +213,9 @@ describe('operator Settings', () => {
           detect: () => Promise.resolve(state),
           currentProject: {
             root: cwd,
-            status: () => ({ kind: 'off' }),
+            status: () => ({ kind: 'off', identity: 'fixture' }),
             requiresConfinement: () => false,
+            enterUnconfined: (run) => run(),
             resolveRuntime: (path) => path,
             save,
           },
@@ -238,7 +239,12 @@ describe('operator Settings', () => {
     available.key('', ENTER);
     available.answer();
     await vi.waitFor(() =>
-      expect(save).toHaveBeenCalledWith({ kind: 'off' }, true, undefined, expect.any(Function)),
+      expect(save).toHaveBeenCalledWith(
+        { kind: 'off', identity: 'fixture' },
+        true,
+        undefined,
+        expect.any(Function),
+      ),
     );
   });
 

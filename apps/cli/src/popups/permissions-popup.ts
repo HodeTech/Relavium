@@ -202,7 +202,10 @@ function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
       const mechanism = state.mechanism === 'seatbelt' ? 'macOS Seatbelt' : 'bubblewrap';
       const nodeCommand = qualifiedNodeTestCommand(state);
       return [
-        section('confinement', `Confinement · on · ${mechanism}`),
+        section(
+          'confinement',
+          `Confinement · ${state.currentProject === true ? 'ready' : 'on'} · ${mechanism}`,
+        ),
         ...sentence(
           'confinement-body',
           state.currentProject === true

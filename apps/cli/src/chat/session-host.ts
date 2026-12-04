@@ -83,6 +83,7 @@ import {
   createSessionConfinement,
   type SessionConfinement,
 } from '../engine/tool-host/confinement/provider.js';
+import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import type { OwnedMacosAttachment } from '../engine/tool-host/confinement/macos-managed-attachment.js';
 import {
   createSessionOutputStore,
@@ -514,6 +515,13 @@ type SessionRuntimeOptions = Pick<
   | 'resolvePrice'
 >;
 
+// A reseat carries its request context to the replacement host. Preserve the prior
+// observation without carrying the old host's grants, mount or native resources.
+const projectConfinementObservations = new WeakMap<
+  ChatRequestContext,
+  ProjectConfinementObservation
+>();
+
 /**
  * Build the per-session platform-capability runtime — a fresh `RunEventBus` (the sink attaches the sessionId,
  * the bus stamps the per-session sequenceNumber, the handle scopes its stream to it; ADR-0036
@@ -674,6 +682,28 @@ function buildSessionRuntime(
       tier: 'sandboxed',
       readOnly: false,
     }));
+  let contextBuildFault = false;
+  let requestContextState: ChatRequestContext | undefined;
+  if (opts.requestContext === 'chat' && !memoryless) {
+    try {
+      requestContextState =
+        opts.requestContextState?.fork() ??
+        createChatRequestContext(context.workingDir, opts.now, opts.operatorHomeDir);
+    } catch {
+      contextBuildFault = true;
+    }
+  }
+  const previousObservation =
+    opts.requestContextState === undefined
+      ? undefined
+      : projectConfinementObservations.get(opts.requestContextState);
+  const projectObservation =
+    previousObservation?.sessionId === sessionId && previousObservation.root === context.workingDir
+      ? previousObservation
+      : { root: context.workingDir, sessionId, granted: false };
+  if (requestContextState !== undefined)
+    projectConfinementObservations.set(requestContextState, projectObservation);
+
   const confinement =
     opts.oneShot === true ||
     opts.requestContext !== 'chat' ||
@@ -687,6 +717,7 @@ function buildSessionRuntime(
           preference: opts.chat.confinement,
           nodeTestOptIn: opts.chat.nodeTestConfinement,
           currentProject: true,
+          currentProjectObservation: projectObservation,
           managedFs: confinedFs,
           nativeProcesses: opts.nativeProcesses,
           ...(opts.managedMacos === undefined ? {} : { managedMacos: opts.managedMacos }),
@@ -904,17 +935,6 @@ function buildSessionRuntime(
   // The session event sink (1.W): a draft → bus → stamped sequenceNumber/timestamp. Hoisted so a SURFACE
   // event (the in-REPL `/export`'s `session:exported`, 2.Q) can ride the same monotonic per-session counter.
   const emit = createSessionEventSink(bus, sessionId);
-  let contextBuildFault = false;
-  let requestContextState: ChatRequestContext | undefined;
-  if (opts.requestContext === 'chat' && !memoryless) {
-    try {
-      requestContextState =
-        opts.requestContextState?.fork() ??
-        createChatRequestContext(context.workingDir, opts.now, opts.operatorHomeDir);
-    } catch {
-      contextBuildFault = true;
-    }
-  }
   const notes =
     opts.oneShot === true || opts.requestContext !== 'chat' || opts.notesConfig === undefined
       ? undefined

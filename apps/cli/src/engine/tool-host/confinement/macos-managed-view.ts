@@ -13,7 +13,7 @@ import {
 import { basename, join, relative } from 'node:path';
 
 import type { FsPreparedWrite } from '@relavium/core';
-import type { AbortSignalLike } from '@relavium/shared';
+import { foldPathComponent, type AbortSignalLike } from '@relavium/shared';
 
 import { namesInstructionPath } from '../../../instructions/write-floor.js';
 import { throwIfAborted } from '../errors.js';
@@ -28,6 +28,7 @@ import {
   type MacosAttachmentInspector,
   type OwnedMacosAttachment,
 } from './macos-managed-attachment.js';
+import { namesProjectCredentialPath } from './operator-protected-paths.js';
 import { ConfinementToolchainUnavailableError, ManagedWriterCleanupUnconfirmed } from './state.js';
 
 const entryLimit = 8192;
@@ -335,17 +336,24 @@ export async function prepareMacosManagedView(options: {
         await options.liveProject?.verifyInventory(cancellation);
         options.liveProject?.checkGrant();
         const plan = await held.readOutputs(deadline, cancellation);
+        const fold = (path: string) => path.split('/').map(foldPathComponent).join('/');
+        const excluded =
+          options.liveProject === undefined
+            ? options.excludedOutputs
+            : options.excludedOutputs.map(fold);
         for (const { path: name } of plan) {
           throwIfAborted(cancellation, 'The macOS publication was cancelled.');
           if (
             !writable ||
+            (options.liveProject !== undefined && namesProjectCredentialPath(name)) ||
             isProtectedPath(join(checkout, name)) ||
             isSensitiveReadPath(join(checkout, name)) ||
             namesInstructionPath(join(checkout, name), checkout, options.instructionSuffixes) ||
             !isWithinFsRoot(path, join(path, name))
           )
             throw refused();
-          if (options.excludedOutputs.some((item) => name === item || name.startsWith(`${item}/`)))
+          const compared = options.liveProject === undefined ? name : fold(name);
+          if (excluded.some((item) => compared === item || compared.startsWith(`${item}/`)))
             throw refused();
           if (
             name

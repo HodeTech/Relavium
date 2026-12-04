@@ -3715,11 +3715,17 @@ Local ARM64, Darwin 27.0.0, build 26A434, official Node 22.23.1. In a
 disposable Git project, an eligible test read edited tracked bytes,
 excluded a fixture secret, published a checked file, refused publication
 after a source edit, and observed grant withdrawal from a second owner.
-In the normal Relavium checkout, the in-process tests in
+Withdrawal after the first of two writes kept the confirmed effect and
+refused the remaining write. The defensive review added reviewed root
+identity, cross-process dispatch admission, runtime ancestor verification,
+credential-path matching and independent cleanup custody. Replacing the
+source directory refused both a stale confirmation and a later publication,
+and the private view was released. The grant observation remains attached
+to the chat across model reseats. In the normal Relavium checkout, the in-process tests in
 `tools/usage-coverage-controls/outcome.test.mjs` passed on the first and
-three repeated commands. Readiness took 9 ms. Initial preparation took
-4,676 ms. Repeated preparation took 996–1,060 ms. Total dispatch took
-5,147 ms initially and 1,477–1,528 ms on repeated commands. These are
+three repeated commands. Readiness took 10 ms. Initial preparation took
+3,988 ms. Repeated preparation took 1,076–1,099 ms. Total dispatch took
+4,496 ms initially and 1,578–1,642 ms on repeated commands. These are
 absolute local measurements from four candidate commands. They exceed
 the existing warm startup budget before the rest of the acceptance matrix.
 The accepted rollout in ADR-0184 applies to its managed checkout entries.

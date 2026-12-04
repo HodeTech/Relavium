@@ -1,5 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -25,6 +34,8 @@ describe.skipIf(!candidate)('current-project confinement', () => {
     const temporary = await realpath(await mkdtemp(join(tmpdir(), 'relavium-current-project-')));
     const home = join(temporary, 'home');
     const root = join(temporary, 'work');
+    const originalRoot = join(temporary, 'work-original');
+    const observation = { sessionId: 'fixture', root, granted: false };
     await mkdir(home, { mode: 0o700 });
     await mkdir(root, { mode: 0o700 });
     const nativeProcesses = createNativeProcessController();
@@ -37,6 +48,7 @@ describe.skipIf(!candidate)('current-project confinement', () => {
     const confinement = createSessionConfinement(
       {
         currentProject: true,
+        currentProjectObservation: observation,
         home,
         workspace: root,
         managedFs: () => capability,
@@ -62,6 +74,8 @@ describe.skipIf(!candidate)('current-project confinement', () => {
       execFileSync('/usr/bin/git', ['-C', root, 'add', 'fixture-input.txt']);
       await writeFile(join(root, 'fixture-input.txt'), 'edited value');
       await writeFile(join(root, '.env'), 'fixture secret');
+      await mkdir(join(root, 'Nested', '.MOZILLA'), { recursive: true });
+      await writeFile(join(root, 'Nested', '.MOZILLA', 'private.txt'), 'credential fixture');
       await writeFile(
         join(root, 'fixture.test.mjs'),
         `
@@ -69,14 +83,23 @@ describe.skipIf(!candidate)('current-project confinement', () => {
         import { existsSync, readFileSync, writeFileSync } from 'node:fs';
         equal(readFileSync('fixture-input.txt', 'utf8'), 'edited value');
         equal(existsSync('.env'), false);
+        equal(existsSync('Nested/.MOZILLA/private.txt'), false);
         writeFileSync('fixture-result.txt', 'confirmed');
         writeFileSync('second-result.txt', 'second');
       `,
       );
       await preparePermissionState();
       const initial = store.status();
-      expect(initial).toEqual({ kind: 'off' });
+      expect(initial).toMatchObject({ kind: 'off' });
       if (initial.kind === 'unavailable') throw new Error('The fixture grant is unavailable.');
+      await rename(root, originalRoot);
+      await mkdir(root, { mode: 0o700 });
+      execFileSync('/usr/bin/git', ['init', '-q', root]);
+      await expect(store.save(initial, true, undefined, () => undefined)).rejects.toThrow(
+        'project changed',
+      );
+      await rm(root, { recursive: true });
+      await rename(originalRoot, root);
       await store.save(
         initial,
         true,
@@ -113,13 +136,22 @@ describe.skipIf(!candidate)('current-project confinement', () => {
       };
       const cold = await dispatch();
       const warm = await dispatch();
-      expect(cold.result).toMatchObject({
-        exitCode: 0,
-        stdout: expect.stringContaining('Result from a private snapshot'),
-      });
+      expect(cold.result.exitCode).toBe(0);
+      expect(cold.result.stdout).toContain('Result from a private snapshot');
       expect(warm.result.exitCode).toBe(0);
       expect(await readFile(join(root, 'fixture-result.txt'), 'utf8')).toBe('confirmed');
       console.log(JSON.stringify({ coldMs: cold.elapsed, warmMs: warm.elapsed }));
+      let replaced = false;
+      await expect(
+        dispatch(async () => {
+          if (replaced) return;
+          replaced = true;
+          await rename(root, originalRoot);
+          await mkdir(root, { mode: 0o700 });
+        }),
+      ).rejects.toMatchObject({ code: 'unverified', managedProgress: { cleanup: 'released' } });
+      await rm(root, { recursive: true });
+      await rename(originalRoot, root);
       let changed = false;
       await expect(
         dispatch(async () => {
@@ -152,6 +184,10 @@ describe.skipIf(!candidate)('current-project confinement', () => {
       await expect(readFile(join(root, 'second-result.txt'))).rejects.toMatchObject({
         code: 'ENOENT',
       });
+      expect(createCurrentProjectConfinement(home, root, observation).requiresConfinement()).toBe(
+        true,
+      );
+      expect(createCurrentProjectConfinement(home, root).requiresConfinement()).toBe(false);
       expect(confinement.peek()).toMatchObject({
         kind: 'unavailable',
         reason: 'current-project-grant-changed',
@@ -239,10 +275,8 @@ describe.skipIf(!candidate)('current-project confinement', () => {
           const start = performance.now();
           const result = await command.dispatch(AbortSignal.timeout(45_000), { kind: 'require' });
           commandMs.push(performance.now() - start);
-          expect(result).toMatchObject({
-            exitCode: 0,
-            stdout: expect.stringContaining('Result from a private snapshot'),
-          });
+          expect(result.exitCode).toBe(0);
+          expect(result.stdout).toContain('Result from a private snapshot');
         }
         console.log(JSON.stringify({ readinessMs, preparationMs, commandMs }));
       } finally {

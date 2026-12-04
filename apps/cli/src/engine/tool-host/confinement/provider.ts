@@ -32,6 +32,7 @@ import { Readable } from 'node:stream';
 import type { FsCapability } from '@relavium/core';
 import { foldPathComponent, type AbortSignalLike } from '@relavium/shared';
 
+import { namesInstructionPath } from '../../../instructions/write-floor.js';
 import {
   LOCAL_INSTRUCTION_FILE,
   PROJECT_INSTRUCTION_FILE,
@@ -88,9 +89,15 @@ import {
 import { createMacDeveloperToolVerifier } from './macos-developer-tools.js';
 import { createMacosAttachmentInspector } from './macos-attachment-inspector.js';
 import { macosAttachmentIdentity, type OwnedMacosAttachment } from './macos-managed-attachment.js';
-import { createCurrentProjectConfinement } from './macos-current-project.js';
+import {
+  createCurrentProjectConfinement,
+  type ProjectConfinementObservation,
+} from './macos-current-project.js';
 import { prepareMacosManagedView, type MacosManagedView } from './macos-managed-view.js';
-import { OPERATOR_CREDENTIAL_PATHS } from './operator-protected-paths.js';
+import {
+  namesProjectCredentialPath,
+  OPERATOR_CREDENTIAL_PATHS,
+} from './operator-protected-paths.js';
 import {
   ConfinementToolchainUnavailableError,
   LinuxToolchainUnavailableError,
@@ -1359,6 +1366,7 @@ export function createSessionConfinement(
     readonly hasExtraFilesystemRoots?: () => boolean;
     readonly managedMacos?: OwnedMacosAttachment;
     readonly currentProject?: boolean;
+    readonly currentProjectObservation?: ProjectConfinementObservation;
     readonly observeManagedCandidateRefusal?: (phase: ManagedProbePhase, cause: unknown) => void;
   },
   candidateMechanisms?: ReadonlySet<Mechanism>,
@@ -1380,9 +1388,14 @@ export function createSessionConfinement(
     process.platform === 'darwin' &&
     options.currentProject === true &&
     options.managedMacos === undefined
-      ? createCurrentProjectConfinement(configuredHome, options.workspace)
+      ? createCurrentProjectConfinement(
+          configuredHome,
+          options.workspace,
+          options.currentProjectObservation,
+        )
       : undefined;
   let currentVolume: Awaited<ReturnType<NonNullable<typeof live>['attach']>> | undefined;
+  let inspectedProjectSettings: string | undefined;
   let currentVolumeOpening: ReturnType<NonNullable<typeof live>['attach']> | undefined;
   type CurrentLaunch = {
     readonly executable: string;
@@ -1549,15 +1562,22 @@ export function createSessionConfinement(
                   fsPolicy: createFsPathPolicy({ workspaceDir: root }),
                   nativeProcesses: native,
                 });
+                const foldPath = (path: string) => path.split('/').map(foldPathComponent).join('/');
+                const protectedNames = blocked.map(foldPath);
                 const inventory = async (cancel?: AbortSignalLike) =>
-                  (await git.confinementInventory(cancel)).filter(
-                    (name) =>
-                      !isProtectedPath(join(root, name)) &&
-                      !blocked.some((path) => name === path || name.startsWith(`${path}/`)) &&
-                      !name
-                        .split('/')
-                        .some((part) => liveExcludedComponents.has(foldPathComponent(part))),
-                  );
+                  (await git.confinementInventory(cancel)).filter((name) => {
+                    const full = join(root, name);
+                    const folded = foldPath(name);
+                    return (
+                      !isProtectedPath(full) &&
+                      !namesProjectCredentialPath(name) &&
+                      !namesInstructionPath(full, root, instructionSuffixes) &&
+                      !protectedNames.some(
+                        (path) => folded === path || folded.startsWith(`${path}/`),
+                      ) &&
+                      !folded.split('/').some((part) => liveExcludedComponents.has(part))
+                    );
+                  });
                 const paths = await inventory(controller.signal);
                 return {
                   input: {
@@ -2067,10 +2087,17 @@ export function createSessionConfinement(
     }
   }
 
+  function projectSettingsStamp(status: ReturnType<NonNullable<typeof live>['status']>): string {
+    return status.kind === 'unavailable' ? status.kind : `${status.kind}:${status.revision ?? ''}`;
+  }
+
   async function inspectCurrentProject(found: Backend, root: string): Promise<ConfinementState> {
     if (live === undefined) return unavailable('managed-checkout-required');
+    const git = await lstat(join(root, '.git')).catch(() => undefined);
+    if (git?.isDirectory() !== true) return unavailable('current-project-git-directory-required');
     await preparePermissionState();
     const current = live.status();
+    inspectedProjectSettings = projectSettingsStamp(current);
     if (current.kind === 'unavailable') return unavailable('current-project-unverified');
     const records =
       candidateMechanisms?.has('seatbelt') === true ? qualifications : currentProjectQualifications;
@@ -2080,7 +2107,8 @@ export function createSessionConfinement(
     );
     if (matches.length === 0) return unavailable('current-project-qualification-pending');
     const selected = await realpath(current.runtime ?? process.execPath).catch(() => undefined);
-    if (selected === undefined) return unavailable('current-project-runtime-required');
+    if (selected === undefined || (current.runtime !== undefined && selected !== current.runtime))
+      return unavailable('current-project-runtime-required');
     const versions = new Map<'22' | '24', string>();
     for (const { nodeVersion } of matches) {
       const major = nodeVersion?.split('.')[0];
@@ -2101,14 +2129,11 @@ export function createSessionConfinement(
       isWithinFsRoot(root, selected)
     )
       return unavailable('current-project-runtime-required');
+    const knownMajor = current.runtime === undefined ? { nodeTestMajor: major } : {};
     if (current.kind !== 'granted' || current.revision === undefined)
-      return {
-        kind: 'unavailable',
-        reason: 'current-project-grant-required',
-        nodeTestMajor: major,
-      };
+      return { kind: 'unavailable', reason: 'current-project-grant-required', ...knownMajor };
     if (options.nodeTestOptIn !== true && candidateMechanisms === undefined)
-      return { kind: 'unavailable', reason: 'node-test-opt-in', nodeTestMajor: major };
+      return { kind: 'unavailable', reason: 'node-test-opt-in', ...knownMajor };
     if (options.hasExtraFilesystemRoots?.()) return unavailable('workspace-extra-roots');
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
     currentProfile = { executable: selected, versions, revision: current.revision };
@@ -2118,7 +2143,7 @@ export function createSessionConfinement(
       mechanism: 'seatbelt',
       version: found.version,
       nodeTestsOnly: true,
-      nodeTestMajor: major,
+      ...knownMajor,
       currentProjectNodeMajors: [...versions.keys()],
       currentProject: true,
     };
@@ -2297,9 +2322,25 @@ export function createSessionConfinement(
   }
 
   function detectShared(): Promise<ConfinementState> {
+    if (closed) return Promise.resolve(unavailable('start-failed'));
+    if (live !== undefined && inspectedProjectSettings !== undefined && state !== undefined) {
+      const latest = live.status();
+      if (
+        latest.kind === 'granted' &&
+        projectSettingsStamp(latest) !== inspectedProjectSettings &&
+        state.kind !== 'off' &&
+        !(state.kind === 'unavailable' && state.reason === 'start-failed')
+      ) {
+        // A new grant or runtime selection can come from another invocation.
+        // The prepared launch still retains its original revision independently.
+        state = undefined;
+        detection = undefined;
+        currentProfile = undefined;
+        inspectedProjectSettings = undefined;
+      }
+    }
     const previous = peek();
     if (previous !== undefined) return Promise.resolve(previous);
-    if (closed) return Promise.resolve(unavailable('start-failed'));
     if (detection !== undefined) return detection;
     const platform = unavailablePlatform(candidateMechanisms);
     if (platform !== undefined) return Promise.resolve((state = unavailable(platform)));
@@ -2728,8 +2769,11 @@ export function createSessionConfinement(
       ]);
       if (managedBusy) throw new Error('The managed command view is still in use.');
       await currentVolumeOpening?.catch(() => undefined);
-      await discardManagedView();
-      await currentVolume?.close();
+      try {
+        await discardManagedView();
+      } finally {
+        await currentVolume?.close();
+      }
       const retained = await scratch?.catch(() => undefined);
       if (retained !== undefined) await removeScratch(retained.anchor, retained.anchorIdentity);
     },

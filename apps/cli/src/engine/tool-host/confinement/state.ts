@@ -19,6 +19,8 @@ const UNAVAILABLE = {
     'macOS confinement requires a managed checkout. Enroll with relavium init --managed',
   'current-project-qualification-pending':
     'confinement from the current project is still being verified on this macOS profile',
+  'current-project-git-directory-required':
+    'this route requires a standalone Git checkout with its own .git directory',
   'current-project-unverified':
     'the current project or its confinement settings could not be verified',
   'current-project-grant-required':
@@ -75,7 +77,7 @@ export interface ConfinementAvailability {
 
 export function canEnableNodeTestConfinement(state: ConfinementState | undefined): boolean {
   return state?.kind === 'active'
-    ? state.nodeTestMajor !== undefined
+    ? state.currentProject === true || state.nodeTestMajor !== undefined
     : state?.kind === 'unavailable' &&
         (state.reason === 'node-test-opt-in' || state.reason === 'current-project-grant-required');
 }
@@ -90,8 +92,6 @@ export function supportsNodeTestMajor(
 }
 
 export function qualifiedNodeTestCommand(state: ConfinementState | undefined): string | undefined {
-  if (state?.kind === 'active' && state.currentProjectNodeMajors !== undefined)
-    return state.currentProjectNodeMajors.map(inProcessNodeTestCommand).join(' or ');
   return state === undefined || state.kind === 'off' || state.nodeTestMajor === undefined
     ? undefined
     : inProcessNodeTestCommand(state.nodeTestMajor);
@@ -112,7 +112,7 @@ export function confinementDetail(state: ConfinementState): string {
       return `unavailable, ${unavailableDetail(state)}${command === undefined ? '' : `. Once enabled, Auto can confine ${command}. Tests share one process`}`;
     case 'active': {
       if (state.currentProject === true)
-        return `ready for ${command ?? 'explicit in-process Node tests'}. Tests run on a private snapshot of this project. If confinement cannot start, the call stops`;
+        return `ready for ${command ?? 'explicit in-process Node tests'}. Tests run on a private snapshot of this project. The selected runtime is verified at launch. If confinement cannot start, the call stops`;
       if (state.nodeTestsOnly === true)
         return command === undefined
           ? 'active in Auto for explicit in-process Node tests'

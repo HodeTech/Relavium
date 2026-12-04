@@ -370,7 +370,7 @@ export function createNodeProcessCapability(
             if (disposition?.kind !== 'require') {
               if (disposition === undefined && confinement?.peek()?.kind === 'active')
                 throw new ToolPreparationError('confinement_start_failed');
-              return runChild({ ...opts, beforeSpawn: disposition?.beforeRelease });
+              return runChild({ ...opts, enterRelease: disposition?.enterRelease });
             }
             if (confinement === undefined)
               throw new ToolPreparationError('confinement_start_failed');
@@ -543,6 +543,7 @@ interface RunChildOptions {
   readonly executable: string;
   readonly canonicalExecutable?: string;
   readonly beforeSpawn?: (() => void) | undefined;
+  readonly enterRelease?: (<T>(enter: () => T) => T) | undefined;
   readonly recheck?: () => Promise<void>;
   readonly confinement?: SessionConfinement;
   readonly args: string[];
@@ -920,15 +921,15 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
           // unref'd: we await actual close. Windows instead admits the verified taskkill facility first.
           detached: process.platform !== 'win32',
         });
-      child =
-        preparedLaunch?.enterCurrentProject === undefined
-          ? launchChild()
-          : preparedLaunch.enterCurrentProject(launchChild);
+      const enter = preparedLaunch?.enterCurrentProject ?? opts.enterRelease;
+      child = enter === undefined ? launchChild() : enter(launchChild);
     } catch (cause) {
       native.abandon();
       if (opts.confinement !== undefined) {
         if (!(cause instanceof ConfinementToolchainUnavailableError))
           opts.confinement.startFailed();
+        reject(new ToolPreparationError('confinement_start_failed'));
+      } else if (opts.enterRelease !== undefined) {
         reject(new ToolPreparationError('confinement_start_failed'));
       } else if (opts.toolchainRelease === true) {
         reject(new ToolPreparationError('confinement_release_preparation_failed', { cause }));

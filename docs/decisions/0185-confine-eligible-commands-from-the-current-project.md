@@ -40,7 +40,8 @@ The managed checkout remains a supported route under ADR-0184.
 filesystem and directory identity. An eligible command receives a private
 view of admitted on-disk working-tree bytes, including tracked local edits
 and non-ignored untracked files. The host derives candidates from the
-project inventory using the verified Git read route. Validate every
+project inventory using the verified Git read route. Initial support uses
+a standalone Git checkout with its own `.git` directory. Validate every
 entry independently of Git. Exclude `.git`, Relavium operator data, secret
 paths, ignored caches and dependency directories without separate verified
 admission. Refuse links, unsupported metadata, special files and nested
@@ -66,7 +67,8 @@ restrictions, signed runtime admission, process retirement and bounded
 cleanup. Before publishing, revalidate the captured source versions,
 including inputs with no corresponding output, and match each output
 against the live source-parent and target receipts captured at preparation.
-A source conflict stops publication. Report test results as belonging to
+A source conflict at publication admission stops the batch. Once admitted,
+each write continues to check its own live parent and target. Report test results as belonging to
 the captured view. Use the checked writer and effect
 journal for regular-file creation and replacement under existing
 directories. Apply the existing no-replay contract to ambiguous effects.

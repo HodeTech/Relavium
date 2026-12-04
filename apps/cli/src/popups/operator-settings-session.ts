@@ -344,6 +344,7 @@ export function openOperatorSettings(
     const tail = configured === undefined ? '' : ' · saved';
     const on =
       row.kind === 'count' && row.default === undefined && configured !== undefined ? 'On · ' : '';
+    const confinementState = confinement?.peek();
     const awaitingNodeProfile =
       row.name === 'node_test_confinement' &&
       configured !== true &&
@@ -387,9 +388,11 @@ export function openOperatorSettings(
         ? {
             enabled: false,
             reason:
-              confinement !== undefined && confinement.peek() === undefined
+              confinement !== undefined && confinementState === undefined
                 ? 'Checking this checkout for confinement.'
-                : 'Requires a qualified managed macOS checkout. See /doctor.',
+                : confinementState?.kind === 'unavailable'
+                  ? `${unavailableDetail(confinementState)}. See /doctor.`
+                  : 'Requires a qualified macOS profile. See /doctor.',
           }
         : {}),
       effect: `${row.detail} ${timing(row)}`,

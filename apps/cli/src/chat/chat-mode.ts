@@ -9,7 +9,7 @@ import type {
   ToolApprovalLiveContext,
   ToolLiveObserver,
 } from '@relavium/core';
-import { isUserCommandCallId, receiptLabel, ToolPreparationError } from '@relavium/core';
+import { isUserCommandCallId, receiptLabel } from '@relavium/core';
 import {
   CHAT_MODES,
   quoteCommandLine,
@@ -680,10 +680,7 @@ async function autoCommand(
           outcome: 'approve',
           commandDisposition: {
             kind: 'release',
-            beforeRelease() {
-              if (activeProject.requiresConfinement())
-                throw new ToolPreparationError('confinement_start_failed');
-            },
+            enterRelease: activeProject.enterUnconfined,
           },
         };
   const requireProject =
