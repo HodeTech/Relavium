@@ -33,6 +33,8 @@ const UNAVAILABLE = {
     'confinement from the current project is still being verified on this macOS profile',
   'current-project-git-directory-required':
     'start Relavium at the root of a Git checkout with its own .git directory',
+  'current-project-git-unverified':
+    'Git inspection for the project snapshot could not be verified. See /doctor',
   'current-project-unverified':
     'the current project or its confinement settings could not be verified',
   'current-project-grant-required': 'grant access to this project in /settings safeguards',

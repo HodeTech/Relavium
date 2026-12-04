@@ -870,6 +870,7 @@ the `/doctor` quick report reads that status on open and on `[r]`.
 | `managed-checkout-required` | this macOS profile requires a managed checkout |
 | `nested-sandbox` | this process is already inside a sandbox |
 | `node-launch-unverified` | the selected Node runtime could not be verified. Review the signed runtime in /settings |
+| `current-project-git-unverified` | Git inspection for the project snapshot could not be verified. See /doctor |
 | `node-test-opt-in` | in-process Node tests can use confinement after you enable it in settings |
 | `overlay-unavailable` | bubblewrap does not support the required copy-on-write workspace |
 | `platform` | this platform has no supported confinement |
@@ -1064,7 +1065,8 @@ private project snapshot. Its checked outputs are published back to the project.
 Readiness verifies the native Node profile against private fixtures. It checks
 writes to the view and scratch, the denial of protected and outside access,
 loopback and subprocess creation. The check needs neither a project copy nor
-an attached project volume.
+an attached project volume. Readiness also checks the confined Git launcher
+used to build the project inventory.
 Use `/permissions` or `/doctor` to see the state of the current checkout.
 
 On qualified macOS managed and current-project profiles, the typed

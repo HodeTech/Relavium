@@ -3826,7 +3826,8 @@ and subprocess creation are denied. It caches successful checks by platform
 and runtime identity. Readiness never opens the project volume. Launch still
 verifies the live grant, runtime and checkout inputs independently.
 The macOS probes use a checked private directory under the host temporary
-root for their fixtures and verify its identity before cleanup.
+root for their fixtures. They require process-group retirement before accepting
+a result or cleaning up the directory. An unconfirmed probe retains its fixtures.
 
 Typed Git uses the qualified read-only Seatbelt path with the existing
 hardened Git launcher. Status, log and the inventory used for a current-project
@@ -3835,6 +3836,9 @@ Node test grant. A failed policy or launch check on a supported profile refuses
 inspection. Failure to identify the macOS version also refuses the read. The
 [command-permissions reference](../../../reference/cli/command-permissions.md#confinement-in-auto)
 describes when this applies.
+Current-project readiness also verifies that the confined Git launcher starts.
+Apple's Git shim receives a fresh version check through the selected signed
+Git executable.
 
 The already published `b1727798` head passed SonarCloud. Its workspace job
 stopped at ESLint on an unsafe matcher assignment in the Settings regression
@@ -3844,7 +3848,8 @@ test. The follow-up uses typed row assertions.
 On ARM64 build `26A434` with signed Node `22.23.1`, the production-table
 normal-checkout fixture passed the self-test, typed status, checked publication
 and grant withdrawal. The unsigned runtime fixture remained unavailable.
-Cold readiness took 825–932 ms in two isolated observations, above the
-150 ms readiness target and below the 3 s approval deadline. The managed
+Cold readiness took 1.20 s in the final isolated fixture with the Git check,
+above the 150 ms target and within the 3 s approval deadline. The managed
 checkout fixture also passed typed log inspection and in-process Node
-dispatch. Its 200 warm dispatch pairs measured 16.49 ms added p95.
+dispatch. Its 200 warm dispatch pairs measured 16.90 ms added p95 after the
+first review and 67.51 ms in the final run.

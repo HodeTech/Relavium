@@ -575,6 +575,10 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
   const readConfinement = config.readConfinement ?? config.confinement?.gitRead;
   const provider = readConfinement ?? config.confinement;
   const launch = createGitReadLauncher({ ...config, confinement: provider });
+  // Apple can keep its launcher unchanged when the signed Git selected by
+  // the wrapper changes. Verify the version through the wrapper each time.
+  const canCacheVersion = (executable: string, confined: boolean) =>
+    !(confined && readConfinement !== undefined && executable === '/usr/bin/git');
   const cannotConfine = (state: ConfinementState | undefined) =>
     state?.kind !== 'active' &&
     (config.readConfinement !== undefined ||
@@ -613,6 +617,7 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
         return 'unsupported';
       const identity = await identify(executable);
       if (
+        canCacheVersion(executable, confined) &&
         version?.executable === executable &&
         sameFile(version.identity, identity) &&
         version.confined === confined
@@ -743,6 +748,7 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
         return result;
       };
       if (
+        !canCacheVersion(executable, confined) ||
         version?.executable !== executable ||
         !sameFile(version.identity, executableIdentity) ||
         version.confined !== confined

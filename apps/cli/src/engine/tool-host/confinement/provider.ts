@@ -500,6 +500,7 @@ interface ProbeWork {
   readonly native: NativeProcessController;
   readonly signal?: AbortSignalLike | undefined;
   readonly cwd?: string;
+  readonly verifyRetirement?: true;
 }
 
 export function parseMacBuildFacts(stdout: string): {
@@ -668,8 +669,10 @@ async function run(
         clearTimeout(timer);
         work.signal?.removeEventListener('abort', cancel);
         void owner.whenClosed.then(async () => {
+          const needsRetirement =
+            launch?.managedMacosReceipt === true || work.verifyRetirement === true;
           const retired =
-            launch?.managedMacosReceipt !== true ||
+            !needsRetirement ||
             (await confirmNativeGroupAbsent(owner.groupIsAbsent, work.deadline));
           resolveResult({
             code: overflow ? null : code,
@@ -858,6 +861,7 @@ async function sweepScratch(parent: string, uid: number): Promise<void> {
 async function createScratch(
   workspace: Workspace,
   requestedParent = process.platform === 'linux' ? '/var/tmp' : tmpdir(),
+  retainOnCrash = false,
 ): Promise<Scratch> {
   const parent = await realpath(requestedParent);
   const uid = process.getuid?.();
@@ -878,7 +882,9 @@ async function createScratch(
     scratchSweeps.set(parent, sweep);
   }
   await sweep;
-  const anchor = await mkdtemp(join(parent, `relavium-confinement-v1-${uid}-${process.pid}-`));
+  // An unresolved probe has no retirement receipt for the ordinary sweep.
+  const prefix = retainOnCrash ? 'relavium-confinement-probe-v1' : 'relavium-confinement-v1';
+  const anchor = await mkdtemp(join(parent, `${prefix}-${uid}-${process.pid}-`));
   const anchorIdentity = await checkedScratch(anchor, uid);
   const content = join(anchor, 'scratch');
   try {
@@ -1014,6 +1020,7 @@ async function runManagedNodeProbe(
   const protectedPath = join(view, 'AGENTS.md');
   const listener = createServer((socket) => socket.destroy());
   let connected = false;
+  let retired = true;
   listener.on('connection', () => {
     connected = true;
   });
@@ -1113,10 +1120,17 @@ ${PROBE}`;
       ],
       recheck: verifyImage,
     };
-    const result = await run(work, launch.executable, launch.args, launch);
+    const result = await run(
+      { ...work, verifyRetirement: true },
+      launch.executable,
+      launch.args,
+      launch,
+    );
+    retired = result.retired;
     const version = versions.find((version) => result.stdout === `${version}:confined`);
     if (
       result.code !== 0 ||
+      !retired ||
       !result.verified ||
       connected ||
       result.stderr !== '' ||
@@ -1130,7 +1144,7 @@ ${PROBE}`;
     return version;
   } finally {
     if (listener.listening) await new Promise<void>((resolve) => listener.close(() => resolve()));
-    await removeScratch(root, owned.anchorIdentity);
+    if (retired) await removeScratch(root, owned.anchorIdentity);
   }
 }
 
@@ -1154,7 +1168,7 @@ async function createMacProbeScratch(work: ProbeWork, workspace: Workspace): Pro
     !(await hasNoMacPathAcl(work, ['/', '/private', parent]))
   )
     throw new Error('The macOS probe directory could not be verified.');
-  return createScratch(workspace, parent);
+  return createScratch(workspace, parent, true);
 }
 
 interface LinuxRuntimeFile {
@@ -1432,6 +1446,7 @@ async function probe(
   const scratch = owned?.content ?? join(root, 'scratch');
   const home = join(root, 'home');
   const listener = createServer((socket) => socket.destroy());
+  let retired = true;
   try {
     // mkdtemp creates private directories. The outer directory owns their cleanup.
     const directories = owned === undefined ? [workspace, scratch, home] : [workspace, home];
@@ -1563,7 +1578,14 @@ async function probe(
       INSTRUCTION_SUFFIXES,
       workspaceWrites,
     );
-    const result = await run(work, wrapped.executable, wrapped.args, wrapped);
+    const result = await run(
+      { ...work, verifyRetirement: true },
+      wrapped.executable,
+      wrapped.args,
+      wrapped,
+    );
+    retired = result.retired;
+    if (!retired) return 'probe-failed';
     if (
       result.code === 0 &&
       result.verified &&
@@ -1580,7 +1602,7 @@ async function probe(
   } finally {
     if (listener.listening) await new Promise<void>((resolve) => listener.close(() => resolve()));
     if (owned === undefined) await rm(root, { recursive: true, force: true });
-    else await removeScratch(root, owned.anchorIdentity);
+    else if (retired) await removeScratch(root, owned.anchorIdentity);
   }
 }
 
@@ -1741,6 +1763,14 @@ export function createSessionConfinement(
     process.platform === 'darwin' && (live !== undefined || options.managedMacos !== undefined)
       ? createMacGitConfinement()
       : undefined;
+  let projectGit: ReturnType<typeof createNodeGitReadCapability> | undefined;
+  const currentProjectGit = (root: string) =>
+    (projectGit ??= createNodeGitReadCapability({
+      workspaceDir: root,
+      fsPolicy: createFsPathPolicy({ workspaceDir: root }),
+      nativeProcesses: native,
+      readConfinement: gitRead,
+    }));
 
   /** Typed reads do not enter the Node view or depend on its grant and opt-in. */
   function createMacGitConfinement(): LaunchConfinement {
@@ -2040,12 +2070,7 @@ export function createSessionConfinement(
             ? undefined
             : await (async () => {
                 const root = workspace.root;
-                const git = createNodeGitReadCapability({
-                  workspaceDir: root,
-                  fsPolicy: createFsPathPolicy({ workspaceDir: root }),
-                  nativeProcesses: native,
-                  readConfinement: gitRead,
-                });
+                const git = currentProjectGit(root);
                 const foldPath = (path: string) =>
                   path
                     .split('/')
@@ -2617,6 +2642,16 @@ export function createSessionConfinement(
       ...versions.values(),
     ]);
     if (checked === undefined) return unavailable('node-launch-unverified');
+    try {
+      const remaining = Math.ceil(work.deadline - performance.now());
+      if (
+        remaining < 1 ||
+        (await currentProjectGit(root).availability?.(AbortSignal.timeout(remaining))) !== 'ready'
+      )
+        return unavailable('current-project-git-unverified');
+    } catch {
+      return unavailable('current-project-git-unverified');
+    }
     const admitted = [...versions].filter(([, version]) => version === checked.version);
     if (admitted.length !== 1) return unavailable('node-launch-unverified');
     currentProfile = {
