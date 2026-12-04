@@ -1,4 +1,3 @@
-import { relative, sep } from 'node:path';
 import { byCodeUnit } from '@relavium/shared';
 import {
   instructionDisplayPath,
@@ -20,6 +19,7 @@ import { wrapPopupText } from './popup-text.js';
 import { macrotask, startPopupWork } from './popup-work.js';
 import type { SkillPopupRow, SkillsOpenRequest } from './skills-port.js';
 import { confirmInstructionInPopup } from './instruction-confirmation.js';
+import { skillImportReviewLines, type SkillImportRefusal } from './skill-import-review.js';
 
 const LIST = 0;
 const DETAIL = 1;
@@ -87,55 +87,10 @@ function describe(entry: SkillPopupRow, status: string): string[] {
   return lines.flatMap((line) => wrapPopupText(line));
 }
 
-function importPrecedence(
-  plan: SkillImportReview,
-  inventory: SkillsInventory | undefined,
-): readonly string[] {
-  const candidate = plan.candidate;
-  const current = inventory?.skills.find(
-    (entry) => entry.name === candidate.name && entry.status !== 'shadowed',
-  );
-  if (current === undefined) return [];
-  const destination = relative(plan.work.root, candidate.destination).split(sep).join('/');
-  const replacesLookup =
-    current.scope === 'global' ||
-    current.path.split('/').length < destination.split('/').length + 1;
-  const source = instructionDisplayPath(current.path);
-  return [
-    replacesLookup
-      ? `This copy will take precedence over ${source}.`
-      : `The closer source ${source} keeps precedence in this folder.`,
-  ];
-}
-
-interface ImportRefusal {
-  readonly candidate: SkillImportCandidate;
-  readonly reason: string;
-}
-
-function reviewedSkillLines(
-  review: SkillImportReview,
-  inventory: SkillsInventory | undefined,
-): readonly string[] {
-  return [
-    review.candidate.name,
-    `From · ${instructionDisplayPath(review.candidate.source)}`,
-    `To · ${instructionDisplayPath(review.candidate.destination)}`,
-    ...importPrecedence(review, inventory),
-    ...review.entries.map((entry) => {
-      const kind =
-        entry.kind === 'directory'
-          ? 'Folder'
-          : entry.executable || entry.parts[0] === 'scripts'
-            ? 'Script'
-            : 'File';
-      return `${kind} · ${instructionDisplayPath(entry.parts.join('/'))}`;
-    }),
-    '',
-  ];
-}
-
-function importRefusalLines({ candidate, reason }: ImportRefusal): readonly string[] {
+function importRefusalLines({
+  candidate,
+  reason,
+}: Pick<SkillImportRefusal, 'candidate' | 'reason'>): readonly string[] {
   return [
     candidate.name,
     reason,
@@ -158,7 +113,10 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
   let selectAll: readonly SkillImportCandidate[] = [];
   const selectedImports = new Map<string, SkillImportCandidate>();
   let pendingImport:
-    | { readonly ready: readonly SkillImportReview[]; readonly refused: readonly ImportRefusal[] }
+    | {
+        readonly ready: readonly SkillImportReview[];
+        readonly refused: readonly SkillImportRefusal[];
+      }
     | undefined;
   let copiedNotice: string | undefined;
   let copyAbort: AbortController | undefined;
@@ -372,7 +330,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
     context.goToStep(IMPORT_REVIEW);
     work(context, async () => {
       const ready: SkillImportReview[] = [];
-      const refused: ImportRefusal[] = [];
+      const refused: SkillImportRefusal[] = [];
       for (const candidate of chosen) {
         if (context.signal.aborted || context.stepIndex() !== IMPORT_REVIEW || turnInFlight())
           return;
@@ -383,24 +341,18 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
             candidate,
             reason:
               cause instanceof SkillImportError ? cause.message : 'Could not review this skill.',
+            conflict: cause instanceof SkillImportError && cause.code === 'conflict',
           });
         }
         await macrotask();
       }
       if (context.signal.aborted || context.stepIndex() !== IMPORT_REVIEW || turnInFlight()) return;
       pendingImport = ready.length === 0 ? undefined : { ready, refused };
-      const lines = [
-        `${ready.length} ready to copy · ${refused.length} skipped`,
-        'Original folders stay in place. Use each installed skill through its normal approval flow.',
-        '',
-        ...ready.flatMap((review) => reviewedSkillLines(review, inventory)),
-        ...(refused.length === 0 ? [] : ['Skipped', ...refused.flatMap(importRefusalLines)]),
-      ];
       context.setContent(
         IMPORT_REVIEW,
-        { kind: 'report', page: true, lines: lines.flatMap((line) => wrapPopupText(line)) },
+        { kind: 'report', page: true, lines: skillImportReviewLines(ready, refused, inventory) },
         [],
-        ready.length > 0 ? 'confirm' : false,
+        ready.length > 0 ? 'continue' : false,
       );
     });
   }
@@ -408,7 +360,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
   function showImportResult(
     context: PopupContext,
     outcomes: readonly SkillImportOutcome[],
-    refused: readonly ImportRefusal[],
+    refused: readonly SkillImportRefusal[],
     notAttempted: number,
   ): void {
     const copied = outcomes.filter((outcome) => outcome.kind === 'copied');
@@ -569,9 +521,16 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           }
           const count = pendingImport.ready.length;
           const subject = count === 1 ? '1 skill' : `${count} skills`;
+          const skipped = pendingImport.refused.length;
           context.setContent(
             IMPORT_REVIEW,
-            { kind: 'report', lines: [`Copy ${subject} into .agents/skills?`] },
+            {
+              kind: 'report',
+              lines: [
+                `Copy ${subject} into .agents/skills?`,
+                ...(skipped > 0 ? [`${skipped} skipped. Originals stay in place.`] : []),
+              ],
+            },
             [],
             false,
           );

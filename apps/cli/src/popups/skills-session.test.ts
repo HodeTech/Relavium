@@ -26,6 +26,8 @@ import { createHomeController } from '../render/tui/home-controller.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { settleSkillsScan } from '../skills/inventory.js';
 import { scanSkills } from '../skills/scan.js';
+import { popupBody } from './frame-model.js';
+import { POPUP_FLOOR, popupInnerWidth } from './geometry.js';
 import { reportRig, settleWork } from './report.test-support.js';
 import { openReportPopup } from './report-session.js';
 import { openSkillsPopup } from './skills-session.js';
@@ -92,12 +94,25 @@ describe('Skills popup on the real host', () => {
         { length: 15 },
         (_, index) => `skill-${String(index).padStart(2, '0')}`,
       );
+      const familyFor = (name: string) => (name === 'skill-14' ? '.opencode' : '.claude');
       const chosen = new Map(
-        names.map((name) => [name, foreignSkill('.claude', name, 'Prepare.')]),
+        names.map((name) => [name, foreignSkill(familyFor(name), name, 'Prepare.')]),
       );
+      const scripts = join(cwd, '.claude', 'skills', 'skill-02', 'scripts');
+      mkdirSync(scripts);
+      writeFileSync(join(scripts, 'check.sh'), '#!/bin/sh\nexit 0\n');
       foreignSkill('.opencode', 'skill-00', 'Other version.');
       foreignSkill('.claude', 'skill-invalid', 'USE FOR: preparing.');
+      foreignSkill('.opencode', 'skill-installed', 'New version.');
+      const existing = join(cwd, '.agents', 'skills', 'skill-installed');
+      mkdirSync(existing);
+      const installed = '---\nname: skill-installed\ndescription: Installed version.\n---\n';
+      writeFileSync(join(existing, 'SKILL.md'), installed);
       const rig = reportRig();
+      const reviewWidth = popupInnerWidth(POPUP_FLOOR.columns, 'standard');
+      const pageRows = 14;
+      rig.host.bindInnerWidth(() => reviewWidth);
+      rig.host.bindPageRows(() => pageRows);
       const refresh = vi.fn(() => Promise.resolve());
       const port = createSkillImportPort(cwd, home, refresh);
       let firstSettled = false;
@@ -125,7 +140,7 @@ describe('Skills popup on the real host', () => {
         },
         turnInFlight: () => false,
       });
-      await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
+      await vi.waitFor(() => expect(rig.words()).toContain('Installed version.'));
       rig.show();
       rig.clock.advance(650);
       rig.press('', { rightArrow: true });
@@ -138,7 +153,7 @@ describe('Skills popup on the real host', () => {
       rig.press('a');
       const list = rig.content();
       if (list.kind !== 'list') throw new Error('Expected the import list.');
-      expect(list.rows.filter((row) => row.statusWord === 'selected')).toHaveLength(15);
+      expect(list.rows.filter((row) => row.statusWord === 'selected')).toHaveLength(16);
       expect(
         list.rows
           .filter((row) => row.label === 'skill-00')
@@ -150,8 +165,24 @@ describe('Skills popup on the real host', () => {
       rig.show();
       rig.clock.advance(650);
       rig.press('', { return: true });
-      await vi.waitFor(() => expect(rig.words()).toContain('15 ready to copy · 1 skipped'));
-      expect(rig.words()).toContain('Quote descriptions with colons');
+      await vi.waitFor(() => expect(rig.words()).toContain('15 ready to copy · 2 skipped'));
+      const review = rig.content();
+      if (review.kind !== 'report') throw new Error('Expected the copy plan.');
+      expect(review.lines).toContain('From .claude/skills/ → To .agents/skills/');
+      expect(review.lines).toContain('From .opencode/skills/ → To .agents/skills/');
+      expect(review.lines).toContain('    Script · scripts/check.sh');
+      expect(review.lines).toContain('  skill-01 · SKILL.md');
+      expect(review.lines.length).toBeLessThan(42);
+      const firstPage = popupBody(
+        review,
+        { offset: 0, selected: 0 },
+        { bodyRows: pageRows, listRows: pageRows, innerWidth: reviewWidth },
+      )
+        .lines.map(({ text }) => text)
+        .join('\n');
+      expect(firstPage).toContain('Destination already exists.');
+      expect(firstPage).toContain('Existing · .agents/skills/skill-installed');
+      expect(firstPage).toContain('Quote descriptions');
 
       const destination = (name: string): string =>
         join(cwd, '.agents', 'skills', name, 'SKILL.md');
@@ -161,7 +192,7 @@ describe('Skills popup on the real host', () => {
       expect(rig.host.getSnapshot().notice).toContain('Read the full import review');
       expect(existsSync(destination('skill-00'))).toBe(false);
 
-      for (let page = 0; page < 20; page += 1) {
+      for (let page = 0; page < 4; page += 1) {
         rig.show();
         rig.press('', { pageDown: true });
       }
@@ -181,15 +212,18 @@ describe('Skills popup on the real host', () => {
         expect(existsSync(destination('skill-01'))).toBe(false);
         return;
       }
-      await vi.waitFor(() => expect(rig.words()).toContain('15 copied · 1 skipped'), {
+      await vi.waitFor(() => expect(rig.words()).toContain('15 copied · 2 skipped'), {
         timeout: 5000,
       });
       expect(refresh).not.toHaveBeenCalled();
       for (const [name, text] of chosen) {
         expect(readFileSync(destination(name), 'utf8')).toBe(text);
-        expect(readFileSync(join(cwd, '.claude', 'skills', name, 'SKILL.md'), 'utf8')).toBe(text);
+        expect(readFileSync(join(cwd, familyFor(name), 'skills', name, 'SKILL.md'), 'utf8')).toBe(
+          text,
+        );
       }
       expect(existsSync(destination('skill-invalid'))).toBe(false);
+      expect(readFileSync(destination('skill-installed'), 'utf8')).toBe(installed);
       rig.show();
       rig.clock.advance(900);
       if (exit === 'Ctrl+C') rig.press('c', { ctrl: true });

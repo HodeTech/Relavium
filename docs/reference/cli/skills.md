@@ -249,9 +249,10 @@ with a single source. Where a name has multiple sources, mark the version you
 want with `x`. Selecting another version replaces the previous selection for that
 name.
 
-Press `Enter` to review the selected skills together. Each entry shows its
-source, destination and file list. Skipped entries show a reason, such as an
-existing destination or an invalid YAML header. Page through the review, press
+Press `Enter` to review the selected skills together. The review opens with a
+count and the skipped entries, with a reason for each. The copy plan groups
+ready skills by project and source and shows their destination roots once.
+Each skill shows its files, with scripts called out. Read the copy plan, press
 `Enter`, then confirm the ready skills together with `Ctrl+Y`. The originals stay
 in place. Copies go to `.agents/skills` at the corresponding project scopes.
 The result shows the completed copies and any items that need attention. Each
