@@ -9,6 +9,10 @@
 
 > The maintainer accepted the design on 2026-12-01 after reviewing the reconciled ADR, reference and unit plan. Unit 5 follows D64 rigor and a separate security sitting. The implementation and measurements are tracked in the [Unit 5 plan](../roadmap/phases/mvp-5/unit-5-skills-and-rules.md).
 
+> Amended 2026-12-04 by [ADR-0190](0190-skills-use-the-slash-picker-and-reviewed-imports.md).
+> The interactive slash picker can present skills and invoke the existing skill flow. Known
+> project skill directories can supply reviewed copies for `.agents/skills`.
+
 ## Context
 
 **The problem.** A project accumulates know-how that is too long and too specific for an always-loaded instruction file: how to cut a release, how to add a migration, how to review a change in this codebase. An instruction file pays for all of it on every request (an evaluation of repository-level context files, 2602.11988, found they do not generally improve task success and raise inference cost by over 20% on average; across 247,694 instruction lifetimes in 1,867 repositories, 2608.11095, agent instruction files grew nearly monotonically, more than tripling over their lifetime, +226%). The alternative a person reaches for is a **skill**: a folder holding a `SKILL.md` and, optionally, reference files and scripts, listed to the model by name and description only, and opened when the task calls for it (progressive disclosure). Both studies are *published, not reproduced by Relavium; read from the abstract and figure captions*; Relavium measures its own. Here they explain why the catalog is small and the body is lazy, not that skills improve results.
