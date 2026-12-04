@@ -179,6 +179,11 @@ describe('operator Settings', () => {
       expect(row?.effectDetails).toContain(
         'In Auto use node --test --experimental-test-isolation=none.',
       );
+      expect(content.rows.some(({ id }) => id === 'confinement')).toBe(false);
+      const permissions = content.rows.find(({ id }) => id === 'link:permissions');
+      expect(permissions?.enabled).not.toBe(false);
+      expect(permissions?.detail).toBe('Open /permissions');
+      expect(permissions?.effect).toContain('Confinement is unavailable');
     });
     for (let index = 0; index < 20; index += 1) {
       const selected = available.step().state;

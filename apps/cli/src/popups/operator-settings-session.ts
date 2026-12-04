@@ -414,6 +414,7 @@ export function openOperatorSettings(
   };
 
   const modelRows = (): PopupListRow[] => {
+    const confinementState = confinement?.peek();
     const rows: PopupListRow[] = LINKS.filter(({ id }) => settingsAvailable(request.port, id)).map(
       ({ id, label, detail }) => ({
         id: `link:${id}`,
@@ -421,24 +422,19 @@ export function openOperatorSettings(
         detail,
         enterVerb: 'open',
         effect:
-          id === 'models' && atHome ? 'Choose the model and effort for new chats.' : undefined,
+          id === 'permissions' && confinementState !== undefined
+            ? flowLine(`Confinement is ${confinementDetail(confinementState)}.`)
+            : id === 'models' && atHome
+              ? 'Choose the model and effort for new chats.'
+              : undefined,
       }),
     );
     // The acceptance of `auto`'s risks (ADR-0174 §3): read, and withdraw while it stands. It can never be written from here.
     if (port.autoRisks !== undefined) rows.push(autoRisksRow(port.autoRisks, [SEARCH, PATH]));
-    const confinement = request.port.permissions?.confinement?.peek();
-    if (confinement !== undefined)
-      rows.push({
-        id: 'confinement',
-        label: 'Confinement',
-        detail: flowLine(confinementDetail(confinement)),
-        enabled: false,
-        reason: 'See /permissions for details.',
-      });
     const project = projectConfinement?.status();
     if (project !== undefined) {
-      const state = request.port.permissions?.confinement?.peek();
-      const grantReady = project.kind === 'granted' || canEnableNodeTestConfinement(state);
+      const grantReady =
+        project.kind === 'granted' || canEnableNodeTestConfinement(confinementState);
       rows.push({
         id: 'project-confinement-grant',
         label: 'Current project confinement',
@@ -454,8 +450,8 @@ export function openOperatorSettings(
           : !grantReady
             ? {
                 reason:
-                  state?.kind === 'unavailable'
-                    ? unavailableDetail(state)
+                  confinementState?.kind === 'unavailable'
+                    ? unavailableDetail(confinementState)
                     : 'Checking this macOS profile.',
               }
             : {}),
