@@ -66,7 +66,7 @@ struct VnodeFileInfo {
     vnode: libc::vnode_info,
 }
 
-fn process_identity(pid: i32, owner: u32) -> Option<(u64, u64)> {
+pub(super) fn process_start_stamp(pid: i32, owner: u32) -> Option<(u64, u64)> {
     if pid <= 0 {
         return None;
     }
@@ -88,6 +88,11 @@ fn process_identity(pid: i32, owner: u32) -> Option<(u64, u64)> {
     if info.pbi_pid != pid as u32 || info.pbi_uid != owner || info.pbi_ruid != owner {
         return None;
     }
+    Some((info.pbi_start_tvsec, info.pbi_start_tvusec))
+}
+
+fn process_identity(pid: i32, owner: u32) -> Option<(u64, u64)> {
+    let start = process_start_stamp(pid, owner)?;
     let mut path = [0; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     let found = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
     if found <= 0 || found as usize >= path.len() {
@@ -96,7 +101,7 @@ fn process_identity(pid: i32, owner: u32) -> Option<(u64, u64)> {
     if CStr::from_bytes_until_nul(&path).ok()?.to_bytes() != SYSTEM_HELPER {
         return None;
     }
-    Some((info.pbi_start_tvsec, info.pbi_start_tvusec))
+    Some(start)
 }
 
 fn descriptor_stat(fd: RawFd) -> Option<libc::stat> {

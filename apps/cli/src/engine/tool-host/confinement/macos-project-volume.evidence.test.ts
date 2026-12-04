@@ -20,7 +20,7 @@ import {
   type FileHandle,
 } from 'node:fs/promises';
 import { release, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
@@ -2352,6 +2352,66 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                   )
                     throw new Error('Expected the in-process test output.');
                   expect(single.output.stdout).toContain('in-process project test');
+                  const savedView = await record.readAttachment();
+                  if (savedView?.phase !== 'mounted')
+                    throw new Error('Expected the owned mount record.');
+                  const viewReceipt = savedView.facts.commandView;
+                  expect(viewReceipt?.phase).toBe('released');
+                  expect(viewReceipt?.workload).toMatch(/^\d{1,10}:\d{1,20}:\d{1,6}$/u);
+                  if (viewReceipt === undefined)
+                    throw new Error('Expected a managed view receipt.');
+                  await expect(lstat(join(mount, viewReceipt.name))).rejects.toMatchObject({
+                    code: 'ENOENT',
+                  });
+                  const recoveryAnchor = await mkdtemp(join(mount, '.relavium-view-'));
+                  await mkdir(join(recoveryAnchor, 'tree'), { mode: 0o700 });
+                  await mkdir(join(recoveryAnchor, 'scratch'), { mode: 0o700 });
+                  const recoveredFile = join(recoveryAnchor, 'tree', 'fixture.txt');
+                  await writeFile(recoveredFile, 'fixture only\n');
+                  const original = await lstat(recoveryAnchor, { bigint: true });
+                  const paths = {
+                    checkout: 'checkout',
+                    view: relative(mount, join(recoveryAnchor, 'tree')),
+                    protected: [record.directory],
+                  };
+                  const inspector = createMacosAttachmentInspector(native);
+                  const wrongAnchor = await openVerifiedMacosManagedAdmission(
+                    owned,
+                    {
+                      ...paths,
+                      recoveryAnchor: `${original.ino}:${original.birthtimeNs + 1n}`,
+                    },
+                    inspector,
+                    signal,
+                  ).then(
+                    (admission) => ({ admission }),
+                    (error: unknown) => ({ error }),
+                  );
+                  if ('admission' in wrongAnchor) {
+                    await wrongAnchor.admission?.release();
+                    throw new Error('The mismatched recovery anchor was admitted.');
+                  }
+                  expect(wrongAnchor.error).toMatchObject({
+                    message: 'managed macOS project attachment is unavailable',
+                  });
+                  expect(await readFile(recoveredFile, 'utf8')).toBe('fixture only\n');
+                  const recovered = await openVerifiedMacosManagedAdmission(
+                    owned,
+                    {
+                      ...paths,
+                      recoveryAnchor: `${original.ino}:${original.birthtimeNs}`,
+                    },
+                    inspector,
+                    signal,
+                  );
+                  if (recovered === undefined)
+                    throw new Error('Expected exact view recovery custody.');
+                  try {
+                    await recovered.clearView('entire');
+                  } finally {
+                    await recovered.release();
+                  }
+                  await expect(lstat(recoveryAnchor)).rejects.toMatchObject({ code: 'ENOENT' });
                   expect(await readFile(join(checkout, 'in-process-result.txt'), 'utf8')).toBe(
                     'confirmed without subprocesses\n',
                   );

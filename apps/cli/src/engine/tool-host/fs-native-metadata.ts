@@ -283,6 +283,7 @@ export interface MacosManagedAdmissionRequest {
   readonly mountIdentity: string;
   readonly checkout: string;
   readonly view: string;
+  readonly recoveryAnchor?: string;
   readonly protectedPaths: readonly string[];
 }
 
@@ -298,7 +299,7 @@ export interface MacosManagedAdmission {
     deadline: number,
   ): Promise<MacosManagedLaunchReceipt>;
   recheckLaunch(deadline: number): Promise<boolean>;
-  verifyWorkload(pid: number, deadline: number): Promise<boolean>;
+  verifyWorkload(pid: number, deadline: number): Promise<string | undefined>;
   releaseLaunch(): void;
   clearView(scope: 'scratch' | 'entire'): Promise<void>;
   release(): Promise<void>;
@@ -623,7 +624,7 @@ function macosTeardownPort(
   };
 }
 
-const MACOS_MANAGED_ADMISSION_VERSION = 17;
+const MACOS_MANAGED_ADMISSION_VERSION = 18;
 
 /** An incomplete native artifact cannot start the managed attachment operation. */
 export async function macosImageBackingObserver(): Promise<
@@ -731,6 +732,8 @@ function boundedMacosAdmissionRequest(request: MacosManagedAdmissionRequest): bo
     bounded(request.mountedDevice, 64) &&
     bounded(request.imageIdentity, 100) &&
     bounded(request.mountIdentity, 100) &&
+    (request.recoveryAnchor === undefined ||
+      /^\d{1,20}:-?\d{1,30}$/u.test(request.recoveryAnchor)) &&
     [request.imagePath, request.mountPath, request.checkout, request.view].every((path) =>
       bounded(path, 4096),
     ) &&
@@ -781,7 +784,7 @@ export async function openMacosManagedAdmission(
     let pending: { check: MacosCheck; deadline?: number; result: Promise<boolean> } | undefined;
     let pendingOutputs: Promise<readonly MacosManagedOutput[]> | undefined;
     let pendingLaunch: Promise<MacosManagedLaunchReceipt> | undefined;
-    let launchCheck: Promise<boolean> | undefined;
+    let launchCheck: Promise<unknown> | undefined;
     let clearing: Promise<void> | undefined;
     let disposal: Promise<void> | undefined;
     let closing = false;
@@ -836,9 +839,9 @@ export async function openMacosManagedAdmission(
         clearing !== undefined ||
         !(remainingMs >= 1)
       )
-        return Promise.resolve(false);
+        return Promise.resolve(undefined);
       const result = observe(remainingMs)
-        .then((verified) => verified === true && !closing && performance.now() < deadline)
+        .then((verified) => (!closing && performance.now() < deadline ? verified : undefined))
         .finally(() => {
           launchCheck = undefined;
         });
@@ -908,11 +911,22 @@ export async function openMacosManagedAdmission(
         return result;
       },
       recheckLaunch: (deadline) =>
-        checkLaunch(deadline, (remaining) => recheckLaunch.call(addon, handle, remaining)),
-      verifyWorkload: (pid, deadline) =>
-        Number.isInteger(pid) && pid >= 2 && pid <= 0x7fffffff
-          ? checkLaunch(deadline, (remaining) => verifyWorkload.call(addon, handle, pid, remaining))
-          : Promise.resolve(false),
+        checkLaunch(deadline, (remaining) => recheckLaunch.call(addon, handle, remaining)).then(
+          (verified) => verified === true,
+        ),
+      async verifyWorkload(pid, deadline) {
+        if (!Number.isInteger(pid) || pid < 2 || pid > 0x7fffffff) return undefined;
+        const stamp = await checkLaunch(deadline, (remaining) =>
+          verifyWorkload.call(addon, handle, pid, remaining),
+        );
+        if (
+          typeof stamp !== 'string' ||
+          !stamp.startsWith(`${String(pid)}:`) ||
+          !/^\d{1,10}:\d{1,20}:\d{1,6}$/u.test(stamp)
+        )
+          return undefined;
+        return stamp;
+      },
       releaseLaunch() {
         if (releaseLaunch.call(addon, handle) !== true) throw unavailable();
       },

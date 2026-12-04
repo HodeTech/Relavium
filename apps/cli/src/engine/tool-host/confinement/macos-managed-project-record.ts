@@ -92,6 +92,20 @@ const attachmentMedia = z
     media: z.string().regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::\d{1,20}){3}$/iu),
   })
   .strict();
+const commandViewReceipt = z
+  .object({
+    operation: z.string().uuid(),
+    name: z.string().regex(/^\.relavium-view-[A-Za-z0-9]{6}$/u),
+    identity: checkoutIdentity,
+    phase: z.enum(['owned', 'released']),
+    workload: z
+      .string()
+      .regex(/^\d{1,10}:\d{1,20}:\d{1,6}$/u)
+      .optional(),
+  })
+  .strict();
+export type MacosCommandViewReceipt = z.infer<typeof commandViewReceipt>;
+
 const attachmentFacts = attachmentMedia.extend({
   mountIdentity: identity,
   volumeUuid: z.string().uuid().optional(),
@@ -105,6 +119,7 @@ const attachmentFacts = attachmentMedia.extend({
     .strict()
     .optional(),
   checkoutIdentity: checkoutIdentity.optional(),
+  commandView: commandViewReceipt.optional(),
 });
 export const MAX_RETIRED_MACOS_IMAGES = 4;
 const attachmentFields = z
@@ -240,6 +255,9 @@ function validAttachmentTransition(
     return (
       (next.phase === 'mounted' &&
         retainsCheckout(previous.previousFacts, next.facts) &&
+        (previous.previousFacts?.commandView?.phase !== 'owned' ||
+          JSON.stringify(previous.previousFacts.commandView) ===
+            JSON.stringify(next.facts.commandView)) &&
         retainsKnownMedia(previous, next)) ||
       (next.phase === 'not-started' && preservesAttachmentIntent(previous, next))
     );
@@ -253,6 +271,38 @@ function validAttachmentTransition(
     JSON.stringify(previous.retired) !== JSON.stringify(next.retired)
   )
     return false;
+  const viewBefore = previous.facts.commandView;
+  const viewAfter = next.facts.commandView;
+  if (JSON.stringify(viewBefore) !== JSON.stringify(viewAfter)) {
+    if (
+      previous.phase !== 'mounted' ||
+      next.phase !== 'mounted' ||
+      previous.facts.checkoutIdentity === undefined ||
+      !retainsCheckout(previous.facts, next.facts) ||
+      viewAfter === undefined
+    )
+      return false;
+    if (viewBefore?.phase !== 'owned')
+      return (
+        viewAfter.phase === 'owned' &&
+        viewAfter.workload === undefined &&
+        viewAfter.operation !== viewBefore?.operation
+      );
+    const sameView =
+      viewBefore.operation === viewAfter.operation &&
+      viewBefore.name === viewAfter.name &&
+      viewBefore.identity === viewAfter.identity;
+    return (
+      sameView &&
+      (viewAfter.phase === 'released'
+        ? viewBefore.workload === viewAfter.workload
+        : viewBefore.workload === undefined && viewAfter.workload !== undefined)
+    );
+  }
+  if (viewBefore?.phase === 'owned')
+    return (
+      next.phase === 'detached' && (previous.phase === 'mounted' || previous.phase === 'unmounting')
+    );
   if (previous.facts.checkoutStarted !== next.facts.checkoutStarted)
     return (
       previous.phase === 'mounted' &&
@@ -819,7 +869,8 @@ export async function withMacosManagedProjectOutcome<T>(
             (value.receipt.phase === 'detached' &&
               previous !== undefined &&
               'facts' in previous &&
-              previous.facts.checkoutStarted === true &&
+              (previous.facts.checkoutStarted === true ||
+                previous.facts.commandView?.phase === 'owned') &&
               previous.phase !== 'ejecting' &&
               (previous.boot === undefined ||
                 lease.attachmentBoot === undefined ||

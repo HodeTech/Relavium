@@ -741,6 +741,7 @@ pub struct MacosManagedAdmissionRequest {
     pub mount_identity: String,
     pub checkout: String,
     pub view: String,
+    pub recovery_anchor: Option<String>,
     pub protected_paths: Vec<String>,
 }
 
@@ -845,6 +846,13 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
                 && view_parts[index + 1].as_c_str() == c"tree"
         })
         .map(|index| view_route[index]);
+    if let Some(expected) = &request.recovery_anchor {
+        let anchor = graph.dirs[view_anchor.ok_or_else(refused)?].binding;
+        let nanos = i128::from(anchor.birth.0) * 1_000_000_000 + i128::from(anchor.birth.1);
+        if format!("{}:{}", anchor.inode, nanos) != *expected {
+            return Err(refused());
+        }
+    }
     let checkout = graph.dirs[checkout_index].binding;
     let view = graph.dirs[view_index].binding;
     // Comparing identities also covers alternate APFS case and normalization spellings.
@@ -927,7 +935,7 @@ impl Task for OpenManagedAdmission {
 
 #[napi]
 pub fn macos_managed_admission_version() -> u32 {
-    17
+    18
 }
 
 struct ViewRemoval {
@@ -1239,8 +1247,8 @@ pub struct VerifyManagedWorkload {
 }
 
 impl Task for VerifyManagedWorkload {
-    type Output = bool;
-    type JsValue = bool;
+    type Output = Option<String>;
+    type JsValue = Option<String>;
 
     fn compute(&mut self) -> Result<Self::Output> {
         let guard = self.held.try_lock().map_err(|_| refused())?;
@@ -1252,8 +1260,10 @@ impl Task for VerifyManagedWorkload {
             || unsafe { libc::getpgid(self.pid) } != self.pid
             || unsafe { libc::getsid(self.pid) } != self.pid
         {
-            return Ok(false);
+            return Ok(None);
         }
+        let uid = unsafe { libc::geteuid() };
+        let start = image_owner::process_start_stamp(self.pid, uid).ok_or_else(refused)?;
         launch.verify_runtime()?;
         node.verify_matching(self.pid, &launch.executable, OFFICIAL_NODE_SIGNATURE)?;
         let view = &admission.graph.dirs[admission.view];
@@ -1261,7 +1271,10 @@ impl Task for VerifyManagedWorkload {
         checkout_process::verify_directory(self.pid, directory)?;
         launch.verify_runtime()?;
         check_deadline(self.deadline)?;
-        Ok(true)
+        if image_owner::process_start_stamp(self.pid, uid) != Some(start) {
+            return Ok(None);
+        }
+        Ok(Some(format!("{}:{}:{}", self.pid, start.0, start.1)))
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {

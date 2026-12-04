@@ -1455,6 +1455,7 @@ export function createSessionConfinement(
       const paths = JSON.stringify([blocked, instructionSuffixes]);
       if (managedView !== undefined) {
         const reusable =
+          !inProcess &&
           managedView.paths === paths &&
           (await managedView.view.verify(deadline).then(
             () => true,
@@ -1553,8 +1554,12 @@ export function createSessionConfinement(
           : { seatbeltReceiptBeforeExec: true as const }),
         ...(isNode
           ? {
-              verifyManagedWorkload: (pid: number, limit: number) =>
-                view.verifyWorkload(pid, limit),
+              async verifyManagedWorkload(pid: number, limit: number) {
+                const stamp = await view.verifyWorkload(pid, limit);
+                if (stamp === undefined) return false;
+                if (inProcess) await view.recordWorkload(stamp);
+                return performance.now() < limit;
+              },
             }
           : {}),
         executable: inProcess ? executable : backend.executable,
@@ -1608,7 +1613,13 @@ export function createSessionConfinement(
             await view.verify(deadline);
             reuse = true;
           } else {
-            reuse = !(await view.publish(output === 'publish', deadline, current, recordWrite));
+            const changed = await view.publish(
+              output === 'publish',
+              deadline,
+              current,
+              recordWrite,
+            );
+            reuse = !inProcess && !changed;
           }
         },
         cleanup: async () => {

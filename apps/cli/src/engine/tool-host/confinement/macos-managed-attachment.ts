@@ -29,6 +29,7 @@ import {
   previousAttachmentFacts,
   type MacosAttachmentMedia,
   type MacosAttachmentReceipt,
+  type MacosCommandViewReceipt,
   type MacosEnrollmentApproval,
   type MacosManagedProjectRecord,
 } from './macos-managed-project-record.js';
@@ -107,7 +108,15 @@ interface MacosAttachmentLocation {
 export interface OwnedMacosAttachment extends MacosAttachmentLocation {
   readonly backingOwner: string;
   readonly holdUnconfirmedCommand?: () => void;
+  readonly claimCommandView?: (
+    binding: Pick<MacosCommandViewReceipt, 'name' | 'identity'>,
+  ) => Promise<MacosCommandViewCustody>;
   readonly [enrolledMountRoute]?: () => Promise<boolean>;
+}
+
+export interface MacosCommandViewCustody {
+  recordWorkload(stamp: string): Promise<void>;
+  release(): Promise<void>;
 }
 
 type MacosAttachmentCandidate = Omit<MacosAttachmentLocation, 'volumeUuid'> & {
@@ -212,7 +221,7 @@ function withAttachmentCustody(
     },
     recheckLaunch: (deadline) => (valid ? native.recheckLaunch(deadline) : Promise.resolve(false)),
     verifyWorkload: (pid, deadline) =>
-      valid ? native.verifyWorkload(pid, deadline) : Promise.resolve(false),
+      valid ? native.verifyWorkload(pid, deadline) : Promise.resolve(undefined),
     releaseLaunch: () => native.releaseLaunch(),
     async clearView(scope) {
       if (!(await checkedRoute())) throw refused();
@@ -583,6 +592,15 @@ async function attachManagedImage(
     )
       throw new MacosAttachmentReceiptUnconfirmed();
     const prior = previous !== undefined && 'facts' in previous ? previous : undefined;
+    const recoverView =
+      previousFacts?.commandView?.phase === 'owned' ? previousFacts.commandView : undefined;
+    if (
+      recoverView !== undefined &&
+      (previous?.boot === undefined ||
+        previous.boot.toLowerCase() === boot.toLowerCase() ||
+        previousFacts?.volumeUuid !== saved.volumeUuid)
+    )
+      throw new MacosAttachmentReceiptUnconfirmed();
     const priorBootOnly = prior?.phase === 'mounted' || prior?.phase === 'unmounting';
     const history = new Map<string, MacosAttachmentMedia>();
     if (previousFacts !== undefined) history.set(previousFacts.media, previousFacts);
@@ -736,6 +754,52 @@ async function attachManagedImage(
       holdUnconfirmedCommand() {
         commandRetirementUnconfirmed = true;
       },
+      claimCommandView: async (
+        binding: Pick<MacosCommandViewReceipt, 'name' | 'identity'>,
+      ): Promise<MacosCommandViewCustody> => {
+        if (commandView?.phase === 'owned' || checkoutIdentity === undefined || finishing)
+          throw refused();
+        const ownedView: MacosCommandViewReceipt = {
+          ...binding,
+          operation: randomUUID(),
+          phase: 'owned',
+        };
+        commandView = ownedView;
+        await save('mounted', verifyMountedAttachment);
+        const currentView = () => {
+          if (commandView?.operation !== ownedView.operation) throw refused();
+          return commandView;
+        };
+        return {
+          async recordWorkload(workload) {
+            const current = currentView();
+            if (current.phase !== 'owned' || current.workload !== undefined || finishing)
+              throw refused();
+            const next = { ...current, workload };
+            await save('mounted', verifyMountedAttachment, next);
+            commandView = next;
+          },
+          async release() {
+            const current = currentView();
+            if (current.phase === 'released') return;
+            // The grant write can reach disk even when its caller loses the response.
+            const saved = await record.readAttachment();
+            if (
+              saved?.phase !== 'mounted' ||
+              saved.operation !== receipt.operation ||
+              saved.facts.commandView?.operation !== current.operation
+            )
+              throw refused();
+            const retired: MacosCommandViewReceipt = {
+              ...saved.facts.commandView,
+              phase: 'released',
+            };
+            if (saved.facts.commandView.phase !== 'released')
+              await save('mounted', verifyMountedAttachment, retired);
+            commandView = retired;
+          },
+        };
+      },
       [enrolledMountRoute]: verifyMountedRoute,
     });
     const facts = {
@@ -749,9 +813,11 @@ async function attachManagedImage(
     let checkoutPreparedIdentity = previousFacts?.checkoutPreparedIdentity;
     let checkoutPreparation = previousFacts?.checkoutPreparation;
     let checkoutIdentity = previousFacts?.checkoutIdentity;
+    let commandView = recoverView;
     const save = (
       phase: Extract<MacosAttachmentReceipt, { facts: unknown }>['phase'],
       beforePublish?: () => Promise<void>,
+      savedView = commandView,
     ) =>
       record.saveAttachment(
         {
@@ -762,6 +828,7 @@ async function attachManagedImage(
             ...(checkoutPreparedIdentity === undefined ? {} : { checkoutPreparedIdentity }),
             ...(checkoutPreparation === undefined ? {} : { checkoutPreparation }),
             ...(checkoutIdentity === undefined ? {} : { checkoutIdentity }),
+            ...(savedView === undefined ? {} : { commandView: savedView }),
           },
           phase,
           ...(retired.length === 0 ? {} : { retired }),
@@ -782,6 +849,48 @@ async function attachManagedImage(
     };
     phase = 'mounted receipt';
     await save('mounted', verifyMountedAttachment);
+    if (recoverView !== undefined) {
+      phase = 'managed command view recovery';
+      const path = join(mountPath, recoverView.name);
+      const absent = async () =>
+        await lstat(path).then(
+          () => false,
+          (error: unknown) =>
+            typeof error === 'object' &&
+            error !== null &&
+            'code' in error &&
+            error.code === 'ENOENT',
+        );
+      if (!(await absent())) {
+        const held = await openVerifiedMacosManagedAdmission(
+          attachment,
+          {
+            checkout: 'checkout',
+            view: `${recoverView.name}/tree`,
+            protected: [record.directory],
+            recoveryAnchor: recoverView.identity,
+          },
+          inspector,
+          signal,
+        );
+        if (held === undefined) throw refused();
+        try {
+          await held.clearView('entire');
+        } finally {
+          await held.release();
+        }
+      }
+      const retired: MacosCommandViewReceipt = { ...recoverView, phase: 'released' };
+      await save(
+        'mounted',
+        async () => {
+          await verifyMountedAttachment();
+          if (!(await absent())) throw refused();
+        },
+        retired,
+      );
+      commandView = retired;
+    }
 
     let unmounted = false;
     let uncertain = false;
@@ -848,6 +957,8 @@ async function attachManagedImage(
       await users.done;
       if (commandRetirementUnconfirmed)
         throw new MacosManagedAttachmentUnconfirmed(location, 'managed command retirement');
+      if (commandView?.phase === 'owned')
+        throw new MacosManagedAttachmentUnconfirmed(location, 'managed command view release');
       if (settled) {
         await release();
         forget?.();
@@ -1076,6 +1187,7 @@ export async function openVerifiedMacosManagedAdmission(
     readonly checkout: string;
     readonly view: string;
     readonly protected: readonly string[];
+    readonly recoveryAnchor?: string;
   },
   inspector: MacosAttachmentInspector,
   signal?: AbortSignal,
@@ -1123,6 +1235,7 @@ export async function openVerifiedMacosManagedAdmission(
       checkout,
       view,
       protectedPaths,
+      ...(paths.recoveryAnchor === undefined ? {} : { recoveryAnchor: paths.recoveryAnchor }),
     });
     native = acquired === undefined ? undefined : withAttachmentCustody(acquired, verifyRoute);
     work.throwIfAborted();

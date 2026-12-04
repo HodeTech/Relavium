@@ -3579,6 +3579,17 @@ needs exact-profile checks for startup, interruption recovery and distribution
 artifact custody before it can be enabled in settings. The general 18-of-20
 compatibility gate still applies to broad automatic confinement.
 
+The attachment record now binds the private view before a workload can use it.
+For the in-process command it also records the verified process birth stamp
+before sending the launch grant. The local APFS fixture reopened the committed
+view receipt after normal command retirement and confirmed deletion of the
+recorded directory. A native recovery control preserved a directory with a
+mismatched identity and removed the one matching its expected identity. A new
+process still holds a same-boot uncertain attachment. Recovery after a different
+boot uses the existing positive media-absence and mount-route checks before
+reopening the recorded view. A physical restart and the full exact-profile
+acceptance remain open. The local no-output warm control added 16.25 ms at p95.
+
 ### MVP-5 close-out checks
 
 | Area | Evidence and remaining checks |

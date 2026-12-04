@@ -10,7 +10,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 
 import type { FsPreparedWrite } from '@relavium/core';
 import type { AbortSignalLike } from '@relavium/shared';
@@ -24,6 +24,7 @@ import { nativeWriteFailureFacts } from '../fs-native-write.js';
 import {
   macosAttachmentIdentity,
   openVerifiedMacosManagedAdmission,
+  type MacosCommandViewCustody,
   type MacosAttachmentInspector,
   type OwnedMacosAttachment,
 } from './macos-managed-attachment.js';
@@ -151,6 +152,7 @@ export interface MacosManagedView {
   readonly prepareLaunch: MacosManagedAdmission['prepareLaunch'];
   readonly recheckLaunch: MacosManagedAdmission['recheckLaunch'];
   readonly verifyWorkload: MacosManagedAdmission['verifyWorkload'];
+  readonly recordWorkload: MacosCommandViewCustody['recordWorkload'];
   readonly releaseLaunch: MacosManagedAdmission['releaseLaunch'];
   readonly publish: (
     writable: boolean,
@@ -197,6 +199,7 @@ export async function prepareMacosManagedView(options: {
   const path = join(anchor, 'tree');
   const scratch = join(anchor, 'scratch');
   let admission: MacosManagedAdmission | undefined;
+  let commandCustody: MacosCommandViewCustody | undefined;
   let viewCleared = false;
   const restrictedDirectories: { readonly path: string; readonly info: BigIntStats }[] = [];
   const close = async () => {
@@ -207,9 +210,13 @@ export async function prepareMacosManagedView(options: {
       }
       await admission.release();
       admission = undefined;
+      await commandCustody?.release();
       return;
     }
-    if (viewCleared) return;
+    if (viewCleared) {
+      await commandCustody?.release();
+      return;
+    }
     await binding(attachment.mountPath, mount);
     await binding(anchor, owner);
     for (const directory of restrictedDirectories) {
@@ -268,6 +275,10 @@ export async function prepareMacosManagedView(options: {
     if (held === undefined) throw refused();
     admission = held;
     if (!(await held.prepareInputs(options.deadline))) throw refused();
+    commandCustody = await attachment.claimCommandView?.({
+      name: basename(anchor),
+      identity: `${owner.ino}:${owner.birthtimeNs}`,
+    });
 
     return {
       path,
@@ -276,6 +287,10 @@ export async function prepareMacosManagedView(options: {
         held.prepareLaunch(cwd, executable, node, deadline),
       recheckLaunch: (deadline) => held.recheckLaunch(deadline),
       verifyWorkload: (pid, deadline) => held.verifyWorkload(pid, deadline),
+      recordWorkload(stamp) {
+        if (commandCustody === undefined) throw refused();
+        return commandCustody.recordWorkload(stamp);
+      },
       releaseLaunch: () => held.releaseLaunch(),
       async verify(deadline) {
         if (!(await held.recheckInputs('source-and-view', deadline))) throw refused();
