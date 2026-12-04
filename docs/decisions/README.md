@@ -222,6 +222,7 @@ flowchart TD
 | 0176 | [macOS confinement requires a verified workspace view](0176-macos-confinement-requires-a-verified-workspace-view.md) | Accepted | 2026-12-03 |
 | 0177 | [macOS confinement can qualify an isolated project volume](0177-macos-confinement-can-qualify-an-isolated-project-volume.md) | Accepted | 2026-12-03 |
 | 0178 | [Managed macOS admission retains native descriptors](0178-managed-macos-admission-retains-native-descriptors.md) | Accepted | 2026-12-03 |
+| 0179 | [Managed macOS cleanup targets a retained disk object](0179-managed-macos-cleanup-targets-a-retained-disk-object.md) | Accepted | 2026-12-04 |
 
 ## Creating a new ADR
 

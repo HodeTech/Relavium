@@ -5,6 +5,8 @@
 - **Amends**: [ADR-0125](0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md), [ADR-0156 §3](0156-commands-run-confined-by-the-operating-system-where-it-can.md#3-the-mechanisms-no-native-code-no-new-npm-dependency), and [Unit 8 A15](../roadmap/phases/mvp-5/unit-8-os-confinement.md#8-acceptance-criteria) for the macOS managed-volume adapter scope
 - **Related**: [ADR-0175](0175-automatic-confinement-is-qualified-by-macos-profile.md), [ADR-0176](0176-macos-confinement-requires-a-verified-workspace-view.md), [ADR-0177](0177-macos-confinement-can-qualify-an-isolated-project-volume.md), [ADR-0167](0167-macos-confinement-verifies-developer-tool-targets.md), [native filesystem metadata contract](../reference/cli/native-filesystem-metadata.md)
 
+> Amended 2026-12-04 by [ADR-0179](0179-managed-macos-cleanup-targets-a-retained-disk-object.md) for identity-bound, non-forced teardown of an enrolled macOS disk image.
+
 ## Context
 
 ADR-0177 approves the managed APFS project route and orders a disposable
