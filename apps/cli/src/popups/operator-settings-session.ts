@@ -28,6 +28,7 @@ import {
   canEnableNodeTestConfinement,
   qualifiedNodeTestCommand,
   unavailableDetail,
+  type ConfinementState,
 } from '../engine/tool-host/confinement/state.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { CliError } from '../process/cli-error.js';
@@ -373,6 +374,14 @@ export function openOperatorSettings(
   };
 
   const nodeTestConfinementAvailable = () => canEnableNodeTestConfinement(confinement?.peek());
+  const nodeTestConfinementBlocker = (state: ConfinementState | undefined): string => {
+    if (state?.kind === 'off')
+      return 'This session has confinement turned off. Check [preferences].confinement in the operator config.';
+    if (state?.kind === 'unavailable') return `${unavailableDetail(state)}. See /doctor.`;
+    if (confinement !== undefined && state === undefined)
+      return 'Checking this checkout for confinement.';
+    return 'Requires a qualified macOS profile. See /doctor.';
+  };
   const nodeTestConfinementHint = () => {
     const command = qualifiedNodeTestCommand(confinement?.peek());
     return command === undefined ? undefined : `In Auto use ${command}.`;
@@ -420,12 +429,7 @@ export function openOperatorSettings(
       ...(awaitingNodeProfile
         ? {
             enabled: false,
-            reason:
-              confinement !== undefined && confinementState === undefined
-                ? 'Checking this checkout for confinement.'
-                : confinementState?.kind === 'unavailable'
-                  ? `${unavailableDetail(confinementState)}. See /doctor.`
-                  : 'Requires a qualified macOS profile. See /doctor.',
+            reason: nodeTestConfinementBlocker(confinementState),
           }
         : {}),
       effect: `${row.detail} ${timing(row)}`,
@@ -496,12 +500,7 @@ export function openOperatorSettings(
         ...(project.kind === 'unavailable'
           ? { reason: 'The project settings could not be read.' }
           : !grantReady
-            ? {
-                reason:
-                  confinementState?.kind === 'unavailable'
-                    ? unavailableDetail(confinementState)
-                    : 'Checking this macOS profile.',
-              }
+            ? { reason: nodeTestConfinementBlocker(confinementState) }
             : {}),
         effect:
           project.kind === 'granted'

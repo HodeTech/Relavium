@@ -791,6 +791,39 @@ describe('operator Settings', () => {
     expect(existsSync(globalConfigPath(home))).toBe(false);
   });
 
+  it('explains when the operator configuration turns confinement off', () => {
+    const off = { kind: 'off' } as const;
+    const test = rig('safeguards', {
+      surface: 'standalone-chat',
+      permissions: {
+        port: {
+          surface: 'chat',
+          load: () => ({ session: [] }),
+          withdraw: () => ({ tone: 'note', text: 'No approval.' }),
+        },
+        confinement: {
+          peek: () => off,
+          detect: () => Promise.resolve(off),
+          currentProject: {
+            root: cwd,
+            status: () => ({ kind: 'off', identity: 'fixture' }),
+            requiresConfinement: () => false,
+            enterUnconfined: (run) => run(),
+            resolveRuntime: (path) => path,
+            save: () => Promise.resolve(),
+          },
+        },
+      },
+    });
+    const content = test.step().state.content;
+    if (content.kind !== 'list') throw new Error('Expected safeguard rows.');
+    for (const id of ['preferences.node_test_confinement', 'project-confinement-grant']) {
+      const row = content.rows.find(({ id: rowId }) => rowId === `unavailable:${id}`);
+      expect(row?.enterVerb).toBe('view reason');
+      expect(row?.reason).toContain('[preferences].confinement in the operator config');
+    }
+  });
+
   it('keeps the filtered search action visible at the terminal floor and opens the matched row', () => {
     const test = rig('limits');
     test.key('/');
