@@ -13,6 +13,7 @@ import {
   macosImageBackingObserver,
   openMacosManagedAdmission,
   type MacosManagedAdmission,
+  type MacosManagedAdmissionRequest,
   type MacosManagedMountRoute,
   type MacosManagedMountRouteRequest,
   type MacosManagedTeardown,
@@ -108,16 +109,20 @@ interface MacosAttachmentLocation {
 export interface OwnedMacosAttachment extends MacosAttachmentLocation {
   readonly backingOwner: string;
   readonly holdUnconfirmedCommand?: () => void;
-  readonly claimCommandView?: (
-    binding: Pick<MacosCommandViewReceipt, 'name' | 'identity'>,
-  ) => Promise<MacosCommandViewCustody>;
+  readonly claimCommandView?: (binding: MacosCommandViewBinding) => MacosCommandViewCustody;
   readonly [enrolledMountRoute]?: () => Promise<boolean>;
 }
 
 export interface MacosCommandViewCustody {
+  confirm(): Promise<void>;
   recordWorkload(stamp: string): Promise<void>;
   release(): Promise<void>;
 }
+
+type MacosCommandViewBinding = Pick<
+  MacosCommandViewReceipt,
+  'name' | 'identity' | 'treeIdentity' | 'scratchIdentity'
+>;
 
 type MacosAttachmentCandidate = Omit<MacosAttachmentLocation, 'volumeUuid'> & {
   readonly volumeUuid?: string | undefined;
@@ -596,9 +601,8 @@ async function attachManagedImage(
       previousFacts?.commandView?.phase === 'owned' ? previousFacts.commandView : undefined;
     if (
       recoverView !== undefined &&
-      (previous?.boot === undefined ||
-        previous.boot.toLowerCase() === boot.toLowerCase() ||
-        previousFacts?.volumeUuid !== saved.volumeUuid)
+      (recoverView.boot.toLowerCase() === boot.toLowerCase() ||
+        previousFacts?.volumeUuid?.toLowerCase() !== saved.volumeUuid?.toLowerCase())
     )
       throw new MacosAttachmentReceiptUnconfirmed();
     const priorBootOnly = prior?.phase === 'mounted' || prior?.phase === 'unmounting';
@@ -754,23 +758,23 @@ async function attachManagedImage(
       holdUnconfirmedCommand() {
         commandRetirementUnconfirmed = true;
       },
-      claimCommandView: async (
-        binding: Pick<MacosCommandViewReceipt, 'name' | 'identity'>,
-      ): Promise<MacosCommandViewCustody> => {
+      claimCommandView: (binding: MacosCommandViewBinding): MacosCommandViewCustody => {
         if (commandView?.phase === 'owned' || checkoutIdentity === undefined || finishing)
           throw refused();
+        const previousView = commandView;
         const ownedView: MacosCommandViewReceipt = {
           ...binding,
           operation: randomUUID(),
           phase: 'owned',
+          boot,
         };
         commandView = ownedView;
-        await save('mounted', verifyMountedAttachment);
         const currentView = () => {
           if (commandView?.operation !== ownedView.operation) throw refused();
           return commandView;
         };
         return {
+          confirm: () => save('mounted', verifyMountedAttachment),
           async recordWorkload(workload) {
             const current = currentView();
             if (current.phase !== 'owned' || current.workload !== undefined || finishing)
@@ -784,12 +788,14 @@ async function attachManagedImage(
             if (current.phase === 'released') return;
             // The grant write can reach disk even when its caller loses the response.
             const saved = await record.readAttachment();
-            if (
-              saved?.phase !== 'mounted' ||
-              saved.operation !== receipt.operation ||
-              saved.facts.commandView?.operation !== current.operation
-            )
+            if (saved?.phase !== 'mounted' || saved.operation !== receipt.operation)
               throw refused();
+            if (saved.facts.commandView?.operation !== current.operation) {
+              if (JSON.stringify(saved.facts.commandView) !== JSON.stringify(previousView))
+                throw refused();
+              commandView = previousView;
+              return;
+            }
             const retired: MacosCommandViewReceipt = {
               ...saved.facts.commandView,
               phase: 'released',
@@ -861,24 +867,26 @@ async function attachManagedImage(
             'code' in error &&
             error.code === 'ENOENT',
         );
-      if (!(await absent())) {
-        const held = await openVerifiedMacosManagedAdmission(
-          attachment,
-          {
-            checkout: 'checkout',
-            view: `${recoverView.name}/tree`,
-            protected: [record.directory],
-            recoveryAnchor: recoverView.identity,
+      const held = await openVerifiedMacosManagedAdmission(
+        attachment,
+        {
+          checkout: 'checkout',
+          view: `${recoverView.name}/tree`,
+          protected: [record.directory],
+          recovery: {
+            anchor: recoverView.identity,
+            tree: recoverView.treeIdentity,
+            scratch: recoverView.scratchIdentity,
           },
-          inspector,
-          signal,
-        );
-        if (held === undefined) throw refused();
-        try {
-          await held.clearView('entire');
-        } finally {
-          await held.release();
-        }
+        },
+        inspector,
+        signal,
+      );
+      if (held === undefined) throw refused();
+      try {
+        await held.clearView('entire');
+      } finally {
+        await held.release();
       }
       const retired: MacosCommandViewReceipt = { ...recoverView, phase: 'released' };
       await save(
@@ -1187,7 +1195,7 @@ export async function openVerifiedMacosManagedAdmission(
     readonly checkout: string;
     readonly view: string;
     readonly protected: readonly string[];
-    readonly recoveryAnchor?: string;
+    readonly recovery?: MacosManagedAdmissionRequest['recovery'];
   },
   inspector: MacosAttachmentInspector,
   signal?: AbortSignal,
@@ -1235,7 +1243,7 @@ export async function openVerifiedMacosManagedAdmission(
       checkout,
       view,
       protectedPaths,
-      ...(paths.recoveryAnchor === undefined ? {} : { recoveryAnchor: paths.recoveryAnchor }),
+      ...(paths.recovery === undefined ? {} : { recovery: paths.recovery }),
     });
     native = acquired === undefined ? undefined : withAttachmentCustody(acquired, verifyRoute);
     work.throwIfAborted();

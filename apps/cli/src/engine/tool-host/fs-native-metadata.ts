@@ -283,7 +283,7 @@ export interface MacosManagedAdmissionRequest {
   readonly mountIdentity: string;
   readonly checkout: string;
   readonly view: string;
-  readonly recoveryAnchor?: string;
+  readonly recovery?: { readonly anchor: string; readonly tree: string; readonly scratch: string };
   readonly protectedPaths: readonly string[];
 }
 
@@ -624,7 +624,7 @@ function macosTeardownPort(
   };
 }
 
-const MACOS_MANAGED_ADMISSION_VERSION = 18;
+const MACOS_MANAGED_ADMISSION_VERSION = 19;
 
 /** An incomplete native artifact cannot start the managed attachment operation. */
 export async function macosImageBackingObserver(): Promise<
@@ -732,8 +732,10 @@ function boundedMacosAdmissionRequest(request: MacosManagedAdmissionRequest): bo
     bounded(request.mountedDevice, 64) &&
     bounded(request.imageIdentity, 100) &&
     bounded(request.mountIdentity, 100) &&
-    (request.recoveryAnchor === undefined ||
-      /^\d{1,20}:-?\d{1,30}$/u.test(request.recoveryAnchor)) &&
+    (request.recovery === undefined ||
+      [request.recovery.anchor, request.recovery.tree, request.recovery.scratch].every((value) =>
+        /^\d{1,20}:-?\d{1,30}$/u.test(value),
+      )) &&
     [request.imagePath, request.mountPath, request.checkout, request.view].every((path) =>
       bounded(path, 4096),
     ) &&

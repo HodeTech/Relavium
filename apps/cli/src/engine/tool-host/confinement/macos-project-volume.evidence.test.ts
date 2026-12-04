@@ -2369,6 +2369,15 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                   const recoveredFile = join(recoveryAnchor, 'tree', 'fixture.txt');
                   await writeFile(recoveredFile, 'fixture only\n');
                   const original = await lstat(recoveryAnchor, { bigint: true });
+                  const originalTree = await lstat(join(recoveryAnchor, 'tree'), { bigint: true });
+                  const originalScratch = await lstat(join(recoveryAnchor, 'scratch'), {
+                    bigint: true,
+                  });
+                  const exact = {
+                    anchor: `${original.ino}:${original.birthtimeNs}`,
+                    tree: `${originalTree.ino}:${originalTree.birthtimeNs}`,
+                    scratch: `${originalScratch.ino}:${originalScratch.birthtimeNs}`,
+                  };
                   const paths = {
                     checkout: 'checkout',
                     view: relative(mount, join(recoveryAnchor, 'tree')),
@@ -2379,7 +2388,10 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                     owned,
                     {
                       ...paths,
-                      recoveryAnchor: `${original.ino}:${original.birthtimeNs + 1n}`,
+                      recovery: {
+                        ...exact,
+                        anchor: `${original.ino}:${original.birthtimeNs + 1n}`,
+                      },
                     },
                     inspector,
                     signal,
@@ -2394,12 +2406,31 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                   expect(wrongAnchor.error).toMatchObject({
                     message: 'managed macOS project attachment is unavailable',
                   });
+                  const wrongChild = await openVerifiedMacosManagedAdmission(
+                    owned,
+                    {
+                      ...paths,
+                      recovery: {
+                        ...exact,
+                        tree: `${originalTree.ino}:${originalTree.birthtimeNs + 1n}`,
+                      },
+                    },
+                    inspector,
+                    signal,
+                  );
+                  if (wrongChild === undefined) throw new Error('Expected recovery-only custody.');
+                  try {
+                    await expect(wrongChild.clearView('entire')).rejects.toThrow();
+                  } finally {
+                    await wrongChild.release();
+                  }
                   expect(await readFile(recoveredFile, 'utf8')).toBe('fixture only\n');
+                  await rmdir(join(recoveryAnchor, 'scratch'));
                   const recovered = await openVerifiedMacosManagedAdmission(
                     owned,
                     {
                       ...paths,
-                      recoveryAnchor: `${original.ino}:${original.birthtimeNs}`,
+                      recovery: exact,
                     },
                     inspector,
                     signal,

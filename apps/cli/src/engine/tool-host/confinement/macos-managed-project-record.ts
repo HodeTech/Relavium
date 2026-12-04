@@ -97,6 +97,9 @@ const commandViewReceipt = z
     operation: z.string().uuid(),
     name: z.string().regex(/^\.relavium-view-[A-Za-z0-9]{6}$/u),
     identity: checkoutIdentity,
+    treeIdentity: checkoutIdentity,
+    scratchIdentity: checkoutIdentity,
+    boot: z.string().uuid(),
     phase: z.enum(['owned', 'released']),
     workload: z
       .string()
@@ -286,12 +289,16 @@ function validAttachmentTransition(
       return (
         viewAfter.phase === 'owned' &&
         viewAfter.workload === undefined &&
+        viewAfter.boot === next.boot &&
         viewAfter.operation !== viewBefore?.operation
       );
     const sameView =
       viewBefore.operation === viewAfter.operation &&
       viewBefore.name === viewAfter.name &&
-      viewBefore.identity === viewAfter.identity;
+      viewBefore.identity === viewAfter.identity &&
+      viewBefore.treeIdentity === viewAfter.treeIdentity &&
+      viewBefore.scratchIdentity === viewAfter.scratchIdentity &&
+      viewBefore.boot === viewAfter.boot;
     return (
       sameView &&
       (viewAfter.phase === 'released'

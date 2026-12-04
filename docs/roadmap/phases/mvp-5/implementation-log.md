@@ -3584,11 +3584,14 @@ For the in-process command it also records the verified process birth stamp
 before sending the launch grant. The local APFS fixture reopened the committed
 view receipt after normal command retirement and confirmed deletion of the
 recorded directory. A native recovery control preserved a directory with a
-mismatched identity and removed the one matching its expected identity. A new
-process still holds a same-boot uncertain attachment. Recovery after a different
-boot uses the existing positive media-absence and mount-route checks before
-reopening the recorded view. A physical restart and the full exact-profile
-acceptance remain open. The local no-output warm control added 16.25 ms at p95.
+mismatched anchor or child identity and removed the exact view after its scratch
+directory was already gone. The view keeps its original boot identity across
+recovery attempts, and failed initial writes remain reconcilable under the
+retained custody handle. The earlier-boot recovery path uses positive media-absence
+and mount-route checks before opening the recorded directory. A missing anchor
+without a confirmed removal remains unresolved, as does a same-boot uncertain
+attachment. A physical restart and the full exact-profile acceptance remain
+open. The local no-output warm control added 16.68 ms at p95.
 
 ### MVP-5 close-out checks
 

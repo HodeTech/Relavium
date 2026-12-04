@@ -466,6 +466,7 @@ struct Admission {
     view: usize,
     view_anchor: Option<usize>,
     scratch: Option<LaunchDirectory>,
+    recovery: Option<ManagedViewRecovery>,
     inputs: Option<inputs::Receipt>,
     launch: Option<ManagedLaunch>,
     custody_valid: bool,
@@ -731,6 +732,14 @@ impl Admission {
 }
 
 #[napi(object)]
+#[derive(Clone)]
+pub struct ManagedViewRecovery {
+    pub anchor: String,
+    pub tree: String,
+    pub scratch: String,
+}
+
+#[napi(object)]
 pub struct MacosManagedAdmissionRequest {
     pub image_path: String,
     pub mount_path: String,
@@ -741,7 +750,7 @@ pub struct MacosManagedAdmissionRequest {
     pub mount_identity: String,
     pub checkout: String,
     pub view: String,
-    pub recovery_anchor: Option<String>,
+    pub recovery: Option<ManagedViewRecovery>,
     pub protected_paths: Vec<String>,
 }
 
@@ -834,7 +843,17 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
 
     let checkout_route =
         graph.open_project_route(mount_index, &checkout_parts, &mount, deadline)?;
-    let view_route = graph.open_project_route(mount_index, &view_parts, &mount, deadline)?;
+    let view_route = if request.recovery.is_some() {
+        if view_parts.len() != 2
+            || !view_parts[0].as_bytes().starts_with(b".relavium-view-")
+            || view_parts[1].as_c_str() != c"tree"
+        {
+            return Err(refused());
+        }
+        graph.open_project_route(mount_index, &view_parts[..1], &mount, deadline)?
+    } else {
+        graph.open_project_route(mount_index, &view_parts, &mount, deadline)?
+    };
     let checkout_index = *checkout_route.last().ok_or_else(refused)?;
     let view_index = *view_route.last().ok_or_else(refused)?;
     let view_anchor = view_parts
@@ -846,10 +865,9 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
                 && view_parts[index + 1].as_c_str() == c"tree"
         })
         .map(|index| view_route[index]);
-    if let Some(expected) = &request.recovery_anchor {
+    if let Some(expected) = &request.recovery {
         let anchor = graph.dirs[view_anchor.ok_or_else(refused)?].binding;
-        let nanos = i128::from(anchor.birth.0) * 1_000_000_000 + i128::from(anchor.birth.1);
-        if format!("{}:{}", anchor.inode, nanos) != *expected {
+        if !matches_view_identity(anchor, &expected.anchor) {
             return Err(refused());
         }
     }
@@ -890,6 +908,7 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
     }
     let image_metadata = private_metadata(&image)?;
     let scratch = view_anchor
+        .filter(|_| request.recovery.is_none())
         .map(|index| {
             let anchor = &graph.dirs[index];
             LaunchDirectory::open(&anchor.file, c"scratch".to_owned(), &anchor.filesystem)
@@ -909,6 +928,7 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
         view: view_index,
         view_anchor,
         scratch,
+        recovery: request.recovery.clone(),
         inputs: None,
         launch: None,
         custody_valid: true,
@@ -935,7 +955,12 @@ impl Task for OpenManagedAdmission {
 
 #[napi]
 pub fn macos_managed_admission_version() -> u32 {
-    18
+    19
+}
+
+fn matches_view_identity(binding: Binding, identity: &str) -> bool {
+    let nanos = i128::from(binding.birth.0) * 1_000_000_000 + i128::from(binding.birth.1);
+    format!("{}:{}", binding.inode, nanos) == identity
 }
 
 struct ViewRemoval {
@@ -1031,6 +1056,60 @@ fn remove_bound_directory(
     Ok(())
 }
 
+fn clear_recovered_view(admission: &mut Admission, deadline: Instant) -> Result<()> {
+    let proof = admission.recovery.as_ref().ok_or_else(refused)?;
+    let index = admission.view_anchor.ok_or_else(refused)?;
+    let anchor = &admission.graph.dirs[index];
+    let ((parent, name), _) = admission
+        .graph
+        .routes
+        .iter()
+        .find(|(_, route)| route.directory == Some(index))
+        .ok_or_else(refused)?;
+    let parent = &admission.graph.dirs[*parent].file;
+    let mut entries = inputs::DirectoryStream::open(&anchor.file)?;
+    let mut children = Vec::with_capacity(2);
+    while let Some(name) = entries.next()? {
+        check_deadline(deadline)?;
+        let expected = match name.as_c_str() {
+            name if name == c"." || name == c".." => continue,
+            name if name == c"tree" => &proof.tree,
+            name if name == c"scratch" => &proof.scratch,
+            _ => return Err(refused()),
+        };
+        if children.len() == 2 {
+            return Err(refused());
+        }
+        let child = LaunchDirectory::open(&anchor.file, name, &anchor.filesystem)?;
+        if !matches_view_identity(child.binding, expected) {
+            return Err(refused());
+        }
+        children.push(child);
+    }
+    drop(entries);
+    let max_depth = MAX_DIRECTORIES
+        .checked_sub(admission.graph.dirs.len() + 3)
+        .ok_or_else(refused)?;
+    for child in children {
+        child.verify(&anchor.file)?;
+        let mut cleanup = ViewRemoval {
+            device: anchor.binding.device,
+            uid: anchor.binding.uid,
+            deadline,
+            remaining: 8256,
+            max_depth: max_depth.min(24),
+        };
+        cleanup.remove_contents(&child.file, 0)?;
+        remove_bound_directory(&anchor.file, &child.name, &child.file, child.binding)?;
+    }
+    remove_bound_directory(parent, name, &anchor.file, anchor.binding)?;
+    if entry(parent, name)?.is_some() {
+        return Err(refused());
+    }
+    admission.custody_valid = false;
+    Ok(())
+}
+
 pub struct ClearManagedView {
     held: Arc<Mutex<Option<Admission>>>,
     scratch_only: bool,
@@ -1048,6 +1127,13 @@ impl Task for ClearManagedView {
             return Err(refused());
         }
         admission.verify_routes(self.deadline)?;
+        if admission.recovery.is_some() {
+            if self.scratch_only {
+                return Err(refused());
+            }
+            clear_recovered_view(admission, self.deadline)?;
+            return Ok(true);
+        }
         let index = admission.view_anchor.ok_or_else(refused)?;
         let anchor = &admission.graph.dirs[index];
         let max_depth = MAX_DIRECTORIES
@@ -1124,7 +1210,8 @@ impl Task for PrepareManagedLaunch {
     fn compute(&mut self) -> Result<Self::Output> {
         let mut guard = self.held.try_lock().map_err(|_| refused())?;
         let admission = guard.as_mut().ok_or_else(refused)?;
-        if admission.launch.is_some() || admission.inputs.is_none() {
+        if admission.recovery.is_some() || admission.launch.is_some() || admission.inputs.is_none()
+        {
             return Err(refused());
         }
         admission.verify_routes(self.deadline)?;
@@ -1389,6 +1476,9 @@ impl Task for RecheckManagedAdmission {
                 return false;
             };
             if let Some(check) = self.inputs {
+                if admission.recovery.is_some() {
+                    return false;
+                }
                 if admission.check_inputs(check, self.deadline).is_err() {
                     admission.inputs = None;
                     return false;

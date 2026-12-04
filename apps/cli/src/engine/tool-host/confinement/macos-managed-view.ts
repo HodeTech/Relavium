@@ -233,12 +233,24 @@ export async function prepareMacosManagedView(options: {
     restrictedDirectories.length = 0;
     await rm(anchor, { recursive: true, force: false });
     viewCleared = true;
+    await commandCustody?.release();
   };
   try {
     if (owner.dev !== source.dev || owner.uid !== source.uid || !owner.isDirectory())
       throw refused();
     await mkdir(path, { mode: 0o700 });
     await mkdir(scratch, { mode: 0o700 });
+    const [treeInfo, scratchInfo] = await Promise.all([
+      lstat(path, { bigint: true }),
+      lstat(scratch, { bigint: true }),
+    ]);
+    commandCustody = attachment.claimCommandView?.({
+      name: basename(anchor),
+      identity: `${owner.ino}:${owner.birthtimeNs}`,
+      treeIdentity: `${treeInfo.ino}:${treeInfo.birthtimeNs}`,
+      scratchIdentity: `${scratchInfo.ino}:${scratchInfo.birthtimeNs}`,
+    });
+    await commandCustody?.confirm();
     const before = await inventory(checkout, source, signal);
     const directories: { readonly path: string; readonly mode: number }[] = [];
     for (const [name, entry] of before) {
@@ -275,10 +287,6 @@ export async function prepareMacosManagedView(options: {
     if (held === undefined) throw refused();
     admission = held;
     if (!(await held.prepareInputs(options.deadline))) throw refused();
-    commandCustody = await attachment.claimCommandView?.({
-      name: basename(anchor),
-      identity: `${owner.ino}:${owner.birthtimeNs}`,
-    });
 
     return {
       path,
