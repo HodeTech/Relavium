@@ -335,10 +335,13 @@ export function recentDecisionsContent(
           (record.latencyMs < 1000
             ? String(record.latencyMs) + ' ms'
             : String(Math.round(record.latencyMs / 1000)) + ' s');
-    const reviewer = record.reviewer === undefined || record.reviewer === null
-      ? ''
-      : REVIEWER_DECISION_WORD[record.reviewer];
-    lines.push(`${utcMinute(record.createdAt)}  ${record.mode}  ${label} · ${answer}${reviewer}${latency}`);
+    const reviewer =
+      record.reviewer === undefined || record.reviewer === null
+        ? ''
+        : REVIEWER_DECISION_WORD[record.reviewer];
+    lines.push(
+      `${utcMinute(record.createdAt)}  ${record.mode}  ${label} · ${answer}${reviewer}${latency}`,
+    );
   }
   return { kind: 'report', lines };
 }

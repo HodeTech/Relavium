@@ -370,7 +370,8 @@ function sedHandler(args: readonly string[], check: Checker): string | undefined
   if (!hasOpt(parsed, ['-i', '--in-place'])) return undefined;
   const scriptGiven = hasOpt(parsed, ['-e', '-f', '--expression', '--file']);
   // The empty word after `-i` is the suffix on a BSD sed (`sed -i '' SCRIPT FILE`) and the script on a GNU one.
-  const operands = check.bsdSed && parsed.operands[0] === '' ? parsed.operands.slice(1) : parsed.operands;
+  const operands =
+    check.bsdSed && parsed.operands[0] === '' ? parsed.operands.slice(1) : parsed.operands;
   const files = scriptGiven ? operands : operands.slice(1);
   const outside = files.find(check.outsideDestination);
   return outside === undefined
