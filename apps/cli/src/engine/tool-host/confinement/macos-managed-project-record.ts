@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
@@ -30,6 +30,7 @@ import { macosAttachmentIdentity } from './macos-managed-attachment.js';
 const PROJECTS_DIRECTORY = 'managed-projects';
 const ENROLLMENT_NAME = 'enrollment.json';
 const APPROVAL_NAME = 'provisioning-approval.json';
+const IMAGE_INTENT = 'image-allocation.json';
 const PROVISION_NAME = 'provisioning.json';
 const ATTACHMENT_NAME = 'attachment.json';
 const MAX_RECORD_BYTES = 8192;
@@ -144,6 +145,13 @@ const approvalRecord = enrollmentApproval.extend({
   version: z.literal(1),
   projectIdentity: identity,
 });
+const mountClaim = z
+  .object({
+    version: z.literal(1),
+    projectIdentity: identity,
+    mount: mountRoute,
+  })
+  .strict();
 const provisioningOrigin = enrollmentOrigin.omit({ volumeUuid: true }).extend({
   approval: enrollmentApproval.optional(),
 });
@@ -249,8 +257,9 @@ function validAttachmentTransition(
     return (
       previous.phase === 'mounted' &&
       next.phase === 'mounted' &&
-      previous.facts.checkoutStarted === undefined &&
-      next.facts.checkoutStarted === true &&
+      previous.facts.checkoutPreparedIdentity === undefined &&
+      previous.facts.checkoutPreparation === undefined &&
+      previous.facts.checkoutIdentity === undefined &&
       next.facts.checkoutPreparedIdentity === undefined &&
       next.facts.checkoutPreparation === undefined &&
       next.facts.checkoutIdentity === undefined
@@ -293,6 +302,9 @@ export interface MacosManagedProjectRecord {
   readProvisioning(): Promise<Provisioning | undefined>;
   readApproval(): Promise<MacosEnrollmentApproval | undefined>;
   approveProvisioning(approval: MacosEnrollmentApproval): Promise<void>;
+  verifyMountClaim(mount: MacosManagedMountRouteRequest): Promise<void>;
+  imageAllocationStarted(): Promise<boolean>;
+  beginImageAllocation(verifyAbsent: () => Promise<void>): Promise<void>;
   beginProvisioning(source: ProvisioningOrigin): Promise<void>;
   finishProvisioning(): Promise<Enrollment>;
   enroll(source: EnrollmentOrigin): Promise<void>;
@@ -385,9 +397,9 @@ export async function withMacosManagedProjectOutcome<T>(
       syncStateDirectory(state, flushDirectory);
     }
     await verify();
-    const readBytes = async (name: string) => {
+    const readBytes = async (name: string, parent = project) => {
       await verify();
-      const saved = withStateFile(project, name, 'read', (file) => {
+      const saved = withStateFile(parent, name, 'read', (file) => {
         check(file.fd, file.path, false);
         const { bytes, stat } = readStateFile(file, MAX_RECORD_BYTES);
         const observed = normalizeNodeFsIdentity(stat);
@@ -466,6 +478,7 @@ export async function withMacosManagedProjectOutcome<T>(
       bytes: Buffer,
       uncertain: () => HostDeniedError,
       beforePublish = verify,
+      parent = project,
     ): Promise<void> => {
       if (bytes.length > MAX_RECORD_BYTES) throw refused();
       const adapter = await loadNativeMetadataWriteAdapter();
@@ -480,8 +493,8 @@ export async function withMacosManagedProjectOutcome<T>(
         return value;
       };
       const stageMask = await mask();
-      const owner = normalizeNodeFsIdentity(project.stat);
-      const path = join(project.path, name);
+      const owner = normalizeNodeFsIdentity(parent.stat);
+      const path = join(parent.path, name);
       const prepared = await (
         before === undefined
           ? adapter.preparePrivateNewMetadata(
@@ -534,6 +547,42 @@ export async function withMacosManagedProjectOutcome<T>(
       }
     };
     const encode = (value: unknown) => Buffer.from(JSON.stringify(value) + '\n');
+    const imageReservation = encode({ version: 1, projectIdentity });
+    const imageAllocationStarted = async () => {
+      const saved = await readBytes(IMAGE_INTENT);
+      if (saved === undefined) return false;
+      if (!saved.bytes.equals(imageReservation)) throw refused();
+      return true;
+    };
+    const checkMountClaim = async (mount: MacosManagedMountRouteRequest, reserve: boolean) => {
+      const spelling = mount.path.normalize('NFC').toUpperCase().toLowerCase().normalize('NFC');
+      const name = `mount-${createHash('sha256').update(spelling).digest('hex')}.json`;
+      const saved = await readBytes(name, records);
+      const expected = { version: 1, projectIdentity, mount };
+      if (saved === undefined && reserve) {
+        if (lease.openMountRoute === undefined) throw refused();
+        const route = await lease.openMountRoute(mount);
+        try {
+          await write(
+            name,
+            undefined,
+            encode(expected),
+            () => new MacosEnrollmentUnconfirmed(),
+            async () => {
+              await verify();
+              if (!(await route.recheck('unmounted'))) throw new MacosEnrollmentRouteRefused();
+            },
+            records,
+          );
+        } finally {
+          route.release();
+        }
+        return;
+      }
+      const parsed = mountClaim.safeParse(decode(saved?.bytes));
+      if (!parsed.success || JSON.stringify(parsed.data) !== JSON.stringify(expected))
+        throw new MacosEnrollmentRouteRefused();
+    };
     const writeEnrollment = async (
       name: string,
       source: { readonly mount: MacosManagedMountRouteRequest },
@@ -563,6 +612,27 @@ export async function withMacosManagedProjectOutcome<T>(
       read,
       readProvisioning,
       readApproval,
+      verifyMountClaim: (mount) => checkMountClaim(mount, false),
+      imageAllocationStarted,
+      async beginImageAllocation(verifyAbsent) {
+        if (
+          !create ||
+          (await readApproval()) === undefined ||
+          (await imageAllocationStarted()) ||
+          (await readProvisioning()) !== undefined
+        )
+          throw refused();
+        await write(
+          IMAGE_INTENT,
+          undefined,
+          imageReservation,
+          () => new MacosEnrollmentUnconfirmed(),
+          async () => {
+            await verify();
+            await verifyAbsent();
+          },
+        );
+      },
       readAttachment,
       holdAttachment(release) {
         if (!available || attachmentRelease !== undefined) throw refused();
@@ -588,6 +658,7 @@ export async function withMacosManagedProjectOutcome<T>(
           throw refused();
         const approval = enrollmentApproval.safeParse(request);
         if (!approval.success) throw refused();
+        await checkMountClaim(approval.data.mount, true);
         await writeEnrollment(APPROVAL_NAME, approval.data);
       },
       async beginProvisioning(source) {

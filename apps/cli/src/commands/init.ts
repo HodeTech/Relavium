@@ -4,14 +4,17 @@ import { join, relative, resolve } from 'node:path';
 import { prepareProjectInit } from '../authoring/project-init.js';
 import { withSessionReadline } from '../chat/session-readline.js';
 import {
+  MacosManagedCheckoutError,
   prepareMacosManagedEnrollment,
   provisionMacosManagedCheckout,
 } from '../engine/tool-host/confinement/macos-managed-enrollment.js';
+import { HostDeniedError } from '../engine/tool-host/errors.js';
 import { CliError } from '../process/cli-error.js';
 import type { CommandLifetime } from '../process/command-lifetime.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
+import { isInteractiveTerminal } from '../process/output-mode.js';
 import {
   createNativeProcessController,
   nativeProcessesForInvocation,
@@ -57,7 +60,14 @@ export const executeInit: CommandExecutor = async (input, deps) => {
       'invalid_invocation',
       'Use init --managed NAME --mount DIRECTORY --revision COMMIT.',
     );
-  if (deps.global.json || !deps.io.stdinIsTty || !deps.io.stdoutIsTty)
+  if (
+    !isInteractiveTerminal({
+      json: deps.global.json,
+      stdoutIsTty: deps.io.stdoutIsTty,
+      stdinIsTty: deps.io.stdinIsTty,
+      env: deps.io.env,
+    })
+  )
     throw new CliError(
       'invalid_invocation',
       'Managed checkout enrollment needs an interactive terminal.',
@@ -69,13 +79,17 @@ export const executeInit: CommandExecutor = async (input, deps) => {
     revision,
     mount: resolve(deps.global.cwd, mount),
     imageSizeMiB: managedDiskSizeMiB,
+  }).catch((cause: unknown) => {
+    if (cause instanceof MacosManagedCheckoutError)
+      throw new CliError('invalid_invocation', cause.message);
+    throw cause;
   });
   signal.throwIfAborted();
   const preview = [
     `Managed checkout  ${name}`,
-    `Source            ${sanitizeInline(prepared.source)}`,
+    `Source            ${stringifyJsonLine(prepared.source)}`,
     `Commit            ${prepared.revision}`,
-    `Checkout          ${sanitizeInline(join(prepared.mount.path, 'checkout'))}`,
+    `Checkout          ${stringifyJsonLine(join(prepared.mount.path, 'checkout'))}`,
     `Disk image        Up to ${prepared.imageSizeMiB.toLocaleString('en-US')} MiB`,
     'The original checkout and its local changes stay in place.',
     'Type yes to create the checkout, or press Enter to cancel. ',
@@ -107,6 +121,14 @@ export const executeInit: CommandExecutor = async (input, deps) => {
     approval: prepared,
     signal,
     native: nativeProcessesForInvocation(deps.invocation) ?? createNativeProcessController(),
+  }).catch((cause: unknown) => {
+    if (cause instanceof MacosManagedCheckoutError) throw new CliError('internal', cause.message);
+    if (cause instanceof HostDeniedError)
+      throw new CliError(
+        'internal',
+        'Managed checkout creation is unconfirmed. Its local receipt was kept.',
+      );
+    throw cause;
   });
   deps.io.writeOut(`Managed checkout ready. Open with relavium chat --managed ${name}.\n`);
   return EXIT_CODES.success;

@@ -7,7 +7,7 @@ import { HostDeniedError } from '../errors.js';
 import { isWithinFsRoot } from '../fs-policy.js';
 import { checkedPermissionStateSync } from '../fs-native-metadata.js';
 import { isProtectedPath } from '../fs.js';
-import { createMacosManagedImage } from './macos-attachment-inspector.js';
+import { createMacosManagedImage, verifyMacosManagedImage } from './macos-attachment-inspector.js';
 import {
   attachEnrolledMacosProject,
   attachProvisioningMacosProject,
@@ -22,8 +22,10 @@ import {
   withMacosManagedProjectOutcome,
 } from './macos-managed-project-record.js';
 
+export class MacosManagedCheckoutError extends HostDeniedError {}
+
 function unavailable(message: string) {
-  return new HostDeniedError(message);
+  return new MacosManagedCheckoutError(message);
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -140,31 +142,35 @@ export async function provisionMacosManagedCheckout(input: {
     ) {
       throw unavailable('This managed project name already has a different approved request.');
     }
+    await record.verifyMountClaim(approval.mount);
     const attachment = await record.readAttachment();
     if (attachment?.phase === 'detached' && attachment.facts.checkoutIdentity !== undefined)
       return record.finishProvisioning();
     if ((await record.readProvisioning()) === undefined) {
       const image = join(record.directory, MANAGED_MACOS_IMAGE);
       const route = await record.openMountRoute(approval.mount);
-      const beforeSpawn = async () => {
+      const verifyRoute = async () => {
         await record.verify();
-        if (!(await route.recheck('unmounted')) || (await exists(image)))
-          throw unavailable('The approved mount or new backing image could not be verified.');
+        if (!(await route.recheck('unmounted')))
+          throw unavailable('The approved mount could not be verified.');
         const source = await lstat(approval.source, { bigint: true });
         if (!source.isDirectory() || macosAttachmentIdentity(source) !== approval.sourceIdentity)
           throw unavailable('The approved Git source changed.');
         signal.throwIfAborted();
       };
+      const beforeSpawn = async () => {
+        await verifyRoute();
+        if (await exists(image))
+          throw unavailable('An image already occupies the requested allocation.');
+      };
       let imageIdentity: string;
       try {
-        await beforeSpawn();
-        await createMacosManagedImage(
-          native,
-          image,
-          approval.imageSizeMiB,
-          AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
-          beforeSpawn,
-        );
+        await verifyRoute();
+        if (!(await record.imageAllocationStarted()))
+          await record.beginImageAllocation(beforeSpawn);
+        const work = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
+        if (!(await exists(image)))
+          await createMacosManagedImage(native, image, approval.imageSizeMiB, work, beforeSpawn);
         const backing = await open(
           image,
           constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -182,6 +188,9 @@ export async function provisionMacosManagedCheckout(input: {
             macosAttachmentIdentity(await lstat(image, { bigint: true })) !== imageIdentity
           )
             throw unavailable('The newly created image could not be verified.');
+          await verifyMacosManagedImage(native, image, approval.imageSizeMiB, work);
+          if (macosAttachmentIdentity(await lstat(image, { bigint: true })) !== imageIdentity)
+            throw new MacosEnrollmentUnconfirmed();
           await backing.chmod(0o600);
           const permission = checkedPermissionStateSync();
           if (permission === undefined)
@@ -190,7 +199,7 @@ export async function provisionMacosManagedCheckout(input: {
         } finally {
           await backing.close();
         }
-        if (!(await route.recheck('unmounted'))) throw new MacosEnrollmentUnconfirmed();
+        await verifyRoute();
       } finally {
         route.release();
       }
@@ -222,10 +231,14 @@ export async function withMacosManagedCheckout<T>(
     readonly signal: AbortSignal;
   },
   use: (cwd: string) => Promise<T>,
-): Promise<{ readonly value: T; readonly released: boolean }> {
+): Promise<({ readonly value: T } | { readonly error: unknown }) & { readonly released: boolean }> {
   const { home, name, native, signal } = input;
   signal.throwIfAborted();
   const result = await withMacosManagedProjectOutcome(home, name, false, async (record) => {
+    const saved = await record.read();
+    if (saved?.mount === undefined || saved.checkoutIdentity === undefined)
+      throw unavailable('This name has no verified managed checkout.');
+    await record.verifyMountClaim(saved.mount);
     const attached = await attachEnrolledMacosProject(record, native, signal);
     const chat = await attached
       .withAttachment(({ mountPath }) => use(join(mountPath, 'checkout')))
@@ -237,13 +250,12 @@ export async function withMacosManagedCheckout<T>(
       () => true,
       () => false,
     );
-    if ('error' in chat) throw chat.error;
-    return { value: chat.value, released };
+    return { ...chat, released };
   });
   if (result === undefined)
     throw unavailable('No enrolled managed checkout is available with this name.');
   return {
-    value: result.value.value,
+    ...result.value,
     released: result.value.released && result.attachmentReleased && result.leaseReleased,
   };
 }

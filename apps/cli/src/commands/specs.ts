@@ -138,6 +138,7 @@ function registerAction(
         readOption(inherited, 'agent') !== undefined ||
         readOption(inherited, 'model') !== undefined ||
         readOption(inherited, 'provider') !== undefined ||
+        readOption(inherited, 'managed') !== undefined ||
         readOption(inherited, 'print') !== undefined ||
         readOption(inherited, 'mode') !== undefined ||
         readOption(inherited, 'acceptAutoRisks') !== undefined

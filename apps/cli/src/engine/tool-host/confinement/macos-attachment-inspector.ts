@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
+import { z } from 'zod';
 
 import type { NativeProcessController } from '../../../process/native-process-owner.js';
 import { HostDeniedError } from '../errors.js';
@@ -21,6 +22,25 @@ const ATTACH_DEPRECATION = Buffer.from(
 const CREATE_DEPRECATION = Buffer.from(
   "hdiutil: WARNING: 'hdiutil create -size -volname ...' is deprecated. Please use 'diskutil image create from/blank -size --volumeName ...' instead.\n",
 );
+const IMAGE_INFO_DEPRECATION = Buffer.from(
+  "hdiutil: WARNING: 'hdiutil imageinfo ...' is deprecated. Please use 'diskutil image info ...' instead.\n",
+);
+const sparseImageInfo = z.object({
+  Format: z.literal('SPRS'),
+  Properties: z.object({ Encrypted: z.literal(false), 'Kernel Compatible': z.literal(true) }),
+  'Size Information': z.object({ 'Total Bytes': z.number().int().positive() }),
+  partitions: z.object({
+    'partition-scheme': z.literal('GUID'),
+    partitions: z
+      .array(
+        z.object({
+          'partition-hint': z.string(),
+          'partition-synthesized': z.boolean().optional(),
+        }),
+      )
+      .max(32),
+  }),
+});
 
 function refused() {
   return new HostDeniedError('managed macOS project attachment observation failed');
@@ -253,6 +273,39 @@ export async function createMacosManagedImage(
   );
   const created: unknown = JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(json));
   if (!Array.isArray(created) || created.length !== 1 || created[0] !== image) throw refused();
+}
+
+/** Read the format, exact virtual size and APFS partition of an owned allocation. */
+export async function verifyMacosManagedImage(
+  native: NativeProcessController,
+  image: string,
+  sizeMiB: number,
+  signal: AbortSignal,
+): Promise<void> {
+  const plist = await run(
+    native,
+    '/usr/bin/hdiutil',
+    ['imageinfo', '-plist', image],
+    signal,
+    undefined,
+    IMAGE_INFO_DEPRECATION,
+  );
+  const json = await run(
+    native,
+    '/usr/bin/plutil',
+    ['-convert', 'json', '-o', '-', '--', '-'],
+    signal,
+    plist,
+  );
+  const checked = sparseImageInfo.safeParse(
+    JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(json)),
+  );
+  if (!checked.success || checked.data['Size Information']['Total Bytes'] !== sizeMiB * 1024 * 1024)
+    throw refused();
+  const disks = checked.data.partitions.partitions.filter(
+    (part) => part['partition-synthesized'] !== true,
+  );
+  if (disks.length !== 1 || disks[0]?.['partition-hint'] !== 'Apple_APFS') throw refused();
 }
 
 /** Attach only the image and mountpoint selected by the verified project owner. */

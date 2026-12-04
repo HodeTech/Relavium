@@ -46,7 +46,15 @@ import {
   createNativeProcessController,
   nativeProcessesForInvocation,
 } from '../process/native-process-owner.js';
-import { withMacosManagedCheckout } from '../engine/tool-host/confinement/macos-managed-enrollment.js';
+import {
+  MacosManagedCheckoutError,
+  withMacosManagedCheckout,
+} from '../engine/tool-host/confinement/macos-managed-enrollment.js';
+import {
+  MacosManagedAttachmentBusy,
+  MacosManagedAttachmentUnconfirmed,
+} from '../engine/tool-host/confinement/macos-managed-attachment.js';
+import { HostDeniedError } from '../engine/tool-host/errors.js';
 import { agentRunCommand, type AgentRunCommandArgs } from './agent-run.js';
 import {
   chatCommand,
@@ -547,19 +555,34 @@ const executeChat: CommandExecutor = (input, ctx) => {
       'Managed chat needs an interactive terminal and its enrolled workspace.',
     );
   return withCommandLifetime(ctx, async (owned) => {
+    const signal = owned.commandLifetime?.work.signal ?? new AbortController().signal;
     const state = await withMacosManagedCheckout(
       {
         home: homedir(),
         name: managed,
-        signal: owned.commandLifetime?.work.signal ?? new AbortController().signal,
+        signal,
         native: nativeProcessesForInvocation(owned.invocation) ?? createNativeProcessController(),
       },
       (cwd) => dispatchChat(input, { ...owned, global: { ...owned.global, cwd } }),
-    );
+    ).catch((cause: unknown) => {
+      if (cause instanceof MacosManagedCheckoutError) throw new CliError('internal', cause.message);
+      if (cause instanceof MacosManagedAttachmentBusy)
+        throw new CliError('internal', 'The managed checkout is still in use.');
+      if (cause instanceof MacosManagedAttachmentUnconfirmed)
+        throw new CliError(
+          'internal',
+          'Managed checkout attachment is unconfirmed. Its local receipt was kept.',
+        );
+      if (cause instanceof HostDeniedError)
+        throw new CliError('internal', 'The managed checkout could not be verified.');
+      throw cause;
+    });
     if (!state.released)
-      owned.io.writeErr(
+      (owned.commandLifetime?.terminalIo ?? owned.io).writeErr(
         'Managed checkout shutdown is unconfirmed. Its attachment record was kept.\n',
       );
+    signal.throwIfAborted();
+    if ('error' in state) throw state.error;
     return state.value;
   });
 };

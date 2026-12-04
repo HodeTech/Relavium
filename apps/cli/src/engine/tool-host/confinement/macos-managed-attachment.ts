@@ -304,16 +304,28 @@ async function observe(
     throw new MacosMountObservationUnconfirmed('volume mapping');
   const disk = wholeDisk(matched);
   const store = `/dev/${volume.APFSPhysicalStores[0].APFSPhysicalStore}`;
+  const diskRows = registry.filter((row) =>
+    row['system-entities'].some(
+      (item) => item['dev-entry'] === disk || item['dev-entry'] === store,
+    ),
+  );
   if (
     store.slice(0, store.lastIndexOf('s')) !== disk ||
-    !matched['system-entities'].some((item) => item['dev-entry'] === store) ||
-    registry.filter((row) =>
-      row['system-entities'].some(
-        (item) => item['dev-entry'] === disk || item['dev-entry'] === store,
-      ),
-    ).length !== 1
+    !matched['system-entities'].some((item) => item['dev-entry'] === store)
   )
     throw new MacosMountObservationUnconfirmed('physical store');
+  if (diskRows.length !== 1) {
+    // DiskImages may retain an old row for a reused BSD name. Current device
+    // nodes must exist and the kernel must bind them to this retained image.
+    const controls = origin[retiredInventoryEntries];
+    const nodes = await Promise.all([disk, store].map((path) => lstat(path, { bigint: true })));
+    if (
+      controls === undefined ||
+      !nodes.every((node) => node.isBlockDevice()) ||
+      !(await controls.ownsDeviceBindings([disk, store, device]))
+    )
+      throw new MacosMountObservationUnconfirmed('physical store');
+  }
   return { pid: matched['hdid-pid'], disk, retiredMedia, volumeUuid: volume.VolumeUUID };
 }
 
@@ -658,18 +670,13 @@ async function attachManagedImage(
     const candidate: MacosAttachmentCandidate = {
       ...boundLocation,
       volumeUuid: saved.volumeUuid ?? (recovering ? previousFacts.volumeUuid : undefined),
-      ...(history.size === 0
-        ? {}
-        : {
-            [retiredInventoryEntries]: {
-              activePid: pid,
-              evidence: [...history.values()],
-              mediaAbsent,
-              devicesAbsent,
-              ownsDeviceBindings: (paths: readonly string[]) =>
-                nativeTeardown.ownsDeviceBindings(paths),
-            },
-          }),
+      [retiredInventoryEntries]: {
+        activePid: pid,
+        evidence: [...history.values()],
+        mediaAbsent,
+        devicesAbsent,
+        ownsDeviceBindings: (paths) => nativeTeardown.ownsDeviceBindings(paths),
+      },
     };
     phase = 'mounted image proof';
     const owner = await observeFreshAttachment(candidate, inspector, disk, settleSignal);
@@ -905,6 +912,12 @@ async function attachManagedImage(
                 work.throwIfAborted();
                 await verifyMountedAttachment();
               });
+              if (work.aborted) {
+                // The native call has not been entered. Record that fact before detaching.
+                checkoutStarted = undefined;
+                await save('mounted', verifyMountedAttachment);
+                work.throwIfAborted();
+              }
               const proof = await nativeTeardown.prepareCheckout(
                 {
                   source: saved.source,

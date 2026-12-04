@@ -1868,12 +1868,40 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       });
       await expect(lstat(join(home, '.relavium'))).rejects.toMatchObject({ code: 'ENOENT' });
       const command = { home, name: 'product', approval, native, signal };
+      let reservation = 0;
+      const interrupted = new Error('The fixture interrupted allocation after the image utility.');
+      await expect(
+        provisionMacosManagedCheckout({
+          ...command,
+          native: {
+            ...native,
+            reserve(kind) {
+              if (++reservation === 2) return Promise.reject(interrupted);
+              return native.reserve(kind);
+            },
+          },
+        }),
+      ).rejects.toBe(interrupted);
+      await withMacosManagedProjectRecord(home, 'product', false, async (record) => {
+        expect(await record.imageAllocationStarted()).toBe(true);
+        expect((await lstat(join(record.directory, MANAGED_MACOS_IMAGE))).isFile()).toBe(true);
+        expect(await record.readProvisioning()).toBeUndefined();
+      });
       const enrolled = await provisionMacosManagedCheckout(command);
       expect(enrolled.revision).toBe(revision);
       expect(enrolled.mount).toMatchObject({ path: mount });
       await expect(provisionMacosManagedCheckout(command)).rejects.toThrow(
         'already uses this name',
       );
+      await expect(
+        provisionMacosManagedCheckout({ ...command, name: 'other' }),
+      ).rejects.toBeInstanceOf(HostDeniedError);
+      await withMacosManagedProjectRecord(home, 'other', false, async (record) => {
+        expect(await record.readApproval()).toBeUndefined();
+        await expect(lstat(join(record.directory, MANAGED_MACOS_IMAGE))).rejects.toMatchObject({
+          code: 'ENOENT',
+        });
+      });
       await withMacosManagedProjectRecord(home, 'product', false, async (record) => {
         expect(await record.readApproval()).toEqual(approval);
         const attachment = await attachEnrolledMacosProject(record, native, signal);

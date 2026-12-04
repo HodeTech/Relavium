@@ -3486,6 +3486,15 @@ An earlier signal during attachment can still leave an uncertain mount with its
 receipt preserved. The platform gate requires recovery and ordinary confined
 dispatch evidence through the managed session.
 
+The later review required a private mount reservation across project names and
+an image-allocation receipt before the create utility. The mounted suite now
+interrupts the create utility's result handoff, checks the existing sparse APFS
+image and finishes the same approved request without replacing that image.
+Another name attempting the same mount receives a refusal before image creation.
+The CLI quotes each approved path reversibly and distinguishes expected refusal
+from an unconfirmed effect. Signal shutdown can restore the original mount
+before the final inventory receipt is available to the next open.
+
 ### MVP-5 close-out checks
 
 | Area | Evidence and remaining checks |
