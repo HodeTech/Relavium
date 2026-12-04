@@ -3748,3 +3748,21 @@ table. It verified the grant-required state, the global opt-in check, and
 four successful in-process test runs. Initial preparation took 4,221 ms.
 Repeated preparation took 1,122–1,157 ms. The regression group passed
 154 tests. CLI lint, typecheck and build passed.
+
+### Skill discovery, path input and context settings
+
+[ADR-0190](../../../decisions/0190-skills-use-the-slash-picker-and-reviewed-imports.md)
+adds the interactive picker and the reviewed copy into `.agents/skills`.
+Tests exercised Home startup through the chat's approval and original
+request, late catalog matches, and path entry on both chat surfaces.
+Local macOS import tests exercised the private, no-replace directory
+publication, unchanged original files, missing companions at publication,
+cancellation and retry beside interrupted staging. Ordinary filesystem
+tools and skill discovery exclude the temporary namespace.
+
+[ADR-0191](../../../decisions/0191-settings-controls-automatic-context-compaction.md)
+adds the automatic compaction switch and percentage in Settings. The
+operator value is saved separately from its effective project or workspace
+override. Fresh Home chat and `/clear` tests cover reading a changed or
+reset value. The [skills](../../../reference/cli/skills.md) and
+[settings](../../../reference/cli/settings.md) references cover operator use.

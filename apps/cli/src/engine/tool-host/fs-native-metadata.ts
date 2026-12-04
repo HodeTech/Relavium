@@ -1100,7 +1100,21 @@ export interface NativeStructuralTarget {
   readonly caseOnly: boolean;
 }
 
+export interface NativeSkillPublicationEntry {
+  readonly parts: readonly string[];
+  readonly expected: NativeStructuralObject;
+  readonly directory: boolean;
+}
+
 export interface NativeStructuralAdapter extends NativeMetadataWriteAdapter {
+  publishSkillDirectory?(
+    parent: NativeStructuralParent,
+    stage: string,
+    expected: NativeStructuralObject,
+    target: string,
+    entries: readonly NativeSkillPublicationEntry[],
+    cancellation: unknown,
+  ): Promise<unknown>;
   makeCheckedDirectory?(
     parent: NativeStructuralParent,
     component: string,

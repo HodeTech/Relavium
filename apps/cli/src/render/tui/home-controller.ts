@@ -4194,7 +4194,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       case 'draft': {
         const clean = draftText(step.text);
         if (clean !== step.text) noteEvidenceIneligible = true;
-        if (isUnmarkedBulkInput(input)) reviewerBulkInput = true;
+        if (step.unmarkedBulk === true) reviewerBulkInput = true;
         set({ palette: undefined, input: editorFromText(clean), notice: undefined });
         return;
       }
@@ -4219,6 +4219,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           // answers an unknown word (round 2, U1), instead of the text being dropped when the palette closes.
           const line = `/${open.state.query.trim()}`;
           if (active === undefined) {
+            if (open.state.unmarkedBulk === true) reviewerBulkInput = true;
             set({ input: editorFromText(line) });
             submit();
             return;
@@ -5246,6 +5247,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const path = pathPastedInPalette(state.palette, pasted);
     if (pasted.length === 0 || !pasteEditable(path !== undefined)) return;
     if (ineligible) noteEvidenceIneligible = true;
+    if (path !== undefined && state.palette?.state.unmarkedBulk === true) reviewerBulkInput = true;
     // An append clears a stale notice, like a typed edit.
     history = resetHistoryNav(history); // a paste is a real edit ⇒ end history nav (parity with append/backspace/kill)
     set({

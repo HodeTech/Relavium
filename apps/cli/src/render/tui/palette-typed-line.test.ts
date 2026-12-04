@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { HomeSnapshot } from '../../home/home-store.js';
+import type { SubmittedNoteSource } from '../../notes/quote-sources.js';
 import { createChatStore } from './chat-store.js';
 import {
   createHomeController,
@@ -31,12 +32,16 @@ const type = (c: HomeController, text: string): void => {
   for (const ch of text) c.handleKey(ch, {});
 };
 
-function chatSession(lines: string[]): HomeChatSession {
+function chatSession(
+  lines: string[],
+  sources?: (SubmittedNoteSource | undefined)[],
+): HomeChatSession {
   return {
     store: createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND),
     sessionId: 'sess-typed-line',
-    processLine: (line) => {
+    processLine: (line, _display, source) => {
       lines.push(line);
+      sources?.push(source);
       return Promise.resolve();
     },
     shouldStop: () => false,
@@ -146,6 +151,26 @@ describe('a line typed in the palette of the chat the Home hosts', () => {
 });
 
 describe('a line typed in the palette of the bare Home', () => {
+  it('preserves bulk input provenance across a typed path separator', async () => {
+    const lines: string[] = [];
+    const sources: (SubmittedNoteSource | undefined)[] = [];
+    const segment = 'p'.repeat(81);
+    const c = createHomeController({
+      homeStore: { read: () => SNAPSHOT },
+      startChat: () => Promise.resolve(chatSession(lines, sources)),
+      onExit: () => {},
+      onError: () => {},
+    });
+    c.handleKey('/', {});
+    c.handleKey(segment, {});
+    type(c, '/example');
+    c.handleKey('', ENTER);
+    await flush();
+    expect(lines).toEqual([`/${segment}/example`]);
+    expect(sources).toEqual([expect.objectContaining({ reviewerEligible: false })]);
+    await c.teardownActive();
+  });
+
   it.each(['typed', 'pasted'])(
     'starts a chat with an absolute path %s at the palette',
     async (input) => {

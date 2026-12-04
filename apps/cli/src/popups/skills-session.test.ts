@@ -8,13 +8,18 @@ import { resolveWorkRoot } from '../config/work-root.js';
 import { InstructionLoader, type InstructionConsentDelegate } from '../instructions/loader.js';
 import { instructionsOptionFor } from '../instructions/options.js';
 import { buildPaletteEntries, paletteEntryName } from '../render/tui/palette-entries.js';
-import { foldPaletteKey, openPalette } from '../render/tui/palette-reducer.js';
+import {
+  foldPaletteKey,
+  openPalette,
+  refreshPaletteEntries,
+} from '../render/tui/palette-reducer.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import { createHomeController } from '../render/tui/home-controller.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { settleSkillsScan } from '../skills/inventory.js';
 import { scanSkills } from '../skills/scan.js';
 import { reportRig, settleWork } from './report.test-support.js';
+import { openReportPopup } from './report-session.js';
 import { openSkillsPopup } from './skills-session.js';
 import { skillInvocationFromLine } from './skills-port.js';
 
@@ -101,13 +106,27 @@ describe('Skills popup on the real host', () => {
   it('waits for a new Home chat catalog before dispatching a skill typed with a request', async () => {
     manifest('Review the prepared checklist.');
     const loaded = inventory();
-    let catalog: typeof loaded | undefined;
+    const config = resolveConfig({});
+    const option = instructionsOptionFor(config.instructions, {}, undefined, config.skills);
+    const loader = new InstructionLoader(cwd, home, () => 0);
+    const rig = reportRig();
     let ready = () => {};
     const waiting = new Promise<void>((resolve) => {
       ready = resolve;
     });
-    const processLine = vi.fn(() => Promise.resolve());
-    const home = createHomeController({
+    const read = vi.fn(async () => {
+      await waiting;
+      await loader.load(option, new AbortController().signal);
+      return loader.current()?.skills;
+    });
+    const processLine = vi.fn<(line: string) => Promise<void>>(() => Promise.resolve());
+    const interactive = instructionsOptionFor(
+      config.instructions,
+      {},
+      () => Promise.resolve('skip'),
+      config.skills,
+    );
+    const controller = createHomeController({
       homeStore: {
         read: () => ({
           failedRuns: [],
@@ -120,6 +139,17 @@ describe('Skills popup on the real host', () => {
         }),
       },
       readHomeSkills: () => loaded,
+      openReport: ({ chat, line, turnInFlight, submitApprovedSkill }) => {
+        openReportPopup({
+          host: rig.host,
+          port: chat,
+          line,
+          origin: 'chat',
+          turnInFlight,
+          ...(submitApprovedSkill === undefined ? {} : { submitApprovedSkill }),
+          yieldToLoop: () => Promise.resolve(),
+        });
+      },
       startChat: () =>
         Promise.resolve({
           sessionId: 'skills-from-home',
@@ -127,10 +157,17 @@ describe('Skills popup on the real host', () => {
           reports: {
             surface: 'home-chat',
             skills: {
-              peek: () => catalog,
-              read: async () => {
-                await waiting;
-                return catalog;
+              peek: () => loader.current()?.skills,
+              read,
+              needsApproval: (name) =>
+                loader
+                  .current()
+                  ?.skills?.skills.some(
+                    (entry) => entry.name === name && entry.status === 'not_approved',
+                  ) ?? false,
+              approve: async (path, confirm, signal) => {
+                const result = await loader.approveSkillSource(path, interactive, confirm, signal);
+                return { saved: result === 'saved', text: result };
               },
             },
           },
@@ -144,15 +181,48 @@ describe('Skills popup on the real host', () => {
         throw error;
       },
     });
-    for (const char of '/release review staging') home.handleKey(char, {});
-    home.handleKey('', { return: true });
-    await vi.waitFor(() => expect(home.getSnapshot().session?.sessionId).toBe('skills-from-home'));
+    for (const char of '/release review staging') controller.handleKey(char, {});
+    controller.handleKey('', { return: true });
+    await vi.waitFor(() =>
+      expect(controller.getSnapshot().session?.sessionId).toBe('skills-from-home'),
+    );
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
     expect(processLine).not.toHaveBeenCalled();
-    catalog = loaded;
     ready();
+    await vi.waitFor(() => expect(rig.host.getSnapshot().depth).toBe(2));
+    const pages = rig.host.getSnapshot().frame?.spec.steps.length ?? 0;
+    for (let page = 0; page < pages - 1; page++) {
+      rig.show();
+      rig.clock.advance(900);
+      rig.press('', { return: true });
+    }
+    expect(processLine).not.toHaveBeenCalled();
+    rig.show();
+    rig.clock.advance(2100);
+    rig.press('y', { ctrl: true });
     await vi.waitFor(() => expect(processLine).toHaveBeenCalledOnce());
-    expect(processLine.mock.calls.at(0)?.at(0)).toBe('/release review staging');
-    await home.teardownActive();
+    expect(processLine.mock.calls[0]?.[0]).toBe('/release review staging');
+    await controller.teardownActive();
+  });
+
+  it('raises a newly loaded exact skill match above a fuzzy command match', () => {
+    const operator = join(cwd, '.agents', 'skills', 'operator');
+    mkdirSync(operator);
+    writeFileSync(
+      join(operator, 'SKILL.md'),
+      '---\nname: operator\ndescription: Prepare the operator guide.\n---\n',
+    );
+    const before = openPalette(buildPaletteEntries('home', {}), 'down');
+    const typed = foldPaletteKey('operator', {}, before);
+    if (typed.kind !== 'state') throw new Error('Expected the picker to keep the query.');
+    const refreshed = refreshPaletteEntries(
+      typed.palette,
+      buildPaletteEntries('home', {}, inventory()),
+    );
+    expect(foldPaletteKey('', { return: true }, refreshed)).toEqual({
+      kind: 'draft',
+      text: '/operator ',
+    });
   });
 
   it('lets Home inspect without mutation and closes a chat popup after a successful use', async () => {

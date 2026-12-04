@@ -12,8 +12,9 @@ use napi::{Env, Result, Task};
 use napi_derive::napi;
 
 use crate::common::{
-    native_error, published_identity, Cancellation, PublishedIdentity, StructuralObject,
-    StructuralParent, StructuralTarget, UndoMetadataProfile,
+    is_skill_stage, native_error, published_identity, valid_skill_publication, Cancellation,
+    PublishedIdentity, SkillPublicationEntry, StructuralObject, StructuralParent, StructuralTarget,
+    UndoMetadataProfile,
 };
 use crate::profile_api::{NativeFailure, Profile};
 
@@ -112,6 +113,48 @@ fn check_object(
     Ok(meta)
 }
 
+fn check_directory_version(
+    meta: &Metadata,
+    expected: &StructuralObject,
+) -> std::result::Result<(), NativeFailure> {
+    if ns(meta.mtime(), meta.mtime_nsec()).to_string() != expected.mtime_ns
+        || ns(meta.ctime(), meta.ctime_nsec()).to_string() != expected.ctime_ns
+    {
+        return Err(NativeFailure::Changed);
+    }
+    Ok(())
+}
+
+fn verify_skill_entries(
+    root: &File,
+    expected: &StructuralObject,
+    entries: &[SkillPublicationEntry],
+) -> std::result::Result<(), NativeFailure> {
+    for entry in entries {
+        let mut held = root.try_clone().map_err(|_| NativeFailure::Changed)?;
+        for (index, part) in entry.parts.iter().enumerate() {
+            let directory = entry.directory || index + 1 < entry.parts.len();
+            let part = name(part)?;
+            let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+            let flags = if directory {
+                flags | libc::O_DIRECTORY
+            } else {
+                flags
+            };
+            let fd = unsafe { libc::openat(held.as_raw_fd(), part.as_ptr(), flags) };
+            if fd < 0 {
+                return Err(failure());
+            }
+            held = unsafe { File::from_raw_fd(fd) };
+        }
+        let meta = check_object(&held, &entry.expected, entry.directory)?;
+        if entry.directory {
+            check_directory_version(&meta, &entry.expected)?;
+        }
+    }
+    check_directory_version(&check_object(root, expected, true)?, expected)
+}
+
 fn failure() -> NativeFailure {
     match io::Error::last_os_error().raw_os_error() {
         Some(libc::EEXIST | libc::ENOENT | libc::ENOTEMPTY) => NativeFailure::Changed,
@@ -136,6 +179,15 @@ impl DirectoryTask {
         CurrentProfile::recheck_parent(&policy, &parent, self.mask)?;
         if self.cancelled.load(Ordering::Acquire) {
             return Err(NativeFailure::Cancelled);
+        }
+        if is_skill_stage(&self.component) {
+            let path = Path::new(&self.parent.path).join(&self.component);
+            let file = CurrentProfile::create_private_directory_owned(&path, &mut |directory| {
+                check_parent(&self.parent)?;
+                let meta = directory.metadata().map_err(|_| NativeFailure::Changed)?;
+                check_route(&parent, &child, &meta)
+            })?;
+            return published_identity(&file).ok_or(NativeFailure::PossiblyPublished);
         }
         if unsafe { libc::mkdirat(parent.as_raw_fd(), child.as_ptr(), 0o700) } != 0 {
             return Err(failure());
@@ -190,6 +242,7 @@ pub struct StructuralTask {
     before: Option<Buffer>,
     destination: Option<StructuralTarget>,
     directory: bool,
+    skill_entries: Option<Vec<SkillPublicationEntry>>,
     restore: Option<UndoMetadataProfile>,
     mask: Option<u32>,
     cancelled: Cancellation,
@@ -237,11 +290,19 @@ impl StructuralTask {
             }
         }
         check_route(&from_parent, &from, &initial)?;
+        if let Some(entries) = &self.skill_entries {
+            let stage = Path::new(&self.parent.path).join(&self.source);
+            CurrentProfile::verify_private_directory(&stage, &file)?;
+            verify_skill_entries(&file, &self.expected, entries)?;
+            check_route(&from_parent, &from, &initial)?;
+        }
         if self.cancelled.load(Ordering::Acquire) {
             return Err(NativeFailure::Cancelled);
         }
         if let Some((dst, into_parent, into)) = target {
-            if self.directory || (dst.parent.path == self.parent.path && self.source == dst.name) {
+            if (self.directory && self.skill_entries.is_none())
+                || (dst.parent.path == self.parent.path && self.source == dst.name)
+            {
                 return Err(NativeFailure::Unsupported);
             }
             if dst.case_only {
@@ -356,10 +417,41 @@ pub fn apply_structural_change(
         before,
         destination,
         directory,
+        skill_entries: None,
         restore,
         mask,
         cancelled: Arc::clone(cancellation.as_ref()),
     })
+}
+
+#[napi]
+pub fn publish_skill_directory(
+    parent: StructuralParent,
+    stage: String,
+    expected: StructuralObject,
+    target: String,
+    entries: Vec<SkillPublicationEntry>,
+    cancellation: External<Cancellation>,
+) -> Result<AsyncTask<StructuralTask>> {
+    if !valid_skill_publication(&stage, &target, &entries) {
+        return Err(native_error(NativeFailure::Unsupported));
+    }
+    Ok(AsyncTask::new(StructuralTask {
+        destination: Some(StructuralTarget {
+            parent: parent.clone(),
+            name: target,
+            case_only: false,
+        }),
+        parent,
+        source: stage,
+        expected,
+        before: None,
+        directory: true,
+        skill_entries: Some(entries),
+        restore: None,
+        mask: None,
+        cancelled: Arc::clone(cancellation.as_ref()),
+    }))
 }
 
 pub struct DeleteProfileTask {

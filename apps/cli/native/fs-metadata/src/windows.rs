@@ -774,7 +774,8 @@ fn capture(
     Ok(snapshot)
 }
 
-fn private_security() -> Result<(SECURITY_DESCRIPTOR, Vec<u64>, Vec<u8>), NativeFailure> {
+pub(crate) fn private_security() -> Result<(SECURITY_DESCRIPTOR, Vec<u64>, Vec<u8>), NativeFailure>
+{
     let mut sid = current_sid()?;
     let size = size_of::<ACL>() + size_of::<ACCESS_ALLOWED_ACE>() - size_of::<u32>() + sid.len();
     let mut acl = vec![0u64; size.div_ceil(8)];

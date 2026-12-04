@@ -249,10 +249,12 @@ The original stays in place. The copy goes to `.agents/skills` at the same proje
 scope and appears in **Skills** after publication. Open it separately to use it.
 
 If the destination already holds that name, the existing copy keeps precedence.
-Import refuses unsupported entries or a changed folder and verifies the reviewed
-contents before publishing `SKILL.md`. The manifest makes the folder discoverable
-after its companion files are copied. The scope is one folder at a time,
-up to 80 entries, eight path segments and 4 MiB of file data. `.relavium/skills`
+Import refuses unsupported entries or a changed folder. Relavium verifies the
+complete copy in a private staging directory before publishing it as one folder.
+An abrupt exit before publication can leave a private `.relavium-skill-import-*`
+directory beside the destination. A new review can retry the copy without using
+that directory. The scope is one folder at a time, up to 80 entries, eight
+path segments and 4 MiB of file data. `.relavium/skills`
 is outside discovery because `.relavium` is reserved for Relavium's private state.
 
 **The reasons a skill, rule or include is not in use** are a closed set, shown in these words and never said to the model beyond the fixed unavailable text:

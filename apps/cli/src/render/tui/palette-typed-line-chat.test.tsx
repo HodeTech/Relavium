@@ -3,6 +3,7 @@ import { useStdout } from 'ink';
 import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { SubmittedNoteSource } from '../../notes/quote-sources.js';
 import { ChatApp } from './chat-ink.js';
 import { createChatStore } from './chat-store.js';
 import { settleFrames, waitFor } from './harness-util.js';
@@ -25,12 +26,14 @@ function WritableCapture(props: { readonly children: ReactElement }): ReactEleme
 function mountChat() {
   const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
   const submitted: string[] = [];
+  const sources: (SubmittedNoteSource | undefined)[] = [];
   const h = renderCapture(
     <WritableCapture>
       <ChatApp
         store={store}
-        onSubmit={(message) => {
+        onSubmit={(message, _display, source) => {
           submitted.push(message);
+          sources.push(source);
           return Promise.resolve();
         }}
         shouldStop={() => false}
@@ -40,7 +43,7 @@ function mountChat() {
       />
     </WritableCapture>,
   );
-  return { h, submitted };
+  return { h, submitted, sources };
 }
 
 async function typeInPalette(h: ReturnType<typeof mountChat>['h'], text: string): Promise<void> {
@@ -53,6 +56,21 @@ async function typeInPalette(h: ReturnType<typeof mountChat>['h'], text: string)
 }
 
 describe('a line typed in the palette of a stand-alone chat', () => {
+  it('preserves bulk input provenance across a typed path separator', async () => {
+    const { h, submitted, sources } = mountChat();
+    const segment = 'p'.repeat(81);
+    await waitFor(() => (h.lastFrame() ?? '').length > 0);
+    h.stdin.write('/');
+    await waitFor(() => (h.lastFrame() ?? '').includes('Enter run'));
+    h.stdin.write(segment);
+    for (const char of '/example') h.stdin.write(char);
+    await settleFrames();
+    h.stdin.write('\r');
+    await waitFor(() => submitted.length > 0);
+    expect(submitted).toEqual([`/${segment}/example`]);
+    expect(sources).toEqual([expect.objectContaining({ reviewerEligible: false })]);
+  });
+
   it('returns an absolute path to the editor and submits the full message', async () => {
     const { h, submitted } = mountChat();
     const path = '/Users/example/docs/implementation-log.md#candidate';

@@ -2668,6 +2668,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (!editable) return;
     if (ineligible) noteEvidenceIneligible.current = true;
     if (path !== undefined) {
+      if (paletteRef.current?.state.unmarkedBulk === true) reviewerBulkInput.current = true;
       applyPalette(undefined);
       applyEditor(() => editorFromText(path));
       return;
@@ -3026,7 +3027,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       if (step.kind === 'draft') {
         const clean = draftText(step.text);
         if (clean !== step.text) noteEvidenceIneligible.current = true;
-        if (isUnmarkedBulkInput(char)) reviewerBulkInput.current = true;
+        if (step.unmarkedBulk === true) reviewerBulkInput.current = true;
         applyPalette(undefined);
         applyEditor(() => editorFromText(clean));
         return;

@@ -22,11 +22,12 @@ use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
 use crate::common::{
-    native_error, published_identity, Cancellation, PublishedIdentity, StructuralObject,
-    StructuralParent, StructuralTarget, UndoMetadataProfile,
+    is_skill_stage, native_error, published_identity, valid_skill_publication, Cancellation,
+    PublishedIdentity, SkillPublicationEntry, StructuralObject, StructuralParent, StructuralTarget,
+    UndoMetadataProfile,
 };
 use crate::profile_api::{NativeFailure, Profile};
-use crate::windows::{component, info, path_for, rename, WindowsProfile};
+use crate::windows::{component, info, path_for, private_security, rename, WindowsProfile};
 
 const READ_CONTROL_ACCESS: u32 = 0x0002_0000;
 const DELETE_ACCESS: u32 = 0x0001_0000;
@@ -73,6 +74,9 @@ fn relative_file(
     access: u32,
 ) -> Checked<File> {
     component(name)?;
+    let mut private = (create && directory && name.to_str().is_some_and(is_skill_stage))
+        .then(private_security)
+        .transpose()?;
     let mut name: Vec<u16> = name.encode_wide().collect();
     let length = (name.len() * size_of::<u16>()) as u16;
     let name = UNICODE_STRING {
@@ -85,6 +89,11 @@ fn relative_file(
         RootDirectory: parent.as_raw_handle(),
         ObjectName: &name,
         Attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
+        SecurityDescriptor: private
+            .as_mut()
+            .map_or(ptr::null_mut(), |(descriptor, ..)| {
+                std::ptr::from_mut(descriptor).cast()
+            }),
         ..Default::default()
     };
     let mut result = ptr::null_mut();
@@ -150,6 +159,13 @@ fn check_object(file: &File, expected: &StructuralObject, directory: bool) -> Ch
         return Ok(());
     }
     let size = (u64::from(file_info.nFileSizeHigh) << 32) | u64::from(file_info.nFileSizeLow);
+    if file_info.nNumberOfLinks != 1 || expected.size != size.to_string() {
+        return Err(NativeFailure::Changed);
+    }
+    check_version(file, expected)
+}
+
+fn check_version(file: &File, expected: &StructuralObject) -> Checked<()> {
     let mut basic = FILE_BASIC_INFO::default();
     if unsafe {
         GetFileInformationByHandleEx(
@@ -159,14 +175,37 @@ fn check_object(file: &File, expected: &StructuralObject, directory: bool) -> Ch
             size_of::<FILE_BASIC_INFO>() as u32,
         )
     } == 0
-        || file_info.nNumberOfLinks != 1
-        || expected.size != size.to_string()
         || expected.mtime_ns != from_filetime(basic.LastWriteTime)
         || expected.ctime_ns != from_filetime(basic.ChangeTime)
     {
         return Err(NativeFailure::Changed);
     }
     Ok(())
+}
+
+fn verify_skill_entries(
+    root: &File,
+    expected: &StructuralObject,
+    entries: &[SkillPublicationEntry],
+) -> Checked<()> {
+    for entry in entries {
+        let mut held = root.try_clone().map_err(|_| NativeFailure::Changed)?;
+        for (index, part) in entry.parts.iter().enumerate() {
+            held = relative_file(
+                &held,
+                OsStr::new(part),
+                entry.directory || index + 1 < entry.parts.len(),
+                false,
+                FILE_READ_ATTRIBUTES,
+            )?;
+        }
+        check_object(&held, &entry.expected, entry.directory)?;
+        if entry.directory {
+            check_version(&held, &entry.expected)?;
+        }
+    }
+    check_object(root, expected, true)?;
+    check_version(root, expected)
 }
 
 pub struct StructuralTask {
@@ -176,6 +215,7 @@ pub struct StructuralTask {
     before: Option<Buffer>,
     destination: Option<StructuralTarget>,
     directory: bool,
+    skill_entries: Option<Vec<SkillPublicationEntry>>,
     restore: Option<UndoMetadataProfile>,
     cancelled: Cancellation,
 }
@@ -214,10 +254,17 @@ impl StructuralTask {
         if path_for(&file)?.file_name() != Some(source) {
             return Err(NativeFailure::Changed);
         }
+        if let Some(entries) = &self.skill_entries {
+            let stage = Path::new(&self.from.path).join(&self.source);
+            WindowsProfile::verify_private_directory(&stage, &file)?;
+            verify_skill_entries(&file, &self.expected, entries)?;
+        }
         if let Some(target) = &self.destination {
             let to = parent(&target.parent)?;
             let target_name = OsStr::new(&target.name);
-            if self.directory || target_name == source && target.parent.path == self.from.path {
+            if (self.directory && self.skill_entries.is_none())
+                || target_name == source && target.parent.path == self.from.path
+            {
                 return Err(NativeFailure::Unsupported);
             }
             if target.case_only {
@@ -238,8 +285,14 @@ impl StructuralTask {
             if actual.file_name() != Some(target_name) {
                 return Err(NativeFailure::PossiblyPublished);
             }
-            let named = relative_file(&to, target_name, false, false, FILE_READ_ATTRIBUTES)
-                .map_err(|_| NativeFailure::PossiblyPublished)?;
+            let named = relative_file(
+                &to,
+                target_name,
+                self.directory,
+                false,
+                FILE_READ_ATTRIBUTES,
+            )
+            .map_err(|_| NativeFailure::PossiblyPublished)?;
             if !matches(
                 &named,
                 &self.expected.dev,
@@ -313,9 +366,39 @@ pub fn apply_structural_change(
         before,
         destination,
         directory,
+        skill_entries: None,
         restore,
         cancelled: Arc::clone(cancellation.as_ref()),
     })
+}
+
+#[napi]
+pub fn publish_skill_directory(
+    parent: StructuralParent,
+    stage: String,
+    expected: StructuralObject,
+    target: String,
+    entries: Vec<SkillPublicationEntry>,
+    cancellation: External<Cancellation>,
+) -> Result<AsyncTask<StructuralTask>> {
+    if !valid_skill_publication(&stage, &target, &entries) {
+        return Err(native_error(NativeFailure::Unsupported));
+    }
+    Ok(AsyncTask::new(StructuralTask {
+        destination: Some(StructuralTarget {
+            parent: parent.clone(),
+            name: target,
+            case_only: false,
+        }),
+        from: parent,
+        source: stage,
+        expected,
+        before: None,
+        directory: true,
+        skill_entries: Some(entries),
+        restore: None,
+        cancelled: Arc::clone(cancellation.as_ref()),
+    }))
 }
 
 pub struct DirectoryTask {
@@ -341,6 +424,11 @@ impl DirectoryTask {
             FILE_READ_ATTRIBUTES | READ_CONTROL_ACCESS,
         )?;
         parent(&self.parent).map_err(|_| NativeFailure::PossiblyPublished)?;
+        if is_skill_stage(&self.component) {
+            let path = Path::new(&self.parent.path).join(&self.component);
+            WindowsProfile::verify_private_directory(&path, &file)
+                .map_err(|_| NativeFailure::PossiblyPublished)?;
+        }
         published_identity(&file).ok_or(NativeFailure::PossiblyPublished)
     }
 }

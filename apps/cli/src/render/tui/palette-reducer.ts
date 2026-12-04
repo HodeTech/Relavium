@@ -1,5 +1,6 @@
 import type { ReplCommand } from '../../commands/repl-commands.js';
 import { isAbsolutePathPrompt } from '../../commands/slash-line.js';
+import { isUnmarkedBulkInput } from '../../notes/quote-sources.js';
 import { dropLastCodePoint } from './chat-input.js';
 import {
   bestMatchIndex,
@@ -40,6 +41,8 @@ export interface PaletteKey {
 export interface PaletteState {
   readonly query: string;
   readonly index: number;
+  readonly navigated?: true;
+  readonly unmarkedBulk?: true;
 }
 
 /**
@@ -87,13 +90,18 @@ export function refreshPaletteEntries(
   const query = palette.state.query;
   const selected = palette.list.rows[palette.state.index];
   const rows = filterPaletteEntries(entries, query);
-  const retained = rows.findIndex(
-    (row) =>
-      selected !== undefined && row.command === selected.command && row.skill === selected.skill,
-  );
+  const retained =
+    palette.state.navigated === true && selected !== undefined
+      ? rows.findIndex((row) => row.command === selected.command && row.skill === selected.skill)
+      : -1;
   return {
     list: { ...palette.list, entries, rows },
-    state: { query, index: retained < 0 ? bestMatchIndex(rows, query) : retained },
+    state: {
+      query,
+      index: retained < 0 ? bestMatchIndex(rows, query) : retained,
+      ...(retained < 0 ? {} : { navigated: true }),
+      ...(palette.state.unmarkedBulk === true ? { unmarkedBulk: true } : {}),
+    },
   };
 }
 
@@ -154,7 +162,7 @@ export type PaletteStep =
   // `Enter` on a dim row (a typed exact name that is dim included): the host shows `reason` and keeps the palette open. Never "unknown
   // command", never run.
   | { readonly kind: 'unavailable'; readonly reason: string }
-  | { readonly kind: 'draft'; readonly text: string }
+  | { readonly kind: 'draft'; readonly text: string; readonly unmarkedBulk?: true }
   | { readonly kind: 'close' };
 
 /**
@@ -216,17 +224,27 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
       return { kind: 'run', command: row.command };
     }
     case 'append':
-      return edited(list, state.query + action.char);
+      return edited(
+        list,
+        state.query + action.char,
+        state.unmarkedBulk === true || isUnmarkedBulkInput(action.char),
+      );
     case 'backspace':
-      return edited(list, dropLastCodePoint(state.query));
+      return edited(list, dropLastCodePoint(state.query), state.unmarkedBulk === true);
     case 'move': {
       const index = nextEnabled(list.rows, state.index, action.delta > 0 ? 1 : -1);
-      return { kind: 'state', palette: { state: { query: state.query, index }, list } };
+      return {
+        kind: 'state',
+        palette: {
+          state: index === state.index ? state : { ...state, index, navigated: true },
+          list,
+        },
+      };
     }
     case 'jump': {
       const index =
         action.to === 'first' ? firstEnabledIndex(list.rows) : lastEnabledIndex(list.rows);
-      return { kind: 'state', palette: { state: { query: state.query, index }, list } };
+      return { kind: 'state', palette: { state: { ...state, index, navigated: true }, list } };
     }
     case 'none':
       return { kind: 'state', palette };
@@ -234,12 +252,16 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
 }
 
 /** A step to a new query: the rows are built ONCE here, from the entries the palette opened over, and the highlight follows them. */
-function edited(list: PaletteList, query: string): PaletteStep {
+function edited(list: PaletteList, query: string, unmarkedBulk: boolean): PaletteStep {
   const text = `/${query}`;
-  if (isAbsolutePathPrompt(text)) return { kind: 'draft', text };
+  const provenance = unmarkedBulk && query.length > 0 ? { unmarkedBulk: true as const } : {};
+  if (isAbsolutePathPrompt(text)) return { kind: 'draft', text, ...provenance };
   const rows = filterPaletteEntries(list.entries, query);
   return {
     kind: 'state',
-    palette: { state: { query, index: bestMatchIndex(rows, query) }, list: { ...list, rows } },
+    palette: {
+      state: { query, index: bestMatchIndex(rows, query), ...provenance },
+      list: { ...list, rows },
+    },
   };
 }
