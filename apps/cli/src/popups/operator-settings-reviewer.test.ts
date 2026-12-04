@@ -81,14 +81,14 @@ describe('the reviewer in operator Settings', () => {
   });
 
   it('keeps the rows in the registry, writing only the reviewer table of the operator’s file', () => {
-    const ids = OPERATOR_SETTINGS.filter((row) => row.section === 'models').map(settingId);
-    expect(ids).toEqual([
+    const reviewerRows = OPERATOR_SETTINGS.filter((row) => row.table === 'reviewer');
+    expect(reviewerRows.map(settingId)).toEqual([
       'reviewer.mode',
       'reviewer.model',
       'reviewer.timeout_ms',
       'reviewer.max_calls_per_session',
     ]);
-    expect(OPERATOR_SETTINGS.filter((row) => row.table === 'reviewer')).toHaveLength(4);
+    expect(reviewerRows.every((row) => row.section === 'models')).toBe(true);
   });
 
   it('turning it on is a guarded save that says what is sent, and writes nothing until it is answered', () => {

@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { constants, fstatSync, lstatSync } from 'node:fs';
@@ -2375,11 +2375,13 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                       },
                     );
                   };
-                  const direct = execFileSync(
+                  const direct = spawnSync(
                     process.execPath,
                     ['--test', isolationFlag, 'check.test.mjs'],
                     { cwd: source, encoding: 'utf8', timeout: 5_000 },
                   );
+                  expect(direct.error).toBeUndefined();
+                  expect(direct.status).toBe(0);
                   const checked = await nodeTest('check.test.mjs', 0, [isolationFlag]).catch(
                     (cause: unknown) => {
                       const observed = preparationFailure ?? cause;
@@ -2389,7 +2391,12 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                   );
                   expect(checked.output).toMatchObject({ exitCode: 0 });
                   const output = checked.output;
-                  if (typeof output !== 'object' || output === null || !('stdout' in output))
+                  if (
+                    typeof output !== 'object' ||
+                    output === null ||
+                    !('stdout' in output) ||
+                    !('stderr' in output)
+                  )
                     throw new Error('Expected the verified command output.');
                   expect(output.stdout).toContain('ordinary project test');
                   if (typeof output.stdout !== 'string')
@@ -2400,7 +2407,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                       .filter((line) => !/^\s*(?:# |ℹ )?duration_ms[ :]+[\d.]+\s*$/u.test(line))
                       .map((line) => line.replace(/ \([\d.]+ms\)$/u, ''))
                       .join('\n');
-                  expect(withoutDuration(output.stdout)).toBe(withoutDuration(direct));
+                  expect(withoutDuration(output.stdout)).toBe(withoutDuration(direct.stdout));
+                  expect(output.stderr).toBe(direct.stderr);
                   expect(await readFile(join(checkout, 'verified-node.txt'))).toEqual(
                     await readFile(join(source, 'verified-node.txt')),
                   );
@@ -2538,6 +2546,10 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                   )
                     throw new Error('Expected the timed-out workload receipt.');
                   expect(afterTimeout.facts.commandView.phase).toBe('released');
+                  expect(afterTimeout.facts.commandView.identity).not.toBe(viewReceipt.identity);
+                  expect(afterTimeout.facts.commandView.workload).toMatch(
+                    /^\d{1,10}:\d{1,20}:\d{1,6}$/u,
+                  );
                   await expect(
                     lstat(join(mount, afterTimeout.facts.commandView.name)),
                   ).rejects.toMatchObject({
