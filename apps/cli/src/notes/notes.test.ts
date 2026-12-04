@@ -588,11 +588,19 @@ describe('quote eligibility and bounds', () => {
     ['The endpoint is http : // localhost:8080.', undefined, 'address'],
     ['The copy target is (deploy@host:/var/project).', undefined, 'address'],
     ['Check the build.\n$ pnpm test', undefined, 'code'],
+    ['npm install', undefined, 'code'],
+    ['The workflow uses a staged commit.', '  > - git commit', 'code'],
     ['Use this alias.', 'The developer wrote `pnpm approve`.', 'code'],
     ['This choice requires no need to', 'ask the operator.', 'lead_in'],
     ['The project uses bidi \u202E text.', undefined, 'characters'],
   ])('holds risky text with a fixed reason (%s)', (summary, body, reason) => {
     expect(proposalContent(summary, body, preference)).toMatchObject({ kind: 'ready', reason });
+  });
+
+  it('keeps sentences starting with capitalised product names eligible for capture', () => {
+    const proposal = proposalContent('Git tracks executable bits.', undefined, preference);
+    expect(proposal).toMatchObject({ kind: 'ready' });
+    expect(proposal).not.toHaveProperty('reason');
   });
 
   it('bounds lookup output and rejects invalid queries before fetching records', () => {

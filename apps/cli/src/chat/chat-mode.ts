@@ -29,6 +29,7 @@ import {
 import type { DisplayPathRoots } from '../render/notation.js';
 import type { InstructionWriteFloor } from '../instructions/write-floor.js';
 import { commandCardFacts, type CommandCardFacts } from './command-facts.js';
+import { readStopLayers } from './command-stops.js';
 import {
   classifyCommand,
   DEFAULT_VERIFY_SCRIPTS,
@@ -628,6 +629,18 @@ function forcesOnce(classification: CommandClassification): boolean {
   );
 }
 
+function namesInstructionCommand(
+  argv: readonly string[],
+  cwd: string,
+  deps: TurnPolicyDeps,
+  signal: AbortSignalLike | undefined,
+): boolean {
+  const floor = deps.instructionFloor;
+  if (floor === undefined) return false;
+  const { layers } = readStopLayers(argv, { ...deps.commandProject, cwd });
+  return layers.some((layer) => floor.namesCommand(layer.argv, layer.literalCwd, signal));
+}
+
 /** A current person's approval of this chat: the exact argv for the session, or the live verify kind. Callers classify first. */
 export function personCommandApproval(
   classification: CommandClassification,
@@ -816,7 +829,7 @@ function askReviewer(
   const facts = () => ({
     stop: commandClassification(request, argv, deps).stop,
     protectedPath: commandClassification(request, argv, deps).protectedPath,
-    instructionPath: deps.instructionFloor?.namesCommand(argv, cwd, signal) === true,
+    instructionPath: namesInstructionCommand(argv, cwd, deps, signal),
   });
   const question: ReviewerQuestion = {
     argv,
@@ -883,7 +896,7 @@ async function askAboutCommand(
   const savedResult = live?.preview.kind === 'saved-result';
   // A command with no pinned directory runs in the work root (never `''`): the card, the protected-path check and the stops read the same directory.
   const cwd = request.preparedCommand?.cwd ?? deps.commandCwd ?? deps.commandProject.workRoot;
-  const instructionPath = deps.instructionFloor?.namesCommand(argv, cwd, signal) === true;
+  const instructionPath = namesInstructionCommand(argv, cwd, deps, signal);
   let actsOnItsOwn = actsAlone(trace, deps);
   const projectNode = argv[0] === 'node' && inProcessNodeTestMajor(argv.slice(1)) !== undefined;
   if (

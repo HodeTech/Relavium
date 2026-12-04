@@ -412,9 +412,15 @@ export function openOperatorSettings(
       row.name === 'node_test_confinement' &&
       configured !== true &&
       !canEnableNodeTestConfinement(confinementState);
+    const skillsPaused =
+      row.table === 'skills' &&
+      (configured ?? row.default) === true &&
+      (loaded?.config.instructions.enabled ?? config().instructions?.enabled) === false;
     const common = {
       id: settingId(row),
-      detail: `${on}${valueLabel(row, configured ?? row.default)}${tail}`,
+      detail: skillsPaused
+        ? 'Paused · instructions off'
+        : `${on}${valueLabel(row, configured ?? row.default)}${tail}`,
       match: `${row.detail} ${row.name.replaceAll('_', ' ')}`,
     };
     const resolved = activeLimit(row);
@@ -423,6 +429,7 @@ export function openOperatorSettings(
       resolved,
       special,
       compactionHint(row),
+      skillsPaused ? 'Skills is set to On. Turn on Instructions and rules to use it.' : undefined,
       row.name === 'auto_compact' ? 'An authored agent can set its own memory policy.' : undefined,
       row.table === 'reviewer' && row.name === 'mode'
         ? 'A review sends your eligible recent typed messages and the command as shown to the session’s model provider.'

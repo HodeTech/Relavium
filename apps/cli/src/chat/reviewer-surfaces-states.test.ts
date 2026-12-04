@@ -40,7 +40,7 @@ describe('the four states a chat’s reviewer can be in, on /permissions', () =>
   const body = (over: Partial<ReviewerFacts>) => reviewerPermissionsBody(facts(over))[0] ?? '';
 
   it('ready says where it is asked, and is not "Running"', () => {
-    expect(body({})).toContain('Ready: it is asked only in auto mode');
+    expect(body({})).toContain('Ready in Auto: it may review eligible remote changes');
     expect(body({})).not.toContain('Running');
   });
 

@@ -390,6 +390,48 @@ describe('the workspace-owned undo journal', () => {
     await resumed.close();
   });
 
+  it('queues an inspection notice for an undo with only an unconfirmed outcome', async () => {
+    const { options, input, before } = await fixture();
+    const undo = new ChatUndo(options);
+    const capture = await undo.journal.begin(input, before);
+    if ('state' in capture) throw new Error(capture.reason);
+    await capture.settle({ identity: publicationIdentity, dirs: [] });
+    await undo.journal.recordRevert({ t: 'revert', v: 1, id: 1, from: 1, at: Date.now() });
+    await undo.journal.recordRevert({
+      t: 'reverse_intent',
+      v: 1,
+      id: 1,
+      n: 1,
+      step: 0,
+      path: input.path,
+    });
+    await undo.journal.recordRevert({
+      t: 'undone',
+      v: 1,
+      id: 1,
+      n: 1,
+      step: 0,
+      result: 'kept',
+      why: 'needs inspection',
+    });
+    await undo.journal.recordRevert({
+      t: 'finished',
+      v: 1,
+      id: 1,
+      files: 1,
+      restored: 0,
+      deleted: 0,
+      skipped: 1,
+    });
+    expect(undo.pendingNote()).toMatchObject({
+      ids: [1],
+      notice: { changed: 0, kept: 0, uncertain: 1, keptPaths: ['example'] },
+    });
+    await undo.noteDelivered([1]);
+    expect(undo.pendingNote()).toBeUndefined();
+    await undo.journal.close();
+  });
+
   it.skipIf(process.env['RELAVIUM_UNDO_TIMINGS'] !== '1')(
     'captures a prepared image at or below the five millisecond p95 target',
     async () => {

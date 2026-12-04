@@ -1,6 +1,6 @@
 /**
  * A chat the host opens after the operator changed a setting reads the new value, not the one the process started with: the fields that
- * `chatDriverPreferenceFields` carries are applied over the startup snapshot at each of the four places that build a chat (ADR-0174 §3.6).
+ * `chatDriverPreferenceFields` carries are applied over the startup snapshot where a host builds a chat (ADR-0174 §3.6).
  */
 import { describe, expect, it } from 'vitest';
 
@@ -32,5 +32,20 @@ describe('the fields a new chat reads again', () => {
     const startup = chatCorrecting(5);
     const now = chatCorrecting(7);
     expect({ ...startup, ...chatDriverPreferenceFields(now) }.maxToolCorrections).toBe(7);
+  });
+
+  it('carry a confinement opt-in and its removal over the startup snapshot', () => {
+    const resolve = (enabled?: boolean) =>
+      resolveConfig({
+        global: { preferences: enabled === undefined ? {} : { node_test_confinement: enabled } },
+      }).chat;
+    const enabled = { ...resolve(false), ...chatDriverPreferenceFields(resolve(true)) };
+    expect(enabled.nodeTestConfinement).toBe(true);
+    expect(
+      {
+        ...enabled,
+        ...chatDriverPreferenceFields(resolve()),
+      }.nodeTestConfinement,
+    ).toBeUndefined();
   });
 });

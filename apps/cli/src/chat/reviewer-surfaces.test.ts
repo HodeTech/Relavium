@@ -51,9 +51,10 @@ describe('/permissions', () => {
   it('heads the section with the mode and the model, and says it can be wrong and how to turn it off while on', () => {
     expect(reviewerPermissionsHeading(facts())).toBe('Reviewer: on · small-model');
     const body = reviewerPermissionsBody(facts()).join('\n');
-    expect(body).toContain('Ready: it is asked only in auto mode');
+    expect(body).toContain('Ready in Auto: it may review eligible remote changes');
     expect(body).toContain('4 of 50 calls used.');
     expect(body).toContain('It can be wrong.');
+    expect(body).toContain('/settings → Auto & safeguards → Reviewer');
     expect(body).toContain('mode = "off" under [reviewer]');
   });
 

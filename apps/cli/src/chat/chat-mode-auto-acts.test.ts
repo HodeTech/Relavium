@@ -161,6 +161,17 @@ describe.skipIf(!posix)('auto runs what it is not stopped at, and says why when 
     expect(prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false });
   });
 
+  it('checks named files in the working directory selected by a wrapper', async () => {
+    const floor: InstructionWriteFloor = {
+      namesWrite: () => false,
+      namesCommand: (argv, cwd) => cwd === '/work/guides' && argv.includes('checks.md'),
+    };
+    const { confirm, prompt } = rig('auto', { instructionFloor: floor });
+    await confirm(command(['env', '-C', 'guides', 'cat', 'checks.md']));
+    expect(why(prompt)).toBe('instruction_file');
+    expect(prompt.mock.calls[0]?.[4]?.offers).toEqual({ session: false });
+  });
+
   it('consults no session answer: an approved stop command still asks, and its card offers Once only', async () => {
     const stop = ['fly', 'deploy'];
     const { confirm, prompt, cache } = rig('auto');

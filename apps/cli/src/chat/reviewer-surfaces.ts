@@ -50,7 +50,7 @@ export function reviewerCanApprove(facts: ReviewerFacts | undefined): boolean {
 
 /** How to change it: the settings sheet (new chats) and the one config key it writes, the operator's own. */
 const TURN_OFF =
-  'To turn it off, use /settings → Models → Reviewer (new chats), or set mode = "off" under [reviewer] in your own config.';
+  'To turn it off for new chats, use /settings → Auto & safeguards → Reviewer, or set mode = "off" under [reviewer] in your own config.';
 
 /**
  * The heading line of `/permissions`: `Reviewer: on · <model>`. `label` is the model as the surface may draw it (the popup passes it through its
@@ -71,7 +71,7 @@ export function reviewerPermissionsBody(facts: ReviewerFacts): readonly string[]
       ? 'Paused for this chat after three failures in a row.'
       : facts.capReached
         ? 'Not asked again in this chat: its calls are used up.'
-        : 'Ready: it is asked only in auto mode, and only at a push, a deletion outside the project or a discard.';
+        : 'Ready in Auto: it may review eligible remote changes, deletions outside the project and discarded local work.';
   const calls = `${String(facts.tally.calls)} of ${String(facts.cap)} calls used.`;
   return facts.mode === 'on'
     ? [`${state} ${calls}`, `It can be wrong. ${TURN_OFF}`]

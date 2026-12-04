@@ -300,39 +300,54 @@ describe('session request context projection', () => {
     expect(notices).toMatchObject([{ type: 'session:turn_started' }]);
   });
 
-  it('acknowledges an undo notice when the stable region has no tokens', async () => {
-    let sent = 0;
-    const { session, requests, events } = fixture(
-      () => ({
-        sections: [],
-        sectionTokens: [],
-        stableCount: 0,
-        tokens: 0,
-        notices: [
-          {
-            kind: 'undo',
-            turns: 1,
-            changed: 1,
-            kept: 0,
-            paths: ['workspace-fixture.txt'],
-            keptPaths: [],
-            withheld: 0,
-            changedSince: false,
+  it.each(['confirmed', 'unconfirmed', 'mixed'] as const)(
+    'acknowledges a %s undo notice without a stable region',
+    async (outcome) => {
+      const changed = outcome !== 'unconfirmed';
+      const uncertain = outcome !== 'confirmed';
+      let sent = 0;
+      const { session, requests, events } = fixture(
+        () => ({
+          sections: [],
+          sectionTokens: [],
+          stableCount: 0,
+          tokens: 0,
+          notices: [
+            {
+              kind: 'undo',
+              turns: changed ? 1 : 0,
+              changed: changed ? 1 : 0,
+              kept: 0,
+              paths: changed ? ['restored-fixture.txt'] : [],
+              keptPaths: uncertain ? ['workspace-fixture.txt'] : [],
+              ...(uncertain ? { uncertain: 1 } : {}),
+              withheld: 0,
+              changedSince: false,
+            },
+          ],
+        }),
+        {
+          sentNotice: () => {
+            sent += 1;
           },
-        ],
-      }),
-      {
-        sentNotice: () => {
-          sent += 1;
         },
-      },
-    );
-    await session.sendMessage('Continue with the inspected files.');
-    expect(sent).toBe(1);
-    expect(JSON.stringify(requests[0]?.messages)).toContain('Paths: workspace-fixture.txt.');
-    expect(JSON.stringify(events)).not.toContain('workspace-fixture.txt');
-    expect(session.lastRequestComposition()?.regionTokens).toBe(0);
-  });
+      );
+      await session.sendMessage('Continue with the inspected files.');
+      expect(sent).toBe(1);
+      const request = JSON.stringify(requests[0]?.messages);
+      expect(request).toContain(
+        uncertain ? 'Paths to check: workspace-fixture.txt.' : 'Paths: restored-fixture.txt.',
+      );
+      if (uncertain) {
+        expect(request).toContain('1 undo step needs inspection.');
+        expect(request).not.toContain('1 kept');
+        expect(request).toContain('read a file again before editing it.');
+      }
+      if (!changed) expect(request).toContain('No restoration or deletion was confirmed.');
+      expect(JSON.stringify(events)).not.toContain('workspace-fixture.txt');
+      expect(session.lastRequestComposition()?.regionTokens).toBe(0);
+    },
+  );
 
   it('discloses context before an in-flight provider can be cancelled', async () => {
     const notices: string[] = [];

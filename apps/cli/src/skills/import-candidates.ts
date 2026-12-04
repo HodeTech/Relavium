@@ -374,7 +374,7 @@ class ImportSource {
 }
 
 export function skillImportPathKey(parts: readonly string[]): string {
-  return parts.map(foldPathComponent).join('/');
+  return parts.map((part) => foldPathComponent(part)).join('/');
 }
 
 export function isSkillImportManifest(entry: { readonly parts: readonly string[] }): boolean {

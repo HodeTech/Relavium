@@ -35,6 +35,7 @@ export type HostNotice =
       readonly keptPaths: readonly string[];
       readonly withheld: number;
       readonly changedSince: boolean;
+      readonly uncertain?: number;
     };
 
 export interface RequestContextCapture {
@@ -178,8 +179,9 @@ export function renderTail(tail: TailObservation): string | undefined {
 export function renderHostNotice(notice: HostNotice): string | undefined {
   if (notice.kind === 'context-ready') return '\n\n[Relavium recorded a context observation.]';
   if (notice.kind === 'undo') {
+    const uncertain = notice.uncertain ?? 0;
     if (
-      ![notice.turns, notice.changed, notice.kept, notice.withheld].every(
+      ![notice.turns, notice.changed, notice.kept, notice.withheld, uncertain].every(
         (count) => Number.isSafeInteger(count) && count >= 0,
       )
     )
@@ -201,10 +203,17 @@ export function renderHostNotice(notice: HostNotice): string | undefined {
       : '';
     const kept = notice.kept === 0 ? '' : `, ${notice.kept} kept${keptReason}`;
     const message = [
-      `The user reverted the file changes your file tools made in the latest ${notice.turns} ${notice.turns === 1 ? 'turn' : 'turns'} that changed files: ${notice.changed} ${notice.changed === 1 ? 'file' : 'files'} restored or deleted${kept}.`,
+      notice.changed === 0
+        ? 'The user tried to undo file changes. No restoration or deletion was confirmed.'
+        : `The user reverted the file changes your file tools made in the latest ${notice.turns} ${notice.turns === 1 ? 'turn' : 'turns'} that changed files: ${notice.changed} ${notice.changed === 1 ? 'file' : 'files'} restored or deleted${kept}.`,
+      ...(uncertain === 0
+        ? []
+        : [`${uncertain} undo ${uncertain === 1 ? 'step needs' : 'steps need'} inspection.`]),
       'Files on disk may differ from what you last read or wrote; read a file again before editing it.',
       ...(paths.length === 0 ? [] : [`Paths: ${paths.join(', ')}.`]),
-      ...(keptPaths.length === 0 ? [] : [`Kept: ${keptPaths.join(', ')}.`]),
+      ...(keptPaths.length === 0
+        ? []
+        : [`${uncertain === 0 ? 'Kept' : 'Paths to check'}: ${keptPaths.join(', ')}.`]),
       ...(withheld === 0 ? [] : [`${withheld} path(s) withheld.`]),
     ].join(' ');
     return '\n\n[Host notice · undo. ' + message + ']';

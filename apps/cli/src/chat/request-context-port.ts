@@ -201,10 +201,8 @@ function frameAttribute(value: string): string {
     .replaceAll('>', '&gt;');
 }
 
-function escapeContextDelimiters(body: string, nonce: string): string {
-  return body
-    .replaceAll(`<relavium-context id="${nonce}"`, `&lt;relavium-context id="${nonce}"`)
-    .replaceAll(`</relavium-context:${nonce}>`, `&lt;/relavium-context:${nonce}>`);
+function escapeContextDelimiters(body: string): string {
+  return body.replaceAll(/<(\/?relavium-context)/giu, '&lt;$1');
 }
 
 export function frameRequestContext(
@@ -235,7 +233,7 @@ export function frameRequestContext(
         frameAttribute(scrubSecrets(redactSourceExcerpt(options.includedFrom))) +
         '"';
   const layer = options.layer === undefined ? '' : ' layer="' + options.layer + '"';
-  const safeBody = escapeContextDelimiters(body, nonce);
+  const safeBody = escapeContextDelimiters(body);
   return (
     '\n\n' +
     before +
@@ -439,7 +437,7 @@ function instructionSections(nonce: string, budget: InstructionBudget): RequestC
     },
   );
   if (budget.footer !== undefined) {
-    const text = sectionContent(`\n\n${escapeContextDelimiters(budget.footer, nonce)}\n\n`);
+    const text = sectionContent(`\n\n${escapeContextDelimiters(budget.footer)}\n\n`);
     const summary = sectionContent(
       '\n\n[relavium: ' +
         String(budget.omitted.length) +

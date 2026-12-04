@@ -245,6 +245,23 @@ it.each([false, true])(
   },
 );
 
+it('completes an existing skill at the 80-entry bound including its manifest', async () => {
+  const { work, home, candidate, manifest } = setup();
+  mkdirSync(candidate.destination, { recursive: true });
+  for (let index = 0; index < 77; index += 1)
+    writeFileSync(join(candidate.destination, `helper-${index}.md`), 'Retained helper.');
+
+  const review = prepareSkillImportReview(work, home, candidate);
+  expect(review.existingDestination?.kept).toHaveLength(77);
+  expect(await publishReviewedSkillImports([review], new AbortController().signal)).toEqual([
+    { kind: 'copied', candidate },
+  ]);
+  expect(readFileSync(join(candidate.destination, 'SKILL.md'), 'utf8')).toBe(manifest);
+  expect(readFileSync(join(candidate.destination, 'helper-76.md'), 'utf8')).toBe(
+    'Retained helper.',
+  );
+});
+
 it('leaves an existing conflicting file at its original path', () => {
   const { work, home, candidate } = setup();
   mkdirSync(join(candidate.destination, 'scripts'), { recursive: true });

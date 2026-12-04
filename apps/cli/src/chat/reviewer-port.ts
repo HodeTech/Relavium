@@ -96,7 +96,7 @@ export interface ReviewerPort {
 /** The four closed notices and the start-of-chat one: fixed words, never a command, a verdict's text or anything a model wrote. */
 export const REVIEWER_NOTICES = {
   startOn:
-    "Reviewer is on: a second model may approve a push, a deletion outside the project or a discard you asked for. It reads your last messages and that command through your session's provider, and can be wrong · /permissions",
+    "Reviewer is on: a second model may approve eligible remote changes, deletions outside the project or discarded local work you asked for. It reads your last messages and that command through your session's provider, and can be wrong · /permissions",
   startShadow:
     "Reviewer is in shadow: a second model reads the same stops (your last messages and the command go to your session's provider) and only records what it would do. It approves nothing · /permissions",
   firstApproval:

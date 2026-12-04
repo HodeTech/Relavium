@@ -262,7 +262,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     name: 'enabled',
     label: 'Instructions and rules',
     detail:
-      'Load instruction files and apply matching rules. Project files follow your approval settings.',
+      'Load instruction files, apply matching rules and make skills available. Turning this off also pauses skills. Project files follow your approval settings.',
     kind: 'toggle',
     default: true,
     timing: 'chat',
@@ -283,7 +283,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     name: 'enabled',
     label: 'Skills',
     detail:
-      'Let you browse and open skills. The model can use skills subject to the project’s consent rules.',
+      'Let you browse and open skills when Instructions and rules is on. The model can use skills subject to the project’s consent rules.',
     kind: 'toggle',
     default: SKILL_DEFAULTS.enabled,
     timing: 'chat',
@@ -515,7 +515,7 @@ export function settingEffect(
         : 'New file changes will lose Relavium Undo coverage.';
     case 'reviewer.mode':
       return after === 'on'
-        ? 'In Auto, a second model can approve a push, a deletion outside the project or a discard without asking you. It can be wrong. A review sends your eligible recent typed messages and the command as shown to the session’s model provider.'
+        ? 'In Auto, a second model can approve eligible remote changes, deletions outside the project or discarded local work without asking you. It can be wrong. A review sends your eligible recent typed messages and the command as shown to the session’s model provider.'
         : after === 'shadow'
           ? 'In Auto, the Reviewer records what it would decide and leaves approval to you. A review sends your eligible recent typed messages and the command as shown to the session’s model provider.'
           : undefined;

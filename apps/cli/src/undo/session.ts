@@ -189,13 +189,19 @@ export class ChatUndo {
     const keptPaths = new Set<string>();
     let changed = 0;
     let kept = 0;
+    let uncertain = 0;
     let changedSince = true;
     for (const [id, revert] of ledger.reverts) {
       const done = revert.finished;
-      if (done === undefined || revert.told || done.restored + done.deleted === 0) continue;
+      if (done === undefined || revert.told) continue;
+      const unconfirmed = [...revert.results.values()].filter(
+        (row) => row.result === 'kept' && row.why === 'needs inspection',
+      );
+      if (done.restored + done.deleted + unconfirmed.length === 0) continue;
       ids.push(id);
       changed += done.restored + done.deleted;
-      kept += done.skipped;
+      kept += Math.max(0, done.skipped - unconfirmed.filter((row) => row.step === 0).length);
+      uncertain += unconfirmed.length;
       for (const row of revert.results.values()) {
         if (row.result === 'already_restored') continue;
         const entry = ledger.entries.get(row.n)?.intent;
@@ -206,7 +212,9 @@ export class ChatUndo {
             : (revert.steps.get(`${row.n}:${row.step}`)?.path ?? entry.path);
         if (row.result === 'kept') {
           keptPaths.add(this.displayPath(path));
-          changedSince &&= row.why === 'changed since';
+          if (row.why === 'needs inspection') {
+            if (entry.from !== undefined) keptPaths.add(this.displayPath(entry.from));
+          } else changedSince &&= row.why === 'changed since';
         } else {
           turns.add(entry.u);
           paths.add(this.displayPath(path));
@@ -228,6 +236,7 @@ export class ChatUndo {
         keptPaths: shownKept,
         withheld: paths.size + keptPaths.size - shown.length - shownKept.length,
         changedSince: kept > 0 && changedSince,
+        ...(uncertain === 0 ? {} : { uncertain }),
       },
     };
   }

@@ -312,9 +312,14 @@ export function hasNoteCommand(text: string): boolean {
   const lines = text.split(/\r\n?|\n/u);
   if (addedInstructionCommand(lines, new Set(lines.keys()))) return true;
   if (/`{3,}|~{3,}/u.test(text)) return true;
+  if (lines.some((line) => startsWithNoteCommand(openingMarkdown(line)))) return true;
   for (const [, code] of text.matchAll(/`([^`\r\n]*)`/gu)) {
-    const first = code?.trim().split(/\s/u, 1)[0]?.toLowerCase();
-    if (first !== undefined && NOTES_COMMAND_WORDS.has(first)) return true;
+    if (code !== undefined && startsWithNoteCommand(code.toLowerCase())) return true;
   }
   return false;
+}
+
+function startsWithNoteCommand(text: string): boolean {
+  const first = text.trimStart().split(/\s/u, 1)[0];
+  return first !== undefined && NOTES_COMMAND_WORDS.has(first);
 }

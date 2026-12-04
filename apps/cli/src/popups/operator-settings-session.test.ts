@@ -322,6 +322,26 @@ describe('operator Settings', () => {
     expect(test.stored()?.preferences?.max_turns).toBeUndefined();
   });
 
+  it('shows why a saved Skills preference is paused when instructions are off', () => {
+    const configPath = join(home, 'config.toml');
+    writeFileSync(configPath, '[instructions]\nenabled = false\n[skills]\nenabled = true\n');
+    const test = rig('context', { configPath });
+    const { content } = test.step().state;
+    if (content.kind !== 'list') throw new Error('Expected context settings.');
+    expect(content.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          label: 'Skills',
+          detail: 'Paused · instructions off',
+          effectDetails: expect.arrayContaining([
+            'Skills is set to On. Turn on Instructions and rules to use it.',
+          ]),
+        }),
+      ]),
+    );
+    expect(test.stored()?.skills?.enabled).toBe(true);
+  });
+
   it('shows the project compaction threshold and saves the operator fallback as a fraction', () => {
     const file = join(cwd, '.relavium', 'project.toml');
     mkdirSync(join(cwd, '.relavium'));

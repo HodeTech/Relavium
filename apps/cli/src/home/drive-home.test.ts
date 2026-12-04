@@ -490,9 +490,11 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       let available = true;
       const configPath = join(testHomeDir, 'config.toml');
       const setCacheMode = (mode: 'auto' | 'off') =>
-        writeFileSync(configPath, '[preferences]\nprompt_cache = "' + mode + '"\n', {
-          mode: 0o600,
-        });
+        writeFileSync(
+          configPath,
+          `[preferences]\nprompt_cache = "${mode}"\nnode_test_confinement = ${String(mode === 'auto')}\n`,
+          { mode: 0o600 },
+        );
       setCacheMode(inline ? 'auto' : 'off');
       const { deps } = makeDeps(
         (value) => {
@@ -583,6 +585,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
         'PRIVATE_CANONICAL',
       );
       expect(build.mock.calls[0]?.[0].record.context.workingDir).toBe(realpathSync.native(cwd));
+      expect(build.mock.calls[0]?.[0].chat.nodeTestConfinement).toBe(!inline);
       expect(build.mock.calls[0]?.[0].requestContext).toBe('chat');
       expect(requests).toHaveLength(2);
       expect(requests[0]?.cache).toEqual(inline ? { enabled: true } : undefined);
@@ -1713,16 +1716,18 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     const configFile = join(cwd, 'coupling-config.toml');
     writeFileSync(
       configFile,
-      '[preferences]\ndefault_model = "gpt-4o"\ndefault_provider = "openai"\n',
+      '[preferences]\ndefault_model = "gpt-4o"\ndefault_provider = "openai"\nnode_test_confinement = false\n',
     );
     let captured: RootAppProps | undefined;
     const builtModels: Array<string | undefined> = [];
     const builtProviders: Array<string | undefined> = [];
+    const builtConfinement: Array<boolean | undefined> = [];
     const { deps } = makeDeps((p) => (captured = p), {
       global: { ...global, configPath: configFile },
       buildSession: (args) => {
         builtModels.push(args.chat.defaultModel);
         builtProviders.push(args.chat.defaultProvider);
+        builtConfinement.push(args.chat.nodeTestConfinement);
         return buildChatSession(args);
       },
     });
@@ -1731,7 +1736,10 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     if (props === undefined) throw new Error('the injected render was never invoked');
 
     // The user edits the global config mid-session: a new model of another family, no provider line.
-    writeFileSync(configFile, '[preferences]\ndefault_model = "claude-sonnet-4-6"\n');
+    writeFileSync(
+      configFile,
+      '[preferences]\ndefault_model = "claude-sonnet-4-6"\nnode_test_confinement = true\n',
+    );
 
     type(props, 'hello');
     props.controller.handleKey('', ENTER); // submit ⇒ startChat ⇒ buildSession
@@ -1741,6 +1749,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     // THE FIX: the provider is NOT the stale startup 'openai' — it is undefined (⇒ inferred to anthropic), coupled
     // to the same read that supplied the model. Before M5 this was 'openai' and the turn 404'd.
     expect(builtProviders.at(-1)).toBeUndefined();
+    expect(builtConfinement.at(-1)).toBe(true);
 
     props.controller.handleKey('c', CTRL_C);
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)

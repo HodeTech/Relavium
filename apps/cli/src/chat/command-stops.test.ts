@@ -669,10 +669,10 @@ describe.skipIf(!posix)('wrappers and launchers: the stop is the innermost comma
     ]);
   });
 
-  it('reads up to four levels, and the outer program only past them', () => {
+  it('stops when a wrapper exceeds the four-level reading budget', () => {
     check([
       ['env env env env npm publish', 'remote'],
-      ['env env env env env npm publish', undefined],
+      ['env env env env env npm publish', 'outside'],
     ]);
   });
 
@@ -723,7 +723,7 @@ describe.skipIf(!posix)('find -exec reads the command against what find matches'
       ['find src -execdir rm {} +', undefined],
       ['find . -mindepth 1 -exec rm -rf {} +', undefined],
       ['find . -type f -exec rm {} +', undefined],
-      ['find /work/proj -name proj -exec rm -rf {} +', undefined],
+      ['find /work/proj -name unrelated -exec rm -rf {} +', undefined],
       ['find /etc -exec echo {} ;', undefined],
       ['find /etc -name x -exec grep y {} ;', undefined],
       ['find . -name x -exec echo {} ; -exec rm {} ;', undefined],
@@ -764,6 +764,11 @@ describe.skipIf(!posix)('find -exec reads the command against what find matches'
       ['find . -mtime +7 -exec rm -rf {} +', 'outside'],
       ['find . -mindepth 0 -exec rm -rf {} +', 'outside'],
       ['find . -name x -o -exec rm -rf {} +', 'outside'],
+      ['find /work/proj -name proj -exec rm -rf {} +', 'outside'],
+      ['find /work/proj -iname PROJ -exec rm -rf {} +', 'outside'],
+      ['find /work/proj -path /work/proj -exec rm -rf {} +', 'outside'],
+      ['find /work/proj -name p* -exec rm -rf {} +', 'outside'],
+      ['find ./ -name . -exec rm -rf {} +', 'outside'],
       ['find . -exec echo {} ; -exec rm {} ;', 'outside'],
       ['find . -maxdepth 1 -exec mv {} /work/proj/x ;', 'outside'],
     ]);

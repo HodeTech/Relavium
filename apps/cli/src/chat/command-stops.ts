@@ -1259,35 +1259,46 @@ class ReadingTooLarge extends Error {}
 const FIND_EXEC = names(['-exec', '-execdir', '-ok', '-okdir']);
 /** The forms that run the command in the directory of the file they matched, not in the directory `find` was started in. */
 const FIND_EXEC_IN_DIRECTORY = names(['-execdir', '-okdir']);
-/** The primaries that match a file by its name or path: a start point such as `.` or the project's own directory is not matched by a pattern for something else. */
-const FIND_NAME_TESTS = names([
-  '-name',
-  '-iname',
-  '-path',
-  '-ipath',
-  '-wholename',
-  '-iwholename',
-  '-regex',
-  '-iregex',
-  '-lname',
-  '-ilname',
-]);
+const FIND_LITERAL = /^[A-Za-z0-9._/-]+$/u;
 /** The words that make an expression too involved to say what it leaves out. */
 const FIND_COMBINATORS = names(['-o', '-or', ',', '(', '\\(', '!', '-not']);
 
 /**
- * Whether the expression before an `-exec` can leave the start point itself out of what the command runs on. Only a name test, a `-mindepth` of
- * 1 or more, or a `-type` that is not `d` does so; any other expression (`-maxdepth`, `-mtime`, none) matches the start point, and an expression
- * with `-o`, `!` or a group is not reasoned about.
+ * Exclude a directory start point only when a known conjunct makes a match
+ * impossible. Unknown primaries can take values, so their arguments cannot
+ * be read as filters. Keep patterns with glob or locale-dependent syntax.
  */
-function expressionSkipsStartPoint(expression: readonly string[]): boolean {
+function expressionSkipsStartPoint(expression: readonly string[], point: string): boolean {
   if (expression.some((word) => FIND_COMBINATORS.has(word))) return false;
-  return expression.some((word, index) => {
-    if (FIND_NAME_TESTS.has(word)) return true;
-    if (word === '-mindepth') return Number(expression[index + 1]) >= 1;
-    if (word === '-type') return !(expression[index + 1] ?? '').includes('d');
-    return false;
-  });
+  for (let index = 0; index < expression.length; index += 2) {
+    const primary = expression[index];
+    const value = expression[index + 1];
+    if (value === undefined) return false;
+    switch (primary) {
+      case '-mindepth':
+        if (/^[0-9]+$/u.test(value) && Number(value) >= 1) return true;
+        break;
+      case '-type':
+        if (value === 'f' && (point === '.' || point === '..' || point.endsWith('/'))) return true;
+        break;
+      case '-name':
+      case '-iname': {
+        const name = baseName(point) ?? (point === '.' || point === '..' ? point : undefined);
+        if (name !== undefined && FIND_LITERAL.test(name) && FIND_LITERAL.test(value)) {
+          const equal =
+            primary === '-name' ? name === value : name.toLowerCase() === value.toLowerCase();
+          if (!equal) return true;
+        }
+        break;
+      }
+      case '-maxdepth':
+      case '-mtime':
+        break;
+      default:
+        return false;
+    }
+  }
+  return false;
 }
 
 /** One command a wrapper, a launcher or a `find` runs, and the directories it is moved to first (beyond those of the wrapper's own options). */
@@ -1300,7 +1311,9 @@ const plain = (argv: readonly string[]): Inner => ({ argv, chdirs: [] });
 
 /** The last path component of `path`, or `undefined` for `.`, `..`, a root or nothing (`find` then runs in the start point itself). */
 function baseName(path: string): string | undefined {
-  const trimmed = path.replace(/\/+$/u, '');
+  let end = path.length;
+  while (end > 0 && path[end - 1] === '/') end -= 1;
+  const trimmed = path.slice(0, end);
   const name = trimmed.slice(trimmed.lastIndexOf('/') + 1);
   return name === '' || name === '.' || name === '..' ? undefined : name;
 }
@@ -1320,15 +1333,16 @@ function findExecCommands(
   command: readonly string[],
   points: readonly string[],
   budget: { chars: number },
-  options: { readonly inDirectory: boolean; readonly startPoint: boolean },
+  options: { readonly inDirectory: boolean; readonly expression: readonly string[] },
 ): readonly Inner[] {
   // Run where `find` was started, a command that names no match is the same for every one of them.
   if (!options.inDirectory && !command.some((word) => word.includes('{}'))) return [plain(command)];
   const variants: { readonly replacement: string; readonly chdirs: readonly string[] }[] = [];
   for (const point of points) {
+    if (variants.length >= MAX_COMMANDS) throw new ReadingTooLarge();
     const child = options.inDirectory ? './_' : point.endsWith('/') ? `${point}_` : `${point}/_`;
     variants.push({ replacement: child, chdirs: options.inDirectory ? [point] : [] });
-    if (!options.startPoint) continue;
+    if (expressionSkipsStartPoint(options.expression, point)) continue;
     if (options.inDirectory) {
       const name = baseName(point);
       variants.push(
@@ -1375,7 +1389,7 @@ function innerCommands(argv: readonly string[]): readonly Inner[] {
         inner.push(
           ...findExecCommands(args.slice(index + 1, end), points, budget, {
             inDirectory: FIND_EXEC_IN_DIRECTORY.has(primary),
-            startPoint: !expressionSkipsStartPoint(args.slice(expression, index)),
+            expression: args.slice(expression, index),
           }),
         );
       // More commands than are ever read: no need to build the rest.
@@ -1465,7 +1479,6 @@ function readCommands(argv: readonly string[]): CommandReading {
       return;
     }
     out.push({ argv: command, chdirs });
-    if (depth >= MAX_DEPTH) return;
     const program = stopProgramName(command[0] ?? '');
     let inners: readonly Inner[];
     try {
@@ -1473,6 +1486,10 @@ function readCommands(argv: readonly string[]): CommandReading {
     } catch (error) {
       if (!(error instanceof ReadingTooLarge)) throw error;
       truncated = true;
+      return;
+    }
+    if (depth >= MAX_DEPTH) {
+      truncated ||= inners.length > 0;
       return;
     }
     for (const inner of inners) {
@@ -1487,8 +1504,7 @@ function readCommands(argv: readonly string[]): CommandReading {
 /**
  * Every command a line runs: the line itself, and each command inside a wrapper or launcher, up to four levels. The assignments before a
  * program are dropped. At most {@link MAX_COMMANDS} are read, so a hostile `find -exec` cannot make the check unbounded; a line that has
- * more is a stop (see {@link commandStop}), and a wrapper nested deeper than four levels is read by its outer program only, as the
- * reference says.
+ * more is a stop (see {@link commandStop}), as is a wrapper with a readable command beyond four levels.
  */
 export function collectCommands(argv: readonly string[]): readonly (readonly string[])[] {
   return readCommands(argv).layers.map((layer) => layer.argv);
@@ -1561,20 +1577,24 @@ function layerStops(command: readonly string[], facts: StopFacts): ReadonlySet<C
 function layerFacts(
   layer: Layer,
   facts: StopFacts,
-): { readonly facts: StopFacts; readonly moved: boolean } {
+): { readonly facts: StopFacts; readonly literalCwd: string; readonly moved: boolean } {
   let cwd = facts.cwd === '' ? facts.workRoot : facts.cwd;
+  let literalCwd = cwd;
   let moved = false;
   for (const value of layer.chdirs) {
     if (outsideProject(value, { ...facts, cwd }, false)) moved = true;
     cwd = resolve(cwd, value);
+    literalCwd = isAbsolute(value) ? value : `${literalCwd}${sep}${value}`;
   }
-  return { facts: layer.chdirs.length === 0 ? facts : { ...facts, cwd }, moved };
+  return { facts: layer.chdirs.length === 0 ? facts : { ...facts, cwd }, literalCwd, moved };
 }
 
 /** One command a line runs, with the facts it is read against and the hard stops it names (a directory move out of the project counts as `outside`). */
 export interface StopLayer {
   readonly argv: readonly string[];
   readonly facts: StopFacts;
+  /** The route from the prepared cwd, retaining parent components after links. */
+  readonly literalCwd: string;
   readonly stops: ReadonlySet<CommandStop>;
   /** A wrapper moved this command to another directory (`env -C DIR cmd`), so its operands resolve against it. */
   readonly moved: boolean;
@@ -1595,7 +1615,7 @@ export function readStopLayers(
       const read = layerFacts(layer, facts);
       const stops = new Set(layerStops(layer.argv, read.facts));
       if (read.moved) stops.add('outside');
-      return { argv: layer.argv, facts: read.facts, stops, moved: read.moved };
+      return { ...read, argv: layer.argv, stops };
     }),
   };
 }

@@ -360,6 +360,7 @@ export function chatDriverPreferenceFields(chat: ResolvedChatConfig) {
     autoCompact: chat.autoCompact,
     compactThreshold: chat.compactThreshold,
     commandTimeoutSeconds: chat.commandTimeoutSeconds,
+    nodeTestConfinement: chat.nodeTestConfinement,
   };
 }
 
