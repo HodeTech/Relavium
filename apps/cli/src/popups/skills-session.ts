@@ -162,6 +162,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
     | undefined;
   let copiedNotice: string | undefined;
   let copyAbort: AbortController | undefined;
+  let disposed = false;
   const imports = skills.imports;
 
   const status = (entry: SkillPopupRow) =>
@@ -438,17 +439,41 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
     copiedNotice = undefined;
     context.goToStep(LIST);
     if (notice === undefined) return;
-    work(context, async () => {
-      try {
-        await imports?.refresh?.(() => context.close(notice));
-        if (context.signal.aborted) return;
-        inventory = await skills.read();
-        render(context);
-      } catch {
-        if (!context.signal.aborted)
-          context.notify(`${notice}. Reopen the chat to refresh the catalog.`);
-      }
-    });
+    const refreshFailed = () => {
+      working = false;
+      context.notify(`${notice}. Reopen the chat to refresh the catalog.`);
+    };
+    working = true;
+    startPopupWork(
+      workOwner,
+      async () => {
+        try {
+          await macrotask();
+          if (disposed) return;
+          await imports?.refresh?.(() => context.close(notice));
+          if (context.signal.aborted) return;
+          inventory = await skills.read();
+          render(context);
+        } finally {
+          working = false;
+        }
+      },
+      refreshFailed,
+    );
+  }
+
+  function refreshClosedImport(): void {
+    copiedNotice = undefined;
+    const refresh = imports?.refresh;
+    if (refresh === undefined || disposed) return;
+    startPopupWork(
+      workOwner,
+      async () => {
+        await macrotask();
+        if (!disposed) await refresh(() => {});
+      },
+      () => {},
+    );
   }
 
   function copySkills(context: PopupContext): void {
@@ -471,7 +496,10 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           return;
         }
         const outcomes = await imports.publish(plan.ready, signal);
-        if (context.signal.aborted) return;
+        if (context.signal.aborted) {
+          if (outcomes.some(({ kind }) => kind === 'copied')) refreshClosedImport();
+          return;
+        }
         if (abort.signal.aborted && outcomes.length === 0) {
           context.notify('Copy cancelled.');
           return;
@@ -604,6 +632,10 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           copyAbort?.abort();
         }
         if (from === IMPORT_RESULT) finishImport(context);
+      },
+      closed: (reason) => {
+        disposed = reason === 'dispose';
+        if (copiedNotice !== undefined) refreshClosedImport();
       },
     },
   );
