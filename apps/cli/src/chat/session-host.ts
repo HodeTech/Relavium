@@ -353,6 +353,7 @@ export interface SessionUsageWriter {
 
 export interface BuiltChatSession {
   readonly confinement?: SessionConfinement;
+  readonly projectConfinementObservation?: ProjectConfinementObservation;
   readonly verifyScripts?: readonly string[];
   readonly attentionBell?: boolean;
   /** The operator's `[reviewer]` settings (ADR-0158), absent in a test that builds none (the reviewer is then off). */
@@ -515,13 +516,6 @@ type SessionRuntimeOptions = Pick<
   | 'resolvePrice'
 >;
 
-// A reseat carries its request context to the replacement host. Preserve the prior
-// observation without carrying the old host's grants, mount or native resources.
-const projectConfinementObservations = new WeakMap<
-  ChatRequestContext,
-  ProjectConfinementObservation
->();
-
 /**
  * Build the per-session platform-capability runtime — a fresh `RunEventBus` (the sink attaches the sessionId,
  * the bus stamps the per-session sequenceNumber, the handle scopes its stream to it; ADR-0036
@@ -539,6 +533,7 @@ function buildSessionRuntime(
     readonly binding: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain'>;
     readonly requestContextState?: ChatRequestContext;
     readonly retainedUndo?: ChatUndo;
+    readonly retainedProjectConfinement?: ProjectConfinementObservation;
     readonly openingFromDisk?: boolean;
   },
   sessionId: string,
@@ -550,6 +545,7 @@ function buildSessionRuntime(
   attachUsageWriter: (writer: SessionUsageWriter) => void;
   whenHostSafeToClose: () => Promise<void>;
   confinement: SessionConfinement | undefined;
+  projectConfinementObservation: ProjectConfinementObservation | undefined;
   bus: RunEventBus;
   deps: SessionDeps;
   emit: SessionEventSink;
@@ -682,28 +678,11 @@ function buildSessionRuntime(
       tier: 'sandboxed',
       readOnly: false,
     }));
-  let contextBuildFault = false;
-  let requestContextState: ChatRequestContext | undefined;
-  if (opts.requestContext === 'chat' && !memoryless) {
-    try {
-      requestContextState =
-        opts.requestContextState?.fork() ??
-        createChatRequestContext(context.workingDir, opts.now, opts.operatorHomeDir);
-    } catch {
-      contextBuildFault = true;
-    }
-  }
-  const previousObservation =
-    opts.requestContextState === undefined
-      ? undefined
-      : projectConfinementObservations.get(opts.requestContextState);
+  const previousObservation = opts.retainedProjectConfinement;
   const projectObservation =
     previousObservation?.sessionId === sessionId && previousObservation.root === context.workingDir
       ? previousObservation
       : { root: context.workingDir, sessionId, granted: false };
-  if (requestContextState !== undefined)
-    projectConfinementObservations.set(requestContextState, projectObservation);
-
   const confinement =
     opts.oneShot === true ||
     opts.requestContext !== 'chat' ||
@@ -935,6 +914,17 @@ function buildSessionRuntime(
   // The session event sink (1.W): a draft → bus → stamped sequenceNumber/timestamp. Hoisted so a SURFACE
   // event (the in-REPL `/export`'s `session:exported`, 2.Q) can ride the same monotonic per-session counter.
   const emit = createSessionEventSink(bus, sessionId);
+  let contextBuildFault = false;
+  let requestContextState: ChatRequestContext | undefined;
+  if (opts.requestContext === 'chat' && !memoryless) {
+    try {
+      requestContextState =
+        opts.requestContextState?.fork() ??
+        createChatRequestContext(context.workingDir, opts.now, opts.operatorHomeDir);
+    } catch {
+      contextBuildFault = true;
+    }
+  }
   const notes =
     opts.oneShot === true || opts.requestContext !== 'chat' || opts.notesConfig === undefined
       ? undefined
@@ -1535,6 +1525,8 @@ function buildSessionRuntime(
       if (failure !== undefined) throw failure;
     },
     confinement,
+    projectConfinementObservation:
+      confinement?.currentProject === undefined ? undefined : projectObservation,
     bus,
     deps,
     emit,
@@ -1817,6 +1809,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       attachDurabilityProbe,
       attachEffectJournal,
       attachEffectTurnAllocator,
+      projectConfinementObservation,
       requestContextState,
       notes,
       undo,
@@ -1883,6 +1876,7 @@ export async function buildChatSession(opts: BuildChatSessionOptions): Promise<B
       sessionId,
       agent,
       ...(requestContextState === undefined ? {} : { requestContextState }),
+      ...(projectConfinementObservation === undefined ? {} : { projectConfinementObservation }),
       ...(notes === undefined ? {} : { notes }),
       ...(undo === undefined ? {} : { undo }),
       ...(skills === undefined ? {} : { skills }),
@@ -2113,6 +2107,7 @@ export interface BuildResumedChatSessionOptions extends Pick<
 > {
   readonly requestContextState?: ChatRequestContext;
   readonly retainedUndo?: ChatUndo;
+  readonly retainedProjectConfinement?: ProjectConfinementObservation;
   /** The resolved `[chat]` block (turn cap, cost cap) — applied to the resumed session's deps. */
   readonly chat: ResolvedChatConfig;
   readonly maxTokensEstimate?: number;
@@ -2269,6 +2264,7 @@ export async function buildResumedChatSession(
       attachDurabilityProbe,
       attachEffectJournal,
       attachEffectTurnAllocator,
+      projectConfinementObservation,
       requestContextState,
       notes,
       undo,
@@ -2337,6 +2333,7 @@ export async function buildResumedChatSession(
       sessionId: record.id,
       agent,
       ...(requestContextState === undefined ? {} : { requestContextState }),
+      ...(projectConfinementObservation === undefined ? {} : { projectConfinementObservation }),
       ...(notes === undefined ? {} : { notes }),
       ...(undo === undefined ? {} : { undo }),
       ...(skills === undefined ? {} : { skills }),

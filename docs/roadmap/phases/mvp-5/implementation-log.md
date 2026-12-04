@@ -3721,11 +3721,15 @@ identity, cross-process dispatch admission, runtime ancestor verification,
 credential-path matching and independent cleanup custody. Replacing the
 source directory refused both a stale confirmation and a later publication,
 and the private view was released. The grant observation remains attached
-to the chat across model reseats. In the normal Relavium checkout, the in-process tests in
+to the chat across model reseats, including memoryless chats. The second
+review verified the strict protected-operand route and added operator
+recovery for a replaced checkout and withdrawal after runtime removal.
+In the normal Relavium checkout, the in-process tests in
 `tools/usage-coverage-controls/outcome.test.mjs` passed on the first and
-three repeated commands. Readiness took 10 ms. Initial preparation took
-3,988 ms. Repeated preparation took 1,076–1,099 ms. Total dispatch took
-4,496 ms initially and 1,578–1,642 ms on repeated commands. These are
-absolute local measurements from four candidate commands. They exceed
+three repeated commands in each of two local observations. Readiness
+took 8–10 ms. Initial preparation took 3,988–4,525 ms. Repeated
+preparation took 1,076–1,197 ms. Total dispatch took 4,496–5,074 ms
+initially and 1,578–1,721 ms on repeated commands. The preparation figures
+measure the additional work inside the confinement launch path. They exceed
 the existing warm startup budget before the rest of the acceptance matrix.
 The accepted rollout in ADR-0184 applies to its managed checkout entries.

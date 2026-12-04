@@ -1,3 +1,4 @@
+import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import { homedir } from 'node:os';
 import type { NotesExportAttention } from '../notes/notices.js';
 import type { SubmittedNoteSource } from '../notes/quote-sources.js';
@@ -4089,6 +4090,7 @@ async function buildReseatWiring(
   carriedTranscript: readonly TranscriptEntry[],
   contextState: ChatRequestContext | undefined,
   retainedUndo: ChatUndo | undefined,
+  retainedProjectConfinement: ProjectConfinementObservation | undefined,
   host?: SessionHostOwner,
 ): Promise<ReplWiring> {
   let start = deps.startingModes.resolve(deps.global.cwd);
@@ -4134,6 +4136,7 @@ async function buildReseatWiring(
       ),
       ...(contextState === undefined ? {} : { requestContextState: contextState }),
       ...(retainedUndo === undefined ? {} : { retainedUndo }),
+      ...(retainedProjectConfinement === undefined ? {} : { retainedProjectConfinement }),
       onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
       ...(deps.global.json
         ? {}
@@ -4312,6 +4315,7 @@ function createReseatRebuild(params: {
   carriedTranscript: readonly TranscriptEntry[],
   contextState?: ChatRequestContext,
   retainedUndo?: ChatUndo,
+  retainedProjectConfinement?: ProjectConfinementObservation,
 ) => Promise<ReplWiring> {
   const wiringDeps: ReseatWiringDeps = {
     instructionFlags: params.instructionFlags,
@@ -4343,7 +4347,14 @@ function createReseatRebuild(params: {
     onEffectAttention: params.onEffectAttention,
     onUnpriced: (note) => emitLiveNotice(params.io, note),
   };
-  return (oldSessionId, target, carriedTranscript, contextState, retainedUndo) =>
+  return (
+    oldSessionId,
+    target,
+    carriedTranscript,
+    contextState,
+    retainedUndo,
+    retainedProjectConfinement,
+  ) =>
     params.ownership === undefined
       ? buildReseatWiring(
           wiringDeps,
@@ -4352,6 +4363,7 @@ function createReseatRebuild(params: {
           carriedTranscript,
           contextState,
           retainedUndo,
+          retainedProjectConfinement,
         )
       : params.ownership.hosts.construct((host) =>
           buildReseatWiring(
@@ -4361,6 +4373,7 @@ function createReseatRebuild(params: {
             carriedTranscript,
             contextState,
             retainedUndo,
+            retainedProjectConfinement,
             host,
           ),
         );
@@ -4799,6 +4812,7 @@ function resolveSwapRebuild(
         carriedTranscript: readonly TranscriptEntry[],
         contextState?: ChatRequestContext,
         retainedUndo?: ChatUndo,
+        retainedProjectConfinement?: ProjectConfinementObservation,
       ) => Promise<ReplWiring>)
     | undefined,
   /** The OUTGOING store's rendered transcript (2.6.C / F1). Only a RESEAT carries it: it continues the same
@@ -4807,11 +4821,20 @@ function resolveSwapRebuild(
   carriedTranscript: readonly TranscriptEntry[],
   contextState: ChatRequestContext | undefined,
   retainedUndo: ChatUndo | undefined,
+  retainedProjectConfinement: ProjectConfinementObservation | undefined,
 ): (() => Promise<ReplWiring>) | undefined {
   if (outcome.kind === 'clear' && rebuild !== undefined) return () => rebuild(binding);
   if (outcome.kind === 'reseat' && reseatRebuild !== undefined && outcome.target !== undefined) {
     const target = outcome.target;
-    return () => reseatRebuild(oldSessionId, target, carriedTranscript, contextState, retainedUndo);
+    return () =>
+      reseatRebuild(
+        oldSessionId,
+        target,
+        carriedTranscript,
+        contextState,
+        retainedUndo,
+        retainedProjectConfinement,
+      );
   }
   return undefined;
 }
@@ -4983,6 +5006,7 @@ export async function runReplLoop(
     carriedTranscript: readonly TranscriptEntry[],
     contextState?: ChatRequestContext,
     retainedUndo?: ChatUndo,
+    retainedProjectConfinement?: ProjectConfinementObservation,
   ) => Promise<ReplWiring>,
 ): Promise<ExitCode> {
   // The SHARED db handle — the same across every swap (a fresh / reseated session reuses it), closed ONCE below.
@@ -5235,6 +5259,7 @@ export async function runReplLoop(
               current.store.getSnapshot().state.transcript,
               current.built.requestContextState,
               current.built.undo,
+              current.built.projectConfinementObservation,
             );
             if (next === undefined) {
               await current.built.undo?.abandonReseat();

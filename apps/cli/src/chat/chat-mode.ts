@@ -885,6 +885,24 @@ async function askAboutCommand(
   const cwd = request.preparedCommand?.cwd ?? deps.commandCwd ?? deps.commandProject.workRoot;
   const instructionPath = deps.instructionFloor?.namesCommand(argv, cwd, signal) === true;
   let actsOnItsOwn = actsAlone(trace, deps);
+  const projectNode = argv[0] === 'node' && inProcessNodeTestMajor(argv.slice(1)) !== undefined;
+  if (
+    actsOnItsOwn &&
+    !savedResult &&
+    projectNode &&
+    (instructionPath || classification.protectedPath || classification.stop !== undefined) &&
+    (await deps.confinement?.requiresCurrentProjectConfinement?.()) === true
+  ) {
+    throwIfAborted(signal);
+    deps.notify?.(
+      'Command stopped before launch. An operand is outside the admitted project view.',
+    );
+    return {
+      outcome: 'reject',
+      denialClass: 'mode',
+      reason: 'Current-project confinement is required.',
+    };
+  }
   if (
     actsOnItsOwn &&
     !instructionPath &&
@@ -1066,7 +1084,19 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       request.preparedCommand !== undefined &&
       live?.preview.kind !== 'saved-result'
     ) {
-      decision = { ...decision, commandDisposition: { kind: 'release' } };
+      const project =
+        trace.mode === 'auto' &&
+        argv?.[0] === 'node' &&
+        inProcessNodeTestMajor(argv.slice(1)) !== undefined
+          ? deps.confinement.currentProject
+          : undefined;
+      decision = {
+        ...decision,
+        commandDisposition: {
+          kind: 'release',
+          ...(project === undefined ? {} : { enterRelease: project.enterUnconfined }),
+        },
+      };
     }
     if (decision.outcome === 'approve' && request.action === 'fs_write') {
       const noteWrite = () => {

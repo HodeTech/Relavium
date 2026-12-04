@@ -100,6 +100,7 @@ import {
 } from './operator-protected-paths.js';
 import {
   ConfinementToolchainUnavailableError,
+  CurrentProjectConfinementRefusal,
   LinuxToolchainUnavailableError,
   LinuxWorkspaceUnavailableError,
   supportsNodeTestMajor,
@@ -1450,14 +1451,12 @@ export function createSessionConfinement(
     current?: CurrentLaunch,
   ): Promise<ConfinedLaunch> {
     const refuse = (cause?: unknown) =>
-      new ConfinementToolchainUnavailableError(
-        current === undefined
-          ? 'The managed macOS command could not be verified.'
-          : 'The current project view or its Node launch could not be verified.',
-        {
-          cause,
-        },
-      );
+      current === undefined
+        ? new ConfinementToolchainUnavailableError(
+            'The managed macOS command could not be verified.',
+            { cause },
+          )
+        : new CurrentProjectConfinementRefusal('inputs', { cause });
     const selected = current?.executable ?? command.canonicalExecutable ?? command.executable;
     const isNode =
       basename(selected) === 'node' &&
@@ -1538,7 +1537,14 @@ export function createSessionConfinement(
       recheck();
       const paths = JSON.stringify([blocked, instructionSuffixes]);
       const checkGrant = () => {
-        if (current !== undefined && live?.grant().revision !== current.revision) throw refuse();
+        if (current !== undefined) {
+          try {
+            if (live?.grant().revision === current.revision) return;
+          } catch (cause) {
+            throw new CurrentProjectConfinementRefusal('grant', { cause });
+          }
+          throw new CurrentProjectConfinementRefusal('grant');
+        }
       };
       checkGrant();
       if (managedView !== undefined) {
@@ -1634,7 +1640,13 @@ export function createSessionConfinement(
           if (!info.isFile() && !info.isDirectory()) throw refuse();
         }
       }
-      const receipt = await view.prepareLaunch(relativeCwd, executable, isNode, deadline);
+      const receipt = await view
+        .prepareLaunch(relativeCwd, executable, isNode, deadline)
+        .catch((cause: unknown) => {
+          if (current !== undefined)
+            throw new CurrentProjectConfinementRefusal('runtime', { cause });
+          throw cause;
+        });
       const profileNames = blocked.map((_, index) => `PROTECTED_${index}`);
       const protectedRules = profileNames.map((name) => `(subpath (param "${name}"))`).join(' ');
       const traversals = new Set<string>();
@@ -2311,14 +2323,18 @@ export function createSessionConfinement(
   }
 
   function peek(): ConfinementState | undefined {
-    if (state?.kind === 'active' && state.currentProject === true) {
+    if (state === undefined) return undefined;
+    let result = state;
+    if (result.kind === 'active' && failedBackends.has(result.mechanism))
+      result = unavailable('start-failed');
+    if (result.kind === 'active' && result.currentProject === true) {
       const current = live?.status();
       if (current?.kind !== 'granted' || current.revision !== currentProfile?.revision)
-        return unavailable('current-project-grant-changed');
+        result = unavailable('current-project-grant-changed');
     }
-    return state?.kind === 'active' && failedBackends.has(state.mechanism)
-      ? unavailable('start-failed')
-      : state;
+    return live?.requiresConfinement() === true
+      ? { ...result, currentProjectRequired: true }
+      : result;
   }
 
   function detectShared(): Promise<ConfinementState> {
@@ -2343,7 +2359,10 @@ export function createSessionConfinement(
     if (previous !== undefined) return Promise.resolve(previous);
     if (detection !== undefined) return detection;
     const platform = unavailablePlatform(candidateMechanisms);
-    if (platform !== undefined) return Promise.resolve((state = unavailable(platform)));
+    if (platform !== undefined) {
+      state = unavailable(platform);
+      return Promise.resolve(peek() ?? state);
+    }
     // A managed cold probe includes the opened APFS view and its native launch
     // lease. Ordinary platform detection keeps its existing budget.
     const budgetMs = options.managedMacos === undefined ? 3_000 : 8_000;
@@ -2356,7 +2375,10 @@ export function createSessionConfinement(
         timer.unref();
       }),
     ])
-      .then((value) => (state ??= value))
+      .then((value) => {
+        state ??= value;
+        return peek() ?? state;
+      })
       .finally(() => clearTimeout(timer));
     return detection;
   }
@@ -2483,13 +2505,9 @@ export function createSessionConfinement(
             live === undefined ||
             live.grant().revision !== current.revision
           )
-            throw new ConfinementToolchainUnavailableError(
-              'The project grant changed before launch.',
-            );
+            throw new CurrentProjectConfinementRefusal('grant');
           if (managedBusy || currentVolumeOpening !== undefined)
-            throw new ConfinementToolchainUnavailableError(
-              'The private project view is already in use.',
-            );
+            throw new CurrentProjectConfinementRefusal('busy');
           if (currentVolume === undefined) {
             const controller = new AbortController();
             const stop = () => controller.abort();
@@ -2497,16 +2515,16 @@ export function createSessionConfinement(
             if (signal?.aborted) stop();
             currentVolumeOpening = live.attach(native, controller.signal);
             try {
-              currentVolume = await currentVolumeOpening;
+              currentVolume = await currentVolumeOpening.catch((cause: unknown) => {
+                throw new CurrentProjectConfinementRefusal('storage', { cause });
+              });
             } finally {
               currentVolumeOpening = undefined;
               signal?.removeEventListener('abort', stop);
             }
           }
           if (closed || peek()?.kind !== 'active')
-            throw new ConfinementToolchainUnavailableError(
-              'The project grant changed before launch.',
-            );
+            throw new CurrentProjectConfinementRefusal('grant');
           return await prepareManagedLaunch(
             backend,
             workspace,

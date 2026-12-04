@@ -1,3 +1,4 @@
+import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import { createSessionConfinement } from '../engine/tool-host/confinement/provider.js';
 import type { NotesExportAttention } from '../notes/notices.js';
 import { ChatNotes } from '../notes/port.js';
@@ -1330,6 +1331,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ? {}
             : { requestContextState: built.requestContextState }),
           ...(built.undo === undefined ? {} : { undo: built.undo }),
+          ...(built.projectConfinementObservation === undefined
+            ? {}
+            : { projectConfinementObservation: built.projectConfinementObservation }),
           provider: built.agent.provider,
           teardown,
           onActivated: (isActive: () => boolean) => {
@@ -1652,6 +1656,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       restoreSignal?: AbortSignal,
       contextState?: ChatRequestContext,
       retainedUndo?: ChatUndo,
+      retainedProjectConfinement?: ProjectConfinementObservation,
     ): Promise<HomeChatSession> =>
       constructRestoredChat(restoreSignal, async (host) => {
         let start = startingModes.resolve(deps.global.cwd);
@@ -1706,6 +1711,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ),
             ...(contextState === undefined ? {} : { requestContextState: contextState }),
             ...(retainedUndo === undefined ? {} : { retainedUndo }),
+            ...(retainedProjectConfinement === undefined ? {} : { retainedProjectConfinement }),
             onRequestContextFault: noteToStore,
             onRequestContextSent: noteToStore,
             startingMode: start.startingMode,
@@ -1833,6 +1839,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       transcript: readonly TranscriptEntry[],
       contextState?: ChatRequestContext,
       undo?: ChatUndo,
+      projectConfinementObservation?: ProjectConfinementObservation,
     ) => {
       undo?.holdForReseat();
       try {
@@ -1845,6 +1852,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           undefined,
           contextState,
           undo,
+          projectConfinementObservation,
         );
         if (replacement.undo !== undo) await undo?.abandonReseat();
         return replacement;

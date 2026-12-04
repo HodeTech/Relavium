@@ -246,6 +246,18 @@ describe('operator Settings', () => {
         expect.any(Function),
       ),
     );
+    await vi.waitFor(() => expect(available.step().spec.name).toBe('Models & permissions'));
+    for (let index = 0; index < 20; index += 1) {
+      const selected = available.step().state;
+      if (visibleRows(selected)[selected.selected]?.label === 'Node for confined tests') break;
+      available.key('', DOWN);
+    }
+    available.key('', ENTER);
+    available.key('n');
+    expect(available.step().state.filter).toBe('n');
+    available.key('', ESC);
+    available.key('', ENTER);
+    expect(available.step().state.filter).toBe('');
   });
 
   it('opens and discards a number without a write, then saves and removes the operator limit', () => {

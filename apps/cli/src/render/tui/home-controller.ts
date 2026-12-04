@@ -1,3 +1,4 @@
+import type { ProjectConfinementObservation } from '../../engine/tool-host/confinement/macos-current-project.js';
 import {
   NoteDraftMarkers,
   hasLossyNoteInput,
@@ -282,6 +283,7 @@ import { sanitizeInline } from '../sanitize.js';
 /** The chat session the Home builds + drives on a submit — the imperative pieces `driveHome` wires + tears down. */
 export interface HomeChatSession {
   readonly requestContextState?: ChatRequestContext;
+  readonly projectConfinementObservation?: ProjectConfinementObservation;
   readonly undo?: ChatUndo;
   /** Fresh instance over this exact bound agent/context; never infer a built-in from its id. */
   readonly clear?: () => Promise<HomeChatSession>;
@@ -705,6 +707,7 @@ export interface HomeControllerDeps {
     carriedTranscript: readonly TranscriptEntry[],
     contextState?: ChatRequestContext,
     undo?: ChatUndo,
+    projectConfinementObservation?: ProjectConfinementObservation,
   ) => Promise<HomeChatSession>;
   readonly homeStore: HomeStore;
   /** The monotonic clock the interrupt keymap's arming window runs on (ADR-0115 §1). Default `performance.now`; a test injects its own. */
@@ -2509,7 +2512,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const context = old.requestContextState;
     const build =
       old.undo !== undefined
-        ? reseat(oldId, target, carriedTranscript, context, old.undo)
+        ? reseat(
+            oldId,
+            target,
+            carriedTranscript,
+            context,
+            old.undo,
+            old.projectConfinementObservation,
+          )
         : context === undefined
           ? reseat(oldId, target, carriedTranscript)
           : reseat(oldId, target, carriedTranscript, context);

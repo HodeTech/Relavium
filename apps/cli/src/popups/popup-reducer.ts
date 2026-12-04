@@ -915,7 +915,9 @@ function foldBack(frame: PopupFrame, state: PopupStepState, leaving: boolean): P
   )
     return edited(frame, state, '');
   const back = backOf(frame.spec, frame.stepIndex);
-  return back >= 0 ? { kind: 'frame', frame: { ...frame, stepIndex: back } } : { kind: 'close' };
+  const next =
+    currentStep(frame).spec.textEntry === true ? withStep(frame, { ...state, filter: '' }) : frame;
+  return back >= 0 ? { kind: 'frame', frame: { ...next, stepIndex: back } } : { kind: 'close' };
 }
 
 /** The ids of the options a form's state has chosen: what `Enter` applies (a field the form does not have, or one with no option, is absent). */

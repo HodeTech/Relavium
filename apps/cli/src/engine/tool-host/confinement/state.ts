@@ -4,6 +4,19 @@ import { inProcessNodeTestCommand } from '../../../chat/command-classifier.js';
 
 /** The host refused the installed runtime before entering a confined child. */
 export class ConfinementToolchainUnavailableError extends Error {}
+const projectRefusalWords = {
+  grant: 'The project grant changed. Review it in /settings.',
+  runtime: 'The selected signed Node runtime could not be verified. Review it in /settings.',
+  busy: 'The private project view is already in use.',
+  storage: 'Relavium could not open the private project volume.',
+  inputs: 'Relavium could not verify the project inputs for this command.',
+} as const;
+
+export class CurrentProjectConfinementRefusal extends ConfinementToolchainUnavailableError {
+  constructor(reason: keyof typeof projectRefusalWords, options?: ErrorOptions) {
+    super(projectRefusalWords[reason], options);
+  }
+}
 export class LinuxToolchainUnavailableError extends ConfinementToolchainUnavailableError {}
 export class LinuxWorkspaceUnavailableError extends LinuxToolchainUnavailableError {}
 
@@ -20,7 +33,7 @@ const UNAVAILABLE = {
   'current-project-qualification-pending':
     'confinement from the current project is still being verified on this macOS profile',
   'current-project-git-directory-required':
-    'this route requires a standalone Git checkout with its own .git directory',
+    'start Relavium at the root of a Git checkout with its own .git directory',
   'current-project-unverified':
     'the current project or its confinement settings could not be verified',
   'current-project-grant-required':
@@ -48,7 +61,7 @@ const UNAVAILABLE = {
   'workspace-extra-roots': 'extra filesystem roots are unavailable inside confinement',
 } as const;
 
-export type ConfinementState =
+export type ConfinementState = (
   | {
       readonly kind: 'active';
       readonly mechanism: 'seatbelt' | 'bubblewrap';
@@ -64,7 +77,8 @@ export type ConfinementState =
       readonly reason: keyof typeof UNAVAILABLE;
       readonly nodeTestMajor?: '22' | '24' | undefined;
     }
-  | { readonly kind: 'off' };
+  | { readonly kind: 'off' }
+) & { readonly currentProjectRequired?: true };
 
 export interface ConfinementAvailability {
   readonly detect: (signal?: AbortSignalLike) => Promise<ConfinementState>;
@@ -105,14 +119,20 @@ export function unavailableDetail(
 
 export function confinementDetail(state: ConfinementState): string {
   const command = qualifiedNodeTestCommand(state);
+  const restriction =
+    state.currentProjectRequired === true
+      ? '. Eligible Auto commands stop until confinement is available'
+      : '';
   switch (state.kind) {
     case 'off':
-      return 'off, turned off in your settings';
+      return `off, turned off in your settings${restriction}`;
     case 'unavailable':
-      return `unavailable, ${unavailableDetail(state)}${command === undefined ? '' : `. Once enabled, Auto can confine ${command}. Tests share one process`}`;
+      return `unavailable, ${unavailableDetail(state)}${restriction}${command === undefined ? '' : `. Once enabled, Auto can confine ${command}. Tests share one process`}`;
     case 'active': {
       if (state.currentProject === true)
-        return `ready for ${command ?? 'explicit in-process Node tests'}. Tests run on a private snapshot of this project. The selected runtime is verified at launch. If confinement cannot start, the call stops`;
+        return command === undefined
+          ? `ready for explicit in-process tests. Candidate commands include ${state.currentProjectNodeMajors?.map(inProcessNodeTestCommand).join(' or ') ?? 'node --test with in-process isolation'}. The selected runtime is verified at launch. If confinement cannot start, the call stops`
+          : `ready for ${command}. Tests run on a private snapshot of this project. The selected runtime is verified at launch. If confinement cannot start, the call stops`;
       if (state.nodeTestsOnly === true)
         return command === undefined
           ? 'active in Auto for explicit in-process Node tests'

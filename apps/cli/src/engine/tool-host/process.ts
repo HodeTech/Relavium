@@ -31,6 +31,7 @@ import { containingCheckout } from './git-checkout.js';
 import type { ConfinedLaunch, SessionConfinement } from './confinement/provider.js';
 import {
   ConfinementToolchainUnavailableError,
+  CurrentProjectConfinementRefusal,
   LinuxToolchainUnavailableError,
   LinuxWorkspaceUnavailableError,
   ManagedWriterCleanupUnconfirmed,
@@ -790,6 +791,12 @@ async function runConfinementWork<T>(
   }
 }
 
+function confinementStartFailure(cause?: unknown): ToolPreparationError {
+  const error = new ToolPreparationError('confinement_start_failed');
+  if (cause instanceof CurrentProjectConfinementRefusal) error.message += ` ${cause.message}`;
+  return error;
+}
+
 async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResult> {
   const deadline =
     opts.readDeadline ??
@@ -843,7 +850,7 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
           cause instanceof ConfinementToolchainUnavailableError
         )
           throw cause;
-        throw new ToolPreparationError('confinement_start_failed');
+        throw confinementStartFailure(cause);
       }
     }
     if (opts.recheck !== undefined) await opts.recheck();
@@ -871,7 +878,7 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
       if (preparedLaunch?.verifyInputsBeforeSpawn !== undefined) checkUnstarted();
       if (cause instanceof ConfinementToolchainUnavailableError) {
         if (opts.reportToolchainRefusal === true) throw cause;
-        throw new ToolPreparationError('confinement_start_failed');
+        throw confinementStartFailure(cause);
       }
       if (opts.confinement?.peek()?.kind === 'active') opts.confinement.outcomeUnverified?.();
       throw new ToolPreparationError('confinement_start_failed');

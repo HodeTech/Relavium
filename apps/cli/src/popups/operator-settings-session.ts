@@ -442,7 +442,12 @@ export function openOperatorSettings(
       rows.push({
         id: 'project-confinement-grant',
         label: 'Current project confinement',
-        detail: project.kind === 'granted' ? 'Access granted' : 'Access off',
+        detail:
+          project.kind === 'granted'
+            ? 'Access granted'
+            : project.kind === 'off' && project.replaced === true
+              ? 'Project changed · review access'
+              : 'Access off',
         enabled: project.kind !== 'unavailable' && grantReady,
         ...(project.kind === 'unavailable'
           ? { reason: 'The project settings could not be read.' }
@@ -709,6 +714,9 @@ export function openOperatorSettings(
     projectReview = [
       heading,
       ...pathLines(projectConfinement.root),
+      ...(setting.seen.replaced === true
+        ? ['This checkout changed. Consent belongs to the directory shown here.']
+        : []),
       ...(grantChanged
         ? setting.granted
           ? [

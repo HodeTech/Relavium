@@ -42,6 +42,7 @@ export type CurrentProjectConfinementStatus =
   | {
       readonly kind: 'off' | 'granted';
       readonly identity: string;
+      readonly replaced?: true;
       readonly revision?: string;
       readonly runtime?: string;
     };
@@ -145,15 +146,26 @@ export function createCurrentProjectConfinement(
     nativeRequired = true,
   ): T => {
     const check = permissionCheck(nativeRequired);
-    return withOwnedStateClaim(
-      parent,
-      `${projectKey}.lock`,
-      run,
-      undefined,
-      check === undefined ? undefined : (fd, path) => check(fd, path, false),
-    );
+    let entered: { readonly result: T } | undefined;
+    try {
+      return withOwnedStateClaim(
+        parent,
+        `${projectKey}.lock`,
+        () => {
+          entered = { result: run() };
+          return entered.result;
+        },
+        undefined,
+        check === undefined ? undefined : (fd, path) => check(fd, path, false),
+      );
+    } catch (error) {
+      // If closing the claim throws after admission, retain the entered child,
+      // write or completed setting so its caller can still join it.
+      if (entered !== undefined) return entered.result;
+      throw error;
+    }
   };
-  const record = () => {
+  const record = (verifyIdentity = true) => {
     const canonicalHome = realpathSync.native(home);
     const state = join(canonicalHome, '.relavium');
     const entry = lstatSync(state, { throwIfNoEntry: false });
@@ -166,7 +178,8 @@ export function createCurrentProjectConfinement(
     const parent = folder(false, false);
     if (parent === undefined) return undefined;
     const saved = read(parent);
-    if (saved !== undefined && saved.identity !== projectIdentity()) throw refused();
+    if (verifyIdentity && saved !== undefined && saved.identity !== projectIdentity())
+      throw refused();
     return saved;
   };
 
@@ -191,8 +204,9 @@ export function createCurrentProjectConfinement(
     status(): CurrentProjectConfinementStatus {
       try {
         const identity = projectIdentity();
-        const saved = record();
-        if (saved !== undefined && saved.identity !== identity) throw refused();
+        const saved = record(false);
+        if (saved !== undefined && saved.identity !== identity)
+          return { kind: 'off', identity, revision: saved.revision, replaced: true };
         if (saved?.granted === true) observation.granted = true;
         return saved === undefined
           ? { kind: 'off', identity }
@@ -259,15 +273,19 @@ export function createCurrentProjectConfinement(
       const parent = folder(true);
       if (parent === undefined) throw refused();
       const check = checkedPermissionStateSync();
-      if (runtime !== undefined && resolveRuntime(runtime) !== runtime)
-        throw refused('The selected Node path changed. Review it again.');
       claim(parent, () => {
         const current = read(parent);
         if (
           current?.revision !== observed.revision ||
-          (current !== undefined && current.identity !== identity)
+          (current !== undefined && current.identity !== identity && observed.replaced !== true)
         )
           throw refused('This project setting changed. Review it again.');
+        if (
+          runtime !== undefined &&
+          (granted || runtime !== current?.runtime) &&
+          resolveRuntime(runtime) !== runtime
+        )
+          throw refused('The selected Node path changed. Review it again.');
         const revision = randomUUID();
         const next = recordSchema.parse({ revision, identity, granted, runtime });
         const temporary = `${revision}.tmp`;

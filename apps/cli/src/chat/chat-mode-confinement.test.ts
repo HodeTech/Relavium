@@ -94,6 +94,27 @@ describe.skipIf(!posix)('confinement in auto', () => {
     await expect(pending.confirm(request(VERIFY))).resolves.toMatchObject({ outcome: 'approve' });
   });
 
+  it('stops an eligible call with a protected operand before the Auto approval card', async () => {
+    const granted = setup(
+      {
+        ...ACTIVE,
+        nodeTestsOnly: true,
+        currentProject: true,
+        currentProjectNodeMajors: ['22'],
+      },
+      undefined,
+      undefined,
+      true,
+    );
+    await expect(
+      granted.confirm(request(['node', '--test', '--experimental-test-isolation=none', '.env'])),
+    ).resolves.toMatchObject({ outcome: 'reject', denialClass: 'mode' });
+    expect(granted.prompt).not.toHaveBeenCalled();
+    expect(granted.notify).toHaveBeenCalledWith(
+      expect.stringContaining('outside the admitted project view'),
+    );
+  });
+
   it('uses the strict launch with no release callback for the current project', async () => {
     const current = setup(
       {

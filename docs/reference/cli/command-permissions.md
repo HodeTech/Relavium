@@ -826,7 +826,9 @@ an eligible Node test gets a verified private snapshot of admitted Git-visible
 files, including unstaged tracked edits and nonignored untracked files. Known
 secrets, protected project data and dependency directories are excluded.
 A test result describes its captured snapshot. Captured output can reach the
-model provider, including sensitive text the test prints.
+model provider, including sensitive text the test prints. The bare `node`
+command still needs to resolve to a trusted executable on PATH during command
+inspection. A selected official Node executable supplies the confined launch.
 
 The project grant and Node executable are managed in
 [Settings](settings.md#auto-mode-and-reviewer). Eligible Auto calls under a
@@ -852,7 +854,7 @@ the `/doctor` quick report reads that status on open and on `[r]`.
 |---|---|
 | `bubblewrap-missing` | bubblewrap is not installed |
 | `current-project-grant-changed` | the project grant changed. Open /settings to review the current grant |
-| `current-project-git-directory-required` | this route requires a standalone Git checkout with its own .git directory |
+| `current-project-git-directory-required` | start Relavium at the root of a Git checkout with its own .git directory |
 | `current-project-grant-required` | grant access to this project in /settings → Models & permissions |
 | `current-project-qualification-pending` | confinement from the current project is still being verified on this macOS profile |
 | `current-project-runtime-required` | choose an official signed Node executable in /settings → Models & permissions |

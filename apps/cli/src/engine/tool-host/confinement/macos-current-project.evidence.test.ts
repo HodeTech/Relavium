@@ -195,6 +195,28 @@ describe.skipIf(!candidate)('current-project confinement', () => {
       await expect(dispatch()).rejects.toThrow();
       await confinement.close();
       closed = true;
+      const runtimeDirectory = join(temporary, 'removed-runtime');
+      await mkdir(runtimeDirectory);
+      const removable = join(runtimeDirectory, 'node');
+      await writeFile(removable, 'fixture for path validation only');
+      const beforeRemoval = store.status();
+      if (beforeRemoval.kind === 'unavailable')
+        throw new Error('The fixture settings were not readable.');
+      await store.save(beforeRemoval, true, removable, () => undefined);
+      const reviewedWithdrawal = store.status();
+      if (reviewedWithdrawal.kind !== 'granted') throw new Error('The fixture grant is missing.');
+      await unlink(removable);
+      await store.save(reviewedWithdrawal, false, removable, () => undefined);
+      expect(store.status().kind).toBe('off');
+      await rename(root, originalRoot);
+      await mkdir(root, { mode: 0o700 });
+      execFileSync('/usr/bin/git', ['init', '-q', root]);
+      const replacement = store.status();
+      expect(replacement).toMatchObject({ kind: 'off', replaced: true });
+      if (replacement.kind !== 'off')
+        throw new Error('The replacement fixture was not reviewable.');
+      await store.save(replacement, true, undefined, () => undefined);
+      expect(store.status().kind).toBe('granted');
     } finally {
       if (!closed) await confinement.close();
       await rm(temporary, { recursive: true, force: true });

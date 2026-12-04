@@ -94,6 +94,10 @@ function modeFacts(
           surface: 'home',
           startup,
           autoAccepted: member.autoRisks.accepted(),
+          confinement:
+            permissions?.confinement?.currentProject === undefined
+              ? undefined
+              : permissions.confinement.peek(),
         };
   return {
     surface: 'chat',

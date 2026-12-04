@@ -229,13 +229,18 @@ function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
         section('confinement', 'Confinement · unavailable'),
         ...sentence(
           'confinement-body',
-          `Not confined: ${unavailableDetail(state)}. /doctor has the details.`,
+          `Not confined: ${unavailableDetail(state)}. ${state.currentProjectRequired === true ? 'Eligible Auto commands stop. ' : ''}/doctor has the details.`,
         ),
       ];
     case 'off':
       return [
         section('confinement', 'Confinement · off'),
-        ...sentence('confinement-body', 'Turned off in your settings. Commands run unconfined.'),
+        ...sentence(
+          'confinement-body',
+          state.currentProjectRequired === true
+            ? 'Turned off in your settings. Eligible Auto commands stop under the project grant.'
+            : 'Turned off in your settings. Commands run unconfined.',
+        ),
       ];
   }
 }
