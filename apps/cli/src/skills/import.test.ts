@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   unlinkSync,
   writeFileSync,
@@ -198,7 +199,36 @@ it('keeps the exact reviewed bytes and continues after a destination conflict or
   const existing = join(work.root, '.agents', 'skills', 'conflict', 'SKILL.md');
   const previous = readFileSync(existing, 'utf8');
   expect(await publishReviewedSkillImports(reviews.slice(1, 2), signal)).toMatchObject([
-    { kind: 'failed', reason: 'A skill with this name already exists at the destination.' },
+    { kind: 'failed', reason: 'Destination already exists.' },
   ]);
   expect(readFileSync(existing, 'utf8')).toBe(previous);
 });
+
+it.each([false, true])(
+  'reports a destination without a manifest and preserves its contents (helper file: %s)',
+  async (withHelper) => {
+    const { work, home, candidate, manifest } = setup();
+    const originalPlan = prepareSkillImport(work, home, candidate);
+    mkdirSync(candidate.destination, { recursive: true });
+    const helper = 'existing-notes.md';
+    if (withHelper) writeFileSync(join(candidate.destination, helper), 'Existing notes.');
+
+    const attempt = tryCall(() => prepareSkillImportReview(work, home, candidate));
+    if (attempt.ok) throw new Error('Expected the existing folder to block the copy.');
+    expect(attempt.cause).toMatchObject({
+      code: 'destination_without_manifest',
+      destinationOccupied: true,
+    });
+    const signal = new AbortController().signal;
+    await expect(publishSkillImport(originalPlan, signal)).rejects.toMatchObject({
+      code: 'conflict',
+    });
+    expect(readdirSync(candidate.destination)).toEqual(withHelper ? [helper] : []);
+
+    const moved = `${candidate.destination}-previous`;
+    renameSync(candidate.destination, moved);
+    await publishSkillImport(prepareSkillImport(work, home, candidate), signal);
+    expect(readFileSync(join(candidate.destination, 'SKILL.md'), 'utf8')).toBe(manifest);
+    expect(readdirSync(moved)).toEqual(withHelper ? [helper] : []);
+  },
+);

@@ -341,7 +341,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
             candidate,
             reason:
               cause instanceof SkillImportError ? cause.message : 'Could not review this skill.',
-            conflict: cause instanceof SkillImportError && cause.code === 'conflict',
+            conflict: cause instanceof SkillImportError && cause.destinationOccupied,
           });
         }
         await macrotask();

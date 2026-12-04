@@ -258,9 +258,11 @@ in place. Copies go to `.agents/skills` at the corresponding project scopes.
 The result shows the completed copies and any items that need attention. Each
 installed skill goes through its normal approval flow when loaded.
 
-If the destination already holds that name, the existing copy keeps precedence.
-Import refuses unsupported entries or a changed folder. Relavium verifies the
-complete copy in a private staging directory before publishing it as one folder.
+An existing file or folder at the destination blocks the copy. The review identifies
+a destination folder without `SKILL.md` and shows where it is. Move or rename that
+folder before retrying the import. Import refuses unsupported entries or a changed
+folder. Relavium verifies the complete copy in a private staging directory
+before publishing it as one folder.
 A batch publishes one checked folder at a time. A later conflict or changed
 source leaves completed copies in place and is shown in the results.
 An abrupt exit before publication can leave a private `.relavium-skill-import-*`

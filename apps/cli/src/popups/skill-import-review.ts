@@ -94,7 +94,7 @@ function skippedLines(refused: readonly SkillImportRefusal[]): readonly string[]
       ...reviewLine(instructionDisplayPath(project)),
       ...entries.flatMap(({ candidate, reason, conflict }) => [
         ...reviewLine(relativePath(project, candidate.source), 2),
-        ...reviewLine(conflict ? 'Destination already exists.' : reason, 4),
+        ...reviewLine(reason, 4),
         ...(conflict
           ? reviewLine(`Existing · ${relativePath(project, candidate.destination)}`, 4)
           : []),

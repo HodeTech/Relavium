@@ -32,7 +32,9 @@ const IMPORT_MESSAGES = {
   entry: 'The folder contains a linked, protected or unsupported entry.',
   bounds: 'The folder exceeds the skill import size or file limit.',
   header: 'SKILL.md is missing from the reviewed folder.',
-  conflict: 'A skill with this name already exists at the destination.',
+  conflict: 'Destination already exists.',
+  destination_without_manifest:
+    'Destination folder exists without SKILL.md. Move or rename it before retrying.',
   changed: 'The import changed. Open the review again.',
   unsupported: 'Checked skill import is unavailable on this filesystem.',
   unconfirmed: 'The import outcome could not be confirmed. Reopen Skills to inspect the project.',
@@ -59,6 +61,10 @@ export class SkillImportError extends RelaviumError {
     readonly headerFault?: keyof typeof HEADER_MESSAGES,
   ) {
     super(headerFault === undefined ? IMPORT_MESSAGES[code] : HEADER_MESSAGES[headerFault]);
+  }
+
+  get destinationOccupied(): boolean {
+    return this.code === 'conflict' || this.code === 'destination_without_manifest';
   }
 }
 
@@ -326,6 +332,18 @@ class ImportSource {
   }
 }
 
+function missingDestinationManifest(path: string, observed: BigIntStats): boolean {
+  try {
+    if (realpathSync.native(path) !== path) return false;
+    if (lstatSync(join(path, 'SKILL.md'), { throwIfNoEntry: false }) !== undefined) return false;
+    const current = checkedImportDirectory(path, observed.dev);
+    return sameImportIdentity(observed, current) && observed.ctimeNs === current.ctimeNs;
+  } catch {
+    // An occupied path stays a conflict when its contents cannot be confirmed.
+    return false;
+  }
+}
+
 export function prepareSkillImport(
   work: WorkRoot,
   home: string,
@@ -343,8 +361,14 @@ export function prepareSkillImport(
       ? undefined
       : checkedImportDirectory(path, anchor.dev);
   });
-  if (lstatSync(candidate.destination, { throwIfNoEntry: false }) !== undefined)
-    throw new SkillImportError('conflict');
+  const existing = lstatSync(candidate.destination, { bigint: true, throwIfNoEntry: false });
+  if (existing !== undefined) {
+    const missing =
+      existing.isDirectory() &&
+      existing.dev === anchor.dev &&
+      missingDestinationManifest(candidate.destination, existing);
+    throw new SkillImportError(missing ? 'destination_without_manifest' : 'conflict');
+  }
   return {
     candidate,
     work,

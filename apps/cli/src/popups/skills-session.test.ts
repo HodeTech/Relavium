@@ -267,6 +267,40 @@ describe('Skills popup on the real host', () => {
     expect(existsSync(join(cwd, '.agents', 'skills', name, 'SKILL.md'))).toBe(true);
   });
 
+  it('shows when a destination folder has no manifest and offers no copy', async () => {
+    const source = join(cwd, '.claude', 'skills', 'release');
+    mkdirSync(source, { recursive: true });
+    writeFileSync(join(source, 'SKILL.md'), '---\nname: release\ndescription: Test skill.\n---\n');
+    const rig = reportRig();
+    const port = createSkillImportPort(cwd, home);
+    const publish = vi.fn(port.publish);
+    openSkillsPopup({
+      host: rig.host,
+      origin: 'home',
+      skills: { read: inventory, imports: { ...port, publish } },
+      turnInFlight: () => false,
+    });
+    await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
+    for (let tab = 0; tab < 2; tab += 1) {
+      rig.show();
+      rig.clock.advance(650);
+      rig.press('', { rightArrow: true });
+    }
+    await vi.waitFor(() => expect(rig.words()).toContain('release'));
+    rig.show();
+    rig.clock.advance(650);
+    rig.press('', { return: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('0 ready to copy · 1 skipped'));
+    expect(rig.words()).toContain('Destination folder exists without SKILL.md.');
+    expect(rig.words()).toContain('Existing · .agents/skills/release');
+    rig.show();
+    rig.clock.advance(900);
+    rig.press('', { return: true });
+    rig.press('y', { ctrl: true });
+    expect(publish).not.toHaveBeenCalled();
+    expect(existsSync(join(skill, 'SKILL.md'))).toBe(false);
+  });
+
   it('inserts effective skill names and reserves built-ins across interactive surfaces', () => {
     manifest('Review the prepared checklist.');
     const reserved = join(cwd, '.agents', 'skills', 'settings');
