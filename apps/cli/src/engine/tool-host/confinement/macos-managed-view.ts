@@ -294,9 +294,10 @@ export async function prepareMacosManagedView(options: {
       inspector,
       signal,
     );
-    if (held === undefined) throw refused();
+    if (held === undefined) throw new Error('The native command view could not be admitted.');
     admission = held;
-    if (!(await held.prepareInputs(options.deadline))) throw refused();
+    if (!(await held.prepareInputs(options.deadline)))
+      throw new Error('The native command view could not verify its inputs.');
 
     return {
       path,

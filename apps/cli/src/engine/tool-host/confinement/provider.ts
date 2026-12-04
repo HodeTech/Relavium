@@ -1432,7 +1432,7 @@ export function createSessionConfinement(
           !(await systemOwnedParents(tool)) ||
           (await realpath(tool)) !== tool
         )
-          throw refuse();
+          throw refuse(new Error(`Could not verify the ownership and file identity of ${tool}.`));
         const result = await run(
           { native, deadline: performance.now() + 2500, signal },
           '/usr/bin/codesign',
@@ -1444,14 +1444,16 @@ export function createSessionConfinement(
             tool,
           ],
         );
-        if (result.code !== 0) throw refuse();
+        if (result.code !== 0)
+          throw refuse(new Error(`Could not verify the signature of ${tool}.`));
         managedTools.set(tool, current);
       }
       const recheck = () => {
         for (const tool of tools) {
           const previous = managedTools.get(tool);
           const current = lstatSync(tool, { bigint: true });
-          if (previous === undefined || !sameLinuxFileVersion(previous, current)) throw refuse();
+          if (previous === undefined || !sameLinuxFileVersion(previous, current))
+            throw refuse(new Error(`The verified system command changed at ${tool}.`));
         }
       };
       recheck();
