@@ -73,20 +73,6 @@ jobs:
       - name: Build the CLI and its dependencies
         id: build-cli
         run: pnpm exec turbo run build --filter=relavium...
-      - name: Verify managed image teardown on a disposable macOS runner
-        id: macos-managed-teardown
-        if: matrix.runner == 'macos-26' && steps.build-cli.outcome == 'success'
-        timeout-minutes: 4
-        shell: bash
-        env:
-          RELAVIUM_MACOS_PROJECT_VOLUME: '1'
-        run: |
-          pnpm --filter relavium exec vitest run \
-            src/engine/tool-host/confinement/macos-managed-project-lease.test.ts \
-            src/engine/tool-host/confinement/macos-managed-project-record.test.ts \
-            src/engine/tool-host/confinement/macos-project-volume.evidence.test.ts \
-            | tee "$RUNNER_TEMP/confinement-macos-managed-teardown.log"
-          grep -Fq '"retainedTeardownPassed":true' "$RUNNER_TEMP/confinement-macos-managed-teardown.log"
       - name: Exercise the provider and approval policy
         env:
           RELAVIUM_CONFINEMENT_EVIDENCE: '1'
@@ -192,6 +178,20 @@ jobs:
           RELAVIUM_CONFINEMENT_WORKLOADS_REPORT="$RUNNER_TEMP/confinement-macos-workloads.json"
           pnpm --filter relavium exec vitest run
           src/engine/tool-host/confinement/macos-workloads.evidence.test.ts
+      - name: Verify managed image teardown on a disposable macOS runner
+        id: macos-managed-teardown
+        if: ${{ !cancelled() && matrix.runner == 'macos-26' && steps.build-cli.outcome == 'success' }}
+        timeout-minutes: 4
+        shell: bash
+        env:
+          RELAVIUM_MACOS_PROJECT_VOLUME: '1'
+        run: |
+          pnpm --filter relavium exec vitest run \
+            src/engine/tool-host/confinement/macos-managed-project-lease.test.ts \
+            src/engine/tool-host/confinement/macos-managed-project-record.test.ts \
+            src/engine/tool-host/confinement/macos-project-volume.evidence.test.ts \
+            | tee "$RUNNER_TEMP/confinement-macos-managed-teardown.log"
+          grep -Fq '"retainedTeardownPassed":true' "$RUNNER_TEMP/confinement-macos-managed-teardown.log"
       - name: Upload the integrated smoke report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
