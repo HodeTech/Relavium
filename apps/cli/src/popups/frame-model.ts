@@ -49,6 +49,7 @@ import {
   clampSpans,
   clipLine,
   markedWindow,
+  titleRule,
   windowMarkers,
   wrappedLines,
   type SheetLine,
@@ -119,8 +120,10 @@ export interface PopupListRow {
    * when the glyph's plain form IS the word (`ok`, colour off). Absent ⇒ the glyph alone (the word is in the detail).
    */
   readonly statusWord?: string | undefined;
-  /** A heading inside the list (`Deep check · 3 min ago`): drawn plain and dim, with no marker; never selected (it is not `enabled`). */
+  /** A label or heading inside the list, outside ordinary row selection. */
   readonly section?: true | undefined;
+  /** Mark the start of a group of controls with a titled rule. */
+  readonly sectionStyle?: 'divider' | undefined;
   /**
    * A status drawn at the END of the row, after the detail: its glyph, in the form in force, and the words beside it (`✓ done 3h ago`,
    * `✗ invalid`). A catalogue says what a name is first and how it stands last (MVP-11 unit 8, the `/workflows` and `/agents` lists); the glyph is
@@ -850,6 +853,10 @@ function listLines(
     else {
       const row = rows[index];
       if (row === undefined) continue;
+      if (row.section === true && row.sectionStyle === 'divider' && !caret) {
+        out.push(titleRule(popupText(row.label), width));
+        continue;
+      }
       out.push(
         bodyLine(
           rowKind(row, index === selected, caret),

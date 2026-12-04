@@ -238,6 +238,19 @@ describe('operator Settings', () => {
     expect(
       content.rows.filter(({ section }) => section === true).map(({ label }) => label),
     ).toEqual(['Confinement', 'Reviewer']);
+    const wide = popupBody(content, available.step().state, {
+      bodyRows: 18,
+      listRows: 16,
+      innerWidth: 74,
+    }).lines;
+    for (const label of ['Confinement', 'Reviewer']) {
+      const divider = wide.find(({ text }) => text.trimStart().startsWith(`─ ${label} ─`));
+      expect(divider?.kind).toBe('rule');
+      expect(divider?.spans?.find(({ role }) => role === 'strong')).toMatchObject({
+        from: 2,
+        to: 2 + label.length,
+      });
+    }
     expect(content.rows.find(({ id }) => id === 'project-confinement-grant')?.effect).toContain(
       'this project across chats',
     );
@@ -248,6 +261,8 @@ describe('operator Settings', () => {
       const selected = available.step().state;
       if (visibleRows(selected)[selected.selected]?.label === 'Current project confinement') break;
       available.key('', DOWN);
+      const next = available.step().state;
+      expect(visibleRows(next)[next.selected]?.section).not.toBe(true);
     }
     const selected = available.step().state;
     for (const placement of ['overlay', 'replace'] as const) {

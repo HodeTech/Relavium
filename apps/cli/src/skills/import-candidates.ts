@@ -19,6 +19,7 @@ import {
   inspectProjectJail,
   readCheckedInstruction,
 } from '../permissions/instruction-file-state.js';
+import { tryCall } from '../process/attempt.js';
 
 const SOURCE_DIRS = ['.claude', '.opencode'] as const;
 const MAX_CANDIDATES = 100;
@@ -148,7 +149,7 @@ export function sameImportIdentity(left: BigIntStats, right: BigIntStats): boole
   );
 }
 
-export function checkedImportDirectory(path: string, device?: bigint): BigIntStats {
+function inspectImportDirectory(path: string, device?: bigint): BigIntStats | undefined {
   const found = lstatSync(path, { bigint: true, throwIfNoEntry: false });
   if (
     !found?.isDirectory() ||
@@ -156,7 +157,13 @@ export function checkedImportDirectory(path: string, device?: bigint): BigIntSta
     (device !== undefined && found.dev !== device) ||
     realpathSync.native(path) !== path
   )
-    throw new SkillImportError('path');
+    return undefined;
+  return found;
+}
+
+export function checkedImportDirectory(path: string, device?: bigint): BigIntStats {
+  const found = inspectImportDirectory(path, device);
+  if (found === undefined) throw new SkillImportError('path');
   return found;
 }
 
@@ -186,16 +193,37 @@ function sourceRoot(
   return root;
 }
 
+function destinationHasManifest(destination: string): boolean {
+  return lstatSync(join(destination, 'SKILL.md'), { throwIfNoEntry: false }) !== undefined;
+}
+
+function installedAtDestination(destination: string, device: bigint): boolean {
+  const installed = tryCall(
+    () =>
+      inspectImportDirectory(destination, device) !== undefined &&
+      destinationHasManifest(destination),
+  );
+  // Let the checked review explain destinations whose presence could not be verified.
+  return installed.ok && installed.value;
+}
+
 export function scanSkillImports(work: WorkRoot, home: string): readonly SkillImportCandidate[] {
   if (work.via === 'none') return [];
   const jail = inspectProjectJail(work.root, home);
   if (jail === undefined) return [];
+  const device = jail.directory.dev;
   const found: SkillImportCandidate[] = [];
   let visited = 0;
   for (const directory of [...workRootChain(work).directories].reverse()) {
+    const destinationParents = tryCall(() =>
+      skillImportParents(directory).every(
+        (path) => inspectImportDirectory(path, device) !== undefined,
+      ),
+    );
+    const canCheckDestination = destinationParents.ok && destinationParents.value;
     for (const sourceKind of SOURCE_DIRS) {
       try {
-        const root = sourceRoot(directory, sourceKind, jail.directory.dev);
+        const root = sourceRoot(directory, sourceKind, device);
         const handle = opendirSync(root);
         try {
           for (let entry = handle.readSync(); entry !== null; entry = handle.readSync()) {
@@ -203,6 +231,8 @@ export function scanSkillImports(work: WorkRoot, home: string): readonly SkillIm
               return found;
             if (!entry.isDirectory() || !SkillNameSchema.safeParse(entry.name).success) continue;
             const candidate = candidateAt(directory, sourceKind, entry.name);
+            if (canCheckDestination && installedAtDestination(candidate.destination, device))
+              continue;
             const manifest = inspectInstructionPath(join(candidate.source, 'SKILL.md'), jail);
             if (manifest.kind === 'checked' && !manifest.linked && manifest.stat.nlink === 1n)
               found.push(candidate);
@@ -391,8 +421,7 @@ export function readSkillImportDestination(
   const { destination } = candidate;
   if (jail === undefined) throw new SkillImportError('path');
   const root = checkedImportDirectory(destination, jail.directory.dev);
-  if (lstatSync(join(destination, 'SKILL.md'), { throwIfNoEntry: false }) !== undefined)
-    throw new SkillImportError('manifest_exists');
+  if (destinationHasManifest(destination)) throw new SkillImportError('manifest_exists');
 
   const kept: SkillImportKeptEntry[] = [];
   const existing = new ImportSource(jail, kept);

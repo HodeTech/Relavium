@@ -503,7 +503,13 @@ export function openOperatorSettings(
     const rows: PopupListRow[] = [];
     if (port.autoRisks !== undefined) rows.push(autoRisksRow(port.autoRisks, [SEARCH, PATH]));
     rows.push(
-      { id: 'confinement-heading', label: 'Confinement', section: true, enabled: false },
+      {
+        id: 'confinement-heading',
+        label: 'Confinement',
+        section: true,
+        sectionStyle: 'divider',
+        enabled: false,
+      },
       ...OPERATOR_SETTINGS.filter((row) => row.name === 'node_test_confinement').map((row) =>
         rowView(row),
       ),
@@ -559,7 +565,13 @@ export function openOperatorSettings(
       }
     }
     rows.push(
-      { id: 'reviewer-heading', label: 'Reviewer', section: true, enabled: false },
+      {
+        id: 'reviewer-heading',
+        label: 'Reviewer',
+        section: true,
+        sectionStyle: 'divider',
+        enabled: false,
+      },
       ...OPERATOR_SETTINGS.filter((row) => row.table === 'reviewer').map((row) => rowView(row)),
     );
     return rows;

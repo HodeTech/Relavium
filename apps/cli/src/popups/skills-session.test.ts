@@ -159,7 +159,8 @@ describe('Skills popup on the real host', () => {
       rig.press('a');
       const list = rig.content();
       if (list.kind !== 'list') throw new Error('Expected the import list.');
-      expect(list.rows.filter((row) => row.statusWord === 'selected')).toHaveLength(16);
+      expect(list.rows.map(({ label }) => label)).not.toContain('skill-installed');
+      expect(list.rows.filter((row) => row.statusWord === 'selected')).toHaveLength(15);
       expect(
         list.rows
           .filter((row) => row.label === 'skill-00')
@@ -171,7 +172,7 @@ describe('Skills popup on the real host', () => {
       rig.show();
       rig.clock.advance(650);
       rig.press('', { return: true });
-      await vi.waitFor(() => expect(rig.words()).toContain('15 ready to copy · 2 skipped'));
+      await vi.waitFor(() => expect(rig.words()).toContain('15 ready to copy · 1 skipped'));
       const review = rig.content();
       if (review.kind !== 'report') throw new Error('Expected the copy plan.');
       expect(review.lines).toContain('From .claude/skills/ → To .agents/skills/');
@@ -187,8 +188,6 @@ describe('Skills popup on the real host', () => {
       )
         .lines.map(({ text }) => text)
         .join('\n');
-      expect(firstPage).toContain('Destination already has SKILL.md.');
-      expect(firstPage).toContain('Existing · .agents/skills/skill-installed');
       expect(firstPage).toContain('Quote descriptions');
 
       const destination = (name: string): string =>
@@ -219,7 +218,7 @@ describe('Skills popup on the real host', () => {
         expect(existsSync(destination('skill-01'))).toBe(false);
         return;
       }
-      await vi.waitFor(() => expect(rig.words()).toContain('15 copied · 2 skipped'), {
+      await vi.waitFor(() => expect(rig.words()).toContain('15 copied · 1 skipped'), {
         timeout: 5000,
       });
       expect(refresh).not.toHaveBeenCalled();
@@ -239,6 +238,13 @@ describe('Skills popup on the real host', () => {
       if (exit === 'Ctrl+C') rig.press('c', { ctrl: true });
       else rig.press('', { return: true });
       await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+      if (exit === 'Enter') {
+        await vi.waitFor(() => {
+          const list = rig.content();
+          if (list.kind !== 'list') throw new Error('Expected the refreshed import list.');
+          expect(list.rows.map(({ label }) => label)).toEqual(['skill-invalid']);
+        });
+      }
     },
   );
 
@@ -340,6 +346,8 @@ describe('Skills popup on the real host', () => {
       rig.clock.advance(900);
       rig.press('', { return: true });
       await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(rig.words()).toContain('No skills to import.'));
+      expect(rig.words()).not.toContain('Nothing to show.');
     },
   );
 

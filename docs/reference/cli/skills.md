@@ -243,7 +243,11 @@ Use the existing consent flow to approve the current content.
 ### Import a skill
 
 The **Import** tab looks for skill folders in `.claude/skills` and `.opencode/skills`
-along the current project chain. Press `Enter` on a highlighted skill to review it.
+along the current project chain. It hides a candidate when its exact destination
+already contains `SKILL.md` and refreshes the list after copying. A folder with
+only helper files can still be reviewed. The same name at another project scope
+or in the global catalog follows the usual precedence rules.
+Press `Enter` on a highlighted skill to review it.
 For several skills, press `x` to mark or unmark a row, or `a` to mark all names
 with a single source. Where a name has multiple sources, mark the version you
 want with `x`. Selecting another version replaces the previous selection for that
@@ -261,8 +265,8 @@ installed skill goes through its normal approval flow when loaded.
 The review can complete a compatible destination folder without `SKILL.md`.
 It shows the files to add and the existing files and folders to keep. A
 matching file is reused when its bytes and executable status match the source.
-A manifest already present, a conflicting entry, or an unverifiable path
-skips that skill. Other ready skills can proceed in the same batch.
+A manifest added after the list was opened, a conflicting entry, or an
+unverifiable path skips that skill. Other ready skills can proceed in the same batch.
 
 Relavium verifies a new destination in private staging before publishing it
 as one folder. For an existing folder, it adds the missing files and checks

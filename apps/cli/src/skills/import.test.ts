@@ -117,6 +117,28 @@ it('does not discover skill folders in private .relavium state', () => {
   expect(scanSkills(work, home).skills).toEqual([]);
 });
 
+it('hides installed skills only at the candidate’s destination scope', () => {
+  const { home, project, work, candidate, manifest } = setup();
+  const nested = join(project, 'nested');
+  const nestedSource = join(nested, '.claude', 'skills', 'release');
+  const otherSource = join(project, '.opencode', 'skills', 'release');
+  mkdirSync(join(project, '.git'));
+  for (const source of [nestedSource, otherSource]) {
+    mkdirSync(source, { recursive: true });
+    writeFileSync(join(source, 'SKILL.md'), manifest);
+  }
+  mkdirSync(candidate.destination, { recursive: true });
+  writeFileSync(join(candidate.destination, 'guide.md'), 'Existing helper.');
+  const nestedWork = resolveWorkRoot(nested, home);
+  expect(scanSkillImports(nestedWork, home)).toHaveLength(3);
+
+  writeFileSync(join(candidate.destination, 'SKILL.md'), manifest);
+  expect(scanSkillImports(nestedWork, home).map(({ source }) => source)).toEqual([nestedSource]);
+  const staleReview = tryCall(() => prepareSkillImportReview(work, home, candidate));
+  if (staleReview.ok) throw new Error('Expected the imported manifest to block a stale review.');
+  expect(staleReview.cause).toMatchObject({ code: 'manifest_exists' });
+});
+
 it('retries beside a protected stage left before installation', async () => {
   const { work, home, candidate, manifest } = setup();
   const leftover = join(

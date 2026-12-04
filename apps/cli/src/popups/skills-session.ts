@@ -225,16 +225,42 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
         ],
       };
     });
-    const lead =
-      rows.length === 0
-        ? 'No local skills found in .claude/skills or .opencode/skills.'
-        : `${count} selected. ${selectAll.length < rows.length ? 'Select a source for each repeated name.' : 'Choose skills to copy into .agents/skills.'}`;
+    const hasCandidates = rows.length > 0;
+    const lead = hasCandidates
+      ? `${count} selected. ${selectAll.length < rows.length ? 'Select a source for each repeated name.' : 'Choose skills to copy into .agents/skills.'}`
+      : undefined;
+    if (!hasCandidates)
+      rows.push({
+        id: 'empty-imports',
+        label: 'No skills to import.',
+        section: true,
+        enabled: false,
+      });
     context.setContent(
       LIST,
       { kind: 'list', lead, rows, tabs: { labels, selected: tab } },
       [],
-      rows.length === 0 ? false : count === 0 ? 'review copy' : 'review selection',
+      !hasCandidates ? false : count === 0 ? 'review copy' : 'review selection',
     );
+  }
+
+  async function readImportList(context: PopupContext): Promise<void> {
+    if (imports === undefined) return;
+    context.setContent(LIST, { kind: 'loading', what: 'Finding skills to import' }, [], false);
+    const found = await imports.read();
+    if (context.signal.aborted) return;
+    candidates = [...found].sort(
+      (left, right) => byCodeUnit(left.name, right.name) || byCodeUnit(left.source, right.source),
+    );
+    const counts = new Map<string, number>();
+    for (const { name } of candidates) counts.set(name, (counts.get(name) ?? 0) + 1);
+    selectAll = candidates.filter(({ name }) => counts.get(name) === 1);
+    for (const [name, previous] of selectedImports) {
+      const current = candidates.find(({ source }) => source === previous.source);
+      if (current === undefined) selectedImports.delete(name);
+      else selectedImports.set(name, current);
+    }
+    render(context);
   }
 
   function markImports(context: PopupContext, key: string, row: PopupListRow | undefined): void {
@@ -398,7 +424,10 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
     const notice = refreshNotice;
     refreshNotice = undefined;
     context.goToStep(LIST);
-    if (notice === undefined) return;
+    if (notice === undefined) {
+      work(context, () => readImportList(context));
+      return;
+    }
     const refreshFailed = () => {
       working = false;
       context.notify(`${notice}. Reopen the chat to refresh the catalog.`);
@@ -413,7 +442,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           await imports?.refresh?.(() => context.close(notice));
           if (context.signal.aborted) return;
           inventory = await skills.read();
-          render(context);
+          if (!context.signal.aborted) await readImportList(context);
         } finally {
           working = false;
         }
@@ -465,7 +494,6 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           return;
         }
         selectedImports.clear();
-        render(context);
         showImportResult(context, outcomes, plan.refused, plan.ready.length - outcomes.length);
       } finally {
         copyAbort = undefined;
@@ -498,22 +526,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
         const last = imports === undefined || inventory === undefined ? 1 : IMPORT_TAB;
         tab = Math.max(0, Math.min(last, tab + direction));
         if (tab !== IMPORT_TAB || imports === undefined) render(context);
-        else
-          work(context, async () => {
-            candidates = [...(await imports.read())].sort(
-              (left, right) =>
-                byCodeUnit(left.name, right.name) || byCodeUnit(left.source, right.source),
-            );
-            const counts = new Map<string, number>();
-            for (const { name } of candidates) counts.set(name, (counts.get(name) ?? 0) + 1);
-            selectAll = candidates.filter(({ name }) => counts.get(name) === 1);
-            for (const [name, previous] of selectedImports) {
-              const found = candidates.find(({ source }) => source === previous.source);
-              if (found === undefined) selectedImports.delete(name);
-              else selectedImports.set(name, found);
-            }
-            render(context);
-          });
+        else work(context, () => readImportList(context));
       },
       enter: (context, row) => {
         if (working) return;
@@ -593,10 +606,11 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
         });
       },
       chord: copySkills,
-      stepChanged: (context, from) => {
+      stepChanged: (context, from, to) => {
         if (from === IMPORT_REVIEW) {
           pendingImport = undefined;
           copyAbort?.abort();
+          if (to === LIST) work(context, () => readImportList(context));
         }
         if (from === IMPORT_RESULT) finishImport(context);
       },
