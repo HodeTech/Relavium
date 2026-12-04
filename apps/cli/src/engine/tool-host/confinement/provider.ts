@@ -43,6 +43,7 @@ import {
 } from '../../../process/native-process-owner.js';
 import { throwIfAborted } from '../errors.js';
 import { trustedExecutableRoute } from '../executable-route.js';
+import type { NodeFsCapability } from '../fs.js';
 import {
   loadLinuxOverlayInspection,
   loadNativeMetadataWriteAdapter,
@@ -102,6 +103,7 @@ interface Launch {
 export interface ConfinedLaunch extends Launch {
   readonly mechanism: Mechanism;
   readonly seatbeltReceiptBeforeExec?: true;
+  readonly managedMacosReceipt?: true;
   readonly runtimeFds?: readonly number[];
   readonly verifiesRuntimeBeforeExec?: boolean;
   /** Joined by the command host before the final synchronous spawn checks. */
@@ -269,8 +271,11 @@ const managedSeatbeltProfile = `
 const SEATBELT_STARTED = `printf 'relavium-ready\\n' >&3 || exit 125; exec 3>&-; exec "$@"`;
 const MANAGED_SEATBELT_STARTED = `
 cwd_stamp=$1; scratch_path=$2; scratch_stamp=$3; shift 3
-[ "$(/usr/bin/stat -f '%d:%i:%B' .)" = "$cwd_stamp" ] || exit 125
-[ "$(/usr/bin/stat -f '%d:%i:%B' "$scratch_path")" = "$scratch_stamp" ] || exit 125
+if [ "$(/usr/bin/stat -f '%d:%i:%B' .)" != "$cwd_stamp" ] ||
+   [ "$(/usr/bin/stat -f '%d:%i:%B' "$scratch_path")" != "$scratch_stamp" ]; then
+    printf 'relavium-refused\\n' >&3
+    exit 125
+fi
 ${SEATBELT_STARTED}`;
 
 const PROBE = `
@@ -1197,6 +1202,7 @@ export function createSessionConfinement(
     readonly extraInstructionPaths?: readonly string[];
     readonly discoveredInstructionPaths?: () => readonly string[];
     readonly linuxFs?: () => Pick<FsCapability, 'prepareWrite'> | undefined;
+    readonly managedFs?: () => Pick<NodeFsCapability, 'prepareManagedWrite'> | undefined;
     readonly hasExtraFilesystemRoots?: () => boolean;
     readonly managedMacos?: OwnedMacosAttachment;
   },
@@ -1245,6 +1251,7 @@ export function createSessionConfinement(
     attachment: OwnedMacosAttachment,
     command: Launch,
     blocked: readonly string[],
+    instructionSuffixes: readonly string[],
     signal?: AbortSignalLike,
   ): Promise<ConfinedLaunch> {
     const refuse = (cause?: unknown) =>
@@ -1259,8 +1266,8 @@ export function createSessionConfinement(
       join(attachment.mountPath, 'checkout') !== workspace.root
     )
       throw refuse();
-    const fs = options.linuxFs?.();
-    if (fs?.prepareWrite === undefined) throw refuse();
+    const fs = options.managedFs?.();
+    if (fs === undefined) throw refuse();
     managedBusy = true;
     const controller = new AbortController();
     const stop = () => controller.abort();
@@ -1307,7 +1314,7 @@ export function createSessionConfinement(
         }
       };
       recheck();
-      const paths = JSON.stringify(blocked);
+      const paths = JSON.stringify([blocked, instructionSuffixes]);
       if (managedView !== undefined) {
         const reusable =
           managedView.paths === paths &&
@@ -1329,6 +1336,7 @@ export function createSessionConfinement(
           ],
           excludedOutputs: blocked,
           excludedOutputComponents: managedProtectedOutputs,
+          instructionSuffixes,
           publishWith: fs,
           signal: controller.signal,
         });
@@ -1346,6 +1354,7 @@ export function createSessionConfinement(
       return {
         mechanism: 'seatbelt',
         seatbeltReceiptBeforeExec: true,
+        managedMacosReceipt: true,
         executable: backend.executable,
         cwd,
         env: isolatedEnvironment(
@@ -1360,7 +1369,7 @@ export function createSessionConfinement(
           '-D',
           `SCRATCH=${view.scratch}`,
           '-D',
-          `PROTECTED_COMPONENTS=${managedProtectedOutputs.map(seatbeltSuffixPattern).join('|')}`,
+          `PROTECTED_COMPONENTS=${[...managedProtectedOutputs, ...WORKSPACE_METADATA_ROOTS, ...instructionSuffixes].map(seatbeltSuffixPattern).join('|')}`,
           ...blocked.flatMap((path, index) => [
             '-D',
             `${profileNames[index]}=${join(view.path, path)}`,
@@ -1757,6 +1766,7 @@ export function createSessionConfinement(
             env: {},
           },
           PROTECTED_ROOTS,
+          INSTRUCTION_SUFFIXES,
           AbortSignal.timeout(Math.max(1, Math.ceil(deadline - performance.now()))),
         );
         try {
@@ -1900,6 +1910,12 @@ export function createSessionConfinement(
         ];
         if (paths.length > 128)
           throw new Error('Confinement could not verify the protected path set.');
+        const suffixes = [
+          ...new Set([
+            ...INSTRUCTION_SUFFIXES,
+            ...extraNames.flatMap((name) => [name.normalize('NFC'), name.normalize('NFD')]),
+          ]),
+        ];
         if (backend.mechanism === 'seatbelt' && options.managedMacos !== undefined) {
           const prepared = await prepareManagedLaunch(
             backend,
@@ -1907,6 +1923,7 @@ export function createSessionConfinement(
             options.managedMacos,
             command,
             paths,
+            suffixes,
             signal,
           );
           if (closed || peek()?.kind !== 'active') {
@@ -1916,12 +1933,6 @@ export function createSessionConfinement(
           return prepared;
         }
         scratch ??= createScratch(workspace);
-        const suffixes = [
-          ...new Set([
-            ...INSTRUCTION_SUFFIXES,
-            ...extraNames.flatMap((name) => [name.normalize('NFC'), name.normalize('NFD')]),
-          ]),
-        ];
         const ownedScratch = await scratch;
         const scratchPath = await verifyScratch(ownedScratch);
         if (backend.mechanism === 'seatbelt') {

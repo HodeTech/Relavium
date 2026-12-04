@@ -1850,7 +1850,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       await mkdir(mount, { mode: 0o700 });
       git('init', '--quiet');
       await writeFile(join(source, 'example.txt'), 'verified contents\n');
-      git('add', '--', 'example.txt');
+      await mkdir(join(source, 'example'));
+      await writeFile(join(source, 'example', 'input.txt'), 'nested contents\n');
+      git('add', '--', 'example.txt', 'example/input.txt');
       git(
         '-c',
         'user.name=Fixture',
@@ -1941,12 +1943,23 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               tier: 'sandboxed',
               readOnly: false,
             });
+            let replaceBeforeWriting = false;
             const confinement = createSessionConfinement(
               {
                 workspace: checkout,
                 home,
                 managedMacos: owned,
-                linuxFs: () => fs,
+                managedFs: () => ({
+                  async prepareManagedWrite(output, cancellation) {
+                    if (replaceBeforeWriting) {
+                      const target = join(checkout, 'created.txt');
+                      const replacement = join(checkout, 'editor-replacement.txt');
+                      await writeFile(replacement, await readFile(target));
+                      await rename(replacement, target);
+                    }
+                    return fs.prepareManagedWrite(output, cancellation);
+                  },
+                }),
                 nativeProcesses: native,
               },
               new Set(['seatbelt']),
@@ -2007,6 +2020,53 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               );
               expect(await readFile(join(checkout, 'example.txt'), 'utf8')).toBe(
                 'verified contents\n',
+              );
+              const replacement = await processHost.prepareCommand?.(
+                '/usr/bin/awk',
+                ['{ print "updated output" > "created.txt" }', 'example.txt'],
+                {},
+                { timeoutMs: 5_000 },
+                signal,
+              );
+              if (replacement === undefined) throw new Error('Expected a replacement command.');
+              expect(await replacement.dispatch(signal, { kind: 'require' })).toMatchObject({
+                exitCode: 0,
+              });
+              expect(await readFile(join(checkout, 'created.txt'), 'utf8')).toBe(
+                'updated output\n',
+              );
+              const instruction = await processHost.prepareCommand?.(
+                '/usr/bin/awk',
+                ['{ print "generated instruction" > "example/AGENTS.md" }', 'example.txt'],
+                {},
+                { timeoutMs: 5_000 },
+                signal,
+              );
+              if (instruction === undefined) throw new Error('Expected an instruction fixture.');
+              expect((await instruction.dispatch(signal, { kind: 'require' })).exitCode).not.toBe(
+                0,
+              );
+              await expect(lstat(join(checkout, 'example', 'AGENTS.md'))).rejects.toMatchObject({
+                code: 'ENOENT',
+              });
+              const stale = await processHost.prepareCommand?.(
+                '/usr/bin/awk',
+                ['{ print "command output" > "created.txt" }', 'example.txt'],
+                {},
+                { timeoutMs: 5_000 },
+                signal,
+              );
+              if (stale === undefined) throw new Error('Expected a stale output fixture.');
+              replaceBeforeWriting = true;
+              try {
+                await expect(stale.dispatch(signal, { kind: 'require' })).rejects.toThrow(
+                  'workspace changes could not be confirmed',
+                );
+              } finally {
+                replaceBeforeWriting = false;
+              }
+              expect(await readFile(join(checkout, 'created.txt'), 'utf8')).toBe(
+                'updated output\n',
               );
               const control = await processHost.prepareCommand?.(
                 '/usr/bin/true',

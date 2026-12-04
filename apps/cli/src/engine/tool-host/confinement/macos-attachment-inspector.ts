@@ -79,7 +79,8 @@ async function run(
     signal.throwIfAborted();
     throw refused();
   }
-  onDispatched?.();
+  if (child.pid !== undefined) onDispatched?.();
+  else if (onDispatched !== undefined) child.once('spawn', onDispatched);
   owner.bindChild(child);
 
   return await new Promise<Buffer>((resolve, reject) => {

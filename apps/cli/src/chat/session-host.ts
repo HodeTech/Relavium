@@ -20,7 +20,6 @@ import {
   type EffectCorrelation,
   type EffectDispatchPort,
   type EffortGateResult,
-  type FsCapability,
   reconstructSessionState,
   RunEventBus,
   type AskUserDelegate,
@@ -126,7 +125,11 @@ import { ChatUndo, UNDO_SCOPE, UNDO_TEACHING_NOTICE } from '../undo/session.js';
 import { ChatNotes } from '../notes/port.js';
 import { ChatSkills } from '../skills/session.js';
 import { nativeFileTouches, toolUndoOutcome } from '../engine/tool-host/fs-touch.js';
-import { createNodeFsCapability, undoCoverageText } from '../engine/tool-host/fs.js';
+import {
+  createNodeFsCapability,
+  undoCoverageText,
+  type NodeFsCapability,
+} from '../engine/tool-host/fs.js';
 
 import {
   createChatRequestContext,
@@ -662,7 +665,15 @@ function buildSessionRuntime(
     opts.instructions.mode === 'off'
       ? (opts.instructions.extraFiles ?? [])
       : opts.instructions.config.extraFiles;
-  let confinedOutput: FsCapability | undefined;
+  let confinedOutput: NodeFsCapability | undefined;
+  const confinedFs = () =>
+    (confinedOutput ??= createNodeFsCapability({
+      workspaceDir: context.workingDir,
+      ...(opts.operatorHomeDir === undefined ? {} : { operatorHomeDir: opts.operatorHomeDir }),
+      ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
+      tier: 'sandboxed',
+      readOnly: false,
+    }));
   const confinement =
     opts.oneShot === true ||
     opts.requestContext !== 'chat' ||
@@ -675,20 +686,11 @@ function buildSessionRuntime(
           operatorConfigPath: opts.operatorConfigPath,
           preference: opts.chat.confinement,
           nativeProcesses: opts.nativeProcesses,
-          ...(opts.managedMacos === undefined ? {} : { managedMacos: opts.managedMacos }),
+          ...(opts.managedMacos === undefined
+            ? {}
+            : { managedMacos: opts.managedMacos, managedFs: confinedFs }),
           hasExtraFilesystemRoots: () => fsPolicyHasExternalRoots(opts.fsPolicy),
-          linuxFs: () =>
-            (confinedOutput ??= createNodeFsCapability({
-              workspaceDir: context.workingDir,
-              ...(opts.operatorHomeDir === undefined
-                ? {}
-                : { operatorHomeDir: opts.operatorHomeDir }),
-              ...(opts.nativeProcesses === undefined
-                ? {}
-                : { nativeProcesses: opts.nativeProcesses }),
-              tier: 'sandboxed',
-              readOnly: false,
-            })),
+          linuxFs: confinedFs,
           extraInstructionPaths,
           discoveredInstructionPaths: () => {
             const discovery = instructions?.loader.writeFloorDiscovery();

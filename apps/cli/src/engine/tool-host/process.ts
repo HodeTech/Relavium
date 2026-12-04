@@ -890,6 +890,19 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
               ),
             );
           } else if (
+            preparedLaunch?.managedMacosReceipt === true &&
+            !timedOut &&
+            code === 125 &&
+            receipt === 'relavium-refused\n'
+          ) {
+            reject(
+              opts.reportToolchainRefusal === true
+                ? new ConfinementToolchainUnavailableError(
+                    'The macOS command working directory or scratch could not be verified.',
+                  )
+                : new ToolPreparationError('confinement_start_failed'),
+            );
+          } else if (
             mechanism === 'seatbelt' &&
             preparedLaunch?.seatbeltReceiptBeforeExec === true &&
             !timedOut &&

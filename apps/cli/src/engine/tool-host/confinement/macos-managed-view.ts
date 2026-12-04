@@ -10,15 +10,16 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
-import { dirname, join, relative } from 'node:path';
+import { join, relative } from 'node:path';
 
-import type { FsCapability, FsPreparedWrite } from '@relavium/core';
+import type { FsPreparedWrite } from '@relavium/core';
 import type { AbortSignalLike } from '@relavium/shared';
 
+import { namesInstructionPath } from '../../../instructions/write-floor.js';
 import { throwIfAborted } from '../errors.js';
-import { isProtectedPath, isSensitiveReadPath } from '../fs.js';
+import { isProtectedPath, isSensitiveReadPath, type NodeFsCapability } from '../fs.js';
 import { isWithinFsRoot } from '../fs-policy.js';
-import { macosManagedOutputInspector, type MacosManagedAdmission } from '../fs-native-metadata.js';
+import type { MacosManagedAdmission } from '../fs-native-metadata.js';
 import {
   macosAttachmentIdentity,
   openVerifiedMacosManagedAdmission,
@@ -31,7 +32,6 @@ const entryLimit = 8192;
 const depthLimit = 24;
 const fileLimit = 8 * 1024 * 1024;
 const byteLimit = 64 * 1024 * 1024;
-const outputLimit = 64;
 const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
 type ViewEntry = { readonly info: BigIntStats; readonly contents?: Buffer };
@@ -74,23 +74,12 @@ async function binding(path: string, expected: BigIntStats): Promise<void> {
 async function inventory(
   root: string,
   expected: BigIntStats,
-  initial: boolean,
   signal?: AbortSignalLike,
-  inspect?: (fd: number) => boolean,
 ): Promise<Map<string, ViewEntry>> {
   const entries = new Map<string, ViewEntry>();
   let total = 0;
   async function scan(folder: string, folderInfo: BigIntStats, level: number): Promise<void> {
     if (level > depthLimit) throw refused();
-    if (inspect !== undefined) {
-      const handle = await open(folder, readFlags | constants.O_DIRECTORY);
-      try {
-        if (!sameVersion(folderInfo, await handle.stat({ bigint: true })) || !inspect(handle.fd))
-          throw refused();
-      } finally {
-        await handle.close();
-      }
-    }
     const directory = await opendir(folder);
     await binding(folder, folderInfo).catch(async (cause: unknown) => {
       await directory.close();
@@ -99,7 +88,7 @@ async function inventory(
     for await (const child of directory) {
       throwIfAborted(signal, 'The macOS workspace check was cancelled.');
       if (entries.size >= entryLimit) throw refused();
-      if (initial && level === 0 && child.name === '.git') continue;
+      if (level === 0 && child.name === '.git') continue;
       const path = join(folder, child.name);
       const name = relative(root, path);
       if (isSensitiveReadPath(path) || entries.has(name)) throw refused();
@@ -123,11 +112,7 @@ async function inventory(
       if (total > byteLimit) throw refused();
       const handle = await open(path, readFlags);
       try {
-        if (
-          !sameVersion(info, await handle.stat({ bigint: true })) ||
-          inspect?.(handle.fd) === false
-        )
-          throw refused();
+        if (!sameVersion(info, await handle.stat({ bigint: true }))) throw refused();
         const contents = Buffer.alloc(size + 1);
         let offset = 0;
         while (offset < contents.length) {
@@ -158,12 +143,6 @@ async function inventory(
   return entries;
 }
 
-function asText(bytes: Buffer): string {
-  const text = bytes.toString('utf8');
-  if (text.includes('\0') || !Buffer.from(text, 'utf8').equals(bytes)) throw refused();
-  return text;
-}
-
 export interface MacosManagedView {
   readonly path: string;
   readonly scratch: string;
@@ -181,7 +160,8 @@ export async function prepareMacosManagedView(options: {
   readonly protected: readonly string[];
   readonly excludedOutputs: readonly string[];
   readonly excludedOutputComponents: readonly string[];
-  readonly publishWith: Pick<FsCapability, 'prepareWrite'>;
+  readonly instructionSuffixes: readonly string[];
+  readonly publishWith: Pick<NodeFsCapability, 'prepareManagedWrite'>;
   readonly signal?: AbortSignal;
 }): Promise<MacosManagedView> {
   const { attachment, checkout, inspector, signal } = options;
@@ -215,7 +195,7 @@ export async function prepareMacosManagedView(options: {
     await mkdir(path, { mode: 0o700 });
     await mkdir(scratch, { mode: 0o700 });
     let scratchBinding = await lstat(scratch, { bigint: true });
-    const before = await inventory(checkout, source, true, signal);
+    const before = await inventory(checkout, source, signal);
     for (const [name, entry] of before) {
       signal?.throwIfAborted();
       const target = join(path, name);
@@ -224,8 +204,6 @@ export async function prepareMacosManagedView(options: {
       else await writeFile(target, entry.contents, { flag: 'wx', mode });
       await chmod(target, mode);
     }
-    const view = await lstat(path, { bigint: true });
-    const inspect = await macosManagedOutputInspector();
     const held = await openVerifiedMacosManagedAdmission(
       attachment,
       {
@@ -255,37 +233,15 @@ export async function prepareMacosManagedView(options: {
         scratchBinding = await lstat(scratch, { bigint: true });
       },
       async publish(writable, cancellation) {
-        if (!(await held.recheckInputs('source'))) throw refused();
-        const after = await inventory(
-          path,
-          await lstat(path, { bigint: true }),
-          false,
-          cancellation,
-          inspect,
-        );
-        await binding(path, view);
-        const plan: { path: string; before: string | null; contents: string }[] = [];
-        for (const [name, prior] of before) {
-          const result = after.get(name);
-          if (
-            result === undefined ||
-            prior.info.mode !== result.info.mode ||
-            (prior.contents === undefined) !== (result.contents === undefined)
-          )
-            throw refused();
-        }
-        for (const [name, result] of after) {
-          const prior = before.get(name);
-          if (
-            prior !== undefined &&
-            (result.contents === undefined || prior.contents?.equals(result.contents))
-          )
-            continue;
+        throwIfAborted(cancellation, 'The macOS publication was cancelled.');
+        const plan = await held.readOutputs();
+        for (const { path: name } of plan) {
+          throwIfAborted(cancellation, 'The macOS publication was cancelled.');
           if (
             !writable ||
-            plan.length >= outputLimit ||
-            result.contents === undefined ||
             isProtectedPath(join(checkout, name)) ||
+            isSensitiveReadPath(join(checkout, name)) ||
+            namesInstructionPath(join(checkout, name), checkout, options.instructionSuffixes) ||
             !isWithinFsRoot(path, join(path, name))
           )
             throw refused();
@@ -299,29 +255,14 @@ export async function prepareMacosManagedView(options: {
               )
           )
             throw refused();
-          const parent = dirname(name);
-          const parentEntry = before.get(parent);
-          if (parent !== '.' && (parentEntry === undefined || parentEntry.contents !== undefined))
-            throw refused();
-          plan.push({
-            path: name,
-            before: prior?.contents === undefined ? null : asText(prior.contents),
-            contents: asText(result.contents),
-          });
         }
         if (plan.length === 0) return false;
-        const prepare = options.publishWith.prepareWrite;
-        if (prepare === undefined) throw refused();
         const writes: FsPreparedWrite[] = [];
         let releaseFailed: boolean;
         try {
           for (const candidate of plan) {
-            const write = await prepare(
-              { kind: 'write', path: candidate.path, content: candidate.contents },
-              cancellation,
-            );
+            const write = await options.publishWith.prepareManagedWrite(candidate, cancellation);
             writes.push(write);
-            if (write.before !== candidate.before) throw refused();
           }
           if (!(await held.recheckInputs('source'))) throw refused();
           for (const write of writes) await write.execute(cancellation);

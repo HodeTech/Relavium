@@ -46,6 +46,7 @@ import {
   readNativeUndoMetadataProfile,
   supportsStructuralChanges,
   type NativeMetadataWriteAdapter,
+  type MacosManagedOutput,
   type NativeUndoMetadataProfile,
   type NativeStructuralTarget,
 } from './fs-native-metadata.js';
@@ -208,17 +209,24 @@ export class FsScopeDeniedError extends HostDeniedError {
   }
 }
 
+export interface NodeFsCapability extends FsCapability {
+  prepareManagedWrite(
+    output: MacosManagedOutput,
+    signal?: AbortSignalLike,
+  ): Promise<FsPreparedWrite>;
+}
+
 /**
  * Build a node-backed {@link FsCapability} jailed to `config`'s scope tier. The returned object is the value a
  * host wires onto `ToolHost.fs`; it holds no ambient state beyond the immutable config.
  */
-export function createNodeFsCapability(input: NodeFsCapabilityConfig): FsCapability {
+export function createNodeFsCapability(input: NodeFsCapabilityConfig): NodeFsCapability {
   return createNodeFsEnvironment(input).capability;
 }
 
 /** Provide the same admitted path policy to the filesystem and its sibling tool capabilities. */
 export function createNodeFsEnvironment(input: NodeFsCapabilityConfig): {
-  readonly capability: FsCapability;
+  readonly capability: NodeFsCapability;
   readonly pathPolicy: FsPathPolicy | undefined;
   readonly undoWorkspace: UndoWorkspace | undefined;
 } {
@@ -259,7 +267,7 @@ export function createNodeFsEnvironment(input: NodeFsCapabilityConfig): {
     if (home === undefined) throw new FsStageInventoryError();
     return captureFsStageInventory(home, signal);
   };
-  const capability: FsCapability = {
+  const capability: NodeFsCapability = {
     ...(snapshot.structuralOperations === true
       ? {
           prepareStructural: (request: FsStructuralRequest, signal?: AbortSignalLike) =>
@@ -327,6 +335,18 @@ export function createNodeFsEnvironment(input: NodeFsCapabilityConfig): {
           request,
           signal,
           await inventory(request.path, signal),
+        ),
+      ),
+    prepareManagedWrite: (output, signal) =>
+      guarded(async () =>
+        prepareWrite(
+          owned(),
+          capability,
+          maxReadBytes,
+          { kind: 'write', path: output.path, content: output.contents },
+          signal,
+          await inventory(output.path, signal),
+          output,
         ),
       ),
     writeFile: (path, data, opts, signal) =>
@@ -2209,6 +2229,7 @@ async function prepareWrite(
   request: FsPrepareWriteRequest,
   signal: AbortSignalLike | undefined,
   stage: FsStageInventory,
+  managed?: MacosManagedOutput,
 ): Promise<FsPreparedWrite> {
   if (config.readOnly)
     throw new ToolUnavailableError('write_file', 'fs (read-only in this session)');
@@ -2244,6 +2265,13 @@ async function prepareWrite(
   const native = await loadNativeMetadataWriteAdapter();
   const before =
     target === undefined ? null : await snapshotPrepared(target, maxBytes, signal, stage);
+  if (
+    managed !== undefined &&
+    (process.platform !== 'darwin' ||
+      parentReal === undefined ||
+      (before === null) !== (managed.target === undefined))
+  )
+    throw new ToolPreparationError('stale_file');
   async function prepareAfter(): Promise<string> {
     let after: string;
     if (request.kind === 'edit') {
@@ -2358,6 +2386,17 @@ async function prepareWrite(
               initialMask,
             );
       preparationOwned = true;
+      if (managed !== undefined) {
+        const verified =
+          managed.target === undefined
+            ? await native.checkMacosManagedNewWrite?.(nativePrepared, managed.parent)
+            : await native.checkMacosManagedExistingWrite?.(
+                nativePrepared,
+                managed.parent,
+                managed.target,
+              );
+        if (verified !== true) throw new ToolPreparationError('stale_file');
+      }
       async function verifyPreparedIdentity(): Promise<void> {
         if (before !== null) {
           const identity = await native.existingMetadataIdentity(nativePrepared);

@@ -3521,6 +3521,15 @@ teardown deadline. The wider verification corpus, fresh-process pending-mount
 recovery and three exact-profile runs remain open. The production qualification
 list remains empty.
 
+Under [ADR-0182](../../../decisions/0182-managed-macos-commands-bind-launch-and-publication-receipts.md),
+the native adapter now obtains changed bytes from the admitted view and supplies
+the checkout parent and existing target version to the checked writer. The
+mounted production-path fixture confirmed creation and replacement, refused an
+operator replacement with identical bytes, and prevented a generated instruction
+file below an existing subdirectory. Its twelve paired warm sample had 13.25 ms
+of added p95 latency on the small fixture. This candidate run leaves ordinary C1
+eligibility, interrupted-view recovery, and platform qualification open.
+
 ### MVP-5 close-out checks
 
 | Area | Evidence and remaining checks |

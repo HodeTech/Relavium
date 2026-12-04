@@ -5,7 +5,10 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 
-import type { NativeProcessController } from '../../../process/native-process-owner.js';
+import {
+  createNativeProcessController,
+  type NativeProcessController,
+} from '../../../process/native-process-owner.js';
 import { EgressWorkScope } from '../../egress-work.js';
 import { HostDeniedError } from '../errors.js';
 import {
@@ -194,6 +197,12 @@ function withAttachmentCustody(
     recheck: () => checked(() => native.recheck()),
     prepareInputs: () => checked(() => native.prepareInputs()),
     recheckInputs: (scope) => checked(() => native.recheckInputs(scope)),
+    async readOutputs() {
+      if (!(await checkedRoute())) throw refused();
+      const output = await native.readOutputs();
+      if (!(await checkedRoute())) throw refused();
+      return output;
+    },
     async release() {
       try {
         await native.release();
@@ -764,12 +773,20 @@ async function attachManagedImage(
       );
     const confirmDetached = async (deadline: AbortSignal) => {
       // The utility inventory can briefly retain an entry after the native call returns.
+      // A terminating invocation seals regular dispatch. This one read-only observer is
+      // joined by the retained attachment close and shares its remaining time budget.
+      const shutdownInspector = createMacosAttachmentInspector(createNativeProcessController());
       let absent = false;
       for (;;) {
         deadline.throwIfAborted();
         if (!(await restored())) return false;
+        const inventoryInspector = callerSignal.aborted ? shutdownInspector : inspector;
+        const observedImages = await inventoryInspector.images(deadline).catch((cause: unknown) => {
+          if (!callerSignal.aborted || inventoryInspector === shutdownInspector) throw cause;
+          return shutdownInspector.images(deadline);
+        });
         const { images: rows } = await currentInventory(
-          imageRegistry.parse(await inspector.images(deadline)).images,
+          imageRegistry.parse(observedImages).images,
           location,
           false,
         );

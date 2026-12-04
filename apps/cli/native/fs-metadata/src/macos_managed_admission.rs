@@ -25,6 +25,8 @@ mod project_lease;
 #[path = "macos_managed_teardown.rs"]
 mod teardown;
 
+pub(crate) use inputs::{writer_parent_receipt, writer_target_receipt};
+
 const MAX_PATH: usize = 4096;
 const MAX_DEPTH: usize = 32;
 // The remaining descriptor belongs to the image itself.
@@ -649,26 +651,46 @@ impl Task for OpenManagedAdmission {
 
 #[napi]
 pub fn macos_managed_admission_version() -> u32 {
-    13
+    14
+}
+
+pub struct ReadManagedOutputs {
+    held: Arc<Mutex<Option<Admission>>>,
+    deadline: Instant,
+}
+
+impl Task for ReadManagedOutputs {
+    type Output = Vec<inputs::ManagedOutput>;
+    type JsValue = Vec<inputs::ManagedOutput>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let mut guard = self.held.try_lock().map_err(|_| refused())?;
+        let admission = guard.as_mut().ok_or_else(refused)?;
+        admission.verify_routes(self.deadline)?;
+        let source = &admission.graph.dirs[admission.checkout];
+        let view = &admission.graph.dirs[admission.view];
+        let outputs = admission.inputs.as_ref().ok_or_else(refused)?.outputs(
+            &source.file,
+            &view.file,
+            &source.filesystem,
+            self.deadline,
+        )?;
+        admission.verify_routes(self.deadline)?;
+        Ok(outputs)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
 }
 
 #[napi]
-pub fn check_macos_managed_output_metadata(fd: i32) -> bool {
-    if fd < 0 {
-        return false;
-    }
-    let owned = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
-    if owned < 0 {
-        return false;
-    }
-    let file = unsafe { File::from_raw_fd(owned) };
-    file_stat(&file).is_ok_and(|stat| {
-        let binding = Binding::new(&stat);
-        binding.uid == unsafe { libc::geteuid() }
-            && binding.flags == 0
-            && binding.mode & 0o7022 == 0
-            && (binding.is_directory() || (binding.is_regular() && stat.st_nlink == 1))
-            && private_metadata(&file).is_ok()
+pub fn read_macos_managed_outputs(
+    handle: External<ManagedAdmissionHandle>,
+) -> AsyncTask<ReadManagedOutputs> {
+    AsyncTask::new(ReadManagedOutputs {
+        held: Arc::clone(&handle.0),
+        deadline: Instant::now() + MAX_WORK_TIME,
     })
 }
 

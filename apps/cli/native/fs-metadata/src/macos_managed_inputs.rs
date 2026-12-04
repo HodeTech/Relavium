@@ -7,6 +7,7 @@ use std::ptr::NonNull;
 use std::time::Instant;
 
 use napi::Result;
+use napi_derive::napi;
 
 use super::{
     check_deadline, file_stat, filesystem, named_stat, open_at, private_metadata, refused, Binding,
@@ -17,6 +18,7 @@ const MAX_ENTRIES: usize = 8192;
 const MAX_DEPTH: usize = 24;
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_TREE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_OUTPUT_FILES: usize = 64;
 const OPEN_FLAGS: libc::c_int =
     libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK;
 
@@ -39,6 +41,52 @@ impl From<libc::stat> for Stamp {
             changed: (stat.st_ctime, stat.st_ctime_nsec),
         }
     }
+}
+
+impl Stamp {
+    fn parent_receipt(self) -> String {
+        let binding = self.binding;
+        format!(
+            "{}:{}:{}:{}:{}:{}:{}:{}",
+            binding.device,
+            binding.inode,
+            binding.birth.0,
+            binding.birth.1,
+            binding.mode,
+            binding.uid,
+            binding.gid,
+            binding.flags
+        )
+    }
+
+    fn target_receipt(self) -> String {
+        format!(
+            "{}:{}:{}:{}:{}:{}:{}",
+            self.parent_receipt(),
+            self.links,
+            self.bytes,
+            self.modified.0,
+            self.modified.1,
+            self.changed.0,
+            self.changed.1
+        )
+    }
+}
+
+pub(crate) fn writer_parent_receipt(file: &File) -> Result<String> {
+    Ok(held(file)?.parent_receipt())
+}
+
+pub(crate) fn writer_target_receipt(file: &File) -> Result<String> {
+    Ok(held(file)?.target_receipt())
+}
+
+#[napi(object)]
+pub struct ManagedOutput {
+    pub path: String,
+    pub contents: String,
+    pub parent: String,
+    pub target: Option<String>,
 }
 
 fn named(parent: &File, name: &CStr) -> Result<Stamp> {
@@ -328,6 +376,138 @@ fn verify(
     Ok(())
 }
 
+struct Outputs<'a> {
+    budget: Budget<'a>,
+    path: Vec<String>,
+    files: Vec<ManagedOutput>,
+}
+
+impl Outputs<'_> {
+    fn bytes(&mut self, file: &File, size: i64) -> Result<Vec<u8>> {
+        let length = u64::try_from(size).map_err(|_| refused())?;
+        if length > MAX_FILE_BYTES || length > MAX_TREE_BYTES - self.budget.bytes {
+            return Err(refused());
+        }
+        self.budget.bytes += length;
+        let mut bytes = vec![0; length as usize];
+        for (index, chunk) in bytes.chunks_mut(16_384).enumerate() {
+            check_deadline(self.budget.deadline)?;
+            file.read_exact_at(chunk, (index * 16_384) as u64)
+                .map_err(|_| refused())?;
+        }
+        Ok(bytes)
+    }
+
+    fn scan(
+        &mut self,
+        source: &File,
+        view: &File,
+        source_stamp: Stamp,
+        original_view: Stamp,
+        entries: &[Entry],
+    ) -> Result<()> {
+        let view_stamp = held(view)?;
+        if view_stamp.binding != original_view.binding
+            || filesystem(view)? != *self.budget.volume
+            || held(source)? != source_stamp
+        {
+            return Err(refused());
+        }
+        private_metadata(view)?;
+        let names = self.budget.list(view, false, false)?;
+        let mut original = entries.iter().peekable();
+        for name in names {
+            check_deadline(self.budget.deadline)?;
+            let entry = match original.peek() {
+                Some(entry) if entry.name < name => return Err(refused()),
+                Some(entry) if entry.name == name => original.next(),
+                _ => None,
+            };
+            let now = named(view, &name)?;
+            if entry.is_some_and(|previous| previous.view == now && previous.children.is_none()) {
+                continue;
+            }
+            self.path
+                .push(name.to_str().map_err(|_| refused())?.to_owned());
+            if let Some(previous) = entry.filter(|entry| entry.children.is_some()) {
+                let from = open_at(source, &name, OPEN_FLAGS | libc::O_DIRECTORY)?;
+                let to = open_at(view, &name, OPEN_FLAGS | libc::O_DIRECTORY)?;
+                self.scan(
+                    &from,
+                    &to,
+                    previous.source,
+                    previous.view,
+                    previous.children.as_deref().ok_or_else(refused)?,
+                )?;
+                stable(&from, source, &name, previous.source)?;
+                stable(&to, view, &name, now)?;
+            } else {
+                self.file(source, view, &name, source_stamp, now, entry)?;
+            }
+            self.path.pop();
+        }
+        if original.next().is_some() || held(view)? != view_stamp || held(source)? != source_stamp {
+            return Err(refused());
+        }
+        Ok(())
+    }
+
+    fn file(
+        &mut self,
+        source: &File,
+        view: &File,
+        name: &CString,
+        parent: Stamp,
+        now: Stamp,
+        previous: Option<&Entry>,
+    ) -> Result<()> {
+        let binding = now.binding;
+        if !binding.is_regular()
+            || binding.device != self.budget.device
+            || binding.uid != self.budget.uid
+            || binding.gid != held(view)?.binding.gid
+            || binding.mode & 0o7022 != 0
+            || binding.flags != 0
+            || now.links != 1
+            || previous.is_some_and(|entry| entry.view.binding != binding)
+        {
+            return Err(refused());
+        }
+        let file = open_at(view, name, OPEN_FLAGS)?;
+        if held(&file)? != now {
+            return Err(refused());
+        }
+        private_metadata(&file)?;
+        let bytes = self.bytes(&file, now.bytes)?;
+        stable(&file, view, name, now)?;
+        if let Some(entry) = previous {
+            let original = open_at(source, name, OPEN_FLAGS)?;
+            if held(&original)? != entry.source {
+                return Err(refused());
+            }
+            let unchanged = bytes == self.bytes(&original, entry.source.bytes)?;
+            stable(&original, source, name, entry.source)?;
+            if unchanged {
+                return Ok(());
+            }
+        }
+        let path = self.path.join("/");
+        if path.len() > super::MAX_PATH
+            || self.files.len() == MAX_OUTPUT_FILES
+            || bytes.contains(&0)
+        {
+            return Err(refused());
+        }
+        self.files.push(ManagedOutput {
+            path,
+            contents: String::from_utf8(bytes).map_err(|_| refused())?,
+            parent: parent.parent_receipt(),
+            target: previous.map(|entry| entry.source.target_receipt()),
+        });
+        Ok(())
+    }
+}
+
 pub(super) struct Receipt {
     source: Stamp,
     view: Stamp,
@@ -383,5 +563,33 @@ impl Receipt {
             verify(view, self.view, &self.entries, false, volume, deadline)?;
         }
         check_deadline(deadline)
+    }
+
+    pub(super) fn outputs(
+        &self,
+        source: &File,
+        view: &File,
+        volume: &Filesystem,
+        deadline: Instant,
+    ) -> Result<Vec<ManagedOutput>> {
+        self.verify(source, view, volume, true, deadline)?;
+        let mut outputs = Outputs {
+            budget: Budget {
+                device: self.view.binding.device,
+                volume,
+                uid: self.view.binding.uid,
+                deadline,
+                max_depth: MAX_DEPTH,
+                source_entries: 0,
+                view_entries: 0,
+                bytes: 0,
+                git: None,
+            },
+            path: Vec::new(),
+            files: Vec::new(),
+        };
+        outputs.scan(source, view, self.source, self.view, &self.entries)?;
+        self.verify(source, view, volume, true, deadline)?;
+        Ok(outputs.files)
     }
 }

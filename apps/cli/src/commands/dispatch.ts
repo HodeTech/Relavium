@@ -28,7 +28,7 @@ import { refreshCatalog, type CatalogRefreshResult } from '../engine/catalog-ref
 import { persistCatalogToDb, syncCatalogFromDb } from '../engine/catalog-metadata.js';
 import { CliError, toCliError } from '../process/errors.js';
 import { assertInstructionFlags, type InstructionFlags } from '../instructions/options.js';
-import { type ExitCode } from '../process/exit-codes.js';
+import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import { autoRisksCanonicalText } from '../chat/auto-risks-text.js';
 import { entryProvider } from './chat-entry-model.js';
@@ -56,6 +56,7 @@ import {
   MacosManagedAttachmentUnconfirmed,
   type OwnedMacosAttachment,
 } from '../engine/tool-host/confinement/macos-managed-attachment.js';
+import { MacosAttachmentReceiptUnconfirmed } from '../engine/tool-host/confinement/macos-managed-project-record.js';
 import { HostDeniedError } from '../engine/tool-host/errors.js';
 import { agentRunCommand, type AgentRunCommandArgs } from './agent-run.js';
 import {
@@ -586,7 +587,10 @@ const executeChat: CommandExecutor = async (input, ctx) => {
       if (cause instanceof MacosManagedCheckoutError) throw new CliError('internal', cause.message);
       if (cause instanceof MacosManagedAttachmentBusy)
         throw new CliError('internal', 'The managed checkout is still in use.');
-      if (cause instanceof MacosManagedAttachmentUnconfirmed)
+      if (
+        cause instanceof MacosManagedAttachmentUnconfirmed ||
+        cause instanceof MacosAttachmentReceiptUnconfirmed
+      )
         throw new CliError(
           'internal',
           'Managed checkout attachment is unconfirmed. Its local receipt was kept.',
@@ -596,7 +600,7 @@ const executeChat: CommandExecutor = async (input, ctx) => {
       throw cause;
     });
     if (!state.released)
-      ctx.io.writeErr(
+      await ctx.io.writeErrAcknowledged(
         'Managed checkout shutdown is unconfirmed. Its attachment record was kept.\n',
       );
     signal.throwIfAborted();
@@ -605,6 +609,9 @@ const executeChat: CommandExecutor = async (input, ctx) => {
   };
   try {
     return await (owner?.enter(run) ?? run());
+  } catch (cause) {
+    if (owner?.isStoppedFailure(cause) === true) return EXIT_CODES.chatEnded;
+    throw cause;
   } finally {
     await owner?.close();
   }

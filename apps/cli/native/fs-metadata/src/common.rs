@@ -1839,6 +1839,71 @@ pub fn prepare_new_metadata(path: String, mask: Option<u32>) -> AsyncTask<Prepar
     })
 }
 
+#[cfg(target_os = "macos")]
+pub struct CheckManagedWriteReceipt {
+    source: Option<SharedPrepared>,
+    create: Option<SharedNew>,
+    parent: String,
+    target: Option<String>,
+}
+
+#[cfg(target_os = "macos")]
+impl Task for CheckManagedWriteReceipt {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        use crate::macos_managed_admission::{writer_parent_receipt, writer_target_receipt};
+        match (&self.source, &self.create, &self.target) {
+            (Some(source), None, Some(target)) => {
+                let guard = source.lock().map_err(|_| refusal())?;
+                let prepared = guard.as_ref().ok_or_else(refusal)?;
+                Ok(writer_parent_receipt(&prepared.parent)? == self.parent
+                    && writer_target_receipt(&prepared.source)? == *target)
+            }
+            (None, Some(create), None) => {
+                let guard = create.lock().map_err(|_| refusal())?;
+                let prepared = guard.as_ref().ok_or_else(refusal)?;
+                Ok(writer_parent_receipt(&prepared.parent)? == self.parent)
+            }
+            _ => Err(refusal()),
+        }
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[napi]
+pub fn check_macos_managed_existing_write(
+    prepared: External<SharedPrepared>,
+    parent: String,
+    target: String,
+) -> AsyncTask<CheckManagedWriteReceipt> {
+    AsyncTask::new(CheckManagedWriteReceipt {
+        source: Some(Arc::clone(prepared.as_ref())),
+        create: None,
+        parent,
+        target: Some(target),
+    })
+}
+
+#[cfg(target_os = "macos")]
+#[napi]
+pub fn check_macos_managed_new_write(
+    prepared: External<SharedNew>,
+    parent: String,
+) -> AsyncTask<CheckManagedWriteReceipt> {
+    AsyncTask::new(CheckManagedWriteReceipt {
+        source: None,
+        create: Some(Arc::clone(prepared.as_ref())),
+        parent,
+        target: None,
+    })
+}
+
 #[napi]
 pub fn prepare_private_new_metadata(
     path: String,
