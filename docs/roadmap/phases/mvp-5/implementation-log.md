@@ -3659,6 +3659,15 @@ was unconfirmed. The next advisory run reports the first checkout error before
 the teardown error and publishes the checkout log as soon as the step finishes.
 [Hosted checkout run](https://github.com/HodeTech/Relavium/actions/runs/47315904881)
 
+The checkout step passed all four tests on hosted build `25G332` at
+`8fd138ca` with signed Node 24.22.3. It confirmed direct-output and file
+parity, workload retirement and withdrawal of the timed-out view without
+publishing its file, and the exact image teardown. The 12-pair no-output warm
+control added 177.61 ms at p95 on that runner. That observation exceeds the
+acceptance interval and requires a complete exact-profile performance run.
+The production list has zero qualified profiles.
+[Passing hosted checkout step](https://github.com/HodeTech/Relavium/actions/runs/47318172292/job/144990475166)
+
 The full CLI rerun passed 31,933 tests. The acceptance-tool suite passed all
 1,194 tests after the permanently collected usage cohort was pinned to the
 597 cases Vitest now collects.
