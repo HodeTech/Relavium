@@ -1,6 +1,7 @@
 import {
   CHAT_LIMITS,
   COMMAND_TIMEOUT_SECONDS,
+  DEFAULT_COMPACT_THRESHOLD,
   NOTE_DEFAULTS,
   REVIEWER_BOUNDS,
   REVIEWER_SESSION_MODEL,
@@ -36,7 +37,7 @@ export const SETTINGS_SECTIONS = [
   {
     id: 'context',
     label: 'Context & memory',
-    effect: 'Manage instructions, skills, Notes and recovery for file edits.',
+    effect: 'Manage context compaction, instructions, skills, Notes and recovery for file edits.',
   },
   {
     id: 'terminal',
@@ -76,6 +77,8 @@ type EditableFields = {
     | 'copy_on_select'
     | 'show_banner'
     | 'attention_bell'
+    | 'auto_compact'
+    | 'compact_threshold'
     | 'node_test_confinement'
     | 'prompt_cache';
   instructions: 'enabled' | 'load_global';
@@ -113,6 +116,7 @@ export type OperatorSetting = SettingLocation &
           readonly suggested?: number;
         };
         readonly chatLimit?: ChatLimitKey;
+        readonly unit?: 'percent';
       }
     | {
         readonly kind: 'choice';
@@ -226,6 +230,30 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     detail: 'Ring the terminal bell once when an approval has waited about 30 seconds.',
     kind: 'toggle',
     default: true,
+    timing: 'chat',
+  },
+  {
+    section: 'context',
+    table: 'preferences',
+    name: 'auto_compact',
+    label: 'Automatic compaction',
+    detail:
+      'Summarize older chat context when a request gets near the model’s known context limit. Use /compact to summarize manually.',
+    kind: 'toggle',
+    default: true,
+    timing: 'chat',
+  },
+  {
+    section: 'context',
+    table: 'preferences',
+    name: 'compact_threshold',
+    label: 'Automatic compaction threshold',
+    detail:
+      'Set the share of the context window used by the projected next request. Compaction uses a model request and can happen sooner to fit the reply.',
+    kind: 'count',
+    default: DEFAULT_COMPACT_THRESHOLD,
+    bounds: { min: 1, max: 100 },
+    unit: 'percent',
     timing: 'chat',
   },
   {
@@ -448,6 +476,7 @@ export function settingValueFits(row: OperatorSetting, value: SettingValue): boo
     case 'model':
       return typeof value === 'string' && value.length >= 1 && value.length <= 200;
     case 'count':
+      if (row.unit === 'percent') return typeof value === 'number' && value > 0 && value <= 1;
       return (
         typeof value === 'number' &&
         Number.isInteger(value) &&

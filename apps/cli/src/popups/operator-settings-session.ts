@@ -15,7 +15,7 @@ import {
   type SettingValue,
 } from '../config/operator-settings.js';
 import { ConfigRecoveryError, RetainedConfigRecoveryError } from '../config/recovery.js';
-import { describeChatLimit } from '../config/resolve.js';
+import { describeChatLimit, describeCompactionPreference } from '../config/resolve.js';
 import {
   ConfigRevisionChangedError,
   ConfigWriteRefusedError,
@@ -143,6 +143,10 @@ function valueLabel(row: OperatorSetting, value: SettingValue | undefined): stri
   if (typeof value === 'boolean') return value ? 'On' : 'Off';
   if (row.kind === 'choice')
     return row.options.find((option) => option.value === value)?.label ?? 'Unavailable';
+  if (row.kind === 'count' && row.unit === 'percent' && typeof value === 'number')
+    return value < 0.01
+      ? '<1%'
+      : new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 2 }).format(value);
   return String(value);
 }
 
@@ -373,6 +377,18 @@ export function openOperatorSettings(
     return undefined;
   };
 
+  const compactionHint = (row: OperatorSetting): string | undefined => {
+    if (loaded === undefined || (row.name !== 'auto_compact' && row.name !== 'compact_threshold'))
+      return;
+    const effective = describeCompactionPreference(
+      row.name,
+      loaded.projectConfig?.chat,
+      loaded.workspaceConfig?.chat,
+      loaded.globalConfig,
+    );
+    return `Next chat: ${valueLabel(row, effective.value ?? row.default)} (${effective.source}).`;
+  };
+
   const nodeTestConfinementAvailable = () => canEnableNodeTestConfinement(confinement?.peek());
   const nodeTestConfinementBlocker = (state: ConfinementState | undefined): string => {
     if (state?.kind === 'off')
@@ -406,12 +422,14 @@ export function openOperatorSettings(
     const extra = [
       resolved,
       special,
+      compactionHint(row),
+      row.name === 'auto_compact' ? 'An authored agent can set its own memory policy.' : undefined,
       row.table === 'reviewer' && row.name === 'mode'
         ? 'A review sends your eligible recent typed messages and the command as shown to the session’s model provider.'
         : undefined,
       row.name === 'node_test_confinement' ? nodeTestConfinementHint() : undefined,
       row.kind === 'count'
-        ? `Range: ${String(row.bounds.min)}–${String(row.bounds.max)}`
+        ? `Range: ${String(row.bounds.min)}–${String(row.bounds.max)}${row.unit === 'percent' ? '%' : ''}`
         : undefined,
       row.section === 'limits' &&
       row.kind === 'count' &&
@@ -969,7 +987,9 @@ export function openOperatorSettings(
     report([
       row.label,
       row.detail,
-      `Whole number from ${String(row.bounds.min)} to ${String(row.bounds.max)}. ${timing(row)}`,
+      row.unit === 'percent'
+        ? `Enter a whole percentage from 1 to 100. ${timing(row)}`
+        : `Whole number from ${String(row.bounds.min)} to ${String(row.bounds.max)}. ${timing(row)}`,
       // Only the chat limits meet a repository's own value; the command time limit is the operator's alone.
       ...(row.section === 'limits' && row.chatLimit !== undefined ? [LOW_LIMIT] : []),
       ...(error === undefined ? [] : [error]),
@@ -1107,15 +1127,20 @@ export function openOperatorSettings(
       case 'toggle':
         commit(context, current, value !== true);
         break;
-      case 'count':
+      case 'count': {
+        const initial = value ?? row.bounds.suggested ?? row.bounds.min;
         draft = current;
         context.setContent(steps.number, numberBody(row), [], 'save', {
-          value: String(value ?? row.bounds.suggested ?? row.bounds.min),
+          value:
+            row.unit === 'percent' && typeof initial === 'number'
+              ? String(Math.max(1, Math.round(initial * 100)))
+              : String(initial),
           min: row.bounds.min,
           max: row.bounds.max,
         });
         context.goToStep(steps.number);
         break;
+      }
       case 'model': {
         const picker = reviewerPicker(row);
         if (picker === undefined || pickStep === undefined) {
@@ -1262,7 +1287,8 @@ export function openOperatorSettings(
           step === draft.steps.number
         ) {
           const text = entry.trim();
-          const value = /^[0-9]{1,10}$/u.test(text) ? Number(text) : Number.NaN;
+          const number = /^[0-9]{1,10}$/u.test(text) ? Number(text) : Number.NaN;
+          const value = draft.row.unit === 'percent' ? number / 100 : number;
           if (settingValueFits(draft.row, value)) commit(context, { ...draft, entry }, value);
           else
             context.setContent(

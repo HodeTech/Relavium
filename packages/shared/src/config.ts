@@ -246,6 +246,10 @@ const OperatorUndoSchema = z
 /** `~/.relavium/config.toml` — global preferences + MCP registrations.
  *  `.strict()`: a typo in a committed config key fails loudly rather than being silently dropped —
  *  config files are strict too per ADR-0033 (which amends ADR-0023's config carve-out). */
+/** Fraction of a known context window that triggers automatic compaction (ADR-0062, ADR-0191). */
+export const DEFAULT_COMPACT_THRESHOLD = 0.8;
+const CompactThresholdSchema = z.number().gt(0).lte(1);
+
 export const GlobalConfigSchema = z
   .object({
     update_channel: UpdateChannelSchema.optional(),
@@ -283,6 +287,8 @@ export const GlobalConfigSchema = z
         confinement: z.enum(['auto', 'off']).optional(),
         node_test_confinement: z.boolean().optional(),
         prompt_cache_ttl: z.enum(['5m', '1h']).optional(),
+        auto_compact: z.boolean().optional(),
+        compact_threshold: CompactThresholdSchema.optional(),
         default_mode: ChatModeSchema.optional(),
         default_mode_hint_shown: z.boolean().optional(),
         // The version of the text of `auto`'s risks the operator accepted (ADR-0174 §3). Operator-only like every `[preferences]` key; written
@@ -414,7 +420,7 @@ export const ChatConfigSchema = z
     // window that, once the last turn's real input tokens exceed it, triggers a compaction before the next
     // turn (absent ⇒ 0.8). A fraction in (0, 1].
     auto_compact: z.boolean().optional(),
-    compact_threshold: z.number().gt(0).lte(1).optional(),
+    compact_threshold: CompactThresholdSchema.optional(),
     max_cost_microcents: nonNegativeInt.optional(), // 0/absent = unbounded; >0 = per-session cap
     // The output cap for a chat whose bound agent authors no `max_tokens` (MVP-A7, ADR-0101 amendment of
     // 2026-11-05). Absent ⇒ an Anthropic chat on the official endpoint uses the model's catalog ceiling.

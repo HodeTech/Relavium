@@ -50,6 +50,7 @@ import {
 } from '@relavium/llm';
 import {
   CHAT_LIMITS,
+  DEFAULT_COMPACT_THRESHOLD,
   RelaviumError,
   SessionInterruptionSchema,
   createSessionToolCallId,
@@ -165,7 +166,7 @@ function withoutCheckpoint(limits: AgentTurnLimits): AgentTurnLimits {
 export const DEFAULT_SESSION_MAX_TURNS: number | undefined = CHAT_LIMITS.max_turns.default;
 
 /** The auto-compaction trigger fraction when {@link SessionDeps.compactThreshold} is omitted (ADR-0062). */
-export const DEFAULT_COMPACT_THRESHOLD = 0.8;
+export { DEFAULT_COMPACT_THRESHOLD } from '@relavium/shared';
 
 /**
  * The hard output cap on a compaction summary (ADR-0062) — passed as the summariser turn's `maxTokens` so the

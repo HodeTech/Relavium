@@ -10,7 +10,7 @@ opens that section directly, for example `/settings limits`.
 | `models` | Open the existing model, mode, effort and permissions views. The Home sets startup effort through Models. |
 | `safeguards` | Review Auto consent, set up Confinement and configure the Reviewer. |
 | `limits` | Set session turns, tool rounds per task, the continue checkpoint, the separate no-progress correction count and the command time limit. |
-| `context` | Choose instruction and rule loading, Skills, Notes capture, and Undo coverage and retention. |
+| `context` | Configure automatic compaction, instruction and rule loading, Skills, Notes capture, and Undo. |
 | `terminal` | Set the alternate screen, mouse reporting, copy on select, the Home banner and the attention bell. |
 | `requests` | Set prompt caching and automatic catalog refresh when listing models from the shell. |
 | `install` | On the Home, inspect the CLI version, platform, Node runtime, launch entry, local files and repository layers. Open local diagnostics with `Enter`. |
@@ -42,6 +42,15 @@ driver to use updated turn limits. See
 [authored agent limits](../contracts/agent-yaml-spec.md#turn-limits).
 Terminal preferences marked for the next start use the invocation flags
 when Relavium next starts.
+
+In **Context & memory**, use **Automatic compaction** to enable or disable the
+operator default. **Automatic compaction threshold** takes a whole percentage
+from 1 to 100 and defaults to 80%. Relavium measures the projected next request
+against the known context window. It can compact earlier to leave room for the
+response. The rows show when a project or workspace supplies the effective
+value. An authored agent's memory policy governs whether compaction is allowed.
+Use `/compact` to request manual compaction independently of the automatic
+threshold. Changes apply to new or reopened chats. [Compaction settings](../contracts/config-spec.md#chat-limits)
 
 The target defaults to the operator's `~/.relavium/config.toml`. When
 `--config` is supplied the selected file is read and edited. Discovered

@@ -54,7 +54,12 @@ import {
   findProjectConfigDir,
   globalConfigDir,
 } from './paths.js';
-import { describeChatLimit, resolveChatLimit, resolveChatStartingMode } from './resolve.js';
+import {
+  describeChatLimit,
+  describeCompactionPreference,
+  resolveChatLimit,
+  resolveChatStartingMode,
+} from './resolve.js';
 import {
   guardPreferenceRestore,
   RetainedConfigRecoveryError,
@@ -438,16 +443,24 @@ export function preparePreferenceRestore(
     (existing, candidate) => {
       const { project, workspace } = validateSettingContext(options, existing, candidate, []);
       const next = fields.map(({ row, previous }): PreferenceRemoval => {
-        const limit =
-          row.kind === 'count' && row.chatLimit !== undefined
-            ? describeChatLimit(row.chatLimit, project?.chat, workspace?.chat, candidate)
-            : undefined;
+        let policy;
+        if (row.kind === 'count' && row.chatLimit !== undefined)
+          policy = describeChatLimit(row.chatLimit, project?.chat, workspace?.chat, candidate);
+        else if (row.name === 'auto_compact' || row.name === 'compact_threshold')
+          policy = describeCompactionPreference(
+            row.name,
+            project?.chat,
+            workspace?.chat,
+            candidate,
+          );
         return {
           row,
           previous,
-          effective: limit?.value ?? row.default,
+          effective: policy?.value ?? row.default,
           source:
-            limit?.source === 'Project' || limit?.source === 'Workspace' ? limit.source : 'Default',
+            policy?.source === 'Project' || policy?.source === 'Workspace'
+              ? policy.source
+              : 'Default',
         };
       });
       if (removals === undefined) removals = next;

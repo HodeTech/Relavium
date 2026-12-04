@@ -165,6 +165,24 @@ describe('resolveConfig', () => {
     expect(resolveConfig({}).chat.allowedCommands).toBeUndefined();
   });
 
+  it('resolves automatic compaction one field at a time with existing repository precedence', () => {
+    const global = { preferences: { auto_compact: false, compact_threshold: 0.72 } };
+    const workspace = { chat: { compact_threshold: 0.825 } };
+    const project = { chat: { auto_compact: true } };
+    expect(resolveConfig({ global }).chat).toMatchObject({
+      autoCompact: false,
+      compactThreshold: 0.72,
+    });
+    expect(resolveConfig({ global, workspace }).chat).toMatchObject({
+      autoCompact: false,
+      compactThreshold: 0.825,
+    });
+    expect(resolveConfig({ global, workspace, project }).chat).toMatchObject({
+      autoCompact: true,
+      compactThreshold: 0.825,
+    });
+  });
+
   describe('the chat limits: an operator sets the base, a repository can only lower it (ADR-0136 §1)', () => {
     const keys = [
       ['max_turns', 'maxTurns', 50],

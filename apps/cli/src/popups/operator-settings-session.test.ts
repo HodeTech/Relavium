@@ -322,6 +322,32 @@ describe('operator Settings', () => {
     expect(test.stored()?.preferences?.max_turns).toBeUndefined();
   });
 
+  it('shows the project compaction threshold and saves the operator fallback as a fraction', () => {
+    const file = join(cwd, '.relavium', 'project.toml');
+    mkdirSync(join(cwd, '.relavium'));
+    writeFileSync(file, '[chat]\ncompact_threshold = 0.825\n');
+    const test = rig('context');
+    expect(test.rows().highlighted).toBe('preferences.auto_compact');
+    test.key('', ENTER);
+    expect(test.stored()?.preferences?.auto_compact).toBe(false);
+    test.key('', DOWN);
+    expect(test.rows().highlighted).toBe('preferences.compact_threshold');
+    const { state } = test.step();
+    expect(visibleRows(state)[state.selected]?.effectDetails).toContain(
+      'Next chat: 82.5% (Project).',
+    );
+    test.key('', ENTER);
+    expect(test.step().state.filter).toBe('80');
+    test.settle();
+    test.host.paste('73');
+    test.key('', ENTER);
+    expect(test.stored()?.preferences?.compact_threshold).toBe(0.73);
+    expect(loadResolvedConfig({ cwd, home }).config.chat.compactThreshold).toBe(0.825);
+    test.key('d');
+    expect(test.stored()?.preferences?.compact_threshold).toBeUndefined();
+    expect(test.stored()?.preferences?.auto_compact).toBe(false);
+  });
+
   it('words the command time limit as what it is: no Off hint in auto, no repository warning, and reset restores the default', () => {
     mkdirSync(join(home, '.relavium'), { recursive: true });
     writeFileSync(
@@ -384,7 +410,7 @@ describe('operator Settings', () => {
       expect(existsSync(globalConfigPath(home))).toBe(false);
       test.key('', ENTER);
       if (section === 'limits') expect(test.stored()?.preferences?.max_turns).toBe(50);
-      else expect(test.stored()?.instructions?.enabled).toBe(false);
+      else expect(test.stored()?.preferences?.auto_compact).toBe(false);
     },
   );
 
@@ -714,7 +740,9 @@ describe('operator Settings', () => {
 
   it('guards shortening Undo retention and retains the unrelated operator values', () => {
     const test = rig('context');
-    for (let i = 0; i < 5; i++) test.key('', DOWN);
+    for (let i = 0; i < 10 && test.rows().highlighted !== 'undo.retention_days'; i++)
+      test.key('', DOWN);
+    expect(test.rows().highlighted).toBe('undo.retention_days');
     test.key('', ENTER);
     test.key('2');
     test.key('', ENTER);

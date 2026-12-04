@@ -27,6 +27,26 @@ type ProjectDefaults = NonNullable<ProjectConfig['defaults']>;
 type FsScope = ProjectDefaults['fs_scope'];
 type McpServerRegistration = NonNullable<GlobalConfig['mcp_servers']>[number];
 type ChatConfig = NonNullable<ProjectConfig['chat']>;
+export type CompactionPreference = 'auto_compact' | 'compact_threshold';
+
+/** Existing repository values precede the operator defaults (ADR-0191). */
+export function describeCompactionPreference<K extends CompactionPreference>(
+  key: K,
+  project: ChatConfig | undefined,
+  workspace: ChatConfig | undefined,
+  global: GlobalConfig | undefined,
+): {
+  readonly value: ChatConfig[K];
+  readonly source: 'Project' | 'Workspace' | 'Operator' | 'Default';
+} {
+  const projectValue = project?.[key];
+  if (projectValue !== undefined) return { value: projectValue, source: 'Project' };
+  const workspaceValue = workspace?.[key];
+  if (workspaceValue !== undefined) return { value: workspaceValue, source: 'Workspace' };
+  const preferences: Pick<ChatConfig, CompactionPreference> | undefined = global?.preferences;
+  const operator = preferences?.[key];
+  return { value: operator, source: operator === undefined ? 'Default' : 'Operator' };
+}
 
 /**
  * The resolved `[chat]` block — the agent-first chat entry point's defaults (config-spec.md, ADR-0024),
@@ -428,8 +448,8 @@ function resolveChat(
     checkpointToolTurns: resolveChatLimit('checkpoint_tool_turns', p, w, global),
     maxToolCorrections: resolveChatLimit('max_tool_corrections', p, w, global),
     maxMessages: p?.max_messages ?? w?.max_messages,
-    autoCompact: p?.auto_compact ?? w?.auto_compact,
-    compactThreshold: p?.compact_threshold ?? w?.compact_threshold,
+    autoCompact: describeCompactionPreference('auto_compact', p, w, global).value,
+    compactThreshold: describeCompactionPreference('compact_threshold', p, w, global).value,
     maxCostMicrocents: p?.max_cost_microcents ?? w?.max_cost_microcents,
     maxTokens: p?.max_tokens ?? w?.max_tokens,
     onExceed: p?.on_exceed ?? w?.on_exceed,
