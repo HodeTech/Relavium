@@ -22,6 +22,7 @@ async function run(
   signal: AbortSignal,
   input?: Buffer,
   allowedStderr?: Buffer,
+  onDispatched?: () => void,
 ): Promise<Buffer> {
   signal.throwIfAborted();
   const owner = await native.reserve('group');
@@ -41,6 +42,7 @@ async function run(
     signal.throwIfAborted();
     throw refused();
   }
+  onDispatched?.();
   owner.bindChild(child);
 
   return await new Promise<Buffer>((resolve, reject) => {
@@ -137,6 +139,7 @@ export async function attachMacosManagedImage(
   image: string,
   mount: string,
   signal: AbortSignal,
+  onDispatched: () => void,
 ): Promise<unknown> {
   if (process.platform !== 'darwin' || !isAbsolute(image) || !isAbsolute(mount)) throw refused();
   const xml = await run(
@@ -146,6 +149,7 @@ export async function attachMacosManagedImage(
     signal,
     undefined,
     ATTACH_DEPRECATION,
+    onDispatched,
   );
   const json = await run(
     native,

@@ -85,6 +85,7 @@ interface NativeMetadataProtocol {
   stepMacosManagedTeardown?: (handle: unknown, eject: boolean) => Promise<unknown>;
   releaseMacosManagedTeardown?: (handle: unknown) => unknown;
   readMacosManagedTeardownIdentity?: (handle: unknown) => unknown;
+  readMacosManagedBoot?: () => unknown;
   macosManagedMediaAbsent?: (
     identity: string,
     owner: string,
@@ -238,6 +239,7 @@ export interface MacosManagedAdmission {
 export interface MacosProjectDirectoryLease {
   recheck(): Promise<boolean>;
   readonly openTeardown?: (request: MacosManagedTeardownRequest) => Promise<MacosManagedTeardown>;
+  readonly attachmentBoot?: string;
   readonly mediaAbsent?: (
     identity: string,
     owner: string,
@@ -247,7 +249,6 @@ export interface MacosProjectDirectoryLease {
 }
 
 export interface MacosManagedTeardownRequest {
-  readonly imagePath: string;
   readonly mountPath: string;
   readonly mountIdentity: string;
   readonly mountedDevice: string;
@@ -266,12 +267,13 @@ export interface MacosManagedTeardown {
 function macosTeardownPort(
   addon: NativeMetadataProtocol,
   lease: unknown,
-): Pick<MacosProjectDirectoryLease, 'openTeardown' | 'mediaAbsent'> {
+): Pick<MacosProjectDirectoryLease, 'openTeardown' | 'attachmentBoot' | 'mediaAbsent'> {
   const open = addon.openMacosManagedTeardown;
   const step = addon.stepMacosManagedTeardown;
   const release = addon.releaseMacosManagedTeardown;
   const supported = addon.supportsMacosManagedTeardown;
   const identity = addon.readMacosManagedTeardownIdentity;
+  const readBoot = addon.readMacosManagedBoot;
   const absent = addon.macosManagedMediaAbsent;
   if (
     typeof open !== 'function' ||
@@ -279,11 +281,19 @@ function macosTeardownPort(
     typeof release !== 'function' ||
     typeof supported !== 'function' ||
     typeof identity !== 'function' ||
+    typeof readBoot !== 'function' ||
     typeof absent !== 'function'
   )
     return {};
+  let attachmentBoot: unknown;
   try {
     if (supported.call(addon) !== true) return {};
+    attachmentBoot = readBoot.call(addon);
+    if (
+      typeof attachmentBoot !== 'string' ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(attachmentBoot)
+    )
+      return {};
   } catch {
     return {};
   }
@@ -317,6 +327,7 @@ function macosTeardownPort(
     };
   };
   return {
+    attachmentBoot,
     openTeardown,
     async mediaAbsent(value, owner, priorBootOnly = false) {
       return (
@@ -327,7 +338,7 @@ function macosTeardownPort(
   };
 }
 
-const MACOS_MANAGED_ADMISSION_VERSION = 4;
+const MACOS_MANAGED_ADMISSION_VERSION = 5;
 
 /** An incomplete native artifact cannot start the managed attachment operation. */
 export async function macosImageBackingObserver(): Promise<

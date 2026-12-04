@@ -61,12 +61,16 @@ const attachmentFacts = z
 const attachmentFields = z
   .object({
     operation: z.string().uuid(),
+    boot: z.string().uuid().optional(),
     mountBefore: identity,
     imageIdentity: identity,
   })
   .strict();
 const attachment = z.discriminatedUnion('phase', [
-  attachmentFields.extend({ phase: z.enum(['attaching', 'not-started']) }),
+  attachmentFields.extend({
+    phase: z.enum(['attaching', 'not-started']),
+    previousFacts: attachmentFacts.optional(),
+  }),
   attachmentFields.extend({
     phase: z.enum(['mounted', 'unmounting', 'ejecting', 'detached']),
     facts: attachmentFacts,
@@ -89,9 +93,22 @@ function validAttachmentTransition(
     return false;
   if (previous.phase === 'detached' || previous.phase === 'not-started')
     return next.phase === 'attaching' && previous.operation !== next.operation;
-  if (previous.operation !== next.operation || next.phase === 'attaching') return false;
+  if (next.phase === 'attaching')
+    return (
+      previous.phase === 'attaching' &&
+      previous.operation !== next.operation &&
+      previous.boot !== undefined &&
+      next.boot !== undefined &&
+      previous.boot.toLowerCase() !== next.boot.toLowerCase()
+    );
+  if (previous.operation !== next.operation || previous.boot !== next.boot) return false;
   if (previous.phase === 'attaching')
-    return next.phase === 'mounted' || next.phase === 'not-started';
+    return (
+      next.phase === 'mounted' ||
+      (next.phase === 'not-started' &&
+        !('facts' in previous) &&
+        JSON.stringify(previous.previousFacts) === JSON.stringify(next.previousFacts))
+    );
   if (!('facts' in previous) || !('facts' in next)) return false;
   if (
     previous.facts.mountIdentity !== next.facts.mountIdentity ||
@@ -115,6 +132,7 @@ export interface MacosManagedProjectRecord {
   saveAttachment(receipt: MacosAttachmentReceipt): Promise<void>;
   holdAttachment(release: () => Promise<void>): () => void;
   readonly openTeardown?: MacosProjectDirectoryLease['openTeardown'];
+  readonly attachmentBoot?: string;
   readonly mediaAbsent?: MacosProjectDirectoryLease['mediaAbsent'];
 }
 
@@ -313,6 +331,7 @@ export async function withMacosManagedProjectRecord<T>(
         };
       },
       ...(lease.openTeardown === undefined ? {} : { openTeardown: lease.openTeardown }),
+      ...(lease.attachmentBoot === undefined ? {} : { attachmentBoot: lease.attachmentBoot }),
       ...(lease.mediaAbsent === undefined ? {} : { mediaAbsent: lease.mediaAbsent }),
       async enroll(source) {
         if (!create || (await read()) !== undefined) throw refused();

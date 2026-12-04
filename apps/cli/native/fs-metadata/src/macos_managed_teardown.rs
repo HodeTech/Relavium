@@ -104,6 +104,11 @@ fn boot_identifier() -> Result<String> {
     Ok(text.to_owned())
 }
 
+#[napi]
+pub fn read_macos_managed_boot() -> Result<String> {
+    boot_identifier()
+}
+
 pub struct VerifyOriginalMedia {
     identity: String,
     helper: String,
@@ -306,7 +311,6 @@ pub fn supports_macos_managed_teardown() -> bool {
 
 #[napi(object)]
 pub struct TeardownRequest {
-    pub image_path: String,
     pub mount_path: String,
     pub mount_identity: String,
     pub mounted_device: String,
@@ -332,7 +336,7 @@ struct Teardown {
     mount_fs: Filesystem,
     disk: Service,
     media: [u64; 3],
-    image_path: String,
+    image_path: Vec<u8>,
     bsd: CString,
     raw: CString,
     image_pid: i32,
@@ -349,6 +353,20 @@ pub struct OpenTeardown {
     deadline: Instant,
 }
 
+fn backing_path(file: &File) -> Result<Vec<u8>> {
+    let mut path = [0u8; libc::PATH_MAX as usize];
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, path.as_mut_ptr()) } < 0 {
+        return Err(refused());
+    }
+    let path = CStr::from_bytes_until_nul(&path)
+        .map_err(|_| refused())?
+        .to_bytes();
+    if !path.starts_with(b"/") {
+        return Err(refused());
+    }
+    Ok(path.to_vec())
+}
+
 impl OpenTeardown {
     fn capture(&self) -> Result<Teardown> {
         let req = &self.request;
@@ -363,7 +381,6 @@ impl OpenTeardown {
             || !suffix.bytes().all(|byte| byte.is_ascii_digit())
             || !is_mounted_device(&req.mounted_device)
             || req.mount_path.len() > MAX_PATH
-            || req.image_path.len() > MAX_PATH
             || req.backing_owner.len() > 40
         {
             return Err(refused());
@@ -399,7 +416,8 @@ impl OpenTeardown {
             return Err(refused());
         }
         let disk = Service::named(&bsd)?;
-        let media = disk.verify_disk_image(req.image_path.as_bytes(), req.image_pid)?;
+        let image_path = backing_path(&image)?;
+        let media = disk.verify_disk_image(&image_path, req.image_pid)?;
         let result = Teardown {
             lease: self.lease.clone(),
             root,
@@ -410,7 +428,7 @@ impl OpenTeardown {
             mount_fs,
             disk,
             media,
-            image_path: req.image_path.clone(),
+            image_path,
             bsd,
             raw,
             image_pid: req.image_pid,
@@ -434,8 +452,9 @@ impl Teardown {
                 != Some(self.backing_owner.as_str())
             || self
                 .disk
-                .verify_disk_image(self.image_path.as_bytes(), self.image_pid)?
+                .verify_disk_image(&self.image_path, self.image_pid)?
                 != self.media
+            || backing_path(&self.image)? != self.image_path
             || Service::named(&self.bsd)?.id()? != self.media[0]
         {
             return Err(refused());
