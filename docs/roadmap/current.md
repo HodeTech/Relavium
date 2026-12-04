@@ -1,7 +1,7 @@
 # Current state
 
 > Status: Living
-> Last updated: 2026-11-30
+> Last updated: 2026-12-04
 
 - **Related**: [README.md](README.md), [phases/phase-2.6-conversational-authoring.md](phases/phase-2.6-conversational-authoring.md), [phases/mvp-11.md](phases/mvp-11.md), [phases/mvp-5.md](phases/mvp-5.md), [phases/phase-2.5.5-hardening-and-remediation.md](phases/phase-2.5.5-hardening-and-remediation.md), [phases/phase-2.6.5-core-reliability-remediation.md](phases/phase-2.6.5-core-reliability-remediation.md), [deferred-tasks.md](deferred-tasks.md), [../project-structure.md](../project-structure.md), [../tech-stack.md](../tech-stack.md)
 
@@ -577,10 +577,11 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
    `/permissions` and a bare `relavium permissions` on a TTY open the same sheet (project section only). Steps 5 and 6 carry the D64 tier; step 7 (reviewed per milestone) was also run with an independent security sitting in each of its two rounds, because it reaches the grant store and the keychain from a new place.
 
 5. **MVP-5 — Context and parity, redesigned (D71, amended 2026-11-29/30 by D85–D101, 2026-12-02 by D102 and 2026-12-03 by D103).** *(U1 through U3 passed local acceptance. The plan, design and acceptance are in [phases/mvp-5.md](phases/mvp-5.md); the ADRs [0149](../decisions/0149-the-model-request-has-a-labelled-context-region.md)–[0158](../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md), and [0174](../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) for U9, gate their units.)* Nine review units, one increment and one review cycle each, in the order **U1 → U2 → U3 → U4 → U5 → U6 → U8 → U7 → U9**: **U1 request foundation** — an offline measurement baseline, Anthropic prompt caching (the #172 item, with the tier cache-write rate fix first and hit/miss accounting), the labelled **context region** (a user-role, engine-projected, never-persisted carrier for repository text, Notes and the environment), a typed environment block, a bounded date-and-mode tail observation, and a model-bound sanitiser for invisible, bidirectional and tag characters; **U2 auto flow** — allowlist-shaped command classes, a hardened read-only `git_inspect`, a session family grant for verify commands (`Ctrl+G`), the mode name and a closed-vocabulary reason on every card, a content-free decision record, `/permissions` additions and a default-on attention bell after ~30 s; auto keeps silent egress, OS and MCP calls (D90, with a revisit trigger); **U3 instruction files** (MVP-A16) — `AGENTS.md`, `AGENTS.local.md`, a global `~/.relavium/AGENTS.md` and operator-selected extra files, with content-hash consent with a risk-gated re-consent and a cumulative drift budget, a headless fail-closed rule, a write floor, `/context`, a status segment, a doctor section and a deterministic `/init` skeleton; **U4 Notes** — project and global notes the agent proposes (a short model-written summary backed by a quote of the user's own words, D98) and the user owns (`/remember`, `/notes`), saved immediately and visibly in `auto` when a content gate passes, otherwise held in an inbox; **U5 skills and rules** — always-on and path-scoped rules, a skill catalog, `/skills`, `use_skill` and `read_skill_file`, path-scoped rules, lazy and nested activation, and an optional `@include`; **U6 undo** — pre-image snapshots of the agent's file edits, `/undo`, and `make_directory`/`move_file`/`delete_file` as tools that `accept-edits` and `auto` approve without a card when undo covers them (D99); **U8 OS confinement** — a spike gate, then commands that run with no network and writes only in the workspace on macOS and Linux, so that `auto` can run verify commands nobody approved unasked inside it, while commands the person approved run as today (D100); **U7 input and entry** (MVP-A17) — waiting messages with automatic continuation after a composer stop (2.6.E), `chat --model/--provider` and one-shot `-p/--print`. **U9 `auto` acts on its own, and the reviewer** (D103, 2026-12-03; [ADR-0174](../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) and ADR-0158, both Accepted) — after a one-time, versioned acceptance of its risks, `auto` runs every command and file tool without a card except a short list of hard stops (administrator rights, secret files, instruction files, remote publishing or force-pushes, changes outside the project, discarding uncommitted work); a timeout, a failed start, a lexical credential write and a nested consent no longer end or stall a turn; `-p --mode auto` runs unattended and refuses every stop; the opt-in (default off) reviewer may answer the remote, outside and discard stops when the person's own typed words asked for the action, never refuses or grants and fails to the person. Its first domain (a C2 command where confinement does not replace the question, D96, D101) no longer exists. The cut line is in [phases/mvp-5.md](phases/mvp-5.md#6-work-breakdown). The [chat investigation notes](phases/phase-2.6-conversational-authoring.md#chat-investigation-follow-ups--2026-11-15) still own the OS/timezone provenance, remote-host and measured-latency acceptance rules; the environment block and the baseline harness are where they land.
-6. **MVP-6 — Conversational authoring.** Accept ADR-0058 and ADR-0060 with their reviews; 2.6.A ·
-   `validateAuthoredWorkflow` back-port and **`nodeCatalogIssue` never resolves the agent's own model**; `$ref`
-   agent resolution; 2.6.B's wizard and conversational authoring loop, its import gate and the UVP hint
-   (**Discoverability of the UVP**); 2.6.D `{{ctx.*}}` and `agent run --input`; starter workflows (MVP-A19).
+6. **MVP-6 — Conversational authoring.** Accept ADR-0058 and ADR-0060 with their reviews. Deliver 2.6.A's
+   shared authoring validation and `$ref` agent resolution, 2.6.B's wizard, conversational authoring loop and
+   `/export` hint, 2.6.D's `{{ctx.*}}` and `agent run --input`, and starter content (MVP-A19). The generated
+   workflow is offered for an operator-confirmed run. See the [MVP and orchestration boundary](phases/phase-2.6-conversational-authoring.md#chat-orchestration-and-the-cli-mvp-boundary)
+   for chat delegation, task-specific models and model-initiated background runs.
 7. **MVP-7 — Web.** G30 (rows 13a–13c, pulled forward; 13c is re-scoped when it starts because Step 12b is
    paused); 2.6.M · **`web_search` activation**; web fetch through `http_request` under the chat authority.
 8. **MVP-8 — The Home as hub.** *(**Complete on `main`: [PR #102](https://github.com/HodeTech/Relavium/pull/102), merged 2026-11-24 as `c17e9763`; the [merge checkpoint](phases/phase-2.6-conversational-authoring.md#pr-102-merge-checkpoint-2026-11-24) has the evidence.** Pre-flight 2026-11-22; [ADR-0139](../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) and [ADR-0140](../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) Accepted on 2026-11-22; five steps in the [plan](phases/phase-2.6-conversational-authoring.md#mvp-8-pre-flight-review-and-plan-2026-11-22).)* Phase 2.6 ADR row 6; 2.6.H's history data layer as far as G needs it (one additive migration, pins, the durable tool trace); 2.6.K's
@@ -712,7 +713,8 @@ The four Day-1-independent 2.6 workstreams everything downstream sits on — and
 
 1. **ADR-0058** and **ADR-0060** flipped Proposed → Accepted (0060 with its mandatory security review);
    **ADR row 6 drafted when 2.6.H starts, not when 2.6.G starts** as the doc says — H must land before G.
-2. 2.6.A · **`nodeCatalogIssue` never resolves the agent's own model** (#88) — ungated pre-existing bug, first.
+2. 2.6.A's authoring work moved to MVP-6. The inline-agent model lookup from #88 is already implemented.
+   See the [2.6.A record](phases/phase-2.6-conversational-authoring.md#26a--relaviumauthoring-package-promotion--catalog-aware-pre-flight).
 3. **2.6.K** — the shared resume core (security review) → the gate-decision/`gateType`
    cross-check (#0) → **2.6.G's `engine.reconcile()` wiring (#229), pulled forward** to where its only
    dependency resolves → secret re-provide (**mandatory security review** — it relaxes a fail-closed
@@ -786,8 +788,9 @@ lineage work.
    being visible), then the wizard/authoring loop, the import consent gate, the `/export` hint.
 3. **2.6.E** — its cheat sheet lands last in E, enumerating every command and keybinding the phase added.
    `/rewind`-vs-child-sessions moves to Wave 7 (it gates on 2.6.N).
-4. **ADR row 12** (child-session foundation) → **2.6.N's foundation**: lineage, standardized I/O, the
-   injected artifact-store port, catalog spawn, the depth-3/concurrency-5 guardrails.
+4. **ADR row 12** (child-session foundation) → **2.6.N's foundation** with independent catalog starts,
+   lineage and standardized I/O. See the [child execution direction](../analysis/chat-child-execution-2026-12-04.md)
+   for steering, recovery and private retention across 2.6.N and 2.6.O.
 5. **Certify Phase-2.6 go/no-go criteria 3 and 4 here**, not in Wave 7 — `invoke_agent` gates only on 2.6.N, which lands here.
 
 ### Wave 7 — Orchestration and the gate
@@ -798,7 +801,7 @@ Ship the riskiest surface last, on a fully reviewed codebase.
    namespace together — recommend an additive `parentRunId` discriminator over a new namespace that would
    change every existing `--json` consumer's shape.
 2. 2.6.N's remainder → **ADR row 14** → **2.6.P** (`subworkflow` + `schema_version` 1.1; dynamic
-   `invoke_workflow` **formally deferred past the phase**) → **ADR row 13 + its dedicated generation security
+   `invoke_workflow` from a workflow agent node **deferred past the phase**) → **ADR row 13 + its dedicated generation security
    review as a hard ship-gate** → **2.6.O**.
 3. **2.6.Q P6** after v0.2.0 has been on `main` through one release.
 4. The **`deferred-tasks.md` + traceability recording pass** for every re-deferral and decline this plan makes

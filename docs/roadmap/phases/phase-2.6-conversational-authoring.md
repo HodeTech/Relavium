@@ -188,6 +188,10 @@ the same core.
   ("`create`, `import` and `export` all run the same run-equivalent catalog pre-flight") depends on this
   function being correct.
   *(M · `packages/core/src/validate-catalog.ts`; #88)*
+  **Code check, 2026-12-04.** `56a315db` already fixed the inline-agent lookup. `candidateModels` uses
+  the node override or the inline agent's model, then includes the agent's fallback models. Preserve
+  that behavior in the shared pre-flight. External `$ref` agents still need host resolution so the
+  pre-flight can see their models and grants. [Open `$ref` work](../deferred-tasks.md#phase-265-w6-residuals--cr-64-adr-0094-2026-09-02)
 - **Run-path tool pre-flight for the unwired egress/os arms:** `build-engine.ts` always assembles the tool
   host at `profile: 'workflow-read-write'`, and `assemble.ts`'s `wireEgressOs` only wires
   `host.egress`/`host.os` when `profile === 'chat-read-write'` — so a workflow agent node granted
@@ -279,8 +283,31 @@ deferred items.
 **Acceptance:** a free-text request yields a strict-valid `.relavium.yaml` passing the same pre-flight as
 `relavium run`; an invalid draft is corrected via the secret-free loop; files are written only with
 approval; `/create` works from the Home; a malformed agent YAML surfaces its field-named, positioned
-diagnostic on every surface; the untrusted-import consent gate holds; a security review of the write
-surface + the secret-taint gate + the import gate passes. **Required ADR:** shared with 2.6.A (ADR-0058).
+diagnostic on every surface. A security review covers the write surface and secret-taint gate. The
+existing local MCP spawn consent still applies when a workflow runs under
+[ADR-0084](../../decisions/0084-consent-before-a-local-mcp-spawn.md). **Required ADR:** shared with 2.6.A (ADR-0058).
+
+#### Chat orchestration and the CLI MVP boundary
+
+**Scope check, 2026-12-04.** Availability refers to the current CLI source on `development`.
+[The current roadmap](../current.md#next-work--the-cli-mvp) governs delivery order.
+
+| Capability | Delivery |
+|---|---|
+| Choose the current chat's model or reasoning effort | Already available through [`/models` and `/effort`](../../reference/cli/chat-session.md#model-reseat-models). This is a user choice on the current chat. |
+| Run a workflow with distinct models and parallel branches | Already supported by authored [`agent`](../../reference/contracts/workflow-yaml-spec.md#agent-node) and [`parallel` / `merge` nodes](../../reference/contracts/workflow-yaml-spec.md#parallel-and-merge-nodes). The operator starts it from the [Home launch flow](../../reference/cli/home.md#running-a-workflow-run-mvp-8-step-3-increment-5a-2026-11-23). One hosted run can continue while a chat is in front, under [ADR-0139 §2–3](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md#3-a-leg-lives-in-the-background-a-pause-hands-off). |
+| Ask chat to author a workflow and run the saved result | **MVP-6.** Chat drafts a project workflow against the existing YAML vocabulary, validates it, saves it through the authoring write path and offers the operator-confirmed launch. An authored DAG can use the existing parallel and per-agent model features. Session `/export` remains the [linear scaffold](../../reference/contracts/agent-session-spec.md#export-to-workflow). |
+| Delegate to an existing sub-agent from chat | **Post-MVP, [2.6.N](#26n--child-session-foundation-catalog-spawn-standardized-io-lineage).** A user starts a catalog agent with `/spawn` or the chat delegates with `invoke_agent`. The first version admits one active child and allows the parent to keep working. The child uses its authored model configuration. |
+| Generate a specialist or one-off workflow and execute it from chat | **Post-MVP, [2.6.O](#26o--on-the-fly-generation--parallel-orchestration-highest-risk).** This workstream builds on catalog delegation and MVP-6 validation. It also plans concurrent child agents. Task-driven model and effort selection and the background lifecycle need explicit design in its ADR. |
+
+**Maintainer direction, 2026-12-04.** A child starts independently of the parent turn. The parent can
+wait explicitly for a dependency. Both the operator and parent can steer a live child, and results,
+questions and approvals return to the originating chat. Recoverable work needs a continuation path.
+The [child execution analysis](../../analysis/chat-child-execution-2026-12-04.md) compares recovery and
+artifact retention options and records the scenarios for the 2.6.N and 2.6.O ADRs. Chat-initiated work
+uses the workflow host's admission and gate boundaries. Authored workflow nesting belongs to
+[2.6.P](#26p--workflow-composition-the-subworkflow-node--schema_version-11), and runtime selection from
+inside a workflow agent node follows [D57](../current.md#wave-gating-decisions).
 
 ### 2.6.C — Mid-session model reseat — residual + transcript-carry fix — ✅ **Done (PR #75, merged 2026-07-13)**
 
@@ -1085,23 +1112,19 @@ single over-large 2.6.N on 2026-07-09 along a safety gradient: **N is the safe m
 high-risk model-generated-and-executed half** with its own security review, **P the schema-versioned
 workflow-composition half**). 2.6.N is the foundation: let a chat session spawn a **catalog-resolved**
 sub-agent — user-initiated or model-driven — with a standardized I/O contract, parent-child lineage, cost
-roll-up, abort propagation, and the host artifact-store substrate. **On-the-fly generation is deliberately
+roll-up, scoped cancellation, and the host artifact-store substrate. **On-the-fly generation is deliberately
 NOT here** (2.6.O); **the authored `subworkflow` node is NOT here** (2.6.P). Requires a dedicated ADR
 before implementation.
 
 **Tasks:**
 
-- **Child-session ADR (foundation)**: record the architecture for parent-child execution relationships —
-  the child spawn lifecycle (start → run → collect → cleanup), the `parentSessionId` / `parentRunId`
-  schema additions to `agent_sessions` and `runs`, the cost-attribution model (child costs roll up to the
-  parent), the abort/cancel propagation contract (parent cancel cascades to children; child failure
-  surfaces in parent without killing the parent), and the context-sharing model (a child agent receives the
-  parent's task description as a system prompt, never the full transcript). Extends ADR-0024 (AgentSession)
-  and ADR-0036 (event bus); amends the database schema additively.
-  **Analysis gate:** the child's intermediate steps (tool calls, reasoning, partial outputs) must be
-  visible to the parent in some form — the ADR must decide whether the parent sees a real-time stream of
-  child events (inline in the parent transcript), a terminal summary only, or a collapsible detail panel.
-  The trade-off is UX richness vs transcript noise.
+- **Child-session ADR (foundation)**: record independent start, explicit dependency wait, steering,
+  recovery, result delivery and cleanup. Add parent-child lineage and cost attribution. Decide separate
+  scopes for interrupting a turn, cancelling a child, ending a conversation and closing the host. A child
+  failure is visible to the parent and leaves independent parent work available. Pass explicit task
+  context as provenance-labelled input under the child's authored prompt. Specify visible progress and
+  authorized output details. Use the [child execution analysis](../../analysis/chat-child-execution-2026-12-04.md)
+  for acceptance scenarios. Extends ADR-0024 (AgentSession) and ADR-0036 (event bus).
 - **Standardized agent/workflow I/O contract**: define a canonical I/O contract that every agent and
   workflow honors — a structured input (task description + optional context and file references) and a
   structured output (result text + optional artifact references + optional error). The exact schema is
@@ -1113,25 +1136,22 @@ before implementation.
   contract is the interop surface, and it is the seam 2.6.O's generation and 2.6.P's `subworkflow` node both
   target.
 - **Engine: `invokeAgent` delegate wired for chat — catalog-resolved only**: inject `ctx.invokeAgent` into
-  the `AgentSession`'s tool dispatch context. When an agent calls `invoke_agent` (or the model emits it
-  autonomously for a complex sub-task) naming an agent slug/path in the catalog (`.relavium/agents/` or the
-  built-in set), the engine: (1) resolves the catalog agent; (2) creates a child `AgentSession` (or child
-  `WorkflowEngine` run) with `parentSessionId`/`parentRunId` set; (3) injects the standardized input as the
-  child's first message; (4) runs the child to completion, collecting its output; (5) returns the
-  standardized result to the parent turn as a tool result; (6) records the child in `history.db` with full
-  lineage. The parent sees structured output and continues. **Generation of a NEW one-off agent when no
-  catalog agent matches is 2.6.O** — in 2.6.N a no-match is a clean typed error, never a silent generation.
-  Spawn in 2.6.N is **sequential** (one child at a time); parallel fan-out is 2.6.O.
-- **Ephemeral artifact management — the two-root model + the host artifact-store port** *(resolved
-  2026-07-09 by the artifact-directory analysis; foundational infra 2.6.O/2.6.P build on)*: Relavium keeps
-  **two distinct artifact roots**, split by ownership, not convenience:
+  the `AgentSession`'s tool dispatch context. Resolve the catalog agent and submit a child session with
+  explicit input and durable lineage. Return its identity and launch status to the caller. Deliver the
+  bounded outcome and result separately to the parent, including when it is busy or later reopens.
+  The parent and the person may send addressed follow-ups, inspect or wait for the child. A missing
+  catalog entry returns a typed error. 2.6.N admits one active child alongside the parent. 2.6.O adds
+  sibling fan-out and generation of a new one-off definition.
+- **Artifact management and the host artifact-store port.** The 2026-07-09 two-root model separates
+  project files and private host files by ownership. Under the 2026-12-04 direction, recoverable work
+  keeps the private state it needs across composer and process lifetimes.
   - **Project `.relavium/`** (walk-up-discovered) — the **user-facing, committable** artifacts (authored
     workflows/agents the user reviews and commits). Unchanged.
-  - **A central device-level ephemeral root** under `~/.relavium/` — the **machine-scoped agent-harness**
-    artifacts (per-session memory, tool/agent intermediate outputs, harness scratch; and, in 2.6.O,
-    model-generated one-off YAML). Per-session isolation (`<parentSessionId>/`), `0700`, cleaned up on
-    parent session end (`/exit` / `/cancel` / process exit); a crashed session's dir is aged out by a GC
-    pass on the `engine.reconcile()` path (2.6.F). **Never** in the project directory.
+  - **A private device-level root** under `~/.relavium/` for per-session scratch and larger retained
+    artifacts where required. Isolate by owner. Cleanup can discard scratch when the owner retires.
+    The ADR must define retention for recoverable children, admitted definitions, checkpoints, and
+    pending deliveries before reclaiming their state. Evaluate the existing history store for bounded
+    snapshots and metadata using the [retention analysis](../../analysis/chat-child-execution-2026-12-04.md#generated-definitions-project-catalog-and-retention).
   - **Core-purity (rule #5):** `packages/core` cannot know `~/.relavium/` or do filesystem I/O. The engine
     defines an **artifact-store port** (write/read/list/cleanup keyed by `parentSessionId`); the **CLI
     host** implements it against the central root, injected like the `MediaStore` / `Checkpointer` ports.
@@ -1146,54 +1166,47 @@ before implementation.
     prompt; its result returns as a notice in the transcript.
   - **Child result panel**: the child's full output is available in a collapsible detail panel (the
     `/details` toggle from 2.6.M's render v2); the parent transcript carries a one-line summary.
-  - **Permission model + hard guardrails (bind everything, incl. 2.6.O)**: an auto-spawned sub-agent
-    inherits the parent's mode and approval cache — a child never escalates beyond the parent's grant (a
-    child whose parent denied `run_command` cannot run commands; a child cannot switch to `auto` if the
-    parent is in `ask`). A user `/spawn` runs under the current chat mode. Two engine-enforced limits, one fixed and one
+  - **Permission model + hard guardrails (bind everything, incl. 2.6.O)**: bound a child's effective
+    authority by the parent grant and the child's own host policy. The ADR must define any allowed
+    grant reuse and respect scope and approval lifetimes. Route a child's information request or
+    approval to the originating chat with its identity. Apply required approval through the owning
+    host and the operator action it requires. Two engine-enforced limits, one fixed and one
     tunable: maximum nesting depth is **3** (parent → child → grandchild; a grandchild cannot spawn further)
     and is **not configurable**; maximum concurrent children per turn is a **configurable ceiling**
     (default **5**). Fixing the depth bound — and giving the concurrency ceiling a known default — lets
     downstream UX (error messages, history tree views, cost indentation) design against stable limits from day one.
-    **Analysis gate:** stress-test the inheritance model — (a) a child switching modes via its own `/mode`
-    (denied — mode is inherited, not child-ownable); (b) a child requesting escalation, surfaced to the
-    parent's approval prompt **with the child's identity** so the user knows who is asking. The ADR records
-    the resolved policy per case. *(The generated-agent self-grant case is 2.6.O.)*
+    **Analysis gate:** test a child trying to widen its mode, parent or queued text offered as approval,
+    and a response targeting a stale or different request. *(The generated-agent self-grant case is 2.6.O.)*
 - **Cost attribution**: child run costs (tokens, tool usage) roll up to the parent's `cost:updated` event
   with a `childRunId` discriminator. `/cost` shows a hierarchical breakdown (parent total, then per-child
   contributions indented); the 2.6.H run-history drill-down includes child runs as expandable rows.
-- **Child abort / partial output**: when a child is cancelled (parent `/cancel`, `Esc`, or timeout), the
-  engine captures the child's **partial output** (tool results + intermediate text before the abort) and
-  returns it to the parent as `{ result: "<partial>", error: { code: "cancelled", message: "child was
-  aborted" } }`. The parent can inspect the partial work and retry, continue differently, or report.
-  Partial output is bounded (the standard tool-result ceiling) and sanitized.
+- **Child interruption / partial output**: distinguish cancellation, recoverable pause and terminal
+  failure. Surface authorized, bounded partial work and unsupported or uncertain effects. Ordinary
+  parent-turn interruption does not target the child. Continue an eligible child from the last safe
+  durable boundary under the effective limits and authority. Retain lineage and prior spend.
 
-**Acceptance:** a chat agent resolves a complex request by spawning a **catalog** sub-agent and
-incorporates its result; `/spawn code-reviewer "review the last change"` works inline; child session/run
-records carry full parent lineage in `history.db`; a parent cancel propagates to children; child cost
-rolls up to the parent; the artifact-store port + central ephemeral root are wired (host-side) with the
-fs-floor home-anchoring fix landed; the depth-3 / concurrency-ceiling guardrails hold. On-the-fly
-generation and parallel fan-out are explicitly out (2.6.O). **Required ADR:** child-session foundation
-(new — extends ADR-0024/ADR-0036; the artifact-store port + standardized I/O + lineage schema).
+**Acceptance:** launch a catalog agent from chat and finish an independent parent operation while it
+runs. Deliver an addressed follow-up, route a child information request and an approval, and recover the
+child's result across reopen. Demonstrate eligible continuation after interruption and scoped cancellation.
+Keep durable lineage, cost roll-up, the host artifact boundary and the depth and concurrency ceilings.
+**Required ADR:** child-session foundation (extends ADR-0024 and ADR-0036).
 
 ### 2.6.O — On-the-fly generation + parallel orchestration (highest-risk)
 
-The two highest-value, highest-risk orchestration capabilities, split out of the foundation because each
-carries a security surface the safe mechanism does not: the model **generating and immediately executing**
-a one-off agent/workflow, and **parallel** sub-agent fan-out. Gated behind 2.6.N (the spawn mechanism) and
-2.6.B (the authoring loop generation reuses), and behind a **dedicated security review** before the
-generation capability ships.
+2.6.O adds model-generated one-off agents and workflows and concurrent sibling execution. It builds on
+2.6.N's independent child lifecycle and 2.6.B's authoring loop. Generated execution requires a dedicated
+security review. The [child execution analysis](../../analysis/chat-child-execution-2026-12-04.md) records
+the background workflow, recovery and result-delivery cases for the ADR.
 
 **Tasks:**
 
-- **On-the-fly agent/workflow generation**: extend 2.6.N's `invokeAgent`/`invokeWorkflow` so that when the
-  model describes a task with **no matching catalog agent** (e.g. "analyze this CSV and find outliers"),
-  the engine uses the 2.6.B conversational-authoring infrastructure to generate a valid `.agent.yaml` (or
-  one-off `.relavium.yaml`) on the fly — written to the central ephemeral root (2.6.N's artifact-store
-  port, `<parentSessionId>/agents/<uuid>.agent.yaml`), **validated before it can execute** —
-  `validateAuthoredAgent` for a generated `.agent.yaml`, `validateAuthoredWorkflow` for a one-off
-  `.relavium.yaml` (both from 2.6.A), with the parent-grant clamp enforced **inside the validator**, not
-  only at spawn — then spawned. The model is not limited to
-  pre-existing catalog agents — it **composes tooling on demand**.
+- **On-the-fly agent/workflow generation.** Use the authoring infrastructure to prepare a specialist
+  when the catalog has no match, or a one-off workflow when the task needs a DAG. Validate before
+  execution with 2.6.A's `validateAuthoredAgent` or `validateAuthoredWorkflow`. Preserve the agent
+  validator's parent-grant clamp and apply the workflow host's authority and admission rules to runs.
+  Expose the selected model route and govern what context it receives. Keep preparation and execution
+  independent of the parent turn. Retain the admitted definition as private recovery state according
+  to the ADR. Project publication requires a separate, reviewed save.
 - **Generation security review (mandatory, dedicated — the plan's highest-risk surface):** generating and
   running model-authored agents is a **prompt-injection → code-execution** path. Untrusted content in the
   parent's context (a tool result, a fetched web page, a read file) can steer the model to generate an
@@ -1206,24 +1219,18 @@ generation capability ships.
   **Analysis gate:** measure (a) generation success rate on a representative task corpus, (b) that
   malformed generated YAML never reaches execution (the pre-flight is the gate), (c) generation latency
   acceptable for an interactive turn.
-- **Parallel sub-agent spawn**: when the parent issues multiple `invoke_agent` calls in one turn (e.g.
-  "review frontend" + "review backend" + "audit db schema"), the engine runs them **concurrently** — each
-  child starts independently, streams status into the parent transcript as parallel inline indicators
-  (`⏳ 3 agents running · code-reviewer (12s) · security-audit (8s) · db-check (15s)`), and the turn
-  completes when the last finishes (or per the error policy). The concurrency ceiling (2.6.N's guardrail,
-  default 5) bounds fan-out. This is the primary orchestration differentiator over sequential spawn.
-  **Analysis gate:** the exact `fail_fast` semantics (cancel in-flight siblings? wait-but-discard? expose
-  partial sibling results?) and the `error_policy` surface (`fail_fast` vs `collect_all` vs
-  `timeout_per_child`) are decided during implementation.
+- **Parallel sub-agent spawn.** Multiple children run concurrently within the ceiling, each with its
+  own visible status and result. The parent can continue independently and wait where a dependency asks
+  for one or several results. The ADR must decide how a requested group wait handles sibling failure,
+  timeout, cancellation, and completed partial results. Preserve the workflow host's separate
+  concurrency boundary for hosted runs.
 
-**Acceptance:** a chat agent with no suitable catalog agent **generates** a valid one-off agent, which
-passes the pre-flight and runs, its result folded into the parent turn — with the generation security
-review passed; a generated agent never escalates tools or carries a secret; **a generated agent naming an
-unknown tool, an uncatalogued model, or a grant wider than its parent's is rejected by
-`validateAuthoredAgent` before spawn, reject-path tested**; a parent fans out to multiple
-children concurrently under an explicit error policy and collects their results in one turn. **Required
-ADR:** on-the-fly generation + parallel orchestration security (new — the generation-as-codegen threat
-model, tool-grant clamping, the parallel error-policy contract; sits on ADR-0060's taint precedent).
+**Acceptance.** A one-off agent and a one-off workflow pass pre-flight, run independently of the
+parent, and deliver results to the originating chat. Exercise gated workflow resume and show a clean
+project catalog. Reject generated agent definitions with unknown tools, uncatalogued models, secret
+values or grants wider than the parent's. Demonstrate sibling overlap and explicit dependency waits
+under the chosen error policy. **Required ADR.** On-the-fly generation and parallel orchestration,
+with the dedicated security review, tool-grant clamp, and ADR-0060 provenance boundary.
 
 ### 2.6.P — Workflow composition: the `subworkflow` node + `schema_version` 1.1
 
@@ -5348,15 +5355,12 @@ flowchart LR
    gate TOCTOU is store-closed; crashed runs reconcile; cross-process live watch works.
 6. `/settings`, the theme system (incl. the accessibility pair), and **`en` + `tr`** localization ship with
    CI key-parity.
-7. **Orchestration ships across the safety gradient**: (2.6.N) a chat agent spawns a **catalog** sub-agent
-   — `/spawn <agent> <task>` and model-driven — with standardized I/O, full parent lineage in `history.db`,
-   cost roll-up, and parent-cancel propagation, over the host artifact-store port + central ephemeral root
-   (the fs-floor home-anchoring fix landed); (2.6.O) the model **generates and runs** a one-off agent when
-   no catalog agent matches — **behind a passed dedicated generation security review** (tool-grants clamped
-   to the parent, secrets excluded) — and fans out to parallel children under an explicit error policy;
-   (2.6.P) a workflow calls another via an authored `subworkflow` node under `schema_version: '1.1'` while
-   existing `1.0` files parse unchanged. Auto-generated artifacts live in the central ephemeral root under
-   `~/.relavium/`, **never** in the project directory.
+7. **Orchestration ships across the safety gradient.** 2.6.N implements independent catalog child
+   execution with addressed follow-ups, question and approval routing, scoped cancellation, recovery,
+   result delivery, lineage and cost roll-up. 2.6.O adds model-generated one-offs and parallel siblings
+   under a dedicated generation security review, with bounded private recovery state. 2.6.P adds the
+   authored `subworkflow` node under `schema_version: '1.1'` and keeps `1.0` files readable. See the
+   [child execution analysis](../../analysis/chat-child-execution-2026-12-04.md) for the N and O cases.
 8. The required ADRs are Accepted, and every touched spec's canonical home
    ([commands.md](../../reference/cli/commands.md), [home.md](../../reference/cli/home.md),
    [chat-session.md](../../reference/cli/chat-session.md),
@@ -5387,7 +5391,7 @@ flowchart LR
 | 9b | [ADR-0116](../../decisions/0116-the-built-in-chat-agent-can-edit-and-the-starting-mode-is-configurable.md) | Built-in chat editing/search grant and configurable starting mode (D62, amends ADR-0057) | **Accepted**; MVP-3 filesystem grant/startup-mode slice independently implemented/reviewed on `development`, 2026-11-12 ([Step 3](#mvp-3-step-3-acceptance-2026-11-12)); command permissions remain MVP-4. | 2.6.M |
 | 10 | *(new)* | i18n + theming architecture | Drafted when 2.6.L starts | 2.6.L |
 | 11 | *(new)* | Syntax highlighting dependency (`highlight.js` + `cli-highlight` via `ink-syntax-highlight`) + markdown rendering architecture | Drafted when 2.6.E starts *Split 2026-11-04 for the MVP: part 1 is an in-house markdown/code-block renderer with no dependency (MVP-2); the highlighter decision follows the MVP.* **Part 2 decided 2026-11-23: an in-house scanner with no dependency, [ADR-0144](../../decisions/0144-fenced-code-is-highlighted-by-an-in-house-lexical-scanner.md), Accepted.** | 2.6.E |
-| 12 | *(new)* | Child-session **foundation** (extends ADR-0024/ADR-0036; parent-child lineage schema, standardized I/O contract, the **host artifact-store port** + central ephemeral root + fs-floor home-anchoring, catalog spawn, cost roll-up, abort propagation, depth/concurrency guardrails) | Drafted when 2.6.N starts | 2.6.N |
+| 12 | *(new)* | Child-session **foundation** (extends ADR-0024/ADR-0036). Independent catalog starts, standardized I/O, lineage, steering, approval routing, recovery, result delivery, scoped cancellation, host artifact boundaries, cost roll-up and depth/concurrency guardrails. | Drafted when 2.6.N starts | 2.6.N |
 | 13 | *(new)* | On-the-fly **generation + parallel orchestration security** (the generation-as-codegen threat model, schema-valid≠safe, tool-grant clamping, the parallel error-policy contract; sits on ADR-0060's taint precedent) — **mandatory security review is the ship-gate** | Drafted when 2.6.O starts | 2.6.O |
 | 14 | *(new)* | `subworkflow` node + **`schema_version` 1.1** additive migration (the first versioned-schema bump — additive/opt-in, subworkflow-only not `loop`; the nested-run event namespace; the recorded deferral of dynamic `invoke_workflow`) | Drafted when 2.6.P starts | 2.6.P |
 | 15 | [ADR-0071][] | models.dev as the model-metadata source | **Accepted** | 2.6.Q |
