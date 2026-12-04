@@ -1144,6 +1144,15 @@ pre-sanitizes with the stripping sanitizer, so the `--json` ERROR envelope is de
 
 ### Model-context provenance, notes, skills and OS confinement (MVP-5, proposed)
 
+**2026-12-05 implementation status.** The MVP-5 implementations are on
+`development` and under review in [PR #104](https://github.com/HodeTech/Relavium/pull/104).
+[ADR-0174](../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
+governs Auto after operator acceptance and retires Remember. The optional reviewer
+can answer eligible remote, outside-deletion and discard stops in an interactive
+Auto chat. Its default call limit is 50. Use the [current Auto rules](../reference/cli/command-permissions.md#auto-acts-on-its-own--mvp-5-unit-9)
+for these policies and the opt-in platform profiles. The dated design below
+records the criteria and risk analysis at the time they were drafted.
+
 **Proposed design, unshipped — 2026-11-29 (scope ruled by the maintainer; the ADRs are Proposed).** Nothing in this subsection is built, and nothing was run: it is the **floor a unit must meet** and the checklist a review applies to its diff, not a claim
 that any of it holds today. It comes from the Proposed ADRs
 [0149 (the labelled context region)](../decisions/0149-the-model-request-has-a-labelled-context-region.md),

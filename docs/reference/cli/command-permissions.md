@@ -1022,7 +1022,7 @@ use their own approval rules, with Remember retired.
 | The Remember answer (`Ctrl+O`) and the project's remembered command grants | pre-approve a command in `auto` only, while no file was written since | **retired in every mode** (OD-U9-38): nothing reads them once `auto` consults no grant. The answer is no longer offered, the grants file is neither read nor written (it stays on disk), `/permissions` drops its Remembered section, and the project write marks of [ADR-0138](../../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md) and the publication suspension of [ADR-0160](../../decisions/0160-native-file-publication-suspends-remembered-commands.md) go with them. The exact-argv session answer (`Ctrl+G`) and the verify kind stay in `ask` and `accept-edits` |
 | `fs_write` outside every authorised root, or to a protected path (a file tool) | floor | floor; a refusal decided from the path text returns to the model ([below](#what-no-longer-ends-a-turn)) |
 | Egress, OS, a discovered MCP tool | runs (D90) | runs (D90) |
-| `auto` + confinement | unit 8's column: a command nobody approved (C1 or C2) runs confined, a card for the rest and for a failed confined run | **verify commands (C1) only** run confined, and only where a profile is active ([below](#confinement-in-auto)); no profile is qualified today ([ADR-0168](../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md), [ADR-0175](../../decisions/0175-automatic-confinement-is-qualified-by-macos-profile.md)) |
+| `auto` + confinement | unit 8's original design: a command nobody approved (C1 or C2) runs confined, with a card for the rest | eligible in-process Node tests can run confined on the opt-in macOS profiles [below](#confinement-in-auto) |
 
 The `!` escape uses the same guard: in `auto` a typed command runs, and a hard stop asks. In `ask` and `accept-edits` a
 hard-stop command keeps the card and the answers its class allows; only its reason row changes ([below](#the-reason-row-after-unit-9)).
@@ -1034,9 +1034,10 @@ The maintainer's ruling of 2026-12-03 (OD-U9-39), recorded in [ADR-0174](../../d
 
 | Case | What happens |
 |------|--------------|
-| A verify command (C1) with no hard stop, confinement active, its runtime verified | runs confined, without a card (`require`); the first one in a chat adds the notice `Command ran confined: no network, writes inside the workspace and scratch.` |
-| Any other command with no hard stop (C0 inspection, C2, F, C3), or a verify command with confinement unavailable, off, or its runtime unverified | runs unconfined, without a card; the host carries an explicit unconfined disposition, because it refuses a governed command with none while a provider is active |
-| A confined launch refused before any process exists (a setup or toolchain refusal) | the command runs unconfined and without a card, because nothing ran and nothing is replayed; one notice per chat says `Verify commands could not run confined (<closed reason>); they ran unconfined.` |
+| An eligible in-process Node test with no hard stop, confinement active, and its runtime verified | runs confined without a card. The chat shows a notice on the first confined run |
+| An eligible invocation in a current project whose grant requires confinement, with a failed setup, runtime, input or launch check | stops before launch and reports the reason |
+| An eligible managed-checkout invocation with a proved pre-launch toolchain or workspace refusal | can run unconfined under the ordinary Auto policy. The first release in a chat shows `Verify commands could not run confined (<closed reason>); they ran unconfined.` |
+| Another invocation with no hard stop and no confinement requirement | runs unconfined under the ordinary Auto policy |
 | A confined run that exits non-zero | its result returns to the model with the host's trailer on every non-zero confined exit, as today: `[host: this command ran inside OS confinement (no network; writes limited to the project and a scratch folder). If it failed for that reason, tell the user.]` Nothing asks, nothing is retried and nothing is re-run unconfined |
 | A managed macOS command whose outcome cannot be verified | the journal records an ambiguous dispatch and preserves verified progress. The turn stops and waiting messages stay paused for inspection. The CLI shows the exit code and confirmed writes when it has them, with any publication or cleanup that needs verification |
 | Another confined process whose outcome cannot be verified | the journal records an ambiguous dispatch. Interactive chat returns a reason to the model, as with a stopped command. The original dispatch is never replayed |
@@ -1054,6 +1055,13 @@ start. The signed runtime must also report the exact qualified Node version
 before tests start. Operators can opt in under **Auto & safeguards** in
 `/settings` on the [supported profiles](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md).
 Existing Verify-kind grants keep their scope.
+
+A normal Git checkout can opt into the [current-project profile](../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
+on ARM64, Darwin `27.0.0`, macOS build `26A434`, with signed Node `22.23.1`.
+Turn on **Confinement for Node tests** and grant access under **Current project confinement**.
+An eligible `node --test --experimental-test-isolation=none` call runs on a
+private project snapshot. Its checked outputs are published back to the project.
+Use `/permissions` or `/doctor` to see the state of the current checkout.
 
 ### The hard stops
 
@@ -1073,7 +1081,9 @@ assignments, `-i`, `-u NAME`, `-C dir`), `nohup`, `nice` (`-n N`), `time` (`-p`)
 which run their first non-option operand; `gradlew` read as `gradle` and `mvnw` as `mvn`; and, for `xargs` and `find` with `-exec`,
 `-execdir`, `-ok` or `-okdir`, the inner program. `sudo` and `doas` stay `stop_privilege` whatever they wrap. The stop is the
 innermost command's. A form the grammar cannot finish (an option it does not know before the wrapped command) is classified by its
-outer program only and is not checked further, which [the acceptance](#the-acceptance) states. Options are matched as the
+outer program only and is not checked further, which [the acceptance](#the-acceptance) states. A recognized command beyond the
+four-level inspection limit produces at least `stop_outside`. When a `find` expression cannot prove it excludes its starting
+directory, the starting directory is included in the hard-stop check. Options are matched as the
 programs read them: a short option anywhere in a cluster (`-fu`, `-fdx`), a long option exactly (and, for `git`, by its unique
 prefix), an attached or `=` value (`-C/x`, `--output=/x`, `-i.bak`), the old `tar` style without a dash (`tar xzf x -C /`), and the verb
 of a program is its first word that is not an option and not the value of an option in that program's value-taking table. For a

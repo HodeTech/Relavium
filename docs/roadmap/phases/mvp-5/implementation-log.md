@@ -3766,3 +3766,52 @@ operator value is saved separately from its effective project or workspace
 override. Fresh Home chat and `/clear` tests cover reading a changed or
 reset value. The [skills](../../../reference/cli/skills.md) and
 [settings](../../../reference/cli/settings.md) references cover operator use.
+
+### PR #104 review follow-up
+
+On 2026-12-05, the [CI run for `f9679dba`](https://github.com/HodeTech/Relavium/actions/runs/47407298807)
+showed eight causal-control jobs stopping at their shared acceptance-tool check.
+The GitHub aggregate then failed. Workspace checks, coverage, Windows smoke,
+all eight native builds and the four installed CLI checks passed. The advisory
+Node 22 floor job was cancelled at its 55-minute limit during the serialized
+CLI test run. The permanent usage cohort now collects 598
+cases and the two secrets controls covering `commands/chat.test.ts` expect 198.
+The local acceptance-tool run passed all 1,194 tests with these exact counts.
+
+The [SonarCloud gate](https://sonarcloud.io/dashboard?id=HodeTech_Relavium&pullRequest=104)
+reported reliability C against the required A. Its issue API classified one
+finding as a bug: S7727 on a unary path-folding callback. The call now passes
+one argument explicitly. The other gate measures already passed.
+
+The follow-up keeps possible `find` start points in the approval check and
+stops at a recognized wrapper beyond the inspection limit. It checks named
+instruction paths at each wrapper's effective directory, forwards the latest
+Node opt-in to chat builds, holds plain command lines for Notes review, and
+quotes context delimiters in source bodies. An uncertain Undo outcome reaches
+the model with inspection guidance. Settings explains the Skills dependency
+and the reviewer disclosure names the eligible remote changes. The
+[permission reference](../../../reference/cli/command-permissions.md#confinement-in-auto)
+now describes both opt-in macOS routes and their different pre-launch outcomes.
+Local lint, type checks and build passed. The first parallel workspace run hit
+test deadlines and stale expectations for the notices under revision. The
+nine affected CLI files passed on retry with two workers after those expectations
+were corrected. The fresh and resumed Home tests passed with the updated opt-in.
+
+On the [hosted managed macOS fixture](https://github.com/HodeTech/Relavium/actions/runs/47407298538/job/145301149086),
+the same head confirmed retained teardown and recorded 28.12 ms added p95
+for the managed dispatch pairs. The separate warmed `true` probe recorded
+35.67 ms added p95. This supports the fixture conditions on that build.
+The ordinary current-project path still needs a behavioural self-test of its
+native profile and automated evidence through the production qualification
+table. The typed Git launcher still uses the hardened separate path for
+managed and current-project macOS, leaving ADR-0156 §5's confinement promise
+unresolved. Same-boot attachment recovery needs its own platform evidence.
+
+Open review items also include preserving skill-turn attachments through
+consent, popup key ownership in real terminals, resuming active context under
+a reduced budget, and classifying unresolved forward Undo intents. The
+reviewer evaluated-model list is empty. The 80-entry import bound includes
+`SKILL.md`. In-place completion publishes that manifest separately and sends
+at most 79 support entries to its native proof, so the reported rejection
+at the allowed total does not occur through the import entry point. A local
+native import at the exact 80-entry bound passed.

@@ -1142,7 +1142,7 @@ A tool row whose write undo could not cover says so itself, each time ([ADR-0155
 |------|------|--------------------|
 | A configured `auto` start without the person's current acceptance | `Started in ask mode: accept auto's risks in /mode to use it.` (once, at the start) | [command-permissions.md](command-permissions.md#the-acceptance) |
 | A nested instruction source needs consent during an `auto` turn | `Not loaded: <path> needs your approval. It will be offered after this turn.` (the sheet opens after the turn) | [command-permissions.md](command-permissions.md#what-no-longer-ends-a-turn), which holds the string |
-| A session starts with the reviewer `on` (replaces the current "Reviewer is on" row) | `Reviewer is on: a second model may approve a push, a deletion outside the project or a discard you asked for. It can be wrong · /permissions` | [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) |
+| A session starts with the reviewer `on` | A disclosure names the eligible remote, outside-deletion and discard stops, the recent typed messages and command sent through the session's provider, and `/permissions` | [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) |
 | The reviewer failed three times in a row (replaces the current breaker row) | `The reviewer is paused for this chat: it failed 3 times in a row.`, unchanged; `/clear`, a resume and a new process reset it, and a `/models` reseat no longer does | the same |
 
 The unit 8 row `Commands are not confined (<reason>). Current approvals still apply.` is no longer drawn on entering `auto`: after unit 9 the acceptance states that commands run with the person's permissions. The `Shift+Tab` skip of `auto` is a notification on the hint row (`auto needs your one-time acceptance first · /mode`), not a transcript line.
@@ -1236,8 +1236,7 @@ sheet open), in standalone chat and Home chat on `development`. On a plain, `--j
   it and writes no session row); a completed revert that changes the filesystem emits the content-free `session:undo_applied` event (`{ turn, files, restored, deleted, skipped }`).
 - **A revert is a write.** It records the project's write mark and advances the session's write epoch once if it changed anything, so a verify-kind grant is paused by it and a remembered command asks again
   ([command-permissions.md](command-permissions.md#the-verify-kind)).
-- **The model is told.** The next user message carries one host-authored, closed-vocabulary note that the earlier file changes were reverted and that files should be read again before they are edited; its text is
-  [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §7's and is delivered through the context region, never stored as transcript text. Neither its tools nor its prompt say that undo exists.
+- **The model is told.** The next user message carries a host-authored notice with the confirmed Undo result and asks the model to reread files before editing them. If a step needs inspection, the notice calls out the uncertainty even when no restoration or deletion was confirmed. It travels in the context region, outside stored transcript text. [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §7 defines the notice.
 - **With undo off.** `[undo].enabled = false` (the operator's global setting): nothing is captured and the popup says so in its body.
 - **Through a session change.** A model change in the same session keeps its undo history. A cleared chat starts a new history. Resume the previous session and use `/undo` to reach its remaining covered changes.
 

@@ -927,10 +927,9 @@ places, each deliberate:
 
 - The gate is `pnpm run ci` plus `pnpm coverage:enforced`; `development` is pushed after each accepted increment
   and its push CI is observed.
-- `main` carries branch protection (PR required; `lint · typecheck · test`, the coverage floor and, since
-  2026-11-04, the Windows job required; no approval count, since GitHub refuses a self-approval — see
-  [code-review.md](../standards/code-review.md); force-push and deletion blocked; administrators not enforced) and a `v*` tag ruleset
-  limited to the maintain/admin roles; `release.yml` asserts its ref is reachable from `main`, and its publish
+- The merge policy for `main` requires a PR and passing `lint · typecheck · test`, coverage and Windows checks.
+  On 2026-12-05, GitHub reported `main` as unprotected and returned no effective branch rules.
+  Repository-side enforcement needs restoring. `release.yml` asserts its ref is reachable from `main`, and its publish
   job names the `release` deployment environment; MVP-A23 either gives it `NPM_TOKEN` under a protection policy or
   replaces the token with npm trusted publishing, chosen in the D59 release ADR (until then the token is a
   repository secret).
