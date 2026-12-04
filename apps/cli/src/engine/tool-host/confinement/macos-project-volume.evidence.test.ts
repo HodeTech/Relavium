@@ -2420,7 +2420,14 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                   expect(await readFile(join(checkout, 'verified-node.txt'))).toEqual(
                     await readFile(join(source, 'verified-node.txt')),
                   );
-                  const single = await nodeTest('single.test.mjs', 1, [isolationFlag]);
+                  preparationFailure = undefined;
+                  const single = await nodeTest('single.test.mjs', 1, [isolationFlag]).catch(
+                    (cause: unknown) => {
+                      const observed = preparationFailure ?? cause;
+                      if (observed instanceof Error) throw observed;
+                      throw new Error('The in-process Node verification failed.');
+                    },
+                  );
                   expect(single.output).toMatchObject({ exitCode: 0 });
                   if (
                     typeof single.output !== 'object' ||
@@ -2524,6 +2531,27 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                     await recovered.release();
                   }
                   await expect(lstat(recoveryAnchor)).rejects.toMatchObject({ code: 'ENOENT' });
+                  const liveAnchor = await mkdtemp(join(mount, '.relavium-view-'));
+                  const liveTree = join(liveAnchor, 'tree');
+                  await mkdir(liveTree, { mode: 0o700 });
+                  await mkdir(join(liveAnchor, 'scratch'), { mode: 0o700 });
+                  const liveView = await openVerifiedMacosManagedAdmission(
+                    owned,
+                    { ...paths, view: relative(mount, liveTree) },
+                    inspector,
+                    signal,
+                  );
+                  if (liveView === undefined)
+                    throw new Error('Expected ordinary native view custody.');
+                  try {
+                    await liveView.clearView('recovery-contents');
+                    await liveView.clearView('recovery-contents');
+                    expect(await readdir(liveAnchor)).toEqual([]);
+                    await liveView.clearView('empty-anchor');
+                  } finally {
+                    await liveView.release();
+                  }
+                  await expect(lstat(liveAnchor)).rejects.toMatchObject({ code: 'ENOENT' });
                   expect(await readFile(join(checkout, 'in-process-result.txt'), 'utf8')).toBe(
                     'confirmed without subprocesses\n',
                   );

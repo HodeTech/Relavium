@@ -1167,6 +1167,9 @@ impl Task for ClearManagedView {
             return Ok(true);
         }
         if admission.view_emptied {
+            if self.recovery_step == 1 && inputs::is_empty_directory(&anchor.file)? {
+                return Ok(true);
+            }
             return Err(refused());
         }
         let max_depth = MAX_DIRECTORIES

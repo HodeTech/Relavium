@@ -3668,6 +3668,16 @@ acceptance interval and requires a complete exact-profile performance run.
 The production list has zero qualified profiles.
 [Passing hosted checkout step](https://github.com/HodeTech/Relavium/actions/runs/47318172292/job/144990475166)
 
+The fixture now uses 20 warm-ups and 200 alternating direct and confined
+launch pairs. Local build `26A434` added 15.92 ms p95 on Node 22.23.1 and
+16.39 ms p95 on Node 24.22.3 with that protocol. Hosted build `25G332` passed
+the first Node parity command and failed to start the next Node test, before
+its measurement. The replay handles a retry of the exact emptied view and
+releases the unstarted launch when a route check refuses after native
+preparation. The local APFS fixture verified the repeated empty-view check
+and the 200-pair measurement again.
+[Hosted follow-up](https://github.com/HodeTech/Relavium/actions/runs/47319204821/job/144994010583)
+
 The full CLI rerun passed 31,933 tests. The acceptance-tool suite passed all
 1,194 tests after the permanently collected usage cohort was pinned to the
 597 cases Vitest now collects.

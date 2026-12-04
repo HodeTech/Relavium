@@ -229,7 +229,13 @@ function withAttachmentCustody(
     async prepareLaunch(cwd, executable, node, deadline) {
       if (!(await checkedRoute())) throw refused();
       const receipt = await native.prepareLaunch(cwd, executable, node, deadline);
-      if (!(await checkedRoute())) throw refused();
+      try {
+        if (!(await checkedRoute())) throw refused();
+      } catch (cause) {
+        // The caller has not received a receipt, so the prepared command cannot have started.
+        native.releaseLaunch();
+        throw cause;
+      }
       return receipt;
     },
     recheckLaunch: (deadline) => (valid ? native.recheckLaunch(deadline) : Promise.resolve(false)),
