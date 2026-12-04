@@ -14,6 +14,7 @@ export const NODE_LIFECYCLE_CASES = Object.freeze([
   'killed-node-producer-recovery',
 ]);
 const MACOS = [
+  'macos_managed_admission::checkout_process::tests::descriptor_cwd_and_reaped_group_are_confirmed',
   ...[
     'file_suffixes_refuse_while_parent_values_remain_strict_evidence',
     'exact_role_names_never_grant_cross_role_admission',

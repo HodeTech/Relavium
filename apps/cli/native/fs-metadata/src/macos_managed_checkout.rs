@@ -1,6 +1,6 @@
 //! One pinned local Git checkout, materialized and published beneath a held APFS root.
 use std::ffi::CStr;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::checkout_process::{self, GitRun};
@@ -22,6 +22,52 @@ pub struct CheckoutRequest {
     pub operation: String,
     pub git: String,
     pub git_identity: String,
+}
+
+#[napi(object)]
+pub struct CheckoutPreparation {
+    pub identity: String,
+    pub digest: String,
+}
+
+// CommonCrypto's public CC_SHA256_CTX layout from CommonDigest.h.
+#[repr(C)]
+struct Sha256 {
+    count: [u32; 2],
+    hash: [u32; 8],
+    block: [u32; 16],
+}
+
+extern "C" {
+    fn CC_SHA256_Init(context: *mut Sha256) -> libc::c_int;
+    fn CC_SHA256_Update(context: *mut Sha256, data: *const libc::c_void, size: u32) -> libc::c_int;
+    fn CC_SHA256_Final(output: *mut u8, context: *mut Sha256) -> libc::c_int;
+}
+
+impl Sha256 {
+    fn new() -> Result<Self> {
+        let mut context = MaybeUninit::uninit();
+        if unsafe { CC_SHA256_Init(context.as_mut_ptr()) } != 1 {
+            return Err(refused());
+        }
+        Ok(unsafe { context.assume_init() })
+    }
+
+    fn update(&mut self, bytes: &[u8]) -> Result<()> {
+        let size = u32::try_from(bytes.len()).map_err(|_| refused())?;
+        if unsafe { CC_SHA256_Update(self, bytes.as_ptr().cast(), size) } != 1 {
+            return Err(refused());
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<String> {
+        let mut bytes = [0u8; 32];
+        if unsafe { CC_SHA256_Final(bytes.as_mut_ptr(), &mut self) } != 1 {
+            return Err(refused());
+        }
+        Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    }
 }
 
 struct Anchor {
@@ -122,6 +168,25 @@ impl Stage {
     }
 }
 
+fn stage_name(operation: &str) -> Result<CString> {
+    if !hexadecimal(operation.as_bytes(), 32) {
+        return Err(refused());
+    }
+    CString::new(format!(".relavium-provision-{operation}")).map_err(|_| refused())
+}
+
+fn version(stat: &libc::stat) -> (Binding, i64, i64, i64, i64, i64, libc::nlink_t) {
+    (
+        Binding::new(stat),
+        stat.st_size,
+        stat.st_ctime,
+        stat.st_ctime_nsec,
+        stat.st_mtime,
+        stat.st_mtime_nsec,
+        stat.st_nlink,
+    )
+}
+
 fn check_work(deadline: Instant, cancelled: &AtomicBool) -> Result<()> {
     check_deadline(deadline)?;
     if cancelled.load(Ordering::Acquire) {
@@ -181,62 +246,174 @@ fn check_objects(
     Ok(())
 }
 
-fn durable_tree(
-    directory: &File,
-    volume: &Filesystem,
+struct CheckoutScan<'a> {
+    volume: &'a Filesystem,
     owner: libc::uid_t,
-    depth: usize,
-    entries: &mut usize,
-    bytes: &mut u64,
+    deadline: Instant,
+    cancelled: &'a AtomicBool,
+    flush: bool,
+    entries: usize,
+    bytes: u64,
+    digest: Sha256,
+}
+
+impl CheckoutScan<'_> {
+    fn node(&mut self, file: &File, name: &[u8], stat: &libc::stat, depth: usize) -> Result<()> {
+        check_work(self.deadline, self.cancelled)?;
+        let is_dir = Binding::new(stat).is_directory();
+        let provenance = private_metadata(file)?.unwrap_or_default();
+        self.digest.update(if is_dir { b"D" } else { b"F" })?;
+        self.digest.update(&(name.len() as u32).to_be_bytes())?;
+        self.digest.update(name)?;
+        self.digest.update(&stat.st_mode.to_be_bytes())?;
+        self.digest.update(&stat.st_uid.to_be_bytes())?;
+        self.digest.update(&stat.st_gid.to_be_bytes())?;
+        self.digest.update(&stat.st_flags.to_be_bytes())?;
+        self.digest
+            .update(&(provenance.len() as u32).to_be_bytes())?;
+        self.digest.update(&provenance)?;
+        if is_dir {
+            self.children(file, depth)?;
+            self.digest.update(b"E")?;
+        } else {
+            let size = u64::try_from(stat.st_size).map_err(|_| refused())?;
+            self.bytes = self.bytes.checked_add(size).ok_or_else(refused)?;
+            if self.bytes > MAX_CHECKOUT_BYTES {
+                return Err(refused());
+            }
+            self.digest.update(&size.to_be_bytes())?;
+            let mut block = [0u8; 32 * 1024];
+            let mut reader = file.take(size);
+            while reader.limit() != 0 {
+                check_work(self.deadline, self.cancelled)?;
+                let length = reader.read(&mut block).map_err(|_| refused())?;
+                if length == 0 {
+                    return Err(refused());
+                }
+                self.digest.update(&block[..length])?;
+            }
+        }
+        if self.flush {
+            file.sync_all().map_err(|_| refused())?;
+        }
+        if version(&file_stat(file)?) != version(stat) {
+            return Err(refused());
+        }
+        Ok(())
+    }
+
+    fn children(&mut self, directory: &File, depth: usize) -> Result<()> {
+        if depth > 24 {
+            return Err(refused());
+        }
+        let mut children = DirectoryStream::open(directory)?;
+        let mut names = Vec::new();
+        while let Some(name) = children.next()? {
+            if checked_name(&name) {
+                check_work(self.deadline, self.cancelled)?;
+                self.entries += 1;
+                if self.entries > MAX_CHECKOUT_ENTRIES {
+                    return Err(refused());
+                }
+                names.push(name);
+            }
+        }
+        names.sort_unstable();
+        for name in names {
+            let entry = named_stat(directory, &name)?.ok_or_else(refused)?;
+            let kind = Binding::new(&entry);
+            let flags = if kind.is_directory() {
+                DIR_FLAGS
+            } else if kind.is_regular() {
+                FILE_FLAGS
+            } else {
+                return Err(refused());
+            };
+            let item = open_at(directory, &name, flags)?;
+            let held = ordinary(&item, self.volume, self.owner, kind.is_directory())?;
+            if version(&held) != version(&entry) {
+                return Err(refused());
+            }
+            self.node(&item, name.to_bytes(), &held, depth + 1)?;
+            if version(&named_stat(directory, &name)?.ok_or_else(refused)?) != version(&held) {
+                return Err(refused());
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Stage {
+    fn inspect(&self, deadline: Instant, cancelled: &AtomicBool, flush: bool) -> Result<String> {
+        let owner = unsafe { libc::geteuid() };
+        let stat = ordinary(&self.directory, &self.volume, owner, true)?;
+        if Binding::new(&stat) != self.binding || stat.st_mode & 0o077 != 0 {
+            return Err(refused());
+        }
+        let mut scan = CheckoutScan {
+            volume: &self.volume,
+            owner,
+            deadline,
+            cancelled,
+            flush,
+            entries: 0,
+            bytes: 0,
+            digest: Sha256::new()?,
+        };
+        scan.digest.update(b"relavium managed checkout v1\0")?;
+        scan.node(&self.directory, b"", &stat, 0)?;
+        scan.digest.finish()
+    }
+
+    pub(super) fn commit(
+        &self,
+        root: &File,
+        expected: &CheckoutPreparation,
+        deadline: Instant,
+        cancelled: &AtomicBool,
+    ) -> Result<()> {
+        self.verify(root)?;
+        if self.identity() != expected.identity
+            || self.inspect(deadline, cancelled, false)? != expected.digest
+        {
+            return Err(refused());
+        }
+        check_work(deadline, cancelled)?;
+        self.publish(root)
+    }
+}
+
+pub(super) fn recover(
+    root: &File,
+    operation: &str,
+    expected: &CheckoutPreparation,
     deadline: Instant,
     cancelled: &AtomicBool,
 ) -> Result<()> {
-    if depth > 24 {
+    let staged = stage_name(operation)?;
+    let (name, published) = match (entry(root, &staged)?, named_stat(root, c"checkout")?) {
+        (Some(_), None) => (staged, false),
+        (None, Some(_)) => (c"checkout".to_owned(), true),
+        _ => return Err(refused()),
+    };
+    let directory = open_at(root, &name, DIR_FLAGS)?;
+    let stage = Stage {
+        name,
+        binding: Binding::new(&file_stat(&directory)?),
+        directory,
+        volume: filesystem(root)?,
+    };
+    if !published {
+        return stage.commit(root, expected, deadline, cancelled);
+    }
+    stage.verify(root)?;
+    if stage.identity() != expected.identity
+        || stage.inspect(deadline, cancelled, true)? != expected.digest
+    {
         return Err(refused());
     }
-    let mut children = DirectoryStream::open(directory)?;
-    while let Some(name) = children.next()? {
-        if !checked_name(&name) {
-            continue;
-        }
-        check_work(deadline, cancelled)?;
-        *entries += 1;
-        if *entries > MAX_CHECKOUT_ENTRIES {
-            return Err(refused());
-        }
-        let entry = named_stat(directory, &name)?.ok_or_else(refused)?;
-        let is_dir = Binding::new(&entry).is_directory();
-        let item = open_at(
-            directory,
-            &name,
-            if is_dir { DIR_FLAGS } else { FILE_FLAGS },
-        )?;
-        let held = ordinary(&item, volume, owner, is_dir)?;
-        if Binding::new(&held) != Binding::new(&entry) {
-            return Err(refused());
-        }
-        if is_dir {
-            durable_tree(
-                &item,
-                volume,
-                owner,
-                depth + 1,
-                entries,
-                bytes,
-                deadline,
-                cancelled,
-            )?;
-        } else {
-            *bytes = bytes
-                .checked_add(u64::try_from(held.st_size).map_err(|_| refused())?)
-                .ok_or_else(refused)?;
-            if *bytes > MAX_CHECKOUT_BYTES {
-                return Err(refused());
-            }
-            item.sync_all().map_err(|_| refused())?;
-        }
-    }
-    directory.sync_all().map_err(|_| refused())
+    root.sync_all().map_err(|_| refused())?;
+    stage.verify(root)
 }
 
 pub(super) fn prepare(
@@ -245,8 +422,8 @@ pub(super) fn prepare(
     verify_mount: impl Fn() -> Result<()>,
     deadline: Instant,
     cancelled: &AtomicBool,
-    uncertain: &mut bool,
-) -> Result<Stage> {
+    group: &mut Option<checkout_process::Group>,
+) -> Result<(Stage, CheckoutPreparation)> {
     let rev = request.revision.as_bytes();
     if !(hexadecimal(rev, 40) || hexadecimal(rev, 64))
         || !hexadecimal(request.operation.as_bytes(), 32)
@@ -299,8 +476,7 @@ pub(super) fn prepare(
     if !matches_identity(git_binding, &request.git_identity) {
         return Err(refused());
     }
-    let name = CString::new(format!(".relavium-provision-{}", request.operation))
-        .map_err(|_| refused())?;
+    let name = stage_name(&request.operation)?;
     if named_stat(root, c"checkout")?.is_some()
         || unsafe { libc::mkdirat(root.as_raw_fd(), name.as_ptr(), 0o700) } != 0
     {
@@ -380,7 +556,7 @@ pub(super) fn prepare(
                 deadline,
                 cancelled,
             },
-            uncertain,
+            group,
         )
     };
     let format = if rev.len() == 64 {
@@ -470,18 +646,12 @@ pub(super) fn prepare(
     {
         return Err(refused());
     }
-    durable_tree(
-        &stage.directory,
-        &stage.volume,
-        owner,
-        0,
-        &mut 0,
-        &mut 0,
-        deadline,
-        cancelled,
-    )?;
+    let prepared = CheckoutPreparation {
+        identity: stage.identity(),
+        digest: stage.inspect(deadline, cancelled, true)?,
+    };
     root.sync_all().map_err(|_| refused())?;
     verify_mount()?;
     stage.verify(root)?;
-    Ok(stage)
+    Ok((stage, prepared))
 }

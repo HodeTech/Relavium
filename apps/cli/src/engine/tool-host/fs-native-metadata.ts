@@ -78,6 +78,7 @@ interface NativeMetadataProtocol {
   recheckMacosProjectDirectory?: (handle: unknown) => Promise<unknown>;
   releaseMacosProjectDirectory?: (handle: unknown) => unknown;
   supportsMacosManagedTeardown?: () => unknown;
+  supportsMacosManagedCheckout?: () => unknown;
   openMacosManagedMountRoute?: (
     lease: unknown,
     request: MacosManagedMountRouteRequest,
@@ -97,7 +98,8 @@ interface NativeMetadataProtocol {
   ) => Promise<unknown>;
   publishMacosManagedCheckout?: (
     handle: unknown,
-    identity: string,
+    proof: MacosManagedCheckoutPreparation,
+    recoveryOperation: string | undefined,
     cancel: unknown,
   ) => Promise<unknown>;
   createWriteCancellation?: () => unknown;
@@ -266,6 +268,7 @@ export interface MacosProjectDirectoryLease {
     request: MacosManagedMountRouteRequest,
   ) => Promise<MacosManagedMountRoute>;
   readonly attachmentBoot?: string;
+  readonly supportsCheckout?: boolean;
   readonly devicesAbsent?: (devices: readonly string[]) => Promise<boolean>;
   readonly mediaAbsent?: (
     identity: string,
@@ -301,9 +304,21 @@ export interface MacosManagedTeardown {
   readonly media: string;
   ownsDeviceBindings(devices: readonly string[]): Promise<boolean>;
   run(phase: 'unmount' | 'eject'): Promise<'unmounted' | 'ejected' | 'busy' | 'uncertain'>;
-  prepareCheckout(request: MacosManagedCheckoutRequest, signal: AbortSignal): Promise<string>;
-  publishCheckout(identity: string, signal: AbortSignal): Promise<string>;
+  prepareCheckout(
+    request: MacosManagedCheckoutRequest,
+    signal: AbortSignal,
+  ): Promise<MacosManagedCheckoutPreparation>;
+  publishCheckout(
+    proof: MacosManagedCheckoutPreparation,
+    signal: AbortSignal,
+    recoveryOperation?: string,
+  ): Promise<string>;
   release(): void;
+}
+
+interface MacosManagedCheckoutPreparation {
+  readonly identity: string;
+  readonly digest: string;
 }
 
 interface MacosManagedCheckoutRequest {
@@ -319,7 +334,7 @@ function macosTeardownPort(
   lease: unknown,
 ): Pick<
   MacosProjectDirectoryLease,
-  'openMountRoute' | 'attachmentBoot' | 'mediaAbsent' | 'devicesAbsent'
+  'openMountRoute' | 'attachmentBoot' | 'mediaAbsent' | 'devicesAbsent' | 'supportsCheckout'
 > {
   const open = addon.openMacosManagedTeardown;
   const openRoute = addon.openMacosManagedMountRoute;
@@ -332,6 +347,7 @@ function macosTeardownPort(
   const cancel = addon.cancelWrite;
   const release = addon.releaseMacosManagedTeardown;
   const supported = addon.supportsMacosManagedTeardown;
+  const supportsCheckout = addon.supportsMacosManagedCheckout;
   const identity = addon.readMacosManagedTeardownIdentity;
   const devices = addon.checkMacosTeardownDeviceBindings;
   const readBoot = addon.readMacosManagedBoot;
@@ -349,6 +365,7 @@ function macosTeardownPort(
     typeof cancel !== 'function' ||
     typeof release !== 'function' ||
     typeof supported !== 'function' ||
+    typeof supportsCheckout !== 'function' ||
     typeof identity !== 'function' ||
     typeof devices !== 'function' ||
     typeof readBoot !== 'function' ||
@@ -357,8 +374,10 @@ function macosTeardownPort(
   )
     return {};
   let attachmentBoot: unknown;
+  let checkoutSupported: boolean;
   try {
     if (supported.call(addon) !== true) return {};
+    checkoutSupported = supportsCheckout.call(addon) === true;
     attachmentBoot = readBoot.call(addon);
     if (
       typeof attachmentBoot !== 'string' ||
@@ -384,9 +403,7 @@ function macosTeardownPort(
     signal.addEventListener('abort', stop, { once: true });
     try {
       signal.throwIfAborted();
-      const result = await run(token);
-      if (typeof result !== 'string' || !/^\d{1,20}:-?\d{1,30}$/u.test(result)) throw failed();
-      return result;
+      return await run(token);
     } catch {
       signal.throwIfAborted();
       throw new HostDeniedError('the macOS checkout could not be verified');
@@ -408,11 +425,31 @@ function macosTeardownPort(
     }
     return {
       media,
-      prepareCheckout(request, signal) {
-        return checkout((token) => prepareCheckout.call(addon, handle, request, token), signal);
+      async prepareCheckout(request, signal) {
+        const proof = await checkout(
+          (token) => prepareCheckout.call(addon, handle, request, token),
+          signal,
+        );
+        if (
+          typeof proof !== 'object' ||
+          proof === null ||
+          !('identity' in proof) ||
+          typeof proof.identity !== 'string' ||
+          !/^\d{1,20}:-?\d{1,30}$/u.test(proof.identity) ||
+          !('digest' in proof) ||
+          typeof proof.digest !== 'string' ||
+          !/^[a-f0-9]{64}$/u.test(proof.digest)
+        )
+          throw failed();
+        return { identity: proof.identity, digest: proof.digest };
       },
-      publishCheckout(identity, signal) {
-        return checkout((token) => publishCheckout.call(addon, handle, identity, token), signal);
+      async publishCheckout(proof, signal, recoveryOperation) {
+        const result = await checkout(
+          (token) => publishCheckout.call(addon, handle, proof, recoveryOperation, token),
+          signal,
+        );
+        if (result !== proof.identity) throw failed();
+        return proof.identity;
       },
       async ownsDeviceBindings(paths) {
         return (
@@ -436,6 +473,7 @@ function macosTeardownPort(
   };
   return {
     attachmentBoot,
+    supportsCheckout: checkoutSupported,
     async openMountRoute(request) {
       const route = await openRoute.call(addon, lease, request).catch(() => {
         throw failed();
@@ -479,7 +517,7 @@ function macosTeardownPort(
   };
 }
 
-const MACOS_MANAGED_ADMISSION_VERSION = 10;
+const MACOS_MANAGED_ADMISSION_VERSION = 11;
 
 /** An incomplete native artifact cannot start the managed attachment operation. */
 export async function macosImageBackingObserver(): Promise<

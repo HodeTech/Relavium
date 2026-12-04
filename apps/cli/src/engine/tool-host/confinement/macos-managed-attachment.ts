@@ -400,7 +400,7 @@ export async function attachProvisioningMacosProject(
   native: NativeProcessController,
   callerSignal: AbortSignal,
 ): Promise<MountedMacosManagedProject> {
-  if ((await record.read()) !== undefined) throw refused();
+  if (record.supportsCheckout !== true || (await record.read()) !== undefined) throw refused();
   const saved = await record.readProvisioning();
   if (saved === undefined) throw refused();
   return attachManagedImage(record, native, callerSignal, saved);
@@ -502,15 +502,17 @@ async function attachManagedImage(
     signal.throwIfAborted();
     await fileIdentity();
     const previous = await record.readAttachment();
-    if (
-      saved.volumeUuid === undefined &&
-      previous !== undefined &&
-      'facts' in previous &&
-      previous.facts.checkoutStarted === true
-    ) {
-      if (previous.phase === 'detached' && previous.facts.checkoutIdentity !== undefined)
+    const previousFacts = previousAttachmentFacts(previous);
+    const recovering = saved.volumeUuid === undefined && previousFacts?.checkoutStarted === true;
+    if (recovering) {
+      if (previous?.phase === 'detached' && previousFacts.checkoutIdentity !== undefined)
         throw new HostDeniedError('the verified macOS checkout is ready to finish enrollment');
-      throw new HostDeniedError('the incomplete macOS checkout needs verified recovery');
+      if (
+        previousFacts.checkoutPreparedIdentity === undefined ||
+        previousFacts.checkoutPreparation === undefined ||
+        previousFacts.volumeUuid === undefined
+      )
+        throw new HostDeniedError('the incomplete macOS checkout needs verified recovery');
     }
     pendingReceipt =
       previous !== undefined && previous.phase !== 'detached' && previous.phase !== 'not-started';
@@ -539,7 +541,6 @@ async function attachManagedImage(
       throw new MacosAttachmentReceiptUnconfirmed();
     const prior = previous !== undefined && 'facts' in previous ? previous : undefined;
     const priorBootOnly = prior?.phase === 'mounted' || prior?.phase === 'unmounting';
-    const previousFacts = previousAttachmentFacts(previous);
     const history = new Map<string, MacosAttachmentMedia>();
     if (previousFacts !== undefined) history.set(previousFacts.media, previousFacts);
     for (const witness of previous?.retired ?? []) {
@@ -572,7 +573,10 @@ async function attachManagedImage(
     if (beforeIntent === undefined || beforeIntent.size > MAX_RETIRED_MACOS_IMAGES)
       throw new MacosAttachmentReceiptUnconfirmed();
     if (prior !== undefined && prior.phase !== 'detached') {
-      await record.saveAttachment({ ...prior, phase: 'detached' }, verifyEmptyMount);
+      await record.saveAttachment({ ...prior, phase: 'detached' }, async () => {
+        await verifyEmptyMount();
+        if ((await verifiedRetired(await readRegistry())) === undefined) throw refused();
+      });
     }
     pendingReceipt = false;
     await record.verify();
@@ -649,7 +653,7 @@ async function attachManagedImage(
     if (!nativeTeardown.media.startsWith(`${boot}:`)) throw refused();
     const candidate: MacosAttachmentCandidate = {
       ...boundLocation,
-      volumeUuid: saved.volumeUuid,
+      volumeUuid: saved.volumeUuid ?? (recovering ? previousFacts.volumeUuid : undefined),
       ...(history.size === 0
         ? {}
         : {
@@ -700,9 +704,10 @@ async function attachManagedImage(
       media: nativeTeardown.media,
       volumeUuid: location.volumeUuid,
     };
-    let checkoutStarted: true | undefined;
-    let checkoutPreparedIdentity: string | undefined;
-    let checkoutIdentity: string | undefined;
+    let checkoutStarted = recovering ? previousFacts.checkoutStarted : undefined;
+    let checkoutPreparedIdentity = recovering ? previousFacts.checkoutPreparedIdentity : undefined;
+    let checkoutPreparation = recovering ? previousFacts.checkoutPreparation : undefined;
+    let checkoutIdentity = recovering ? previousFacts.checkoutIdentity : undefined;
     const save = (
       phase: Extract<MacosAttachmentReceipt, { facts: unknown }>['phase'],
       beforePublish?: () => Promise<void>,
@@ -714,6 +719,7 @@ async function attachManagedImage(
             ...facts,
             ...(checkoutStarted === undefined ? {} : { checkoutStarted }),
             ...(checkoutPreparedIdentity === undefined ? {} : { checkoutPreparedIdentity }),
+            ...(checkoutPreparation === undefined ? {} : { checkoutPreparation }),
             ...(checkoutIdentity === undefined ? {} : { checkoutIdentity }),
           },
           phase,
@@ -859,34 +865,44 @@ async function attachManagedImage(
     try {
       if (saved.volumeUuid === undefined) {
         const work = AbortSignal.any([callerSignal, AbortSignal.timeout(30_000)]);
-        const prepared = await withMacosProvisioningGit(
-          native,
-          record.directory,
-          mountPath,
-          work,
-          async (git, gitIdentity) => {
-            checkoutStarted = true;
-            await save('mounted', async () => {
-              work.throwIfAborted();
-              await verifyMountedAttachment();
-            });
-            return nativeTeardown.prepareCheckout(
-              {
-                source: saved.source,
-                revision: saved.revision,
-                operation: receipt.operation.replaceAll('-', ''),
-                git,
-                gitIdentity,
-              },
-              work,
-            );
-          },
-        );
-        checkoutPreparedIdentity = prepared;
-        await save('mounted', verifyMountedAttachment);
-        checkoutIdentity = await nativeTeardown.publishCheckout(prepared, work);
-        if (checkoutIdentity !== prepared) throw refused();
-        await save('mounted', () => verifyCheckout(prepared));
+        let published: string;
+        if (recovering) {
+          if (checkoutPreparedIdentity === undefined || checkoutPreparation === undefined)
+            throw refused();
+          published = await nativeTeardown.publishCheckout(
+            { identity: checkoutPreparedIdentity, digest: checkoutPreparation.digest },
+            work,
+            checkoutPreparation.operation,
+          );
+        } else {
+          const operation = receipt.operation.replaceAll('-', '');
+          const prepared = await withMacosProvisioningGit(
+            native,
+            record.directory,
+            mountPath,
+            work,
+            async (git, gitIdentity) => {
+              checkoutStarted = true;
+              await save('mounted', async () => {
+                work.throwIfAborted();
+                await verifyMountedAttachment();
+              });
+              return nativeTeardown.prepareCheckout(
+                { source: saved.source, revision: saved.revision, operation, git, gitIdentity },
+                work,
+              );
+            },
+          );
+          checkoutPreparedIdentity = prepared.identity;
+          checkoutPreparation = { operation, digest: prepared.digest };
+          await save('mounted', verifyMountedAttachment);
+          published = await nativeTeardown.publishCheckout(prepared, work);
+        }
+        if (published !== checkoutPreparedIdentity) throw refused();
+        if (checkoutIdentity === undefined) {
+          checkoutIdentity = published;
+          await save('mounted', () => verifyCheckout(published));
+        }
       } else if (saved.checkoutIdentity !== undefined) {
         await verifyCheckout(saved.checkoutIdentity);
       }
@@ -899,12 +915,16 @@ async function attachManagedImage(
           savedMount.facts.volumeUuid !== facts.volumeUuid ||
           (savedMount.facts.checkoutPreparedIdentity !== undefined &&
             savedMount.facts.checkoutPreparedIdentity !== checkoutPreparedIdentity) ||
+          (savedMount.facts.checkoutPreparation !== undefined &&
+            JSON.stringify(savedMount.facts.checkoutPreparation) !==
+              JSON.stringify(checkoutPreparation)) ||
           (savedMount.facts.checkoutIdentity !== undefined &&
             savedMount.facts.checkoutIdentity !== checkoutIdentity)
         )
           throw error;
         checkoutStarted = savedMount.facts.checkoutStarted;
         checkoutPreparedIdentity = savedMount.facts.checkoutPreparedIdentity;
+        checkoutPreparation = savedMount.facts.checkoutPreparation;
         checkoutIdentity = savedMount.facts.checkoutIdentity;
       }
       await close();

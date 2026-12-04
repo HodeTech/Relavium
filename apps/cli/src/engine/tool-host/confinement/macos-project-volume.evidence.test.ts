@@ -636,7 +636,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         try {
           delete addon.macosManagedAdmissionVersion;
           expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
-          for (const stale of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+          for (const stale of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
             addon.macosManagedAdmissionVersion = () => stale;
             expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
             expect(
@@ -1595,6 +1595,31 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           );
           expect((await record.readAttachment())?.phase).toBe('detached');
           await expect(record.finishProvisioning()).rejects.toBeInstanceOf(HostDeniedError);
+          let publishedWithoutCompletion = false;
+          await expect(
+            attachProvisioningMacosProject(
+              {
+                ...record,
+                async saveAttachment(receipt, verifyEffect) {
+                  if (receipt.phase === 'mounted' && receipt.facts.checkoutIdentity !== undefined) {
+                    publishedWithoutCompletion =
+                      (await readFile(join(provisionedMount, 'checkout', 'input.txt'), 'utf8')) ===
+                      fixtureInput;
+                    throw new Error('The fixture interrupted the checkout completion receipt.');
+                  }
+                  await record.saveAttachment(receipt, verifyEffect);
+                },
+              },
+              inspectionProcesses,
+              signal,
+            ),
+          ).rejects.toBeInstanceOf(HostDeniedError);
+          expect(publishedWithoutCompletion).toBe(true);
+          const pendingCompletion = await record.readAttachment();
+          expect(pendingCompletion?.phase).toBe('detached');
+          if (pendingCompletion?.phase !== 'detached')
+            throw new Error('Expected detached receipt.');
+          expect(pendingCompletion.facts.checkoutIdentity).toBeUndefined();
           const first = await attachProvisioningMacosProject(record, inspectionProcesses, signal);
           let uuid: string;
           try {
@@ -1689,15 +1714,30 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             ),
           ).rejects.toBe(stopped);
           expect(partialDirectoryObserved).toBe(true);
-          expect(await record.readAttachment()).toMatchObject({
-            phase: 'detached',
-            facts: { checkoutStarted: true },
-          });
+          const prepared = await record.readAttachment();
+          if (prepared?.phase !== 'detached') throw new Error('Expected a detached stage.');
+          expect(prepared.facts.checkoutStarted).toBe(true);
+          expect(prepared.facts.checkoutPreparation?.digest).toMatch(/^[a-f0-9]{64}$/u);
           await expect(record.finishProvisioning()).rejects.toBeInstanceOf(HostDeniedError);
-          await expect(
-            attachProvisioningMacosProject(record, inspectionProcesses, signal),
-          ).rejects.toThrow('needs verified recovery');
-          ownedImages.delete(backing);
+        });
+        await withMacosManagedProjectRecord(home, 'interrupted', true, async (record) => {
+          const recovered = await attachProvisioningMacosProject(
+            record,
+            inspectionProcesses,
+            signal,
+          );
+          try {
+            await recovered.withAttachment(async ({ mountPath }) => {
+              expect(git(join(mountPath, 'checkout'), 'rev-parse', 'HEAD')).toBe(revision);
+              expect(await readFile(join(mountPath, 'checkout', 'input.txt'), 'utf8')).toBe(
+                fixtureInput,
+              );
+            });
+          } finally {
+            await recovered.close();
+          }
+          expect(await record.finishProvisioning()).toMatchObject({ revision });
+          ownedImages.delete(join(record.directory, MANAGED_MACOS_IMAGE));
         });
 
         console.log(
@@ -1722,7 +1762,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             originalImageReopened: reopening === true,
             retainedTeardownPassed: reopening === true,
             firstEnrollmentLearnedVolumeIdentity: true,
-            partialEnrollmentQuarantined: true,
+            publishedEnrollmentRecoveredBeforeReceipt: true,
+            preparedEnrollmentRecoveredUnderFreshClaim: true,
             concurrentEditPreserved: true,
           }),
         );

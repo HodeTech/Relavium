@@ -1630,12 +1630,14 @@ uses the enrolled native attachment for two checkout operations. Preparation
 starts the fixed signed Git image with its working directory selected by an
 open descriptor. It enumerates objects for the approved commit, imports that
 pack into a new local repository, checks the detached revision and flushes the
-staged tree. The source object store is retained separately. Its Git config,
-index and worktree stay outside the transfer. The host records the staged
-checkout identity. Publication requires the same identity and uses Darwin's
-exclusive descriptor-relative rename. The OS confirms the published directory
-and the adapter flushes its parent. Both operations use bounded child and
-filesystem work and retain attachment ownership through settlement.
+staged tree. Its Git config, index and worktree stay outside the transfer. The
+host records the stage name's operation, the checkout identity and a digest
+of the checked tree. Publication rechecks the tree and uses Darwin's
+exclusive descriptor-relative rename. Recovery on the verified original
+volume requires the same identity and digest. It can promote an intact
+stage or confirm a matching final directory. If both names exist, the proof
+is missing or the tree differs, the adapter preserves the observed state.
+The OS confirms the published directory and the adapter flushes its parent.
 
 The project keeps up to four previous attachment identities to check entries
 that outlive their devices in the utility inventory. A matching entry still

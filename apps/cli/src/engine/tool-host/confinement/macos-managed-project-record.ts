@@ -91,6 +91,13 @@ const attachmentFacts = attachmentMedia.extend({
   volumeUuid: z.string().uuid().optional(),
   checkoutStarted: z.literal(true).optional(),
   checkoutPreparedIdentity: checkoutIdentity.optional(),
+  checkoutPreparation: z
+    .object({
+      operation: z.string().regex(/^[0-9a-f]{32}$/u),
+      digest: z.string().regex(/^[0-9a-f]{64}$/u),
+    })
+    .strict()
+    .optional(),
   checkoutIdentity: checkoutIdentity.optional(),
 });
 export const MAX_RETIRED_MACOS_IMAGES = 4;
@@ -139,6 +146,19 @@ export type MacosAttachmentMedia = z.infer<typeof attachmentMedia>;
 export function previousAttachmentFacts(receipt: MacosAttachmentReceipt | undefined) {
   if (receipt === undefined) return undefined;
   return 'facts' in receipt ? receipt.facts : receipt.previousFacts;
+}
+
+function retainsCheckout(
+  prior: z.infer<typeof attachmentFacts> | undefined,
+  next: z.infer<typeof attachmentFacts>,
+) {
+  return (
+    next.checkoutStarted === prior?.checkoutStarted &&
+    next.checkoutPreparedIdentity === prior?.checkoutPreparedIdentity &&
+    next.checkoutIdentity === prior?.checkoutIdentity &&
+    JSON.stringify(next.checkoutPreparation) === JSON.stringify(prior?.checkoutPreparation) &&
+    (next.checkoutStarted === undefined || next.volumeUuid === prior?.volumeUuid)
+  );
 }
 
 function preservesAttachmentIntent(
@@ -194,9 +214,9 @@ function validAttachmentTransition(
   if (previous.phase === 'attaching')
     return (
       (next.phase === 'mounted' &&
-        next.facts.checkoutStarted === undefined &&
-        next.facts.checkoutPreparedIdentity === undefined &&
-        next.facts.checkoutIdentity === undefined &&
+        (next.facts.checkoutStarted === undefined
+          ? retainsCheckout(undefined, next.facts)
+          : retainsCheckout(previous.previousFacts, next.facts)) &&
         retainsKnownMedia(previous, next)) ||
       (next.phase === 'not-started' && preservesAttachmentIntent(previous, next))
     );
@@ -217,6 +237,7 @@ function validAttachmentTransition(
       previous.facts.checkoutStarted === undefined &&
       next.facts.checkoutStarted === true &&
       next.facts.checkoutPreparedIdentity === undefined &&
+      next.facts.checkoutPreparation === undefined &&
       next.facts.checkoutIdentity === undefined
     );
   if (previous.facts.checkoutPreparedIdentity !== next.facts.checkoutPreparedIdentity)
@@ -225,9 +246,16 @@ function validAttachmentTransition(
       next.phase === 'mounted' &&
       previous.facts.checkoutStarted === true &&
       previous.facts.checkoutPreparedIdentity === undefined &&
+      previous.facts.checkoutPreparation === undefined &&
       next.facts.checkoutPreparedIdentity !== undefined &&
+      next.facts.checkoutPreparation?.operation === next.operation.replaceAll('-', '') &&
       next.facts.checkoutIdentity === undefined
     );
+  if (
+    JSON.stringify(previous.facts.checkoutPreparation) !==
+    JSON.stringify(next.facts.checkoutPreparation)
+  )
+    return false;
   if (previous.facts.checkoutIdentity !== next.facts.checkoutIdentity)
     return (
       previous.phase === 'mounted' &&
@@ -259,6 +287,7 @@ export interface MacosManagedProjectRecord {
   holdAttachment(release: () => Promise<void>): () => void;
   readonly openMountRoute?: MacosProjectDirectoryLease['openMountRoute'];
   readonly attachmentBoot?: string;
+  readonly supportsCheckout?: boolean;
   readonly devicesAbsent?: MacosProjectDirectoryLease['devicesAbsent'];
   readonly mediaAbsent?: MacosProjectDirectoryLease['mediaAbsent'];
 }
@@ -511,6 +540,7 @@ export async function withMacosManagedProjectOutcome<T>(
       },
       ...(lease.openMountRoute === undefined ? {} : { openMountRoute: lease.openMountRoute }),
       ...(lease.attachmentBoot === undefined ? {} : { attachmentBoot: lease.attachmentBoot }),
+      ...(lease.supportsCheckout === undefined ? {} : { supportsCheckout: lease.supportsCheckout }),
       ...(lease.devicesAbsent === undefined ? {} : { devicesAbsent: lease.devicesAbsent }),
       ...(lease.mediaAbsent === undefined ? {} : { mediaAbsent: lease.mediaAbsent }),
       async beginProvisioning(source) {
@@ -576,7 +606,11 @@ export async function withMacosManagedProjectOutcome<T>(
               previous !== undefined &&
               'facts' in previous &&
               previous.facts.checkoutStarted === true &&
-              previous.phase !== 'ejecting')
+              previous.phase !== 'ejecting' &&
+              (previous.boot === undefined ||
+                lease.attachmentBoot === undefined ||
+                previous.boot.toLowerCase() === lease.attachmentBoot.toLowerCase() ||
+                verifyEffect === undefined))
           )
             throw new MacosAttachmentReceiptUnconfirmed();
           await write(

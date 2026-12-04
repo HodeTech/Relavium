@@ -12,16 +12,20 @@ type AddFchdir =
     unsafe extern "C" fn(*mut libc::posix_spawn_file_actions_t, libc::c_int) -> libc::c_int;
 
 fn descriptor_cwd_action() -> Result<AddFchdir> {
-    let symbol = unsafe {
-        libc::dlsym(
-            libc::RTLD_DEFAULT,
-            c"posix_spawn_file_actions_addfchdir".as_ptr(),
-        )
-    };
-    if symbol.is_null() {
-        return Err(refused());
+    for name in [
+        c"posix_spawn_file_actions_addfchdir",
+        c"posix_spawn_file_actions_addfchdir_np",
+    ] {
+        let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
+        if !symbol.is_null() {
+            return Ok(unsafe { std::mem::transmute::<*mut libc::c_void, AddFchdir>(symbol) });
+        }
     }
-    Ok(unsafe { std::mem::transmute::<*mut libc::c_void, AddFchdir>(symbol) })
+    Err(refused())
+}
+
+pub(super) fn available() -> bool {
+    descriptor_cwd_action().is_ok()
 }
 
 struct SpawnSetup {
@@ -121,50 +125,78 @@ impl Drop for SpawnSetup {
 fn exited(pid: libc::pid_t) -> Result<bool> {
     let mut info = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
     // Leave the leader unreaped until after any group signal.
-    succeeded(unsafe {
-        libc::waitid(
-            libc::P_PID,
-            pid as libc::id_t,
-            &mut info,
-            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-        )
-    })?;
-    Ok(unsafe { info.si_pid() } == pid)
-}
-
-fn drain(pid: libc::pid_t) -> Result<libc::c_int> {
-    let already_exited = exited(pid)?;
-    if unsafe { libc::kill(-pid, libc::SIGKILL) } != 0 {
-        let error = io::Error::last_os_error().raw_os_error();
-        // Darwin reports EPERM for a group containing only an unreaped zombie.
-        // A subsequent ESRCH after reaping is still required for retirement.
-        if error != Some(libc::ESRCH) && !(already_exited && error == Some(libc::EPERM)) {
+    loop {
+        if unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        } == 0
+        {
+            return Ok(unsafe { info.si_pid() } == pid);
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
             return Err(refused());
         }
     }
-    let deadline = Instant::now() + MAX_WORK_TIME;
-    let status = loop {
-        check_deadline(deadline)?;
-        let mut status = 0;
-        let result = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
-        if result == pid {
-            break status;
+}
+
+pub(super) struct Group {
+    pid: libc::pid_t,
+    reaped: Option<libc::c_int>,
+}
+
+impl Group {
+    fn cancel(&self) -> Result<()> {
+        if self.reaped.is_some() {
+            return Ok(());
         }
-        if result < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-            return Err(refused());
+        let already_exited = exited(self.pid)?;
+        if unsafe { libc::kill(-self.pid, libc::SIGKILL) } != 0 {
+            let error = io::Error::last_os_error().raw_os_error();
+            // Darwin can return EPERM for a group with only an unreaped zombie.
+            if error != Some(libc::ESRCH) && !(already_exited && error == Some(libc::EPERM)) {
+                return Err(refused());
+            }
         }
-        std::thread::sleep(Duration::from_millis(2));
-    };
-    loop {
-        check_deadline(deadline)?;
-        if unsafe { libc::kill(-pid, 0) } != 0 {
-            return if io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
-                Ok(status)
+        Ok(())
+    }
+
+    pub(super) fn retire(&mut self, deadline: Instant) -> Result<libc::c_int> {
+        self.cancel()?;
+        while self.reaped.is_none() {
+            check_deadline(deadline)?;
+            let mut status = 0;
+            let result = unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG) };
+            if result == self.pid {
+                self.reaped = Some(status);
+            } else if result < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted
+            {
+                return Err(refused());
             } else {
-                Err(refused())
-            };
+                std::thread::sleep(Duration::from_millis(2));
+            }
         }
-        std::thread::sleep(Duration::from_millis(2));
+        loop {
+            check_deadline(deadline)?;
+            if unsafe { libc::kill(-self.pid, 0) } != 0 {
+                return if io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                    self.reaped.ok_or_else(refused)
+                } else {
+                    Err(refused())
+                };
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        // This is a last finite signal attempt, never a retirement observation.
+        let _ = self.cancel();
     }
 }
 
@@ -179,11 +211,10 @@ pub(super) struct GitRun<'a> {
     pub(super) cancelled: &'a AtomicBool,
 }
 
-// Set the custody flag before the first effective spawn. Only a reaped group
-// clears it. A failed ownership observation bars mount teardown.
-pub(super) fn run(request: GitRun<'_>, uncertain: &mut bool) -> Result<Vec<u8>> {
+// Retain the exact owned group until a successful retirement observation.
+pub(super) fn run(request: GitRun<'_>, owner: &mut Option<Group>) -> Result<Vec<u8>> {
     check_deadline(request.deadline)?;
-    if request.cancelled.load(Ordering::Acquire) {
+    if owner.is_some() || request.cancelled.load(Ordering::Acquire) {
         return Err(refused());
     }
     let (mut incoming, child_input) = UnixStream::pair().map_err(|_| refused())?;
@@ -198,14 +229,14 @@ pub(super) fn run(request: GitRun<'_>, uncertain: &mut bool) -> Result<Vec<u8>> 
         &child_input,
         &child_output,
     )?;
-    *uncertain = true;
+    let group = owner.insert(Group { pid, reaped: None });
     drop(child_input);
     drop(child_output);
     let bytes = exchange(&request, pid, &mut incoming, &mut outgoing);
     drop(incoming);
     drop(outgoing);
-    let status = drain(pid)?;
-    *uncertain = false;
+    let status = group.retire(Instant::now() + MAX_WORK_TIME)?;
+    owner.take();
     let bytes = bytes?;
     if !libc::WIFEXITED(status) || libc::WEXITSTATUS(status) != 0 {
         return Err(refused());
@@ -283,7 +314,7 @@ mod tests {
     fn descriptor_cwd_and_reaped_group_are_confirmed() {
         let directory = File::open("/").unwrap();
         let cancelled = AtomicBool::new(false);
-        let mut uncertain = false;
+        let mut owner = None;
         let output = run(
             GitRun {
                 executable: c"/bin/pwd",
@@ -295,10 +326,10 @@ mod tests {
                 deadline: Instant::now() + MAX_WORK_TIME,
                 cancelled: &cancelled,
             },
-            &mut uncertain,
+            &mut owner,
         )
         .unwrap();
         assert_eq!(output, b"/\n");
-        assert!(!uncertain);
+        assert!(owner.is_none());
     }
 }

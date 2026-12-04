@@ -649,7 +649,12 @@ impl Task for OpenManagedAdmission {
 
 #[napi]
 pub fn macos_managed_admission_version() -> u32 {
-    10
+    11
+}
+
+#[napi]
+pub fn supports_macos_managed_checkout() -> bool {
+    checkout_process::available()
 }
 
 #[napi]

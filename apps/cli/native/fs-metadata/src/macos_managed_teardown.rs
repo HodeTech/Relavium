@@ -644,7 +644,7 @@ struct Teardown {
     unmount: Unmount,
     phase: Phase,
     checkout_stage: Option<checkout::Stage>,
-    checkout_uncertain: bool,
+    checkout_group: Option<checkout_process::Group>,
 }
 
 pub struct TeardownHandle(Arc<Mutex<Option<Teardown>>>, String);
@@ -750,7 +750,7 @@ impl OpenTeardown {
             unmount,
             phase: Phase::Mounted,
             checkout_stage: None,
-            checkout_uncertain: false,
+            checkout_group: None,
         };
         result.verify_image(self.deadline)?;
         result.verify_mount()?;
@@ -846,8 +846,12 @@ impl Teardown {
     }
 
     fn unmount(&mut self, deadline: Instant) -> Result<&'static str> {
-        if !matches!(self.phase, Phase::Mounted) || self.checkout_uncertain {
+        if !matches!(self.phase, Phase::Mounted) {
             return Err(refused());
+        }
+        if let Some(group) = &mut self.checkout_group {
+            group.retire(deadline)?;
+            self.checkout_group.take();
         }
         // An unpublished stage stays on disk for receipt reconciliation.
         self.checkout_stage.take();
@@ -1025,6 +1029,12 @@ pub fn check_macos_teardown_device_bindings(
 #[napi]
 pub fn release_macos_managed_teardown(handle: External<TeardownHandle>) -> bool {
     handle.0.try_lock().is_ok_and(|mut ownership| {
+        if ownership
+            .as_ref()
+            .is_some_and(|session| session.checkout_group.is_some())
+        {
+            return false;
+        }
         ownership.take();
         true
     })
@@ -1040,14 +1050,14 @@ pub struct PrepareCheckout {
 }
 
 impl Task for PrepareCheckout {
-    type Output = String;
-    type JsValue = String;
+    type Output = checkout::CheckoutPreparation;
+    type JsValue = checkout::CheckoutPreparation;
 
     fn compute(&mut self) -> Result<Self::Output> {
         let mut ownership = self.held.try_lock().map_err(|_| refused())?;
         let session = ownership.as_mut().ok_or_else(refused)?;
         if !matches!(session.phase, Phase::Mounted)
-            || session.checkout_uncertain
+            || session.checkout_group.is_some()
             || session.checkout_stage.is_some()
         {
             return Err(refused());
@@ -1058,7 +1068,7 @@ impl Task for PrepareCheckout {
         if Binding::new(&file_stat(&root)?) != session.mount_binding {
             return Err(refused());
         }
-        let mut uncertain = false;
+        let mut group = None;
         let staged = checkout::prepare(
             &root,
             &self.request,
@@ -1068,17 +1078,16 @@ impl Task for PrepareCheckout {
             },
             self.deadline,
             &self.cancelled,
-            &mut uncertain,
+            &mut group,
         );
-        session.checkout_uncertain = uncertain;
-        let staged = staged?;
-        let identity = staged.identity();
+        session.checkout_group = group;
+        let (staged, proof) = staged?;
         session.checkout_stage = Some(staged);
-        Ok(identity)
+        Ok(proof)
     }
 
-    fn resolve(&mut self, _env: Env, identity: Self::Output) -> Result<Self::JsValue> {
-        Ok(identity)
+    fn resolve(&mut self, _env: Env, proof: Self::Output) -> Result<Self::JsValue> {
+        Ok(proof)
     }
 }
 
@@ -1098,7 +1107,8 @@ pub fn prepare_macos_managed_checkout(
 
 pub struct PublishCheckout {
     held: Arc<Mutex<Option<Teardown>>>,
-    identity: String,
+    expected: checkout::CheckoutPreparation,
+    recovery: Option<String>,
     cancelled: CheckoutCancellation,
     deadline: Instant,
 }
@@ -1110,7 +1120,7 @@ impl Task for PublishCheckout {
     fn compute(&mut self) -> Result<Self::Output> {
         let mut ownership = self.held.try_lock().map_err(|_| refused())?;
         let session = ownership.as_mut().ok_or_else(refused)?;
-        if !matches!(session.phase, Phase::Mounted) || session.checkout_uncertain {
+        if !matches!(session.phase, Phase::Mounted) || session.checkout_group.is_some() {
             return Err(refused());
         }
         session.verify_image(self.deadline)?;
@@ -1121,14 +1131,25 @@ impl Task for PublishCheckout {
         {
             return Err(refused());
         }
-        let staged = session.checkout_stage.take().ok_or_else(refused)?;
-        if staged.identity() != self.identity {
-            return Err(refused());
+        if let Some(operation) = &self.recovery {
+            if session.checkout_stage.is_some() {
+                return Err(refused());
+            }
+            checkout::recover(
+                &root,
+                operation,
+                &self.expected,
+                self.deadline,
+                &self.cancelled,
+            )?;
+        } else {
+            let staged = session.checkout_stage.as_ref().ok_or_else(refused)?;
+            staged.commit(&root, &self.expected, self.deadline, &self.cancelled)?;
+            session.checkout_stage.take();
         }
-        staged.publish(&root)?;
         session.verify_image(self.deadline)?;
         session.verify_mount()?;
-        Ok(self.identity.clone())
+        Ok(self.expected.identity.clone())
     }
 
     fn resolve(&mut self, _env: Env, identity: Self::Output) -> Result<Self::JsValue> {
@@ -1139,12 +1160,14 @@ impl Task for PublishCheckout {
 #[napi]
 pub fn publish_macos_managed_checkout(
     handle: External<TeardownHandle>,
-    expected_identity: String,
+    expected: checkout::CheckoutPreparation,
+    recovery: Option<String>,
     cancelled: External<CheckoutCancellation>,
 ) -> AsyncTask<PublishCheckout> {
     AsyncTask::new(PublishCheckout {
         held: Arc::clone(&handle.0),
-        identity: expected_identity,
+        expected,
+        recovery,
         cancelled: Arc::clone(&cancelled),
         deadline: Instant::now() + MAX_WORK_TIME,
     })
