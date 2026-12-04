@@ -80,6 +80,23 @@ export function openPalette(entries: readonly PaletteEntry[], layout: PaletteLay
   };
 }
 
+export function refreshPaletteEntries(
+  palette: OpenPalette,
+  entries: readonly PaletteEntry[],
+): OpenPalette {
+  const query = palette.state.query;
+  const selected = palette.list.rows[palette.state.index];
+  const rows = filterPaletteEntries(entries, query);
+  const retained = rows.findIndex(
+    (row) =>
+      selected !== undefined && row.command === selected.command && row.skill === selected.skill,
+  );
+  return {
+    list: { ...palette.list, entries, rows },
+    state: { query, index: retained < 0 ? bestMatchIndex(rows, query) : retained },
+  };
+}
+
 /** What one palette keystroke maps to. The caller folds it with {@link stepPalette}. */
 export type PaletteKeyAction =
   | { readonly kind: 'none' }

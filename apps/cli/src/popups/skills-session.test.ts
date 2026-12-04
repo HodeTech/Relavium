@@ -9,6 +9,9 @@ import { InstructionLoader, type InstructionConsentDelegate } from '../instructi
 import { instructionsOptionFor } from '../instructions/options.js';
 import { buildPaletteEntries, paletteEntryName } from '../render/tui/palette-entries.js';
 import { foldPaletteKey, openPalette } from '../render/tui/palette-reducer.js';
+import { createChatStore } from '../render/tui/chat-store.js';
+import { createHomeController } from '../render/tui/home-controller.js';
+import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { settleSkillsScan } from '../skills/inventory.js';
 import { scanSkills } from '../skills/scan.js';
 import { reportRig, settleWork } from './report.test-support.js';
@@ -93,6 +96,63 @@ describe('Skills popup on the real host', () => {
     expect(skillInvocationFromLine('/skills settings check deployment', current)?.name).toBe(
       'settings',
     );
+  });
+
+  it('waits for a new Home chat catalog before dispatching a skill typed with a request', async () => {
+    manifest('Review the prepared checklist.');
+    const loaded = inventory();
+    let catalog: typeof loaded | undefined;
+    let ready = () => {};
+    const waiting = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const processLine = vi.fn(() => Promise.resolve());
+    const home = createHomeController({
+      homeStore: {
+        read: () => ({
+          failedRuns: [],
+          recentSessions: [],
+          recentRuns: [],
+          recentAgents: [],
+          unreadableRuns: [],
+          totals: { attention: 0, sessions: 0, runs: 0 },
+          isEmpty: true,
+        }),
+      },
+      readHomeSkills: () => loaded,
+      startChat: () =>
+        Promise.resolve({
+          sessionId: 'skills-from-home',
+          store: createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND),
+          reports: {
+            surface: 'home-chat',
+            skills: {
+              peek: () => catalog,
+              read: async () => {
+                await waiting;
+                return catalog;
+              },
+            },
+          },
+          processLine,
+          shouldStop: () => false,
+          stopReason: () => 'exit',
+          teardown: () => Promise.resolve(),
+        }),
+      onExit: () => {},
+      onError: (error) => {
+        throw error;
+      },
+    });
+    for (const char of '/release review staging') home.handleKey(char, {});
+    home.handleKey('', { return: true });
+    await vi.waitFor(() => expect(home.getSnapshot().session?.sessionId).toBe('skills-from-home'));
+    expect(processLine).not.toHaveBeenCalled();
+    catalog = loaded;
+    ready();
+    await vi.waitFor(() => expect(processLine).toHaveBeenCalledOnce());
+    expect(processLine.mock.calls.at(0)?.at(0)).toBe('/release review staging');
+    await home.teardownActive();
   });
 
   it('lets Home inspect without mutation and closes a chat popup after a successful use', async () => {

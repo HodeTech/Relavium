@@ -486,7 +486,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
       if (opened.context.signal.aborted) return;
       if (result?.saved === true && !turnInFlight()) {
         opened.context.close();
-        await skills.invoke?.(invocation.input, invocation.display);
+        await request.submitApproved?.(invocation.display ?? `/skills ${invocation.input}`);
       } else if (result !== undefined) opened.context.notify(result.text);
     });
   return opened;

@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 
 import { captureRequiredCreationMask } from '../engine/tool-host/fs-creation-mask.js';
+import { FS_STAGE_DIRECTORY } from '../engine/tool-host/fs.js';
 import {
   loadNativeMetadataWriteAdapter,
   supportsStructuralChanges,
@@ -21,16 +22,11 @@ import {
   type NativeStructuralParent,
 } from '../engine/tool-host/fs-native-metadata.js';
 import {
-  nativeWriteAttentionFailure,
-  nativeWriteFailureFacts,
   readPublishedIdentity,
   runNativeStage,
   type NativePublishedIdentity,
 } from '../engine/tool-host/fs-native-write.js';
-import {
-  normalizeNodeFsIdentity,
-  SKILL_IMPORT_STAGE_PREFIX,
-} from '../engine/tool-host/fs-stage-inventory.js';
+import { normalizeNodeFsIdentity } from '../engine/tool-host/fs-stage-inventory.js';
 import { createNativeProcessController } from '../process/native-process-owner.js';
 import {
   checkedImportDirectory,
@@ -104,12 +100,7 @@ export async function publishSkillImport(
   const adapter = await loadNativeMetadataWriteAdapter().catch(() => {
     throw new SkillImportError('unsupported');
   });
-  if (
-    !supportsStructuralChanges(adapter) ||
-    adapter.makeCheckedDirectory === undefined ||
-    adapter.publishSkillDirectory === undefined ||
-    adapter.preparePrivateNewMetadata === undefined
-  )
+  if (!supportsStructuralChanges(adapter) || adapter.makeCheckedDirectory === undefined)
     throw new SkillImportError('unsupported');
   const publication = new ImportPublication(plan, adapter, signal);
   try {
@@ -123,10 +114,10 @@ export async function publishSkillImport(
 
 class ImportPublication {
   readonly #created: Created[] = [];
-  readonly #stageObjects = new Map<string, Created>();
+  readonly #copied = new Map<string, NativeStructuralObject>();
+  readonly #directories = new Map<string, NativeStructuralObject>();
   readonly #processes = createNativeProcessController();
   #mask: number | undefined;
-  #publicationStarted = false;
 
   constructor(
     readonly plan: SkillImportPlan,
@@ -138,44 +129,44 @@ class ImportPublication {
     const { candidate, anchor } = this.plan;
     const current = checkedImportDirectory(candidate.projectDir, anchor.dev);
     if (!sameImportIdentity(anchor, current)) throw new SkillImportError('changed');
+    this.#directories.set(candidate.projectDir, objectVersion(current));
     this.checkSource();
     this.checkDestination();
     this.#mask = await this.creationMask();
     const targetDir = await this.destinationParent();
-    const stageName = SKILL_IMPORT_STAGE_PREFIX + randomUUID().replaceAll('-', '');
-    const stage = await this.mkdir(targetDir, stageName);
-    for (const entry of this.plan.entries) await this.stageEntry(stage.path, entry);
-    this.checkSource();
-    this.checkDestination();
-    this.checkStage(stage.path);
-    await this.native(async (cancellation) => {
-      const publish = this.adapter.publishSkillDirectory?.bind(this.adapter);
-      if (publish === undefined) throw new SkillImportError('unsupported');
-      this.#publicationStarted = true;
-      try {
-        await publish(targetDir, stageName, stage.expected, candidate.name, cancellation);
-      } catch (cause) {
-        const facts = nativeWriteFailureFacts(nativeWriteAttentionFailure(cause));
-        if (
-          facts?.cleanup === 'not_needed' &&
-          ['changed', 'access_denied', 'cancelled', 'unsupported'].some(
-            (kind) => kind === facts.primary,
-          )
-        ) {
-          this.#publicationStarted = false;
-          this.checkDestination();
-        }
-        throw cause;
-      }
-    });
+    const root = await this.mkdir(targetDir, candidate.name);
+    const manifest = this.plan.entries.find(
+      (entry) => entry.parts.length === 1 && entry.parts[0] === 'SKILL.md',
+    );
+    if (manifest?.kind !== 'file') throw new SkillImportError('header');
+    const payloads = this.plan.entries.filter((entry) => entry !== manifest);
+    for (const entry of payloads) await this.copyEntry(root.path, entry);
+    // Discovery looks for SKILL.md. Each companion is published with its normal final file policy
+    // before the single checked, no-replace write makes this folder visible to the skill scanner.
+    await this.copyFile(
+      { path: root.path, ...root.expected },
+      join(root.path, 'SKILL.md'),
+      manifest,
+      (nonce) => {
+        this.checkSource();
+        this.checkPayloads(root.path, payloads, nonce);
+      },
+    );
   }
 
   async cleanup(): Promise<boolean> {
-    // Cleanup uses only pinned receipts and never the destination name. A late native route fault can occur after publication.
-    let clean = !this.#publicationStarted;
+    // A post-publication fault keeps the complete copy. Cleanup only touches paths with receipts.
+    let clean = true;
     for (const object of this.#created.reverse()) {
       try {
+        if (
+          lstatSync(join(this.plan.candidate.destination, 'SKILL.md'), {
+            throwIfNoEntry: false,
+          }) !== undefined
+        )
+          return false;
         if (lstatSync(object.path, { throwIfNoEntry: false }) === undefined) continue;
+        this.checkChain(object.parent.path);
         await this.adapter.applyStructuralChange(
           object.parent,
           basename(object.path),
@@ -215,7 +206,9 @@ class ImportPublication {
       if (expected !== undefined) {
         if (!sameImportIdentity(expected, checkedImportDirectory(path, anchor.dev)))
           throw new SkillImportError('changed');
-        parent = { path, ...objectVersion(expected) };
+        const version = objectVersion(expected);
+        this.#directories.set(path, version);
+        parent = { path, ...version };
       } else {
         if (lstatSync(path, { throwIfNoEntry: false }) !== undefined)
           throw new SkillImportError('changed');
@@ -224,6 +217,18 @@ class ImportPublication {
       }
     }
     return parent;
+  }
+
+  private checkChain(path: string): void {
+    for (let directory = path; ; directory = dirname(directory)) {
+      const expected = this.#directories.get(directory);
+      if (
+        expected === undefined ||
+        !matches(checkedImportDirectory(directory, this.plan.anchor.dev), expected)
+      )
+        throw new SkillImportError('changed');
+      if (directory === this.plan.candidate.projectDir) return;
+    }
   }
 
   private creationMask(): Promise<number | undefined> {
@@ -250,6 +255,7 @@ class ImportPublication {
     const make = this.adapter.makeCheckedDirectory?.bind(this.adapter);
     if (make === undefined) throw new SkillImportError('unsupported');
     const path = join(parent.path, name);
+    this.checkChain(parent.path);
     const witness = readPublishedIdentity(
       await this.native((cancel) => make(parent, name, this.#mask, cancel)),
     );
@@ -257,28 +263,29 @@ class ImportPublication {
     if (witness === undefined || !matches(stat, witness)) throw new SkillImportError('unconfirmed');
     const created = { path, parent, expected: objectVersion(stat), directory: true };
     this.#created.push(created);
-    this.#stageObjects.set(path, created);
+    this.#directories.set(path, created.expected);
     return created;
   }
 
-  private async stageEntry(root: string, entry: SkillImportEntry): Promise<void> {
+  private async copyEntry(root: string, entry: SkillImportEntry): Promise<void> {
     const path = join(root, ...entry.parts);
-    const directory = this.#stageObjects.get(dirname(path));
+    const directory = this.#directories.get(dirname(path));
     if (directory === undefined) throw new SkillImportError('changed');
-    const parent = { path: directory.path, ...directory.expected };
+    const parent = { path: dirname(path), ...directory };
     if (entry.kind === 'directory') await this.mkdir(parent, basename(path));
-    else await this.stageFile(parent, path, entry);
+    else await this.copyFile(parent, path, entry);
   }
 
-  private async stageFile(
+  private async copyFile(
     parent: NativeStructuralParent,
     path: string,
     entry: Extract<SkillImportEntry, { kind: 'file' }>,
+    verifyPayloads?: (nonce: string) => void,
   ): Promise<void> {
-    const prepare = this.adapter.preparePrivateNewMetadata?.bind(this.adapter);
-    if (prepare === undefined) throw new SkillImportError('unsupported');
     this.signal.throwIfAborted();
-    const prepared = await prepare(path, this.#mask, parent.dev, parent.ino);
+    this.checkChain(parent.path);
+    const prepared = await this.adapter.prepareNewMetadata(path, this.#mask);
+    const nonce = randomUUID().replaceAll('-', '');
     try {
       const witness = await runNativeStage({
         adapter: this.adapter,
@@ -286,9 +293,14 @@ class ImportPublication {
         before: null,
         after: entry.bytes,
         home: realpathSync.native(this.plan.home),
-        nonce: randomUUID().replaceAll('-', ''),
+        nonce,
         stageMask: this.#mask,
         creationMask: () => this.creationMask(),
+        beforePublish: () => {
+          this.checkChain(parent.path);
+          verifyPayloads?.(nonce);
+          return Promise.resolve();
+        },
         signal: this.signal,
       });
       let stat = lstatSync(path, { bigint: true });
@@ -300,39 +312,41 @@ class ImportPublication {
         realpathSync.native(path) !== path
       )
         throw new SkillImportError('unconfirmed');
-      if (entry.executable && process.platform !== 'win32')
+      if (verifyPayloads === undefined && entry.executable && process.platform !== 'win32')
         stat = setExecutable(path, objectVersion(stat));
       const created = { path, parent, expected: objectVersion(stat), directory: false };
       this.#created.push(created);
-      this.#stageObjects.set(path, created);
+      this.#copied.set(path, created.expected);
     } finally {
       await this.adapter.releaseNewMetadata(prepared);
     }
   }
 
-  private checkStage(root: string): void {
+  private checkPayloads(root: string, payloads: readonly SkillImportEntry[], nonce: string): void {
     const directories = new Map([[root, new Set<string>()]]);
-    for (const entry of this.plan.entries) {
+    for (const entry of payloads) {
       const path = join(root, ...entry.parts);
       directories.get(dirname(path))?.add(basename(path));
       if (entry.kind === 'directory') directories.set(path, new Set());
       else {
-        const object = this.#stageObjects.get(path);
-        if (
-          object === undefined ||
-          !sameFileVersion(lstatSync(path, { bigint: true }), object.expected)
-        )
+        const object = this.#copied.get(path);
+        if (object === undefined || !sameFileVersion(lstatSync(path, { bigint: true }), object))
           throw new SkillImportError('changed');
       }
     }
     for (const [path, expected] of directories) {
       const stat = checkedImportDirectory(path, this.plan.anchor.dev);
-      const object = this.#stageObjects.get(path);
-      if (object === undefined || !matches(stat, object.expected))
-        throw new SkillImportError('changed');
+      const object = this.#directories.get(path);
+      if (object === undefined || !matches(stat, object)) throw new SkillImportError('changed');
       const handle = opendirSync(path);
       try {
         for (let entry = handle.readSync(); entry !== null; entry = handle.readSync()) {
+          if (
+            path === root &&
+            entry.name === `${FS_STAGE_DIRECTORY}.${String(process.pid)}.${nonce}` &&
+            entry.isDirectory()
+          )
+            continue;
           if (!expected.delete(entry.name)) throw new SkillImportError('changed');
         }
       } finally {

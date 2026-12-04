@@ -204,6 +204,7 @@ import {
   foldPaletteKey,
   openPalette,
   pathPastedInPalette,
+  refreshPaletteEntries,
   shouldOpenPalette,
   type OpenPalette,
   type PaletteKey,
@@ -931,6 +932,7 @@ export interface HomeControllerDeps {
         readonly line: ParsedReportLine;
         readonly chat: ReportsPort;
         readonly turnInFlight: () => boolean;
+        readonly submitApprovedSkill?: (line: string) => void | Promise<void>;
       }) => void)
     | undefined;
   /**
@@ -3563,6 +3565,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const managementCommand = (text: string): boolean => {
     const word = text.split(/\s/u, 1)[0] ?? '';
     if (!isSlashCommandLine(text)) return false;
+    const skills = state.session?.reports?.skills;
+    if (skills !== undefined && skillInvocationFromLine(text, skills.peek?.()) !== undefined)
+      return false;
     const name = word.slice(1);
     if (pointToHome(name)) return true;
     const homeWord = homeWordFor(name);
@@ -3664,7 +3669,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     // A command line is no message: the draft it replaced takes its pending attachments along.
     if (isSlashCommandLine(trimmed)) dropLandingAttachments();
-    if (!homeSkillCanStartChat(trimmed) && managementCommand(trimmed)) return;
+    const startSkill = homeSkillCanStartChat(trimmed);
+    if (!startSkill && managementCommand(trimmed)) return;
     if (state.keyless) {
       connectProviderKeepingDraft();
       return;
@@ -3679,7 +3685,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       set({ input: emptyEditor(), notice: KEY_SHAPED_SEND_NOTICE });
       return;
     }
-    startChatWith(trimmed, draft);
+    startChatWith(trimmed, draft, startSkill);
   };
 
   const homeSkillCanStartChat = (line: string): boolean => {
@@ -3702,7 +3708,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * still in the line), and the pending message and the transcript show the compact form. The draft and its attachments are taken now; a build
    * that fails gives both back when the prompt is still empty.
    */
-  const startChatWith = (trimmed: string, draft: string): void => {
+  const startChatWith = (trimmed: string, draft: string, startSkill: boolean): void => {
     const taken = state.attachments;
     const { message, display, consumed } = outboundOf(trimmed, draft);
     const source = withSubmittedFileTouches(notesSource(draft), consumed);
@@ -3727,13 +3733,28 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       (built) => {
         set({ session: built, mode: 'chat', submitBusy: true, exitGuard: undefined });
         activateSession(built, () => {
-          const skill = skillInvocationFromLine(message, built.reports?.skills?.peek?.());
-          const open = skill === undefined ? undefined : overlayCommandFor(built, message);
-          if (open === undefined) void sendChatLine(built, message, display, source);
-          else {
-            set({ submitBusy: false, pendingMessage: '' });
-            open();
+          const send = () => sendChatLine(built, message, display, source);
+          const catalog = startSkill ? built.reports?.skills : undefined;
+          if (catalog === undefined) {
+            void send();
+            return;
           }
+          void Promise.resolve(catalog.read())
+            .then(async () => {
+              if (!isCurrentChat(built)) return;
+              const open = overlayCommandFor(built, message);
+              if (open === undefined) {
+                await send();
+                return;
+              }
+              set({ submitBusy: false, pendingMessage: '' });
+              open();
+            })
+            .catch((cause: unknown) => {
+              if (!isCurrentChat(built)) return;
+              set({ submitBusy: false, pendingMessage: '' });
+              deps.onError(cause);
+            });
         });
       },
       (err) => {
@@ -4078,22 +4099,26 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * is as fresh as the strip); in the chat, the chat itself and its turn (a saved conversation is unknown there, so `/resume` reads as
    * enabled: the snapshot may predate the chats of this Home).
    */
+  let homePaletteSkills: SkillsInventory | undefined;
+  let homePaletteEpoch = 0;
+  const homePaletteEntries = () =>
+    buildPaletteEntries(
+      'home',
+      {
+        hasSession: false,
+        hasKey: !state.keyless,
+        hasSavedSessions: state.snapshot.recentSessions.length > 0,
+        turnRunning: false,
+      },
+      homePaletteSkills,
+    );
   const openPaletteState = (
     active: HomeChatSession | undefined,
   ): Pick<HomeControllerState, 'palette'> => ({
     palette:
       active === undefined
         ? openPalette(
-            buildPaletteEntries(
-              'home',
-              {
-                hasSession: false,
-                hasKey: !state.keyless,
-                hasSavedSessions: state.snapshot.recentSessions.length > 0,
-                turnRunning: false,
-              },
-              deps.readHomeSkills?.(),
-            ),
+            homePaletteEntries(),
             // under the landing's prompt; above the work page's docked prompt, as a chat's runs (MVP-11 unit 7)
             state.homePage === 'work' ? 'up' : 'down',
           )
@@ -4112,6 +4137,23 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             'up',
           ),
   });
+
+  const refreshHomePalette = (): void => {
+    const read = deps.readHomeSkills;
+    if (read === undefined) return;
+    const epoch = ++homePaletteEpoch;
+    setImmediate(() => {
+      if (
+        exiting ||
+        state.mode !== 'home' ||
+        state.palette === undefined ||
+        epoch !== homePaletteEpoch
+      )
+        return;
+      homePaletteSkills = read();
+      set({ palette: refreshPaletteEntries(state.palette, homePaletteEntries()) });
+    });
+  };
 
   /**
    * A row chosen in the palette (`Enter` on a row that can act). The word is looked up where a typed line looks it up, so the two routes
@@ -4149,9 +4191,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       case 'close':
         set({ palette: undefined });
         return;
-      case 'draft':
-        set({ palette: undefined, input: editorFromText(step.text), notice: undefined });
+      case 'draft': {
+        const clean = draftText(step.text);
+        if (clean !== step.text) noteEvidenceIneligible = true;
+        if (isUnmarkedBulkInput(input)) reviewerBulkInput = true;
+        set({ palette: undefined, input: editorFromText(clean), notice: undefined });
         return;
+      }
       case 'unavailable': {
         // `Enter` on a dim row: its reason is said and the palette stays open. Never "unknown command", never run.
         const row = open.list.rows[open.state.index];
@@ -4172,7 +4218,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           // a chat. In a chat the Home does not answer is the chat's own: the line goes down to its dispatch, which validates the tokens and
           // answers an unknown word (round 2, U1), instead of the text being dropped when the palette closes.
           const line = `/${open.state.query.trim()}`;
-          if (!managementCommand(line) && active !== undefined) {
+          if (active === undefined) {
+            set({ input: editorFromText(line) });
+            submit();
+            return;
+          }
+          if (!managementCommand(line)) {
             // A line the chat opens a surface for (`/doctor --deep`, ADR-0148 §8) opens it here too, as the same line typed at the prompt does,
             // and never reaches the chat's dispatch (which would print its text into the transcript).
             const overlay = overlayCommandFor(active, line);
@@ -4515,6 +4566,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         chat: active.reports,
         // The facts `homePopupRefusal` reads, read again by the release at the moment of its answer.
         turnInFlight: () => turnInFlight(homeTurnFacts(state)),
+        submitApprovedSkill: (line) => sendChatLine(active, line),
       });
   };
 
@@ -5059,6 +5111,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // (2.5.C S3c). The Home palette shows the home-applicable commands; selecting runs over the Home context.
     if (shouldOpenPalette(input, key, false, state.input.text.length)) {
       set({ ...openPaletteState(undefined), notice: undefined }); // running another command clears a stale notice
+      refreshHomePalette();
       return;
     }
     if (handleLandingDraftKey(input, key)) return;

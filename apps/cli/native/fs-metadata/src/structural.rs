@@ -12,8 +12,8 @@ use napi::{Env, Result, Task};
 use napi_derive::napi;
 
 use crate::common::{
-    native_error, published_identity, valid_skill_publication, Cancellation, PublishedIdentity,
-    StructuralObject, StructuralParent, StructuralTarget, UndoMetadataProfile,
+    native_error, published_identity, Cancellation, PublishedIdentity, StructuralObject,
+    StructuralParent, StructuralTarget, UndoMetadataProfile,
 };
 use crate::profile_api::{NativeFailure, Profile};
 
@@ -190,7 +190,6 @@ pub struct StructuralTask {
     before: Option<Buffer>,
     destination: Option<StructuralTarget>,
     directory: bool,
-    skill_publication: bool,
     restore: Option<UndoMetadataProfile>,
     mask: Option<u32>,
     cancelled: Cancellation,
@@ -242,9 +241,7 @@ impl StructuralTask {
             return Err(NativeFailure::Cancelled);
         }
         if let Some((dst, into_parent, into)) = target {
-            if (self.directory && !self.skill_publication)
-                || (dst.parent.path == self.parent.path && self.source == dst.name)
-            {
+            if self.directory || (dst.parent.path == self.parent.path && self.source == dst.name) {
                 return Err(NativeFailure::Unsupported);
             }
             if dst.case_only {
@@ -359,40 +356,10 @@ pub fn apply_structural_change(
         before,
         destination,
         directory,
-        skill_publication: false,
         restore,
         mask,
         cancelled: Arc::clone(cancellation.as_ref()),
     })
-}
-
-#[napi]
-pub fn publish_skill_directory(
-    parent: StructuralParent,
-    stage: String,
-    expected: StructuralObject,
-    target: String,
-    cancellation: External<Cancellation>,
-) -> Result<AsyncTask<StructuralTask>> {
-    if !valid_skill_publication(&stage, &target) {
-        return Err(native_error(NativeFailure::Unsupported));
-    }
-    Ok(AsyncTask::new(StructuralTask {
-        destination: Some(StructuralTarget {
-            parent: parent.clone(),
-            name: target,
-            case_only: false,
-        }),
-        parent,
-        source: stage,
-        expected,
-        before: None,
-        directory: true,
-        skill_publication: true,
-        restore: None,
-        mask: None,
-        cancelled: Arc::clone(cancellation.as_ref()),
-    }))
 }
 
 pub struct DeleteProfileTask {

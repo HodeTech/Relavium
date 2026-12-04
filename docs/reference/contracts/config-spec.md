@@ -336,8 +336,8 @@ max_tool_turns = 16                # optional example: hard tool-round stop per 
 checkpoint_tool_turns = 32         # optional example: interactive continue checkpoint interval. 1–256.
 max_tool_corrections = 3           # ADR-0131/0136: consecutive no-progress rounds tolerated; 0–10; lower-only in a repository layer
 max_messages = 200                 # history-trim threshold — consumed by `/trim` + auto-compaction (ADR-0062); older turns trimmed/summarized
-auto_compact = true                # ADR-0096: permit measured next-request compaction when memory is omitted (absent ⇒ true)
-compact_threshold = 0.8            # ADR-0062: the context-window fraction that triggers auto-compaction; a fraction in (0, 1] (absent ⇒ 0.8)
+auto_compact = true                # ADR-0096: permit measured next-request compaction when memory is omitted (operator fallback, then true)
+compact_threshold = 0.8            # ADR-0062: the context-window fraction that triggers auto-compaction; a fraction in (0, 1] (operator fallback, then 0.8)
 max_cost_microcents = 0            # 0 = unbounded; >0 = per-session pre-egress cost cap (the same governor as a workflow budget — ADR-0028)
 max_tokens = 8192                  # MVP-A7 + ADR-0101's 2026-11-05 amendment: the output cap for a chat whose bound agent authors no max_tokens, any provider. Absent ⇒ an Anthropic chat with no fallback chain on the official endpoint and NO cost cap uses the model's catalog ceiling (claude-sonnet-4-6: 128,000) instead of the adapter's implicit 4,096; otherwise the adapter default. Chat surfaces only: `relavium agent run` keeps the adapter default. The governor reserves this cap before each turn, so set it below the ceiling when a cost cap is set; the chat's per-attempt deadline scales with it (cap at 25 tokens/s, 120 s to 30 min; ADR-0101 2026-11-06).
 on_exceed = "pause_for_approval"   # fail | pause_for_approval | warn — when a session hits its cap

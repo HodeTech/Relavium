@@ -103,6 +103,7 @@ const SHELL_ONLY_FILES: readonly ShellOnly[] = [
       'commands/import.ts',
       'commands/inputs.ts',
       'commands/repl-commands.ts',
+      'commands/slash-line.ts',
       'commands/drive.ts',
       'commands/workflow-terminal.ts',
     ],

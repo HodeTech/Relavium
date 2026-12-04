@@ -53,7 +53,6 @@ export interface SkillsPort {
   readonly use?: (entry: SkillPopupRow) => { readonly used: boolean; readonly text: string };
   readonly stop?: (entry: SkillPopupRow) => string;
   readonly needsApproval?: (name: string) => boolean;
-  readonly invoke?: (input: string, display?: string) => void | Promise<void>;
   readonly approve?: (
     path: string,
     confirm: InstructionConsentDelegate,
@@ -97,6 +96,7 @@ export interface SkillsOpenRequest extends PopupPortBase {
   readonly origin: PopupOrigin;
   readonly turnInFlight: () => boolean;
   readonly invocation?: SkillInvocation;
+  readonly submitApproved?: (line: string) => void | Promise<void>;
 }
 
 export async function openSkills(request: SkillsOpenRequest): Promise<void> {

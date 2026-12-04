@@ -28,8 +28,7 @@ const UNAVAILABLE = {
   'windows-platform': 'Windows has no supported confinement yet',
   'macos-version': 'macOS 15 or later is required for confinement',
   'macos-version-unknown': 'the macOS version could not be verified',
-  'managed-checkout-required':
-    'macOS confinement requires a managed checkout. Enroll with relavium init --managed',
+  'managed-checkout-required': 'this macOS profile requires a managed checkout',
   'current-project-qualification-pending':
     'confinement from the current project is still being verified on this macOS profile',
   'current-project-git-directory-required':

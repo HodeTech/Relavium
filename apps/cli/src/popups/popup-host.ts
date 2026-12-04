@@ -246,6 +246,7 @@ export interface PopupContext {
   /** The step the popup is on now (or `undefined` once it is closed). */
   readonly stepIndex: () => number | undefined;
   readonly reportRead: () => boolean;
+  readonly entryEdited: () => boolean;
   /**
    * Put a result into a step of THIS popup. `false` (and nothing changes) when the popup is closed or replaced: a late result lands nowhere.
    * `controls`, when given, sets the letters the step answers to from now on (a control that exists only once the result is known); `[]` takes
@@ -1032,6 +1033,10 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       runId,
       signal,
       stepIndex: () => recordOf(runId)?.frame.stepIndex,
+      entryEdited: () => {
+        const record = recordOf(runId);
+        return record !== undefined && currentStep(record.frame).state.replaceEntry !== true;
+      },
       reportRead: () => {
         const live = top();
         if (live?.frame.runId !== runId || live.readReport === undefined) return false;

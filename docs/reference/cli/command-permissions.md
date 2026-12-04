@@ -867,7 +867,7 @@ the `/doctor` quick report reads that status on open and on `[r]`.
 | `linux-workspace-output` | Linux could not verify the workspace view or changes |
 | `macos-version` | macOS 15 or later is required for confinement |
 | `macos-version-unknown` | the macOS version could not be verified |
-| `managed-checkout-required` | macOS confinement requires a managed checkout. Enroll with relavium init --managed |
+| `managed-checkout-required` | this macOS profile requires a managed checkout |
 | `nested-sandbox` | this process is already inside a sandbox |
 | `node-launch-unverified` | the managed Node launch could not be verified. Check that this chat uses an official signed Node installation |
 | `node-test-opt-in` | in-process Node tests can use confinement after you enable it in settings |

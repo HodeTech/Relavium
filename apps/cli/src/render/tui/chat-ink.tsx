@@ -2508,6 +2508,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         origin: 'chat',
         // The facts the open gate read, read again by the release at the moment of its answer: the one predicate over the same facts.
         turnInFlight: () => turnInFlight(liveTurnFacts()),
+        submitApprovedSkill: (line) => submit(line),
       });
     }
     void opening?.catch((cause: unknown) => {
@@ -3023,8 +3024,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (paletteNow !== undefined) {
       const step = foldPaletteKey(char, key, paletteNow);
       if (step.kind === 'draft') {
+        const clean = draftText(step.text);
+        if (clean !== step.text) noteEvidenceIneligible.current = true;
+        if (isUnmarkedBulkInput(char)) reviewerBulkInput.current = true;
         applyPalette(undefined);
-        applyEditor(() => editorFromText(step.text));
+        applyEditor(() => editorFromText(clean));
         return;
       }
       if (step.kind === 'close') {

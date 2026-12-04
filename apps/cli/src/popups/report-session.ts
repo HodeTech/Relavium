@@ -148,6 +148,9 @@ const OPENERS: Readonly<Record<ReportKind, (request: ReportOpenRequest) => Popup
           origin: request.origin,
           turnInFlight: request.turnInFlight,
           skills: request.port.skills,
+          ...(request.submitApprovedSkill === undefined
+            ? {}
+            : { submitApproved: request.submitApprovedSkill }),
           ...(request.line.skill === undefined ? {} : { invocation: request.line.skill }),
         }),
   undo: (request) =>

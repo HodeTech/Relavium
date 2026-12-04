@@ -41,12 +41,6 @@ export const NOT_A_LEGEND: readonly NotALegend[] = [
       'a sentence of the text a person reads before accepting `auto` (ADR-0174 §3); it names a key in prose and is not a legend',
   },
   {
-    file: 'popups/auto-risks-settings.ts',
-    contains: 'Enter reads the text',
-    reason:
-      'the effect sentence of the `/settings` row for the acceptance of `auto`; it names a key in prose and is not a legend',
-  },
-  {
     file: 'commands/init.ts',
     contains: 'Type yes to create the checkout, or press Enter to cancel.',
     reason: 'the line-based managed checkout confirmation asks for a yes reply',

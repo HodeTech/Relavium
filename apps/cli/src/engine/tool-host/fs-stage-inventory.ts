@@ -7,8 +7,6 @@ import type { AbortSignalLike } from '@relavium/shared';
 import { HostDeniedError, throwIfAborted } from './errors.js';
 import { foldPathComponent } from './fs-path-component.js';
 
-export const SKILL_IMPORT_STAGE_PREFIX = '.relavium-skill-import-';
-
 const MAX_RECORDS = 128;
 /**
  * The nonce count a scan accepts: all that the entry bound (`MAX_RECORDS * 3 + 1` names, the lock file included)

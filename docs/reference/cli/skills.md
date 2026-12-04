@@ -106,7 +106,7 @@ Global skill files reach the model through `read_skill_file`. The ordinary model
 | Surface | Catalog | `use_skill`, `read_skill_file` | `/skills` | Rules and nested files |
 |---|---|---|---|---|
 | interactive chat (stand-alone or Home-hosted), any mode | yes | offered when the catalog is non-empty; no card in any mode, `plan` included | popup; `[u]`, `[d]` and `[a]` | approved at session open; lazy activation |
-| the bare Home (no session) | none | none | popup, read-only (approval happens in a chat's sheet) | listed under *Rules* |
+| the bare Home (no session) | picker suggestions | none | browse and import. A skill invocation opens a chat for approval and use | listed under *Rules* |
 | plain and `--json` drivers | only exactly approved hashes | offered (read-only) when the catalog is non-empty | `/skills` bare lists names; `<name>` works as in a chat | exact approved hashes only; never a question |
 | one-shot `-p` | only exactly approved hashes | offered (read-only) when the catalog is non-empty | none: no slash command runs in `-p` (the prompt is literal; [commands.md](commands.md)) | exact approved hashes only; never a question |
 | workflow node, `invoke_agent` child, `memory: none` agent | none | none | not applicable | none |
@@ -250,7 +250,8 @@ scope and appears in **Skills** after publication. Open it separately to use it.
 
 If the destination already holds that name, the existing copy keeps precedence.
 Import refuses unsupported entries or a changed folder and verifies the reviewed
-contents before publishing the complete copy. The scope is one folder at a time,
+contents before publishing `SKILL.md`. The manifest makes the folder discoverable
+after its companion files are copied. The scope is one folder at a time,
 up to 80 entries, eight path segments and 4 MiB of file data. `.relavium/skills`
 is outside discovery because `.relavium` is reserved for Relavium's private state.
 
@@ -283,8 +284,8 @@ Status words in the list: `ready`, `shadowed`, `skipped · not approved`, `skipp
 | the person starts a skill | with arguments `skill <name> started · /skills`; without, the notification `Skill "<name>" is active.` (proposed — OD-S11) | transcript line, notification |
 | the model opens a skill | `skill <name> loaded · /skills` (proposed — OD-S11) | transcript line |
 | `/skills <name>` for an unknown name | `No skill named "<name>". Open /skills to see the list.` (proposed — OD-S11) | notification |
-| `/skills <name>` at the Home's landing | `/skills takes no arguments at the Home. Use a skill in a chat.` ([commands.md](commands.md)) | the landing's answer |
-| `/skills` on the Home | the read-only popup's line `Start a chat to use a skill.` | the popup |
+| known skill invocation at the Home's landing | opens a chat, then reviews or activates the skill | chat |
+| `/skills` on the Home | `Start a chat to use a skill.` and the Import tab for project copies | the popup |
 | `/skills` with nothing to list | `No skills found. Add a folder with SKILL.md under .agents/skills.` or `No rules found. Add a Markdown file under .relavium/rules.` | the selected tab's empty state |
 | the model asks for an unavailable skill or file | `That skill is not available.` · `That file is not available.` · `That file is larger than 128 KiB and was not read.` | tool result |
 | the catalog omitted skills | `[relavium: N more skills are not listed because of the catalog budget; the user can see them with /skills]` | the region, and `/context` as `skills 41 listed · 12 omitted` |
@@ -350,7 +351,7 @@ A repository layer naming either key fails the strict-config check. The scan bou
 6. Consent: a project skill, a scoped rule, a nested file and an include each follow the evaluation of [instruction-files.md](instruction-files.md); a global skill is notify-only; headless loads only exact approved hashes; one sheet covers a session's new sources.
 7. Scripts: a skill whose text names `./scripts/x.sh` leaves the command classified as any other (a card in `auto`), never remembered by skill; `allowed-tools` changes nothing.
 8. Rules and matcher: a table-driven suite (each grammar form, each rejected form, `*.ts` at depth, brace limits, a hostile pattern within the meter); `paths: []` never activates; an invalid header is never always-on; a path outside the work root and the results of `find_files` activate nothing.
-9. Surfaces: `[a]` in `/skills` is a chat-only popup step answered by `Ctrl+Y` alone and writes `how: "trust_command"`, and `[t]` does nothing there; in a folder that is not a project only global skills are scanned; `/skills` has no alias and no dynamic palette entry; the Home popup is read-only; the legend never names a key the handler ignores; the message of `/skills x` stores display text and no body (a search of `history.db` and an ADR-0026 export finds none).
+9. Surfaces: `[a]` in `/skills` is a chat-only popup step answered by `Ctrl+Y` and writes `how: "trust_command"`. Outside a project, only global skills are scanned. Effective skills appear in the interactive picker. Home imports require review and a guarded confirmation. The message of `/skills x` stores display text and no body.
 
 ## 18. Design review pins
 

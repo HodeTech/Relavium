@@ -348,6 +348,23 @@ describe('operator Settings', () => {
     expect(test.stored()?.preferences?.auto_compact).toBe(false);
   });
 
+  it('preserves a fractional saved threshold until the operator edits the percentage', () => {
+    mkdirSync(join(home, '.relavium'));
+    writeFileSync(globalConfigPath(home), '[preferences]\ncompact_threshold = 0.825\n');
+    const test = rig('context');
+    test.key('', DOWN);
+    test.key('', ENTER);
+    expect(test.step().state.filter).toBe('83');
+    test.key('', ENTER);
+    expect(test.stored()?.preferences?.compact_threshold).toBe(0.825);
+    test.key('', ENTER);
+    test.settle();
+    test.host.paste('83');
+    test.key('', ENTER);
+    test.answer();
+    expect(test.stored()?.preferences?.compact_threshold).toBe(0.83);
+  });
+
   it('words the command time limit as what it is: no Off hint in auto, no repository warning, and reset restores the default', () => {
     mkdirSync(join(home, '.relavium'), { recursive: true });
     writeFileSync(

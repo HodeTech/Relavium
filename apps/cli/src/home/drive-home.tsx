@@ -96,7 +96,7 @@ import {
   type SessionPersister,
 } from '../chat/persister.js';
 import { loadResolvedConfig } from '../config/load.js';
-import { chatTurnLimitFields } from '../config/resolve.js';
+import { chatDriverPreferenceFields } from '../config/resolve.js';
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
 import { createStartingModeRuntime, startingModeConfigObserver } from '../chat/starting-mode.js';
 import { readStartupDefault } from '../chat/startup-default.js';
@@ -1553,7 +1553,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             fsPolicy: bound?.fsPolicy ?? fsPolicy,
             chat: {
               ...config.chat,
-              ...chatTurnLimitFields(start.loaded.config.chat),
+              ...chatDriverPreferenceFields(start.loaded.config.chat),
               defaultMode: start.loaded.config.chat.defaultMode,
               defaultModeSource: start.loaded.config.chat.defaultModeSource,
               promptCache: start.loaded.config.chat.promptCache,
@@ -1726,7 +1726,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
             chat: {
               ...config.chat,
-              ...chatTurnLimitFields(start.loaded.config.chat),
+              ...chatDriverPreferenceFields(start.loaded.config.chat),
               defaultModel: start.loaded.config.chat.defaultModel,
               defaultProvider: start.loaded.config.chat.defaultProvider,
               defaultModelSource: start.loaded.config.chat.defaultModelSource,
@@ -2249,15 +2249,28 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         now,
         models: () => models.load().entries,
       });
-      const readHomeSkills = () => {
+      let homeSkillsCache:
+        | {
+            readonly readAt: number;
+            readonly result: ReturnType<typeof settleSkillsScan> | undefined;
+          }
+        | undefined;
+      const readHomeSkills = (refresh = false) => {
+        const readAt = performance.now();
+        if (!refresh && homeSkillsCache !== undefined && readAt - homeSkillsCache.readAt < 1_000)
+          return homeSkillsCache.result;
+        let result;
         try {
           const current = startingModes.read(deps.global.cwd).config;
-          if (!current.instructions.enabled || !current.skills.enabled) return undefined;
-          const work = resolveWorkRoot(deps.global.cwd, homeDir);
-          return settleSkillsScan(scanSkills(work, homeDir), new Set());
+          if (current.instructions.enabled && current.skills.enabled) {
+            const work = resolveWorkRoot(deps.global.cwd, homeDir);
+            result = settleSkillsScan(scanSkills(work, homeDir), new Set());
+          }
         } catch {
-          return undefined;
+          // A blocked catalog leaves the normal Home commands usable.
         }
+        homeSkillsCache = { readAt, result };
+        return result;
       };
       controller = createHomeController({
         plainGlyphs: !deps.global.color,
@@ -2289,7 +2302,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               workOwner: notesPopupOwner,
               turnInFlight: () => homeInputSealed || controller?.getSnapshot().mode !== 'home',
               skills: {
-                read: readHomeSkills,
+                read: () => readHomeSkills(true),
                 imports: createSkillImportPort(deps.global.cwd, homeDir),
               },
             }),
@@ -2333,9 +2346,16 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             });
           });
         },
-        openReport: ({ line, chat, turnInFlight }) => {
+        openReport: ({ line, chat, turnInFlight, submitApprovedSkill }) => {
           openOnHome((host) =>
-            openReport({ host, port: chat, line, origin: 'chat', turnInFlight }),
+            openReport({
+              host,
+              port: chat,
+              line,
+              origin: 'chat',
+              turnInFlight,
+              ...(submitApprovedSkill === undefined ? {} : { submitApprovedSkill }),
+            }),
           );
         },
         // The settings popups (ADR-0148 §3, §6) open on the Home's host: over the chat in front with its port, or (`/models`) over the bare

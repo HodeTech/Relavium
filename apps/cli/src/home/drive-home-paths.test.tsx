@@ -13,7 +13,7 @@ import {
   type BuiltChatSession,
 } from '../chat/session-host.js';
 import { scriptedResolver, textTurn } from '../chat/test-support.js';
-import { prepareTurnLimitPreferences } from '../config/write.js';
+import { prepareOperatorSetting, prepareTurnLimitPreferences } from '../config/write.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { RootApp, type RootAppProps } from '../render/tui/home-app.js';
 import { queueDraft } from '../render/tui/queue-host.js';
@@ -61,6 +61,7 @@ interface Host {
   readonly policy: () => Parameters<BuiltChatSession['session']['setTurnPolicy']>[0] | undefined;
   readonly sessions: ReturnType<typeof createSessionStore>;
   readonly built: () => BuiltChatSession | undefined;
+  readonly chatConfig: () => BuildChatSessionOptions['chat'] | undefined;
   /** Mount the props the host built, as the terminal would show them. */
   readonly mount: () => InkMount;
 }
@@ -78,6 +79,7 @@ async function withHome(
   const homeDir = realpathSync.native(mkdtempSync(join(tmpdir(), 'relavium-home-paths-operator-')));
   let props: RootAppProps | undefined;
   let built: BuiltChatSession | undefined;
+  let chatConfig: BuildChatSessionOptions['chat'] | undefined;
   let policyPushes: MockInstance<BuiltChatSession['session']['setTurnPolicy']> | undefined;
   let id = 0;
   let finishRender = () => {};
@@ -99,6 +101,7 @@ async function withHome(
     now: () => Date.parse('2026-11-25T00:00:00.000Z'),
     uuid: () => `home-paths-${++id}`,
     buildSession: async (options) => {
+      chatConfig = options.chat;
       built = await buildChatSession({ ...options, chat: { ...options.chat, ...chat } });
       policyPushes = vi.spyOn(built.session, 'setTurnPolicy');
       return built;
@@ -143,6 +146,7 @@ async function withHome(
       policy: () => policyPushes?.mock.calls.at(-1)?.[0],
       sessions,
       built: () => built,
+      chatConfig: () => chatConfig,
       mount: () =>
         mountInk(createElement(RootApp, hostProps), {
           renderer: hostProps.alternateScreen === true ? 'alt' : 'inline',
@@ -181,10 +185,15 @@ it('takes a saved operator preference on the next Home chat build', async () => 
       configPath: join(host.cwd, 'absent-global.toml'),
     };
     prepareTurnLimitPreferences({ max_turns: 5, max_tool_turns: 12 }, options).publish();
+    prepareOperatorSetting('preferences.auto_compact', false, options).publish();
+    prepareOperatorSetting('preferences.compact_threshold', 0.72, options).publish();
     await startChat(host);
     const prior = host.built();
     expect(prior?.session.turnLimits).toMatchObject({ max_turns: 5, max_tool_turns: 12 });
+    expect(host.chatConfig()).toMatchObject({ autoCompact: false, compactThreshold: 0.72 });
     prepareTurnLimitPreferences({ max_turns: null, max_tool_turns: 24 }, options).publish();
+    prepareOperatorSetting('preferences.auto_compact', null, options).publish();
+    prepareOperatorSetting('preferences.compact_threshold', null, options).publish();
     expect(prior?.session.turnLimits).toMatchObject({ max_turns: 5, max_tool_turns: 12 });
     const { controller } = host.props;
     for (const char of '/clear') controller.handleKey(char, {});
@@ -196,6 +205,10 @@ it('takes a saved operator preference on the next Home chat build', async () => 
       expect(current?.session.turnLimits).toMatchObject({
         max_turns: undefined,
         max_tool_turns: 24,
+      });
+      expect(host.chatConfig()).toMatchObject({
+        autoCompact: undefined,
+        compactThreshold: undefined,
       });
     });
   });

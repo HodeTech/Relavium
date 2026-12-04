@@ -179,7 +179,7 @@ import {
 import type { ChatUndo } from '../undo/session.js';
 import { faultForTranscript } from '../config/config-error-text.js';
 import { loadResolvedConfig, resolveHomeDir, type LoadedConfig } from '../config/load.js';
-import { chatTurnLimitFields } from '../config/resolve.js';
+import { chatDriverPreferenceFields } from '../config/resolve.js';
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
 import {
   createStartingModeRuntime,
@@ -1109,7 +1109,7 @@ async function chatCommandBody(
           ...(workOwner === undefined ? {} : { workOwner }),
           chat: {
             ...config.chat,
-            ...chatTurnLimitFields(start.loaded.config.chat),
+            ...chatDriverPreferenceFields(start.loaded.config.chat),
             ...(selected === undefined
               ? {}
               : {
@@ -1675,7 +1675,7 @@ async function chatResumeCommandBody(
           ...(workOwner === undefined ? {} : { workOwner }),
           chat: {
             ...config.chat,
-            ...chatTurnLimitFields(start.loaded.config.chat),
+            ...chatDriverPreferenceFields(start.loaded.config.chat),
             defaultModel: start.loaded.config.chat.defaultModel,
             defaultProvider: start.loaded.config.chat.defaultProvider,
             defaultModelSource: start.loaded.config.chat.defaultModelSource,
@@ -2759,7 +2759,7 @@ export function createChatLineHandler(
       }
       const args = input.slice(name.length).trimStart();
       if (args === '') emitOutput(useSkillRow(entry).text);
-      else await sendUserTurn(args, display ?? '/skills ' + input, { text: args }, name);
+      else await sendUserTurn(args, display ?? '/skills ' + input, undefined, name);
     },
     exit: () => {
       stop = true;
@@ -3151,7 +3151,12 @@ export function createChatLineHandler(
     const command =
       name !== undefined && name.length > 0 ? REPL_COMMANDS_BY_NAME.get(name) : undefined;
     if (command === undefined) {
-      if (interactive) {
+      if (
+        interactive &&
+        built.skills !== undefined &&
+        parseSkillInvocation(line.slice(1)) !== undefined
+      ) {
+        if ((await built.instructions?.ready()) === false || stop) return;
         const skill = skillInvocationFromLine(line, built.skills?.inventory);
         if (skill !== undefined) {
           await replCtx.showSkills?.(skill.input, skill.display);
@@ -3420,7 +3425,6 @@ export function createChatLineHandler(
       use: useSkillRow,
       needsApproval: (name) =>
         actor.inventory?.skills.find((entry) => entry.name === name)?.status === 'not_approved',
-      invoke: (input, display) => replCtx.showSkills?.(input, display),
       stop: (entry) => {
         if (!('manifest' in entry) && !('file' in entry)) return 'This source is not active.';
         try {
@@ -3758,7 +3762,7 @@ async function buildFreshChatWiring(
       ...(workOwner === undefined ? {} : { workOwner }),
       chat: {
         ...deps.chat,
-        ...chatTurnLimitFields(start.loaded.config.chat),
+        ...chatDriverPreferenceFields(start.loaded.config.chat),
         defaultMode: start.loaded.config.chat.defaultMode,
         defaultModeSource: start.loaded.config.chat.defaultModeSource,
         promptCache: start.loaded.config.chat.promptCache,
@@ -4165,7 +4169,7 @@ async function buildReseatWiring(
       ...(workOwner === undefined ? {} : { workOwner }),
       chat: {
         ...deps.chat,
-        ...chatTurnLimitFields(start.loaded.config.chat),
+        ...chatDriverPreferenceFields(start.loaded.config.chat),
         defaultMode: start.loaded.config.chat.defaultMode,
         defaultModeSource: start.loaded.config.chat.defaultModeSource,
         promptCache: start.loaded.config.chat.promptCache,

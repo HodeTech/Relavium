@@ -65,7 +65,6 @@ import {
   FsStageInventoryError,
   FS_PRIVATE_INDEX_PARENT,
   normalizeNodeFsIdentity,
-  SKILL_IMPORT_STAGE_PREFIX,
   type FsStageInventory,
 } from './fs-stage-inventory.js';
 
@@ -973,7 +972,6 @@ export function isFsStagePath(path: string): boolean {
       folded === FS_PRIVATE_INDEX_PARENT ||
       folded === FS_STAGE_DIRECTORY ||
       folded.startsWith(`${FS_STAGE_DIRECTORY}.`) ||
-      folded.startsWith(SKILL_IMPORT_STAGE_PREFIX) ||
       isReviewedTextStageName(folded)
     );
   });
@@ -1037,13 +1035,7 @@ export function isProtectedPath(absoluteTarget: string): boolean {
  */
 export function isProtectedLexicalPath(absoluteTarget: string): boolean {
   const folded = absoluteTarget.split(/[\\/]/).map((component) => foldPathComponent(component));
-  if (
-    folded.some(
-      (segment) =>
-        PROTECTED_DIR_SEGMENTS.has(segment) || segment.startsWith(SKILL_IMPORT_STAGE_PREFIX),
-    )
-  )
-    return true;
+  if (folded.some((segment) => PROTECTED_DIR_SEGMENTS.has(segment))) return true;
   if (PROTECTED_DIR_RUNS.some((run) => hasSegmentRun(folded, run))) return true;
   return PROTECTED_RC_BASENAMES.has(folded.at(-1) ?? '');
 }

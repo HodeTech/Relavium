@@ -349,15 +349,16 @@ export function describeChatLimit(
 }
 
 /**
- * The settings read again when the host constructs a new chat driver: the turn limits, the correction budget and the command time limit
- * (an operator setting that "applies to new or reopened chats", so a startup snapshot must not carry its old value).
+ * Forward operator controls to a new chat driver, including a value removed since the process started.
  */
-export function chatTurnLimitFields(chat: ResolvedChatConfig) {
+export function chatDriverPreferenceFields(chat: ResolvedChatConfig) {
   return {
     maxTurns: chat.maxTurns,
     maxToolTurns: chat.maxToolTurns,
     checkpointToolTurns: chat.checkpointToolTurns,
     maxToolCorrections: chat.maxToolCorrections,
+    autoCompact: chat.autoCompact,
+    compactThreshold: chat.compactThreshold,
     commandTimeoutSeconds: chat.commandTimeoutSeconds,
   };
 }

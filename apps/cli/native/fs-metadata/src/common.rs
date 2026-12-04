@@ -108,7 +108,6 @@ pub struct PublishedIdentity {
 }
 
 #[napi(object)]
-#[derive(Clone)]
 pub struct StructuralParent {
     pub path: String,
     pub dev: String,
@@ -131,19 +130,6 @@ pub struct StructuralTarget {
     pub parent: StructuralParent,
     pub name: String,
     pub case_only: bool,
-}
-
-pub fn valid_skill_publication(stage: &str, name: &str) -> bool {
-    stage
-        .strip_prefix(".relavium-skill-import-")
-        .is_some_and(|nonce| {
-            nonce.len() == 32 && nonce.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
-        && !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 #[napi(object)]

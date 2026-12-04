@@ -121,7 +121,10 @@ function EntryRow(
     ? sanitizeInline(entry.description)
     : `${UNAVAILABLE_PREFIX}${sanitizeInline(entry.reason ?? '')}`;
   // the same cut as every other free text of the chat's chrome: the start kept, the host's one `…`, a wide character never split
-  const name = keepStart(nameLabel(entry), props.nameColumn);
+  const fullName = nameLabel(entry);
+  const expanded =
+    selected && entry.skill !== undefined && displayWidth(fullName) > props.nameColumn;
+  const name = expanded ? fullName : keepStart(fullName, props.nameColumn);
   const padding = ' '.repeat(Math.max(0, props.nameColumn - displayWidth(name)));
   return (
     <Text
@@ -133,7 +136,7 @@ function EntryRow(
       </SelectableText>
       <Text {...dimProps(color)}>
         {/* the dimmed words of the selected row are inverse with it but not bold: the two contradict, and both close with ESC[22m */}
-        <SelectableNote selected={selected}>{words}</SelectableNote>
+        <SelectableNote selected={selected}>{expanded ? '' : words}</SelectableNote>
       </Text>
     </Text>
   );

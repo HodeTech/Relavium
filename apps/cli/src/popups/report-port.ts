@@ -209,6 +209,7 @@ export interface ReportOpenRequest {
    * can start behind it, but an answer is never taken on a state read earlier. Called synchronously and never throws.
    */
   readonly turnInFlight: () => boolean;
+  readonly submitApprovedSkill?: (line: string) => void | Promise<void>;
   /** How the work gives the event loop back before it reads (production: a macrotask); a test injects its own. */
   readonly yieldToLoop?: (() => Promise<void>) | undefined;
 }

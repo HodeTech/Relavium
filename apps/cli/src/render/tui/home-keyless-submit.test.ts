@@ -364,11 +364,9 @@ describe('a draft that looks like a provider key is never kept and never recorde
 
     it('still names an ordinary unknown command', () => {
       const f = fixture();
-      f.c.handlePaste('/Users/x/file.txt');
+      f.c.handlePaste('/Zzzz');
       f.c.handleKey('', ENTER);
-      expect(f.c.getSnapshot().notice).toBe(
-        'Unknown command: /Users/x/file.txt. /help lists the commands.',
-      );
+      expect(f.c.getSnapshot().notice).toBe('Unknown command: /Zzzz. /help lists the commands.');
     });
 
     it('says it without a promise about storage and without naming a setup that did not open', () => {

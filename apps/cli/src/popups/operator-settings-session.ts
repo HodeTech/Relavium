@@ -1286,6 +1286,10 @@ export function openOperatorSettings(
           draft?.row.kind === 'count' &&
           step === draft.steps.number
         ) {
+          if (draft.row.unit === 'percent' && !context.entryEdited()) {
+            context.goToStep(draft.steps.list);
+            return;
+          }
           const text = entry.trim();
           const number = /^[0-9]{1,10}$/u.test(text) ? Number(text) : Number.NaN;
           const value = draft.row.unit === 'percent' ? number / 100 : number;
