@@ -156,6 +156,11 @@ on 2026-12-04. The [managed teardown evidence](phases/mvp-5/implementation-log.m
 records descriptor-bound unmount, the local disk-image eject experiments and
 reconciliation in a second process. Automatic confinement still awaits
 product integration and qualification on the exact macOS profile.
+[ADR-0180](../decisions/0180-managed-macos-checkouts-have-a-separate-mount-root.md)
+places the checkout outside the private operator store. The
+[separate mount evidence](phases/mvp-5/implementation-log.md#separate-macos-checkout-root)
+records the native checks, a successful ordinary CLI write in the checkout
+and the operator-store write refusal.
 The [close-out checks](phases/mvp-5/implementation-log.md#mvp-5-close-out-checks)
 record local unit acceptance and the evidence still due before the phase PR.
 

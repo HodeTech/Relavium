@@ -3434,6 +3434,26 @@ updates the installed CLI check for the resume credential probes. Locally,
 CI-built artifact outside the repository with Node 24.22.3 passed all ten
 installed CLI smoke scenarios after correcting the acceptance assertion.
 
+The first-enrollment fixture in `6c131d06` and `62ffe7b4` persists provisional
+image custody, learns the APFS volume UUID, materializes a pinned Git revision
+and requires the verified checkout and detached receipt before finalizing
+enrollment. The fixture cancels a first attachment after native custody is
+confirmed, then checks the incomplete enrollment refusal and the successful
+retry. It verifies that an uncommitted source edit remains in the original
+checkout. The second review preserved a completed checkout receipt across
+reentry and reconciled a possible receipt write before teardown. A separate
+disposable reattach changed the mount device number while preserving the
+APFS volume UUID, checkout inode and birth timestamp. The saved checkout
+identity uses those persistent fields and verifies the current device when
+it is mounted. The corrected mounted suite passed three tests.
+
+The [required run on `97afde77`](https://github.com/HodeTech/Relavium/actions/runs/47269176935)
+passed all four installed CLI legs. Its Ubuntu workspace suite reported one
+failure out of 31,991 CLI tests because a BSD `sed` fixture inherited the
+Linux runner's parser dialect. `3053ddb0` selects the BSD dialect explicitly
+for that fixture. The focused local stop and differential suite passed its
+99 tests.
+
 ### MVP-5 close-out checks
 
 | Area | Evidence and remaining checks |

@@ -1615,9 +1615,11 @@ ordinary filesystem tools use the project without an exception for `.relavium`.
 First attachment starts from a provisional receipt for the backing identity,
 canonical mount route and pinned local Git revision. The host learns the APFS
 volume UUID after binding the new mount to its retained disk image. It writes
-the enrollment after the first attachment has a matching detached receipt.
+the enrollment after the first attachment has a matching detached receipt
+with the verified checkout directory identity.
 The fixed Git checkout runs with only local transport and a private configuration,
-and verifies the detached revision. Later opens require the saved volume UUID.
+and verifies the detached revision. Later opens require the saved volume UUID
+and checkout identity. The first-enrollment fixture covers this sequence.
 The project keeps up to four previous attachment identities to check entries
 that outlive their devices in the utility inventory. A matching entry still
 requires fresh evidence of device and helper absence before a new attachment.

@@ -1586,6 +1586,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             await first.close();
           }
           await expect(
+            attachProvisioningMacosProject(record, inspectionProcesses, signal),
+          ).rejects.toThrow('ready to finish enrollment');
+          await expect(
             record.enroll({ ...source, volumeUuid: randomUUID() }),
           ).rejects.toBeInstanceOf(HostDeniedError);
           expect(await record.finishProvisioning()).toMatchObject({

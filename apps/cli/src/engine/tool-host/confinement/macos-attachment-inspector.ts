@@ -229,7 +229,8 @@ export async function materializeMacosManagedCheckout(
     if (!(await git('rev-parse', 'HEAD')).equals(Buffer.from(`${revision}\n`))) throw refused();
     await beforeSpawn();
     signal.throwIfAborted();
-    return stamp(working.stats);
+    // The mounted device number can change when the same APFS image is attached again.
+    return `${working.stats.ino}:${working.stats.birthtimeNs}`;
   } catch {
     signal.throwIfAborted();
     throw new HostDeniedError('the pinned macOS checkout could not be prepared');

@@ -38,6 +38,10 @@ const identity = z
   .string()
   .max(100)
   .regex(/^-?\d+:\d+:-?\d+$/u);
+const checkoutIdentity = z
+  .string()
+  .max(80)
+  .regex(/^\d+:-?\d+$/u);
 const mountRoute = z
   .object({
     path: z
@@ -73,7 +77,7 @@ const enrollment = origin.extend({
   version: z.literal(1),
   projectIdentity: identity,
   mount: mountRoute.optional(),
-  checkoutIdentity: identity.optional(),
+  checkoutIdentity: checkoutIdentity.optional(),
 });
 const attachmentMedia = z
   .object({
@@ -85,7 +89,7 @@ const attachmentMedia = z
 const attachmentFacts = attachmentMedia.extend({
   mountIdentity: identity,
   volumeUuid: z.string().uuid().optional(),
-  checkoutIdentity: identity.optional(),
+  checkoutIdentity: checkoutIdentity.optional(),
 });
 export const MAX_RETIRED_MACOS_IMAGES = 4;
 const attachmentFields = z

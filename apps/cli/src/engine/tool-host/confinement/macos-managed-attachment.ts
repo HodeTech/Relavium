@@ -502,6 +502,12 @@ async function attachManagedImage(
     signal.throwIfAborted();
     await fileIdentity();
     const previous = await record.readAttachment();
+    if (
+      saved.volumeUuid === undefined &&
+      previous?.phase === 'detached' &&
+      previous.facts.checkoutIdentity !== undefined
+    )
+      throw new HostDeniedError('the verified macOS checkout is ready to finish enrollment');
     pendingReceipt =
       previous !== undefined && previous.phase !== 'detached' && previous.phase !== 'not-started';
     if (
@@ -563,6 +569,9 @@ async function attachManagedImage(
       throw new MacosAttachmentReceiptUnconfirmed();
     if (prior !== undefined && prior.phase !== 'detached') {
       await record.saveAttachment({ ...prior, phase: 'detached' }, verifyEmptyMount);
+      pendingReceipt = false;
+      if (saved.volumeUuid === undefined && prior.facts.checkoutIdentity !== undefined)
+        throw new HostDeniedError('the verified macOS checkout is ready to finish enrollment');
     }
     pendingReceipt = false;
     await record.verify();
@@ -832,7 +841,12 @@ async function attachManagedImage(
     const verifyCheckout = async (identity: string) => {
       await verifyMountedAttachment();
       const current = await lstat(join(mountPath, 'checkout'), { bigint: true });
-      if (!current.isDirectory() || macosAttachmentIdentity(current) !== identity) throw refused();
+      if (
+        !current.isDirectory() ||
+        current.dev !== mountNow.dev ||
+        `${current.ino}:${current.birthtimeNs}` !== identity
+      )
+        throw refused();
     };
     try {
       if (saved.volumeUuid === undefined) {
@@ -845,14 +859,33 @@ async function attachManagedImage(
           work,
         );
         checkoutIdentity = materialized;
-        await save('mounted', () => verifyCheckout(materialized));
+        await save('mounted', async () => {
+          work.throwIfAborted();
+          await verifyCheckout(materialized);
+          work.throwIfAborted();
+        });
       } else if (saved.checkoutIdentity !== undefined) {
         await verifyCheckout(saved.checkoutIdentity);
       }
     } catch (error) {
-      checkoutIdentity = undefined;
+      if (checkoutIdentity !== undefined) {
+        const savedMount = await record.readAttachment();
+        if (
+          savedMount?.phase !== 'mounted' ||
+          savedMount.operation !== receipt.operation ||
+          savedMount.facts.volumeUuid !== facts.volumeUuid ||
+          (savedMount.facts.checkoutIdentity !== undefined &&
+            savedMount.facts.checkoutIdentity !== checkoutIdentity)
+        )
+          throw error;
+        checkoutIdentity = savedMount.facts.checkoutIdentity;
+      }
       await close();
       throw error;
+    }
+    if (callerSignal.aborted) {
+      await close();
+      callerSignal.throwIfAborted();
     }
     return {
       async withAttachment(use) {
@@ -890,6 +923,7 @@ async function attachManagedImage(
     if (error instanceof MacosAttachmentReceiptUnconfirmed) throw error;
     if (pendingReceipt) throw new MacosAttachmentReceiptUnconfirmed();
     callerSignal.throwIfAborted();
+    if (!dispatched && error instanceof HostDeniedError) throw error;
     throw new HostDeniedError(`managed macOS project ${phase} is unavailable`);
   }
 }
