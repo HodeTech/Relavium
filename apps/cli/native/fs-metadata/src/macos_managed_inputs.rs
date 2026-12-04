@@ -1,7 +1,8 @@
 //! Bounded observations of ordinary source and view trees beneath held APFS directories.
+use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 use std::fs::File;
-use std::os::fd::{AsRawFd, IntoRawFd};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
 use std::os::unix::fs::FileExt;
 use std::ptr::NonNull;
 use std::time::Instant;
@@ -463,6 +464,9 @@ impl Outputs<'_> {
         now: Stamp,
         previous: Option<&Entry>,
     ) -> Result<()> {
+        if previous.is_none() && named_stat(source, name)?.is_some() {
+            return Err(refused());
+        }
         let binding = now.binding;
         if !binding.is_regular()
             || binding.device != self.budget.device
@@ -512,6 +516,218 @@ impl Outputs<'_> {
     }
 }
 
+// A Git name list is a selection only. The source and the private destination
+// are opened independently beneath the admitted descriptors.
+#[derive(Default)]
+struct Selection {
+    children: BTreeMap<CString, Selection>,
+    file: bool,
+}
+
+impl Selection {
+    fn parse(paths: &[String]) -> Result<Self> {
+        let mut tree = Self::default();
+        let mut count = 0;
+        if paths.is_empty() || paths.len() > MAX_ENTRIES {
+            return Err(refused());
+        }
+        for path in paths {
+            let names = super::path_parts(path, false)?;
+            if names.len() > MAX_DEPTH {
+                return Err(refused());
+            }
+            let mut level = &mut tree;
+            for (index, name) in names.iter().enumerate() {
+                if level.file || name.as_bytes().eq_ignore_ascii_case(b".git") {
+                    return Err(refused());
+                }
+                let exists = level.children.contains_key(name);
+                if (index + 1 == names.len() && exists) || count >= MAX_ENTRIES {
+                    return Err(refused());
+                }
+                count += usize::from(!exists);
+                level = level.children.entry(name.clone()).or_default();
+                level.file = index + 1 == names.len();
+            }
+        }
+        Ok(tree)
+    }
+}
+
+// Only ordinary source files may carry quarantine into a live-project view.
+fn has_live_quarantine(file: &File) -> Result<bool> {
+    let mut names = [0_u8; 64];
+    let count = unsafe {
+        libc::flistxattr(
+            file.as_raw_fd(),
+            names.as_mut_ptr().cast(),
+            names.len(),
+            libc::XATTR_SHOWCOMPRESSION,
+        )
+    };
+    let names = names
+        .get(..usize::try_from(count).map_err(|_| refused())?)
+        .ok_or_else(refused)?;
+    let mut quarantine = false;
+    let mut provenance = false;
+    for name in names.split_inclusive(|&byte| byte == 0) {
+        match name {
+            b"com.apple.provenance\0" if !provenance => provenance = true,
+            b"com.apple.quarantine\0" if !quarantine => quarantine = true,
+            _ => return Err(refused()),
+        }
+    }
+    if quarantine && !matches!(crate::macos::capture_acl(file.as_raw_fd()), Ok(None)) {
+        return Err(refused());
+    }
+    Ok(quarantine)
+}
+
+struct LiveCopy<'a> {
+    source_volume: &'a Filesystem,
+    view_volume: &'a Filesystem,
+    uid: libc::uid_t,
+    max_depth: usize,
+    bytes: u64,
+    deadline: Instant,
+}
+
+impl LiveCopy<'_> {
+    fn bytes(&mut self, from: &File, to: &File, size: i64) -> Result<()> {
+        let size = u64::try_from(size).map_err(|_| refused())?;
+        if size > 32 * 1024 * 1024 || size > 128 * 1024 * 1024 - self.bytes {
+            return Err(refused());
+        }
+        let mut block = [0; 65_536];
+        let mut offset = 0;
+        while offset < size {
+            check_deadline(self.deadline)?;
+            let count = (size - offset).min(block.len() as u64) as usize;
+            from.read_exact_at(&mut block[..count], offset)
+                .map_err(|_| refused())?;
+            to.write_all_at(&block[..count], offset)
+                .map_err(|_| refused())?;
+            offset += count as u64;
+        }
+        self.bytes += size;
+        Ok(())
+    }
+
+    fn tree(
+        &mut self,
+        source: &File,
+        view: &File,
+        selection: &Selection,
+        depth: usize,
+    ) -> Result<Vec<Entry>> {
+        if depth > self.max_depth
+            || filesystem(source)? != *self.source_volume
+            || filesystem(view)? != *self.view_volume
+            || !is_empty_directory(view)?
+        {
+            return Err(refused());
+        }
+        let before = held(source)?;
+        let mut entries = Vec::with_capacity(selection.children.len());
+        let mut seen = 0;
+        let mut directory = DirectoryStream::open(source)?;
+        let mut exact = std::collections::BTreeSet::new();
+        while let Some(name) = directory.next()? {
+            check_deadline(self.deadline)?;
+            seen += 1;
+            if seen > MAX_ENTRIES + 2 {
+                return Err(refused());
+            }
+            if selection.children.contains_key(&name) {
+                exact.insert(name);
+            }
+        }
+        drop(directory);
+        if exact.len() != selection.children.len() {
+            return Err(refused());
+        }
+        for (name, node) in &selection.children {
+            check_deadline(self.deadline)?;
+            let source_stamp = named(source, name)?;
+            let from = source_stamp.binding;
+            let directory = !node.file;
+            if from.uid != self.uid
+                || from.device != before.binding.device
+                || from.mode & 0o7022 != 0
+                || from.flags != 0
+                || (if directory {
+                    !from.is_directory()
+                } else {
+                    !from.is_regular() || source_stamp.links != 1
+                })
+            {
+                return Err(refused());
+            }
+            let flags = OPEN_FLAGS | if directory { libc::O_DIRECTORY } else { 0 };
+            let input = open_at(source, name, flags)?;
+            if held(&input)? != source_stamp {
+                return Err(refused());
+            }
+            let quarantined = !directory && has_live_quarantine(&input)?;
+            if !quarantined {
+                private_metadata(&input)?;
+            }
+            let output = if directory {
+                if unsafe { libc::mkdirat(view.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
+                    return Err(refused());
+                }
+                open_at(view, name, flags)?
+            } else {
+                let fd = unsafe {
+                    libc::openat(
+                        view.as_raw_fd(),
+                        name.as_ptr(),
+                        libc::O_WRONLY
+                            | libc::O_CREAT
+                            | libc::O_EXCL
+                            | libc::O_CLOEXEC
+                            | libc::O_NOFOLLOW,
+                        0o600,
+                    )
+                };
+                if fd < 0 {
+                    return Err(refused());
+                }
+                unsafe { File::from_raw_fd(fd) }
+            };
+            let children = if directory {
+                Some(self.tree(&input, &output, node, depth + 1)?)
+            } else {
+                self.bytes(&input, &output, source_stamp.bytes)?;
+                if quarantined {
+                    crate::macos::copy_metadata_with_quarantine(
+                        input.as_raw_fd(),
+                        output.as_raw_fd(),
+                    )
+                    .map_err(|_| refused())?;
+                }
+                None
+            };
+            if unsafe { libc::fchmod(output.as_raw_fd(), from.mode & 0o777) } != 0 {
+                return Err(refused());
+            }
+            stable(&input, source, name, source_stamp)?;
+            let view_stamp = held(&output)?;
+            stable(&output, view, name, view_stamp)?;
+            entries.push(Entry {
+                name: name.clone(),
+                source: source_stamp,
+                view: view_stamp,
+                children,
+            });
+        }
+        if held(source)? != before {
+            return Err(refused());
+        }
+        Ok(entries)
+    }
+}
+
 pub(super) struct Receipt {
     source: Stamp,
     view: Stamp,
@@ -547,24 +763,65 @@ impl Receipt {
             entries: compare(source, view, 0, &mut budget)?,
             git: budget.git,
         };
-        proof.verify(source, view, volume, false, deadline)?;
+        proof.verify(source, view, volume, volume, false, deadline)?;
         Ok(proof)
+    }
+
+    pub(super) fn capture_live(
+        source: &File,
+        view: &File,
+        source_volume: &Filesystem,
+        view_volume: &Filesystem,
+        paths: &[String],
+        remaining_descriptors: usize,
+        deadline: Instant,
+    ) -> Result<Self> {
+        let max_depth = remaining_descriptors.checked_sub(2).ok_or_else(refused)? / 2;
+        let tree = Selection::parse(paths)?;
+        let before = held(source)?;
+        let git = named(source, c".git")?.binding;
+        verify_git(source, git, source_volume)?;
+        let entries = LiveCopy {
+            source_volume,
+            view_volume,
+            uid: unsafe { libc::geteuid() },
+            max_depth: max_depth.min(MAX_DEPTH),
+            bytes: 0,
+            deadline,
+        }
+        .tree(source, view, &tree, 0)?;
+        let receipt = Self {
+            source: before,
+            view: held(view)?,
+            entries,
+            git: Some(git),
+        };
+        receipt.verify(source, view, source_volume, view_volume, false, deadline)?;
+        Ok(receipt)
     }
 
     pub(super) fn verify(
         &self,
         source: &File,
         view: &File,
-        volume: &Filesystem,
+        source_volume: &Filesystem,
+        view_volume: &Filesystem,
         source_only: bool,
         deadline: Instant,
     ) -> Result<()> {
-        verify(source, self.source, &self.entries, true, volume, deadline)?;
+        verify(
+            source,
+            self.source,
+            &self.entries,
+            true,
+            source_volume,
+            deadline,
+        )?;
         if let Some(git) = self.git {
-            verify_git(source, git, volume)?;
+            verify_git(source, git, source_volume)?;
         }
         if !source_only {
-            verify(view, self.view, &self.entries, false, volume, deadline)?;
+            verify(view, self.view, &self.entries, false, view_volume, deadline)?;
         }
         check_deadline(deadline)
     }
@@ -573,14 +830,15 @@ impl Receipt {
         &self,
         source: &File,
         view: &File,
-        volume: &Filesystem,
+        source_volume: &Filesystem,
+        view_volume: &Filesystem,
         deadline: Instant,
     ) -> Result<Vec<ManagedOutput>> {
-        self.verify(source, view, volume, true, deadline)?;
+        self.verify(source, view, source_volume, view_volume, true, deadline)?;
         let mut outputs = Outputs {
             budget: Budget {
                 device: self.view.binding.device,
-                volume,
+                volume: view_volume,
                 uid: self.view.binding.uid,
                 deadline,
                 max_depth: MAX_DEPTH,
@@ -593,7 +851,7 @@ impl Receipt {
             files: Vec::new(),
         };
         outputs.scan(source, view, self.source, self.view, &self.entries)?;
-        self.verify(source, view, volume, true, deadline)?;
+        self.verify(source, view, source_volume, view_volume, true, deadline)?;
         Ok(outputs.files)
     }
 }

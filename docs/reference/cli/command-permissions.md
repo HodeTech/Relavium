@@ -816,11 +816,31 @@ A command the person approved or remembered runs as approved, so a remembered co
 
 **Where confinement is shown** (the words are [unit 8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) §2's, within the popups' row budget; the [availability reference](#confinement-availability) owns the closed reasons): the `/doctor` check `confinement` (`active, Seatbelt`, `active, bubblewrap <version>`, `unavailable, bubblewrap is not installed`, `unavailable, this system refuses user namespaces`, `unavailable, Windows has no supported confinement yet`, `off, turned off in your settings`); one section in the `/permissions` popup between its mode note and the lists (`Confinement · on · macOS Seatbelt` with the body `No network. Writes only in this workspace and the session's scratch folder. A command that needs more asks first, once, and is never remembered.`, `Confinement · unavailable` with `Not confined: <reason>. Auto asks about commands. /doctor has the details.`, or `Confinement · off` with `Turned off in your settings. Commands run as you approve them.`); the mode note of that popup, which for `auto` with confinement active reads `Auto runs commands confined, or as you approved them.` in place of the mode sentence (the Session sentence stays its own row, [above](#permissions-kinds-tools-and-decisions)); and the clause in the `/mode` popup's text for `auto` ([chat-session.md](chat-session.md#4-the-mode-text-when-os-confinement-is-active)).
 
+### Current-project confinement
+
+[ADR-0185](../../decisions/0185-confine-eligible-commands-from-the-current-project.md)
+covers normal interactive macOS launches. The project, chat and file tools
+stay in the current working tree. For a qualified profile and a project grant,
+an eligible Node test gets a verified private snapshot of admitted Git-visible
+files, including unstaged tracked edits and nonignored untracked files. Known
+secrets, protected project data and dependency directories are excluded.
+A test result describes its captured snapshot. Captured output can reach the
+model provider, including sensitive text the test prints.
+
+The project grant and Node executable are managed in
+[Settings](settings.md#auto-mode-and-reviewer). Eligible Auto calls under a
+grant stop if validation or confinement setup fails. Other command forms
+use the ordinary Auto policy. A revoked grant stops further launches and
+output publication. An entered confined test or checked write may finish.
+The journal retains confirmed writes. Publication also stops when the
+live input or target versions have changed. An uncertain result is never
+automatically replayed.
+
 ### Confinement availability
 
 The first [managed macOS Node profiles](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md)
 are available for opt-in. While confinement is unavailable, accepted `auto`
-runs commands unconfined under its hard-stop policy. See the
+uses its hard-stop policy unless an eligible current-project call requires confinement. See the
 [general rollout decision](../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md).
 
 `/doctor` and `/permissions` use this closed vocabulary. Home describes readiness for a new
@@ -830,6 +850,11 @@ the `/doctor` quick report reads that status on open and on `[r]`.
 | Reason | Words on the existing surfaces |
 |---|---|
 | `bubblewrap-missing` | bubblewrap is not installed |
+| `current-project-grant-changed` | the project grant changed. Open /settings to review the current grant |
+| `current-project-grant-required` | grant access to this project in /settings → Models & permissions |
+| `current-project-qualification-pending` | confinement from the current project is still being verified on this macOS profile |
+| `current-project-runtime-required` | choose an official signed Node executable in /settings → Models & permissions |
+| `current-project-unverified` | the current project or its confinement settings could not be verified |
 | `linux-publication-pending` | Linux workspace publication is still being verified |
 | `linux-workspace-output` | Linux could not verify the workspace view or changes |
 | `macos-version` | macOS 15 or later is required for confinement |
@@ -846,7 +871,7 @@ the `/doctor` quick report reads that status on open and on `[r]`.
 | `start-failed` | confinement stopped working this session |
 | `userns-denied` | this system refuses user namespaces |
 | `windows-platform` | Windows has no supported confinement yet |
-| `workspace-extra-roots` | extra filesystem roots are unavailable inside Linux confinement |
+| `workspace-extra-roots` | extra filesystem roots are unavailable inside confinement |
 | `workspace-protection` | protected paths could not be isolated from command access |
 | `workspace-write-unverified` | checked workspace writes could not be verified |
 | `workspace-too-broad` | the workspace is your home folder or its ancestor |

@@ -3702,3 +3702,24 @@ and 24.22.3 on build `26A434`. Operators can opt in under
 | U9 | [Implementation and review](#u9-cumulative-review-and-local-evidence) passed local validation. The [reviewer harness](../../../../tools/reviewer-eval/README.md) verifies the offline pipeline. A real-provider measurement needs a selected model and its configured credential. Reviewer defaults to Off. |
 | U10 | [Operator settings and maintenance](#u10-maintenance-acceptance) passed local acceptance. The [settings reference](../../../reference/cli/settings.md) describes the available actions and platform limits. |
 | Final gate | The [phase exit criteria](../mvp-5.md#9-acceptance-and-exit-criteria) require the final-head gate and hosted checks. The [Windows terminal runbook](../../../runbooks/windows-interrupt-evidence.md) and the [manual usability protocol](../mvp-5.md#24-success-measures) hold the real-terminal and participant evidence requirements. |
+
+## Current-project macOS confinement candidate
+
+[ADR-0185](../../../decisions/0185-confine-eligible-commands-from-the-current-project.md)
+was accepted after the design review. The normal Home and interactive chat
+now share the candidate's readiness and operator settings. A separate
+project grant binds native source verification and output publication.
+The macOS profile table for this route has no enabled entries.
+
+Local ARM64, Darwin 27.0.0, build 26A434, official Node 22.23.1. In a
+disposable Git project, an eligible test read edited tracked bytes,
+excluded a fixture secret, published a checked file, refused publication
+after a source edit, and observed grant withdrawal from a second owner.
+In the normal Relavium checkout, the in-process tests in
+`tools/usage-coverage-controls/outcome.test.mjs` passed on the first and
+three repeated commands. Readiness took 9 ms. Initial preparation took
+4,676 ms. Repeated preparation took 996–1,060 ms. Total dispatch took
+5,147 ms initially and 1,477–1,528 ms on repeated commands. These are
+absolute local measurements from four candidate commands. They exceed
+the existing warm startup budget before the rest of the acceptance matrix.
+The accepted rollout in ADR-0184 applies to its managed checkout entries.

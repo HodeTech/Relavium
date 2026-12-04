@@ -1,0 +1,255 @@
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { ToolApprovalDecision } from '@relavium/core';
+
+import { createNativeProcessController } from '../../../process/native-process-owner.js';
+import { createNodeFsCapability } from '../fs.js';
+import { preparePermissionState } from '../fs-native-metadata.js';
+import { createNodeProcessCapability } from '../process.js';
+import { createCurrentProjectConfinement } from './macos-current-project.js';
+import { createSessionConfinement } from './provider.js';
+
+type CommandDisposition = NonNullable<
+  Extract<ToolApprovalDecision, { outcome: 'approve' }>['commandDisposition']
+>;
+const candidate =
+  process.platform === 'darwin' && process.env['RELAVIUM_CURRENT_PROJECT_EVIDENCE'] === '1';
+const proof = process.env['RELAVIUM_CURRENT_PROJECT_NODE'];
+const actualProject = process.env['RELAVIUM_CURRENT_PROJECT_ROOT'];
+
+describe.skipIf(!candidate)('current-project confinement', () => {
+  it('reads ordinary working-tree edits, publishes checked files and observes grant withdrawal', async () => {
+    const temporary = await realpath(await mkdtemp(join(tmpdir(), 'relavium-current-project-')));
+    const home = join(temporary, 'home');
+    const root = join(temporary, 'work');
+    await mkdir(home, { mode: 0o700 });
+    await mkdir(root, { mode: 0o700 });
+    const nativeProcesses = createNativeProcessController();
+    const capability = createNodeFsCapability({
+      workspaceDir: root,
+      operatorHomeDir: home,
+      tier: 'sandboxed',
+      readOnly: false,
+    });
+    const confinement = createSessionConfinement(
+      {
+        currentProject: true,
+        home,
+        workspace: root,
+        managedFs: () => capability,
+        nativeProcesses,
+        nodeTestOptIn: true,
+        observeManagedCandidateRefusal: (phase, cause) => {
+          console.error(phase, cause);
+        },
+      },
+      new Set(['seatbelt']),
+    );
+    const store = createCurrentProjectConfinement(home, root);
+    const withdraw = createCurrentProjectConfinement(home, root);
+    const processHost = createNodeProcessCapability({
+      workspaceDir: root,
+      confinement,
+      nativeProcesses,
+    });
+    let closed = false;
+    try {
+      execFileSync('/usr/bin/git', ['init', '-q', root]);
+      await writeFile(join(root, 'fixture-input.txt'), 'staged value');
+      execFileSync('/usr/bin/git', ['-C', root, 'add', 'fixture-input.txt']);
+      await writeFile(join(root, 'fixture-input.txt'), 'edited value');
+      await writeFile(join(root, '.env'), 'fixture secret');
+      await writeFile(
+        join(root, 'fixture.test.mjs'),
+        `
+        import { equal } from 'node:assert/strict';
+        import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+        equal(readFileSync('fixture-input.txt', 'utf8'), 'edited value');
+        equal(existsSync('.env'), false);
+        writeFileSync('fixture-result.txt', 'confirmed');
+        writeFileSync('second-result.txt', 'second');
+      `,
+      );
+      await preparePermissionState();
+      const initial = store.status();
+      expect(initial).toEqual({ kind: 'off' });
+      if (initial.kind === 'unavailable') throw new Error('The fixture grant is unavailable.');
+      await store.save(
+        initial,
+        true,
+        proof === undefined ? undefined : store.resolveRuntime(proof),
+        () => undefined,
+      );
+      const active = await confinement.detect();
+      expect(active).toMatchObject({ kind: 'active', currentProject: true });
+      if (active.kind !== 'active')
+        throw new Error('The current-project candidate is unavailable.');
+      const flag =
+        proof?.includes('v24.') === true
+          ? '--test-isolation=none'
+          : '--experimental-test-isolation=none';
+      const dispatch = async (
+        recordManagedProgress?: Extract<
+          CommandDisposition,
+          { kind: 'require' }
+        >['recordManagedProgress'],
+      ) => {
+        const command = await processHost.prepareCommand?.(
+          'node',
+          ['--test', flag, 'fixture.test.mjs'],
+          {},
+          {},
+        );
+        if (command === undefined) throw new Error('The fixture command was not prepared.');
+        const started = performance.now();
+        const result = await command.dispatch(AbortSignal.timeout(45_000), {
+          kind: 'require',
+          ...(recordManagedProgress === undefined ? {} : { recordManagedProgress }),
+        });
+        return { result, elapsed: performance.now() - started };
+      };
+      const cold = await dispatch();
+      const warm = await dispatch();
+      expect(cold.result).toMatchObject({
+        exitCode: 0,
+        stdout: expect.stringContaining('Result from a private snapshot'),
+      });
+      expect(warm.result.exitCode).toBe(0);
+      expect(await readFile(join(root, 'fixture-result.txt'), 'utf8')).toBe('confirmed');
+      console.log(JSON.stringify({ coldMs: cold.elapsed, warmMs: warm.elapsed }));
+      let changed = false;
+      await expect(
+        dispatch(async () => {
+          if (changed) return;
+          changed = true;
+          await writeFile(join(root, 'fixture-input.txt'), 'new source version');
+        }),
+      ).rejects.toMatchObject({
+        code: 'unverified',
+        managedProgress: { publication: 'refused', confirmedWrites: 0 },
+      });
+      await writeFile(join(root, 'fixture-input.txt'), 'edited value');
+      await unlink(join(root, 'fixture-result.txt'));
+      await unlink(join(root, 'second-result.txt'));
+      let withdrawn = false;
+      await expect(
+        dispatch(async (progress) => {
+          if (withdrawn || progress.confirmedWrites !== 1 || progress.pendingWrite) return;
+          const granted = withdraw.status();
+          if (granted.kind !== 'granted') throw new Error('The fixture grant is missing.');
+          withdrawn = true;
+          await withdraw.save(granted, false, granted.runtime, () => undefined);
+        }),
+      ).rejects.toMatchObject({
+        code: 'unverified',
+        managedProgress: { publication: 'refused', confirmedWrites: 1, pendingWrite: false },
+      });
+      expect(withdrawn).toBe(true);
+      expect(await readFile(join(root, 'fixture-result.txt'), 'utf8')).toBe('confirmed');
+      await expect(readFile(join(root, 'second-result.txt'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+      expect(confinement.peek()).toMatchObject({
+        kind: 'unavailable',
+        reason: 'current-project-grant-changed',
+      });
+      await expect(dispatch()).rejects.toThrow();
+      await confinement.close();
+      closed = true;
+    } finally {
+      if (!closed) await confinement.close();
+      await rm(temporary, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it.skipIf(actualProject === undefined)(
+    'measures first and repeated view preparation for the normal checkout',
+    async () => {
+      if (actualProject === undefined) throw new Error('The target checkout is missing.');
+      const root = await realpath(actualProject);
+      const home = await realpath(
+        await mkdtemp(join(tmpdir(), 'relavium-current-project-evidence-')),
+      );
+      const nativeProcesses = createNativeProcessController();
+      const store = createCurrentProjectConfinement(home, root);
+      const confinement = createSessionConfinement(
+        {
+          currentProject: true,
+          workspace: root,
+          home,
+          nativeProcesses,
+          managedFs: () =>
+            createNodeFsCapability({
+              workspaceDir: root,
+              operatorHomeDir: home,
+              tier: 'sandboxed',
+              readOnly: false,
+            }),
+        },
+        new Set(['seatbelt']),
+      );
+      try {
+        await preparePermissionState();
+        const status = store.status();
+        if (status.kind === 'unavailable') throw new Error('The project could not be inspected.');
+        await store.save(
+          status,
+          true,
+          proof === undefined ? undefined : store.resolveRuntime(proof),
+          () => undefined,
+        );
+        const statusStarted = performance.now();
+        expect(await confinement.detect()).toMatchObject({ kind: 'active', currentProject: true });
+        const readinessMs = performance.now() - statusStarted;
+        const preparationMs: number[] = [];
+        const commandMs: number[] = [];
+        const processHost = createNodeProcessCapability({
+          workspaceDir: root,
+          nativeProcesses,
+          confinement: {
+            ...confinement,
+            async wrap(...args) {
+              const started = performance.now();
+              const launch = await confinement.wrap(...args);
+              return {
+                ...launch,
+                async verifyInputsBeforeSpawn(...inputs) {
+                  await launch.verifyInputsBeforeSpawn?.(...inputs);
+                  preparationMs.push(performance.now() - started);
+                },
+              };
+            },
+          },
+        });
+        for (let run = 0; run < 4; run += 1) {
+          const command = await processHost.prepareCommand?.(
+            'node',
+            [
+              '--test',
+              '--experimental-test-isolation=none',
+              'tools/usage-coverage-controls/outcome.test.mjs',
+            ],
+            {},
+            {},
+          );
+          if (command === undefined) throw new Error('The example command could not be prepared.');
+          const start = performance.now();
+          const result = await command.dispatch(AbortSignal.timeout(45_000), { kind: 'require' });
+          commandMs.push(performance.now() - start);
+          expect(result).toMatchObject({
+            exitCode: 0,
+            stdout: expect.stringContaining('Result from a private snapshot'),
+          });
+        }
+        console.log(JSON.stringify({ readinessMs, preparationMs, commandMs }));
+      } finally {
+        await confinement.close();
+        await rm(home, { recursive: true, force: true });
+      }
+    },
+    120_000,
+  );
+});

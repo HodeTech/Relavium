@@ -554,14 +554,23 @@ async function inspectDiff(
   return finish(patch.result, startedAt, mergeNote + body, omitted);
 }
 
-export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapability {
+interface GitInventoryRequest {
+  readonly op: 'confinement-inventory';
+  readonly paths?: undefined;
+}
+
+export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapability & {
+  readonly confinementInventory: (signal?: AbortSignalLike) => Promise<readonly string[]>;
+} {
   const launch = createGitReadLauncher(config);
   const provider = config.confinement?.typedGitRead === 'separate' ? undefined : config.confinement;
   let version:
     | { readonly executable: string; readonly identity: FileIdentity; readonly supported: boolean }
     | undefined;
-  return {
-    availability: async (signal) => {
+  const capability = {
+    availability: async (
+      signal?: AbortSignalLike,
+    ): Promise<'ready' | 'missing' | 'unsupported'> => {
       throwIfAborted(signal, 'Git inspection was cancelled');
       const admittedRoots = fsPolicyScopeRoots(config.fsPolicy, config.workspaceDir, 'project');
       const workspace = fsPolicyWorkspace(config.fsPolicy);
@@ -604,7 +613,10 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
       version = { executable, identity, supported };
       return supported ? 'ready' : 'unsupported';
     },
-    inspect: async (request: GitInspectRequest, signal?: AbortSignalLike) => {
+    inspect: async (
+      request: GitInspectRequest | GitInventoryRequest,
+      signal?: AbortSignalLike,
+    ): Promise<GitInspectResult> => {
       throwIfAborted(signal, 'Git inspection was cancelled');
       const confinement = await provider?.detect(signal);
       const start = performance.now();
@@ -737,7 +749,7 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
           isAbsolute(commonDirectory) &&
           reported[4] === '',
       );
-      if (usesWorkingTree(request)) {
+      if (request.op === 'confinement-inventory' || usesWorkingTree(request)) {
         configuration = await Promise.all(
           [
             resolve(commonDirectory, 'config'),
@@ -754,6 +766,31 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
           )
         )
           throw new ProcessDeniedError(LOCAL_CONFIG_REFUSAL);
+      }
+      if (request.op === 'confinement-inventory') {
+        requireMetadata(
+          workspace === checkout &&
+            gitDirectory === marker &&
+            commonDirectory === marker &&
+            (await lstat(marker)).isDirectory(),
+        );
+        const entries = await call([
+          'ls-files',
+          '--cached',
+          '--others',
+          '--exclude-standard',
+          '-z',
+        ]);
+        const deleted = await call(['ls-files', '--deleted', '-z']);
+        requireMetadata(entries.result.exitCode === 0 && deleted.result.exitCode === 0);
+        const missing = new Set(nulRecords(deleted.result.stdout, deleted.stdoutComplete));
+        const paths = nulRecords(entries.result.stdout, entries.stdoutComplete);
+        requireMetadata(paths.every(outputPath));
+        return finish(
+          entries.result,
+          start,
+          [...new Set(paths.filter((path) => !missing.has(path)))].sort().join('\0'),
+        );
       }
       if (request.op === 'status')
         return inspectStatus(
@@ -778,6 +815,15 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
       ]);
       if (log.result.exitCode !== 0) return sanitizedFailure(log.result);
       return finish(log.result, start, log.result.stdout);
+    },
+  };
+  return {
+    ...capability,
+    async confinementInventory(signal) {
+      const result = await capability.inspect({ op: 'confinement-inventory' }, signal);
+      if (result.exitCode !== 0 || result.stdout === '')
+        throw new ProcessDeniedError('The current project Git inventory could not be verified');
+      return result.stdout.split('\0');
     },
   };
 }

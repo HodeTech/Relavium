@@ -5,6 +5,8 @@
 - **Amends**: [ADR-0175](0175-automatic-confinement-is-qualified-by-macos-profile.md) for the optional, limited activation route
 - **Related**: [ADR-0176](0176-macos-confinement-requires-a-verified-workspace-view.md), [ADR-0179](0179-managed-macos-cleanup-targets-a-retained-disk-object.md), [ADR-0182](0182-managed-macos-commands-bind-launch-and-publication-receipts.md)
 
+> Amended 2026-12-04 by [ADR-0185](0185-confine-eligible-commands-from-the-current-project.md). The current-project route adds workspace consent and signed runtime selection with separate qualification.
+
 ## Context
 
 On local ARM64 Darwin 27.0.0 build 26A434, the registered Auto command

@@ -287,6 +287,11 @@ export interface MacosManagedAdmissionRequest {
   readonly mountIdentity: string;
   readonly checkout: string;
   readonly view: string;
+  readonly liveProject?: {
+    readonly root: string;
+    readonly identity: string;
+    readonly paths: readonly string[];
+  };
   readonly recovery?: { readonly anchor: string; readonly tree: string; readonly scratch: string };
   readonly protectedPaths: readonly string[];
 }
@@ -425,6 +430,7 @@ interface MacosManagedCheckoutPreparation {
 }
 
 interface MacosManagedCheckoutRequest {
+  readonly privateVolumeOnly?: true;
   readonly source: string;
   readonly sourceIdentity?: string;
   readonly revision: string;
@@ -628,7 +634,7 @@ function macosTeardownPort(
   };
 }
 
-const MACOS_MANAGED_ADMISSION_VERSION = 20;
+const MACOS_MANAGED_ADMISSION_VERSION = 21;
 
 /** An incomplete native artifact cannot start the managed attachment operation. */
 export async function macosImageBackingObserver(): Promise<
@@ -731,6 +737,12 @@ function boundedMacosAdmissionRequest(request: MacosManagedAdmissionRequest): bo
   const bounded = (value: string, limit: number) =>
     value.length > 0 && value.length <= limit && Buffer.byteLength(value) <= limit;
   return (
+    (request.liveProject === undefined ||
+      (request.recovery === undefined &&
+        bounded(request.liveProject.root, 4096) &&
+        bounded(request.liveProject.identity, 100) &&
+        request.liveProject.paths.length <= 8192 &&
+        request.liveProject.paths.every((path) => bounded(path, 4096)))) &&
     request.protectedPaths.length > 0 &&
     request.protectedPaths.length <= 128 &&
     bounded(request.mountedDevice, 64) &&

@@ -9,7 +9,7 @@ import type {
   ToolApprovalLiveContext,
   ToolLiveObserver,
 } from '@relavium/core';
-import { isUserCommandCallId, receiptLabel } from '@relavium/core';
+import { isUserCommandCallId, receiptLabel, ToolPreparationError } from '@relavium/core';
 import {
   CHAT_MODES,
   quoteCommandLine,
@@ -20,7 +20,11 @@ import {
   type ChatMode,
 } from '@relavium/shared';
 
-import type { ConfinementAvailability } from '../engine/tool-host/confinement/state.js';
+import {
+  supportsNodeTestMajor,
+  unavailableDetail,
+  type ConfinementAvailability,
+} from '../engine/tool-host/confinement/state.js';
 
 import type { DisplayPathRoots } from '../render/notation.js';
 import type { InstructionWriteFloor } from '../instructions/write-floor.js';
@@ -648,7 +652,8 @@ function throwIfAborted(signal: AbortSignalLike | undefined): void {
  * A command in `auto` that no hard stop, protected path or instruction file names: it runs without a card and without consulting any grant, session
  * answer or kind ([the `auto` column](../../../../docs/reference/cli/command-permissions.md#the-auto-column-after-unit-9)). Only a verify command (C1) is
  * given a confined disposition, and only where a profile is active and its runtime is verified ([confinement in `auto`](../../../../docs/reference/cli/command-permissions.md#confinement-in-auto)); every other command is
- * released unconfined by the caller's explicit disposition, and a confined launch refused before any process existed runs unconfined once, with one notice.
+ * released by the caller's explicit disposition. Managed and Linux preparation refusals retain their existing release rules.
+ * A current-project grant requires confinement for an eligible Node call throughout dispatch.
  */
 async function autoCommand(
   request: ToolApprovalRequest,
@@ -664,26 +669,85 @@ async function autoCommand(
     argv[0] === 'node' && classification.class === 'C2'
       ? inProcessNodeTestMajor(argv.slice(1))
       : undefined;
+  const activeProject =
+    managedMajor === undefined || request.preparedCommand === undefined
+      ? undefined
+      : deps.confinement?.currentProject;
+  const release: ToolApprovalDecision =
+    activeProject === undefined
+      ? { outcome: 'approve' }
+      : {
+          outcome: 'approve',
+          commandDisposition: {
+            kind: 'release',
+            beforeRelease() {
+              if (activeProject.requiresConfinement())
+                throw new ToolPreparationError('confinement_start_failed');
+            },
+          },
+        };
+  const requireProject =
+    managedMajor !== undefined &&
+    (await deps.confinement?.requiresCurrentProjectConfinement?.()) === true;
+  throwIfAborted(signal);
+  const refuseProject = (detail: string): ToolApprovalDecision => {
+    deps.notify?.(`Command stopped before launch. ${detail}`);
+    return {
+      outcome: 'reject',
+      denialClass: 'mode',
+      reason: 'Current-project confinement is required.',
+    };
+  };
+  if (requireProject && request.preparedCommand === undefined)
+    return refuseProject('Relavium could not verify the command inputs.');
   if (
     request.preparedCommand === undefined ||
     (classification.class !== 'C1' && managedMajor === undefined)
   )
-    return { outcome: 'approve' };
+    return release;
   const confinement = await deps.confinement?.detect(signal);
   throwIfAborted(signal);
-  if (confinement?.kind !== 'active') return { outcome: 'approve' };
-  if (confinement.nodeTestsOnly === true && managedMajor === undefined)
-    return { outcome: 'approve' };
+  if (confinement?.kind !== 'active')
+    return requireProject
+      ? refuseProject(
+          confinement?.kind === 'unavailable'
+            ? `Confinement is unavailable. ${unavailableDetail(confinement)}.`
+            : 'Confinement is off for this chat.',
+        )
+      : release;
+  if (confinement.nodeTestsOnly === true && managedMajor === undefined) return release;
   if (managedMajor !== undefined) {
-    if (confinement.nodeTestExecution !== managedMajor) return { outcome: 'approve' };
+    if (!supportsNodeTestMajor(confinement, managedMajor))
+      return requireProject
+        ? refuseProject('This Node test form has no verified confinement profile.')
+        : release;
     const managed = commandClassification(request, argv, deps, managedMajor);
-    if (managed.class !== 'C1') return { outcome: 'approve' };
+    if (managed.class !== 'C1')
+      return requireProject
+        ? refuseProject('Relavium could not verify the executable or test operands.')
+        : release;
   }
   const program = argv[0];
   const runtimeVerified =
     program !== undefined && (await deps.confinement?.commandAvailable?.(program, cwd)) !== false;
   throwIfAborted(signal);
-  if (!runtimeVerified) return { outcome: 'approve' };
+  if (!runtimeVerified)
+    return requireProject
+      ? refuseProject('Relavium could not verify the selected runtime.')
+      : release;
+  if (requireProject || confinement.currentProject === true)
+    return {
+      outcome: 'approve',
+      commandDisposition: {
+        kind: 'require',
+        onConfined: () => {
+          if (deps.cache.introduceConfinement())
+            deps.notify?.(
+              'Command ran on a private project snapshot with network and subprocess access blocked.',
+            );
+        },
+      },
+    };
   return {
     outcome: 'approve',
     commandDisposition: {

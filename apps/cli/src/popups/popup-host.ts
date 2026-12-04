@@ -1253,7 +1253,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
             enter(
               contextOf(runId),
               fold.row,
-              spec.integerEntry === true ? state.filter : undefined,
+              spec.integerEntry === true || spec.textEntry === true ? state.filter : undefined,
             ),
           );
         return;
@@ -1386,7 +1386,9 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
           ? /^[0-9]{1,32}$/u.test(text.trim())
             ? text.trim()
             : 'Invalid input'
-          : sanitizeInline(text).replace(/\s+/gu, ' ').slice(0, PASTE_LIMIT);
+          : spec.textEntry === true
+            ? sanitizeInline(text).slice(0, 4096)
+            : sanitizeInline(text).replace(/\s+/gu, ' ').slice(0, PASTE_LIMIT);
       const fold = foldPopupAction(record.frame, { kind: 'append', text: line }, 1);
       if (fold.kind === 'frame') {
         record.frame = fold.frame;

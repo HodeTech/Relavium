@@ -398,6 +398,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     operatorConfigPath: deps.global.configPath === undefined ? undefined : globalConfigPath,
     preference: config.chat.confinement,
     nodeTestOptIn: config.chat.nodeTestConfinement,
+    currentProject: true,
     nativeProcesses,
     hasExtraFilesystemRoots: () => fsPolicyHasExternalRoots(fsPolicy),
     linuxFs: () =>

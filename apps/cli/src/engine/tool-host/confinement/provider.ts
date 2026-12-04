@@ -44,18 +44,20 @@ import {
 } from '../../../process/native-process-owner.js';
 import { throwIfAborted } from '../errors.js';
 import { trustedExecutableRoute } from '../executable-route.js';
-import type { NodeFsCapability } from '../fs.js';
+import { isProtectedPath, type NodeFsCapability } from '../fs.js';
 import {
   loadLinuxOverlayInspection,
   loadNativeMetadataProtocol,
   loadNativeMetadataWriteAdapter,
+  preparePermissionState,
   nativeMetadataRuntimeRoot,
   type LinuxOverlayInspection,
 } from '../fs-native-metadata.js';
 import { FS_NATIVE_LOADER_SHA256 } from '../fs-native-loader-integrity.js';
 import { findOnPath } from '../../find-on-path.js';
 import { inProcessNodeTestMajor } from '../../../chat/command-classifier.js';
-import { isWithinFsRoot } from '../fs-policy.js';
+import { createFsPathPolicy, isWithinFsRoot } from '../fs-policy.js';
+import { createNodeGitReadCapability } from '../git-read.js';
 import {
   LINUX_OBSERVER,
   type LinuxMountReceipt,
@@ -85,13 +87,15 @@ import {
 } from './linux-worktree.js';
 import { createMacDeveloperToolVerifier } from './macos-developer-tools.js';
 import { createMacosAttachmentInspector } from './macos-attachment-inspector.js';
-import type { OwnedMacosAttachment } from './macos-managed-attachment.js';
+import { macosAttachmentIdentity, type OwnedMacosAttachment } from './macos-managed-attachment.js';
+import { createCurrentProjectConfinement } from './macos-current-project.js';
 import { prepareMacosManagedView, type MacosManagedView } from './macos-managed-view.js';
 import { OPERATOR_CREDENTIAL_PATHS } from './operator-protected-paths.js';
 import {
   ConfinementToolchainUnavailableError,
   LinuxToolchainUnavailableError,
   LinuxWorkspaceUnavailableError,
+  supportsNodeTestMajor,
   type ConfinementAvailability,
   type ConfinementState,
 } from './state.js';
@@ -110,6 +114,8 @@ export interface ConfinedLaunch extends Launch {
   readonly seatbeltReceiptBeforeExec?: true;
   readonly managedMacosReceipt?: true;
   readonly managedSingleProcess?: true;
+  readonly currentProjectSnapshot?: true;
+  readonly enterCurrentProject?: <T>(enter: () => T) => T;
   readonly verifyManagedWorkload?: (pid: number, deadline: number) => Promise<boolean>;
   readonly runtimeFds?: readonly number[];
   readonly verifiesRuntimeBeforeExec?: boolean;
@@ -1327,6 +1333,16 @@ const qualifications: readonly Qualification[] = [
   },
 ];
 
+// The managed profiles are qualified for a different source and launch route.
+const currentProjectQualifications: readonly Qualification[] = [];
+const liveExcludedComponents: ReadonlySet<string> = new Set([
+  'node_modules',
+  '.pnpm-store',
+  '.cache',
+  '.turbo',
+  'coverage',
+]);
+
 export function createSessionConfinement(
   options: {
     readonly workspace: string;
@@ -1342,6 +1358,7 @@ export function createSessionConfinement(
     readonly managedFs?: () => Pick<NodeFsCapability, 'prepareManagedWrite'> | undefined;
     readonly hasExtraFilesystemRoots?: () => boolean;
     readonly managedMacos?: OwnedMacosAttachment;
+    readonly currentProject?: boolean;
     readonly observeManagedCandidateRefusal?: (phase: ManagedProbePhase, cause: unknown) => void;
   },
   candidateMechanisms?: ReadonlySet<Mechanism>,
@@ -1359,6 +1376,26 @@ export function createSessionConfinement(
   const configuredHome = resolve(options.home ?? homedir());
   const operatorConfigPath =
     options.operatorConfigPath ?? join(configuredHome, '.relavium', 'config.toml');
+  const live =
+    process.platform === 'darwin' &&
+    options.currentProject === true &&
+    options.managedMacos === undefined
+      ? createCurrentProjectConfinement(configuredHome, options.workspace)
+      : undefined;
+  let currentVolume: Awaited<ReturnType<NonNullable<typeof live>['attach']>> | undefined;
+  let currentVolumeOpening: ReturnType<NonNullable<typeof live>['attach']> | undefined;
+  type CurrentLaunch = {
+    readonly executable: string;
+    readonly version: string;
+    readonly revision: string;
+  };
+  let currentProfile:
+    | {
+        readonly executable: string;
+        readonly versions: ReadonlyMap<'22' | '24', string>;
+        readonly revision: string;
+      }
+    | undefined;
   let workspace: Workspace | undefined;
   let candidate: Backend | undefined;
   let backend: Backend | undefined;
@@ -1397,16 +1434,22 @@ export function createSessionConfinement(
     instructionSuffixes: readonly string[],
     signal?: AbortSignalLike,
     deadline = performance.now() + 3_000,
+    current?: CurrentLaunch,
   ): Promise<ConfinedLaunch> {
     const refuse = (cause?: unknown) =>
-      new ConfinementToolchainUnavailableError('The managed macOS command could not be verified.', {
-        cause,
-      });
-    const selected = command.canonicalExecutable ?? command.executable;
+      new ConfinementToolchainUnavailableError(
+        current === undefined
+          ? 'The managed macOS command could not be verified.'
+          : 'The current project view or its Node launch could not be verified.',
+        {
+          cause,
+        },
+      );
+    const selected = current?.executable ?? command.canonicalExecutable ?? command.executable;
     const isNode =
       basename(selected) === 'node' &&
       command.args[0] === '--test' &&
-      selected === (await realpath(process.execPath)) &&
+      (current !== undefined || selected === (await realpath(process.execPath))) &&
       !isWithinFsRoot(attachment.mountPath, selected);
     const inProcessMajor = isNode ? inProcessNodeTestMajor(command.args) : undefined;
     const inProcess = inProcessMajor !== undefined;
@@ -1416,7 +1459,8 @@ export function createSessionConfinement(
       options.hasExtraFilesystemRoots?.() ||
       (!isNode && !managedSystemCommands.has(executable)) ||
       !isWithinFsRoot(workspace.root, command.cwd) ||
-      join(attachment.mountPath, 'checkout') !== workspace.root
+      (current === undefined && join(attachment.mountPath, 'checkout') !== workspace.root) ||
+      (current !== undefined && (!inProcess || live === undefined))
     )
       throw refuse();
     const fs = options.managedFs?.();
@@ -1433,7 +1477,7 @@ export function createSessionConfinement(
       const bootstrap = inProcess ? await realpath(nativeMetadataRuntimeRoot) : undefined;
       if (
         bootstrap !== undefined &&
-        (inProcessMajor !== managedNodeTestMajor ||
+        (inProcessMajor !== (current?.version.split('.')[0] ?? managedNodeTestMajor) ||
           isWithinFsRoot(attachment.mountPath, bootstrap) ||
           typeof (await loadNativeMetadataProtocol()).applyMacosManagedWorkloadProfile !==
             'function')
@@ -1480,6 +1524,10 @@ export function createSessionConfinement(
       };
       recheck();
       const paths = JSON.stringify([blocked, instructionSuffixes]);
+      const checkGrant = () => {
+        if (current !== undefined && live?.grant().revision !== current.revision) throw refuse();
+      };
+      checkGrant();
       if (managedView !== undefined) {
         const reusable =
           !inProcess &&
@@ -1491,10 +1539,54 @@ export function createSessionConfinement(
         if (!reusable) await discardManagedView();
       }
       if (managedView === undefined) {
+        const liveProject =
+          current === undefined
+            ? undefined
+            : await (async () => {
+                const root = workspace.root;
+                const git = createNodeGitReadCapability({
+                  workspaceDir: root,
+                  fsPolicy: createFsPathPolicy({ workspaceDir: root }),
+                  nativeProcesses: native,
+                });
+                const inventory = async (cancel?: AbortSignalLike) =>
+                  (await git.confinementInventory(cancel)).filter(
+                    (name) =>
+                      !isProtectedPath(join(root, name)) &&
+                      !blocked.some((path) => name === path || name.startsWith(`${path}/`)) &&
+                      !name
+                        .split('/')
+                        .some((part) => liveExcludedComponents.has(foldPathComponent(part))),
+                  );
+                const paths = await inventory(controller.signal);
+                return {
+                  input: {
+                    root,
+                    identity:
+                      live?.grant().identity ??
+                      macosAttachmentIdentity(await lstat(root, { bigint: true })),
+                    paths,
+                  },
+                  async verifyInventory(cancel?: AbortSignalLike) {
+                    const latest = await inventory(cancel);
+                    if (
+                      latest.length !== paths.length ||
+                      latest.some((name, index) => name !== paths[index])
+                    )
+                      throw refuse();
+                  },
+                  checkGrant,
+                  enterWrite: (execute: () => Promise<void>) => {
+                    if (live === undefined) throw refuse();
+                    return live.enter(current.revision, execute);
+                  },
+                };
+              })();
         const view = await prepareMacosManagedView({
           attachment,
           inspector: createMacosAttachmentInspector(native),
           checkout: workspace.root,
+          ...(liveProject === undefined ? {} : { liveProject }),
           protected: [
             join(workspace.home, '.relavium'),
             operatorConfigPath,
@@ -1557,7 +1649,7 @@ export function createSessionConfinement(
       const preload =
         bootstrap !== undefined
           ? {
-              nodeVersion: process.versions.node,
+              nodeVersion: current?.version ?? process.versions.node,
               loader: join(bootstrap, 'loader.cjs'),
               loaderDigest: FS_NATIVE_LOADER_SHA256,
               profile,
@@ -1576,6 +1668,12 @@ export function createSessionConfinement(
       return {
         mechanism: 'seatbelt',
         managedMacosReceipt: true,
+        ...(current === undefined || live === undefined
+          ? {}
+          : {
+              currentProjectSnapshot: true as const,
+              enterCurrentProject: <T>(enter: () => T) => live.enter(current.revision, enter),
+            }),
         ...(inProcess
           ? { managedSingleProcess: true as const }
           : { seatbeltReceiptBeforeExec: true as const }),
@@ -1629,7 +1727,10 @@ export function createSessionConfinement(
           await view.verify(boundary);
           if (current?.aborted === true || !(await view.recheckLaunch(boundary))) throw refuse();
         },
-        recheck,
+        recheck() {
+          recheck();
+          checkGrant();
+        },
         finishExecution: releaseLaunch,
         ...(attachment.holdUnconfirmedCommand === undefined
           ? {}
@@ -1966,6 +2067,63 @@ export function createSessionConfinement(
     }
   }
 
+  async function inspectCurrentProject(found: Backend, root: string): Promise<ConfinementState> {
+    if (live === undefined) return unavailable('managed-checkout-required');
+    await preparePermissionState();
+    const current = live.status();
+    if (current.kind === 'unavailable') return unavailable('current-project-unverified');
+    const records =
+      candidateMechanisms?.has('seatbelt') === true ? qualifications : currentProjectQualifications;
+    const matches = records.filter(
+      ({ arch, kernel, version }) =>
+        arch === process.arch && kernel === release() && version === found.version,
+    );
+    if (matches.length === 0) return unavailable('current-project-qualification-pending');
+    const selected = await realpath(current.runtime ?? process.execPath).catch(() => undefined);
+    if (selected === undefined) return unavailable('current-project-runtime-required');
+    const versions = new Map<'22' | '24', string>();
+    for (const { nodeVersion } of matches) {
+      const major = nodeVersion?.split('.')[0];
+      if (
+        nodeVersion !== undefined &&
+        (major === '22' || major === '24') &&
+        (current.runtime !== undefined || nodeVersion === process.versions.node)
+      ) {
+        if (versions.has(major)) return unavailable('current-project-runtime-required');
+        versions.set(major, nodeVersion);
+      }
+    }
+    const [major] = versions.keys();
+    if (
+      major === undefined ||
+      basename(selected) !== 'node' ||
+      isProtectedPath(selected) ||
+      isWithinFsRoot(root, selected)
+    )
+      return unavailable('current-project-runtime-required');
+    if (current.kind !== 'granted' || current.revision === undefined)
+      return {
+        kind: 'unavailable',
+        reason: 'current-project-grant-required',
+        nodeTestMajor: major,
+      };
+    if (options.nodeTestOptIn !== true && candidateMechanisms === undefined)
+      return { kind: 'unavailable', reason: 'node-test-opt-in', nodeTestMajor: major };
+    if (options.hasExtraFilesystemRoots?.()) return unavailable('workspace-extra-roots');
+    if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
+    currentProfile = { executable: selected, versions, revision: current.revision };
+    backend = found;
+    return {
+      kind: 'active',
+      mechanism: 'seatbelt',
+      version: found.version,
+      nodeTestsOnly: true,
+      nodeTestMajor: major,
+      currentProjectNodeMajors: [...versions.keys()],
+      currentProject: true,
+    };
+  }
+
   async function inspect(deadline: number): Promise<ConfinementState> {
     const work = { deadline, native };
     const [root, home] = await Promise.all([realpath(options.workspace), realpath(configuredHome)]);
@@ -1983,6 +2141,8 @@ export function createSessionConfinement(
     workspace = { root, home };
     const found = await platformBackend(workspace, work);
     if (typeof found === 'string') return unavailable(found);
+    if (found.mechanism === 'seatbelt' && live !== undefined)
+      return inspectCurrentProject(found, root);
     if (
       found.mechanism === 'seatbelt' &&
       candidateMechanisms === undefined &&
@@ -2126,6 +2286,11 @@ export function createSessionConfinement(
   }
 
   function peek(): ConfinementState | undefined {
+    if (state?.kind === 'active' && state.currentProject === true) {
+      const current = live?.status();
+      if (current?.kind !== 'granted' || current.revision !== currentProfile?.revision)
+        return unavailable('current-project-grant-changed');
+    }
     return state?.kind === 'active' && failedBackends.has(state.mechanism)
       ? unavailable('start-failed')
       : state;
@@ -2170,11 +2335,23 @@ export function createSessionConfinement(
 
   return {
     detect,
-    ...(options.managedMacos === undefined ? {} : { typedGitRead: 'separate' as const }),
+    ...(options.managedMacos === undefined && live === undefined
+      ? {}
+      : { typedGitRead: 'separate' as const }),
+    ...(live === undefined
+      ? {}
+      : {
+          currentProject: live,
+          async requiresCurrentProjectConfinement() {
+            await preparePermissionState();
+            return live.requiresConfinement();
+          },
+        }),
     async commandAvailable(name, cwd) {
       const current = peek();
       if (current?.kind !== 'active') return false;
       if (current.mechanism === 'seatbelt') {
+        if (current.currentProject === true) return name === 'node';
         if (options.managedMacos === undefined) return true;
         const executable = name.includes('/') ? resolve(cwd, name) : await findOnPath(name);
         if (executable === undefined) return false;
@@ -2228,7 +2405,7 @@ export function createSessionConfinement(
           : undefined;
       if (
         (ready.nodeTestsOnly === true || nodeTests !== undefined) &&
-        (nodeTests === undefined || nodeTests !== ready.nodeTestExecution)
+        (nodeTests === undefined || !supportsNodeTestMajor(ready, nodeTests))
       )
         throw new ConfinementToolchainUnavailableError(
           'This profile supports explicit in-process Node tests.',
@@ -2255,6 +2432,52 @@ export function createSessionConfinement(
             ...extraNames.flatMap((name) => [name.normalize('NFC'), name.normalize('NFD')]),
           ]),
         ];
+        if (backend.mechanism === 'seatbelt' && ready.currentProject === true) {
+          const profile = currentProfile;
+          const version = nodeTests === undefined ? undefined : profile?.versions.get(nodeTests);
+          const current =
+            profile === undefined || version === undefined ? undefined : { ...profile, version };
+          if (
+            current === undefined ||
+            live === undefined ||
+            live.grant().revision !== current.revision
+          )
+            throw new ConfinementToolchainUnavailableError(
+              'The project grant changed before launch.',
+            );
+          if (managedBusy || currentVolumeOpening !== undefined)
+            throw new ConfinementToolchainUnavailableError(
+              'The private project view is already in use.',
+            );
+          if (currentVolume === undefined) {
+            const controller = new AbortController();
+            const stop = () => controller.abort();
+            signal?.addEventListener('abort', stop);
+            if (signal?.aborted) stop();
+            currentVolumeOpening = live.attach(native, controller.signal);
+            try {
+              currentVolume = await currentVolumeOpening;
+            } finally {
+              currentVolumeOpening = undefined;
+              signal?.removeEventListener('abort', stop);
+            }
+          }
+          if (closed || peek()?.kind !== 'active')
+            throw new ConfinementToolchainUnavailableError(
+              'The project grant changed before launch.',
+            );
+          return await prepareManagedLaunch(
+            backend,
+            workspace,
+            currentVolume.attachment,
+            command,
+            paths,
+            suffixes,
+            signal,
+            deadline,
+            current,
+          );
+        }
         if (backend.mechanism === 'seatbelt' && options.managedMacos !== undefined) {
           const prepared = await prepareManagedLaunch(
             backend,
@@ -2504,7 +2727,9 @@ export function createSessionConfinement(
         ...[...linuxPackages.values()].map(({ preparation }) => preparation),
       ]);
       if (managedBusy) throw new Error('The managed command view is still in use.');
+      await currentVolumeOpening?.catch(() => undefined);
       await discardManagedView();
+      await currentVolume?.close();
       const retained = await scratch?.catch(() => undefined);
       if (retained !== undefined) await removeScratch(retained.anchor, retained.anchorIdentity);
     },

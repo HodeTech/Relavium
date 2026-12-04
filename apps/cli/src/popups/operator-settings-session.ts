@@ -28,6 +28,7 @@ import {
   canEnableNodeTestConfinement,
   confinementDetail,
   qualifiedNodeTestCommand,
+  unavailableDetail,
 } from '../engine/tool-host/confinement/state.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { CliError } from '../process/cli-error.js';
@@ -39,6 +40,7 @@ import { clipLine } from '../render/tui/sheet-frame.js';
 import { displayWidth } from '../render/tui/viewport.js';
 import { CLI_VERSION } from '../version.js';
 
+import type { CurrentProjectConfinementStatus } from '../engine/tool-host/confinement/macos-current-project.js';
 import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
 import { INLINE_LIST_MAX_ROWS } from './geometry.js';
 import { currentProviderOf } from './models-popup.js';
@@ -152,6 +154,8 @@ export function openOperatorSettings(
   port: OperatorSettingsPort,
 ): PopupOpenResult {
   const { host, origin } = request;
+  const confinement = request.port.permissions?.confinement;
+  const projectConfinement = confinement?.currentProject;
   const atHome = request.port.surface === 'home';
   const sections = SETTINGS_SECTIONS.filter(({ id }) => atHome || !homeOnlySettingsSection(id));
   const target = reviewedPath(displayPath(port.target, displayRoots(undefined, port.home)));
@@ -239,6 +243,35 @@ export function openOperatorSettings(
       closeGivesWay: true,
     });
   }
+  const projectEntry = specs.length;
+  const projectConfirm = projectEntry + 1;
+  const projectReturn = modelsList ?? 0;
+  specs.push(
+    {
+      name: 'Node executable',
+      back: projectReturn,
+      content: report(['Paste the absolute path to an official signed Node executable.']),
+      filter: true,
+      textEntry: true,
+      deliberateEnter: true,
+      enter: 'review',
+    },
+    {
+      name: 'Confirm project setting',
+      back: projectReturn,
+      content: report([]),
+      holds: 'chord',
+      chordOnDemand: true,
+      chord: { verb: 'confirm' },
+    },
+  );
+  type ProjectSetting = {
+    readonly seen: Exclude<CurrentProjectConfinementStatus, { kind: 'unavailable' }>;
+    readonly granted: boolean;
+    readonly runtime: string | undefined;
+  };
+  let pendingProject: ProjectSetting | undefined;
+  let projectReview: readonly string[] = [];
   const maintenance = sectionSteps.get('maintenance')?.list;
   const restore = specs.length;
   const receipt = restore + 1;
@@ -301,7 +334,6 @@ export function openOperatorSettings(
     return undefined;
   };
 
-  const confinement = request.port.permissions?.confinement;
   const nodeTestConfinementAvailable = () => canEnableNodeTestConfinement(confinement?.peek());
   const nodeTestConfinementHint = () => {
     const command = qualifiedNodeTestCommand(confinement?.peek());
@@ -400,6 +432,45 @@ export function openOperatorSettings(
         enabled: false,
         reason: 'See /permissions for details.',
       });
+    const project = projectConfinement?.status();
+    if (project !== undefined) {
+      const state = request.port.permissions?.confinement?.peek();
+      const grantReady = project.kind === 'granted' || canEnableNodeTestConfinement(state);
+      rows.push({
+        id: 'project-confinement-grant',
+        label: 'Current project confinement',
+        detail: project.kind === 'granted' ? 'Access granted' : 'Access off',
+        enabled: project.kind !== 'unavailable' && grantReady,
+        ...(project.kind === 'unavailable'
+          ? { reason: 'The project settings could not be read.' }
+          : !grantReady
+            ? {
+                reason:
+                  state?.kind === 'unavailable'
+                    ? unavailableDetail(state)
+                    : 'Checking this macOS profile.',
+              }
+            : {}),
+        enterVerb: project.kind === 'granted' ? 'review withdrawal' : 'review access',
+      });
+      if (project.kind !== 'unavailable') {
+        rows.push({
+          id: 'project-confinement-node',
+          label: 'Node for confined tests',
+          detail:
+            project.runtime === undefined
+              ? 'Relavium’s Node'
+              : flowLine(reviewedPath(project.runtime)),
+          enterVerb: 'choose executable',
+        });
+        if (project.runtime !== undefined)
+          rows.push({
+            id: 'project-confinement-node-default',
+            label: 'Use Relavium’s Node for confined tests',
+            enterVerb: 'review',
+          });
+      }
+    }
     // The registry's own rows of this section (the reviewer's), after the hand-built ones.
     rows.push(
       ...OPERATOR_SETTINGS.filter((row) => row.section === 'models').map((row) => rowView(row)),
@@ -623,6 +694,71 @@ export function openOperatorSettings(
     port.assertMaintenanceAdmitting?.();
   };
 
+  const reviewProject = (context: PopupContext, setting: ProjectSetting): void => {
+    if (projectConfinement === undefined) return;
+    pendingProject = setting;
+    const grantChanged = (setting.seen.kind === 'granted') !== setting.granted;
+    const heading = grantChanged
+      ? setting.granted
+        ? 'Allow confined tests to read this project?'
+        : 'Withdraw this project’s confinement grant?'
+      : 'Save the Node executable for confined tests?';
+    projectReview = [
+      heading,
+      ...pathLines(projectConfinement.root),
+      ...(grantChanged
+        ? setting.granted
+          ? [
+              'Eligible Auto tests read a private copy of tracked edits and nonignored files. Future edits are included.',
+              'Protected paths and known secret files are excluded. Captured test output can reach the model provider, including anything sensitive the test prints.',
+              'Eligible commands stop if confinement cannot start. Other commands follow the Auto permissions policy.',
+            ]
+          : [
+              'New launches and pending writes under this grant stop. A running confined test or an entered checked write can finish.',
+            ]
+        : [
+            ...(setting.runtime === undefined
+              ? ['Use the Node executable that started Relavium.']
+              : pathLines(setting.runtime)),
+            'Relavium verifies the official signature and exact Node version at launch.',
+            'Node 22 uses --experimental-test-isolation=none. Node 24 uses --test-isolation=none. Both require node --test.',
+          ]),
+    ];
+    context.setContent(
+      projectConfirm,
+      { ...report(projectReview), page: true },
+      [],
+      'confirm details',
+    );
+    context.goToStep(projectConfirm);
+  };
+
+  const publishProject = (context: PopupContext, setting: ProjectSetting): void => {
+    if (projectConfinement === undefined) return;
+    context.setContent(projectConfirm, { kind: 'loading', what: 'Saving project setting' });
+    startPopupWork(
+      request.port.workOwner,
+      async () => {
+        assertAdmitting(context);
+        await projectConfinement.save(setting.seen, setting.granted, setting.runtime, () =>
+          assertAdmitting(context),
+        );
+        await confinement?.refresh?.();
+        if (context.signal.aborted) return;
+        read(context, 'Project confinement settings saved.');
+        context.goToStep(projectReturn);
+      },
+      () => {
+        if (context.signal.aborted) return;
+        read(
+          context,
+          'The change could not be confirmed. Review the project setting and try again.',
+        );
+        context.goToStep(projectReturn);
+      },
+    );
+  };
+
   const openRestore = (context: PopupContext): void => {
     if (maintenance === undefined || loaded === undefined || process.platform === 'win32') return;
     const showPreview = () => {
@@ -789,7 +925,7 @@ export function openOperatorSettings(
         )
           throw new CliError(
             'invalid_invocation',
-            'The managed macOS Node profile is unavailable. See /doctor.',
+            'A verified macOS Node profile is required. See /doctor.',
           );
       });
       result =
@@ -811,7 +947,7 @@ export function openOperatorSettings(
       value === true &&
       !nodeTestConfinementAvailable()
     ) {
-      fail(context, current, 'The managed macOS Node profile is unavailable. See /doctor.');
+      fail(context, current, 'A verified macOS Node profile is required. See /doctor.');
       return;
     }
     let prepared: PreparedOperatorSetting;
@@ -953,7 +1089,34 @@ export function openOperatorSettings(
     {
       enter: (context, selected, entry) => {
         const step = context.stepIndex();
-        if (pendingRestore !== undefined && step === restore) {
+        if (step === projectEntry && entry !== undefined) {
+          const seen = projectConfinement?.status();
+          const runtime = entry.trim();
+          if (projectConfinement === undefined || seen === undefined || seen.kind === 'unavailable')
+            return;
+          try {
+            if (/[\p{Cc}]/u.test(runtime)) throw new Error('Invalid runtime path');
+            reviewProject(context, {
+              seen,
+              granted: seen.kind === 'granted',
+              runtime: projectConfinement.resolveRuntime(runtime),
+            });
+          } catch {
+            context.notify('Choose the absolute path to a Node executable outside this project.');
+          }
+        } else if (step === projectConfirm && pendingProject !== undefined) {
+          if (!context.reportRead()) {
+            context.notify('Read the full project scope before confirming.');
+            return;
+          }
+          context.setContent(
+            projectConfirm,
+            report([projectReview[0] ?? 'Confirm project setting.']),
+            [],
+            false,
+          );
+          context.armReviewedChord();
+        } else if (pendingRestore !== undefined && step === restore) {
           if (!context.reportRead()) {
             context.notify('Scroll through every change before confirming.');
             return;
@@ -996,7 +1159,11 @@ export function openOperatorSettings(
         else if (step === 1) {
           const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === selected?.id);
           if (row !== undefined) openSection(context, row.section, settingId(row));
-          else if (selected?.id.startsWith('link:') === true || selected?.id === AUTO_RISKS_ROW_ID)
+          else if (
+            selected?.id.startsWith('link:') === true ||
+            selected?.id.startsWith('project-confinement-') === true ||
+            selected?.id === AUTO_RISKS_ROW_ID
+          )
             openSection(context, 'models', selected.id);
           else if (selected?.id === 'install' || selected?.id === 'maintenance')
             openSection(context, selected.id);
@@ -1021,6 +1188,26 @@ export function openOperatorSettings(
             void request.openDoctor().catch(() => {
               request.port.announce('Diagnostics could not open.');
             });
+            return;
+          }
+          if (selected?.id.startsWith('project-confinement-') === true) {
+            const seen = projectConfinement?.status();
+            if (seen === undefined || seen.kind === 'unavailable') return;
+            if (selected.id === 'project-confinement-node') {
+              context.goToStep(projectEntry);
+            } else if (selected.id === 'project-confinement-node-default') {
+              reviewProject(context, {
+                seen,
+                granted: seen.kind === 'granted',
+                runtime: undefined,
+              });
+            } else if (seen.kind === 'granted' || nodeTestConfinementAvailable()) {
+              reviewProject(context, {
+                seen,
+                granted: seen.kind !== 'granted',
+                runtime: seen.runtime,
+              });
+            }
             return;
           }
           const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === selected?.id);
@@ -1086,6 +1273,12 @@ export function openOperatorSettings(
         }
       },
       chord: (context) => {
+        if (context.stepIndex() === projectConfirm) {
+          const setting = pendingProject;
+          pendingProject = undefined;
+          if (setting !== undefined) publishProject(context, setting);
+          return;
+        }
         if (context.stepIndex() === restore) {
           publishRestore(context);
           return;
@@ -1096,6 +1289,7 @@ export function openOperatorSettings(
           publish(context, save.draft, save.prepared, save.value);
       },
       stepChanged: (context, from) => {
+        if (from === projectConfirm) pendingProject = undefined;
         if (from === restore) {
           restorePreparation = undefined;
           pendingRestore = undefined;

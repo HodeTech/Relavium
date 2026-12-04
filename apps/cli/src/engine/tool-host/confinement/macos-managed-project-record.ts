@@ -168,6 +168,7 @@ const attachmentRecord = z
 const enrollmentOrigin = origin.extend({ mount: mountRoute });
 const enrollmentApproval = enrollmentOrigin.omit({ volumeUuid: true, imageIdentity: true }).extend({
   sourceIdentity: identity,
+  privateVolumeOnly: z.literal(true).optional(),
   imageSizeMiB: z.number().int().min(128).max(2048),
 });
 const approvalRecord = enrollmentApproval.extend({
@@ -445,6 +446,7 @@ export async function withMacosManagedProjectOutcome<T>(
   name: string,
   create: boolean,
   use: (record: MacosManagedProjectRecord) => Promise<T>,
+  purpose: 'checkout' | 'current-project' = 'checkout',
 ): Promise<MacosManagedProjectOutcome<T> | undefined> {
   if (process.platform !== 'darwin') return undefined;
   if (!projectName.safeParse(name).success) throw refused();
@@ -455,7 +457,11 @@ export async function withMacosManagedProjectOutcome<T>(
   const flushDirectory = (fd: number, path: string): void => check(fd, path, true);
   const state = instructionStateDirectory(canonicalHome, create, undefined, true, verifyDirectory);
   if (state === undefined) return undefined;
-  const records = instructionStateChild(state, PROJECTS_DIRECTORY, create);
+  const records = instructionStateChild(
+    state,
+    purpose === 'current-project' ? 'confinement-projects' : PROJECTS_DIRECTORY,
+    create,
+  );
   if (records === undefined) return undefined;
   syncStateDirectory(records, verifyDirectory);
   const project = instructionStateChild(records, name, create);
@@ -532,6 +538,7 @@ export async function withMacosManagedProjectOutcome<T>(
           mount: parsed.mount,
           sourceIdentity: parsed.sourceIdentity,
           imageSizeMiB: parsed.imageSizeMiB,
+          ...(parsed.privateVolumeOnly === true ? { privateVolumeOnly: true } : {}),
         });
       } catch {
         throw refused();

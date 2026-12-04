@@ -83,6 +83,8 @@ export interface PopupStep {
   readonly filter?: boolean | undefined;
   /** A bounded integer entry uses the text line and discards its draft on Esc. */
   readonly integerEntry?: true | undefined;
+  /** A bounded text entry uses the text line and discards its draft on Esc. */
+  readonly textEntry?: true | undefined;
   /** A deliberate selection may write. Ignore Enter repeated through step transitions. */
   readonly deliberateEnter?: true | undefined;
   /** The row a list step opens on: the CURRENT value, so a bare `Enter` changes nothing (§3). Absent ⇒ the first row that can act. */
@@ -905,7 +907,12 @@ function adjustEntry(
  * step (§3). A disarmed line steps back the same way, answered by nothing.
  */
 function foldBack(frame: PopupFrame, state: PopupStepState, leaving: boolean): PopupFold {
-  if (leaving && state.filter.length > 0 && currentStep(frame).spec.integerEntry !== true)
+  if (
+    leaving &&
+    state.filter.length > 0 &&
+    currentStep(frame).spec.integerEntry !== true &&
+    currentStep(frame).spec.textEntry !== true
+  )
     return edited(frame, state, '');
   const back = backOf(frame.spec, frame.stepIndex);
   return back >= 0 ? { kind: 'frame', frame: { ...frame, stepIndex: back } } : { kind: 'close' };
@@ -985,7 +992,9 @@ export function foldPopupAction(
         state,
         spec.integerEntry === true && (text.length > 32 || /[^0-9]/u.test(text))
           ? 'Invalid input'
-          : text,
+          : spec.textEntry === true
+            ? text.slice(0, 4096)
+            : text,
       );
     }
     case 'backspace':
@@ -1102,11 +1111,15 @@ export function popupLegend(
   };
   // Where `Esc` does not close, `Ctrl+C` is named as the key that does, and `Esc` is still the way back the legend ends with: a step (ADR-0145
   // §2). With a filter typed `Esc` clears it first; otherwise it goes back.
-  const filtered = state.filter.length > 0 && spec.integerEntry !== true;
+  const filtered = state.filter.length > 0 && spec.integerEntry !== true && spec.textEntry !== true;
   if (filtered || back) {
     const exit = exitKey.step(
       POPUP_KEYS.leave,
-      spec.integerEntry === true ? 'discard' : filtered ? 'clear the filter' : 'back',
+      spec.integerEntry === true || spec.textEntry === true
+        ? 'discard'
+        : filtered
+          ? 'clear the filter'
+          : 'back',
     );
     const close: LegendItem = { keys: POPUP_KEYS.closeAll, verb: 'close' };
     const holds = displayWidth(legend([...items, close], exit)) <= width();

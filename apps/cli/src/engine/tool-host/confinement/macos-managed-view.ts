@@ -19,7 +19,7 @@ import { namesInstructionPath } from '../../../instructions/write-floor.js';
 import { throwIfAborted } from '../errors.js';
 import { isProtectedPath, isSensitiveReadPath, type NodeFsCapability } from '../fs.js';
 import { isWithinFsRoot } from '../fs-policy.js';
-import type { MacosManagedAdmission } from '../fs-native-metadata.js';
+import type { MacosManagedAdmission, MacosManagedAdmissionRequest } from '../fs-native-metadata.js';
 import { nativeWriteFailureFacts } from '../fs-native-write.js';
 import {
   macosAttachmentIdentity,
@@ -180,16 +180,23 @@ export async function prepareMacosManagedView(options: {
   readonly publishWith: Pick<NodeFsCapability, 'prepareManagedWrite'>;
   readonly signal?: AbortSignal;
   readonly deadline: number;
+  readonly liveProject?: {
+    readonly input: NonNullable<MacosManagedAdmissionRequest['liveProject']>;
+    readonly verifyInventory: (signal?: AbortSignalLike) => Promise<void>;
+    readonly checkGrant: () => void;
+    readonly enterWrite: (execute: () => Promise<void>) => Promise<void>;
+  };
 }): Promise<MacosManagedView> {
   const { attachment, checkout, inspector, signal } = options;
   signal?.throwIfAborted();
-  if (checkout !== join(attachment.mountPath, 'checkout')) throw refused();
+  const mountedCheckout = join(attachment.mountPath, 'checkout');
+  if (options.liveProject === undefined && checkout !== mountedCheckout) throw refused();
   const mount = await lstat(attachment.mountPath, { bigint: true });
   if (macosAttachmentIdentity(mount) !== attachment.mountIdentity) throw refused();
   const source = await lstat(checkout, { bigint: true });
   if (
     !source.isDirectory() ||
-    source.dev !== mount.dev ||
+    (options.liveProject === undefined ? source.dev !== mount.dev : source.dev === mount.dev) ||
     source.uid !== BigInt(process.geteuid?.() ?? -1)
   )
     throw refused();
@@ -245,7 +252,7 @@ export async function prepareMacosManagedView(options: {
     await commandCustody?.release();
   };
   try {
-    if (owner.dev !== source.dev || owner.uid !== source.uid || !owner.isDirectory())
+    if (owner.dev !== mount.dev || owner.uid !== source.uid || !owner.isDirectory())
       throw refused();
     await mkdir(path, { mode: 0o700 });
     await mkdir(scratch, { mode: 0o700 });
@@ -261,33 +268,36 @@ export async function prepareMacosManagedView(options: {
     });
     await commandCustody?.confirm();
     claimConfirmed = commandCustody !== undefined;
-    const before = await inventory(checkout, source, signal);
-    const directories: { readonly path: string; readonly mode: number }[] = [];
-    for (const [name, entry] of before) {
-      signal?.throwIfAborted();
-      const target = join(path, name);
-      const mode = Number(entry.info.mode & 0o777n);
-      if (entry.contents === undefined) {
-        await mkdir(target, { mode: 0o700 });
-        directories.push({ path: target, mode });
-      } else {
-        await writeFile(target, entry.contents, { flag: 'wx', mode });
-        await chmod(target, mode);
+    if (options.liveProject === undefined) {
+      const before = await inventory(checkout, source, signal);
+      const directories: { readonly path: string; readonly mode: number }[] = [];
+      for (const [name, entry] of before) {
+        signal?.throwIfAborted();
+        const target = join(path, name);
+        const mode = Number(entry.info.mode & 0o777n);
+        if (entry.contents === undefined) {
+          await mkdir(target, { mode: 0o700 });
+          directories.push({ path: target, mode });
+        } else {
+          await writeFile(target, entry.contents, { flag: 'wx', mode });
+          await chmod(target, mode);
+        }
       }
-    }
-    for (const directory of directories.reverse()) {
-      signal?.throwIfAborted();
-      if ((directory.mode & 0o700) !== 0o700)
-        restrictedDirectories.unshift({
-          path: directory.path,
-          info: await lstat(directory.path, { bigint: true }),
-        });
-      await chmod(directory.path, directory.mode);
+      for (const directory of directories.reverse()) {
+        signal?.throwIfAborted();
+        if ((directory.mode & 0o700) !== 0o700)
+          restrictedDirectories.unshift({
+            path: directory.path,
+            info: await lstat(directory.path, { bigint: true }),
+          });
+        await chmod(directory.path, directory.mode);
+      }
     }
     const held = await openVerifiedMacosManagedAdmission(
       attachment,
       {
-        checkout: relative(attachment.mountPath, checkout),
+        checkout: relative(attachment.mountPath, mountedCheckout),
+        ...(options.liveProject === undefined ? {} : { liveProject: options.liveProject.input }),
         view: relative(attachment.mountPath, path),
         protected: options.protected,
       },
@@ -312,6 +322,7 @@ export async function prepareMacosManagedView(options: {
       },
       releaseLaunch: () => held.releaseLaunch(),
       async verify(deadline) {
+        await options.liveProject?.verifyInventory(signal);
         if (!(await held.recheckInputs('source-and-view', deadline))) throw refused();
         await binding(anchor, owner);
       },
@@ -320,6 +331,9 @@ export async function prepareMacosManagedView(options: {
       },
       async publish(writable, deadline, cancellation, recordWrite) {
         throwIfAborted(cancellation, 'The macOS publication was cancelled.');
+        // Read-only results are still reported as results of the captured view.
+        await options.liveProject?.verifyInventory(cancellation);
+        options.liveProject?.checkGrant();
         const plan = await held.readOutputs(deadline, cancellation);
         for (const { path: name } of plan) {
           throwIfAborted(cancellation, 'The macOS publication was cancelled.');
@@ -353,6 +367,7 @@ export async function prepareMacosManagedView(options: {
             const write = await options.publishWith.prepareManagedWrite(candidate, cancellation);
             writes.push(write);
           }
+          await options.liveProject?.verifyInventory(cancellation);
           const latest = await held.readOutputs(deadline, cancellation);
           if (
             latest.length !== plan.length ||
@@ -373,8 +388,12 @@ export async function prepareMacosManagedView(options: {
           for (const write of writes) {
             throwIfAborted(cancellation, 'The macOS publication was cancelled.');
             await recordWrite?.(confirmed, true);
-            pending = true;
-            await write.execute(cancellation);
+            const execute = async () => {
+              pending = true;
+              await write.execute(cancellation);
+            };
+            if (options.liveProject === undefined) await execute();
+            else await options.liveProject.enterWrite(execute);
             confirmed += 1;
             pending = false;
             await recordWrite?.(confirmed, false);

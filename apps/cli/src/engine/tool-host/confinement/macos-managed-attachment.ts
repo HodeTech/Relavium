@@ -1109,45 +1109,44 @@ async function attachManagedImage(
           );
         } else {
           const operation = receipt.operation.replaceAll('-', '');
-          const prepared = await withMacosProvisioningGit(
-            native,
-            record.directory,
-            mountPath,
-            work,
-            async (git, gitIdentity) => {
-              checkoutStarted = true;
-              await save('mounted', async () => {
-                work.throwIfAborted();
-                await verifyMountedAttachment();
-              });
-              if (work.aborted) {
-                // The native call has not been entered. Record that fact before detaching.
-                checkoutStarted = undefined;
-                await save('mounted', verifyMountedAttachment);
-                work.throwIfAborted();
-              }
-              const proof = await nativeTeardown.prepareCheckout(
-                {
-                  source: saved.source,
-                  revision: saved.revision,
-                  operation,
-                  git,
-                  gitIdentity,
-                  ...(saved.approval === undefined
-                    ? {}
-                    : {
-                        sourceIdentity: saved.approval.sourceIdentity,
-                        imageSizeMib: saved.approval.imageSizeMiB,
-                      }),
-                },
-                work,
-              );
-              checkoutPreparedIdentity = proof.identity;
-              checkoutPreparation = { operation, digest: proof.digest };
+          const prepare = async (git: string, gitIdentity: string) => {
+            checkoutStarted = true;
+            await save('mounted', async () => {
+              work.throwIfAborted();
+              await verifyMountedAttachment();
+            });
+            if (work.aborted) {
+              // The native call has not been entered. Record that fact before detaching.
+              checkoutStarted = undefined;
               await save('mounted', verifyMountedAttachment);
-              return proof;
-            },
-          );
+              work.throwIfAborted();
+            }
+            const proof = await nativeTeardown.prepareCheckout(
+              {
+                source: saved.source,
+                revision: saved.revision,
+                operation,
+                git,
+                gitIdentity,
+                ...(saved.approval?.privateVolumeOnly === true ? { privateVolumeOnly: true } : {}),
+                ...(saved.approval === undefined
+                  ? {}
+                  : {
+                      sourceIdentity: saved.approval.sourceIdentity,
+                      imageSizeMib: saved.approval.imageSizeMiB,
+                    }),
+              },
+              work,
+            );
+            checkoutPreparedIdentity = proof.identity;
+            checkoutPreparation = { operation, digest: proof.digest };
+            await save('mounted', verifyMountedAttachment);
+            return proof;
+          };
+          const prepared =
+            saved.approval?.privateVolumeOnly === true
+              ? await prepare('', '')
+              : await withMacosProvisioningGit(native, record.directory, mountPath, work, prepare);
           published = await nativeTeardown.publishCheckout(prepared, work);
         }
         if (published !== checkoutPreparedIdentity) throw refused();
@@ -1235,6 +1234,7 @@ export async function openVerifiedMacosManagedAdmission(
     readonly view: string;
     readonly protected: readonly string[];
     readonly recovery?: MacosManagedAdmissionRequest['recovery'];
+    readonly liveProject?: MacosManagedAdmissionRequest['liveProject'];
   },
   inspector: MacosAttachmentInspector,
   signal?: AbortSignal,
@@ -1282,6 +1282,7 @@ export async function openVerifiedMacosManagedAdmission(
       checkout,
       view,
       protectedPaths,
+      ...(paths.liveProject === undefined ? {} : { liveProject: paths.liveProject }),
       ...(paths.recovery === undefined ? {} : { recovery: paths.recovery }),
     });
     native = acquired === undefined ? undefined : withAttachmentCustody(acquired, verifyRoute);

@@ -64,6 +64,17 @@ one Node process. The signed Node version and macOS build must match a
 `/mode`, `/permissions`, and `/doctor` show confinement status.
 [Supported scope](command-permissions.md#confinement-in-auto)
 
+For a normal macOS project, **Models & permissions** shows **Current project
+confinement** and **Node for confined tests**. The project grant is separate
+from the global switch and Auto risk acceptance. The Node row can select the
+absolute path of an official signed executable. Use **Relavium’s Node** to
+restore the default. The project grant opens a review of the exact project
+and what tests can read and send as output. After reading the scope, press
+`Enter` and confirm with `Ctrl+Y`. Use the same row to withdraw a grant.
+The grant takes effect across open chats. The current-project row waits for
+qualification on its own macOS profile.
+[Current-project confinement](command-permissions.md#current-project-confinement)
+
 ## Installation and maintenance
 
 `This install` shows the running version first. A bundled CLI reports its package version,

@@ -16,6 +16,8 @@
   - [ADR-0158](0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) was rewritten in place to match while it was Proposed and is accepted with this ADR.
 - **Related**: [ADR-0124](0124-inspect-retained-run-effects-before-file-preparation.md), [ADR-0129](0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md), [ADR-0132](0132-the-model-can-ask-the-user-a-structured-question.md), [ADR-0138](0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md), [ADR-0151](0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md), [ADR-0156](0156-commands-run-confined-by-the-operating-system-where-it-can.md), [ADR-0168](0168-mvp-5-closes-confinement-with-platforms-unavailable.md), [ADR-0171](0171-agent-turn-limits-are-opt-in.md), [ADR-0172](0172-settings-edits-operator-preferences-one-row-at-a-time.md), [command-permissions.md](../reference/cli/command-permissions.md#auto-acts-on-its-own--mvp-5-unit-9), [chat-session.md](../reference/cli/chat-session.md), [config-spec.md](../reference/contracts/config-spec.md), [product-constraints.md](../product-constraints.md)
 
+> Amended 2026-12-04 by [ADR-0185](0185-confine-eligible-commands-from-the-current-project.md). The current-project route stops an eligible call if its grant or confinement check fails.
+
 ## Context
 
 `auto` is the mode a person picks to hand the agent a task and let it finish. Today it asks about

@@ -20,6 +20,7 @@ import {
   MacosEnrollmentUnconfirmed,
   type MacosEnrollmentApproval,
   type MacosManagedEnrollment,
+  type MacosManagedProjectRecord,
   withMacosManagedProjectOutcome,
 } from './macos-managed-project-record.js';
 
@@ -46,6 +47,7 @@ export async function prepareMacosManagedEnrollment(input: {
   readonly revision: string;
   readonly mount: string;
   readonly imageSizeMiB: number;
+  readonly privateVolumeOnly?: true;
 }): Promise<MacosEnrollmentApproval> {
   if (process.platform !== 'darwin') throw unavailable('Managed enrollment requires macOS.');
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(input.revision))
@@ -99,6 +101,7 @@ export async function prepareMacosManagedEnrollment(input: {
     revision: input.revision,
     sourceIdentity: macosAttachmentIdentity(sourceStat),
     imageSizeMiB: input.imageSizeMiB,
+    ...(input.privateVolumeOnly === true ? { privateVolumeOnly: true } : {}),
     mount: Object.freeze({
       path: mount,
       parentIdentity: macosAttachmentIdentity(parent),
@@ -116,17 +119,25 @@ export async function provisionMacosManagedCheckout(input: {
   readonly signal: AbortSignal;
 }): Promise<MacosManagedEnrollment> {
   const { home, name, approval, native, signal } = input;
+  const purpose = approval.privateVolumeOnly === true ? 'current-project' : 'checkout';
   signal.throwIfAborted();
   if (
     resolve(approval.source) !== approval.source ||
     resolve(approval.mount.path) !== approval.mount.path
   )
     throw unavailable('The approved checkout paths could not be verified.');
-  const result = await withMacosManagedProjectOutcome(home, name, true, async (record) => {
+  const provision = async (record: MacosManagedProjectRecord) => {
     if (record.supportsCheckout !== true || record.openMountRoute === undefined)
       throw unavailable('This macOS installation cannot prepare a managed checkout.');
-    if ((await record.read()) !== undefined)
-      throw unavailable('A managed checkout already uses this name.');
+    const enrolled = await record.read();
+    if (
+      purpose === 'current-project' &&
+      enrolled?.source === approval.source &&
+      enrolled.revision === approval.revision &&
+      enrolled.mount?.path === approval.mount.path
+    )
+      return enrolled;
+    if (enrolled !== undefined) throw unavailable('A managed checkout already uses this name.');
     const previous = await record.readApproval();
     if (previous === undefined) {
       signal.throwIfAborted();
@@ -138,6 +149,7 @@ export async function provisionMacosManagedCheckout(input: {
         revision: approval.revision,
         mount: approval.mount,
         sourceIdentity: approval.sourceIdentity,
+        ...(approval.privateVolumeOnly === true ? { privateVolumeOnly: true } : {}),
         imageSizeMiB: approval.imageSizeMiB,
       })
     ) {
@@ -236,7 +248,8 @@ export async function provisionMacosManagedCheckout(input: {
     const mounted = await attachProvisioningMacosProject(record, native, signal);
     await mounted.close();
     return record.finishProvisioning();
-  });
+  };
+  const result = await withMacosManagedProjectOutcome(home, name, true, provision, purpose);
   if (result === undefined)
     throw unavailable('Managed enrollment is unavailable on this installation.');
   if (!result.attachmentReleased) throw new MacosAttachmentReceiptUnconfirmed();
@@ -251,12 +264,13 @@ export async function withMacosManagedCheckout<T>(
     readonly name: string;
     readonly native: NativeProcessController;
     readonly signal: AbortSignal;
+    readonly purpose?: 'current-project';
   },
   use: (cwd: string, attachment: OwnedMacosAttachment) => Promise<T>,
 ): Promise<({ readonly value: T } | { readonly error: unknown }) & { readonly released: boolean }> {
   const { home, name, native, signal } = input;
   signal.throwIfAborted();
-  const result = await withMacosManagedProjectOutcome(home, name, false, async (record) => {
+  const useCheckout = async (record: MacosManagedProjectRecord) => {
     const saved = await record.read();
     if (saved?.mount === undefined || saved.checkoutIdentity === undefined)
       throw unavailable('This name has no verified managed checkout.');
@@ -273,7 +287,14 @@ export async function withMacosManagedCheckout<T>(
       () => false,
     );
     return { ...chat, released };
-  });
+  };
+  const result = await withMacosManagedProjectOutcome(
+    home,
+    name,
+    false,
+    useCheckout,
+    input.purpose,
+  );
   if (result === undefined)
     throw unavailable('No enrolled managed checkout is available with this name.');
   return {

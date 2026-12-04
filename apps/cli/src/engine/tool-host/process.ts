@@ -370,7 +370,7 @@ export function createNodeProcessCapability(
             if (disposition?.kind !== 'require') {
               if (disposition === undefined && confinement?.peek()?.kind === 'active')
                 throw new ToolPreparationError('confinement_start_failed');
-              return runChild(opts);
+              return runChild({ ...opts, beforeSpawn: disposition?.beforeRelease });
             }
             if (confinement === undefined)
               throw new ToolPreparationError('confinement_start_failed');
@@ -617,10 +617,22 @@ async function settleManagedCommand(
     }
   };
   try {
-    capture = await captured.catch((cause: unknown) => {
-      failure = { cause };
-      return undefined;
-    });
+    capture = await captured
+      .then((value) =>
+        launch.currentProjectSnapshot === true
+          ? {
+              ...value,
+              result: {
+                ...value.result,
+                stdout: 'Result from a private snapshot of the project.\n' + value.result.stdout,
+              },
+            }
+          : value,
+      )
+      .catch((cause: unknown) => {
+        failure = { cause };
+        return undefined;
+      });
     launchRetired = await confirmNativeGroupAbsent(groupIsAbsent, deadline);
     if (!launchRetired) launch.holdUnconfirmedWork?.();
     if (capture !== undefined)
@@ -880,35 +892,43 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
   const captured = new Promise<CapturedProcessResult>((resolvePromise, reject) => {
     let child: ChildProcess;
     try {
-      child = spawn(launch.executable, launch.args, {
-        cwd: launch.cwd,
-        env: launch.env,
-        ...(mechanism === undefined
-          ? {}
-          : {
-              stdio: [
-                'pipe',
-                'pipe',
-                'pipe',
-                'pipe',
-                ...(preparedLaunch?.verifiesRuntimeBeforeExec === true ? (['pipe'] as const) : []),
-                ...(preparedLaunch?.verifyManagedWorkload === undefined
-                  ? []
-                  : (['pipe', 'pipe'] as const)),
-                ...(preparedLaunch?.runtimeFds ?? []),
-              ],
-            }),
-        shell: false, // SECURITY: no shell — no metacharacter/quoting injection (the command was authorized by the engine: the allowlist or the person)
-        windowsHide: true,
-        // POSIX: make the child a process-group leader so a timeout/abort can SIGKILL the WHOLE group (the
-        // child AND any grandchildren it forked) — a single-pid kill would leak a forking subprocess. Not
-        // unref'd: we await actual close. Windows instead admits the verified taskkill facility first.
-        detached: process.platform !== 'win32',
-      });
+      const launchChild = () =>
+        spawn(launch.executable, launch.args, {
+          cwd: launch.cwd,
+          env: launch.env,
+          ...(mechanism === undefined
+            ? {}
+            : {
+                stdio: [
+                  'pipe',
+                  'pipe',
+                  'pipe',
+                  'pipe',
+                  ...(preparedLaunch?.verifiesRuntimeBeforeExec === true
+                    ? (['pipe'] as const)
+                    : []),
+                  ...(preparedLaunch?.verifyManagedWorkload === undefined
+                    ? []
+                    : (['pipe', 'pipe'] as const)),
+                  ...(preparedLaunch?.runtimeFds ?? []),
+                ],
+              }),
+          shell: false, // SECURITY: no shell — no metacharacter/quoting injection (the command was authorized by the engine: the allowlist or the person)
+          windowsHide: true,
+          // POSIX: make the child a process-group leader so a timeout/abort can SIGKILL the WHOLE group (the
+          // child AND any grandchildren it forked) — a single-pid kill would leak a forking subprocess. Not
+          // unref'd: we await actual close. Windows instead admits the verified taskkill facility first.
+          detached: process.platform !== 'win32',
+        });
+      child =
+        preparedLaunch?.enterCurrentProject === undefined
+          ? launchChild()
+          : preparedLaunch.enterCurrentProject(launchChild);
     } catch (cause) {
       native.abandon();
       if (opts.confinement !== undefined) {
-        opts.confinement.startFailed();
+        if (!(cause instanceof ConfinementToolchainUnavailableError))
+          opts.confinement.startFailed();
         reject(new ToolPreparationError('confinement_start_failed'));
       } else if (opts.toolchainRelease === true) {
         reject(new ToolPreparationError('confinement_release_preparation_failed', { cause }));

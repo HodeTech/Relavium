@@ -193,6 +193,55 @@ describe('operator Settings', () => {
     expect(available.stored()?.preferences?.node_test_confinement).toBe(true);
   });
 
+  it('shows the project grant scope and requires a separate confirmation', async () => {
+    const state = {
+      kind: 'unavailable',
+      reason: 'current-project-grant-required',
+      nodeTestMajor: '22',
+    } as const;
+    const save = vi.fn(() => Promise.resolve());
+    const available = rig('models', {
+      surface: 'standalone-chat',
+      permissions: {
+        port: {
+          surface: 'chat',
+          load: () => ({ session: [] }),
+          withdraw: () => ({ tone: 'note', text: 'No approval.' }),
+        },
+        confinement: {
+          peek: () => state,
+          detect: () => Promise.resolve(state),
+          currentProject: {
+            root: cwd,
+            status: () => ({ kind: 'off' }),
+            requiresConfinement: () => false,
+            resolveRuntime: (path) => path,
+            save,
+          },
+        },
+      },
+    });
+    for (let index = 0; index < 20; index += 1) {
+      const selected = available.step().state;
+      if (visibleRows(selected)[selected.selected]?.label === 'Current project confinement') break;
+      available.key('', DOWN);
+    }
+    available.key('', ENTER);
+    expect(available.lines().join(' ')).toContain(
+      'Captured test output can reach the model provider',
+    );
+    expect(available.lines().join(' ')).toContain(
+      'Eligible commands stop if confinement cannot start.',
+    );
+    available.answer();
+    expect(save).not.toHaveBeenCalled();
+    available.key('', ENTER);
+    available.answer();
+    await vi.waitFor(() =>
+      expect(save).toHaveBeenCalledWith({ kind: 'off' }, true, undefined, expect.any(Function)),
+    );
+  });
+
   it('opens and discards a number without a write, then saves and removes the operator limit', () => {
     const test = rig('limits');
     expect(test.rows().all[0]).toBe('Session turns Off');

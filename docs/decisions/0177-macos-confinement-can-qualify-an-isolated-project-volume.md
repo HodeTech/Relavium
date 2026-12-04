@@ -5,6 +5,8 @@
 - **Amends**: [ADR-0176](0176-macos-confinement-requires-a-verified-workspace-view.md) filesystem admission for dedicated project volumes
 - **Related**: [ADR-0125](0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md), [ADR-0156](0156-commands-run-confined-by-the-operating-system-where-it-can.md), [ADR-0167](0167-macos-confinement-verifies-developer-tool-targets.md), [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), [ADR-0175](0175-automatic-confinement-is-qualified-by-macos-profile.md), [Unit 8 platform gates](../roadmap/phases/mvp-5/unit-8-os-confinement.md#31-phase-0--the-spike)
 
+> Amended 2026-12-04 by [ADR-0185](0185-confine-eligible-commands-from-the-current-project.md). The current-project route admits separately verified live inputs under a project grant.
+
 ## Context
 
 ADR-0176's APFS identity route reached a no-go on the local ARM64

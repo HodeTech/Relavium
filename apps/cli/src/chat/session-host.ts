@@ -686,10 +686,10 @@ function buildSessionRuntime(
           operatorConfigPath: opts.operatorConfigPath,
           preference: opts.chat.confinement,
           nodeTestOptIn: opts.chat.nodeTestConfinement,
+          currentProject: true,
+          managedFs: confinedFs,
           nativeProcesses: opts.nativeProcesses,
-          ...(opts.managedMacos === undefined
-            ? {}
-            : { managedMacos: opts.managedMacos, managedFs: confinedFs }),
+          ...(opts.managedMacos === undefined ? {} : { managedMacos: opts.managedMacos }),
           hasExtraFilesystemRoots: () => fsPolicyHasExternalRoots(opts.fsPolicy),
           linuxFs: confinedFs,
           extraInstructionPaths,

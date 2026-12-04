@@ -19,6 +19,7 @@ const FILE_FLAGS: libc::c_int =
 
 #[napi(object)]
 pub struct CheckoutRequest {
+    pub private_volume_only: Option<bool>,
     pub source: String,
     pub source_identity: Option<String>,
     pub revision: String,
@@ -645,6 +646,32 @@ pub(super) fn prepare(
             return Err(refused());
         }
     }
+    let make_stage = || -> Result<Stage> {
+        let name = stage_name(&request.operation)?;
+        if named_stat(root, c"checkout")?.is_some()
+            || unsafe { libc::mkdirat(root.as_raw_fd(), name.as_ptr(), 0o700) } != 0
+        {
+            return Err(refused());
+        }
+        let directory = open_at(root, &name, DIR_FLAGS)?;
+        let binding = Binding::new(&ordinary(&directory, &volume, owner, true)?);
+        Ok(Stage {
+            name,
+            directory,
+            binding,
+            volume: volume.clone(),
+        })
+    };
+    if request.private_volume_only == Some(true) {
+        source.graph.recheck(deadline)?;
+        let stage = make_stage()?;
+        let proof = CheckoutPreparation {
+            identity: stage.identity(),
+            digest: stage.inspect(deadline, cancelled, true)?,
+        };
+        verify_mount()?;
+        return Ok((stage, proof));
+    }
     let metadata = open_at(&source_root.file, c".git", DIR_FLAGS)?;
     ordinary(&metadata, &source_root.filesystem, owner, true)?;
     let objects = open_at(&metadata, c"objects", DIR_FLAGS)?;
@@ -677,20 +704,7 @@ pub(super) fn prepare(
     }
     let signed_git = checkout_process::SigningIdentity::read(&git_name)?;
     check_work(deadline, cancelled)?;
-    let name = stage_name(&request.operation)?;
-    if named_stat(root, c"checkout")?.is_some()
-        || unsafe { libc::mkdirat(root.as_raw_fd(), name.as_ptr(), 0o700) } != 0
-    {
-        return Err(refused());
-    }
-    let directory = open_at(root, &name, DIR_FLAGS)?;
-    let binding = Binding::new(&ordinary(&directory, &volume, owner, true)?);
-    let stage = Stage {
-        name,
-        directory,
-        binding,
-        volume,
-    };
+    let stage = make_stage()?;
     let environment = [
         c"PATH=/usr/bin:/bin",
         c"LANG=C",

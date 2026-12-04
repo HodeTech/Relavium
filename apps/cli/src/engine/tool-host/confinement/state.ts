@@ -1,4 +1,5 @@
 import type { AbortSignalLike } from '@relavium/shared';
+import type { CurrentProjectConfinement } from './macos-current-project.js';
 import { inProcessNodeTestCommand } from '../../../chat/command-classifier.js';
 
 /** The host refused the installed runtime before entering a confined child. */
@@ -16,6 +17,16 @@ const UNAVAILABLE = {
   'macos-version-unknown': 'the macOS version could not be verified',
   'managed-checkout-required':
     'macOS confinement requires a managed checkout. Enroll with relavium init --managed',
+  'current-project-qualification-pending':
+    'confinement from the current project is still being verified on this macOS profile',
+  'current-project-unverified':
+    'the current project or its confinement settings could not be verified',
+  'current-project-grant-required':
+    'grant access to this project in /settings → Models & permissions',
+  'current-project-grant-changed':
+    'the project grant changed. Open /settings to review the current grant',
+  'current-project-runtime-required':
+    'choose an official signed Node executable in /settings → Models & permissions',
   'qualification-pending': 'confinement verification is pending on this platform',
   'node-launch-unverified':
     'the managed Node launch could not be verified. Check that this chat uses an official signed Node installation',
@@ -32,7 +43,7 @@ const UNAVAILABLE = {
   'workspace-too-broad': 'the workspace is your home folder or its ancestor',
   'workspace-protection': 'protected paths could not be isolated from command access',
   'workspace-write-unverified': 'checked workspace writes could not be verified',
-  'workspace-extra-roots': 'extra filesystem roots are unavailable inside Linux confinement',
+  'workspace-extra-roots': 'extra filesystem roots are unavailable inside confinement',
 } as const;
 
 export type ConfinementState =
@@ -43,6 +54,8 @@ export type ConfinementState =
       readonly nodeTestsOnly?: true;
       readonly nodeTestMajor?: '22' | '24' | undefined;
       readonly nodeTestExecution?: '22' | '24';
+      readonly currentProject?: true;
+      readonly currentProjectNodeMajors?: readonly ('22' | '24')[];
     }
   | {
       readonly kind: 'unavailable';
@@ -55,16 +68,30 @@ export interface ConfinementAvailability {
   readonly detect: (signal?: AbortSignalLike) => Promise<ConfinementState>;
   readonly peek: () => ConfinementState | undefined;
   readonly commandAvailable?: (executable: string, cwd: string) => Promise<boolean>;
+  readonly currentProject?: CurrentProjectConfinement;
+  readonly requiresCurrentProjectConfinement?: () => boolean | Promise<boolean>;
   readonly refresh?: () => Promise<ConfinementState>;
 }
 
 export function canEnableNodeTestConfinement(state: ConfinementState | undefined): boolean {
   return state?.kind === 'active'
     ? state.nodeTestMajor !== undefined
-    : state?.kind === 'unavailable' && state.reason === 'node-test-opt-in';
+    : state?.kind === 'unavailable' &&
+        (state.reason === 'node-test-opt-in' || state.reason === 'current-project-grant-required');
+}
+
+export function supportsNodeTestMajor(
+  state: Extract<ConfinementState, { kind: 'active' }>,
+  major: '22' | '24',
+): boolean {
+  return (
+    state.nodeTestExecution === major || state.currentProjectNodeMajors?.includes(major) === true
+  );
 }
 
 export function qualifiedNodeTestCommand(state: ConfinementState | undefined): string | undefined {
+  if (state?.kind === 'active' && state.currentProjectNodeMajors !== undefined)
+    return state.currentProjectNodeMajors.map(inProcessNodeTestCommand).join(' or ');
   return state === undefined || state.kind === 'off' || state.nodeTestMajor === undefined
     ? undefined
     : inProcessNodeTestCommand(state.nodeTestMajor);
@@ -84,6 +111,8 @@ export function confinementDetail(state: ConfinementState): string {
     case 'unavailable':
       return `unavailable, ${unavailableDetail(state)}${command === undefined ? '' : `. Once enabled, Auto can confine ${command}. Tests share one process`}`;
     case 'active': {
+      if (state.currentProject === true)
+        return `ready for ${command ?? 'explicit in-process Node tests'}. Tests run on a private snapshot of this project. If confinement cannot start, the call stops`;
       if (state.nodeTestsOnly === true)
         return command === undefined
           ? 'active in Auto for explicit in-process Node tests'

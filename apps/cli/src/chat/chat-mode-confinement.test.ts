@@ -34,6 +34,7 @@ function setup(
   state: ConfinementState = ACTIVE,
   cache = new ApprovalCache(),
   commandAvailable?: ConfinementAvailability['commandAvailable'],
+  currentProjectRequired = false,
 ) {
   const prompt = vi.fn<ApprovalPrompt>(() =>
     Promise.resolve({ outcome: 'approve', scope: 'once' }),
@@ -55,6 +56,7 @@ function setup(
     notify,
     confinement: {
       detect,
+      requiresCurrentProjectConfinement: () => currentProjectRequired,
       peek: () => state,
       ...(commandAvailable === undefined ? {} : { commandAvailable }),
     },
@@ -70,6 +72,47 @@ function required(decision: ToolApprovalDecision) {
 }
 
 describe.skipIf(!posix)('confinement in auto', () => {
+  it('stops an eligible current-project call when its grant or profile cannot be used', async () => {
+    const pending = setup(
+      { kind: 'unavailable', reason: 'current-project-grant-changed' },
+      undefined,
+      undefined,
+      true,
+    );
+    const command = request([
+      'node',
+      '--test',
+      '--experimental-test-isolation=none',
+      'check.test.mjs',
+    ]);
+    await expect(pending.confirm(command)).resolves.toMatchObject({
+      outcome: 'reject',
+      denialClass: 'mode',
+    });
+    expect(pending.notify).toHaveBeenCalledWith(expect.stringContaining('project grant changed'));
+    expect(pending.prompt).not.toHaveBeenCalled();
+    await expect(pending.confirm(request(VERIFY))).resolves.toMatchObject({ outcome: 'approve' });
+  });
+
+  it('uses the strict launch with no release callback for the current project', async () => {
+    const current = setup(
+      {
+        ...ACTIVE,
+        nodeTestsOnly: true,
+        currentProject: true,
+        currentProjectNodeMajors: ['22'],
+      },
+      undefined,
+      undefined,
+      true,
+    );
+    const decision = await current.confirm(
+      request(['node', '--test', '--experimental-test-isolation=none', 'check.test.mjs']),
+    );
+    expect(required(decision).offerToolchainRelease).toBeUndefined();
+    expect(required(decision).offerRelease).toBeUndefined();
+  });
+
   it('confines only the explicit version-matched tests on a limited profile', async () => {
     const { confirm, prompt } = setup({ ...ACTIVE, nodeTestsOnly: true, nodeTestExecution: '22' });
     required(

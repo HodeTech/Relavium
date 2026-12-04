@@ -463,6 +463,7 @@ struct Admission {
     image_metadata: Option<Vec<u8>>,
     private_routes: Vec<(usize, Option<Vec<u8>>)>,
     checkout: usize,
+    live_paths: Option<Vec<String>>,
     view: usize,
     view_anchor: Option<usize>,
     scratch: Option<LaunchDirectory>,
@@ -706,14 +707,27 @@ impl Admission {
         self.verify_routes(deadline)?;
         let source = &self.graph.dirs[self.checkout].file;
         let view = &self.graph.dirs[self.view].file;
-        let volume = &self.graph.dirs[self.checkout].filesystem;
+        let source_volume = &self.graph.dirs[self.checkout].filesystem;
+        let view_volume = &self.graph.dirs[self.view].filesystem;
         match check {
             InputCheck::Prepare => {
                 self.inputs = None;
                 let descriptors = MAX_DIRECTORIES
                     .checked_sub(self.graph.dirs.len() + usize::from(self.scratch.is_some()))
                     .ok_or_else(refused)?;
-                let proof = inputs::Receipt::capture(source, view, volume, descriptors, deadline)?;
+                let proof = if let Some(paths) = &self.live_paths {
+                    inputs::Receipt::capture_live(
+                        source,
+                        view,
+                        source_volume,
+                        view_volume,
+                        paths,
+                        descriptors,
+                        deadline,
+                    )?
+                } else {
+                    inputs::Receipt::capture(source, view, source_volume, descriptors, deadline)?
+                };
                 self.verify_routes(deadline)?;
                 self.inputs = Some(proof);
             }
@@ -721,7 +735,8 @@ impl Admission {
                 self.inputs.as_ref().ok_or_else(refused)?.verify(
                     source,
                     view,
-                    volume,
+                    source_volume,
+                    view_volume,
                     matches!(check, InputCheck::Source),
                     deadline,
                 )?;
@@ -741,6 +756,13 @@ pub struct ManagedViewRecovery {
 }
 
 #[napi(object)]
+pub struct LiveProjectInput {
+    pub root: String,
+    pub identity: String,
+    pub paths: Vec<String>,
+}
+
+#[napi(object)]
 pub struct MacosManagedAdmissionRequest {
     pub image_path: String,
     pub mount_path: String,
@@ -752,6 +774,7 @@ pub struct MacosManagedAdmissionRequest {
     pub checkout: String,
     pub view: String,
     pub recovery: Option<ManagedViewRecovery>,
+    pub live_project: Option<LiveProjectInput>,
     pub protected_paths: Vec<String>,
 }
 
@@ -855,7 +878,34 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
     } else {
         graph.open_project_route(mount_index, &view_parts, &mount, deadline)?
     };
-    let checkout_index = *checkout_route.last().ok_or_else(refused)?;
+    let checkout_index = if let Some(live) = &request.live_project {
+        if request.recovery.is_some() {
+            return Err(refused());
+        }
+        let parts = path_parts(&live.root, true)?;
+        if parts.starts_with(&mount_parts) || mount_parts.starts_with(&parts) {
+            return Err(refused());
+        }
+        let root = graph.open_path(0, &parts, deadline)?;
+        let source = &graph.dirs[root];
+        if !matches_identity(source.binding, &live.identity)
+            || source.binding.uid != uid
+            || source.binding.mode & 0o7022 != 0
+            || source.binding.device == mount.device
+            || source.filesystem.id == mount.filesystem.id
+            || source.filesystem.flags & libc::MNT_IGNORE_OWNERSHIP as u32 != 0
+        {
+            return Err(refused());
+        }
+        // The source root is a routing descriptor. Only its admitted children
+        // are copied. Its host-local extended attributes stay on the original.
+        if !matches!(crate::macos::capture_acl(source.file.as_raw_fd()), Ok(None)) {
+            return Err(refused());
+        }
+        root
+    } else {
+        *checkout_route.last().ok_or_else(refused)?
+    };
     let view_index = *view_route.last().ok_or_else(refused)?;
     let view_anchor = view_parts
         .len()
@@ -926,6 +976,7 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
         image_metadata,
         private_routes,
         checkout: checkout_index,
+        live_paths: request.live_project.as_ref().map(|live| live.paths.clone()),
         view: view_index,
         view_anchor,
         scratch,
@@ -957,7 +1008,7 @@ impl Task for OpenManagedAdmission {
 
 #[napi]
 pub fn macos_managed_admission_version() -> u32 {
-    20
+    21
 }
 
 fn matches_view_identity(binding: Binding, identity: &str) -> bool {
@@ -1475,6 +1526,7 @@ impl Task for ReadManagedOutputs {
             &source.file,
             &view.file,
             &source.filesystem,
+            &view.filesystem,
             self.deadline,
         )?;
         admission.verify_routes(self.deadline)?;

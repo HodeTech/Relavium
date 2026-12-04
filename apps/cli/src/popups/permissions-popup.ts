@@ -205,9 +205,11 @@ function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
         section('confinement', `Confinement · on · ${mechanism}`),
         ...sentence(
           'confinement-body',
-          state.nodeTestsOnly === true
-            ? `In Auto, ${nodeCommand ?? 'explicit in-process Node tests'} can run confined. Tests share one process. The OS blocks subprocesses and network access.`
-            : "Verify commands run confined: no network, writes only inside the project and the session's scratch folder.",
+          state.currentProject === true
+            ? `Auto can run ${nodeCommand ?? 'explicit in-process Node tests'} on a private snapshot after your project grant. If confinement cannot start, the call stops. Manage the grant in /settings.`
+            : state.nodeTestsOnly === true
+              ? `In Auto, ${nodeCommand ?? 'explicit in-process Node tests'} can run confined. Tests share one process. The OS blocks subprocesses and network access.`
+              : "Verify commands run confined: no network, writes only inside the project and the session's scratch folder.",
         ),
         ...(state.nodeTestsOnly !== true &&
         state.nodeTestExecution !== undefined &&
