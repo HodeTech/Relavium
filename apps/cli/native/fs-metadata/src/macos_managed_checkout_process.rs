@@ -10,6 +10,7 @@ use super::*;
 
 #[path = "macos_managed_checkout_signature.rs"]
 mod signature;
+pub(super) use signature::SigningIdentity;
 
 type AddFchdir =
     unsafe extern "C" fn(*mut libc::posix_spawn_file_actions_t, libc::c_int) -> libc::c_int;
@@ -211,7 +212,7 @@ impl Drop for Group {
 
 pub(super) struct GitRun<'a> {
     pub(super) executable: &'a CStr,
-    pub(super) authenticate_git: bool,
+    pub(super) signature: Option<&'a SigningIdentity>,
     pub(super) directory: &'a File,
     pub(super) arguments: &'a [CString],
     pub(super) environment: &'a [CString],
@@ -271,8 +272,8 @@ pub(super) fn run(request: GitRun<'_>, owner: &mut Option<Group>) -> Result<Vec<
     drop(child_output);
     let bytes = (|| {
         verify_directory(pid, request.directory)?;
-        if request.authenticate_git {
-            signature::verify(pid, request.executable)?;
+        if let Some(signature) = request.signature {
+            signature.verify(pid, request.executable)?;
         }
         check_deadline(request.deadline)?;
         if request.cancelled.load(Ordering::Acquire) || exited(pid)? {
@@ -366,7 +367,7 @@ mod tests {
         let output = run(
             GitRun {
                 executable: c"/bin/pwd",
-                authenticate_git: false,
+                signature: None,
                 directory: &directory,
                 arguments: &[],
                 environment: &[c"LANG=C".to_owned()],

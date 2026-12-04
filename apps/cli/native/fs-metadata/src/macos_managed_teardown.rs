@@ -849,9 +849,8 @@ impl Teardown {
         if !matches!(self.phase, Phase::Mounted) {
             return Err(refused());
         }
-        if let Some(group) = &mut self.checkout_group {
-            group.retire(deadline)?;
-            self.checkout_group.take();
+        if self.checkout_group.is_some() {
+            return Ok("busy");
         }
         // An unpublished stage stays on disk for receipt reconciliation.
         self.checkout_stage.take();
@@ -920,6 +919,40 @@ impl Teardown {
             Ok("uncertain")
         }
     }
+}
+
+pub struct RetireCheckout {
+    held: Arc<Mutex<Option<Teardown>>>,
+    deadline: Instant,
+}
+
+impl Task for RetireCheckout {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let mut ownership = self.held.try_lock().map_err(|_| refused())?;
+        let session = ownership.as_mut().ok_or_else(refused)?;
+        if let Some(group) = &mut session.checkout_group {
+            group.retire(self.deadline)?;
+            session.checkout_group.take();
+        }
+        Ok(true)
+    }
+
+    fn resolve(&mut self, _env: Env, retired: Self::Output) -> Result<Self::JsValue> {
+        Ok(retired)
+    }
+}
+
+#[napi]
+pub fn retire_macos_managed_checkout_child(
+    handle: External<TeardownHandle>,
+) -> AsyncTask<RetireCheckout> {
+    AsyncTask::new(RetireCheckout {
+        held: Arc::clone(&handle.0),
+        deadline: Instant::now() + MAX_WORK_TIME,
+    })
 }
 
 impl Task for OpenTeardown {
@@ -1169,6 +1202,6 @@ pub fn publish_macos_managed_checkout(
         expected,
         recovery,
         cancelled: Arc::clone(&cancelled),
-        deadline: Instant::now() + MAX_WORK_TIME,
+        deadline: Instant::now() + Duration::from_secs(10),
     })
 }

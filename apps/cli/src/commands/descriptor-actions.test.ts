@@ -80,6 +80,18 @@ const cases: readonly Case[] = [
   { id: 'chat', argv: ['chat', '--continue'], positionals: [], options: { continue: true } },
   {
     id: 'chat',
+    argv: ['chat', '--managed', 'example'],
+    positionals: [],
+    options: { managed: 'example' },
+  },
+  {
+    id: 'init',
+    argv: ['init', '--managed', 'example', '--mount', 'empty-volume', '--revision', 'abcd'],
+    positionals: [],
+    options: { managed: 'example', mount: 'empty-volume', revision: 'abcd' },
+  },
+  {
+    id: 'chat',
     argv: ['chat', '--no-instructions'],
     positionals: [],
     options: { instructions: false },
@@ -373,7 +385,6 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
         'provider',
         'media',
         'permissions',
-        'init',
         ...COMMAND_DESCRIPTORS.filter(
           (entry) => entry.path[0] === 'chat' && entry.path.length > 1,
         ).map((entry) => entry.path.join('.')),

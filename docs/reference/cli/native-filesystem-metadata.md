@@ -1536,7 +1536,7 @@ and independent review remain required.
 ## macOS managed volume admission
 
 [ADR-0178](../../decisions/0178-managed-macos-admission-retains-native-descriptors.md)
-adds an optional, host-private Darwin capability, currently at managed version 10.
+adds an optional, host-private Darwin capability, currently at managed version 12.
 The host supplies canonical absolute backing-image and mount paths after it
 checks the owned image's association with the attached APFS volume. The host
 verification requires the fresh receipt from the owner that attached the
@@ -1629,11 +1629,11 @@ from the orderly teardown path.
 uses the enrolled native attachment for two checkout operations. Preparation
 starts the fixed signed Git image suspended. The adapter confirms its kernel
 working directory and signed executable before resuming it. A bounded local
-object snapshot is copied through retained source directories. Git reads that
-snapshot from the same checked staging directory as its clean configuration.
-It imports only objects for the approved commit, verifies the detached revision
-and flushes the staged tree. The source config, index and worktree stay outside
-the transfer. The
+object snapshot stays in private operator storage. It is copied through retained
+source directories, and Git reads it with a separate clean configuration.
+The managed image receives only the pack for the approved commit. Preparation
+verifies the detached revision and flushes the staged tree. The source config,
+index and worktree stay outside the transfer. The
 host records the stage name's operation, the checkout identity and a digest
 of the checked tree. Publication rechecks the tree and uses Darwin's
 exclusive descriptor-relative rename. Recovery on the verified original
@@ -1641,6 +1641,10 @@ volume requires the same identity and digest. It can promote an intact
 stage or confirm a matching final directory. If both names exist, the proof
 is missing or the tree differs, the adapter preserves the observed state.
 The OS confirms the published directory and the adapter flushes its parent.
+The adapter verifies the tree again after promotion before it can report
+completion. Unconfirmed Git retirement keeps the project and mount handles
+owned. A later open of that project can join the child before the pending
+attachment is reconsidered.
 
 The project keeps up to four previous attachment identities to check entries
 that outlive their devices in the utility inventory. A matching entry still

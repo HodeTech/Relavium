@@ -161,6 +161,12 @@ places the checkout outside the private operator store. The
 [separate mount evidence](phases/mvp-5/implementation-log.md#separate-macos-checkout-root)
 records the native checks, a successful ordinary CLI write in the checkout
 and the operator-store write refusal.
+[ADR-0181](../decisions/0181-managed-macos-provisioning-retains-the-checkout-destination.md)
+was accepted on 2026-12-04. The [managed checkout enrollment evidence](phases/mvp-5/implementation-log.md#descriptor-bound-macos-checkout-enrollment)
+records durable approval, checked Git transfer and recovery across the checkout
+publication cut points. The [CLI enrollment and open commands](../reference/cli/commands.md#managed-macos-checkout)
+use the mounted workspace. Automatic command confinement still requires the
+production managed dispatch and publication path and exact-profile qualification.
 The [close-out checks](phases/mvp-5/implementation-log.md#mvp-5-close-out-checks)
 record local unit acceptance and the evidence still due before the phase PR.
 

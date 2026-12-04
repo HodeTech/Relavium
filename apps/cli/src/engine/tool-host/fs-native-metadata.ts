@@ -109,6 +109,7 @@ interface NativeMetadataProtocol {
     devices: readonly string[],
   ) => Promise<unknown>;
   releaseMacosManagedTeardown?: (handle: unknown) => unknown;
+  retireMacosManagedCheckoutChild?: (handle: unknown) => Promise<unknown>;
   readMacosManagedTeardownIdentity?: (handle: unknown) => unknown;
   readMacosManagedBoot?: () => unknown;
   macosManagedMediaAbsent?: (
@@ -304,6 +305,7 @@ export interface MacosManagedTeardown {
   readonly media: string;
   ownsDeviceBindings(devices: readonly string[]): Promise<boolean>;
   run(phase: 'unmount' | 'eject'): Promise<'unmounted' | 'ejected' | 'busy' | 'uncertain'>;
+  retireCheckoutChild(): Promise<void>;
   prepareCheckout(
     request: MacosManagedCheckoutRequest,
     signal: AbortSignal,
@@ -316,6 +318,12 @@ export interface MacosManagedTeardown {
   release(): void;
 }
 
+export class MacosCheckoutChildUnconfirmed extends HostDeniedError {
+  constructor() {
+    super('The managed checkout is waiting for its Git process to stop.');
+  }
+}
+
 interface MacosManagedCheckoutPreparation {
   readonly identity: string;
   readonly digest: string;
@@ -323,7 +331,9 @@ interface MacosManagedCheckoutPreparation {
 
 interface MacosManagedCheckoutRequest {
   readonly source: string;
+  readonly sourceIdentity?: string;
   readonly revision: string;
+  readonly imageSizeMib?: number;
   readonly operation: string;
   readonly git: string;
   readonly gitIdentity: string;
@@ -346,6 +356,7 @@ function macosTeardownPort(
   const createCancellation = addon.createWriteCancellation;
   const cancel = addon.cancelWrite;
   const release = addon.releaseMacosManagedTeardown;
+  const retire = addon.retireMacosManagedCheckoutChild;
   const supported = addon.supportsMacosManagedTeardown;
   const supportsCheckout = addon.supportsMacosManagedCheckout;
   const identity = addon.readMacosManagedTeardownIdentity;
@@ -364,6 +375,7 @@ function macosTeardownPort(
     typeof createCancellation !== 'function' ||
     typeof cancel !== 'function' ||
     typeof release !== 'function' ||
+    typeof retire !== 'function' ||
     typeof supported !== 'function' ||
     typeof supportsCheckout !== 'function' ||
     typeof identity !== 'function' ||
@@ -425,6 +437,10 @@ function macosTeardownPort(
     }
     return {
       media,
+      async retireCheckoutChild() {
+        if ((await retire.call(addon, handle).catch(() => undefined)) !== true)
+          throw new MacosCheckoutChildUnconfirmed();
+      },
       async prepareCheckout(request, signal) {
         const proof = await checkout(
           (token) => prepareCheckout.call(addon, handle, request, token),
@@ -517,7 +533,7 @@ function macosTeardownPort(
   };
 }
 
-const MACOS_MANAGED_ADMISSION_VERSION = 11;
+const MACOS_MANAGED_ADMISSION_VERSION = 12;
 
 /** An incomplete native artifact cannot start the managed attachment operation. */
 export async function macosImageBackingObserver(): Promise<

@@ -28,6 +28,7 @@ import {
   previousAttachmentFacts,
   type MacosAttachmentMedia,
   type MacosAttachmentReceipt,
+  type MacosEnrollmentApproval,
   type MacosManagedProjectRecord,
 } from './macos-managed-project-record.js';
 
@@ -331,8 +332,10 @@ async function observeFreshAttachment(
         throw new MacosMountObservationUnconfirmed('attach receipt');
       return { ...current, pid: current.pid };
     } catch (error) {
-      if (attempt === 4 || !(error instanceof MacosMountObservationUnconfirmed)) throw error;
-      await delay(50, undefined, { signal });
+      if (attempt === 7 || !(error instanceof MacosMountObservationUnconfirmed)) throw error;
+      // A just-retired, different image can keep a reused BSD name in hdiutil's
+      // inventory briefly. Wait for the same full observation rather than filtering it out.
+      await delay(200, undefined, { signal });
     }
   }
 }
@@ -417,6 +420,7 @@ async function attachManagedImage(
     readonly checkoutIdentity?: string | undefined;
     readonly source: string;
     readonly revision: string;
+    readonly approval?: MacosEnrollmentApproval | undefined;
   },
 ): Promise<MountedMacosManagedProject> {
   const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(8_000)]);
@@ -463,18 +467,18 @@ async function attachManagedImage(
   const users = new EgressWorkScope();
   let forget: (() => void) | undefined;
   const releaseAttachment = async () => {
-    teardown?.release();
+    if (teardown !== undefined) {
+      await teardown.retireCheckoutChild();
+      teardown.release();
+    }
     teardown = undefined;
     if (!closed) await image.close();
     closed = true;
   };
   const release = async () => {
-    try {
-      await releaseAttachment();
-    } finally {
-      route?.release();
-      route = undefined;
-    }
+    await releaseAttachment();
+    route?.release();
+    route = undefined;
   };
   const fileIdentity = async () => {
     const current = await image.stat({ bigint: true });
@@ -704,10 +708,10 @@ async function attachManagedImage(
       media: nativeTeardown.media,
       volumeUuid: location.volumeUuid,
     };
-    let checkoutStarted = recovering ? previousFacts.checkoutStarted : undefined;
-    let checkoutPreparedIdentity = recovering ? previousFacts.checkoutPreparedIdentity : undefined;
-    let checkoutPreparation = recovering ? previousFacts.checkoutPreparation : undefined;
-    let checkoutIdentity = recovering ? previousFacts.checkoutIdentity : undefined;
+    let checkoutStarted = previousFacts?.checkoutStarted;
+    let checkoutPreparedIdentity = previousFacts?.checkoutPreparedIdentity;
+    let checkoutPreparation = previousFacts?.checkoutPreparation;
+    let checkoutIdentity = previousFacts?.checkoutIdentity;
     const save = (
       phase: Extract<MacosAttachmentReceipt, { facts: unknown }>['phase'],
       beforePublish?: () => Promise<void>,
@@ -800,13 +804,27 @@ async function attachManagedImage(
       const deadline = AbortSignal.timeout(8_000);
       if (!unmounted) {
         if (unmountAttempts === MAX_TEARDOWN_ATTEMPTS) throw new MacosManagedAttachmentBusy();
-        const currentOwner = await observe(attachment, inspector, deadline);
-        if (
-          currentOwner.pid !== owner.pid ||
-          currentOwner.disk !== owner.disk ||
-          (await assertBackingOwner(observeBacking, image, currentOwner.pid)) !== backingOwner
-        )
-          throw refused();
+        await nativeTeardown.retireCheckoutChild();
+        const currentOwner = await observe(attachment, inspector, deadline).catch(
+          (cause: unknown) => {
+            if (!callerSignal.aborted) throw cause;
+            return undefined;
+          },
+        );
+        if (currentOwner === undefined) {
+          // Signal shutdown seals new subprocesses. The owned device and backing
+          // descriptors still supply the identity check for native teardown.
+          await verifyMountedAttachment();
+          if ((await assertBackingOwner(observeBacking, image, owner.pid)) !== backingOwner)
+            throw refused();
+        } else {
+          if (
+            currentOwner.pid !== owner.pid ||
+            currentOwner.disk !== owner.disk ||
+            (await assertBackingOwner(observeBacking, image, currentOwner.pid)) !== backingOwner
+          )
+            throw refused();
+        }
         await save('unmounting');
         deadline.throwIfAborted();
         uncertain = true;
@@ -887,15 +905,28 @@ async function attachManagedImage(
                 work.throwIfAborted();
                 await verifyMountedAttachment();
               });
-              return nativeTeardown.prepareCheckout(
-                { source: saved.source, revision: saved.revision, operation, git, gitIdentity },
+              const proof = await nativeTeardown.prepareCheckout(
+                {
+                  source: saved.source,
+                  revision: saved.revision,
+                  operation,
+                  git,
+                  gitIdentity,
+                  ...(saved.approval === undefined
+                    ? {}
+                    : {
+                        sourceIdentity: saved.approval.sourceIdentity,
+                        imageSizeMib: saved.approval.imageSizeMiB,
+                      }),
+                },
                 work,
               );
+              checkoutPreparedIdentity = proof.identity;
+              checkoutPreparation = { operation, digest: proof.digest };
+              await save('mounted', verifyMountedAttachment);
+              return proof;
             },
           );
-          checkoutPreparedIdentity = prepared.identity;
-          checkoutPreparation = { operation, digest: prepared.digest };
-          await save('mounted', verifyMountedAttachment);
           published = await nativeTeardown.publishCheckout(prepared, work);
         }
         if (published !== checkoutPreparedIdentity) throw refused();

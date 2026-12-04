@@ -54,6 +54,10 @@ import {
 } from './macos-managed-attachment.js';
 import { exerciseManagedDispatch } from './macos-managed-dispatch.test-support.js';
 import {
+  prepareMacosManagedEnrollment,
+  provisionMacosManagedCheckout,
+} from './macos-managed-enrollment.js';
+import {
   MacosAttachmentReceiptUnconfirmed,
   withMacosManagedProjectRecord,
 } from './macos-managed-project-record.js';
@@ -636,7 +640,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         try {
           delete addon.macosManagedAdmissionVersion;
           expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
-          for (const stale of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
+          for (const stale of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
             addon.macosManagedAdmissionVersion = () => stale;
             expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
             expect(
@@ -1821,4 +1825,74 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       );
   },
   120_000,
+);
+
+it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_VOLUME'] !== '1')(
+  'creates an approved managed checkout through the host enrollment entry point',
+  async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'relavium-macos-enrollment-')));
+    const home = join(root, 'operator');
+    const source = join(root, 'source');
+    const mount = join(root, 'mount');
+    const native = createNativeProcessController();
+    const signal = AbortSignal.timeout(55_000);
+    const git = (...arguments_: string[]) =>
+      execFileSync('/usr/bin/git', arguments_, {
+        cwd: source,
+        encoding: 'utf8',
+        env: { PATH: '/usr/bin:/bin', HOME: home, LANG: 'C', GIT_CONFIG_NOSYSTEM: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim();
+    try {
+      await mkdir(home, { mode: 0o700 });
+      await mkdir(source, { mode: 0o700 });
+      await mkdir(mount, { mode: 0o700 });
+      git('init', '--quiet');
+      await writeFile(join(source, 'example.txt'), 'verified contents\n');
+      git('add', '--', 'example.txt');
+      git(
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        'commit',
+        '-qm',
+        'fixture',
+      );
+      const revision = git('rev-parse', 'HEAD');
+      const approval = await prepareMacosManagedEnrollment({
+        source,
+        revision,
+        mount,
+        imageSizeMiB: 128,
+      });
+      await expect(lstat(join(home, '.relavium'))).rejects.toMatchObject({ code: 'ENOENT' });
+      const command = { home, name: 'product', approval, native, signal };
+      const enrolled = await provisionMacosManagedCheckout(command);
+      expect(enrolled.revision).toBe(revision);
+      expect(enrolled.mount).toMatchObject({ path: mount });
+      await expect(provisionMacosManagedCheckout(command)).rejects.toThrow(
+        'already uses this name',
+      );
+      await withMacosManagedProjectRecord(home, 'product', false, async (record) => {
+        expect(await record.readApproval()).toEqual(approval);
+        const attachment = await attachEnrolledMacosProject(record, native, signal);
+        try {
+          await attachment.withAttachment(async () => {
+            expect(await readFile(join(mount, 'checkout', 'example.txt'), 'utf8')).toBe(
+              'verified contents\n',
+            );
+          });
+        } finally {
+          await attachment.close();
+        }
+      });
+    } finally {
+      const current = await lstat(mount, { bigint: true }).catch(() => undefined);
+      const parent = await lstat(root, { bigint: true });
+      if (current !== undefined && current.dev === parent.dev)
+        await rm(root, { recursive: true, force: true });
+    }
+  },
+  60_000,
 );

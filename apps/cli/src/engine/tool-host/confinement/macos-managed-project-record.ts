@@ -17,8 +17,10 @@ import {
   checkedPermissionStateSync,
   claimMacosProjectDirectory,
   loadNativeMetadataWriteAdapter,
+  MacosCheckoutChildUnconfirmed,
   preparePermissionState,
   type MacosProjectDirectoryLease,
+  type MacosManagedMountRouteRequest,
 } from '../fs-native-metadata.js';
 import { runNativeStage } from '../fs-native-write.js';
 import { normalizeNodeFsIdentity } from '../fs-stage-inventory.js';
@@ -27,9 +29,12 @@ import { macosAttachmentIdentity } from './macos-managed-attachment.js';
 
 const PROJECTS_DIRECTORY = 'managed-projects';
 const ENROLLMENT_NAME = 'enrollment.json';
+const APPROVAL_NAME = 'provisioning-approval.json';
 const PROVISION_NAME = 'provisioning.json';
 const ATTACHMENT_NAME = 'attachment.json';
 const MAX_RECORD_BYTES = 8192;
+// One retained native owner per exact project whose checkout child is still live.
+const pendingCheckoutReleases = new Map<string, () => Promise<void>>();
 const projectName = z
   .string()
   .max(48)
@@ -131,7 +136,17 @@ const attachmentRecord = z
   );
 
 const enrollmentOrigin = origin.extend({ mount: mountRoute });
-const provisioningOrigin = enrollmentOrigin.omit({ volumeUuid: true });
+const enrollmentApproval = enrollmentOrigin.omit({ volumeUuid: true, imageIdentity: true }).extend({
+  sourceIdentity: identity,
+  imageSizeMiB: z.number().int().min(128).max(2048),
+});
+const approvalRecord = enrollmentApproval.extend({
+  version: z.literal(1),
+  projectIdentity: identity,
+});
+const provisioningOrigin = enrollmentOrigin.omit({ volumeUuid: true }).extend({
+  approval: enrollmentApproval.optional(),
+});
 const provisioning = provisioningOrigin.extend({
   version: z.literal(1),
   projectIdentity: identity,
@@ -140,6 +155,8 @@ type EnrollmentOrigin = z.infer<typeof enrollmentOrigin>;
 type Enrollment = z.infer<typeof enrollment>;
 type ProvisioningOrigin = z.infer<typeof provisioningOrigin>;
 type Provisioning = z.infer<typeof provisioning>;
+export type MacosEnrollmentApproval = z.infer<typeof enrollmentApproval>;
+export type MacosManagedEnrollment = z.infer<typeof enrollment>;
 export type MacosAttachmentReceipt = z.infer<typeof attachment>;
 export type MacosAttachmentMedia = z.infer<typeof attachmentMedia>;
 
@@ -214,9 +231,7 @@ function validAttachmentTransition(
   if (previous.phase === 'attaching')
     return (
       (next.phase === 'mounted' &&
-        (next.facts.checkoutStarted === undefined
-          ? retainsCheckout(undefined, next.facts)
-          : retainsCheckout(previous.previousFacts, next.facts)) &&
+        retainsCheckout(previous.previousFacts, next.facts) &&
         retainsKnownMedia(previous, next)) ||
       (next.phase === 'not-started' && preservesAttachmentIntent(previous, next))
     );
@@ -276,6 +291,8 @@ export interface MacosManagedProjectRecord {
   verify(): Promise<void>;
   read(): Promise<Enrollment | undefined>;
   readProvisioning(): Promise<Provisioning | undefined>;
+  readApproval(): Promise<MacosEnrollmentApproval | undefined>;
+  approveProvisioning(approval: MacosEnrollmentApproval): Promise<void>;
   beginProvisioning(source: ProvisioningOrigin): Promise<void>;
   finishProvisioning(): Promise<Enrollment>;
   enroll(source: EnrollmentOrigin): Promise<void>;
@@ -349,6 +366,7 @@ export async function withMacosManagedProjectOutcome<T>(
   syncStateDirectory(records, verifyDirectory);
   const project = instructionStateChild(records, name, create);
   if (project === undefined) return undefined;
+  await pendingCheckoutReleases.get(project.path)?.();
   const projectIdentity = macosAttachmentIdentity(project.stat);
   const lease = await claimMacosProjectDirectory(project.path, projectIdentity);
   if (lease === undefined) return undefined;
@@ -404,6 +422,23 @@ export async function withMacosManagedProjectOutcome<T>(
         const parsed = provisioning.parse(decode(saved.bytes));
         if (parsed.projectIdentity !== projectIdentity) throw refused();
         return parsed;
+      } catch {
+        throw refused();
+      }
+    };
+    const readApproval = async (): Promise<MacosEnrollmentApproval | undefined> => {
+      const saved = await readBytes(APPROVAL_NAME);
+      if (saved === undefined) return undefined;
+      try {
+        const parsed = approvalRecord.parse(decode(saved.bytes));
+        if (parsed.projectIdentity !== projectIdentity) throw refused();
+        return enrollmentApproval.parse({
+          source: parsed.source,
+          revision: parsed.revision,
+          mount: parsed.mount,
+          sourceIdentity: parsed.sourceIdentity,
+          imageSizeMiB: parsed.imageSizeMiB,
+        });
       } catch {
         throw refused();
       }
@@ -501,10 +536,7 @@ export async function withMacosManagedProjectOutcome<T>(
     const encode = (value: unknown) => Buffer.from(JSON.stringify(value) + '\n');
     const writeEnrollment = async (
       name: string,
-      source: ProvisioningOrigin & {
-        readonly volumeUuid?: string;
-        readonly checkoutIdentity?: string;
-      },
+      source: { readonly mount: MacosManagedMountRouteRequest },
     ) => {
       if (lease.openMountRoute === undefined) throw refused();
       const route = await lease.openMountRoute(source.mount).catch(() => {
@@ -530,6 +562,7 @@ export async function withMacosManagedProjectOutcome<T>(
       verify,
       read,
       readProvisioning,
+      readApproval,
       readAttachment,
       holdAttachment(release) {
         if (!available || attachmentRelease !== undefined) throw refused();
@@ -543,6 +576,20 @@ export async function withMacosManagedProjectOutcome<T>(
       ...(lease.supportsCheckout === undefined ? {} : { supportsCheckout: lease.supportsCheckout }),
       ...(lease.devicesAbsent === undefined ? {} : { devicesAbsent: lease.devicesAbsent }),
       ...(lease.mediaAbsent === undefined ? {} : { mediaAbsent: lease.mediaAbsent }),
+      async approveProvisioning(request) {
+        if (
+          !create ||
+          lease.supportsCheckout !== true ||
+          (await read()) !== undefined ||
+          (await readApproval()) !== undefined ||
+          (await readProvisioning()) !== undefined ||
+          (await readAttachment()) !== undefined
+        )
+          throw refused();
+        const approval = enrollmentApproval.safeParse(request);
+        if (!approval.success) throw refused();
+        await writeEnrollment(APPROVAL_NAME, approval.data);
+      },
       async beginProvisioning(source) {
         if (
           !create ||
@@ -553,10 +600,24 @@ export async function withMacosManagedProjectOutcome<T>(
           throw refused();
         const checked = provisioningOrigin.safeParse(source);
         if (!checked.success) throw refused();
+        const approval = await readApproval();
+        if (
+          JSON.stringify(approval) !== JSON.stringify(checked.data.approval) ||
+          (approval !== undefined &&
+            (approval.source !== checked.data.source ||
+              approval.revision !== checked.data.revision ||
+              JSON.stringify(approval.mount) !== JSON.stringify(checked.data.mount)))
+        )
+          throw refused();
         await writeEnrollment(PROVISION_NAME, checked.data);
       },
       async enroll(source) {
-        if (!create || (await read()) !== undefined || (await readProvisioning()) !== undefined)
+        if (
+          !create ||
+          (await read()) !== undefined ||
+          (await readProvisioning()) !== undefined ||
+          (await readApproval()) !== undefined
+        )
           throw refused();
         const checked = enrollmentOrigin.safeParse(source);
         if (!checked.success) throw refused();
@@ -578,7 +639,12 @@ export async function withMacosManagedProjectOutcome<T>(
         )
           throw refused();
         const finished = {
-          ...pending,
+          source: pending.source,
+          revision: pending.revision,
+          mount: pending.mount,
+          imageIdentity: pending.imageIdentity,
+          version: pending.version,
+          projectIdentity: pending.projectIdentity,
           volumeUuid: receipt.facts.volumeUuid,
           checkoutIdentity: receipt.facts.checkoutIdentity,
         };
@@ -633,20 +699,42 @@ export async function withMacosManagedProjectOutcome<T>(
     result = { error };
   }
   let attachmentReleased = false;
+  let childUnconfirmed = false;
   try {
     await attachmentRelease?.();
     attachmentReleased = true;
-  } catch {
+  } catch (cause) {
     // The pending receipt retains the attachment state for the next owner.
+    childUnconfirmed = cause instanceof MacosCheckoutChildUnconfirmed;
   } finally {
     available = false;
   }
   let leaseReleased = false;
-  try {
-    await lease.release();
-    leaseReleased = true;
-  } catch {
-    // Only actual release supplies a positive custody fact.
+  if (childUnconfirmed) {
+    let retry: Promise<void> | undefined;
+    const release = async () => {
+      try {
+        await attachmentRelease?.();
+      } catch (cause) {
+        if (cause instanceof MacosCheckoutChildUnconfirmed) throw cause;
+        // The child has retired. The attachment receipt still owns its teardown disposition.
+      }
+      await lease.release();
+      pendingCheckoutReleases.delete(project.path);
+    };
+    pendingCheckoutReleases.set(project.path, () => {
+      retry ??= release().finally(() => {
+        retry = undefined;
+      });
+      return retry;
+    });
+  } else {
+    try {
+      await lease.release();
+      leaseReleased = true;
+    } catch {
+      // Only actual release supplies a positive custody fact.
+    }
   }
   if ('error' in result) throw result.error;
   return { value: result.value, attachmentReleased, leaseReleased };

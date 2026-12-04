@@ -26,6 +26,21 @@ Every non-variadic command refuses excess positional arguments with exit `2`
 before dispatch. Diagnostics use fixed hints and argument counts; they do not
 reflect the supplied extra values. Declared variadic commands retain their grammar.
 
+### Managed macOS checkout
+
+From a standalone local Git checkout, `relavium init --managed NAME --mount DIRECTORY --revision COMMIT`
+previews a separate checkout for the full commit ID. Choose an existing empty
+mount directory with a private, operator-owned parent. The preview shows the
+canonical source and checkout paths and the 1,536 MiB sparse image cap.
+Type `yes` in the interactive terminal to persist approval and create the
+image and checkout. Local edits and staged changes stay in the original
+checkout. See [ADR-0181](../../decisions/0181-managed-macos-provisioning-retains-the-checkout-destination.md).
+
+`relavium chat --managed NAME` opens the enrolled workspace for an interactive
+session. The checkout is mounted during the session, and shutdown waits for
+entered work. Automatic command confinement uses the platform qualification
+in the [Unit 8 acceptance criteria](../../roadmap/phases/mvp-5/unit-8-os-confinement.md#8-acceptance-criteria).
+
 ## Output modes
 
 The CLI auto-detects its environment and switches presentation accordingly:

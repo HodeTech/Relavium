@@ -18,6 +18,9 @@ type Utility =
 const ATTACH_DEPRECATION = Buffer.from(
   "hdiutil: WARNING: 'hdiutil attach -nobrowse -owners -mountpoint ...' is deprecated. Please use 'diskutil image attach --mountOptions nobrowse --mountOptions owners --mountPoint ...' instead.\n",
 );
+const CREATE_DEPRECATION = Buffer.from(
+  "hdiutil: WARNING: 'hdiutil create -size -volname ...' is deprecated. Please use 'diskutil image create from/blank -size --volumeName ...' instead.\n",
+);
 
 function refused() {
   return new HostDeniedError('managed macOS project attachment observation failed');
@@ -201,6 +204,55 @@ export function createMacosAttachmentInspector(
       return plist('/usr/sbin/diskutil', ['info', '-plist', mount], signal);
     },
   };
+}
+
+/** Create only the new sparse APFS image described by the persisted enrollment approval. */
+export async function createMacosManagedImage(
+  native: NativeProcessController,
+  image: string,
+  sizeMiB: number,
+  signal: AbortSignal,
+  beforeSpawn: () => Promise<void>,
+): Promise<void> {
+  if (
+    process.platform !== 'darwin' ||
+    !isAbsolute(image) ||
+    !Number.isInteger(sizeMiB) ||
+    sizeMiB < 128 ||
+    sizeMiB > 2048
+  )
+    throw refused();
+  const plist = await run(
+    native,
+    '/usr/bin/hdiutil',
+    [
+      'create',
+      '-plist',
+      '-size',
+      `${sizeMiB}m`,
+      '-fs',
+      'APFS',
+      '-type',
+      'SPARSE',
+      '-volname',
+      'Relavium',
+      image,
+    ],
+    signal,
+    undefined,
+    CREATE_DEPRECATION,
+    undefined,
+    beforeSpawn,
+  );
+  const json = await run(
+    native,
+    '/usr/bin/plutil',
+    ['-convert', 'json', '-o', '-', '--', '-'],
+    signal,
+    plist,
+  );
+  const created: unknown = JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(json));
+  if (!Array.isArray(created) || created.length !== 1 || created[0] !== image) throw refused();
 }
 
 /** Attach only the image and mountpoint selected by the verified project owner. */

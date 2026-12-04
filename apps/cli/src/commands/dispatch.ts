@@ -1,6 +1,7 @@
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { randomUUID } from 'node:crypto';
-import { initCommand } from './init.js';
+import { homedir } from 'node:os';
+import { executeInit } from './init.js';
 
 import {
   createModelCatalogStore,
@@ -41,6 +42,11 @@ import { readSecretFromStdin } from '../secrets/read-secret.js';
 import { Readable } from 'node:stream';
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
 import { withSynchronousResource } from '../process/synchronous-resource.js';
+import {
+  createNativeProcessController,
+  nativeProcessesForInvocation,
+} from '../process/native-process-owner.js';
+import { withMacosManagedCheckout } from '../engine/tool-host/confinement/macos-managed-enrollment.js';
 import { agentRunCommand, type AgentRunCommandArgs } from './agent-run.js';
 import {
   chatCommand,
@@ -504,7 +510,7 @@ function chatKeyResolvers(
   };
 }
 
-const executeChat: CommandExecutor = (input, ctx) => {
+const dispatchChat: CommandExecutor = (input, ctx) => {
   const args = buildChatArgs(input);
   const runtime: ChatCommandDeps = {
     io: ctx.io,
@@ -520,6 +526,42 @@ const executeChat: CommandExecutor = (input, ctx) => {
         runtime,
       )
     : chatCommand(args, runtime);
+};
+
+const executeChat: CommandExecutor = (input, ctx) => {
+  const managed = input.options['managed'];
+  if (managed === undefined) return dispatchChat(input, ctx);
+  if (
+    typeof managed !== 'string' ||
+    !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(managed) ||
+    managed.length > 48
+  )
+    throw new CliError('invalid_invocation', 'Choose the enrolled managed checkout by name.');
+  if (
+    !chatIsInteractive(ctx.io, ctx.global) ||
+    input.options['print'] !== undefined ||
+    (ctx.global.allowFsRoots?.length ?? 0) > 0
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'Managed chat needs an interactive terminal and its enrolled workspace.',
+    );
+  return withCommandLifetime(ctx, async (owned) => {
+    const state = await withMacosManagedCheckout(
+      {
+        home: homedir(),
+        name: managed,
+        signal: owned.commandLifetime?.work.signal ?? new AbortController().signal,
+        native: nativeProcessesForInvocation(owned.invocation) ?? createNativeProcessController(),
+      },
+      (cwd) => dispatchChat(input, { ...owned, global: { ...owned.global, cwd } }),
+    );
+    if (!state.released)
+      owned.io.writeErr(
+        'Managed checkout shutdown is unconfirmed. Its attachment record was kept.\n',
+      );
+    return state.value;
+  });
 };
 
 const executeChatResume: CommandExecutor = (input, ctx) =>
@@ -888,7 +930,7 @@ export { buildMediaPruneArgs } from './media-input.js';
 // ── the dispatch table ───────────────────────────────────────────────────────
 
 const COMMAND_EXECUTORS: ReadonlyMap<string, CommandExecutor> = new Map<string, CommandExecutor>([
-  ['init', (_input, ctx) => Promise.resolve(initCommand(ctx))],
+  ['init', executeInit],
   [
     'media.prune-temporaries',
     (input, ctx) => pruneTemporariesCommand(buildMediaPruneArgs(input), ctx),

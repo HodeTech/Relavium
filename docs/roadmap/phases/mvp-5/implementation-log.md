@@ -3459,12 +3459,39 @@ Linux runner's parser dialect. `3053ddb0` selects the BSD dialect explicitly
 for that fixture. The focused local stop and differential suite passed its
 99 tests.
 
+### Descriptor-bound macOS checkout enrollment
+
+**2026-12-04.** The maintainer accepted [ADR-0181](../../../decisions/0181-managed-macos-provisioning-retains-the-checkout-destination.md).
+The enrollment flow persists the approved source, full commit, mount route
+and image size before creating the backing image. The native adapter authenticates
+the signed Git process and its working directory before it runs. Its bounded
+source object snapshot stays in private operator storage. Only the selected
+commit pack reaches the image. Publication uses an exclusive rename and a
+receipt containing the stage operation, directory identity and checked tree digest.
+
+On ARM64 Darwin 27.0.0 build 26A434, the mounted suite passed all four cases,
+including enrollment and reopen through the host entry point. It recovered an
+intact prepared stage under a new project claim and a published checkout whose
+completion receipt had been interrupted. The source staged object remained
+outside the published repository. The native profile passed 85 Rust cases
+and the Node lifecycle checks, with five diagnostic or subprocess
+fixtures ignored by the standard suite. The fixture cut points use orderly
+detach, with the fresh-process pending-mount verification still due.
+
+A built CLI in a disposable terminal showed the exact allocation and left the
+operator home empty after the operator cancelled the preview. Confirmation
+created the enrolled checkout. A separate `chat --managed` process opened the
+pinned files and a signal after native custody restored the original directory.
+An earlier signal during attachment can still leave an uncertain mount with its
+receipt preserved. The platform gate requires recovery and ordinary confined
+dispatch evidence through the managed session.
+
 ### MVP-5 close-out checks
 
 | Area | Evidence and remaining checks |
 | --- | --- |
 | U1–U7 | Each unit has a local acceptance record above. The [waiting-message follow-up](#u7-single-follow-up-turn) and [opt-in limits](#opt-in-session-and-tool-round-limits) govern the latest queue and composer behavior. |
-| U8 | The implementation closed under [ADR-0168](../../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md). The [separate macOS checkout root](#separate-macos-checkout-root) has local native evidence. Automatic activation requires product enrollment, the actual command and checked publication under the managed owner, and [exact-profile qualification](unit-8-os-confinement.md#8-acceptance-criteria). |
+| U8 | The implementation closed under [ADR-0168](../../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md). [Managed macOS enrollment and checkout recovery](#descriptor-bound-macos-checkout-enrollment) have local native evidence. Automatic activation requires the actual confined command and checked publication under the managed owner, and [exact-profile qualification](unit-8-os-confinement.md#8-acceptance-criteria). |
 | U9 | [Implementation and review](#u9-cumulative-review-and-local-evidence) passed local validation. The [reviewer harness](../../../../tools/reviewer-eval/README.md) verifies the offline pipeline. A real-provider measurement needs a selected model and its configured credential. Reviewer defaults to Off. |
 | U10 | [Operator settings and maintenance](#u10-maintenance-acceptance) passed local acceptance. The [settings reference](../../../reference/cli/settings.md) describes the available actions and platform limits. |
 | Final gate | The [phase exit criteria](../mvp-5.md#9-acceptance-and-exit-criteria) require the final-head gate and hosted checks. The [Windows terminal runbook](../../../runbooks/windows-interrupt-evidence.md) and the [manual usability protocol](../mvp-5.md#24-success-measures) hold the real-terminal and participant evidence requirements. |

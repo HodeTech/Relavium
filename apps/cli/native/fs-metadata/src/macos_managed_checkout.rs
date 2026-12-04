@@ -20,10 +20,31 @@ const FILE_FLAGS: libc::c_int =
 #[napi(object)]
 pub struct CheckoutRequest {
     pub source: String,
+    pub source_identity: Option<String>,
     pub revision: String,
+    pub image_size_mib: Option<u32>,
     pub operation: String,
     pub git: String,
     pub git_identity: String,
+}
+
+fn check_capacity(volume: &File, approved_mib: u32) -> Result<()> {
+    if !(128..=2048).contains(&approved_mib) {
+        return Err(refused());
+    }
+    let mut information = MaybeUninit::<libc::statfs>::uninit();
+    if unsafe { libc::fstatfs(volume.as_raw_fd(), information.as_mut_ptr()) } != 0 {
+        return Err(refused());
+    }
+    let information = unsafe { information.assume_init() };
+    let capacity = information
+        .f_blocks
+        .checked_mul(u64::from(information.f_bsize))
+        .ok_or_else(refused)?;
+    if capacity == 0 || capacity > u64::from(approved_mib) * 1024 * 1024 {
+        return Err(refused());
+    }
+    Ok(())
 }
 
 #[napi(object)]
@@ -217,6 +238,14 @@ struct ObjectSnapshot {
 }
 
 impl ObjectSnapshot {
+    fn verify(&self, parent: &File) -> Result<()> {
+        let held = Binding::new(&file_stat(&self.directory)?);
+        if named_stat(parent, SOURCE_OBJECTS)?.map(|stat| Binding::new(&stat)) != Some(held) {
+            return Err(refused());
+        }
+        Ok(())
+    }
+
     fn remove(self, parent: &File) -> Result<()> {
         for (name, files) in self.copied {
             let child = open_at(&self.directory, &name, DIR_FLAGS)?;
@@ -226,6 +255,41 @@ impl ObjectSnapshot {
             remove(&self.directory, &name, libc::AT_REMOVEDIR)?;
         }
         remove(parent, SOURCE_OBJECTS, libc::AT_REMOVEDIR)
+    }
+}
+
+struct GitRepository {
+    metadata: File,
+    binding: Binding,
+    config: File,
+    config_stat: libc::stat,
+}
+
+impl GitRepository {
+    fn open(root: &File, owner: libc::uid_t) -> Result<Self> {
+        let volume = filesystem(root)?;
+        let metadata = open_at(root, c".git", DIR_FLAGS)?;
+        let binding = Binding::new(&ordinary(&metadata, &volume, owner, true)?);
+        let config = open_at(&metadata, c"config", FILE_FLAGS)?;
+        let config_stat = ordinary(&config, &volume, owner, false)?;
+        Ok(Self {
+            metadata,
+            binding,
+            config,
+            config_stat,
+        })
+    }
+
+    fn verify(&self, root: &File) -> Result<()> {
+        if named_stat(root, c".git")?.map(|stat| Binding::new(&stat)) != Some(self.binding)
+            || Binding::new(&file_stat(&self.metadata)?) != self.binding
+            || named_stat(&self.metadata, c"config")?.map(|stat| version(&stat))
+                != Some(version(&self.config_stat))
+            || version(&file_stat(&self.config)?) != version(&self.config_stat)
+        {
+            return Err(refused());
+        }
+        Ok(())
     }
 }
 
@@ -504,7 +568,16 @@ impl Stage {
             return Err(refused());
         }
         check_work(deadline, cancelled)?;
-        self.publish(root)
+        self.publish(root)?;
+        // After promotion the caller's cancellation does not erase the effect.
+        if self.inspect(deadline, &AtomicBool::new(false), false)? != expected.digest {
+            return Err(refused());
+        }
+        let published = named_stat(root, c"checkout")?.ok_or_else(refused)?;
+        if Binding::new(&published) != self.binding {
+            return Err(refused());
+        }
+        Ok(())
     }
 }
 
@@ -557,12 +630,20 @@ pub(super) fn prepare(
     }
     check_work(deadline, cancelled)?;
     verify_mount()?;
+    if let Some(approved_mib) = request.image_size_mib {
+        check_capacity(root, approved_mib)?;
+    }
     let volume = filesystem(root)?;
     let owner = unsafe { libc::geteuid() };
     let source = Anchor::open(&request.source, deadline)?;
     let source_root = source.directory();
     if source_root.filesystem == volume || source_root.binding.uid != owner {
         return Err(refused());
+    }
+    if let Some(expected) = &request.source_identity {
+        if !matches_identity(source_root.binding, expected) {
+            return Err(refused());
+        }
     }
     let metadata = open_at(&source_root.file, c".git", DIR_FLAGS)?;
     ordinary(&metadata, &source_root.filesystem, owner, true)?;
@@ -594,6 +675,7 @@ pub(super) fn prepare(
     if git_identity(&git_entry) != request.git_identity || git_entry.st_mode & 0o777 != 0o500 {
         return Err(refused());
     }
+    let signed_git = checkout_process::SigningIdentity::read(&git_name)?;
     check_work(deadline, cancelled)?;
     let name = stage_name(&request.operation)?;
     if named_stat(root, c"checkout")?.is_some()
@@ -622,7 +704,13 @@ pub(super) fn prepare(
         c"GIT_TERMINAL_PROMPT=0",
     ];
     let mut local_env: Vec<_> = environment.iter().map(|item| (*item).to_owned()).collect();
-    let mut run = |source_read: bool, args: &[&str], input: &[u8], output| -> Result<Vec<u8>> {
+    let mut run = |directory: &File,
+                   repository: Option<&GitRepository>,
+                   snapshot: Option<&ObjectSnapshot>,
+                   args: &[&str],
+                   input: &[u8],
+                   output|
+     -> Result<Vec<u8>> {
         check_work(deadline, cancelled)?;
         verify_mount()?;
         stage.verify(root)?;
@@ -650,17 +738,27 @@ pub(super) fn prepare(
             .map(|value| CString::new(value).map_err(|_| refused()))
             .collect::<Result<_>>()?;
         local_env.truncate(environment.len());
-        if source_read {
-            // Both the clean Git configuration and the object snapshot are
-            // reached from the same held working directory.
+        let verify_repository = || -> Result<()> {
+            if let Some(repository) = repository {
+                repository.verify(directory)?;
+                if let Some(snapshot) = snapshot {
+                    snapshot.verify(&repository.metadata)?;
+                }
+            }
+            Ok(())
+        };
+        verify_repository()?;
+        if repository.is_some() {
             local_env.push(c"GIT_DIR=.git".to_owned());
+        }
+        if snapshot.is_some() {
             local_env.push(c"GIT_OBJECT_DIRECTORY=.git/relavium-source-objects".to_owned());
         }
-        checkout_process::run(
+        let bytes = checkout_process::run(
             GitRun {
                 executable: &git_name,
-                authenticate_git: true,
-                directory: &stage.directory,
+                signature: Some(&signed_git),
+                directory,
                 arguments: &args,
                 environment: &local_env,
                 input,
@@ -669,7 +767,9 @@ pub(super) fn prepare(
                 cancelled,
             },
             group,
-        )
+        )?;
+        verify_repository()?;
+        Ok(bytes)
     };
     let format = if rev.len() == 64 {
         "--object-format=sha256"
@@ -677,16 +777,19 @@ pub(super) fn prepare(
         "--object-format=sha1"
     };
     run(
-        false,
+        &git_dir.file,
+        None,
+        None,
         &["init", "--quiet", "--template=", format],
         &[],
         4096,
     )?;
-    let git_data = open_at(&stage.directory, c".git", DIR_FLAGS)?;
-    ordinary(&git_data, &stage.volume, owner, true)?;
+    // Only approved commit objects cross to the image. The broad snapshot can
+    // contain source-only staged objects and stays under the private host root.
+    let source_repository = GitRepository::open(&git_dir.file, owner)?;
     let snapshot = copy_objects(
         &objects,
-        &git_data,
+        &source_repository.metadata,
         &source_root.filesystem,
         owner,
         rev.len(),
@@ -695,7 +798,9 @@ pub(super) fn prepare(
     )?;
     verify_source()?;
     let ids = run(
-        true,
+        &git_dir.file,
+        Some(&source_repository),
+        Some(&snapshot),
         &[
             "-c",
             "core.bare=true",
@@ -720,7 +825,9 @@ pub(super) fn prepare(
         return Err(refused());
     }
     let pack = run(
-        true,
+        &git_dir.file,
+        Some(&source_repository),
+        Some(&snapshot),
         &[
             "-c",
             "core.bare=true",
@@ -732,10 +839,29 @@ pub(super) fn prepare(
         &ids,
         MAX_PACK_BYTES,
     )?;
-    snapshot.remove(&git_data)?;
+    snapshot.remove(&source_repository.metadata)?;
+    run(
+        &stage.directory,
+        None,
+        None,
+        &["init", "--quiet", "--template=", format],
+        &[],
+        4096,
+    )?;
+    let destination = GitRepository::open(&stage.directory, owner)?;
+    let mut write = |args: &[&str], input: &[u8]| {
+        run(
+            &stage.directory,
+            Some(&destination),
+            None,
+            args,
+            input,
+            4096,
+        )
+    };
     let fd = unsafe {
         libc::openat(
-            git_data.as_raw_fd(),
+            destination.metadata.as_raw_fd(),
             c"shallow".as_ptr(),
             libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC | libc::O_NOFOLLOW,
             0o600,
@@ -750,22 +876,14 @@ pub(super) fn prepare(
         .and_then(|()| shallow.write_all(b"\n"))
         .map_err(|_| refused())?;
     drop(shallow);
-    run(false, &["index-pack", "--stdin", "--strict"], &pack, 4096)?;
-    run(
-        false,
+    write(&["index-pack", "--stdin", "--strict"], &pack)?;
+    write(
         &["checkout", "--quiet", "--detach", &request.revision, "--"],
         &[],
-        4096,
     )?;
-    let head = run(false, &["rev-parse", "HEAD"], &[], 4096)?;
+    let head = write(&["rev-parse", "HEAD"], &[])?;
     if head.strip_suffix(b"\n") != Some(rev)
-        || !run(
-            false,
-            &["status", "--porcelain", "--untracked-files=all"],
-            &[],
-            4096,
-        )?
-        .is_empty()
+        || !write(&["status", "--porcelain", "--untracked-files=all"], &[])?.is_empty()
     {
         return Err(refused());
     }

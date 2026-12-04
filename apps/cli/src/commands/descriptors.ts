@@ -109,6 +109,28 @@ const CHAT_INSTRUCTION_OPTIONS: readonly AuthoredOption[] = [
   },
 ];
 
+function managedOption(
+  binding: string,
+  spelling: string,
+  placeholder: string,
+  description: string,
+): AuthoredOption {
+  return {
+    binding,
+    spellings: [spelling],
+    deprecatedSpellings: [],
+    arity: 'required',
+    placeholder,
+    type: 'string',
+    repetition: 'single',
+    negated: false,
+    required: false,
+    description,
+    conflicts: [],
+    model: false,
+  };
+}
+
 /** Single authored authority. Future canonical aliases/options are staged until Step 10 integration. */
 export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
   {
@@ -183,6 +205,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     aliases: [],
     positionals: [],
     options: [
+      managedOption('managed', '--managed', 'name', 'open a previously enrolled macOS checkout'),
       {
         binding: 'agent',
         spellings: ['--agent'],
@@ -1373,7 +1396,26 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     availability: 'implemented',
     aliases: [],
     positionals: [],
-    options: [],
+    options: [
+      managedOption(
+        'managed',
+        '--managed',
+        'name',
+        'enroll a separate checkout from the current Git repository',
+      ),
+      managedOption(
+        'mount',
+        '--mount',
+        'directory',
+        'use this existing private, empty directory as the mount',
+      ),
+      managedOption(
+        'revision',
+        '--revision',
+        'commit',
+        'use this full Git commit ID for the managed checkout',
+      ),
+    ],
     executorId: 'init',
     legacyModelOrder: 24,
   },
