@@ -20,7 +20,7 @@ import {
 import {
   attachMacosManagedImage,
   createMacosAttachmentInspector,
-  materializeMacosManagedCheckout,
+  withMacosProvisioningGit,
 } from './macos-attachment-inspector.js';
 import {
   MAX_RETIRED_MACOS_IMAGES,
@@ -701,6 +701,7 @@ async function attachManagedImage(
       volumeUuid: location.volumeUuid,
     };
     let checkoutStarted: true | undefined;
+    let checkoutPreparedIdentity: string | undefined;
     let checkoutIdentity: string | undefined;
     const save = (
       phase: Extract<MacosAttachmentReceipt, { facts: unknown }>['phase'],
@@ -712,6 +713,7 @@ async function attachManagedImage(
           facts: {
             ...facts,
             ...(checkoutStarted === undefined ? {} : { checkoutStarted }),
+            ...(checkoutPreparedIdentity === undefined ? {} : { checkoutPreparedIdentity }),
             ...(checkoutIdentity === undefined ? {} : { checkoutIdentity }),
           },
           phase,
@@ -857,26 +859,34 @@ async function attachManagedImage(
     try {
       if (saved.volumeUuid === undefined) {
         const work = AbortSignal.any([callerSignal, AbortSignal.timeout(30_000)]);
-        const materialized = await materializeMacosManagedCheckout(
+        const prepared = await withMacosProvisioningGit(
           native,
-          attachment,
-          saved,
-          verifyMountedAttachment,
-          async () => {
+          record.directory,
+          mountPath,
+          work,
+          async (git, gitIdentity) => {
             checkoutStarted = true;
             await save('mounted', async () => {
               work.throwIfAborted();
               await verifyMountedAttachment();
             });
+            return nativeTeardown.prepareCheckout(
+              {
+                source: saved.source,
+                revision: saved.revision,
+                operation: receipt.operation.replaceAll('-', ''),
+                git,
+                gitIdentity,
+              },
+              work,
+            );
           },
-          work,
         );
-        checkoutIdentity = materialized;
-        await save('mounted', async () => {
-          work.throwIfAborted();
-          await verifyCheckout(materialized);
-          work.throwIfAborted();
-        });
+        checkoutPreparedIdentity = prepared;
+        await save('mounted', verifyMountedAttachment);
+        checkoutIdentity = await nativeTeardown.publishCheckout(prepared, work);
+        if (checkoutIdentity !== prepared) throw refused();
+        await save('mounted', () => verifyCheckout(prepared));
       } else if (saved.checkoutIdentity !== undefined) {
         await verifyCheckout(saved.checkoutIdentity);
       }
@@ -887,11 +897,14 @@ async function attachManagedImage(
           savedMount?.phase !== 'mounted' ||
           savedMount.operation !== receipt.operation ||
           savedMount.facts.volumeUuid !== facts.volumeUuid ||
+          (savedMount.facts.checkoutPreparedIdentity !== undefined &&
+            savedMount.facts.checkoutPreparedIdentity !== checkoutPreparedIdentity) ||
           (savedMount.facts.checkoutIdentity !== undefined &&
             savedMount.facts.checkoutIdentity !== checkoutIdentity)
         )
           throw error;
         checkoutStarted = savedMount.facts.checkoutStarted;
+        checkoutPreparedIdentity = savedMount.facts.checkoutPreparedIdentity;
         checkoutIdentity = savedMount.facts.checkoutIdentity;
       }
       await close();

@@ -90,6 +90,18 @@ interface NativeMetadataProtocol {
     request: MacosManagedTeardownRequest,
   ) => Promise<unknown>;
   stepMacosManagedTeardown?: (handle: unknown, eject: boolean) => Promise<unknown>;
+  prepareMacosManagedCheckout?: (
+    handle: unknown,
+    request: MacosManagedCheckoutRequest,
+    cancel: unknown,
+  ) => Promise<unknown>;
+  publishMacosManagedCheckout?: (
+    handle: unknown,
+    identity: string,
+    cancel: unknown,
+  ) => Promise<unknown>;
+  createWriteCancellation?: () => unknown;
+  cancelWrite?: (cancellation: unknown) => void;
   checkMacosTeardownDeviceBindings?: (
     handle: unknown,
     devices: readonly string[],
@@ -289,7 +301,17 @@ export interface MacosManagedTeardown {
   readonly media: string;
   ownsDeviceBindings(devices: readonly string[]): Promise<boolean>;
   run(phase: 'unmount' | 'eject'): Promise<'unmounted' | 'ejected' | 'busy' | 'uncertain'>;
+  prepareCheckout(request: MacosManagedCheckoutRequest, signal: AbortSignal): Promise<string>;
+  publishCheckout(identity: string, signal: AbortSignal): Promise<string>;
   release(): void;
+}
+
+interface MacosManagedCheckoutRequest {
+  readonly source: string;
+  readonly revision: string;
+  readonly operation: string;
+  readonly git: string;
+  readonly gitIdentity: string;
 }
 
 function macosTeardownPort(
@@ -304,6 +326,10 @@ function macosTeardownPort(
   const checkRoute = addon.checkMacosManagedMountRoute;
   const releaseRoute = addon.releaseMacosManagedMountRoute;
   const step = addon.stepMacosManagedTeardown;
+  const prepareCheckout = addon.prepareMacosManagedCheckout;
+  const publishCheckout = addon.publishMacosManagedCheckout;
+  const createCancellation = addon.createWriteCancellation;
+  const cancel = addon.cancelWrite;
   const release = addon.releaseMacosManagedTeardown;
   const supported = addon.supportsMacosManagedTeardown;
   const identity = addon.readMacosManagedTeardownIdentity;
@@ -317,6 +343,10 @@ function macosTeardownPort(
     typeof checkRoute !== 'function' ||
     typeof releaseRoute !== 'function' ||
     typeof step !== 'function' ||
+    typeof prepareCheckout !== 'function' ||
+    typeof publishCheckout !== 'function' ||
+    typeof createCancellation !== 'function' ||
+    typeof cancel !== 'function' ||
     typeof release !== 'function' ||
     typeof supported !== 'function' ||
     typeof identity !== 'function' ||
@@ -347,6 +377,23 @@ function macosTeardownPort(
     paths.every(
       (path) => /^\/dev\/disk[0-9]{1,10}(?:s[0-9]{1,10})*$/u.test(path) && path.length <= 64,
     );
+  const checkout = async (run: (token: unknown) => Promise<unknown>, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    const token = createCancellation.call(addon);
+    const stop = () => cancel.call(addon, token);
+    signal.addEventListener('abort', stop, { once: true });
+    try {
+      signal.throwIfAborted();
+      const result = await run(token);
+      if (typeof result !== 'string' || !/^\d{1,20}:-?\d{1,30}$/u.test(result)) throw failed();
+      return result;
+    } catch {
+      signal.throwIfAborted();
+      throw new HostDeniedError('the macOS checkout could not be verified');
+    } finally {
+      signal.removeEventListener('abort', stop);
+    }
+  };
   const openTeardown = async (
     route: unknown,
     request: MacosManagedTeardownRequest,
@@ -361,6 +408,12 @@ function macosTeardownPort(
     }
     return {
       media,
+      prepareCheckout(request, signal) {
+        return checkout((token) => prepareCheckout.call(addon, handle, request, token), signal);
+      },
+      publishCheckout(identity, signal) {
+        return checkout((token) => publishCheckout.call(addon, handle, identity, token), signal);
+      },
       async ownsDeviceBindings(paths) {
         return (
           validNames(paths) &&
@@ -426,7 +479,7 @@ function macosTeardownPort(
   };
 }
 
-const MACOS_MANAGED_ADMISSION_VERSION = 9;
+const MACOS_MANAGED_ADMISSION_VERSION = 10;
 
 /** An incomplete native artifact cannot start the managed attachment operation. */
 export async function macosImageBackingObserver(): Promise<

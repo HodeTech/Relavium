@@ -90,6 +90,7 @@ const attachmentFacts = attachmentMedia.extend({
   mountIdentity: identity,
   volumeUuid: z.string().uuid().optional(),
   checkoutStarted: z.literal(true).optional(),
+  checkoutPreparedIdentity: checkoutIdentity.optional(),
   checkoutIdentity: checkoutIdentity.optional(),
 });
 export const MAX_RETIRED_MACOS_IMAGES = 4;
@@ -194,6 +195,7 @@ function validAttachmentTransition(
     return (
       (next.phase === 'mounted' &&
         next.facts.checkoutStarted === undefined &&
+        next.facts.checkoutPreparedIdentity === undefined &&
         next.facts.checkoutIdentity === undefined &&
         retainsKnownMedia(previous, next)) ||
       (next.phase === 'not-started' && preservesAttachmentIntent(previous, next))
@@ -214,6 +216,16 @@ function validAttachmentTransition(
       next.phase === 'mounted' &&
       previous.facts.checkoutStarted === undefined &&
       next.facts.checkoutStarted === true &&
+      next.facts.checkoutPreparedIdentity === undefined &&
+      next.facts.checkoutIdentity === undefined
+    );
+  if (previous.facts.checkoutPreparedIdentity !== next.facts.checkoutPreparedIdentity)
+    return (
+      previous.phase === 'mounted' &&
+      next.phase === 'mounted' &&
+      previous.facts.checkoutStarted === true &&
+      previous.facts.checkoutPreparedIdentity === undefined &&
+      next.facts.checkoutPreparedIdentity !== undefined &&
       next.facts.checkoutIdentity === undefined
     );
   if (previous.facts.checkoutIdentity !== next.facts.checkoutIdentity)
@@ -222,6 +234,7 @@ function validAttachmentTransition(
       next.phase === 'mounted' &&
       previous.facts.checkoutIdentity === undefined &&
       next.facts.checkoutIdentity !== undefined &&
+      next.facts.checkoutIdentity === next.facts.checkoutPreparedIdentity &&
       next.facts.checkoutStarted === true
     );
   if (previous.phase === 'mounted') return next.phase === 'unmounting' || next.phase === 'detached';
@@ -530,7 +543,8 @@ export async function withMacosManagedProjectOutcome<T>(
           receipt.mountBefore !== pending.mount.directoryIdentity ||
           receipt.facts.volumeUuid === undefined ||
           receipt.facts.checkoutStarted !== true ||
-          receipt.facts.checkoutIdentity === undefined
+          receipt.facts.checkoutIdentity === undefined ||
+          receipt.facts.checkoutIdentity !== receipt.facts.checkoutPreparedIdentity
         )
           throw refused();
         const finished = {

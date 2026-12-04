@@ -1,0 +1,304 @@
+//! Bounded child custody for the fixed managed checkout Git operations.
+use std::ffi::{CStr, CString};
+use std::io::{Read, Write};
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
+use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::*;
+
+type AddFchdir =
+    unsafe extern "C" fn(*mut libc::posix_spawn_file_actions_t, libc::c_int) -> libc::c_int;
+
+fn descriptor_cwd_action() -> Result<AddFchdir> {
+    let symbol = unsafe {
+        libc::dlsym(
+            libc::RTLD_DEFAULT,
+            c"posix_spawn_file_actions_addfchdir".as_ptr(),
+        )
+    };
+    if symbol.is_null() {
+        return Err(refused());
+    }
+    Ok(unsafe { std::mem::transmute::<*mut libc::c_void, AddFchdir>(symbol) })
+}
+
+struct SpawnSetup {
+    actions: libc::posix_spawn_file_actions_t,
+    attr: libc::posix_spawnattr_t,
+}
+
+fn succeeded(code: libc::c_int) -> Result<()> {
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(refused())
+    }
+}
+
+impl SpawnSetup {
+    fn new() -> Result<Self> {
+        let mut setup = Self {
+            actions: ptr::null_mut(),
+            attr: ptr::null_mut(),
+        };
+        succeeded(unsafe { libc::posix_spawn_file_actions_init(&mut setup.actions) })?;
+        succeeded(unsafe { libc::posix_spawnattr_init(&mut setup.attr) })?;
+        Ok(setup)
+    }
+
+    fn start(
+        mut self,
+        executable: &CStr,
+        arguments: &[CString],
+        environment: &[CString],
+        directory: &File,
+        input: &UnixStream,
+        output: &UnixStream,
+    ) -> Result<libc::pid_t> {
+        let fchdir = descriptor_cwd_action()?;
+        let argv: Vec<_> = std::iter::once(executable.as_ptr())
+            .chain(arguments.iter().map(|argument| argument.as_ptr()))
+            .chain(std::iter::once(ptr::null()))
+            .collect();
+        let env: Vec<_> = environment
+            .iter()
+            .map(|entry| entry.as_ptr())
+            .chain(std::iter::once(ptr::null()))
+            .collect();
+        // The fresh process group owns these fixed Git operations. Darwin closes
+        // every unrelated descriptor after applying the explicit file actions.
+        let flags = libc::POSIX_SPAWN_SETPGROUP | libc::POSIX_SPAWN_CLOEXEC_DEFAULT;
+        succeeded(unsafe { libc::posix_spawnattr_setflags(&mut self.attr, flags as i16) })?;
+        succeeded(unsafe { libc::posix_spawnattr_setpgroup(&mut self.attr, 0) })?;
+        succeeded(unsafe { fchdir(&mut self.actions, directory.as_raw_fd()) })?;
+        for (from, to) in [(input.as_raw_fd(), 0), (output.as_raw_fd(), 1)] {
+            succeeded(unsafe {
+                libc::posix_spawn_file_actions_adddup2(&mut self.actions, from, to)
+            })?;
+        }
+        succeeded(unsafe {
+            libc::posix_spawn_file_actions_addopen(
+                &mut self.actions,
+                2,
+                c"/dev/null".as_ptr(),
+                libc::O_WRONLY,
+                0,
+            )
+        })?;
+        let mut pid = 0;
+        succeeded(unsafe {
+            libc::posix_spawn(
+                &mut pid,
+                executable.as_ptr(),
+                &self.actions,
+                &self.attr,
+                argv.as_ptr().cast(),
+                env.as_ptr().cast(),
+            )
+        })?;
+        if pid <= 1 {
+            return Err(refused());
+        }
+        Ok(pid)
+    }
+}
+
+impl Drop for SpawnSetup {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.attr.is_null() {
+                libc::posix_spawnattr_destroy(&mut self.attr);
+            }
+            if !self.actions.is_null() {
+                libc::posix_spawn_file_actions_destroy(&mut self.actions);
+            }
+        }
+    }
+}
+
+fn exited(pid: libc::pid_t) -> Result<bool> {
+    let mut info = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
+    // Leave the leader unreaped until after any group signal.
+    succeeded(unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    })?;
+    Ok(unsafe { info.si_pid() } == pid)
+}
+
+fn drain(pid: libc::pid_t) -> Result<libc::c_int> {
+    let already_exited = exited(pid)?;
+    if unsafe { libc::kill(-pid, libc::SIGKILL) } != 0 {
+        let error = io::Error::last_os_error().raw_os_error();
+        // Darwin reports EPERM for a group containing only an unreaped zombie.
+        // A subsequent ESRCH after reaping is still required for retirement.
+        if error != Some(libc::ESRCH) && !(already_exited && error == Some(libc::EPERM)) {
+            return Err(refused());
+        }
+    }
+    let deadline = Instant::now() + MAX_WORK_TIME;
+    let status = loop {
+        check_deadline(deadline)?;
+        let mut status = 0;
+        let result = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+        if result == pid {
+            break status;
+        }
+        if result < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return Err(refused());
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    loop {
+        check_deadline(deadline)?;
+        if unsafe { libc::kill(-pid, 0) } != 0 {
+            return if io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                Ok(status)
+            } else {
+                Err(refused())
+            };
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+pub(super) struct GitRun<'a> {
+    pub(super) executable: &'a CStr,
+    pub(super) directory: &'a File,
+    pub(super) arguments: &'a [CString],
+    pub(super) environment: &'a [CString],
+    pub(super) input: &'a [u8],
+    pub(super) output_bound: usize,
+    pub(super) deadline: Instant,
+    pub(super) cancelled: &'a AtomicBool,
+}
+
+// Set the custody flag before the first effective spawn. Only a reaped group
+// clears it. A failed ownership observation bars mount teardown.
+pub(super) fn run(request: GitRun<'_>, uncertain: &mut bool) -> Result<Vec<u8>> {
+    check_deadline(request.deadline)?;
+    if request.cancelled.load(Ordering::Acquire) {
+        return Err(refused());
+    }
+    let (mut incoming, child_input) = UnixStream::pair().map_err(|_| refused())?;
+    let (mut outgoing, child_output) = UnixStream::pair().map_err(|_| refused())?;
+    incoming.set_nonblocking(true).map_err(|_| refused())?;
+    outgoing.set_nonblocking(true).map_err(|_| refused())?;
+    let pid = SpawnSetup::new()?.start(
+        request.executable,
+        request.arguments,
+        request.environment,
+        request.directory,
+        &child_input,
+        &child_output,
+    )?;
+    *uncertain = true;
+    drop(child_input);
+    drop(child_output);
+    let bytes = exchange(&request, pid, &mut incoming, &mut outgoing);
+    drop(incoming);
+    drop(outgoing);
+    let status = drain(pid)?;
+    *uncertain = false;
+    let bytes = bytes?;
+    if !libc::WIFEXITED(status) || libc::WEXITSTATUS(status) != 0 {
+        return Err(refused());
+    }
+    Ok(bytes)
+}
+
+fn exchange(
+    request: &GitRun<'_>,
+    pid: libc::pid_t,
+    input: &mut UnixStream,
+    output: &mut UnixStream,
+) -> Result<Vec<u8>> {
+    let mut pending = request.input;
+    let mut input_closed = false;
+    let mut output_closed = false;
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 32 * 1024];
+    loop {
+        check_deadline(request.deadline)?;
+        if request.cancelled.load(Ordering::Acquire) {
+            return Err(refused());
+        }
+        let mut progress = false;
+        if !pending.is_empty() {
+            match input.write(pending) {
+                Ok(0) => return Err(refused()),
+                Ok(count) => {
+                    pending = &pending[count..];
+                    progress = true;
+                }
+                Err(error) if retryable(&error) => (),
+                Err(_) => return Err(refused()),
+            }
+        } else if !input_closed {
+            input.shutdown(Shutdown::Write).map_err(|_| refused())?;
+            input_closed = true;
+        }
+        if !output_closed {
+            match output.read(&mut block) {
+                Ok(0) => output_closed = true,
+                Ok(count) if count <= request.output_bound.saturating_sub(bytes.len()) => {
+                    bytes.extend_from_slice(&block[..count]);
+                    progress = true;
+                }
+                Ok(_) => return Err(refused()),
+                Err(error) if retryable(&error) => (),
+                Err(_) => return Err(refused()),
+            }
+        }
+        if output_closed && exited(pid)? {
+            if !pending.is_empty() {
+                return Err(refused());
+            }
+            return Ok(bytes);
+        }
+        if !progress {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+fn retryable(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn descriptor_cwd_and_reaped_group_are_confirmed() {
+        let directory = File::open("/").unwrap();
+        let cancelled = AtomicBool::new(false);
+        let mut uncertain = false;
+        let output = run(
+            GitRun {
+                executable: c"/bin/pwd",
+                directory: &directory,
+                arguments: &[],
+                environment: &[c"LANG=C".to_owned()],
+                input: &[],
+                output_bound: 128,
+                deadline: Instant::now() + MAX_WORK_TIME,
+                cancelled: &cancelled,
+            },
+            &mut uncertain,
+        )
+        .unwrap();
+        assert_eq!(output, b"/\n");
+        assert!(!uncertain);
+    }
+}

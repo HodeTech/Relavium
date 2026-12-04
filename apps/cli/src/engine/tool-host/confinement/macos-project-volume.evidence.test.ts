@@ -636,7 +636,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         try {
           delete addon.macosManagedAdmissionVersion;
           expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
-          for (const stale of [1, 2, 3, 4, 5, 6, 7, 8]) {
+          for (const stale of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
             addon.macosManagedAdmissionVersion = () => stale;
             expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
             expect(
@@ -1550,6 +1550,10 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         const sourceText = join(seed, 'input.txt');
         const localEdit = 'uncommitted edit in the original fixture\n';
         await writeFile(sourceText, localEdit);
+        await writeFile(join(seed, 'staged.txt'), 'staged source-only fixture\n');
+        await writeFile(join(seed, 'untracked.txt'), 'untracked source-only fixture\n');
+        git(seed, 'add', 'staged.txt');
+        const stagedObject = git(seed, 'rev-parse', ':staged.txt');
         await withMacosManagedProjectRecord(home, 'first', true, async (record) => {
           const backing = join(record.directory, MANAGED_MACOS_IMAGE);
           await checkBacking(backing);
@@ -1598,6 +1602,13 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               const checkout = join(attachment.mountPath, 'checkout');
               expect(git(checkout, 'rev-parse', 'HEAD')).toBe(source.revision);
               expect(await readFile(join(checkout, 'input.txt'), 'utf8')).toBe(fixtureInput);
+              await expect(lstat(join(checkout, 'staged.txt'))).rejects.toMatchObject({
+                code: 'ENOENT',
+              });
+              await expect(lstat(join(checkout, 'untracked.txt'))).rejects.toMatchObject({
+                code: 'ENOENT',
+              });
+              expect(() => git(checkout, 'cat-file', '-e', stagedObject)).toThrow();
               return attachment.volumeUuid;
             });
             await expect(record.finishProvisioning()).rejects.toBeInstanceOf(HostDeniedError);
@@ -1649,8 +1660,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             },
           });
           const cancellation = new AbortController();
-          const stopped = new Error('The fixture stopped after creating the checkout directory.');
-          let declared = false;
+          const stopped = new Error('The fixture stopped before checkout publication.');
           let partialDirectoryObserved = false;
           await expect(
             attachProvisioningMacosProject(
@@ -1658,23 +1668,23 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                 ...record,
                 async saveAttachment(receipt, verifyEffect) {
                   await record.saveAttachment(receipt, verifyEffect);
-                  if (receipt.phase === 'mounted' && receipt.facts.checkoutStarted === true)
-                    declared = true;
-                },
-              },
-              {
-                ...inspectionProcesses,
-                async reserve(kind) {
-                  const reserved = await inspectionProcesses.reserve(kind);
-                  if (declared && !cancellation.signal.aborted) {
-                    partialDirectoryObserved = (
-                      await lstat(join(interruptedMount, 'checkout'))
-                    ).isDirectory();
+                  if (
+                    receipt.phase === 'mounted' &&
+                    receipt.facts.checkoutPreparedIdentity !== undefined
+                  ) {
+                    const stage = join(
+                      interruptedMount,
+                      `.relavium-provision-${receipt.operation.replaceAll('-', '')}`,
+                    );
+                    partialDirectoryObserved = (await lstat(stage)).isDirectory();
+                    await expect(lstat(join(interruptedMount, 'checkout'))).rejects.toMatchObject({
+                      code: 'ENOENT',
+                    });
                     cancellation.abort(stopped);
                   }
-                  return reserved;
                 },
               },
+              inspectionProcesses,
               AbortSignal.any([signal, cancellation.signal]),
             ),
           ).rejects.toBe(stopped);

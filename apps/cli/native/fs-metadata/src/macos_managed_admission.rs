@@ -12,6 +12,10 @@ use napi::bindgen_prelude::{AsyncTask, External};
 use napi::{Env, Error, Result, Status, Task};
 use napi_derive::napi;
 
+#[path = "macos_managed_checkout.rs"]
+mod checkout;
+#[path = "macos_managed_checkout_process.rs"]
+mod checkout_process;
 #[path = "macos_managed_image_owner.rs"]
 mod image_owner;
 #[path = "macos_managed_inputs.rs"]
@@ -645,7 +649,7 @@ impl Task for OpenManagedAdmission {
 
 #[napi]
 pub fn macos_managed_admission_version() -> u32 {
-    9
+    10
 }
 
 #[napi]

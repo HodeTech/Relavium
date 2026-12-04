@@ -643,6 +643,8 @@ struct Teardown {
     backing_owner: String,
     unmount: Unmount,
     phase: Phase,
+    checkout_stage: Option<checkout::Stage>,
+    checkout_uncertain: bool,
 }
 
 pub struct TeardownHandle(Arc<Mutex<Option<Teardown>>>, String);
@@ -654,7 +656,7 @@ pub struct OpenTeardown {
     deadline: Instant,
 }
 
-fn descriptor_path(file: &File) -> Result<Vec<u8>> {
+pub(super) fn descriptor_path(file: &File) -> Result<Vec<u8>> {
     let mut path = [0u8; libc::PATH_MAX as usize];
     if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, path.as_mut_ptr()) } < 0 {
         return Err(refused());
@@ -747,6 +749,8 @@ impl OpenTeardown {
             backing_owner: req.backing_owner.clone(),
             unmount,
             phase: Phase::Mounted,
+            checkout_stage: None,
+            checkout_uncertain: false,
         };
         result.verify_image(self.deadline)?;
         result.verify_mount()?;
@@ -842,9 +846,11 @@ impl Teardown {
     }
 
     fn unmount(&mut self, deadline: Instant) -> Result<&'static str> {
-        if !matches!(self.phase, Phase::Mounted) {
+        if !matches!(self.phase, Phase::Mounted) || self.checkout_uncertain {
             return Err(refused());
         }
+        // An unpublished stage stays on disk for receipt reconciliation.
+        self.checkout_stage.take();
         self.verify_image(deadline)?;
         self.verify_mount()?;
         check_deadline(deadline)?;
@@ -1021,5 +1027,125 @@ pub fn release_macos_managed_teardown(handle: External<TeardownHandle>) -> bool 
     handle.0.try_lock().is_ok_and(|mut ownership| {
         ownership.take();
         true
+    })
+}
+
+type CheckoutCancellation = crate::common::Cancellation;
+
+pub struct PrepareCheckout {
+    held: Arc<Mutex<Option<Teardown>>>,
+    request: checkout::CheckoutRequest,
+    cancelled: CheckoutCancellation,
+    deadline: Instant,
+}
+
+impl Task for PrepareCheckout {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let mut ownership = self.held.try_lock().map_err(|_| refused())?;
+        let session = ownership.as_mut().ok_or_else(refused)?;
+        if !matches!(session.phase, Phase::Mounted)
+            || session.checkout_uncertain
+            || session.checkout_stage.is_some()
+        {
+            return Err(refused());
+        }
+        session.verify_image(self.deadline)?;
+        session.verify_mount()?;
+        let root = open_at(&session.mount, c".", DIR_FLAGS)?;
+        if Binding::new(&file_stat(&root)?) != session.mount_binding {
+            return Err(refused());
+        }
+        let mut uncertain = false;
+        let staged = checkout::prepare(
+            &root,
+            &self.request,
+            || {
+                session.verify_image(self.deadline)?;
+                session.verify_mount()
+            },
+            self.deadline,
+            &self.cancelled,
+            &mut uncertain,
+        );
+        session.checkout_uncertain = uncertain;
+        let staged = staged?;
+        let identity = staged.identity();
+        session.checkout_stage = Some(staged);
+        Ok(identity)
+    }
+
+    fn resolve(&mut self, _env: Env, identity: Self::Output) -> Result<Self::JsValue> {
+        Ok(identity)
+    }
+}
+
+#[napi]
+pub fn prepare_macos_managed_checkout(
+    handle: External<TeardownHandle>,
+    request: checkout::CheckoutRequest,
+    cancelled: External<CheckoutCancellation>,
+) -> AsyncTask<PrepareCheckout> {
+    AsyncTask::new(PrepareCheckout {
+        held: Arc::clone(&handle.0),
+        request,
+        cancelled: Arc::clone(&cancelled),
+        deadline: Instant::now() + Duration::from_secs(25),
+    })
+}
+
+pub struct PublishCheckout {
+    held: Arc<Mutex<Option<Teardown>>>,
+    identity: String,
+    cancelled: CheckoutCancellation,
+    deadline: Instant,
+}
+
+impl Task for PublishCheckout {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let mut ownership = self.held.try_lock().map_err(|_| refused())?;
+        let session = ownership.as_mut().ok_or_else(refused)?;
+        if !matches!(session.phase, Phase::Mounted) || session.checkout_uncertain {
+            return Err(refused());
+        }
+        session.verify_image(self.deadline)?;
+        session.verify_mount()?;
+        let root = open_at(&session.mount, c".", DIR_FLAGS)?;
+        if Binding::new(&file_stat(&root)?) != session.mount_binding
+            || self.cancelled.load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(refused());
+        }
+        let staged = session.checkout_stage.take().ok_or_else(refused)?;
+        if staged.identity() != self.identity {
+            return Err(refused());
+        }
+        staged.publish(&root)?;
+        session.verify_image(self.deadline)?;
+        session.verify_mount()?;
+        Ok(self.identity.clone())
+    }
+
+    fn resolve(&mut self, _env: Env, identity: Self::Output) -> Result<Self::JsValue> {
+        Ok(identity)
+    }
+}
+
+#[napi]
+pub fn publish_macos_managed_checkout(
+    handle: External<TeardownHandle>,
+    expected_identity: String,
+    cancelled: External<CheckoutCancellation>,
+) -> AsyncTask<PublishCheckout> {
+    AsyncTask::new(PublishCheckout {
+        held: Arc::clone(&handle.0),
+        identity: expected_identity,
+        cancelled: Arc::clone(&cancelled),
+        deadline: Instant::now() + MAX_WORK_TIME,
     })
 }

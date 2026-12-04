@@ -1536,7 +1536,7 @@ and independent review remain required.
 ## macOS managed volume admission
 
 [ADR-0178](../../decisions/0178-managed-macos-admission-retains-native-descriptors.md)
-adds an optional, host-private Darwin capability, currently at managed version 9.
+adds an optional, host-private Darwin capability, currently at managed version 10.
 The host supplies canonical absolute backing-image and mount paths after it
 checks the owned image's association with the attached APFS volume. The host
 verification requires the fresh receipt from the owner that attached the
@@ -1624,6 +1624,19 @@ Before the first checkout write the fixture durably records that work may
 have started. An interrupted checkout with that mark requires verified
 recovery. Enrollment requires the completion identity and a detached receipt
 from the orderly teardown path.
+
+[ADR-0181](../../decisions/0181-managed-macos-provisioning-retains-the-checkout-destination.md)
+uses the enrolled native attachment for two checkout operations. Preparation
+starts the fixed signed Git image with its working directory selected by an
+open descriptor. It enumerates objects for the approved commit, imports that
+pack into a new local repository, checks the detached revision and flushes the
+staged tree. The source object store is retained separately. Its Git config,
+index and worktree stay outside the transfer. The host records the staged
+checkout identity. Publication requires the same identity and uses Darwin's
+exclusive descriptor-relative rename. The OS confirms the published directory
+and the adapter flushes its parent. Both operations use bounded child and
+filesystem work and retain attachment ownership through settlement.
+
 The project keeps up to four previous attachment identities to check entries
 that outlive their devices in the utility inventory. A matching entry still
 requires fresh evidence of device and helper absence before a new attachment.

@@ -51,10 +51,10 @@ fn held(file: &File) -> Result<Stamp> {
     file_stat(file).map(Stamp::from)
 }
 
-struct DirectoryStream(NonNull<libc::DIR>);
+pub(super) struct DirectoryStream(NonNull<libc::DIR>);
 
 impl DirectoryStream {
-    fn open(directory: &File) -> Result<Self> {
+    pub(super) fn open(directory: &File) -> Result<Self> {
         let scan = open_at(directory, c".", OPEN_FLAGS | libc::O_DIRECTORY)?;
         let cursor =
             NonNull::new(unsafe { libc::fdopendir(scan.as_raw_fd()) }).ok_or_else(refused)?;
@@ -63,7 +63,7 @@ impl DirectoryStream {
         Ok(Self(cursor))
     }
 
-    fn next(&mut self) -> Result<Option<CString>> {
+    pub(super) fn next(&mut self) -> Result<Option<CString>> {
         let entry = unsafe {
             *libc::__error() = 0;
             let entry = libc::readdir(self.0.as_ptr());
