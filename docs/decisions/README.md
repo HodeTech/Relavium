@@ -228,7 +228,8 @@ flowchart TD
 | 0182 | [Managed macOS commands bind launch and publication receipts](0182-managed-macos-commands-bind-launch-and-publication-receipts.md) | Accepted | 2026-12-04 |
 | 0183 | [macOS command qualification requires complete workload custody](0183-macos-command-qualification-requires-complete-workload-custody.md) | Accepted, amended by 0185 | 2026-12-04 |
 | 0184 | [Enable the first managed Node confinement profiles](0184-enable-the-first-managed-node-confinement-profiles.md) | Accepted | 2026-12-04 |
-| 0185 | [Confine eligible commands from the current project](0185-confine-eligible-commands-from-the-current-project.md) | Accepted | 2026-12-04 |
+| 0185 | [Confine eligible commands from the current project](0185-confine-eligible-commands-from-the-current-project.md) | Accepted, amended by 0189 | 2026-12-04 |
+| 0189 | [Enable the first current-project Node confinement profile](0189-enable-the-first-current-project-node-confinement-profile.md) | Accepted | 2026-12-04 |
 
 ## Creating a new ADR
 

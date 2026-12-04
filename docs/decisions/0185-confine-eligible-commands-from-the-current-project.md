@@ -7,6 +7,8 @@
 - **Amends**: [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) for eligible current-project commands
 - **Related**: [ADR-0156](0156-commands-run-confined-by-the-operating-system-where-it-can.md), [ADR-0176](0176-macos-confinement-requires-a-verified-workspace-view.md), [ADR-0181](0181-managed-macos-provisioning-retains-the-checkout-destination.md), [ADR-0182](0182-managed-macos-commands-bind-launch-and-publication-receipts.md), [ADR-0184](0184-enable-the-first-managed-node-confinement-profiles.md)
 
+> Amended 2026-12-04 by [ADR-0189](0189-enable-the-first-current-project-node-confinement-profile.md). The first exact profile has an opt-in rollout decision on the available local evidence.
+
 ## Context
 
 An operator opens Relavium in their current project. The Home, the chat, and

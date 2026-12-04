@@ -721,6 +721,7 @@ export function openOperatorSettings(
         ? setting.granted
           ? [
               'Eligible Auto tests read a private copy of tracked edits and nonignored files. Future edits are included.',
+              'Preparing the private copy adds time before each test. The first command also prepares the private volume.',
               'Protected paths and known secret files are excluded. Captured test output can reach the model provider, including anything sensitive the test prints.',
               'Eligible commands stop if confinement cannot start. Other commands follow the Auto permissions policy.',
             ]

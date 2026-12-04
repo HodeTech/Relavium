@@ -3709,7 +3709,7 @@ and 24.22.3 on build `26A434`. Operators can opt in under
 was accepted after the design review. The normal Home and interactive chat
 now share the candidate's readiness and operator settings. A separate
 project grant binds native source verification and output publication.
-The macOS profile table for this route has no enabled entries.
+The macOS profile table for this route started with no enabled entries.
 
 Local ARM64, Darwin 27.0.0, build 26A434, official Node 22.23.1. In a
 disposable Git project, an eligible test read edited tracked bytes,
@@ -3733,3 +3733,18 @@ initially and 1,578–1,721 ms on repeated commands. The preparation figures
 measure the additional work inside the confinement launch path. They exceed
 the existing warm startup budget before the rest of the acceptance matrix.
 The accepted rollout in ADR-0184 applies to its managed checkout entries.
+
+### First current-project Node confinement rollout
+
+[ADR-0189](../../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
+enables the local ARM64 profile on Darwin 27.0.0, build `26A434`, and
+official signed Node 22.23.1. The maintainer approved the opt-in rollout
+with the measured preparation cost. The global Node switch and project
+grant remain separate. Wider rollout remains subject to the complete
+platform qualification.
+
+The local rollout check ran the normal checkout with the production profile
+table. It verified the grant-required state, the global opt-in check, and
+four successful in-process test runs. Initial preparation took 4,221 ms.
+Repeated preparation took 1,122–1,157 ms. The regression group passed
+154 tests. CLI lint, typecheck and build passed.

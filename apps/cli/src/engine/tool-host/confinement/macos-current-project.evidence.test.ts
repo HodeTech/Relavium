@@ -224,7 +224,7 @@ describe.skipIf(!candidate)('current-project confinement', () => {
   }, 120_000);
 
   it.skipIf(actualProject === undefined)(
-    'measures first and repeated view preparation for the normal checkout',
+    'runs the opt-in profile on the normal checkout without a candidate override',
     async () => {
       if (actualProject === undefined) throw new Error('The target checkout is missing.');
       const root = await realpath(actualProject);
@@ -233,32 +233,47 @@ describe.skipIf(!candidate)('current-project confinement', () => {
       );
       const nativeProcesses = createNativeProcessController();
       const store = createCurrentProjectConfinement(home, root);
-      const confinement = createSessionConfinement(
-        {
-          currentProject: true,
-          workspace: root,
-          home,
-          nativeProcesses,
-          managedFs: () =>
-            createNodeFsCapability({
-              workspaceDir: root,
-              operatorHomeDir: home,
-              tier: 'sandboxed',
-              readOnly: false,
-            }),
-        },
-        new Set(['seatbelt']),
-      );
+      const confinement = createSessionConfinement({
+        currentProject: true,
+        nodeTestOptIn: true,
+        workspace: root,
+        home,
+        nativeProcesses,
+        managedFs: () =>
+          createNodeFsCapability({
+            workspaceDir: root,
+            operatorHomeDir: home,
+            tier: 'sandboxed',
+            readOnly: false,
+          }),
+      });
       try {
         await preparePermissionState();
         const status = store.status();
         if (status.kind === 'unavailable') throw new Error('The project could not be inspected.');
-        await store.save(
-          status,
-          true,
-          proof === undefined ? undefined : store.resolveRuntime(proof),
-          () => undefined,
-        );
+        const runtime = proof === undefined ? undefined : store.resolveRuntime(proof);
+        if (runtime !== undefined) await store.save(status, false, runtime, () => undefined);
+        expect(await confinement.detect()).toMatchObject({
+          kind: 'unavailable',
+          reason: 'current-project-grant-required',
+        });
+        const reviewed = store.status();
+        if (reviewed.kind !== 'off') throw new Error('The fixture project needs a grant review.');
+        await store.save(reviewed, true, runtime, () => undefined);
+        const disabled = createSessionConfinement({
+          currentProject: true,
+          workspace: root,
+          home,
+          nativeProcesses,
+        });
+        try {
+          expect(await disabled.detect()).toMatchObject({
+            kind: 'unavailable',
+            reason: 'node-test-opt-in',
+          });
+        } finally {
+          await disabled.close();
+        }
         const statusStarted = performance.now();
         expect(await confinement.detect()).toMatchObject({ kind: 'active', currentProject: true });
         const readinessMs = performance.now() - statusStarted;

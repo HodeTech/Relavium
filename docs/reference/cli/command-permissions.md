@@ -839,6 +839,10 @@ The journal retains confirmed writes. Publication also stops when the
 live input or target versions have changed. An uncertain result is never
 automatically replayed.
 
+The first [current-project profile](../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
+is available for opt-in on the verified macOS build and signed Node 22
+release. The grant and global Node test setting both apply.
+
 ### Confinement availability
 
 The first [managed macOS Node profiles](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md)

@@ -1341,8 +1341,16 @@ const qualifications: readonly Qualification[] = [
   },
 ];
 
-// The managed profiles are qualified for a different source and launch route.
-const currentProjectQualifications: readonly Qualification[] = [];
+// ADR-0189 admits the exact profile exercised from a normal checkout.
+const currentProjectQualifications: readonly Qualification[] = [
+  {
+    mechanism: 'seatbelt',
+    arch: 'arm64',
+    kernel: '27.0.0',
+    version: '26A434',
+    nodeVersion: '22.23.1',
+  },
+];
 const liveExcludedComponents: ReadonlySet<string> = new Set([
   'node_modules',
   '.pnpm-store',

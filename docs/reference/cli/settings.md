@@ -56,11 +56,12 @@ saved model that is unavailable for the current provider can be kept as-is or
 changed explicitly. New chats and model reseats check the selection again.
 [Configuration contract](../contracts/config-spec.md#reviewer)
 
-**Confinement for Node tests** starts Off. A qualified managed macOS checkout
-can enable it for the next managed chat. Use `node --test --experimental-test-isolation=none`
+**Confinement for Node tests** starts Off. Enable it for the next eligible
+macOS chat. Use `node --test --experimental-test-isolation=none`
 with Node 22 or `node --test --test-isolation=none` with Node 24. Test files share
 one Node process. The signed Node version and macOS build must match a
-[supported profile](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md).
+[current-project profile](../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
+or a [managed checkout profile](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md).
 `/mode`, `/permissions`, and `/doctor` show confinement status.
 [Supported scope](command-permissions.md#confinement-in-auto)
 
@@ -71,8 +72,9 @@ absolute path of an official signed executable. Use **Relavium’s Node** to
 restore the default. The project grant opens a review of the exact project
 and what tests can read and send as output. After reading the scope, press
 `Enter` and confirm with `Ctrl+Y`. Use the same row to withdraw a grant.
-The grant takes effect across open chats. The current-project row waits for
-qualification on its own macOS profile.
+The grant takes effect across open chats. Start a new chat to apply a
+changed global Node confinement switch. Each eligible call prepares its
+own copy.
 [Current-project confinement](command-permissions.md#current-project-confinement)
 
 ## Installation and maintenance
