@@ -39,10 +39,12 @@ function load(binary) {
     'releaseExistingMetadata',
     'prepareNewMetadata',
     'preparePrivateNewMetadata',
+    'prepareSkillNewMetadata',
     'releaseNewMetadata',
     'stageExistingMetadata',
     'stageNewMetadata',
     'publishMetadata',
+    'publishSkillManifest',
     'releaseMetadataStage',
     'recoverMetadataStaging',
   ])
@@ -101,6 +103,18 @@ function checkPublishedIdentity(receipt, stats) {
   assert.equal(receipt.ino, BigInt.asUintN(64, stats.ino).toString());
   assert.equal(receipt.birthNs, stats.birthtimeNs.toString());
   assert.match(receipt.birthNs, /^[1-9]\d*$/u);
+}
+
+function skillObject(path) {
+  const stat = statSync(path, { bigint: true });
+  return {
+    dev: BigInt.asUintN(64, stat.dev).toString(),
+    ino: BigInt.asUintN(64, stat.ino).toString(),
+    birthNs: stat.birthtimeNs.toString(),
+    size: stat.size.toString(),
+    mtimeNs: stat.mtimeNs.toString(),
+    ctimeNs: stat.ctimeNs.toString(),
+  };
 }
 function counts(value, removed, retained) {
   assert.deepEqual(Object.keys(value).sort(), ['removed', 'retained']);
@@ -313,6 +327,49 @@ export async function runLifecycle(binary) {
     writeFileSync(context.target, 'competing creator', { flag: 'wx' });
     await assert.rejects(addon.publishMetadata(stage, MASK, context.token));
     assert.equal(readFileSync(context.target, 'utf8'), 'competing creator');
+  });
+  await run('skill-manifest-companion-verification', async (context) => {
+    const directory = context.target;
+    const helpers = join(directory, 'references');
+    const helper = join(helpers, 'guide.md');
+    const target = join(directory, 'SKILL.md');
+    mkdirSync(helpers, { recursive: true });
+    writeFileSync(helper, 'original guide');
+    const bytes = Buffer.from('---\nname: release\ndescription: Review a release.\n---\n');
+    const { dev, ino, birthNs } = skillObject(directory);
+    const parent = { dev, ino, birthNs };
+    await assert.rejects(addon.prepareSkillNewMetadata(target, MASK, { ...parent, birthNs: '0' }), {
+      message: 'RELAVIUM_NATIVE_WRITE:changed:not_needed',
+    });
+    const stage = async () => {
+      const prepared = context.own(
+        await addon.prepareSkillNewMetadata(target, MASK, parent),
+        'releaseNewMetadata',
+      );
+      return context.own(
+        await addon.stageNewMetadata(prepared, context.home, bytes, nonce(), MASK, context.token),
+        'releaseMetadataStage',
+      );
+    };
+    const proof = () => ({
+      expected: skillObject(directory),
+      entries: [
+        { directory: true, parts: ['references'], expected: skillObject(helpers) },
+        { directory: false, parts: ['references', 'guide.md'], expected: skillObject(helper) },
+      ],
+    });
+    const first = await stage();
+    const reviewed = proof();
+    writeFileSync(helper, 'edited guide with different bytes');
+    await assert.rejects(addon.publishSkillManifest(first, MASK, context.token, reviewed));
+    assert.equal(existsSync(target), false);
+    assert.equal(readFileSync(helper, 'utf8'), 'edited guide with different bytes');
+
+    const reviewedAgain = await stage();
+    const receipt = await addon.publishSkillManifest(reviewedAgain, MASK, context.token, proof());
+    checkPublishedIdentity(receipt, statSync(target, { bigint: true }));
+    assert.deepEqual(readFileSync(target), bytes);
+    assert.equal(readFileSync(helper, 'utf8'), 'edited guide with different bytes');
   });
   await run('private-new-directory-binding', async (context) => {
     const { root, home, token, own } = context;

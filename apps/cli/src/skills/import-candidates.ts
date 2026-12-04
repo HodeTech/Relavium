@@ -33,8 +33,10 @@ const IMPORT_MESSAGES = {
   bounds: 'The folder exceeds the skill import size or file limit.',
   header: 'SKILL.md is missing from the reviewed folder.',
   conflict: 'Destination already exists.',
-  destination_without_manifest:
-    'Destination folder exists without SKILL.md. Move or rename it before retrying.',
+  destination_conflict:
+    'An existing destination entry conflicts with the source. Check its type, name and contents.',
+  incomplete:
+    'The folder may contain copied helpers. SKILL.md was not installed. Review the import again.',
   changed: 'The import changed. Open the review again.',
   unsupported: 'Checked skill import is unavailable on this filesystem.',
   unconfirmed: 'The import outcome could not be confirmed. Reopen Skills to inspect the project.',
@@ -59,12 +61,13 @@ export class SkillImportError extends RelaviumError {
   constructor(
     readonly code: keyof typeof IMPORT_MESSAGES,
     readonly headerFault?: keyof typeof HEADER_MESSAGES,
+    readonly conflictPath?: readonly string[],
   ) {
     super(headerFault === undefined ? IMPORT_MESSAGES[code] : HEADER_MESSAGES[headerFault]);
   }
 
   get destinationOccupied(): boolean {
-    return this.code === 'conflict' || this.code === 'destination_without_manifest';
+    return this.code === 'conflict' || this.code === 'destination_conflict';
   }
 }
 
@@ -85,6 +88,18 @@ export type SkillImportEntry =
       readonly executable: boolean;
     };
 
+export interface SkillImportKeptEntry {
+  readonly kind: SkillImportEntry['kind'];
+  readonly parts: readonly string[];
+  readonly stat: BigIntStats;
+}
+
+export interface SkillImportDestination {
+  readonly root: BigIntStats;
+  readonly digest: string;
+  readonly kept: readonly SkillImportKeptEntry[];
+}
+
 export interface SkillImportPlan {
   readonly candidate: SkillImportCandidate;
   readonly work: WorkRoot;
@@ -93,6 +108,7 @@ export interface SkillImportPlan {
   readonly digest: string;
   readonly anchor: BigIntStats;
   readonly existingParents: readonly (BigIntStats | undefined)[];
+  readonly existingDestination?: SkillImportDestination;
 }
 
 /** Review keeps the approved digest and file list while only one folder's payloads are in memory. */
@@ -226,9 +242,7 @@ export function readSkillImportSource(
   sourceRoot(candidate.projectDir, candidate.sourceKind, jail.directory.dev);
   const source = new ImportSource(jail);
   source.read(candidate.source, []);
-  const manifest = source.entries.find(
-    (entry) => entry.kind === 'file' && entry.parts.length === 1 && entry.parts[0] === 'SKILL.md',
-  );
+  const manifest = source.entries.find(isSkillImportManifest);
   if (manifest?.kind !== 'file') throw new SkillImportError('header');
   checkImportHeader(manifest.bytes, candidate.name);
   return { entries: source.entries, digest: source.hash.digest('hex') };
@@ -251,7 +265,10 @@ class ImportSource {
   readonly hash = createHash('sha256');
   #bytes = 0;
 
-  constructor(readonly jail: ProjectJail) {}
+  constructor(
+    readonly jail: ProjectJail,
+    readonly kept?: SkillImportKeptEntry[],
+  ) {}
 
   read(directory: string, parts: readonly string[]): void {
     const before = checkedImportDirectory(directory, this.jail.directory.dev);
@@ -260,6 +277,8 @@ class ImportSource {
         parts,
         before.dev.toString(),
         before.ino.toString(),
+        before.birthtimeNs.toString(),
+        before.mtimeNs.toString(),
         before.ctimeNs.toString(),
       ]),
     );
@@ -294,6 +313,10 @@ class ImportSource {
     if (entry?.isDirectory() === true) {
       this.entries.push({ kind: 'directory', parts });
       this.read(path, parts);
+      const after = checkedImportDirectory(path, this.jail.directory.dev);
+      if (!sameImportIdentity(entry, after) || entry.ctimeNs !== after.ctimeNs)
+        throw new SkillImportError('changed');
+      this.kept?.push({ kind: 'directory', parts, stat: after });
       return;
     }
     const route = inspectInstructionPath(path, this.jail);
@@ -324,24 +347,69 @@ class ImportSource {
         bytes.length,
         executable,
         route.stat.ino.toString(),
+        route.stat.birthtimeNs.toString(),
+        route.stat.mtimeNs.toString(),
         route.stat.ctimeNs.toString(),
       ]),
     );
     this.hash.update(bytes);
     this.entries.push({ kind: 'file', parts, bytes, executable });
+    this.kept?.push({ kind: 'file', parts, stat: route.stat });
   }
 }
 
-function missingDestinationManifest(path: string, observed: BigIntStats): boolean {
-  try {
-    if (realpathSync.native(path) !== path) return false;
-    if (lstatSync(join(path, 'SKILL.md'), { throwIfNoEntry: false }) !== undefined) return false;
-    const current = checkedImportDirectory(path, observed.dev);
-    return sameImportIdentity(observed, current) && observed.ctimeNs === current.ctimeNs;
-  } catch {
-    // An occupied path stays a conflict when its contents cannot be confirmed.
-    return false;
+export function skillImportPathKey(parts: readonly string[]): string {
+  return parts.map(foldPathComponent).join('/');
+}
+
+export function isSkillImportManifest(entry: { readonly parts: readonly string[] }): boolean {
+  return entry.parts.length === 1 && entry.parts[0] === 'SKILL.md';
+}
+
+export function readSkillImportDestination(
+  work: WorkRoot,
+  home: string,
+  candidate: SkillImportCandidate,
+  source: readonly SkillImportEntry[],
+): SkillImportDestination {
+  const jail = inspectProjectJail(work.root, home);
+  const { destination } = candidate;
+  if (jail === undefined) throw new SkillImportError('path');
+  const root = checkedImportDirectory(destination, jail.directory.dev);
+  if (lstatSync(join(destination, 'SKILL.md'), { throwIfNoEntry: false }) !== undefined)
+    throw new SkillImportError('conflict');
+
+  const kept: SkillImportKeptEntry[] = [];
+  const existing = new ImportSource(jail, kept);
+  existing.read(destination, []);
+  const after = checkedImportDirectory(destination, jail.directory.dev);
+  if (!sameImportIdentity(root, after) || root.ctimeNs !== after.ctimeNs)
+    throw new SkillImportError('changed');
+
+  const union = new Map(existing.entries.map((entry) => [skillImportPathKey(entry.parts), entry]));
+  for (const entry of source) {
+    const key = skillImportPathKey(entry.parts);
+    const previous = union.get(key);
+    if (previous === undefined) {
+      union.set(key, entry);
+      continue;
+    }
+    if (
+      isSkillImportManifest(entry) ||
+      previous.parts.join('/') !== entry.parts.join('/') ||
+      previous.kind !== entry.kind ||
+      (previous.kind === 'file' &&
+        entry.kind === 'file' &&
+        (previous.executable !== entry.executable || !previous.bytes.equals(entry.bytes)))
+    )
+      throw new SkillImportError('destination_conflict', undefined, previous.parts);
   }
+  const bytes = Array.from(union.values()).reduce(
+    (total, entry) => total + (entry.kind === 'file' ? entry.bytes.length : 0),
+    0,
+  );
+  if (union.size > MAX_ENTRIES || bytes > MAX_BYTES) throw new SkillImportError('bounds');
+  return { root, kept, digest: existing.hash.digest('hex') };
 }
 
 export function prepareSkillImport(
@@ -362,20 +430,29 @@ export function prepareSkillImport(
       : checkedImportDirectory(path, anchor.dev);
   });
   const existing = lstatSync(candidate.destination, { bigint: true, throwIfNoEntry: false });
-  if (existing !== undefined) {
-    const missing =
-      existing.isDirectory() &&
-      existing.dev === anchor.dev &&
-      missingDestinationManifest(candidate.destination, existing);
-    throw new SkillImportError(missing ? 'destination_without_manifest' : 'conflict');
-  }
+  if (existing !== undefined && (!existing.isDirectory() || existing.dev !== anchor.dev))
+    throw new SkillImportError('conflict');
+  if (existing !== undefined) checkedImportDirectory(candidate.destination, anchor.dev);
+  const source = readSkillImportSource(work, home, candidate);
+  const existingDestination =
+    existing === undefined
+      ? undefined
+      : readSkillImportDestination(work, home, candidate, source.entries);
+  if (
+    existing !== undefined &&
+    existingDestination !== undefined &&
+    (!sameImportIdentity(existing, existingDestination.root) ||
+      existing.ctimeNs !== existingDestination.root.ctimeNs)
+  )
+    throw new SkillImportError('changed');
   return {
     candidate,
     work,
     home,
     anchor,
     existingParents,
-    ...readSkillImportSource(work, home, candidate),
+    ...source,
+    ...(existingDestination === undefined ? {} : { existingDestination }),
   };
 }
 

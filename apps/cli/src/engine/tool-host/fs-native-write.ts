@@ -18,6 +18,7 @@ interface NativeStageInput {
   readonly signal?: AbortSignalLike;
   readonly undoProfile?: NativeUndoMetadataProfile;
   readonly beforePublish?: () => Promise<void>;
+  readonly publish?: NativeMetadataWriteAdapter['publishMetadata'];
 }
 
 export interface NativePublishedIdentity {
@@ -180,9 +181,8 @@ export async function runNativeStage(
       }
       checkCancellation();
     }
-    witness = readPublishedIdentity(
-      await adapter.publishMetadata(stage, publishMask, cancellation),
-    );
+    const publish = input.publish ?? adapter.publishMetadata.bind(adapter);
+    witness = readPublishedIdentity(await publish(stage, publishMask, cancellation));
   } catch (error) {
     facts ??= nativeWriteFailureFacts(error) ?? readNativeFacts(error);
     // Native exception text can expose metadata or paths. Publication may have

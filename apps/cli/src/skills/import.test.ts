@@ -6,7 +6,6 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
   unlinkSync,
   writeFileSync,
@@ -205,30 +204,100 @@ it('keeps the exact reviewed bytes and continues after a destination conflict or
 });
 
 it.each([false, true])(
-  'reports a destination without a manifest and preserves its contents (helper file: %s)',
+  'completes a destination in place (matching and extra helpers: %s)',
   async (withHelper) => {
-    const { work, home, candidate, manifest } = setup();
+    const { work, home, source, candidate, manifest } = setup();
+    writeFileSync(join(source, 'guide.md'), 'Instructions.');
     const originalPlan = prepareSkillImport(work, home, candidate);
     mkdirSync(candidate.destination, { recursive: true });
-    const helper = 'existing-notes.md';
-    if (withHelper) writeFileSync(join(candidate.destination, helper), 'Existing notes.');
+    const root = lstatSync(candidate.destination, { bigint: true });
+    const notes = join(candidate.destination, 'existing-notes.md');
+    const script = join(candidate.destination, 'scripts', 'check.sh');
+    if (withHelper) {
+      writeFileSync(notes, 'Existing notes.');
+      mkdirSync(join(candidate.destination, 'scripts'));
+      writeFileSync(script, readFileSync(join(source, 'scripts', 'check.sh')), { mode: 0o700 });
+    }
+    const priorScript = withHelper ? lstatSync(script, { bigint: true }) : undefined;
 
-    const attempt = tryCall(() => prepareSkillImportReview(work, home, candidate));
-    if (attempt.ok) throw new Error('Expected the existing folder to block the copy.');
-    expect(attempt.cause).toMatchObject({
-      code: 'destination_without_manifest',
-      destinationOccupied: true,
-    });
     const signal = new AbortController().signal;
     await expect(publishSkillImport(originalPlan, signal)).rejects.toMatchObject({
       code: 'conflict',
     });
-    expect(readdirSync(candidate.destination)).toEqual(withHelper ? [helper] : []);
 
-    const moved = `${candidate.destination}-previous`;
-    renameSync(candidate.destination, moved);
-    await publishSkillImport(prepareSkillImport(work, home, candidate), signal);
+    const review = prepareSkillImportReview(work, home, candidate);
+    expect(review.existingDestination?.kept).toHaveLength(withHelper ? 3 : 0);
+    expect(await publishReviewedSkillImports([review], signal)).toEqual([
+      { kind: 'copied', candidate },
+    ]);
+    expect(lstatSync(candidate.destination, { bigint: true }).ino).toBe(root.ino);
     expect(readFileSync(join(candidate.destination, 'SKILL.md'), 'utf8')).toBe(manifest);
-    expect(readdirSync(moved)).toEqual(withHelper ? [helper] : []);
+    expect(readFileSync(join(candidate.destination, 'guide.md'), 'utf8')).toBe('Instructions.');
+    expect(readFileSync(script, 'utf8')).toBe('#!/bin/sh\nexit 0\n');
+    if (priorScript !== undefined) {
+      expect(lstatSync(script, { bigint: true }).ino).toBe(priorScript.ino);
+      expect(readFileSync(notes, 'utf8')).toBe('Existing notes.');
+    }
   },
 );
+
+it('leaves an existing conflicting file at its original path', () => {
+  const { work, home, candidate } = setup();
+  mkdirSync(join(candidate.destination, 'scripts'), { recursive: true });
+  const existing = join(candidate.destination, 'scripts', 'check.sh');
+  writeFileSync(existing, 'Operator-owned data.');
+  const attempt = tryCall(() => prepareSkillImportReview(work, home, candidate));
+  if (attempt.ok) throw new Error('Expected a compatibility conflict.');
+  expect(attempt.cause).toMatchObject({
+    code: 'destination_conflict',
+    conflictPath: ['scripts', 'check.sh'],
+  });
+  expect(readFileSync(existing, 'utf8')).toBe('Operator-owned data.');
+  expect(existsSync(join(candidate.destination, 'SKILL.md'))).toBe(false);
+});
+
+it('validates completed companions in native publication and can resume the copy', async () => {
+  const { work, home, source, candidate, manifest } = setup();
+  mkdirSync(candidate.destination, { recursive: true });
+  const plan = prepareSkillImport(work, home, candidate);
+  const adapter = await nativeMetadata.loadNativeMetadataWriteAdapter();
+  if (
+    !nativeMetadata.supportsStructuralChanges(adapter) ||
+    adapter.publishSkillManifest === undefined
+  )
+    throw new Error('Expected native skill manifest publication.');
+  const publish = adapter.publishSkillManifest.bind(adapter);
+  const helper = join(candidate.destination, 'scripts', 'check.sh');
+  const wrapped: typeof publish = (...arguments_) => {
+    writeFileSync(helper, 'Edited after the JavaScript check.');
+    return publish(...arguments_);
+  };
+  vi.spyOn(nativeMetadata, 'loadNativeMetadataWriteAdapter').mockResolvedValueOnce(
+    new Proxy(adapter, {
+      get(target, key, receiver: unknown): unknown {
+        return key === 'publishSkillManifest' ? wrapped : Reflect.get(target, key, receiver);
+      },
+    }),
+  );
+  const signal = new AbortController().signal;
+  await expect(publishSkillImport(plan, signal)).rejects.toMatchObject({ code: 'incomplete' });
+  expect(readFileSync(helper, 'utf8')).toBe('Edited after the JavaScript check.');
+  expect(scanSkills(work, home).skills).toEqual([]);
+
+  writeFileSync(helper, readFileSync(join(source, 'scripts', 'check.sh')));
+  const kept = lstatSync(helper, { bigint: true });
+  await publishSkillImport(prepareSkillImport(work, home, candidate), signal);
+  expect(readFileSync(join(candidate.destination, 'SKILL.md'), 'utf8')).toBe(manifest);
+  expect(lstatSync(helper, { bigint: true }).ino).toBe(kept.ino);
+});
+
+it('requires a fresh review when the existing destination changes after preview', async () => {
+  const { work, home, candidate } = setup();
+  mkdirSync(candidate.destination, { recursive: true });
+  const plan = prepareSkillImport(work, home, candidate);
+  writeFileSync(join(candidate.destination, 'new-notes.md'), 'New operator notes.');
+  await expect(publishSkillImport(plan, new AbortController().signal)).rejects.toMatchObject({
+    code: 'changed',
+  });
+  expect(readdirSync(candidate.destination)).toEqual(['new-notes.md']);
+});

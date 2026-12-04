@@ -140,6 +140,12 @@ pub struct SkillPublicationEntry {
     pub directory: bool,
 }
 
+#[napi(object)]
+pub struct SkillManifestPublication {
+    pub expected: StructuralObject,
+    pub entries: Vec<SkillPublicationEntry>,
+}
+
 pub fn is_skill_stage(stage: &str) -> bool {
     stage
         .strip_prefix(".relavium-skill-import-")
@@ -190,14 +196,7 @@ impl From<&UndoMetadataProfile> for crate::profile_api::UndoCreationProfile {
 
 pub(crate) fn published_identity(file: &File) -> Option<PublishedIdentity> {
     let identity = CurrentProfile::identity(file).ok()?;
-    let birth_ns = file
-        .metadata()
-        .ok()?
-        .created()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_nanos();
+    let birth_ns = descriptor_birth_ns(file)?;
     if birth_ns == 0 {
         return None;
     }
@@ -206,6 +205,47 @@ pub(crate) fn published_identity(file: &File) -> Option<PublishedIdentity> {
         ino: identity.node_ino.to_string(),
         birth_ns: birth_ns.to_string(),
     })
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "musl")))]
+fn descriptor_birth_ns(file: &File) -> Option<u128> {
+    Some(
+        file.metadata()
+            .ok()?
+            .created()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos(),
+    )
+}
+
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+fn descriptor_birth_ns(file: &File) -> Option<u128> {
+    use std::mem::MaybeUninit;
+    use std::os::fd::AsRawFd;
+
+    // Rust's musl Metadata omits birth time. Ask the kernel about the held object.
+    let mut stat = MaybeUninit::<libc::statx>::zeroed();
+    if unsafe {
+        libc::syscall(
+            libc::SYS_statx,
+            file.as_raw_fd(),
+            c"".as_ptr(),
+            libc::AT_EMPTY_PATH,
+            libc::STATX_BTIME,
+            stat.as_mut_ptr(),
+        )
+    } != 0
+    {
+        return None;
+    }
+    let stat = unsafe { stat.assume_init() };
+    if stat.stx_mask & libc::STATX_BTIME == 0 || stat.stx_btime.tv_nsec >= 1_000_000_000 {
+        return None;
+    }
+    let seconds = u128::try_from(stat.stx_btime.tv_sec).ok()?;
+    Some(seconds * 1_000_000_000 + u128::from(stat.stx_btime.tv_nsec))
 }
 
 pub struct PreparedIdentityTask {
@@ -1669,9 +1709,18 @@ fn verify_new_payload(
 
 #[allow(dead_code)]
 fn publish_staged_new(
+    state: StagedNew,
+    mask: Option<u32>,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> std::result::Result<Option<PublishedIdentity>, crate::profile_api::NativeFailure> {
+    publish_checked_new(state, mask, cancelled, None)
+}
+
+fn publish_checked_new(
     mut state: StagedNew,
     mask: Option<u32>,
     cancelled: &std::sync::atomic::AtomicBool,
+    skill: Option<&SkillManifestPublication>,
 ) -> std::result::Result<Option<PublishedIdentity>, crate::profile_api::NativeFailure> {
     use crate::profile_api::NativeFailure;
     use std::sync::atomic::Ordering;
@@ -1698,6 +1747,16 @@ fn publish_staged_new(
         #[cfg(target_os = "macos")]
         crate::macos::verify_payload_length(&state.payload, state.payload_length)?;
         state.owned.recheck_authority()?;
+        if let Some(skill) = skill {
+            if state.prepared.target != std::ffi::OsStr::new("SKILL.md") {
+                return Err(NativeFailure::Unsupported);
+            }
+            crate::structural::verify_skill_entries(
+                &state.prepared.parent,
+                &skill.expected,
+                &skill.entries,
+            )?;
+        }
         if cancelled.load(Ordering::Acquire) {
             return Err(NativeFailure::Cancelled);
         }
@@ -1823,6 +1882,7 @@ pub struct PrepareNewTask {
     path: PathBuf,
     mask: Option<u32>,
     expected_parent: Option<(u64, u64)>,
+    expected_skill_parent: Option<PublishedIdentity>,
 }
 impl Task for PrepareNewTask {
     type Output = SharedNew;
@@ -1841,6 +1901,15 @@ impl Task for PrepareNewTask {
         if let Some(expected) = self.expected_parent {
             let observed = CurrentProfile::identity(&parent).map_err(native_error)?;
             if (observed.node_dev, observed.node_ino) != expected {
+                return Err(native_error(crate::profile_api::NativeFailure::Changed));
+            }
+        }
+        if let Some(expected) = &self.expected_skill_parent {
+            if !published_identity(&parent).is_some_and(|observed| {
+                observed.dev == expected.dev
+                    && observed.ino == expected.ino
+                    && observed.birth_ns == expected.birth_ns
+            }) {
                 return Err(native_error(crate::profile_api::NativeFailure::Changed));
             }
         }
@@ -1865,6 +1934,21 @@ pub fn prepare_new_metadata(path: String, mask: Option<u32>) -> AsyncTask<Prepar
         path: PathBuf::from(path),
         mask,
         expected_parent: None,
+        expected_skill_parent: None,
+    })
+}
+
+#[napi]
+pub fn prepare_skill_new_metadata(
+    path: String,
+    mask: Option<u32>,
+    parent: PublishedIdentity,
+) -> AsyncTask<PrepareNewTask> {
+    AsyncTask::new(PrepareNewTask {
+        path: PathBuf::from(path),
+        mask,
+        expected_parent: None,
+        expected_skill_parent: Some(parent),
     })
 }
 
@@ -1971,6 +2055,7 @@ pub fn prepare_private_new_metadata(
         path: PathBuf::from(path),
         mask,
         expected_parent: Some(expected_parent),
+        expected_skill_parent: None,
     }))
 }
 
@@ -2090,6 +2175,7 @@ pub struct PublishTask {
     stage: SharedStage,
     mask: Option<u32>,
     cancelled: Cancellation,
+    skill: Option<SkillManifestPublication>,
 }
 impl Task for PublishTask {
     type Output = Option<PublishedIdentity>;
@@ -2099,6 +2185,9 @@ impl Task for PublishTask {
             .stage
             .lock()
             .map_err(|_| native_error(crate::profile_api::NativeFailure::CleanupUncertain))?;
+        if self.skill.is_some() && !matches!(guard.as_ref(), Some(OwnedPreparedStage::New(_))) {
+            return Err(native_error(crate::profile_api::NativeFailure::Unsupported));
+        }
         let state = guard
             .take()
             .ok_or_else(|| native_error(crate::profile_api::NativeFailure::CleanupUncertain))?;
@@ -2106,7 +2195,9 @@ impl Task for PublishTask {
             OwnedPreparedStage::Existing(state) => {
                 publish_staged_existing(state, self.mask, &self.cancelled)
             }
-            OwnedPreparedStage::New(state) => publish_staged_new(state, self.mask, &self.cancelled),
+            OwnedPreparedStage::New(state) => {
+                publish_checked_new(state, self.mask, &self.cancelled, self.skill.as_ref())
+            }
         }
         .map_err(native_error)
     }
@@ -2124,7 +2215,31 @@ pub fn publish_metadata(
         stage: Arc::clone(stage.as_ref()),
         mask,
         cancelled: Arc::clone(cancellation.as_ref()),
+        skill: None,
     })
+}
+
+#[napi]
+pub fn publish_skill_manifest(
+    stage: External<SharedStage>,
+    mask: Option<u32>,
+    cancellation: External<Cancellation>,
+    skill: SkillManifestPublication,
+) -> Result<AsyncTask<PublishTask>> {
+    if skill.entries.len() >= 80
+        || skill
+            .entries
+            .iter()
+            .any(|entry| !(1..=8).contains(&entry.parts.len()))
+    {
+        return Err(native_error(crate::profile_api::NativeFailure::Unsupported));
+    }
+    Ok(AsyncTask::new(PublishTask {
+        stage: Arc::clone(stage.as_ref()),
+        mask,
+        cancelled: Arc::clone(cancellation.as_ref()),
+        skill: Some(skill),
+    }))
 }
 
 pub struct VerifyUndoProfileTask {

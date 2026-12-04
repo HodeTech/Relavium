@@ -235,6 +235,7 @@ flowchart TD
 | 0189 | [Enable the first current-project Node confinement profile](0189-enable-the-first-current-project-node-confinement-profile.md) | Accepted | 2026-12-04 |
 | 0190 | [Skills use the slash picker and reviewed imports](0190-skills-use-the-slash-picker-and-reviewed-imports.md) | Accepted | 2026-12-04 |
 | 0191 | [Settings controls automatic context compaction](0191-settings-controls-automatic-context-compaction.md) | Accepted | 2026-12-04 |
+| 0192 | [Skill imports can complete existing folders](0192-skill-imports-can-complete-existing-folders.md) | Accepted | 2026-12-04 |
 
 ## Creating a new ADR
 

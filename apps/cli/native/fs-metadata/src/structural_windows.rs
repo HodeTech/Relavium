@@ -183,7 +183,7 @@ fn check_version(file: &File, expected: &StructuralObject) -> Checked<()> {
     Ok(())
 }
 
-fn verify_skill_entries(
+pub(crate) fn verify_skill_entries(
     root: &File,
     expected: &StructuralObject,
     entries: &[SkillPublicationEntry],

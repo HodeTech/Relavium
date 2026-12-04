@@ -44,6 +44,6 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
   const target = process.env.RELAVIUM_EXPECTED_NATIVE_TARGET;
   checkNativeTarget(fileURLToPath(new URL('../..', import.meta.url)), target);
   console.log(
-    `Verified ${target}: native Node 22.0.0 protocol, declared Rust profile population and twelve Node lifecycle cases executed; release bytes exclude test markers; whole-CLI acceptance separate.`,
+    `Verified ${target}: native Node 22.0.0 protocol, declared Rust profile and Node lifecycle cases executed; release bytes exclude test markers; whole-CLI acceptance separate.`,
   );
 }

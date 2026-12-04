@@ -381,7 +381,7 @@ test('Windows measurement case runs first while all production parents and eleve
     assert.equal(population.ignored.length, ignored);
     assert.equal(population.passed.includes(WINDOWS_RENAME_PROBE_CASE), false);
   }
-  assert.equal(NODE_LIFECYCLE_CASES.length, 12);
+  assert.equal(NODE_LIFECYCLE_CASES.length, 13);
   const oldPopulation = windows.passed.filter((name) => name !== WINDOWS_RENAME_PROBE_CASE);
   assert.throws(() =>
     parseRustListing(

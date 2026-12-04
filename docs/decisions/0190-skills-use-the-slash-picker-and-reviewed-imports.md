@@ -18,6 +18,9 @@ source layout and offer explicit, reviewed copies from known project skill direc
 This amends the palette and direct invocation decisions of ADR-0152. Its catalog, consent,
 budgets, rule behavior and model tools govern both entry points.
 
+> Amended 2026-12-04 by [ADR-0192](0192-skill-imports-can-complete-existing-folders.md).
+> Reviewed imports can also complete a compatible destination folder without a skill manifest.
+
 - The chat picker lists the effective skill for each name from the same current inventory as
   `/skills`. Selecting it prepares `/skill-name ` in the editor so the operator can add a
   request. Submitting `/skill-name [request]` follows `/skills <name> [request]`, including

@@ -1106,7 +1106,23 @@ export interface NativeSkillPublicationEntry {
   readonly directory: boolean;
 }
 
+export interface NativeSkillManifestPublication {
+  readonly expected: NativeStructuralObject;
+  readonly entries: readonly NativeSkillPublicationEntry[];
+}
+
 export interface NativeStructuralAdapter extends NativeMetadataWriteAdapter {
+  prepareSkillNewMetadata?(
+    path: string,
+    mask: number | undefined,
+    parent: Omit<NativeStructuralParent, 'path'>,
+  ): Promise<unknown>;
+  publishSkillManifest?(
+    stage: unknown,
+    mask: number | undefined,
+    cancellation: unknown,
+    skill: NativeSkillManifestPublication,
+  ): Promise<unknown>;
   publishSkillDirectory?(
     parent: NativeStructuralParent,
     stage: string,

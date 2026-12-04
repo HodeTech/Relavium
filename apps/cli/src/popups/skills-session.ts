@@ -340,7 +340,11 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           refused.push({
             candidate,
             reason:
-              cause instanceof SkillImportError ? cause.message : 'Could not review this skill.',
+              cause instanceof SkillImportError
+                ? cause.conflictPath === undefined
+                  ? cause.message
+                  : `${instructionDisplayPath(cause.conflictPath.join('/'))} · ${cause.message}`
+                : 'Could not review this skill.',
             conflict: cause instanceof SkillImportError && cause.destinationOccupied,
           });
         }

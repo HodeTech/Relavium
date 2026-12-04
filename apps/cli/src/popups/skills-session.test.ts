@@ -1,5 +1,6 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -98,6 +99,11 @@ describe('Skills popup on the real host', () => {
       const chosen = new Map(
         names.map((name) => [name, foreignSkill(familyFor(name), name, 'Prepare.')]),
       );
+      const placeholders = names.slice(2, 14).map((name) => {
+        const folder = join(cwd, '.agents', 'skills', name);
+        mkdirSync(folder);
+        return { folder, ino: lstatSync(folder, { bigint: true }).ino };
+      });
       const scripts = join(cwd, '.claude', 'skills', 'skill-02', 'scripts');
       mkdirSync(scripts);
       writeFileSync(join(scripts, 'check.sh'), '#!/bin/sh\nexit 0\n');
@@ -172,6 +178,7 @@ describe('Skills popup on the real host', () => {
       expect(review.lines).toContain('From .opencode/skills/ → To .agents/skills/');
       expect(review.lines).toContain('    Script · scripts/check.sh');
       expect(review.lines).toContain('  skill-01 · SKILL.md');
+      expect(review.lines).toContain('  skill-03 · Add SKILL.md to existing folder');
       expect(review.lines.length).toBeLessThan(42);
       const firstPage = popupBody(
         review,
@@ -224,6 +231,9 @@ describe('Skills popup on the real host', () => {
       }
       expect(existsSync(destination('skill-invalid'))).toBe(false);
       expect(readFileSync(destination('skill-installed'), 'utf8')).toBe(installed);
+      for (const { folder, ino } of placeholders) {
+        expect(lstatSync(folder, { bigint: true }).ino).toBe(ino);
+      }
       rig.show();
       rig.clock.advance(900);
       if (exit === 'Ctrl+C') rig.press('c', { ctrl: true });
@@ -267,7 +277,7 @@ describe('Skills popup on the real host', () => {
     expect(existsSync(join(cwd, '.agents', 'skills', name, 'SKILL.md'))).toBe(true);
   });
 
-  it('shows when a destination folder has no manifest and offers no copy', async () => {
+  it('reviews and fills an existing folder without a manifest after approval', async () => {
     const source = join(cwd, '.claude', 'skills', 'release');
     mkdirSync(source, { recursive: true });
     writeFileSync(join(source, 'SKILL.md'), '---\nname: release\ndescription: Test skill.\n---\n');
@@ -290,15 +300,23 @@ describe('Skills popup on the real host', () => {
     rig.show();
     rig.clock.advance(650);
     rig.press('', { return: true });
-    await vi.waitFor(() => expect(rig.words()).toContain('0 ready to copy · 1 skipped'));
-    expect(rig.words()).toContain('Destination folder exists without SKILL.md.');
-    expect(rig.words()).toContain('Existing · .agents/skills/release');
+    await vi.waitFor(() => expect(rig.words()).toContain('1 ready to copy · 0 skipped'));
+    expect(rig.words()).toContain('release · Add SKILL.md');
+    const identity = lstatSync(skill, { bigint: true });
+    expect(existsSync(join(skill, 'SKILL.md'))).toBe(false);
     rig.show();
     rig.clock.advance(900);
     rig.press('', { return: true });
-    rig.press('y', { ctrl: true });
     expect(publish).not.toHaveBeenCalled();
-    expect(existsSync(join(skill, 'SKILL.md'))).toBe(false);
+    rig.show();
+    rig.clock.advance(2100);
+    rig.press('y', { ctrl: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('1 copied'));
+    expect(publish).toHaveBeenCalledOnce();
+    expect(lstatSync(skill, { bigint: true }).ino).toBe(identity.ino);
+    expect(readFileSync(join(skill, 'SKILL.md'), 'utf8')).toBe(
+      readFileSync(join(source, 'SKILL.md'), 'utf8'),
+    );
   });
 
   it('inserts effective skill names and reserves built-ins across interactive surfaces', () => {

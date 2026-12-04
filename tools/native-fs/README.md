@@ -15,7 +15,7 @@ CLI builds run this tool before tsup; tsup's success hook copies verified assets
 
 `development-current` contains one actual target and can support local source tests/builds. It cannot
 be packed. `node tools/native-fs/build.mjs --verify-profile` also executes every declared Rust parent
-test and the twelve fixed Node lifecycle cases against the exact binary, then records their population
+test and each declared Node lifecycle case against the exact binary, then records their population
 in the asset's `validation`. Rust child fixtures are declared separately and owned by their parent
 tests. A missing, extra, skipped or failed parent refuses.
 Windows validation additionally records `genuineOwnerContext: same | distinct` from exactly one

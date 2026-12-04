@@ -23,15 +23,10 @@ use crate::linux::LinuxProfile as CurrentProfile;
 #[cfg(target_os = "macos")]
 use crate::macos::MacosProfile as CurrentProfile;
 
-fn matches_identity(meta: &Metadata, dev: &str, ino: &str, birth_ns: &str) -> bool {
-    let birth = meta
-        .created()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|duration| duration.as_nanos());
-    birth.is_some_and(|value| value != 0 && value.to_string() == birth_ns)
-        && meta.dev().to_string() == dev
-        && meta.ino().to_string() == ino
+fn matches_identity(file: &File, dev: &str, ino: &str, birth_ns: &str) -> bool {
+    published_identity(file).is_some_and(|identity| {
+        identity.dev == dev && identity.ino == ino && identity.birth_ns == birth_ns
+    })
 }
 
 fn name(value: &str) -> std::result::Result<CString, NativeFailure> {
@@ -51,7 +46,7 @@ fn check_parent(witness: &StructuralParent) -> std::result::Result<File, NativeF
     }
     let parent = CurrentProfile::open_parent(path)?;
     let meta = parent.metadata().map_err(|_| NativeFailure::Changed)?;
-    if !meta.is_dir() || !matches_identity(&meta, &witness.dev, &witness.ino, &witness.birth_ns) {
+    if !meta.is_dir() || !matches_identity(&parent, &witness.dev, &witness.ino, &witness.birth_ns) {
         return Err(NativeFailure::Changed);
     }
     #[cfg(target_os = "macos")]
@@ -97,7 +92,7 @@ fn check_object(
     directory: bool,
 ) -> std::result::Result<Metadata, NativeFailure> {
     let meta = file.metadata().map_err(|_| NativeFailure::Changed)?;
-    if !matches_identity(&meta, &expected.dev, &expected.ino, &expected.birth_ns)
+    if !matches_identity(file, &expected.dev, &expected.ino, &expected.birth_ns)
         || if directory {
             !meta.is_dir()
         } else {
@@ -125,7 +120,7 @@ fn check_directory_version(
     Ok(())
 }
 
-fn verify_skill_entries(
+pub(crate) fn verify_skill_entries(
     root: &File,
     expected: &StructuralObject,
     entries: &[SkillPublicationEntry],

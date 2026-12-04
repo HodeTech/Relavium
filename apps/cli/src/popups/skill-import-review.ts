@@ -1,7 +1,11 @@
 import { dirname, relative, sep } from 'node:path';
 
 import { instructionDisplayPath } from '../render/tui/instruction-consent-card.js';
-import type { SkillImportCandidate, SkillImportReview } from '../skills/import-candidates.js';
+import {
+  skillImportPathKey,
+  type SkillImportCandidate,
+  type SkillImportReview,
+} from '../skills/import-candidates.js';
 import type { SkillsInventory } from '../skills/inventory.js';
 import { wrapHanging } from './popup-text.js';
 
@@ -58,7 +62,7 @@ function copyLines(
   review: SkillImportReview,
   inventory: SkillsInventory | undefined,
 ): readonly string[] {
-  const { candidate, entries } = review;
+  const { candidate, entries, existingDestination } = review;
   const manifest = entries[0];
   if (
     entries.length === 1 &&
@@ -68,20 +72,45 @@ function copyLines(
     !manifest.executable
   ) {
     return [
-      ...reviewLine(`${candidate.name} · SKILL.md`, 2),
+      ...reviewLine(
+        existingDestination === undefined
+          ? `${candidate.name} · SKILL.md`
+          : `${candidate.name} · Add SKILL.md to existing folder`,
+        2,
+      ),
       ...importPrecedence(review, inventory),
+      ...keepLines(review),
     ];
   }
+  const kept = new Set(existingDestination?.kept.map(({ parts }) => skillImportPathKey(parts)));
   return [
-    ...reviewLine(candidate.name, 2),
-    ...entries.flatMap((entry) => {
-      const path = instructionDisplayPath(entry.parts.join('/'));
-      if (entry.kind === 'directory') return reviewLine(`Folder · ${path}/`, 4);
-      const kind = entry.executable || entry.parts[0] === 'scripts' ? 'Script' : 'File';
-      return reviewLine(`${kind} · ${path}`, 4);
-    }),
+    ...reviewLine(
+      candidate.name + (existingDestination === undefined ? '' : ' · Complete existing folder'),
+      2,
+    ),
+    ...entries
+      .filter(({ parts }) => !kept.has(skillImportPathKey(parts)))
+      .flatMap((entry) => {
+        const path = instructionDisplayPath(entry.parts.join('/'));
+        if (entry.kind === 'directory') return reviewLine(`Folder · ${path}/`, 4);
+        const kind = entry.executable || entry.parts[0] === 'scripts' ? 'Script' : 'File';
+        return reviewLine(`${kind} · ${path}`, 4);
+      }),
+    ...keepLines(review),
     ...importPrecedence(review, inventory),
   ];
+}
+
+function keepLines(review: SkillImportReview): readonly string[] {
+  return (
+    review.existingDestination?.kept.flatMap(({ parts, kind, stat }) => {
+      const path = instructionDisplayPath(parts.join('/'));
+      if (kind === 'directory') return reviewLine(`Keep folder · ${path}/`, 4);
+      const label =
+        (stat.mode & 0o111n) !== 0n || parts[0] === 'scripts' ? 'Keep script' : 'Keep file';
+      return reviewLine(`${label} · ${path}`, 4);
+    }) ?? []
+  );
 }
 
 function skippedLines(refused: readonly SkillImportRefusal[]): readonly string[] {
