@@ -116,3 +116,5 @@ in the TypeScript host.
 - Enrollment and first preparation allocate local storage and take time.
   Reuse a verified baseline where the required evidence stays valid, and
   report a closed reason when a workspace is ineligible.
+
+> **Amended 2026-12-04.** [ADR-0180](0180-managed-macos-checkouts-have-a-separate-mount-root.md) verifies a separate checkout mount route under the project claim.

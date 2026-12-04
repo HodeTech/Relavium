@@ -117,3 +117,5 @@ sparse image and the existing Seatbelt provider.
   checkout remains ineligible.
 - The first setup uses local disk space. Mount lifetime, cleanup and
   path and toolchain compatibility need evidence before release.
+
+> **Amended 2026-12-04.** [ADR-0180](0180-managed-macos-checkouts-have-a-separate-mount-root.md) verifies a separate checkout mount route under the project claim.

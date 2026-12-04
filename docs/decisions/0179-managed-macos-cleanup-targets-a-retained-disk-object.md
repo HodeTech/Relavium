@@ -98,3 +98,5 @@ the required exact-profile runs. No test operates on an existing operator disk.
 - [Apple Disk Arbitration disk and volume guide](https://developer.apple.com/library/archive/documentation/DriversKernelHardware/Conceptual/DiskArbitrationProgGuide/ManipulatingDisks/ManipulatingDisks.html)
 - [Apple Disk Arbitration disk object implementation](https://github.com/apple-oss-distributions/DiskArbitration/blob/main/DiskArbitration/DADisk.c#L253-L373)
 - [Apple Disk Arbitration client request](https://github.com/apple-oss-distributions/DiskArbitration/blob/main/DiskArbitration/DiskArbitration.c#L206-L249)
+
+> **Amended 2026-12-04.** [ADR-0180](0180-managed-macos-checkouts-have-a-separate-mount-root.md) verifies a separate checkout mount route under the project claim.
