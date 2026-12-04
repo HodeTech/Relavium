@@ -13,13 +13,19 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { byCodeUnit } from '@relavium/shared';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { resolveWorkRoot } from '../config/work-root.js';
 import { isFsStagePath, isProtectedPath } from '../engine/tool-host/fs.js';
 import * as nativeMetadata from '../engine/tool-host/fs-native-metadata.js';
-import { prepareSkillImport, scanSkillImports } from './import-candidates.js';
-import { publishSkillImport } from './import-publication.js';
+import { tryCall } from '../process/attempt.js';
+import {
+  prepareSkillImport,
+  prepareSkillImportReview,
+  scanSkillImports,
+} from './import-candidates.js';
+import { publishReviewedSkillImports, publishSkillImport } from './import-publication.js';
 import { scanSkills } from './scan.js';
 
 const fixtures: string[] = [];
@@ -151,4 +157,48 @@ it('retires the stage when cancelled at publication', async () => {
   ).rejects.toThrow();
   expect(existsSync(candidate.destination)).toBe(false);
   expect(readdirSync(join(work.root, '.agents', 'skills'))).toEqual([]);
+});
+
+it.each([
+  ['---\nname: other\ndescription: Review this.\n---\n', 'name_mismatch'],
+  ['---\nname: release\ndescription: USE FOR: reviewing.\n---\n', 'bad_yaml'],
+  ['---\nname: release\n---\n', 'description_missing'],
+  ['Review the checklist.\n', 'no_frontmatter'],
+])('reports an actionable header fault (%s)', (text, fault) => {
+  const { work, home, source, candidate } = setup();
+  writeFileSync(join(source, 'SKILL.md'), text);
+  const attempt = tryCall(() => prepareSkillImportReview(work, home, candidate));
+  if (attempt.ok) throw new Error('Expected a header refusal.');
+  expect(attempt.cause).toMatchObject({ code: 'header', headerFault: fault });
+});
+
+it('keeps the exact reviewed bytes and continues after a destination conflict or source edit', async () => {
+  const { work, home, source, candidate } = setup();
+  for (const name of ['conflict', 'changed', 'later']) {
+    const folder = join(work.root, '.claude', 'skills', name);
+    mkdirSync(folder);
+    writeFileSync(join(folder, 'SKILL.md'), `---\nname: ${name}\ndescription: Test skill.\n---\n`);
+  }
+  const reviews = [...scanSkillImports(work, home)]
+    .sort((left, right) => byCodeUnit(left.name, right.name))
+    .map((choice) => prepareSkillImportReview(work, home, choice));
+  writeFileSync(join(work.root, '.claude', 'skills', 'changed', 'notes.md'), 'A later edit.');
+  const signal = new AbortController().signal;
+  const results = await publishReviewedSkillImports(reviews, signal);
+  expect(results.map(({ candidate: choice, kind }) => [choice.name, kind])).toEqual([
+    ['changed', 'failed'],
+    ['conflict', 'copied'],
+    ['later', 'copied'],
+    ['release', 'copied'],
+  ]);
+  expect(readFileSync(join(candidate.destination, 'scripts', 'check.sh'), 'utf8')).toBe(
+    readFileSync(join(source, 'scripts', 'check.sh'), 'utf8'),
+  );
+
+  const existing = join(work.root, '.agents', 'skills', 'conflict', 'SKILL.md');
+  const previous = readFileSync(existing, 'utf8');
+  expect(await publishReviewedSkillImports(reviews.slice(1, 2), signal)).toMatchObject([
+    { kind: 'failed', reason: 'A skill with this name already exists at the destination.' },
+  ]);
+  expect(readFileSync(existing, 'utf8')).toBe(previous);
 });

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, opendirSync, realpathSync, type BigIntStats } from 'node:fs';
 import { basename, join } from 'node:path';
 
-import { parseSkillHeader } from '@relavium/core';
+import { parseSkillHeader, type SkillHeaderFault } from '@relavium/core';
 import {
   RelaviumError,
   SKILL_BOUNDS,
@@ -31,16 +31,34 @@ const IMPORT_MESSAGES = {
   path: 'A source or destination could not be verified.',
   entry: 'The folder contains a linked, protected or unsupported entry.',
   bounds: 'The folder exceeds the skill import size or file limit.',
-  header: 'The SKILL.md header must be valid and match the folder name.',
+  header: 'SKILL.md is missing from the reviewed folder.',
   conflict: 'A skill with this name already exists at the destination.',
   changed: 'The import changed. Open the review again.',
   unsupported: 'Checked skill import is unavailable on this filesystem.',
   unconfirmed: 'The import outcome could not be confirmed. Reopen Skills to inspect the project.',
 } as const;
 
+const HEADER_MESSAGES: Readonly<Record<SkillHeaderFault | 'encoding', string>> = {
+  no_frontmatter: 'Start SKILL.md with a line containing three hyphens (---).',
+  unclosed_frontmatter: 'Close the SKILL.md header with --- within the first 8 KiB.',
+  bad_yaml:
+    'Fix the YAML header in SKILL.md. Quote descriptions with colons and check indentation or duplicate keys.',
+  not_mapping: 'Write the SKILL.md header as YAML fields with names and values.',
+  name_missing: 'Add a name field to the SKILL.md header.',
+  name_invalid: 'Use 1–64 lowercase letters, digits, or hyphens for the name in SKILL.md.',
+  name_mismatch: 'Set the name in SKILL.md to the exact folder name.',
+  description_missing: 'Add a nonempty description to the SKILL.md header.',
+  description_not_text: 'Write the description in SKILL.md as text. Quote it if needed.',
+  description_too_long: 'Shorten the description in SKILL.md to 1,024 characters or fewer.',
+  encoding: 'Save SKILL.md as UTF-8 text without NUL characters.',
+};
+
 export class SkillImportError extends RelaviumError {
-  constructor(readonly code: keyof typeof IMPORT_MESSAGES) {
-    super(IMPORT_MESSAGES[code]);
+  constructor(
+    readonly code: keyof typeof IMPORT_MESSAGES,
+    readonly headerFault?: keyof typeof HEADER_MESSAGES,
+  ) {
+    super(headerFault === undefined ? IMPORT_MESSAGES[code] : HEADER_MESSAGES[headerFault]);
   }
 }
 
@@ -69,6 +87,26 @@ export interface SkillImportPlan {
   readonly digest: string;
   readonly anchor: BigIntStats;
   readonly existingParents: readonly (BigIntStats | undefined)[];
+}
+
+/** Review keeps the approved digest and file list while only one folder's payloads are in memory. */
+export interface SkillImportReview extends Omit<SkillImportPlan, 'entries'> {
+  readonly entries: readonly (
+    | Extract<SkillImportEntry, { kind: 'directory' }>
+    | Omit<Extract<SkillImportEntry, { kind: 'file' }>, 'bytes'>
+  )[];
+}
+
+export type SkillImportOutcome =
+  | { readonly kind: 'copied'; readonly candidate: SkillImportCandidate }
+  | {
+      readonly kind: 'failed';
+      readonly candidate: SkillImportCandidate;
+      readonly reason: string;
+    };
+
+export function skillImportParents(projectDir: string): readonly string[] {
+  return [join(projectDir, '.agents'), join(projectDir, '.agents', 'skills')];
 }
 
 export function sameImportIdentity(left: BigIntStats, right: BigIntStats): boolean {
@@ -186,14 +224,20 @@ export function readSkillImportSource(
     (entry) => entry.kind === 'file' && entry.parts.length === 1 && entry.parts[0] === 'SKILL.md',
   );
   if (manifest?.kind !== 'file') throw new SkillImportError('header');
-  try {
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(manifest.bytes);
-    if (text.includes('\0') || !parseSkillHeader(text, candidate.name).ok)
-      throw new SkillImportError('header');
-  } catch {
-    throw new SkillImportError('header');
-  }
+  checkImportHeader(manifest.bytes, candidate.name);
   return { entries: source.entries, digest: source.hash.digest('hex') };
+}
+
+function checkImportHeader(bytes: Uint8Array, name: string): void {
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new SkillImportError('header', 'encoding');
+  }
+  if (text.includes('\0')) throw new SkillImportError('header', 'encoding');
+  const parsed = parseSkillHeader(text, name);
+  if (!parsed.ok) throw new SkillImportError('header', parsed.fault);
 }
 
 class ImportSource {
@@ -294,8 +338,7 @@ export function prepareSkillImport(
     isProtectedPath(candidate.destination)
   )
     throw new SkillImportError('path');
-  const existingParents = ['.agents', '.agents/skills'].map((subpath) => {
-    const path = join(candidate.projectDir, subpath);
+  const existingParents = skillImportParents(candidate.projectDir).map((path) => {
     return lstatSync(path, { throwIfNoEntry: false }) === undefined
       ? undefined
       : checkedImportDirectory(path, anchor.dev);
@@ -309,5 +352,21 @@ export function prepareSkillImport(
     anchor,
     existingParents,
     ...readSkillImportSource(work, home, candidate),
+  };
+}
+
+export function prepareSkillImportReview(
+  work: WorkRoot,
+  home: string,
+  candidate: SkillImportCandidate,
+): SkillImportReview {
+  const { entries, ...facts } = prepareSkillImport(work, home, candidate);
+  return {
+    ...facts,
+    entries: entries.map((entry) =>
+      entry.kind === 'directory'
+        ? entry
+        : { kind: 'file', parts: entry.parts, executable: entry.executable },
+    ),
   };
 }

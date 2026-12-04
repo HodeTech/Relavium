@@ -37,9 +37,12 @@ import {
   checkedImportDirectory,
   readSkillImportSource,
   sameImportIdentity,
+  skillImportParents,
   SkillImportError,
   type SkillImportEntry,
+  type SkillImportOutcome,
   type SkillImportPlan,
+  type SkillImportReview,
 } from './import-candidates.js';
 
 interface Created {
@@ -100,6 +103,7 @@ function setExecutable(path: string, witness: NativeStructuralObject): BigIntSta
 export async function publishSkillImport(
   plan: SkillImportPlan,
   signal: AbortSignal,
+  rememberParent?: (path: string, stat: BigIntStats) => void,
 ): Promise<void> {
   signal.throwIfAborted();
   const adapter = await loadNativeMetadataWriteAdapter().catch(() => {
@@ -111,7 +115,7 @@ export async function publishSkillImport(
     adapter.publishSkillDirectory === undefined
   )
     throw new SkillImportError('unsupported');
-  const publication = new ImportPublication(plan, adapter, signal);
+  const publication = new ImportPublication(plan, adapter, signal, rememberParent);
   try {
     await publication.run();
   } catch (cause) {
@@ -119,6 +123,38 @@ export async function publishSkillImport(
     if (!recovered) throw new SkillImportError('unconfirmed');
     throw cause;
   }
+}
+
+/** Reopen the exact reviewed source one skill at a time. Keep only this batch's parent receipts. */
+export async function publishReviewedSkillImports(
+  reviews: readonly SkillImportReview[],
+  signal: AbortSignal,
+): Promise<readonly SkillImportOutcome[]> {
+  const results: SkillImportOutcome[] = [];
+  const createdParents = new Map<string, BigIntStats>();
+  for (const review of reviews) {
+    if (signal.aborted) break;
+    const { candidate, work, home } = review;
+    try {
+      const source = readSkillImportSource(work, home, candidate);
+      if (source.digest !== review.digest) throw new SkillImportError('changed');
+      const existingParents = skillImportParents(candidate.projectDir).map(
+        (path, index) => review.existingParents[index] ?? createdParents.get(path),
+      );
+      await publishSkillImport({ ...review, ...source, existingParents }, signal, (path, stat) =>
+        createdParents.set(path, stat),
+      );
+      results.push({ candidate, kind: 'copied' });
+    } catch (cause) {
+      if (signal.aborted && !(cause instanceof SkillImportError)) break;
+      results.push({
+        candidate,
+        kind: 'failed',
+        reason: cause instanceof SkillImportError ? cause.message : 'Could not copy this skill.',
+      });
+    }
+  }
+  return results;
 }
 
 class ImportPublication {
@@ -133,6 +169,7 @@ class ImportPublication {
     readonly plan: SkillImportPlan,
     readonly adapter: NativeStructuralAdapter,
     readonly signal: AbortSignal,
+    readonly rememberParent?: (path: string, stat: BigIntStats) => void,
   ) {}
 
   async run(): Promise<void> {
@@ -206,8 +243,7 @@ class ImportPublication {
   private async destinationParent(): Promise<NativeStructuralParent> {
     const { anchor, candidate, existingParents } = this.plan;
     let parent = { path: candidate.projectDir, ...objectVersion(anchor) };
-    for (const [index, name] of ['.agents', 'skills'].entries()) {
-      const path = join(parent.path, name);
+    for (const [index, path] of skillImportParents(candidate.projectDir).entries()) {
       const expected = existingParents[index];
       if (expected !== undefined) {
         if (!sameImportIdentity(expected, checkedImportDirectory(path, anchor.dev)))
@@ -218,7 +254,8 @@ class ImportPublication {
       } else {
         if (lstatSync(path, { throwIfNoEntry: false }) !== undefined)
           throw new SkillImportError('changed');
-        const created = await this.mkdir(parent, name, false);
+        const created = await this.mkdir(parent, basename(path), false);
+        this.rememberParent?.(path, created.stat);
         parent = { path, ...created.expected };
       }
     }
@@ -261,7 +298,7 @@ class ImportPublication {
     parent: NativeStructuralParent,
     name: string,
     removeOnFailure = true,
-  ): Promise<Created> {
+  ): Promise<Created & { readonly stat: BigIntStats }> {
     const make = this.adapter.makeCheckedDirectory?.bind(this.adapter);
     if (make === undefined) throw new SkillImportError('unsupported');
     const path = join(parent.path, name);
@@ -282,7 +319,7 @@ class ImportPublication {
     const created = { path, parent, expected: objectVersion(stat), directory: true };
     if (removeOnFailure) this.#created.push(created);
     this.#directories.set(path, created.expected);
-    return created;
+    return { ...created, stat };
   }
 
   private async copyEntry(root: string, entry: SkillImportEntry): Promise<void> {

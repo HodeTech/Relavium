@@ -243,18 +243,29 @@ Use the existing consent flow to approve the current content.
 ### Import a skill
 
 The **Import** tab looks for skill folders in `.claude/skills` and `.opencode/skills`
-along the current project chain. Select a candidate to review the original path,
-destination and files. Read the review, press `Enter`, then confirm with `Ctrl+Y`.
-The original stays in place. The copy goes to `.agents/skills` at the same project
-scope and appears in **Skills** after publication. Open it separately to use it.
+along the current project chain. Press `Enter` on a highlighted skill to review it.
+For several skills, press `x` to mark or unmark a row, or `a` to mark all names
+with a single source. Where a name has multiple sources, mark the version you
+want with `x`. Selecting another version replaces the previous selection for that
+name.
+
+Press `Enter` to review the selected skills together. Each entry shows its
+source, destination and file list. Skipped entries show a reason, such as an
+existing destination or an invalid YAML header. Page through the review, press
+`Enter`, then confirm the ready skills together with `Ctrl+Y`. The originals stay
+in place. Copies go to `.agents/skills` at the corresponding project scopes.
+The result shows the completed copies and any items that need attention. Each
+installed skill goes through its normal approval flow when loaded.
 
 If the destination already holds that name, the existing copy keeps precedence.
 Import refuses unsupported entries or a changed folder. Relavium verifies the
 complete copy in a private staging directory before publishing it as one folder.
+A batch publishes one checked folder at a time. A later conflict or changed
+source leaves completed copies in place and is shown in the results.
 An abrupt exit before publication can leave a private `.relavium-skill-import-*`
 directory beside the destination. A new review can retry the copy without using
-that directory. The scope is one folder at a time, up to 80 entries, eight
-path segments and 4 MiB of file data. `.relavium/skills`
+that directory. Each skill is limited to 80 entries, eight path segments and
+4 MiB of file data. `.relavium/skills`
 is outside discovery because `.relavium` is reserved for Relavium's private state.
 
 **The reasons a skill, rule or include is not in use** are a closed set, shown in these words and never said to the model beyond the fixed unavailable text:

@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,7 +29,7 @@ import { scanSkills } from '../skills/scan.js';
 import { reportRig, settleWork } from './report.test-support.js';
 import { openReportPopup } from './report-session.js';
 import { openSkillsPopup } from './skills-session.js';
-import { skillInvocationFromLine } from './skills-port.js';
+import { createSkillImportPort, skillInvocationFromLine } from './skills-port.js';
 
 describe('Skills popup on the real host', () => {
   let folder: string;
@@ -34,7 +42,7 @@ describe('Skills popup on the real host', () => {
     cwd = join(folder, 'project');
     home = join(folder, 'operator');
     skill = join(cwd, '.agents', 'skills', 'release');
-    mkdirSync(home);
+    mkdirSync(home, { mode: 0o700 });
     mkdirSync(skill, { recursive: true });
   });
   afterEach(() => rmSync(folder, { recursive: true, force: true }));
@@ -67,6 +75,89 @@ describe('Skills popup on the real host', () => {
     rig.clock.advance(600);
     rig.press('', { rightArrow: true });
     expect(rig.words()).toContain('.relavium/rules');
+  });
+
+  it('reviews fifteen skills together, omits an invalid source and waits for one explicit copy', async () => {
+    function foreignSkill(family: string, name: string, description: string): string {
+      const location = join(cwd, family, 'skills', name);
+      mkdirSync(location, { recursive: true });
+      const text = `---\nname: ${name}\ndescription: ${description}\n---\nUse this skill.\n`;
+      writeFileSync(join(location, 'SKILL.md'), text);
+      return text;
+    }
+
+    const names = Array.from(
+      { length: 15 },
+      (_, index) => `skill-${String(index).padStart(2, '0')}`,
+    );
+    const chosen = new Map(names.map((name) => [name, foreignSkill('.claude', name, 'Prepare.')]));
+    foreignSkill('.opencode', 'skill-00', 'Other version.');
+    foreignSkill('.claude', 'skill-invalid', 'USE FOR: preparing.');
+    const rig = reportRig();
+    const refresh = vi.fn(() => Promise.resolve());
+    openSkillsPopup({
+      host: rig.host,
+      origin: 'home',
+      skills: { read: inventory, imports: createSkillImportPort(cwd, home, refresh) },
+      turnInFlight: () => false,
+    });
+    await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
+    rig.show();
+    rig.clock.advance(650);
+    rig.press('', { rightArrow: true });
+    rig.show();
+    rig.clock.advance(650);
+    rig.press('', { rightArrow: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('skill-invalid'));
+    rig.show();
+    rig.clock.advance(650);
+    rig.press('a');
+    const list = rig.content();
+    if (list.kind !== 'list') throw new Error('Expected the import list.');
+    expect(list.rows.filter((row) => row.statusWord === 'selected')).toHaveLength(15);
+    expect(
+      list.rows.filter((row) => row.label === 'skill-00').every((row) => row.status === undefined),
+    ).toBe(true);
+    rig.show();
+    rig.clock.advance(650);
+    rig.press('x');
+    rig.show();
+    rig.clock.advance(650);
+    rig.press('', { return: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('15 ready to copy · 1 skipped'));
+    expect(rig.words()).toContain('Quote descriptions with colons');
+
+    const destination = (name: string): string => join(cwd, '.agents', 'skills', name, 'SKILL.md');
+    rig.show();
+    rig.clock.advance(900);
+    rig.press('', { return: true });
+    expect(rig.host.getSnapshot().notice).toContain('Read the full import review');
+    expect(existsSync(destination('skill-00'))).toBe(false);
+
+    for (let page = 0; page < 20; page += 1) {
+      rig.show();
+      rig.press('', { pageDown: true });
+    }
+    rig.show();
+    rig.clock.advance(900);
+    rig.press('', { return: true });
+    expect(rig.words()).toContain('Copy 15 skills');
+    rig.show();
+    rig.clock.advance(2100);
+    rig.press('y', { ctrl: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('15 copied · 1 skipped'), {
+      timeout: 5000,
+    });
+    expect(refresh).not.toHaveBeenCalled();
+    for (const [name, text] of chosen) {
+      expect(readFileSync(destination(name), 'utf8')).toBe(text);
+      expect(readFileSync(join(cwd, '.claude', 'skills', name, 'SKILL.md'), 'utf8')).toBe(text);
+    }
+    expect(existsSync(destination('skill-invalid'))).toBe(false);
+    rig.show();
+    rig.clock.advance(900);
+    rig.press('', { return: true });
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   });
 
   it('inserts effective skill names and reserves built-ins across interactive surfaces', () => {

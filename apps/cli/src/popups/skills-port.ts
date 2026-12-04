@@ -6,7 +6,11 @@ import type {
   RuleInventoryEntry,
   SkillsInventory,
 } from '../skills/inventory.js';
-import type { SkillImportCandidate, SkillImportPlan } from '../skills/import-candidates.js';
+import type {
+  SkillImportCandidate,
+  SkillImportOutcome,
+  SkillImportReview,
+} from '../skills/import-candidates.js';
 import type { PopupOrigin } from './frame-model.js';
 import type { PopupHost } from './popup-host.js';
 import type { PopupPortBase } from './popup-work.js';
@@ -62,8 +66,11 @@ export interface SkillsPort {
 
 export interface SkillImportPort {
   readonly read: () => Promise<readonly SkillImportCandidate[]>;
-  readonly review: (candidate: SkillImportCandidate) => Promise<SkillImportPlan>;
-  readonly publish: (plan: SkillImportPlan, signal: AbortSignal) => Promise<void>;
+  readonly review: (candidate: SkillImportCandidate) => Promise<SkillImportReview>;
+  readonly publish: (
+    reviews: readonly SkillImportReview[],
+    signal: AbortSignal,
+  ) => Promise<readonly SkillImportOutcome[]>;
   readonly refresh?: (beforeConsent: () => void) => Promise<void>;
 }
 
@@ -79,13 +86,16 @@ export function createSkillImportPort(
         home,
       ),
     review: async (candidate) =>
-      (await import('../skills/import-candidates.js')).prepareSkillImport(
+      (await import('../skills/import-candidates.js')).prepareSkillImportReview(
         resolveWorkRoot(cwd, home),
         home,
         candidate,
       ),
-    publish: async (plan, signal) =>
-      (await import('../skills/import-publication.js')).publishSkillImport(plan, signal),
+    publish: async (reviews, signal) =>
+      (await import('../skills/import-publication.js')).publishReviewedSkillImports(
+        reviews,
+        signal,
+      ),
     ...(refresh === undefined ? {} : { refresh }),
   };
 }

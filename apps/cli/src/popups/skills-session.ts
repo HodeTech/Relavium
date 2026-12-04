@@ -1,4 +1,5 @@
 import { relative, sep } from 'node:path';
+import { byCodeUnit } from '@relavium/shared';
 import {
   instructionDisplayPath,
   instructionDisplayText,
@@ -7,7 +8,8 @@ import { listSkillFiles } from '../skills/files.js';
 import {
   SkillImportError,
   type SkillImportCandidate,
-  type SkillImportPlan,
+  type SkillImportOutcome,
+  type SkillImportReview,
 } from '../skills/import-candidates.js';
 import type { SkillsInventory } from '../skills/inventory.js';
 import { contextApprovalSpec } from './context-popup.js';
@@ -22,6 +24,7 @@ import { confirmInstructionInPopup } from './instruction-confirmation.js';
 const LIST = 0;
 const DETAIL = 1;
 const IMPORT_REVIEW = 2;
+const IMPORT_RESULT = 3;
 const IMPORT_TAB = 2;
 const COPY = { key: 'c', verb: 'copy details' } as const;
 const VIEW = { key: 'v', verb: 'details' } as const;
@@ -85,7 +88,7 @@ function describe(entry: SkillPopupRow, status: string): string[] {
 }
 
 function importPrecedence(
-  plan: SkillImportPlan,
+  plan: SkillImportReview,
   inventory: SkillsInventory | undefined,
 ): readonly string[] {
   const candidate = plan.candidate;
@@ -105,6 +108,43 @@ function importPrecedence(
   ];
 }
 
+interface ImportRefusal {
+  readonly candidate: SkillImportCandidate;
+  readonly reason: string;
+}
+
+function reviewedSkillLines(
+  review: SkillImportReview,
+  inventory: SkillsInventory | undefined,
+): readonly string[] {
+  return [
+    review.candidate.name,
+    `From · ${instructionDisplayPath(review.candidate.source)}`,
+    `To · ${instructionDisplayPath(review.candidate.destination)}`,
+    ...importPrecedence(review, inventory),
+    ...review.entries.map((entry) => {
+      const kind =
+        entry.kind === 'directory'
+          ? 'Folder'
+          : entry.executable || entry.parts[0] === 'scripts'
+            ? 'Script'
+            : 'File';
+      return `${kind} · ${instructionDisplayPath(entry.parts.join('/'))}`;
+    }),
+    '',
+  ];
+}
+
+function importRefusalLines({ candidate, reason }: ImportRefusal): readonly string[] {
+  return [
+    candidate.name,
+    reason,
+    `From · ${instructionDisplayPath(candidate.source)}`,
+    `Destination · ${instructionDisplayPath(candidate.destination)}`,
+    '',
+  ];
+}
+
 export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
   const { host, skills, origin, turnInFlight, workOwner } = request;
   const readonly = skills.use === undefined;
@@ -115,7 +155,13 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
   let details: readonly string[] = [];
   let working = false;
   let candidates: readonly SkillImportCandidate[] = [];
-  let pendingImport: SkillImportPlan | undefined;
+  let selectAll: readonly SkillImportCandidate[] = [];
+  const selectedImports = new Map<string, SkillImportCandidate>();
+  let pendingImport:
+    | { readonly ready: readonly SkillImportReview[]; readonly refused: readonly ImportRefusal[] }
+    | undefined;
+  let copiedNotice: string | undefined;
+  let copyAbort: AbortController | undefined;
   const imports = skills.imports;
 
   const status = (entry: SkillPopupRow) =>
@@ -179,24 +225,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
       ...(imports === undefined || inventory === undefined ? [] : ['Import']),
     ];
     if (tab === IMPORT_TAB) {
-      context.setContent(
-        LIST,
-        {
-          kind: 'list',
-          lead:
-            candidates.length === 0
-              ? 'No local skill folders found in .claude/skills or .opencode/skills.'
-              : 'Choose a project skill to copy into .agents/skills.',
-          rows: candidates.map((candidate, index) => ({
-            id: String(index),
-            label: candidate.name,
-            detail: instructionDisplayPath(candidate.source),
-          })),
-          tabs: { labels, selected: tab },
-        },
-        [],
-        candidates.length === 0 ? false : 'review copy',
-      );
+      renderImportList(context, labels);
       return;
     }
     context.setContent(
@@ -215,6 +244,50 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
     );
   }
 
+  function renderImportList(context: PopupContext, labels: readonly string[]): void {
+    const count = selectedImports.size;
+    const markedAll = selectAll.every((candidate) => selectedImports.has(candidate.name));
+    const rows: PopupListRow[] = candidates.map((candidate, index) => {
+      const marked = selectedImports.get(candidate.name) === candidate;
+      return {
+        id: String(index),
+        label: candidate.name,
+        detail: instructionDisplayPath(candidate.source),
+        ...(marked ? { status: 'completed', statusWord: 'selected' } : {}),
+        controls: [
+          { key: 'x', verb: marked ? 'unselect' : 'select' },
+          ...(selectAll.length === 0
+            ? []
+            : [{ key: 'a', verb: markedAll ? 'clear selection' : 'select all' }]),
+        ],
+      };
+    });
+    const lead =
+      rows.length === 0
+        ? 'No local skills found in .claude/skills or .opencode/skills.'
+        : `${count} selected. ${selectAll.length < rows.length ? 'Select a source for each repeated name.' : 'Choose skills to copy into .agents/skills.'}`;
+    context.setContent(
+      LIST,
+      { kind: 'list', lead, rows, tabs: { labels, selected: tab } },
+      [],
+      rows.length === 0 ? false : count === 0 ? 'review copy' : 'review selection',
+    );
+  }
+
+  function markImports(context: PopupContext, key: string, row: PopupListRow | undefined): void {
+    if (key === 'a') {
+      if (selectAll.every((candidate) => selectedImports.has(candidate.name)))
+        selectedImports.clear();
+      else for (const candidate of selectAll) selectedImports.set(candidate.name, candidate);
+    } else if (key === 'x') {
+      const candidate = candidates[Number(row?.id)];
+      if (candidate === undefined) return;
+      if (selectedImports.get(candidate.name) === candidate) selectedImports.delete(candidate.name);
+      else selectedImports.set(candidate.name, candidate);
+    }
+    render(context);
+  }
+
   function work(context: PopupContext, operation: () => void | Promise<void>): void {
     if (working || context.signal.aborted) return;
     working = true;
@@ -231,7 +304,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
       () => {
         working = false;
         context.notify('Skills could not finish this action.');
-        if (context.stepIndex() === DETAIL) context.goToStep(LIST);
+        if (context.stepIndex() !== LIST) context.goToStep(LIST);
         render(context);
       },
     );
@@ -287,94 +360,128 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
     });
   }
 
-  function importReview(context: PopupContext, candidate: SkillImportCandidate): void {
+  function importReview(context: PopupContext, chosen: readonly SkillImportCandidate[]): void {
     if (imports === undefined || turnInFlight()) return;
+    context.setContent(
+      IMPORT_REVIEW,
+      { kind: 'loading', what: 'Checking selected skills' },
+      [],
+      false,
+    );
+    context.goToStep(IMPORT_REVIEW);
+    work(context, async () => {
+      const ready: SkillImportReview[] = [];
+      const refused: ImportRefusal[] = [];
+      for (const candidate of chosen) {
+        if (context.signal.aborted || context.stepIndex() !== IMPORT_REVIEW || turnInFlight())
+          return;
+        try {
+          ready.push(await imports.review(candidate));
+        } catch (cause) {
+          refused.push({
+            candidate,
+            reason:
+              cause instanceof SkillImportError ? cause.message : 'Could not review this skill.',
+          });
+        }
+        await macrotask();
+      }
+      if (context.signal.aborted || context.stepIndex() !== IMPORT_REVIEW || turnInFlight()) return;
+      pendingImport = ready.length === 0 ? undefined : { ready, refused };
+      const lines = [
+        `${ready.length} ready to copy · ${refused.length} skipped`,
+        'Original folders stay in place. Use each installed skill through its normal approval flow.',
+        '',
+        ...ready.flatMap((review) => reviewedSkillLines(review, inventory)),
+        ...(refused.length === 0 ? [] : ['Skipped', ...refused.flatMap(importRefusalLines)]),
+      ];
+      context.setContent(
+        IMPORT_REVIEW,
+        { kind: 'report', page: true, lines: lines.flatMap((line) => wrapPopupText(line)) },
+        [],
+        ready.length > 0 ? 'confirm' : false,
+      );
+    });
+  }
+
+  function showImportResult(
+    context: PopupContext,
+    outcomes: readonly SkillImportOutcome[],
+    refused: readonly ImportRefusal[],
+    notAttempted: number,
+  ): void {
+    const copied = outcomes.filter((outcome) => outcome.kind === 'copied');
+    const failed = outcomes.filter((outcome) => outcome.kind === 'failed');
+    const summary =
+      `${copied.length} copied · ${refused.length} skipped · ${failed.length} need attention` +
+      (notAttempted > 0 ? ` · ${notAttempted} stopped` : '');
+    copiedNotice = copied.length > 0 ? summary : undefined;
+    const lines = [
+      summary,
+      ...copied.map(({ candidate }) => `Copied · ${instructionDisplayPath(candidate.destination)}`),
+      ...(refused.length === 0
+        ? []
+        : ['', 'Skipped in review', ...refused.flatMap(importRefusalLines)]),
+      ...(failed.length === 0 ? [] : ['', 'Need attention', ...failed.flatMap(importRefusalLines)]),
+    ];
+    context.setContent(
+      IMPORT_RESULT,
+      { kind: 'report', page: true, lines: lines.flatMap((line) => wrapPopupText(line)) },
+      [],
+      'back to imports',
+    );
+    context.goToStep(IMPORT_RESULT);
+  }
+
+  function finishImport(context: PopupContext): void {
+    const notice = copiedNotice;
+    copiedNotice = undefined;
+    context.goToStep(LIST);
+    if (notice === undefined) return;
     work(context, async () => {
       try {
-        const plan = await imports.review(candidate);
-        if (context.signal.aborted || turnInFlight()) return;
-        pendingImport = plan;
-        const lines = [
-          'Copy this skill into the project?',
-          `From · ${instructionDisplayPath(candidate.source)}`,
-          `To · ${instructionDisplayPath(candidate.destination)}`,
-          'The original stays in place. Review the installed skill separately before using it.',
-          ...importPrecedence(plan, inventory),
-          '',
-          ...plan.entries.map((entry) => {
-            const path = entry.parts.join('/');
-            const kind =
-              entry.kind === 'directory'
-                ? 'Folder'
-                : entry.executable || entry.parts[0] === 'scripts'
-                  ? 'Script'
-                  : 'File';
-            return `${kind} · ${instructionDisplayPath(path)}`;
-          }),
-        ];
-        context.setContent(
-          IMPORT_REVIEW,
-          { kind: 'report', page: true, lines: lines.flatMap((line) => wrapPopupText(line)) },
-          [],
-          'confirm',
-        );
-        context.goToStep(IMPORT_REVIEW);
-      } catch (cause) {
-        if (cause instanceof SkillImportError && cause.code === 'conflict') {
-          const lines = [
-            cause.message,
-            `From · ${instructionDisplayPath(candidate.source)}`,
-            `Existing · ${instructionDisplayPath(candidate.destination)}`,
-          ];
-          context.setContent(
-            IMPORT_REVIEW,
-            { kind: 'report', page: true, lines: lines.flatMap((line) => wrapPopupText(line)) },
-            [],
-            false,
-          );
-          context.goToStep(IMPORT_REVIEW);
-          return;
-        }
-        context.notify(
-          cause instanceof SkillImportError ? cause.message : 'Could not review this skill folder.',
-        );
+        await imports?.refresh?.(() => context.close(notice));
+        if (context.signal.aborted) return;
+        inventory = await skills.read();
+        render(context);
+      } catch {
+        if (!context.signal.aborted)
+          context.notify(`${notice}. Reopen the chat to refresh the catalog.`);
       }
     });
   }
 
-  function copySkill(context: PopupContext): void {
+  function copySkills(context: PopupContext): void {
     const plan = pendingImport;
     pendingImport = undefined;
-    if (imports === undefined || plan === undefined || turnInFlight()) return;
+    if (imports === undefined || plan === undefined || turnInFlight() || working) return;
+    const abort = new AbortController();
+    copyAbort = abort;
+    const signal = AbortSignal.any([context.signal, abort.signal]);
+    context.setContent(
+      IMPORT_REVIEW,
+      { kind: 'loading', what: `Copying ${plan.ready.length} selected skills` },
+      [],
+      false,
+    );
     work(context, async () => {
-      if (turnInFlight()) return;
       try {
-        await imports.publish(plan, context.signal);
-      } catch (cause) {
+        if (turnInFlight()) {
+          context.goToStep(LIST);
+          return;
+        }
+        const outcomes = await imports.publish(plan.ready, signal);
         if (context.signal.aborted) return;
-        context.goToStep(LIST);
-        context.notify(
-          cause instanceof SkillImportError
-            ? cause.message
-            : 'Could not copy this skill. Review it again.',
-        );
-        return;
+        if (abort.signal.aborted && outcomes.length === 0) {
+          context.notify('Copy cancelled.');
+          return;
+        }
+        selectedImports.clear();
+        render(context);
+        showImportResult(context, outcomes, plan.refused, plan.ready.length - outcomes.length);
+      } finally {
+        copyAbort = undefined;
       }
-      if (context.signal.aborted) return;
-      const done = `Copied ${plan.candidate.name} to .agents/skills.`;
-      try {
-        await imports.refresh?.(() => context.close(done));
-      } catch {
-        if (!context.signal.aborted)
-          context.close(`${done} Reopen the chat to refresh the catalog.`);
-        return;
-      }
-      if (context.signal.aborted) return;
-      inventory = await skills.read();
-      tab = 0;
-      render(context);
-      context.goToStep(LIST);
-      context.notify(done);
     });
   }
 
@@ -392,8 +499,9 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           back: LIST,
           holds: 'chord',
           chordOnDemand: true,
-          chord: { verb: 'copy skill' },
+          chord: { verb: 'copy' },
         },
+        { name: 'Import results', content: LOADING, back: LIST },
       ],
     },
     {
@@ -404,22 +512,38 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
         if (tab !== IMPORT_TAB || imports === undefined) render(context);
         else
           work(context, async () => {
-            candidates = await imports.read();
+            candidates = [...(await imports.read())].sort(
+              (left, right) =>
+                byCodeUnit(left.name, right.name) || byCodeUnit(left.source, right.source),
+            );
+            const counts = new Map<string, number>();
+            for (const { name } of candidates) counts.set(name, (counts.get(name) ?? 0) + 1);
+            selectAll = candidates.filter(({ name }) => counts.get(name) === 1);
+            for (const [name, previous] of selectedImports) {
+              const found = candidates.find(({ source }) => source === previous.source);
+              if (found === undefined) selectedImports.delete(name);
+              else selectedImports.set(name, found);
+            }
             render(context);
           });
       },
       enter: (context, row) => {
         if (working) return;
+        if (context.stepIndex() === IMPORT_RESULT) {
+          finishImport(context);
+          return;
+        }
         if (context.stepIndex() === IMPORT_REVIEW) {
           if (pendingImport === undefined) return;
           if (!context.reportRead()) {
-            context.notify('Read the full file list before confirming.');
+            context.notify('Read the full import review before confirming.');
             return;
           }
-          const { name } = pendingImport.candidate;
+          const { ready } = pendingImport;
+          const subject = ready.length === 1 ? ready[0]?.candidate.name : `${ready.length} skills`;
           context.setContent(
             IMPORT_REVIEW,
-            { kind: 'report', lines: [`Copy ${name} into .agents/skills?`] },
+            { kind: 'report', lines: [`Copy ${subject ?? 'this skill'} into .agents/skills?`] },
             [],
             false,
           );
@@ -428,7 +552,9 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
         }
         if (tab === IMPORT_TAB) {
           const candidate = candidates[Number(row?.id)];
-          if (candidate !== undefined) importReview(context, candidate);
+          const chosen = candidates.filter((entry) => selectedImports.get(entry.name) === entry);
+          if (chosen.length > 0) importReview(context, chosen);
+          else if (candidate !== undefined) importReview(context, [candidate]);
           return;
         }
         const entry = row === undefined ? undefined : visible[Number(row.id)];
@@ -438,7 +564,10 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
         else useInChat(context, entry, action === 'review and use');
       },
       control: (context, key, row) => {
-        if (tab === IMPORT_TAB) return;
+        if (tab === IMPORT_TAB) {
+          if (!working && context.stepIndex() === LIST) markImports(context, key, row);
+          return;
+        }
         const entry = context.stepIndex() === DETAIL ? selected : visible[Number(row?.id)];
         if (entry === undefined || working) return;
         if (key === VIEW.key) {
@@ -468,9 +597,13 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           render(context);
         });
       },
-      chord: copySkill,
-      stepChanged: (_context, from) => {
-        if (from === IMPORT_REVIEW) pendingImport = undefined;
+      chord: copySkills,
+      stepChanged: (context, from) => {
+        if (from === IMPORT_REVIEW) {
+          pendingImport = undefined;
+          copyAbort?.abort();
+        }
+        if (from === IMPORT_RESULT) finishImport(context);
       },
     },
   );
