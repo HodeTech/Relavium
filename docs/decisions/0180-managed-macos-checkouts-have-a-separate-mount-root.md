@@ -4,6 +4,8 @@
 - **Date**: 2026-12-04
 - **Amends**: [ADR-0177](0177-macos-confinement-can-qualify-an-isolated-project-volume.md), [ADR-0178](0178-managed-macos-admission-retains-native-descriptors.md), [ADR-0179](0179-managed-macos-cleanup-targets-a-retained-disk-object.md)
 
+> Amended 2026-12-04 by [ADR-0181](0181-managed-macos-provisioning-retains-the-checkout-destination.md) for descriptor-bound first enrollment and checked checkout publication.
+
 ## Context
 
 The managed-volume prototype locates both the backing image and its mount under

@@ -7,6 +7,8 @@
 
 > Amended 2026-12-04 by [ADR-0179](0179-managed-macos-cleanup-targets-a-retained-disk-object.md) for identity-bound, non-forced teardown of an enrolled macOS disk image.
 
+> Amended 2026-12-04 by [ADR-0181](0181-managed-macos-provisioning-retains-the-checkout-destination.md) for descriptor-bound first enrollment and checked checkout publication.
+
 ## Context
 
 ADR-0177 approves the managed APFS project route and orders a disposable
