@@ -9,7 +9,7 @@ opens that section directly, for example `/settings limits`.
 | --- | --- |
 | `models` | Open the existing model, mode, effort and permissions views. The Home sets startup effort through Models. |
 | `safeguards` | Review Auto consent, set up Confinement and configure the Reviewer. |
-| `limits` | Set session turns, tool rounds per task, the continue checkpoint, and the separate no-progress correction count. |
+| `limits` | Set session turns, tool rounds per task, the continue checkpoint, the separate no-progress correction count and the command time limit. |
 | `context` | Choose instruction and rule loading, Skills, Notes capture, and Undo coverage and retention. |
 | `terminal` | Set the alternate screen, mouse reporting, copy on select, the Home banner and the attention bell. |
 | `requests` | Set prompt caching and automatic catalog refresh when listing models from the shell. |
@@ -80,7 +80,7 @@ In **Auto & safeguards**, the global switch applies to new chats and
 **Current project confinement** gives eligible tests access to a private
 copy of the current checkout. **Node for confined tests** chooses which
 executable runs those tests. It can use the absolute path of an official
-signed executable. Use **Relavium’s Node** to
+signed executable. Select **Use Relavium’s Node for confined tests** to
 restore the default. The project grant opens a review of the exact project
 and what tests can read and send as output. After reading the scope, press
 `Enter` and confirm with `Ctrl+Y`. Use the same row to withdraw a grant.
