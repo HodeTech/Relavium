@@ -17,7 +17,7 @@ import { DOWN, ENTER, ESC, UP, settingsRig } from './settings.test-support.js';
 
 /**
  * The reviewer in `/settings` ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
- * section 9): its mode, time limit and call cap are the operator's own rows under Models & permissions, written to the operator's file only; turning it
+ * section 9): its mode, time limit and call cap are the operator's own rows under Auto & safeguards, written to the operator's file only; turning it
  * on or into shadow is a guarded save that says what leaves the machine. Its model is a list picked from the catalog (operator-settings-reviewer-model.test.ts).
  */
 describe('the reviewer in operator Settings', () => {
@@ -40,7 +40,7 @@ describe('the reviewer in operator Settings', () => {
         host: state.host,
         port: { surface: 'home', operator: port, announce: () => {} },
         command: 'operator',
-        section: 'models',
+        section: 'safeguards',
         origin: 'home',
       },
       port,
@@ -70,10 +70,10 @@ describe('the reviewer in operator Settings', () => {
     };
   };
 
-  it('lists the mode, the model, the time limit and the call cap under Models, each at its default', () => {
+  it('lists the mode, the model, the time limit and the call cap under Auto & safeguards, each at its default', () => {
     // The acceptance of auto's risks is the section's own first row (it cannot be written from here); the reviewer's four follow it.
     expect(rig().rows().all.slice(-4)).toEqual([
-      'Reviewer Off',
+      'Reviewer mode Off',
       'Reviewer model Session model',
       'Reviewer time limit 8000',
       'Reviewer calls per chat 50',
@@ -88,7 +88,7 @@ describe('the reviewer in operator Settings', () => {
       'reviewer.timeout_ms',
       'reviewer.max_calls_per_session',
     ]);
-    expect(reviewerRows.every((row) => row.section === 'models')).toBe(true);
+    expect(reviewerRows.every((row) => row.section === 'safeguards')).toBe(true);
   });
 
   it('turning it on is a guarded save that says what is sent, and writes nothing until it is answered', () => {

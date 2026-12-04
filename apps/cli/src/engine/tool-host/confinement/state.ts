@@ -36,12 +36,11 @@ const UNAVAILABLE = {
     'start Relavium at the root of a Git checkout with its own .git directory',
   'current-project-unverified':
     'the current project or its confinement settings could not be verified',
-  'current-project-grant-required':
-    'grant access to this project in /settings → Models & permissions',
+  'current-project-grant-required': 'grant access to this project in /settings safeguards',
   'current-project-grant-changed':
     'the project grant changed. Open /settings to review the current grant',
   'current-project-runtime-required':
-    'choose an official signed Node executable in /settings → Models & permissions',
+    'choose an official signed Node executable in /settings safeguards',
   'qualification-pending': 'confinement verification is pending on this platform',
   'node-launch-unverified':
     'the managed Node launch could not be verified. Check that this chat uses an official signed Node installation',

@@ -52,8 +52,8 @@ export function autoRisksRow(
     label: 'auto mode risks',
     detail: accepted ? `accepted (version ${String(stored ?? '?')})` : 'not accepted',
     effect: accepted
-      ? 'You accepted what auto does on its own. Withdrawing asks again before auto is used.'
-      : 'Accept in /mode before you use auto. Enter reads the text.',
+      ? 'Review the risks you accepted for Auto. Withdrawing makes Auto chats return to Ask.'
+      : 'Review what Auto can do on its own. Accept the risks in /mode to use Auto.',
     enterVerb: 'read',
     controls: [
       ...(controls ?? []),

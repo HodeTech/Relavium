@@ -8,6 +8,7 @@ opens that section directly, for example `/settings limits`.
 | Section name | What you can do |
 | --- | --- |
 | `models` | Open the existing model, mode, effort and permissions views. The Home sets startup effort through Models. |
+| `safeguards` | Review Auto consent, set up Confinement and configure the Reviewer. |
 | `limits` | Set session turns, tool rounds per task, the continue checkpoint, and the separate no-progress correction count. |
 | `context` | Choose instruction and rule loading, Skills, Notes capture, and Undo coverage and retention. |
 | `terminal` | Set the alternate screen, mouse reporting, copy on select, the Home banner and the attention bell. |
@@ -15,9 +16,12 @@ opens that section directly, for example `/settings limits`.
 | `install` | On the Home, inspect the CLI version, platform, Node runtime, launch entry, local files and repository layers. Open local diagnostics with `Enter`. |
 | `maintenance` | On the Home, restore editable preferences, archive settled history for this project, and restore an archive. |
 
-Use the arrows and `Enter` to open a section. Press `/` for search or
-`f` for the full operator config path. `Enter` changes a switch or
-opens a value editor. An integer editor shows the allowed range. Type a
+Use the arrows and `Enter` to open a section. Highlight a row to read
+what it changes, where it applies and when a saved value takes effect.
+Press `/` to search by setting name or description. A search result
+opens its section on the matching row. Press `f` for the full operator
+config path. On a setting row, `Enter` changes a switch or opens a value
+editor. An integer editor shows the allowed range. Type a
 value, use the arrows to adjust it, or press `Esc` to discard the draft.
 Use `d` to reset a saved value. A switch or accepted value is saved to the
 selected config one setting at a time. The popup stays open and shows the
@@ -46,15 +50,20 @@ The file can still be edited by another program in the interval between
 the final check and atomic rename. For configuration, defaults and
 publication outcomes, see the [operator config contract](../contracts/config-spec.md).
 
-## Auto mode and reviewer
+## Auto & safeguards
 
-Use **Auto mode risks** to review the current acceptance or withdraw it. Use
-**Command time limit** to set the deadline for chat and print commands. The
-**Reviewer** mode and model rows configure the optional second call. Its default
-mode is Off. A model choice is saved to the global operator configuration. A
-saved model that is unavailable for the current provider can be kept as-is or
-changed explicitly. New chats and model reseats check the selection again.
-[Configuration contract](../contracts/config-spec.md#reviewer)
+Open this section with `/settings safeguards`. Use **Auto mode risks**
+to review the current acceptance or withdraw it.
+
+**Reviewer** controls a second model request for certain actions in Auto.
+Off skips the review. Shadow records what the reviewer would decide. On
+can approve an eligible action and falls back to your approval when the
+reviewer cannot approve it. Each review sends recent messages and the
+command to the session’s provider. **Reviewer model** chooses the model
+for that request. **Reviewer time limit** sets how long it can take in milliseconds.
+**Reviewer calls per chat** limits the number of extra requests. New chats
+and model reseats check the saved model against the provider again.
+[Reviewer configuration](../contracts/config-spec.md#reviewer)
 
 **Confinement for Node tests** starts Off. Enable it for the next eligible
 macOS chat. Use `node --test --experimental-test-isolation=none`
@@ -65,10 +74,11 @@ or a [managed checkout profile](../../decisions/0184-enable-the-first-managed-no
 `/mode`, `/permissions`, and `/doctor` show confinement status.
 [Supported scope](command-permissions.md#confinement-in-auto)
 
-For a normal macOS project, **Models & permissions** shows **Current project
-confinement** and **Node for confined tests**. The project grant is separate
-from the global switch and Auto risk acceptance. The Node row can select the
-absolute path of an official signed executable. Use **Relavium’s Node** to
+In **Auto & safeguards**, the global switch applies to new chats and
+**Current project confinement** gives eligible tests access to a private
+copy of the current checkout. **Node for confined tests** chooses which
+executable runs those tests. It can use the absolute path of an official
+signed executable. Use **Relavium’s Node** to
 restore the default. The project grant opens a review of the exact project
 and what tests can read and send as output. After reading the scope, press
 `Enter` and confirm with `Ctrl+Y`. Use the same row to withdraw a grant.

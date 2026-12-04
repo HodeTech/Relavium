@@ -81,7 +81,7 @@ describe('the reviewer’s model in operator Settings', () => {
         host: state.host,
         port: { surface: 'home', operator: port, announce: () => {}, ...members },
         command: 'operator',
-        section: 'models',
+        section: 'safeguards',
         origin: 'home',
       },
       port,
@@ -140,7 +140,7 @@ describe('the reviewer’s model in operator Settings', () => {
     expect(test.rows().highlighted).toBe(FLASH_LITE);
     test.key('', ENTER);
     expect(test.stored()?.reviewer).toEqual({ model: FLASH_LITE });
-    expect(test.step().spec.name).toBe('Models & permissions');
+    expect(test.step().spec.name).toBe('Auto & safeguards');
     expect(test.rows().all).toContain(`Reviewer model ${FLASH_LITE} · saved`);
   });
 
@@ -206,7 +206,7 @@ describe('the reviewer’s model in operator Settings', () => {
     test.openPicker();
     test.key('', DOWN);
     test.key('', ESC);
-    expect(test.step().spec.name).toBe('Models & permissions');
+    expect(test.step().spec.name).toBe('Auto & safeguards');
     expect(test.bytes()).toBe('');
   });
 
@@ -215,14 +215,14 @@ describe('the reviewer’s model in operator Settings', () => {
       models: MODELS({ current: () => undefined, currentProvider: () => undefined }),
     });
     test.openPicker();
-    expect(test.step().spec.name).toBe('Models & permissions');
+    expect(test.step().spec.name).toBe('Auto & safeguards');
     expect(test.bytes()).toBe('');
   });
 
   it('offers no list where there is no model list at all', () => {
     const test = rig({});
     test.openPicker();
-    expect(test.step().spec.name).toBe('Models & permissions');
+    expect(test.step().spec.name).toBe('Auto & safeguards');
   });
 
   it('offers no list when the catalog cannot be read, rather than failing the popup', () => {
@@ -234,7 +234,7 @@ describe('the reviewer’s model in operator Settings', () => {
       }),
     });
     test.openPicker();
-    expect(test.step().spec.name).toBe('Models & permissions');
+    expect(test.step().spec.name).toBe('Auto & safeguards');
   });
 });
 
@@ -247,7 +247,7 @@ describe('the row in the registry', () => {
     expect(row).toMatchObject({
       kind: 'model',
       default: 'session',
-      section: 'models',
+      section: 'safeguards',
       timing: 'chat',
     });
   });

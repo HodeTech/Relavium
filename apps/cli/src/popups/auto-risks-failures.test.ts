@@ -348,7 +348,7 @@ describe('an unconfirmed withdrawal through the real `/settings` list', () => {
         host: state.host,
         port: { surface: 'home', operator: port, announce: (text) => state.announced.push(text) },
         command: 'operator',
-        section: 'models',
+        section: 'safeguards',
         origin: 'home',
       },
       port,

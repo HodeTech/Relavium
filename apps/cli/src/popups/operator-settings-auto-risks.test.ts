@@ -54,7 +54,7 @@ describe('the `/settings` row for auto’s risks', () => {
         host: state.host,
         port: { surface: 'home', operator: port, announce: (text) => state.announced.push(text) },
         command: 'operator',
-        section: 'models',
+        section: 'safeguards',
         origin: 'home',
       },
       port,
@@ -187,7 +187,7 @@ describe('the `/settings` row for auto’s risks', () => {
     t.key('/');
     t.settle();
     t.host.paste('auto mode risks');
-    expect(t.rows().all).toEqual(['Models & permissions / auto mode risks accepted (version 1)']);
+    expect(t.rows().all).toEqual(['Auto & safeguards / auto mode risks accepted (version 1)']);
     expect(t.rows().highlighted).toBe(AUTO_RISKS_ROW_ID);
     expect(t.offered().controls).not.toContain('d');
     expect(t.offered().enter).toBe('go to setting');

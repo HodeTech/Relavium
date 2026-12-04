@@ -59,7 +59,7 @@ function settingsAt(f: ReturnType<typeof fixture>) {
         host: state.host,
         port: { surface: 'home', operator: port, announce: (text) => state.announced.push(text) },
         command: 'operator',
-        section: 'models',
+        section: 'safeguards',
         origin: 'home',
       },
       port,

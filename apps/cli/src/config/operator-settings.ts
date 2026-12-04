@@ -18,13 +18,47 @@ import {
 } from '../render/render-mode.js';
 
 export const SETTINGS_SECTIONS = [
-  { id: 'models', label: 'Models & permissions' },
-  { id: 'limits', label: 'Turn limits' },
-  { id: 'context', label: 'Context & memory' },
-  { id: 'terminal', label: 'Terminal & display' },
-  { id: 'requests', label: 'Requests & data' },
-  { id: 'install', label: 'This install' },
-  { id: 'maintenance', label: 'Maintenance' },
+  {
+    id: 'models',
+    label: 'Models & permissions',
+    effect: 'Choose the model, mode and reasoning effort. Open command permissions here.',
+  },
+  {
+    id: 'safeguards',
+    label: 'Auto & safeguards',
+    effect: 'Review Auto consent, command isolation and the optional second-model review.',
+  },
+  {
+    id: 'limits',
+    label: 'Turn limits',
+    effect: 'Set when a chat, task or command pauses or stops.',
+  },
+  {
+    id: 'context',
+    label: 'Context & memory',
+    effect: 'Manage instructions, skills, Notes and recovery for file edits.',
+  },
+  {
+    id: 'terminal',
+    label: 'Terminal & display',
+    effect: 'Choose how the terminal looks and responds to input.',
+  },
+  {
+    id: 'requests',
+    label: 'Requests & data',
+    effect: 'Manage prompt caching and public model catalog refreshes.',
+  },
+  {
+    id: 'install',
+    label: 'This install',
+    effect:
+      'Inspect the running version, Node, configuration and local files. Open diagnostics here.',
+  },
+  {
+    id: 'maintenance',
+    label: 'Maintenance',
+    effect: 'Restore editable defaults or manage archived history for this project.',
+  },
 ] as const;
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]['id'];
@@ -108,25 +142,32 @@ function limit(key: ChatLimitKey, label: string, detail: string): OperatorSettin
 }
 
 export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
-  limit('max_turns', 'Session turns', 'Maximum user turns in one chat session.'),
-  limit('max_tool_turns', 'Tool rounds per task', 'Maximum successive tool rounds in one task.'),
+  limit(
+    'max_turns',
+    'Session turns',
+    'Stop a chat after this many user turns. Off removes your operator cap.',
+  ),
+  limit(
+    'max_tool_turns',
+    'Tool rounds per task',
+    'Stop a task after this many rounds of tool use. A round can contain several tool calls.',
+  ),
   limit(
     'checkpoint_tool_turns',
     'Continue checkpoint',
-    'Pauses for your answer every N tool rounds.',
+    'Pause after this many tool rounds to ask whether to continue. Off removes your operator checkpoint.',
   ),
   limit(
     'max_tool_corrections',
     'No-progress corrections',
-    'Consecutive rounds with no tool result. Zero allows no corrections.',
+    'Allow this many consecutive no-progress tool rounds. Zero stops after the first round without progress.',
   ),
   {
     section: 'limits',
     table: 'preferences',
     name: 'command_timeout_seconds',
     label: 'Command time limit',
-    detail:
-      'Seconds a command may run before it is stopped. A server or a watch mode never exits, so it cannot run here.',
+    detail: 'Stop a command after this many seconds. Applies to chat and print commands.',
     kind: 'count',
     default: COMMAND_TIMEOUT_SECONDS.default,
     bounds: {
@@ -141,7 +182,8 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     table: 'preferences',
     name: 'alt_screen',
     label: 'Alternate screen',
-    detail: 'Use a full-screen terminal view.',
+    detail:
+      'Open a full-screen terminal view. Turn it off to keep the chat inline in your terminal.',
     kind: 'toggle',
     default: DEFAULT_ALT_SCREEN,
     timing: 'restart',
@@ -151,7 +193,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     table: 'preferences',
     name: 'mouse',
     label: 'Mouse reporting',
-    detail: 'Use the mouse in the alternate screen.',
+    detail: 'Use the mouse to select text and interact with the full-screen terminal view.',
     kind: 'toggle',
     default: DEFAULT_MOUSE,
     timing: 'restart',
@@ -161,7 +203,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     table: 'preferences',
     name: 'copy_on_select',
     label: 'Copy on select',
-    detail: 'Copy the selection to your clipboard on mouse release.',
+    detail: 'Copy selected text when you release the mouse. Requires mouse reporting.',
     kind: 'toggle',
     default: DEFAULT_COPY_ON_SELECT,
     timing: 'restart',
@@ -171,7 +213,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     table: 'preferences',
     name: 'show_banner',
     label: 'Home banner',
-    detail: 'Show the full banner on the Home landing page.',
+    detail: 'Show the full Relavium banner when the Home screen opens.',
     kind: 'toggle',
     default: true,
     timing: 'restart',
@@ -181,7 +223,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     table: 'preferences',
     name: 'attention_bell',
     label: 'Attention bell',
-    detail: 'Ring once when an approval has been waiting about 30 seconds.',
+    detail: 'Ring the terminal bell once when an approval has waited about 30 seconds.',
     kind: 'toggle',
     default: true,
     timing: 'chat',
@@ -191,7 +233,8 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     table: 'instructions',
     name: 'enabled',
     label: 'Instructions and rules',
-    detail: 'Load instruction files and scoped rules under their existing consent.',
+    detail:
+      'Load instruction files and apply matching rules. Project files follow your approval settings.',
     kind: 'toggle',
     default: true,
     timing: 'chat',
@@ -201,7 +244,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     table: 'instructions',
     name: 'load_global',
     label: 'Global instructions',
-    detail: 'Load your global instructions when instructions are enabled.',
+    detail: 'Load ~/.relavium/AGENTS.md across projects when Instructions and rules is on.',
     kind: 'toggle',
     default: true,
     timing: 'chat',
@@ -211,7 +254,8 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     table: 'skills',
     name: 'enabled',
     label: 'Skills',
-    detail: 'Show the skill catalog and make the skills picker available.',
+    detail:
+      'Let you browse and open skills. The model can use skills subject to the project’s consent rules.',
     kind: 'toggle',
     default: SKILL_DEFAULTS.enabled,
     timing: 'chat',
@@ -221,7 +265,8 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     table: 'notes',
     name: 'capture',
     label: 'Notes capture',
-    detail: 'Inbox holds model proposals. By mode can save eligible project notes in auto.',
+    detail:
+      'Off pauses model proposals. Inbox holds them for review. By mode can save eligible project notes automatically in Auto.',
     kind: 'choice',
     default: NOTE_DEFAULTS.capture,
     timing: 'chat',
@@ -236,7 +281,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     table: 'undo',
     name: 'enabled',
     label: 'Undo coverage',
-    detail: 'Keep file recovery data and apply the existing Undo approval policy.',
+    detail: 'Keep recovery copies for covered file edits. Open /undo to review and restore them.',
     kind: 'toggle',
     default: UNDO_DEFAULTS.enabled,
     timing: 'chat',
@@ -246,7 +291,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     table: 'undo',
     name: 'retention_days',
     label: 'Undo retention',
-    detail: 'Days to keep ended undo history before it can be removed.',
+    detail: 'Days to keep file recovery data from ended chats before cleanup can remove it.',
     kind: 'count',
     bounds: UNDO_RETENTION_DAYS,
     default: UNDO_DEFAULTS.retentionDays,
@@ -257,7 +302,8 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     table: 'preferences',
     name: 'prompt_cache',
     label: 'Prompt cache',
-    detail: 'Let a supported provider retain a reusable prompt prefix.',
+    detail:
+      'Auto lets compatible providers reuse the beginning of a request. Off turns off Relavium’s cache hints.',
     kind: 'choice',
     default: 'auto',
     timing: 'chat',
@@ -267,23 +313,24 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     ],
   },
   {
-    section: 'models',
+    section: 'safeguards',
     table: 'preferences',
     name: 'node_test_confinement',
     label: 'Confinement for Node tests',
-    detail: 'Use OS confinement for explicit in-process Node tests on a supported macOS profile.',
+    detail:
+      'Allow OS isolation for supported in-process Node tests in Auto. A normal checkout also needs its own project grant.',
     kind: 'toggle',
     default: false,
     timing: 'chat',
   },
   // The reviewer model picker uses the catalog for this chat's provider (ADR-0158 §9).
   {
-    section: 'models',
+    section: 'safeguards',
     table: 'reviewer',
     name: 'mode',
-    label: 'Reviewer',
+    label: 'Reviewer mode',
     detail:
-      'A second model that may approve a push, a deletion outside the project or a discard in auto. Shadow only records what it would do.',
+      'Off skips the second model. Shadow records its recommendation. On lets it approve certain gated Auto commands.',
     kind: 'choice',
     default: 'off',
     timing: 'chat',
@@ -294,22 +341,23 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     ],
   },
   {
-    section: 'models',
+    section: 'safeguards',
     table: 'reviewer',
     name: 'model',
     label: 'Reviewer model',
     detail:
-      'The model that answers. Session uses this chat’s own model; a small, fast model of the same provider costs far less and answers sooner.',
+      'Choose the model for the extra review request. Session model uses the current chat’s model.',
     kind: 'model',
     default: REVIEWER_SESSION_MODEL,
     timing: 'chat',
   },
   {
-    section: 'models',
+    section: 'safeguards',
     table: 'reviewer',
     name: 'timeout_ms',
     label: 'Reviewer time limit',
-    detail: 'Milliseconds the reviewer may take before you are asked.',
+    detail:
+      'Time allowed for reviewer replies in milliseconds. In On mode, a timeout sends the command to your approval.',
     kind: 'count',
     default: REVIEWER_BOUNDS.timeoutMs.default,
     bounds: {
@@ -320,11 +368,12 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     timing: 'chat',
   },
   {
-    section: 'models',
+    section: 'safeguards',
     table: 'reviewer',
     name: 'max_calls_per_session',
     label: 'Reviewer calls per chat',
-    detail: 'Most questions the reviewer is asked in one chat. After that you are asked.',
+    detail:
+      'Maximum extra review requests per chat. On mode returns to your approval after that limit.',
     kind: 'count',
     default: REVIEWER_BOUNDS.maxCalls.default,
     bounds: {
@@ -339,8 +388,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     table: 'catalog',
     name: 'auto_refresh',
     label: 'Catalog refresh on model listing',
-    detail:
-      'Refresh public metadata when listing models from the shell. The picker has its own refresh.',
+    detail: 'Refresh public model metadata from models.dev when you run the shell model listing.',
     kind: 'toggle',
     default: false,
     timing: 'model-list',

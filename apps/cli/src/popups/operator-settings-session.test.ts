@@ -30,8 +30,8 @@ import {
 } from '../config/operator-settings.js';
 import { globalConfigPath } from '../config/write.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
-import { fittedLegendItems } from './frame-model.js';
-import { popupInnerWidth } from './geometry.js';
+import { fittedLegendItems, popupBody } from './frame-model.js';
+import { popupGeometry, popupInnerWidth } from './geometry.js';
 import {
   createOperatorSettingsPort,
   type HistoryMaintenancePort,
@@ -141,7 +141,7 @@ describe('operator Settings', () => {
   });
 
   it('offers the Node confinement opt-in after the managed profile check settles', async () => {
-    const unavailable = rig('models');
+    const unavailable = rig('safeguards');
     const content = unavailable.step().state.content;
     expect(content.kind).toBe('list');
     if (content.kind !== 'list') throw new Error('Expected settings rows.');
@@ -152,7 +152,7 @@ describe('operator Settings', () => {
 
     const ready = { kind: 'unavailable', reason: 'node-test-opt-in', nodeTestMajor: '22' } as const;
     let live: typeof ready | undefined;
-    const available = rig('models', {
+    const available = rig('safeguards', {
       surface: 'standalone-chat',
       permissions: {
         port: {
@@ -180,10 +180,7 @@ describe('operator Settings', () => {
         'In Auto use node --test --experimental-test-isolation=none.',
       );
       expect(content.rows.some(({ id }) => id === 'confinement')).toBe(false);
-      const permissions = content.rows.find(({ id }) => id === 'link:permissions');
-      expect(permissions?.enabled).not.toBe(false);
-      expect(permissions?.detail).toBe('Open /permissions');
-      expect(permissions?.effect).toContain('Confinement is unavailable');
+      expect(content.rows.some(({ id }) => id === 'link:permissions')).toBe(false);
     });
     for (let index = 0; index < 20; index += 1) {
       const selected = available.step().state;
@@ -196,6 +193,14 @@ describe('operator Settings', () => {
     expect(existsSync(globalConfigPath(home))).toBe(false);
     available.answer();
     expect(available.stored()?.preferences?.node_test_confinement).toBe(true);
+    available.key('', ESC);
+    available.key('', ENTER);
+    const models = available.step().state.content;
+    if (models.kind !== 'list') throw new Error('Expected model and permission links.');
+    const permissions = models.rows.find(({ id }) => id === 'link:permissions');
+    expect(permissions?.enabled).not.toBe(false);
+    expect(permissions?.detail).toBe('Open /permissions');
+    expect(permissions?.effectDetails?.[0]).toContain('Confinement is unavailable');
   });
 
   it('shows the project grant scope and requires a separate confirmation', async () => {
@@ -205,7 +210,7 @@ describe('operator Settings', () => {
       nodeTestMajor: '22',
     } as const;
     const save = vi.fn(() => Promise.resolve());
-    const available = rig('models', {
+    const available = rig('safeguards', {
       surface: 'standalone-chat',
       permissions: {
         port: {
@@ -227,10 +232,40 @@ describe('operator Settings', () => {
         },
       },
     });
+    const content = available.step().state.content;
+    if (content.kind !== 'list') throw new Error('Expected safeguard rows.');
+    expect(
+      content.rows.filter(({ section }) => section === true).map(({ label }) => label),
+    ).toEqual(['Confinement', 'Reviewer']);
+    expect(content.rows.find(({ id }) => id === 'project-confinement-grant')?.effect).toContain(
+      'this project across chats',
+    );
+    expect(
+      content.rows.find(({ id }) => id === 'project-confinement-node')?.effectDetails,
+    ).toContain('Relavium’s Node is the executable that started this Relavium process.');
     for (let index = 0; index < 20; index += 1) {
       const selected = available.step().state;
       if (visibleRows(selected)[selected.selected]?.label === 'Current project confinement') break;
       available.key('', DOWN);
+    }
+    const selected = available.step().state;
+    for (const placement of ['overlay', 'replace'] as const) {
+      const geometry = popupGeometry({
+        columns: 80,
+        rows: 24,
+        kind: 'standard',
+        placement,
+        rail: true,
+        otherRows: 8,
+      });
+      if (!geometry.fits) throw new Error('Expected the settings popup to fit.');
+      const drawn = popupBody(selected.content, selected, geometry)
+        .lines.map(({ text }) => text)
+        .join(' ');
+      expect(drawn).toContain('Current project confinement');
+      expect(drawn.replace(/\s+/gu, ' ')).toContain(
+        'The grant applies to this project across chats.',
+      );
     }
     available.key('', ENTER);
     expect(available.lines().join(' ')).toContain(
@@ -251,7 +286,7 @@ describe('operator Settings', () => {
         expect.any(Function),
       ),
     );
-    await vi.waitFor(() => expect(available.step().spec.name).toBe('Models & permissions'));
+    await vi.waitFor(() => expect(available.step().spec.name).toBe('Auto & safeguards'));
     for (let index = 0; index < 20; index += 1) {
       const selected = available.step().state;
       if (visibleRows(selected)[selected.selected]?.label === 'Node for confined tests') break;
@@ -269,6 +304,7 @@ describe('operator Settings', () => {
     const test = rig('limits');
     expect(test.rows().all[0]).toBe('Session turns Off');
     test.key('', ENTER);
+    expect(test.lines().join(' ')).toContain('Off removes your operator cap.');
     expect(test.step().state.filter).toBe('50');
     test.key('4');
     test.key('2');
@@ -334,8 +370,9 @@ describe('operator Settings', () => {
     'requires a fresh Enter after a slow held-key sequence in %s',
     (section) => {
       const test = rig();
-      const rows = section === 'limits' ? 1 : 2;
-      for (let index = 0; index < rows; index++) test.key('', DOWN);
+      for (let index = 0; index < 8 && test.rows().highlighted !== section; index++)
+        test.key('', DOWN);
+      expect(test.rows().highlighted).toBe(section);
       test.key('', ENTER);
       if (section === 'limits') test.key('', ENTER);
       for (let index = 0; index < 4; index++) {
@@ -694,6 +731,10 @@ describe('operator Settings', () => {
         kind: 'operator-settings',
         section: 'limits',
       });
+      expect(routePopupLine('/settings safeguards', { doctor: false, settings })).toEqual({
+        kind: 'operator-settings',
+        section: 'safeguards',
+      });
       expect(routePopupLine('/settings limits 4', { doctor: false, settings })).toBeUndefined();
       expect(routePopupLine('/settings install', { doctor: false, settings }) !== undefined).toBe(
         surface === 'home',
@@ -702,6 +743,23 @@ describe('operator Settings', () => {
         routePopupLine('/settings maintenance', { doctor: false, settings }) !== undefined,
       ).toBe(surface === 'home');
     }
+  });
+
+  it('finds and explains the Reviewer setting once and opens its section without editing', () => {
+    const test = rig('models');
+    test.key('/');
+    test.settle();
+    test.host.paste('reviewer model');
+    expect(test.rows().all).toEqual(['Auto & safeguards / Reviewer model Session model']);
+    const result = test.step().state.content;
+    if (result.kind !== 'list') throw new Error('Expected settings search results.');
+    expect(result.rows.find(({ id }) => id === 'reviewer.model')?.effect).toContain(
+      'extra review request',
+    );
+    test.key('', ENTER);
+    expect(test.step().spec.name).toBe('Auto & safeguards');
+    expect(test.rows().highlighted).toBe('reviewer.model');
+    expect(existsSync(globalConfigPath(home))).toBe(false);
   });
 
   it('keeps the filtered search action visible at the terminal floor and opens the matched row', () => {

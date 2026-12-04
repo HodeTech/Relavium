@@ -26,7 +26,6 @@ import {
 } from '../config/write.js';
 import {
   canEnableNodeTestConfinement,
-  confinementDetail,
   qualifiedNodeTestCommand,
   unavailableDetail,
 } from '../engine/tool-host/confinement/state.js';
@@ -85,11 +84,32 @@ const RESTORE = 'Restore editable preferences';
 const RESTORE_UNAVAILABLE = 'Private recovery publication is unavailable on this platform.';
 
 const LINKS = [
-  { id: 'models', label: 'Models', detail: 'Open /models' },
-  { id: 'mode', label: 'Mode', detail: 'Open /mode' },
-  { id: 'effort', label: 'Reasoning effort', detail: 'Open /effort' },
-  { id: 'permissions', label: 'Command permissions', detail: 'Open /permissions' },
-] as const satisfies readonly { id: SettingsKind; label: string; detail: string }[];
+  {
+    id: 'models',
+    label: 'Models',
+    detail: 'Open /models',
+    effect: 'Choose the model and provider used in this chat.',
+  },
+  {
+    id: 'mode',
+    label: 'Mode',
+    detail: 'Open /mode',
+    effect: 'Choose when Relavium can act and when it asks you for approval.',
+  },
+  {
+    id: 'effort',
+    label: 'Reasoning effort',
+    detail: 'Open /effort',
+    effect: 'Adjust how much reasoning the current model uses on its next answer.',
+  },
+  {
+    id: 'permissions',
+    label: 'Command permissions',
+    detail: 'Open /permissions',
+    effect:
+      'See which commands can run, which ask for approval and whether confinement is available.',
+  },
+] as const satisfies readonly { id: SettingsKind; label: string; detail: string; effect: string }[];
 
 interface SectionSteps {
   readonly section: SettingsSection;
@@ -229,14 +249,14 @@ export function openOperatorSettings(
       { name: 'Config file', back: list, content: pathStep },
     );
   }
-  // The reviewer model's own list (its options depend on the provider in play, so no static radio can hold them): one step, back to Models.
-  const modelsList = sectionSteps.get('models')?.list;
+  // Reviewer models use the current provider's catalog. Both specialized editors return to safeguards.
+  const safeguardsList = sectionSteps.get('safeguards')?.list;
   let pickStep: number | undefined;
-  if (modelsList !== undefined) {
+  if (safeguardsList !== undefined) {
     pickStep = specs.length;
     specs.push({
       name: 'Reviewer model',
-      back: modelsList,
+      back: safeguardsList,
       content: { kind: 'list', rows: [] },
       filter: true,
       legendKeep: ['Enter'],
@@ -245,12 +265,15 @@ export function openOperatorSettings(
   }
   const projectEntry = specs.length;
   const projectConfirm = projectEntry + 1;
-  const projectReturn = modelsList ?? 0;
+  const projectReturn = safeguardsList ?? 0;
   specs.push(
     {
       name: 'Node executable',
       back: projectReturn,
-      content: report(['Paste the absolute path to an official signed Node executable.']),
+      content: report([
+        'Choose the Node executable for this project’s confined tests.',
+        'Paste the absolute path to an official signed Node executable.',
+      ]),
       filter: true,
       textEntry: true,
       deliberateEnter: true,
@@ -339,34 +362,29 @@ export function openOperatorSettings(
     const command = qualifiedNodeTestCommand(confinement?.peek());
     return command === undefined ? undefined : `In Auto use ${command}.`;
   };
-  const rowView = (row: OperatorSetting, search = false): PopupListRow => {
+  const rowView = (row: OperatorSetting): PopupListRow => {
     const configured = configuredSetting(config(), row);
     const tail = configured === undefined ? '' : ' · saved';
     const on =
       row.kind === 'count' && row.default === undefined && configured !== undefined ? 'On · ' : '';
-    const confinementState = confinement?.peek();
+    const confinementState = row.name === 'node_test_confinement' ? confinement?.peek() : undefined;
     const awaitingNodeProfile =
       row.name === 'node_test_confinement' &&
       configured !== true &&
-      !nodeTestConfinementAvailable();
+      !canEnableNodeTestConfinement(confinementState);
     const common = {
       id: settingId(row),
       detail: `${on}${valueLabel(row, configured ?? row.default)}${tail}`,
       match: `${row.detail} ${row.name.replaceAll('_', ' ')}`,
     };
-    if (search) {
-      const section = sections.find(({ id }) => row.section === id);
-      return {
-        ...common,
-        label: `${section?.label ?? ''} / ${row.label}`,
-        enterVerb: 'go to setting',
-      };
-    }
     const resolved = activeLimit(row);
     const special = row.section === 'terminal' ? terminalHint(row) : undefined;
     const extra = [
       resolved,
       special,
+      row.table === 'reviewer' && row.name === 'mode'
+        ? 'A review sends recent messages and the command to the session’s model provider.'
+        : undefined,
       row.name === 'node_test_confinement' ? nodeTestConfinementHint() : undefined,
       row.kind === 'count'
         ? `Range: ${String(row.bounds.min)}–${String(row.bounds.max)}`
@@ -414,23 +432,38 @@ export function openOperatorSettings(
   };
 
   const modelRows = (): PopupListRow[] => {
-    const confinementState = confinement?.peek();
-    const rows: PopupListRow[] = LINKS.filter(({ id }) => settingsAvailable(request.port, id)).map(
-      ({ id, label, detail }) => ({
+    const state = confinement?.peek();
+    const confinementStatus = state?.kind === 'active' ? 'ready' : state?.kind;
+    return LINKS.filter(({ id }) => settingsAvailable(request.port, id)).map(
+      ({ id, label, detail, effect }) => ({
         id: `link:${id}`,
         label,
         detail,
         enterVerb: 'open',
         effect:
-          id === 'permissions' && confinementState !== undefined
-            ? flowLine(`Confinement is ${confinementDetail(confinementState)}.`)
-            : id === 'models' && atHome
-              ? 'Choose the model and effort for new chats.'
-              : undefined,
+          id === 'models' && atHome
+            ? 'Choose the default model and reasoning effort for new chats.'
+            : id === 'mode' && atHome
+              ? 'Choose the mode that new chats start in. It controls when Relavium asks for approval.'
+              : effect,
+        effectDetails:
+          id === 'permissions' && confinementStatus !== undefined
+            ? [`Confinement is ${confinementStatus}.`]
+            : undefined,
       }),
     );
-    // The acceptance of `auto`'s risks (ADR-0174 §3): read, and withdraw while it stands. It can never be written from here.
+  };
+
+  const safeguardRows = (): PopupListRow[] => {
+    const confinementState = confinement?.peek();
+    const rows: PopupListRow[] = [];
     if (port.autoRisks !== undefined) rows.push(autoRisksRow(port.autoRisks, [SEARCH, PATH]));
+    rows.push(
+      { id: 'confinement-heading', label: 'Confinement', section: true, enabled: false },
+      ...OPERATOR_SETTINGS.filter((row) => row.name === 'node_test_confinement').map((row) =>
+        rowView(row),
+      ),
+    );
     const project = projectConfinement?.status();
     if (project !== undefined) {
       const grantReady =
@@ -455,6 +488,8 @@ export function openOperatorSettings(
                     : 'Checking this macOS profile.',
               }
             : {}),
+        effect:
+          'Give eligible Auto tests access to a private copy of this checkout. The grant applies to this project across chats.',
         enterVerb: project.kind === 'granted' ? 'review withdrawal' : 'review access',
       });
       if (project.kind !== 'unavailable') {
@@ -465,19 +500,26 @@ export function openOperatorSettings(
             project.runtime === undefined
               ? 'Relavium’s Node'
               : flowLine(reviewedPath(project.runtime)),
+          effect:
+            'Choose the Node executable that runs confined tests in this project. Relavium checks its signature and version at launch.',
+          effectDetails:
+            project.runtime === undefined
+              ? ['Relavium’s Node is the executable that started this Relavium process.']
+              : undefined,
           enterVerb: 'choose executable',
         });
         if (project.runtime !== undefined)
           rows.push({
             id: 'project-confinement-node-default',
             label: 'Use Relavium’s Node for confined tests',
+            effect: 'Clear the project’s executable choice and use the Node that starts Relavium.',
             enterVerb: 'review',
           });
       }
     }
-    // The registry's own rows of this section (the reviewer's), after the hand-built ones.
     rows.push(
-      ...OPERATOR_SETTINGS.filter((row) => row.section === 'models').map((row) => rowView(row)),
+      { id: 'reviewer-heading', label: 'Reviewer', section: true, enabled: false },
+      ...OPERATOR_SETTINGS.filter((row) => row.table === 'reviewer').map((row) => rowView(row)),
     );
     return rows;
   };
@@ -499,7 +541,7 @@ export function openOperatorSettings(
         `Relavium ${CLI_VERSION}${CLI_VERSION === '0.0.0-dev' ? ' · source run' : ''}`,
         `${platform} ${process.arch} · Node ${process.versions.node}`,
         `Settings display: ${host.getSnapshot().placement === 'overlay' ? 'alternate screen' : 'inline'}`,
-        'Local execution · requests go to the configured provider.',
+        'Local execution · model requests go to the configured provider.',
         ...(process.argv[1] === undefined ? [] : ['Launch entry', ...pathLines(process.argv[1])]),
         'Operator config' + (port.explicit ? ' (--config)' : ''),
         ...pathLines(port.target),
@@ -530,6 +572,7 @@ export function openOperatorSettings(
     if (section === 'maintenance')
       return {
         kind: 'list',
+        initialRow,
         rows: [
           {
             id: 'restore',
@@ -542,7 +585,8 @@ export function openOperatorSettings(
                 : loaded === undefined
                   ? 'Repair the operator config first.'
                   : undefined,
-            effect: 'Remove saved values for editable settings and keep a recovery copy.',
+            effect:
+              'Preview the defaults, then clear saved editable preferences. A private copy keeps the previous file available for recovery.',
             enterVerb: 'review',
           },
           ...(port.history === undefined
@@ -553,14 +597,15 @@ export function openOperatorSettings(
                   label: 'Archive local history',
                   detail: 'This project',
                   effect:
-                    'Hide settled conversations and runs from History and Resume. You can restore them.',
+                    'Move completed conversations and runs out of History and Resume. The archive stays on disk and can be restored.',
                   enterVerb: 'review',
                 },
                 {
                   id: 'restore-history',
                   label: 'Restore archived history',
                   detail: 'This project',
-                  effect: 'Choose an archive to return to History and Resume.',
+                  effect:
+                    'Choose a local archive to bring its conversations and runs back to History and Resume.',
                   enterVerb: 'open',
                 },
               ]),
@@ -572,9 +617,52 @@ export function openOperatorSettings(
       rows:
         section === 'models'
           ? modelRows()
-          : OPERATOR_SETTINGS.filter((row) => row.section === section).map((row) => rowView(row)),
+          : section === 'safeguards'
+            ? safeguardRows()
+            : OPERATOR_SETTINGS.filter((row) => row.section === section).map((row) => rowView(row)),
       initialRow,
     };
+  };
+
+  const searchSections = new Map<string, SettingsSection>();
+
+  const paintSections = (context: PopupContext): void => {
+    searchSections.clear();
+    const rows: PopupListRow[] = [];
+    for (const { id, label, effect } of sections) {
+      const steps = sectionSteps.get(id);
+      if (steps === undefined) continue;
+      const content = sectionView(id);
+      context.setContent(
+        steps.list,
+        content,
+        [SEARCH, PATH],
+        id === 'install' && request.openDoctor !== undefined ? 'open diagnostics' : undefined,
+      );
+      if (id === 'install') {
+        rows.push({
+          id,
+          label,
+          effect,
+          match: 'about platform config path history database version diagnostics',
+          enterVerb: 'go to setting',
+        });
+        searchSections.set(id, id);
+      }
+      if (content.kind !== 'list') continue;
+      for (const row of content.rows) {
+        if (row.section === true) continue;
+        rows.push({
+          ...row,
+          label: `${label} / ${row.label}`,
+          match: [row.match, row.effect].filter((part) => part !== undefined).join(' '),
+          enterVerb: 'go to setting',
+          controls: [],
+        });
+        searchSections.set(row.id, id);
+      }
+    }
+    context.setContent(1, { kind: 'list', lead: header, rows });
   };
 
   const read = (context: PopupContext, publishedResult?: string): boolean => {
@@ -598,7 +686,7 @@ export function openOperatorSettings(
             lead: error.what,
             rows: sections
               .filter(({ id }) => homeOnlySettingsSection(id))
-              .map(({ id, label }) => ({ id, label })),
+              .map(({ id, label, effect }) => ({ id, label, effect })),
           },
           [REFRESH, PATH],
           'open',
@@ -622,54 +710,15 @@ export function openOperatorSettings(
     }
     context.setContent(
       0,
-      { kind: 'list', lead: header, rows: sections.map(({ id, label }) => ({ id, label })) },
+      {
+        kind: 'list',
+        lead: header,
+        rows: sections.map(({ id, label, effect }) => ({ id, label, effect })),
+      },
       [SEARCH, PATH],
       'open',
     );
-    context.setContent(1, {
-      kind: 'list',
-      lead: header,
-      rows: [
-        ...OPERATOR_SETTINGS.map((row) => rowView(row, true)),
-        ...modelRows()
-          .filter((row) => row.enabled !== false)
-          .map((row) => ({
-            ...row,
-            label: `Models & permissions / ${row.label}`,
-            enterVerb: 'go to setting',
-            // The withdrawal belongs to the section's own list: a search result opens its row, it does not act on it.
-            controls: (row.controls ?? []).filter(
-              (control) => control.key !== AUTO_RISKS_WITHDRAW_KEY,
-            ),
-          })),
-        ...(atHome
-          ? [
-              {
-                id: 'install',
-                label: 'This install',
-                match: 'about platform config path history database version diagnostics',
-                enterVerb: 'go to setting',
-              },
-              {
-                id: 'maintenance',
-                label: 'Maintenance',
-                match: 'restore editable preferences reset defaults recovery archive local history',
-                enterVerb: 'go to setting',
-              },
-            ]
-          : []),
-      ],
-    });
-    for (const steps of sectionSteps.values()) {
-      context.setContent(
-        steps.list,
-        sectionView(steps.section),
-        [SEARCH, PATH],
-        steps.section === 'install' && request.openDoctor !== undefined
-          ? 'open diagnostics'
-          : undefined,
-      );
-    }
+    paintSections(context);
     return true;
   };
 
@@ -901,6 +950,7 @@ export function openOperatorSettings(
   const numberBody = (row: Extract<OperatorSetting, { kind: 'count' }>, error?: string) =>
     report([
       row.label,
+      row.detail,
       `Whole number from ${String(row.bounds.min)} to ${String(row.bounds.max)}. ${timing(row)}`,
       // Only the chat limits meet a repository's own value; the command time limit is the operator's alone.
       ...(row.section === 'limits' && row.chatLimit !== undefined ? [LOW_LIMIT] : []),
@@ -1165,16 +1215,9 @@ export function openOperatorSettings(
           else commit(context, draft, reviewerModelOfRow(selected.id) ?? null);
         } else if (step === 0 && selected !== undefined) openSection(context, selected.id);
         else if (step === 1) {
-          const row = OPERATOR_SETTINGS.find((candidate) => settingId(candidate) === selected?.id);
-          if (row !== undefined) openSection(context, row.section, settingId(row));
-          else if (
-            selected?.id.startsWith('link:') === true ||
-            selected?.id.startsWith('project-confinement-') === true ||
-            selected?.id === AUTO_RISKS_ROW_ID
-          )
-            openSection(context, 'models', selected.id);
-          else if (selected?.id === 'install' || selected?.id === 'maintenance')
-            openSection(context, selected.id);
+          if (selected === undefined) return;
+          const section = searchSections.get(selected.id);
+          if (section !== undefined) openSection(context, section, selected.id);
         } else if (
           entry !== undefined &&
           draft?.row.kind === 'count' &&
@@ -1313,11 +1356,7 @@ export function openOperatorSettings(
     const { context } = opened;
     if (read(context) && confinement !== undefined && confinement.peek() === undefined) {
       const redraw = () => {
-        if (context.signal.aborted) return;
-        for (const { section, list } of sectionSteps.values()) {
-          if (section === 'models' || section === 'install')
-            context.setContent(list, sectionView(section));
-        }
+        if (!context.signal.aborted && loaded !== undefined) paintSections(context);
       };
       startPopupWork(
         request.port.workOwner,
