@@ -40,6 +40,8 @@ import { ApprovalCache, buildTurnPolicy } from '../../../chat/chat-mode.js';
 import { createNativeProcessController } from '../../../process/native-process-owner.js';
 import { HostDeniedError } from '../errors.js';
 import { createNodeFsCapability } from '../fs.js';
+import { createFsPathPolicy } from '../fs-policy.js';
+import { createNodeGitReadCapability } from '../git-read.js';
 import { createNodeProcessCapability } from '../process.js';
 import {
   claimMacosProjectDirectory,
@@ -2051,6 +2053,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                 workspace: checkout,
                 home,
                 managedMacos: owned,
+                nodeTestOptIn: process.env['RELAVIUM_MACOS_MANAGED_NODE'] === '1',
                 observeManagedCandidateRefusal: (phase, cause) => {
                   const detail =
                     cause instanceof Error
@@ -2102,6 +2105,19 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                   `Expected managed candidate, observed ${JSON.stringify(detected)}${candidateRefusal === undefined ? '' : ` in ${candidateRefusal}`}.`,
                 );
               expect(detected).toMatchObject({
+                mechanism: 'seatbelt',
+              });
+              const gitRead = createNodeGitReadCapability({
+                workspaceDir: checkout,
+                fsPolicy: createFsPathPolicy({ workspaceDir: checkout }),
+                nativeProcesses: native,
+                confinement,
+              });
+              const log = await gitRead.inspect({ op: 'log', maxCount: 1 }, signal);
+              expect(log).toMatchObject({ exitCode: 0, stderr: '' });
+              expect(log.stdout).not.toBe('');
+              expect(confinement.gitRead?.peek()).toMatchObject({
+                kind: 'active',
                 mechanism: 'seatbelt',
               });
               let preparationFailure: unknown;

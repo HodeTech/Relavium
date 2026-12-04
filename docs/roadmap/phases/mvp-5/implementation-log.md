@@ -3815,3 +3815,34 @@ reviewer evaluated-model list is empty. The 80-entry import bound includes
 at most 79 support entries to its native proof, so the reported rejection
 at the allowed total does not occur through the import entry point. A local
 native import at the exact 80-entry bound passed.
+
+### PR #104 macOS confinement follow-up
+
+The current-project readiness check now runs the same native Seatbelt profile
+as an in-process Node dispatch, using a signed private image of the selected
+runtime and synthetic data. It checks that view and scratch writes succeed,
+and that reads and writes outside the profile, protected writes, loopback
+and subprocess creation are denied. It caches successful checks by platform
+and runtime identity. Readiness never opens the project volume. Launch still
+verifies the live grant, runtime and checkout inputs independently.
+
+Typed Git uses the qualified read-only Seatbelt path with the existing
+hardened Git launcher. Status, log and the inventory used for a current-project
+copy stay bound to the live checkout. Readiness for Git is independent of the
+Node test grant. A failed policy or launch check on a supported profile refuses
+inspection and cannot release it outside confinement. The
+[command-permissions reference](../../../reference/cli/command-permissions.md#confinement-in-auto)
+describes when this applies.
+
+The already published `b1727798` head passed SonarCloud. Its workspace job
+stopped at ESLint on an unsafe matcher assignment in the Settings regression
+test. The follow-up uses typed row assertions.
+[GitHub workspace check](https://github.com/HodeTech/Relavium/actions/runs/47431627793/job/145388853000)
+
+On ARM64 build `26A434` with signed Node `22.23.1`, the production-table
+normal-checkout fixture passed the self-test, typed status, checked publication
+and grant withdrawal. The unsigned runtime fixture remained unavailable.
+Cold readiness took 825–932 ms in two isolated observations, above the
+150 ms readiness target and below the 3 s approval deadline. The managed
+checkout fixture also passed typed log inspection and in-process Node
+dispatch. Its 200 warm dispatch pairs measured 16.49 ms added p95.

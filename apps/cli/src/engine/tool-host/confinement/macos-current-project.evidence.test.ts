@@ -11,11 +11,13 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ToolApprovalDecision } from '@relavium/core';
 
 import { createNativeProcessController } from '../../../process/native-process-owner.js';
 import { createNodeFsCapability } from '../fs.js';
+import { createFsPathPolicy } from '../fs-policy.js';
+import { createNodeGitReadCapability } from '../git-read.js';
 import { preparePermissionState } from '../fs-native-metadata.js';
 import { createNodeProcessCapability } from '../process.js';
 import { createCurrentProjectConfinement } from './macos-current-project.js';
@@ -30,6 +32,37 @@ const proof = process.env['RELAVIUM_CURRENT_PROJECT_NODE'];
 const actualProject = process.env['RELAVIUM_CURRENT_PROJECT_ROOT'];
 
 describe.skipIf(!candidate)('current-project confinement', () => {
+  it('keeps an unsigned selected runtime unavailable at readiness', async () => {
+    const temporary = await realpath(await mkdtemp(join(tmpdir(), 'relavium-node-readiness-')));
+    const home = join(temporary, 'home');
+    const root = join(temporary, 'work');
+    const runtime = join(temporary, 'node');
+    const confinement = createSessionConfinement({
+      currentProject: true,
+      home,
+      workspace: root,
+      nodeTestOptIn: true,
+    });
+    try {
+      await mkdir(home, { mode: 0o700 });
+      await mkdir(join(root, '.git'), { recursive: true, mode: 0o700 });
+      await writeFile(runtime, 'unsigned runtime fixture', { mode: 0o700 });
+      await preparePermissionState();
+      const store = createCurrentProjectConfinement(home, root);
+      const observed = store.status();
+      if (observed.kind !== 'off') throw new Error('Expected an ungranted project.');
+      await store.save(observed, true, store.resolveRuntime(runtime), () => undefined);
+      await expect(confinement.detect()).resolves.toMatchObject({
+        kind: 'unavailable',
+        reason: 'node-launch-unverified',
+        currentProjectRequired: true,
+      });
+    } finally {
+      await confinement.close();
+      await rm(temporary, { recursive: true, force: true });
+    }
+  });
+
   it('reads ordinary working-tree edits, publishes checked files and observes grant withdrawal', async () => {
     const temporary = await realpath(await mkdtemp(join(tmpdir(), 'relavium-current-project-')));
     const home = join(temporary, 'home');
@@ -45,21 +78,15 @@ describe.skipIf(!candidate)('current-project confinement', () => {
       tier: 'sandboxed',
       readOnly: false,
     });
-    const confinement = createSessionConfinement(
-      {
-        currentProject: true,
-        currentProjectObservation: observation,
-        home,
-        workspace: root,
-        managedFs: () => capability,
-        nativeProcesses,
-        nodeTestOptIn: true,
-        observeManagedCandidateRefusal: (phase, cause) => {
-          console.error(phase, cause);
-        },
-      },
-      new Set(['seatbelt']),
-    );
+    const confinement = createSessionConfinement({
+      currentProject: true,
+      currentProjectObservation: observation,
+      home,
+      workspace: root,
+      managedFs: () => capability,
+      nativeProcesses,
+      nodeTestOptIn: true,
+    });
     const store = createCurrentProjectConfinement(home, root);
     const withdraw = createCurrentProjectConfinement(home, root);
     const processHost = createNodeProcessCapability({
@@ -106,10 +133,27 @@ describe.skipIf(!candidate)('current-project confinement', () => {
         proof === undefined ? undefined : store.resolveRuntime(proof),
         () => undefined,
       );
+      const readinessStarted = performance.now();
       const active = await confinement.detect();
+      const readinessMs = performance.now() - readinessStarted;
       expect(active).toMatchObject({ kind: 'active', currentProject: true });
       if (active.kind !== 'active')
         throw new Error('The current-project candidate is unavailable.');
+      const gitConfinement = confinement.gitRead;
+      if (gitConfinement === undefined) throw new Error('Typed Git confinement is unavailable.');
+      const wrapRead = vi.fn(gitConfinement.wrap);
+      const git = createNodeGitReadCapability({
+        workspaceDir: root,
+        fsPolicy: createFsPathPolicy({ workspaceDir: root }),
+        nativeProcesses,
+        confinement: { ...confinement, gitRead: { ...gitConfinement, wrap: wrapRead } },
+      });
+      expect(await git.availability?.()).toBe('ready');
+      const status = await git.inspect({ op: 'status' });
+      expect(status).toMatchObject({ exitCode: 0, stderr: '' });
+      expect(status.stdout).toContain('fixture-input.txt');
+      expect(status.stdout).not.toContain('.env');
+      expect(wrapRead.mock.calls.some(([command]) => command.args.includes('status'))).toBe(true);
       const flag =
         proof?.includes('v24.') === true
           ? '--test-isolation=none'
@@ -140,7 +184,7 @@ describe.skipIf(!candidate)('current-project confinement', () => {
       expect(cold.result.stdout).toContain('Result from a private snapshot');
       expect(warm.result.exitCode).toBe(0);
       expect(await readFile(join(root, 'fixture-result.txt'), 'utf8')).toBe('confirmed');
-      console.log(JSON.stringify({ coldMs: cold.elapsed, warmMs: warm.elapsed }));
+      console.log(JSON.stringify({ readinessMs, coldMs: cold.elapsed, warmMs: warm.elapsed }));
       let replaced = false;
       await expect(
         dispatch(async () => {

@@ -1,7 +1,8 @@
-import type { ToolHost } from '@relavium/core';
+import { ToolPreparationError, type ToolHost } from '@relavium/core';
 import type { AbortSignalLike } from '@relavium/shared';
 
 import type { ProviderResolver } from '../engine/providers.js';
+import { GitReadConfinementUnavailableError } from '../engine/tool-host/git-read.js';
 import { sanitizeInline } from '../render/sanitize.js';
 import { glyphOf, markWithWord, type StatusGlyphRole } from '../render/tui/glyphs.js';
 
@@ -113,8 +114,15 @@ export async function checkGitRead(
       'Git inspection',
       available === 'unsupported' ? 'requires Git 2.32 or newer' : 'trusted executable unavailable',
     );
-  } catch {
-    return warnCheck('git-read', 'Git inspection', 'could not check the local executable');
+  } catch (cause) {
+    return warnCheck(
+      'git-read',
+      'Git inspection',
+      cause instanceof GitReadConfinementUnavailableError ||
+        (cause instanceof ToolPreparationError && cause.reason === 'confinement_start_failed')
+        ? 'OS confinement could not be verified'
+        : 'could not check the local executable',
+    );
   }
 }
 

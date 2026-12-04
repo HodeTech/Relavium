@@ -1041,7 +1041,7 @@ The maintainer's ruling of 2026-12-03 (OD-U9-39), recorded in [ADR-0174](../../d
 | A confined run that exits non-zero | its result returns to the model with the host's trailer on every non-zero confined exit, as today: `[host: this command ran inside OS confinement (no network; writes limited to the project and a scratch folder). If it failed for that reason, tell the user.]` Nothing asks, nothing is retried and nothing is re-run unconfined |
 | A managed macOS command whose outcome cannot be verified | the journal records an ambiguous dispatch and preserves verified progress. The turn stops and waiting messages stay paused for inspection. The CLI shows the exit code and confirmed writes when it has them, with any publication or cleanup that needs verification |
 | Another confined process whose outcome cannot be verified | the journal records an ambiguous dispatch. Interactive chat returns a reason to the model, as with a stopped command. The original dispatch is never replayed |
-| `ask`, `accept-edits`, `plan`, `agent run`, workflows | confinement applies to nothing, as before |
+| Governed commands in `ask`, `accept-edits`, `plan`, `agent run`, workflows | use their ordinary command policy |
 
 The card of the escalation, the toolchain offer and the reactive offer of unit 8 §3.8 and §3.9 do not exist in `auto`; their reason codes (`escalation`, `auto_no_confinement`, `auto_unverified_toolchain`) leave the closed set with them ([below](#the-reason-row-after-unit-9)). Unit 8's `/permissions` Confinement section and its two notices that say `auto asks` change to say what is true here: `Confinement · on`, with the body `Verify commands run confined: no network, writes only inside the project.`, or, where it is not active, no notice at all because `auto` does not ask. A test that needs the network or a tool cache outside the workspace fails confined, and the model reports it. Confinement is **not counted as a protection** in the disclosure: a flag outside the verification grammar makes the command ineligible for confinement. `/permissions` keeps `Confinement · unavailable (<reason>)` where it applies, as information; it no longer says `auto asks`.
 
@@ -1061,7 +1061,18 @@ on ARM64, Darwin `27.0.0`, macOS build `26A434`, with signed Node `22.23.1`.
 Turn on **Confinement for Node tests** and grant access under **Current project confinement**.
 An eligible `node --test --experimental-test-isolation=none` call runs on a
 private project snapshot. Its checked outputs are published back to the project.
+Readiness verifies the native Node profile against private fixtures. It checks
+writes to the view and scratch, the denial of protected and outside access,
+loopback and subprocess creation. The check needs neither a project copy nor
+an attached project volume.
 Use `/permissions` or `/doctor` to see the state of the current checkout.
+
+On qualified macOS managed and current-project profiles, the typed
+`git_status` and `git_inspect` tools inspect the live checkout under a
+read-only Seatbelt policy in every interactive mode. This also covers the
+Git inventory used to prepare an eligible private snapshot. A failure to
+verify that policy or its launch stops the read. The Node test switch and
+the project grant govern Node tests.
 
 ### The hard stops
 

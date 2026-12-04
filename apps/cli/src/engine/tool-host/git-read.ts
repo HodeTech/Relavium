@@ -18,6 +18,8 @@ import {
 } from './fs-policy.js';
 import { isSensitiveReadPath } from './fs.js';
 import { containingCheckout } from './git-checkout.js';
+import type { LaunchConfinement } from './confinement/provider.js';
+import type { ConfinementState } from './confinement/state.js';
 import {
   createGitReadLauncher,
   ProcessCapabilityError,
@@ -65,6 +67,12 @@ const DIFF_FLAGS = [
 ];
 const LOG_FORMAT = '%H%x09%aI%x09%an%x09%s';
 
+export class GitReadConfinementUnavailableError extends ProcessDeniedError {
+  constructor() {
+    super('Git inspection is unavailable inside OS confinement');
+  }
+}
+
 type Launcher = ReturnType<typeof createGitReadLauncher>;
 type GitCall = (args: string[]) => ReturnType<Launcher>;
 type FileIdentity = Awaited<ReturnType<typeof identify>>;
@@ -76,6 +84,8 @@ export interface GitReadConfig extends Pick<
 > {
   readonly workspaceDir: string;
   readonly fsPolicy: FsPathPolicy;
+  /** Internal current-project inventory uses the same read-only boundary. */
+  readonly readConfinement?: LaunchConfinement | undefined;
 }
 
 function noEntry(error: unknown): boolean {
@@ -562,10 +572,22 @@ interface GitInventoryRequest {
 export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapability & {
   readonly confinementInventory: (signal?: AbortSignalLike) => Promise<readonly string[]>;
 } {
-  const launch = createGitReadLauncher(config);
-  const provider = config.confinement?.typedGitRead === 'separate' ? undefined : config.confinement;
+  const readConfinement = config.readConfinement ?? config.confinement?.gitRead;
+  const provider = readConfinement ?? config.confinement;
+  const launch = createGitReadLauncher({ ...config, confinement: provider });
+  const cannotConfine = (state: ConfinementState | undefined) =>
+    state?.kind !== 'active' &&
+    (config.readConfinement !== undefined ||
+      (readConfinement !== undefined &&
+        state?.kind === 'unavailable' &&
+        state.reason !== 'qualification-pending'));
   let version:
-    | { readonly executable: string; readonly identity: FileIdentity; readonly supported: boolean }
+    | {
+        readonly executable: string;
+        readonly identity: FileIdentity;
+        readonly supported: boolean;
+        readonly confined: boolean;
+      }
     | undefined;
   const capability = {
     availability: async (
@@ -578,7 +600,9 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
       const roots = [checkout ?? workspace, ...admittedRoots];
       const executable = await selectGit(roots);
       if (executable === undefined) return 'missing';
-      const confinement = provider?.peek();
+      const confinement = await provider?.detect(signal);
+      if (cannotConfine(confinement)) throw new GitReadConfinementUnavailableError();
+      const confined = confinement?.kind === 'active';
       if (
         confinement?.kind === 'active' &&
         ((confinement.mechanism === 'bubblewrap' &&
@@ -588,7 +612,11 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
       )
         return 'unsupported';
       const identity = await identify(executable);
-      if (version?.executable === executable && sameFile(version.identity, identity))
+      if (
+        version?.executable === executable &&
+        sameFile(version.identity, identity) &&
+        version.confined === confined
+      )
         return version.supported ? 'ready' : 'unsupported';
       const assertExecutable = async (): Promise<void> => {
         fsPolicyScopeRoots(config.fsPolicy, config.workspaceDir, 'project');
@@ -603,14 +631,14 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
         performance.now() + 2000,
         signal,
         assertExecutable,
-        confinement?.kind === 'active',
+        confined,
       );
       await assertExecutable();
       const supported =
         check.result.exitCode === 0 &&
         check.stdoutComplete &&
         gitVersionSupported(check.result.stdout);
-      version = { executable, identity, supported };
+      version = { executable, identity, supported, confined };
       return supported ? 'ready' : 'unsupported';
     },
     inspect: async (
@@ -619,6 +647,8 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
     ): Promise<GitInspectResult> => {
       throwIfAborted(signal, 'Git inspection was cancelled');
       const confinement = await provider?.detect(signal);
+      if (cannotConfine(confinement)) throw new GitReadConfinementUnavailableError();
+      const confined = confinement?.kind === 'active';
       const start = performance.now();
       throwIfAborted(signal, 'Git inspection was cancelled');
       const admittedRoots = fsPolicyScopeRoots(config.fsPolicy, config.workspaceDir, 'project');
@@ -646,7 +676,7 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
         ((confinement.mechanism === 'bubblewrap' && checkout !== workspace) ||
           (await provider?.commandAvailable?.(executable, workspace)) === false)
       )
-        throw new ProcessDeniedError('Git inspection is unavailable inside OS confinement');
+        throw new GitReadConfinementUnavailableError();
       const executableIdentity = await identify(executable);
       const profile = profileFor(checkout);
       let configuration: readonly {
@@ -706,19 +736,23 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
           start + GIT_TIMEOUT_MS,
           signal,
           assertIdentity,
-          confinement?.kind === 'active',
+          confined,
         );
         await assertIdentity();
         assertActive();
         return result;
       };
-      if (version?.executable !== executable || !sameFile(version.identity, executableIdentity)) {
+      if (
+        version?.executable !== executable ||
+        !sameFile(version.identity, executableIdentity) ||
+        version.confined !== confined
+      ) {
         const probe = await capture(['--version']);
         const supported =
           probe.result.exitCode === 0 &&
           probe.stdoutComplete &&
           gitVersionSupported(probe.result.stdout);
-        version = { executable, identity: executableIdentity, supported };
+        version = { executable, identity: executableIdentity, supported, confined };
       }
       if (!version.supported)
         throw new ProcessDeniedError('Git inspection requires Git 2.32 or newer');

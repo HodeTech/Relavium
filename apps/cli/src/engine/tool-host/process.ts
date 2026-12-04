@@ -28,7 +28,11 @@ import {
   type FsPathPolicy,
 } from './fs-policy.js';
 import { containingCheckout } from './git-checkout.js';
-import type { ConfinedLaunch, SessionConfinement } from './confinement/provider.js';
+import type {
+  ConfinedLaunch,
+  LaunchConfinement,
+  SessionConfinement,
+} from './confinement/provider.js';
 import {
   ConfinementToolchainUnavailableError,
   CurrentProjectConfinementRefusal,
@@ -546,7 +550,7 @@ interface RunChildOptions {
   readonly beforeSpawn?: (() => void) | undefined;
   readonly enterRelease?: (<T>(enter: () => T) => T) | undefined;
   readonly recheck?: () => Promise<void>;
-  readonly confinement?: SessionConfinement;
+  readonly confinement?: LaunchConfinement;
   readonly args: string[];
   readonly env: Record<string, string>;
   readonly cwd: string;
@@ -729,7 +733,9 @@ async function settleManagedCommand(
 
 /** A fixed Git profile uses the same native owner, byte limits and cancellation as a governed process. */
 export function createGitReadLauncher(
-  config: Pick<NodeProcessCapabilityConfig, 'nativeProcesses' | 'confinement'>,
+  config: Pick<NodeProcessCapabilityConfig, 'nativeProcesses'> & {
+    readonly confinement?: LaunchConfinement | undefined;
+  },
 ) {
   const nativeProcesses = config.nativeProcesses ?? createNativeProcessController();
   return (
@@ -747,6 +753,7 @@ export function createGitReadLauncher(
       return Promise.reject(new ToolPreparationError('confinement_start_failed'));
     return captureChild({
       executable,
+      canonicalExecutable: executable,
       args,
       cwd,
       env: { ...minimalBaseEnv(), ...profile },

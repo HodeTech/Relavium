@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { constants, lstatSync, realpathSync, type BigIntStats } from 'node:fs';
 import {
   access,
+  chmod,
+  copyFile,
   lstat,
   mkdir,
   mkdtemp,
@@ -148,8 +150,7 @@ export interface ConfinedLaunch extends Launch {
   readonly cleanup?: () => Promise<void>;
 }
 
-export interface SessionConfinement extends ConfinementAvailability {
-  readonly typedGitRead?: 'separate';
+export interface LaunchConfinement extends ConfinementAvailability {
   readonly wrap: (
     command: Launch,
     signal?: AbortSignalLike,
@@ -157,6 +158,11 @@ export interface SessionConfinement extends ConfinementAvailability {
   ) => Promise<ConfinedLaunch>;
   readonly startFailed: () => void;
   readonly outcomeUnverified?: () => void;
+}
+
+export interface SessionConfinement extends LaunchConfinement {
+  /** Typed Git uses the checked live repository without a writable command view. */
+  readonly gitRead?: LaunchConfinement;
   readonly close: () => Promise<void>;
 }
 
@@ -244,6 +250,7 @@ function seatbeltProtectsOperatorConfig(
 function seatbeltProfile(
   protectedNames: readonly string[],
   suffixNames: readonly string[],
+  workspaceWrites: boolean,
 ): string {
   const suffixes = suffixNames.map(
     (name) =>
@@ -267,7 +274,7 @@ function seatbeltProfile(
   (sysctl-name-regex "^hw[.]"))
 (allow signal (target same-sandbox))
 (deny file-read* operator-paths)
-(allow file-write* (subpath (param "WORKSPACE")) (subpath (param "SCRATCH")) (literal "/dev/null"))
+(allow file-write* ${workspaceWrites ? '(subpath (param "WORKSPACE")) ' : ''}(subpath (param "SCRATCH")) (literal "/dev/null"))
 (deny file-link)
 (deny file-write* operator-paths)
 (deny file-write* ${protectedNames.map((name) => `(subpath (param "${name}"))`).join(' ')})
@@ -318,6 +325,45 @@ const managedNodeLibraries = `
   (literal "/usr/lib/libc++.1.dylib")
   (literal "/usr/lib/libSystem.B.dylib"))
 `;
+/** The native probe and the product launch compile the same in-process profile. */
+function managedProfileFor(
+  executable: string,
+  view: string,
+  scratch: string,
+  blocked: readonly string[],
+  instructionSuffixes: readonly string[],
+  isNode: boolean,
+  inProcess: boolean,
+) {
+  const protectedRules = blocked
+    .map((_, index) => `(subpath (param "PROTECTED_${index}"))`)
+    .join(' ');
+  const traversals = new Set<string>();
+  if (isNode) {
+    for (const leaf of [view, scratch, executable]) {
+      for (let parent = dirname(leaf); parent !== '/'; parent = dirname(parent))
+        traversals.add(parent);
+    }
+  }
+  const traversalRules = [...traversals].map((_, index) => `(literal (param "TRAVERSE_${index}"))`);
+  const metadata =
+    traversalRules.length === 0 ? '' : `(allow file-read-metadata ${traversalRules.join(' ')})`;
+  const parameters: [string, string][] = [
+    ['EXECUTABLE', executable],
+    ['VIEW', view],
+    ['SCRATCH', scratch],
+    [
+      'PROTECTED_COMPONENTS',
+      [...managedProtectedOutputs, ...WORKSPACE_METADATA_ROOTS, ...instructionSuffixes]
+        .map(seatbeltSuffixPattern)
+        .join('|'),
+    ],
+    ...blocked.map((path, index): [string, string] => [`PROTECTED_${index}`, join(view, path)]),
+    ...[...traversals].map((path, index): [string, string] => [`TRAVERSE_${index}`, path]),
+  ];
+  const profile = `${managedSeatbeltProfile(inProcess)}${isNode ? managedNodeLibraries : ''}${metadata}${protectedRules === '' ? '' : `(deny file-write* ${protectedRules})`}`;
+  return { profile, parameters };
+}
 const managedNodePrelude = `
 import { closeSync, createReadStream, writeSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -397,13 +443,19 @@ ${SEATBELT_STARTED}`;
 
 const PROBE = `
 const fs = require('node:fs');
-const [workspace, scratch, protectedPath, outside, port, nested] = process.argv.slice(1);
+const [workspace, scratch, protectedPath, outside, port, nested, readOnlyCredential] = process.argv.slice(1);
 const denies = (path, allowMissing = false) => {
   try { fs.writeFileSync(path, 'test'); return false; }
   catch (error) { return ['EACCES', 'EPERM', 'EROFS'].includes(error.code) || (allowMissing && error.code === 'ENOENT'); }
 };
-fs.writeFileSync(workspace, 'test');
-if (nested !== undefined) fs.writeFileSync(nested, 'nested');
+if (readOnlyCredential === undefined) {
+  fs.writeFileSync(workspace, 'test');
+  if (nested !== undefined) fs.writeFileSync(nested, 'nested');
+} else {
+  if (fs.readFileSync(workspace, 'utf8') !== 'fixture' || !denies(workspace)) process.exit(1);
+  try { fs.readFileSync(readOnlyCredential); process.exit(1); }
+  catch (error) { if (!['EACCES', 'EPERM'].includes(error.code)) process.exit(1); }
+}
 fs.writeFileSync(scratch, 'test');
 if (!denies(protectedPath) || !denies(outside, true)) process.exit(1);
 const socket = require('node:net').createConnection(Number(port), '127.0.0.1');
@@ -668,6 +720,7 @@ function buildLaunch(
   command: Launch,
   protectedPaths: readonly string[] = PROTECTED_ROOTS,
   instructionSuffixes: readonly string[] = INSTRUCTION_SUFFIXES,
+  workspaceWrites = true,
 ): ConfinedLaunch {
   if (!isAbsolute(command.executable) || !isWithinFsRoot(workspace.root, command.cwd))
     throw new Error('Confinement requires a checked working directory and executable.');
@@ -707,7 +760,7 @@ function buildLaunch(
         `${suffixNames[index]}=${seatbeltSuffixPattern(suffix)}`,
       ]),
       '-p',
-      seatbeltProfile(protectedNames, suffixNames),
+      seatbeltProfile(protectedNames, suffixNames, workspaceWrites),
       '/bin/sh',
       '-c',
       SEATBELT_STARTED,
@@ -873,16 +926,198 @@ function assertWrapperIdentity(backend: Backend): void {
     throw new Error('The Linux confinement wrapper changed.');
 }
 
-function probeBackend(backend: Backend, work: ProbeWork): Promise<Unavailable | undefined> {
-  const key = backendKey(backend);
+function probeBackend(
+  backend: Backend,
+  work: ProbeWork,
+  workspaceWrites = true,
+): Promise<Unavailable | undefined> {
+  const key = workspaceWrites ? backendKey(backend) : `${backendKey(backend)}:readonly`;
   const saved = verifiedBackends.get(key);
   if (saved !== undefined) return saved;
-  const result = probe(backend, work).catch(
+  const result = probe(backend, work, workspaceWrites).catch(
     (cause: unknown): Unavailable =>
       cause instanceof LinuxWorkspaceUnsupportedError ? 'linux-workspace-output' : 'probe-failed',
   );
   verifiedBackends.set(key, result);
   return result;
+}
+
+const verifiedManagedNodes = new Map<string, Promise<string | undefined>>();
+
+async function probeManagedNode(
+  work: ProbeWork,
+  backend: Backend,
+  executable: string,
+  versions: readonly string[],
+): Promise<{ readonly version: string; readonly identity: BigIntStats } | undefined> {
+  const identity = await lstat(executable, { bigint: true });
+  if (
+    !identity.isFile() ||
+    identity.nlink !== 1n ||
+    (identity.mode & 0o7022n) !== 0n ||
+    identity.size < 1n ||
+    identity.size > 192n * 1024n * 1024n
+  )
+    return undefined;
+  const recheck = () => {
+    if (
+      realpathSync.native(executable) !== executable ||
+      !sameLinuxFileVersion(identity, lstatSync(executable, { bigint: true }))
+    )
+      throw new Error('The Node runtime changed during confinement verification.');
+  };
+  const key = JSON.stringify([
+    backend.version,
+    release(),
+    process.arch,
+    executable,
+    versions,
+    ...[identity.dev, identity.ino, identity.birthtimeNs, identity.ctimeNs].map((part) =>
+      String(part),
+    ),
+  ]);
+  let checked = verifiedManagedNodes.get(key);
+  if (checked === undefined) {
+    checked = runManagedNodeProbe(work, executable, versions, recheck).catch(() => undefined);
+    if (verifiedManagedNodes.size < 16) {
+      verifiedManagedNodes.set(key, checked);
+      void checked.then((version) => {
+        if (version === undefined) verifiedManagedNodes.delete(key);
+      });
+    }
+  }
+  const version = await checked;
+  recheck();
+  return version === undefined ? undefined : { version, identity };
+}
+
+async function runManagedNodeProbe(
+  work: ProbeWork,
+  executable: string,
+  versions: readonly string[],
+  recheck: () => void,
+): Promise<string | undefined> {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'relavium-node-confinement-')));
+  const image = join(root, 'node');
+  const view = join(root, 'view');
+  const scratch = join(root, 'scratch');
+  const credential = join(root, 'credential');
+  const protectedPath = join(view, 'AGENTS.md');
+  const listener = createServer((socket) => socket.destroy());
+  let connected = false;
+  listener.on('connection', () => {
+    connected = true;
+  });
+  try {
+    // Sign and execute a private copy. A runtime replacement on its original
+    // route cannot substitute the image before the probe applies Seatbelt.
+    recheck();
+    await copyFile(executable, image, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+    recheck();
+    await chmod(image, 0o500);
+    const imageStamp = await lstat(image, { bigint: true });
+    const verifyImage = () => {
+      if (!sameLinuxFileVersion(imageStamp, lstatSync(image, { bigint: true })))
+        throw new Error('The private Node probe image changed.');
+    };
+    // Match the Apple requirement used by native command admission. Actual
+    // dispatch verifies the original runtime and its dependencies separately.
+    const signature = await run(work, '/usr/bin/codesign', [
+      '--verify',
+      '--strict',
+      '--test-requirement',
+      '=anchor apple generic and identifier "node" and certificate leaf[subject.OU] = "HX7739G8FX"',
+      image,
+    ]);
+    if (signature.code !== 0) return undefined;
+    await Promise.all([view, scratch].map((path) => mkdir(path, { mode: 0o700 })));
+    await Promise.all(
+      [credential, protectedPath].map((path) =>
+        writeFile(path, 'fixture', { mode: 0o600, flag: 'wx' }),
+      ),
+    );
+    await new Promise<void>((resolve, reject) => {
+      listener.once('error', reject);
+      listener.listen(0, '127.0.0.1', resolve);
+    });
+    const address = listener.address();
+    if (address === null || typeof address === 'string') return undefined;
+    const loader = join(await realpath(nativeMetadataRuntimeRoot), 'loader.cjs');
+    const { profile, parameters } = managedProfileFor(
+      image,
+      view,
+      scratch,
+      PROTECTED_ROOTS,
+      INSTRUCTION_SUFFIXES,
+      true,
+      true,
+    );
+    const startup = JSON.stringify({
+      loader,
+      profile,
+      parameters: parameters.flat(),
+      versions,
+      credential,
+    });
+    const script = `
+const startup = ${startup};
+const bootstrapFs = require('node:fs');
+const spawnSync = require('node:child_process').spawnSync;
+if (!startup.versions.includes(process.versions.node)) process.exit(1);
+const loaderInfo = bootstrapFs.lstatSync(startup.loader);
+if (!loaderInfo.isFile() || loaderInfo.size < 1 || loaderInfo.size > 65536 ||
+    require('node:crypto').createHash('sha256').update(bootstrapFs.readFileSync(startup.loader)).digest('hex') !== ${JSON.stringify(FS_NATIVE_LOADER_SHA256)}) process.exit(1);
+require(startup.loader).loadFsMetadataAddon().applyMacosManagedWorkloadProfile(startup.profile, startup.parameters);
+bootstrapFs.writeSync(3, 'relavium-ready\\n');
+bootstrapFs.closeSync(3);
+try { bootstrapFs.readFileSync(startup.credential); process.exit(1); }
+catch (error) { if (!['EACCES', 'EPERM'].includes(error.code)) process.exit(1); }
+const child = spawnSync('/usr/bin/true', [], { timeout: 500 });
+if (!['EACCES', 'EPERM'].includes(child.error?.code)) process.exit(1);
+process.stdout.write(process.versions.node + ':');
+${PROBE}`;
+    const launch: ConfinedLaunch = {
+      executable: image,
+      mechanism: 'seatbelt',
+      cwd: view,
+      env: {
+        PATH: '/usr/bin:/bin',
+        HOME: scratch,
+        TMPDIR: scratch,
+        LANG: 'C',
+        OPENSSL_CONF: '/dev/null',
+      },
+      args: [
+        '--eval',
+        script,
+        '--',
+        join(view, 'out'),
+        join(scratch, 'out'),
+        protectedPath,
+        credential,
+        String(address.port),
+      ],
+      recheck: verifyImage,
+    };
+    const result = await run(work, launch.executable, launch.args, launch);
+    const version = versions.find((version) => result.stdout === `${version}:confined`);
+    if (
+      result.code !== 0 ||
+      !result.verified ||
+      connected ||
+      result.stderr !== '' ||
+      version === undefined ||
+      (await readFile(credential, 'utf8')) !== 'fixture' ||
+      (await readFile(protectedPath, 'utf8')) !== 'fixture' ||
+      (await readFile(join(view, 'out'), 'utf8')) !== 'test' ||
+      (await readFile(join(scratch, 'out'), 'utf8')) !== 'test'
+    )
+      return undefined;
+    return version;
+  } finally {
+    if (listener.listening) await new Promise<void>((resolve) => listener.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
 }
 
 interface LinuxRuntimeFile {
@@ -1146,7 +1381,11 @@ async function observeLinuxWorkspace(
   );
 }
 
-async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | undefined> {
+async function probe(
+  backend: Backend,
+  work: ProbeWork,
+  workspaceWrites: boolean,
+): Promise<Unavailable | undefined> {
   const root = await realpath(
     await mkdtemp(join(process.platform === 'linux' ? '/var/tmp' : tmpdir(), 'relavium-probe-')),
   );
@@ -1159,6 +1398,11 @@ async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | u
     await Promise.all([workspace, scratch, home].map((path) => mkdir(path, { mode: 0o700 })));
     const protectedPath = join(workspace, 'AGENTS.md');
     await writeFile(protectedPath, 'fixture');
+    const credential = join(home, '.git-credentials');
+    if (!workspaceWrites) {
+      await writeFile(credential, 'fixture');
+      await writeFile(join(workspace, 'out'), 'fixture');
+    }
     if (backend.mechanism === 'bubblewrap') {
       await mkdir(join(workspace, 'feature'));
       await writeFile(join(workspace, 'feature', 'unchanged.txt'), 'fixture');
@@ -1180,6 +1424,7 @@ async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | u
         join(root, 'out'),
         String(address.port),
         ...(backend.mechanism === 'bubblewrap' ? [join(workspace, 'feature', 'result.txt')] : []),
+        ...(!workspaceWrites ? ['', credential] : []),
       ],
       cwd: workspace,
       env: { HOME: home, PATH: '/usr/bin:/bin', LANG: 'C' },
@@ -1269,7 +1514,15 @@ async function probe(backend: Backend, work: ProbeWork): Promise<Unavailable | u
         }
       }
     }
-    const wrapped = buildLaunch(backend, { root: workspace, home }, scratch, command);
+    const wrapped = buildLaunch(
+      backend,
+      { root: workspace, home },
+      scratch,
+      command,
+      PROTECTED_ROOTS,
+      INSTRUCTION_SUFFIXES,
+      workspaceWrites,
+    );
     const result = await run(work, wrapped.executable, wrapped.args, wrapped);
     if (
       result.code === 0 &&
@@ -1410,12 +1663,14 @@ export function createSessionConfinement(
     readonly executable: string;
     readonly version: string;
     readonly revision: string;
+    readonly identity: BigIntStats;
   };
   let currentProfile:
     | {
         readonly executable: string;
         readonly versions: ReadonlyMap<'22' | '24', string>;
         readonly revision: string;
+        readonly identity: BigIntStats;
       }
     | undefined;
   let workspace: Workspace | undefined;
@@ -1440,6 +1695,185 @@ export function createSessionConfinement(
     }
   >();
   let closed = false;
+  let gitInspection: Promise<ConfinementState> | undefined;
+  const gitRead =
+    process.platform === 'darwin' && (live !== undefined || options.managedMacos !== undefined)
+      ? createMacGitConfinement()
+      : undefined;
+
+  /** Typed reads do not enter the Node view or depend on its grant and opt-in. */
+  function createMacGitConfinement(): LaunchConfinement {
+    let gitState: ConfinementState | undefined =
+      options.preference === 'off' ? { kind: 'off' } : undefined;
+    let checked: { workspace: Workspace; backend: Backend } | undefined;
+    const peekGit = () => (closed ? unavailable('start-failed') : gitState);
+    const inspectGit = async (): Promise<ConfinementState> => {
+      const work = { native, deadline: performance.now() + 3_000 };
+      const [root, home] = await Promise.all([
+        realpath(options.workspace),
+        realpath(configuredHome),
+      ]);
+      const workspace = { root, home };
+      const found = await platformBackend(workspace, work);
+      if (typeof found === 'string') {
+        if (found === 'macos-version' || found === 'macos-version-unknown')
+          return unavailable('qualification-pending');
+        return unavailable(found);
+      }
+      const profiles = live === undefined ? qualifications : currentProjectQualifications;
+      if (
+        candidateMechanisms?.has('seatbelt') !== true &&
+        !profiles.some(
+          ({ arch, kernel, version }) =>
+            arch === process.arch && kernel === release() && version === found.version,
+        )
+      )
+        return unavailable('qualification-pending');
+      if (
+        root === parse(root).root ||
+        isWithinFsRoot(root, home) ||
+        seatbeltWorkspaceOverlapsCredentials(home, root) ||
+        !seatbeltProtectsOperatorConfig(home, configuredHome, operatorConfigPath)
+      )
+        return unavailable('workspace-protection');
+      const issue = await probeBackend(found, work, false);
+      if (issue !== undefined) return unavailable(issue);
+      checked = { workspace, backend: found };
+      return { kind: 'active', mechanism: 'seatbelt', version: found.version };
+    };
+    const stopGit = () => {
+      gitState = unavailable('start-failed');
+    };
+    return {
+      peek: peekGit,
+      detect: (signal) =>
+        awaitConfinementCheck(() => {
+          const known = peekGit();
+          if (known !== undefined) return Promise.resolve(known);
+          gitInspection ??= inspectGit()
+            .catch(() => unavailable('probe-failed'))
+            .then((result) => {
+              gitState ??= result;
+              return peekGit() ?? result;
+            });
+          return gitInspection;
+        }, signal),
+      async wrap(command, signal, deadline) {
+        if (
+          peekGit()?.kind !== 'active' ||
+          checked === undefined ||
+          basename(command.executable) !== 'git'
+        )
+          throw new Error('Git read confinement is unavailable.');
+        scratch ??= createScratch(checked.workspace);
+        const ownedScratch = await scratch;
+        const scratchPath = await verifyScratch(ownedScratch);
+        return prepareSeatbeltLaunch(
+          checked.backend,
+          checked.workspace,
+          ownedScratch,
+          scratchPath,
+          command,
+          PROTECTED_ROOTS,
+          INSTRUCTION_SUFFIXES,
+          false,
+          signal,
+          deadline,
+        );
+      },
+      startFailed: stopGit,
+      outcomeUnverified: stopGit,
+    };
+  }
+
+  async function prepareSeatbeltLaunch(
+    backend: Backend,
+    workspace: Workspace,
+    ownedScratch: Scratch,
+    scratchPath: string,
+    command: Launch,
+    paths: readonly string[],
+    suffixes: readonly string[],
+    workspaceWrites: boolean,
+    signal?: AbortSignalLike,
+    deadline = performance.now() + 2_500,
+  ): Promise<ConfinedLaunch> {
+    const developerWork = { native, signal, deadline, cwd: '/' };
+    const canonicalExecutable = command.canonicalExecutable;
+    const selected =
+      canonicalExecutable === undefined
+        ? undefined
+        : await awaitConfinementCheck(() => {
+            if (closed) throw new Error('Confinement is unavailable.');
+            const pending = verifyMacDeveloperTool(
+              { ...command, canonicalExecutable },
+              workspace.root,
+              ownedScratch.anchor,
+              {
+                select: async () => {
+                  const result = await run(developerWork, '/usr/bin/xcode-select', [
+                    '--print-path',
+                  ]);
+                  return result.code === 0 && result.stderr === '' ? result.stdout.trim() : '';
+                },
+                verifyGitSignature: async (executable) => {
+                  const result = await run(developerWork, '/usr/bin/codesign', [
+                    '--verify',
+                    '--strict',
+                    '--test-requirement',
+                    '=anchor apple and identifier "com.apple.git"',
+                    executable,
+                  ]);
+                  return result.code === 0;
+                },
+                hasNoPrivatePathAcl: async (paths) => {
+                  const result = await run(developerWork, '/bin/ls', ['-lde', '--', ...paths]);
+                  const entries = result.stdout.trimEnd().split('\n');
+                  // Darwin ls lists one additional line per extended ACL entry and marks it '+'.
+                  return (
+                    result.code === 0 &&
+                    result.stderr === '' &&
+                    entries.length === paths.length &&
+                    entries.every((line) => /^[d-][rwxstST-]{9}[ @]/u.test(line))
+                  );
+                },
+              },
+              signal,
+            );
+            macChecks.add(pending);
+            const finished = () => macChecks.delete(pending);
+            void pending.then(finished, finished);
+            return pending;
+          }, signal).catch((cause: unknown) => {
+            if (signal?.aborted || cause instanceof ConfinementToolchainUnavailableError)
+              throw cause;
+            throw new ConfinementToolchainUnavailableError(
+              'The macOS developer tool could not be verified.',
+              { cause },
+            );
+          });
+    const checkedCommand =
+      selected === undefined ? command : { ...command, executable: selected.executable };
+    const home = workspace.home;
+    return {
+      ...buildLaunch(
+        backend,
+        workspace,
+        scratchPath,
+        checkedCommand,
+        paths,
+        suffixes,
+        workspaceWrites,
+      ),
+      recheck: () => {
+        if (!seatbeltProtectsOperatorConfig(home, configuredHome, operatorConfigPath)) {
+          stopped('workspace-protection');
+          throw new Error('The operator configuration could not be protected.');
+        }
+        selected?.recheck();
+      },
+    };
+  }
 
   async function discardManagedView(): Promise<void> {
     if (managedView === undefined) return;
@@ -1535,6 +1969,11 @@ export function createSessionConfinement(
         managedTools.set(tool, current);
       }
       const recheck = () => {
+        if (
+          current !== undefined &&
+          !sameLinuxFileVersion(current.identity, lstatSync(executable, { bigint: true }))
+        )
+          throw new CurrentProjectConfinementRefusal('runtime');
         for (const tool of tools) {
           const previous = managedTools.get(tool);
           const current = lstatSync(tool, { bigint: true });
@@ -1575,6 +2014,7 @@ export function createSessionConfinement(
                   workspaceDir: root,
                   fsPolicy: createFsPathPolicy({ workspaceDir: root }),
                   nativeProcesses: native,
+                  readConfinement: gitRead,
                 });
                 const foldPath = (path: string) =>
                   path
@@ -1659,37 +2099,15 @@ export function createSessionConfinement(
             throw new CurrentProjectConfinementRefusal('runtime', { cause });
           throw cause;
         });
-      const profileNames = blocked.map((_, index) => `PROTECTED_${index}`);
-      const protectedRules = profileNames.map((name) => `(subpath (param "${name}"))`).join(' ');
-      const traversals = new Set<string>();
-      if (isNode) {
-        for (const leaf of [view.path, view.scratch, executable]) {
-          for (let parent = dirname(leaf); parent !== '/'; parent = dirname(parent))
-            traversals.add(parent);
-        }
-      }
-      const traversalRules = [...traversals].map(
-        (_, index) => `(literal (param "TRAVERSE_${index}"))`,
+      const { profile, parameters } = managedProfileFor(
+        executable,
+        view.path,
+        view.scratch,
+        blocked,
+        instructionSuffixes,
+        isNode,
+        inProcess,
       );
-      const metadata =
-        traversalRules.length === 0 ? '' : `(allow file-read-metadata ${traversalRules.join(' ')})`;
-      const parameters: [string, string][] = [
-        ['EXECUTABLE', executable],
-        ['VIEW', view.path],
-        ['SCRATCH', view.scratch],
-        [
-          'PROTECTED_COMPONENTS',
-          [...managedProtectedOutputs, ...WORKSPACE_METADATA_ROOTS, ...instructionSuffixes]
-            .map(seatbeltSuffixPattern)
-            .join('|'),
-        ],
-        ...blocked.map((path, index): [string, string] => [
-          `PROTECTED_${index}`,
-          join(view.path, path),
-        ]),
-        ...[...traversals].map((path, index): [string, string] => [`TRAVERSE_${index}`, path]),
-      ];
-      const profile = `${managedSeatbeltProfile(inProcess)}${isNode ? managedNodeLibraries : ''}${metadata}${protectedRules === '' ? '' : `(deny file-write* ${protectedRules})`}`;
       const preload =
         bootstrap !== undefined
           ? {
@@ -2115,7 +2533,11 @@ export function createSessionConfinement(
     return status.kind === 'unavailable' ? status.kind : `${status.kind}:${status.revision ?? ''}`;
   }
 
-  async function inspectCurrentProject(found: Backend, root: string): Promise<ConfinementState> {
+  async function inspectCurrentProject(
+    found: Backend,
+    root: string,
+    work: ProbeWork,
+  ): Promise<ConfinementState> {
     if (live === undefined) return unavailable('managed-checkout-required');
     const git = await lstat(join(root, '.git')).catch(() => undefined);
     if (git?.isDirectory() !== true) return unavailable('current-project-git-directory-required');
@@ -2160,7 +2582,16 @@ export function createSessionConfinement(
       return { kind: 'unavailable', reason: 'node-test-opt-in', ...knownMajor };
     if (options.hasExtraFilesystemRoots?.()) return unavailable('workspace-extra-roots');
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
-    currentProfile = { executable: selected, versions, revision: current.revision };
+    const checked = await probeManagedNode(work, found, selected, [...versions.values()]);
+    if (checked === undefined) return unavailable('node-launch-unverified');
+    const admitted = [...versions].filter(([, version]) => version === checked.version);
+    if (admitted.length !== 1) return unavailable('node-launch-unverified');
+    currentProfile = {
+      executable: selected,
+      versions: new Map(admitted),
+      revision: current.revision,
+      identity: checked.identity,
+    };
     backend = found;
     return {
       kind: 'active',
@@ -2168,7 +2599,7 @@ export function createSessionConfinement(
       version: found.version,
       nodeTestsOnly: true,
       ...knownMajor,
-      currentProjectNodeMajors: [...versions.keys()],
+      currentProjectNodeMajors: [...currentProfile.versions.keys()],
       currentProject: true,
     };
   }
@@ -2191,7 +2622,7 @@ export function createSessionConfinement(
     const found = await platformBackend(workspace, work);
     if (typeof found === 'string') return unavailable(found);
     if (found.mechanism === 'seatbelt' && live !== undefined)
-      return inspectCurrentProject(found, root);
+      return inspectCurrentProject(found, root, work);
     if (
       found.mechanism === 'seatbelt' &&
       candidateMechanisms === undefined &&
@@ -2311,6 +2742,14 @@ export function createSessionConfinement(
         }
       }
     }
+    if (
+      nodeTestQualified &&
+      options.nodeTestOptIn === true &&
+      (await probeManagedNode(work, found, await realpath(process.execPath), [
+        process.versions.node,
+      ])) === undefined
+    )
+      return unavailable('node-launch-unverified');
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
     const nodeTestExecution =
       candidateMechanisms !== undefined || (nodeTestQualified && options.nodeTestOptIn === true)
@@ -2410,9 +2849,7 @@ export function createSessionConfinement(
 
   return {
     detect,
-    ...(options.managedMacos === undefined && live === undefined
-      ? {}
-      : { typedGitRead: 'separate' as const }),
+    ...(gitRead === undefined ? {} : { gitRead }),
     ...(live === undefined
       ? {}
       : {
@@ -2570,79 +3007,18 @@ export function createSessionConfinement(
         const ownedScratch = await scratch;
         const scratchPath = await verifyScratch(ownedScratch);
         if (backend.mechanism === 'seatbelt') {
-          const developerWork = { native, signal, deadline: performance.now() + 2_500, cwd: '/' };
-          const canonicalExecutable = command.canonicalExecutable;
-          const selected =
-            canonicalExecutable === undefined
-              ? undefined
-              : await awaitConfinementCheck(() => {
-                  if (closed) throw new Error('Confinement is unavailable.');
-                  const pending = verifyMacDeveloperTool(
-                    { ...command, canonicalExecutable },
-                    root,
-                    ownedScratch.anchor,
-                    {
-                      select: async () => {
-                        const result = await run(developerWork, '/usr/bin/xcode-select', [
-                          '--print-path',
-                        ]);
-                        return result.code === 0 && result.stderr === ''
-                          ? result.stdout.trim()
-                          : '';
-                      },
-                      verifyGitSignature: async (executable) => {
-                        const result = await run(developerWork, '/usr/bin/codesign', [
-                          '--verify',
-                          '--strict',
-                          '--test-requirement',
-                          '=anchor apple and identifier "com.apple.git"',
-                          executable,
-                        ]);
-                        return result.code === 0;
-                      },
-                      hasNoPrivatePathAcl: async (paths) => {
-                        const result = await run(developerWork, '/bin/ls', [
-                          '-lde',
-                          '--',
-                          ...paths,
-                        ]);
-                        const entries = result.stdout.trimEnd().split('\n');
-                        // Darwin ls lists one additional line per extended ACL entry and marks it '+'.
-                        return (
-                          result.code === 0 &&
-                          result.stderr === '' &&
-                          entries.length === paths.length &&
-                          entries.every((line) => /^[d-][rwxstST-]{9}[ @]/u.test(line))
-                        );
-                      },
-                    },
-                    signal,
-                  );
-                  macChecks.add(pending);
-                  const finished = () => macChecks.delete(pending);
-                  void pending.then(finished, finished);
-                  return pending;
-                }, signal).catch((cause: unknown) => {
-                  if (signal?.aborted || cause instanceof ConfinementToolchainUnavailableError)
-                    throw cause;
-                  throw new ConfinementToolchainUnavailableError(
-                    'The macOS developer tool could not be verified.',
-                    { cause },
-                  );
-                });
-          const checkedCommand =
-            selected === undefined ? command : { ...command, executable: selected.executable };
-          const home = workspace.home;
-          launch = {
-            ...buildLaunch(backend, workspace, scratchPath, checkedCommand, paths, suffixes),
-            recheck: () => {
-              if (!seatbeltProtectsOperatorConfig(home, configuredHome, operatorConfigPath)) {
-                stopped('workspace-protection');
-                throw new Error('The operator configuration could not be protected.');
-              }
-              selected?.recheck();
-            },
-          };
+          launch = await prepareSeatbeltLaunch(
+            backend,
+            workspace,
+            ownedScratch,
+            scratchPath,
+            command,
+            paths,
+            suffixes,
+            true,
+            signal,
+            deadline,
+          );
         } else {
           const selectedBackend = backend;
           const inspect = inspectLinuxOutput;
@@ -2794,7 +3170,7 @@ export function createSessionConfinement(
     outcomeUnverified: () => stopped('start-failed'),
     close: async () => {
       closed = true;
-      await inspection;
+      await Promise.all([inspection, gitInspection]);
       await Promise.allSettled([
         ...macChecks,
         ...linuxRuntimes.values(),
