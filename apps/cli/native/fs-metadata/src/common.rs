@@ -901,6 +901,7 @@ mod producer_tests {
             parent_snapshot,
             target: "target".into(),
             private: false,
+            executable: false,
         };
         let cancelled = AtomicBool::new(false);
         let stage = stage_new(
@@ -927,6 +928,7 @@ mod producer_tests {
             parent_snapshot,
             target: "cancelled".into(),
             private: false,
+            executable: false,
         };
         let staged = stage_new(
             prepared,
@@ -1052,6 +1054,7 @@ pub struct PreparedNew {
     parent_snapshot: <CurrentProfile as Profile>::ParentSnapshot,
     target: std::ffi::OsString,
     private: bool,
+    executable: bool,
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -1172,6 +1175,7 @@ mod macos_publication_tests {
                         parent_snapshot,
                         target: "target".into(),
                         private: false,
+                        executable: false,
                     },
                     &home,
                     bytes,
@@ -1596,6 +1600,15 @@ fn stage_new(
                 )
             )?
         };
+        #[cfg(unix)]
+        if prepared.executable {
+            use std::os::unix::fs::PermissionsExt;
+            let metadata = payload.metadata().map_err(|_| NativeFailure::Unsupported)?;
+            let mode = (metadata.permissions().mode() & 0o777) | 0o100;
+            payload
+                .set_permissions(std::fs::Permissions::from_mode(mode))
+                .map_err(|_| NativeFailure::Unsupported)?;
+        }
         #[cfg(test)]
         if crate::test_hooks::fail("diagnostic-unwrapped-primary") {
             return Err(NativeFailure::Changed);
@@ -1883,6 +1896,7 @@ pub struct PrepareNewTask {
     mask: Option<u32>,
     expected_parent: Option<(u64, u64)>,
     expected_skill_parent: Option<PublishedIdentity>,
+    executable: bool,
 }
 impl Task for PrepareNewTask {
     type Output = SharedNew;
@@ -1921,6 +1935,7 @@ impl Task for PrepareNewTask {
             parent_snapshot,
             target,
             private: self.expected_parent.is_some(),
+            executable: self.executable,
         }))))
     }
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -1935,6 +1950,7 @@ pub fn prepare_new_metadata(path: String, mask: Option<u32>) -> AsyncTask<Prepar
         mask,
         expected_parent: None,
         expected_skill_parent: None,
+        executable: false,
     })
 }
 
@@ -1943,12 +1959,14 @@ pub fn prepare_skill_new_metadata(
     path: String,
     mask: Option<u32>,
     parent: PublishedIdentity,
+    executable: bool,
 ) -> AsyncTask<PrepareNewTask> {
     AsyncTask::new(PrepareNewTask {
         path: PathBuf::from(path),
         mask,
         expected_parent: None,
         expected_skill_parent: Some(parent),
+        executable,
     })
 }
 
@@ -2056,6 +2074,7 @@ pub fn prepare_private_new_metadata(
         mask,
         expected_parent: Some(expected_parent),
         expected_skill_parent: None,
+        executable: false,
     }))
 }
 
@@ -2632,6 +2651,7 @@ mod producer_crash_tests {
                 parent_snapshot,
                 target: "target".into(),
                 private: false,
+                executable: false,
             };
             crate::test_hooks::checkpoint("child-stage-new");
             let result = stage_new(
@@ -2950,6 +2970,7 @@ mod template_cleanup_tests {
             parent_snapshot,
             target: "target".into(),
             private: false,
+            executable: false,
         }
     }
 

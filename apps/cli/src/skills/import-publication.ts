@@ -32,16 +32,24 @@ import {
   normalizeNodeFsIdentity,
   SKILL_IMPORT_STAGE_PREFIX,
 } from '../engine/tool-host/fs-stage-inventory.js';
+import {
+  inspectInstructionPath,
+  inspectProjectJail,
+  readCheckedInstruction,
+} from '../permissions/instruction-file-state.js';
+import type { WorkRoot } from '../config/work-root.js';
 import { createNativeProcessController } from '../process/native-process-owner.js';
 import {
   checkedImportDirectory,
   isSkillImportManifest,
+  prepareSkillImportReview,
   readSkillImportDestination,
   readSkillImportSource,
   sameImportIdentity,
   skillImportPathKey,
   skillImportParents,
   SkillImportError,
+  type SkillImportCandidate,
   type SkillImportDestination,
   type SkillImportEntry,
   type SkillImportOutcome,
@@ -102,6 +110,38 @@ function setExecutable(path: string, witness: NativeStructuralObject): BigIntSta
   } finally {
     closeSync(fd);
   }
+}
+
+/** Recover only native-owned, provably abandoned staging before binding an exact review. */
+export async function reviewSkillImport(
+  work: WorkRoot,
+  home: string,
+  candidate: SkillImportCandidate,
+  signal: AbortSignal,
+): Promise<SkillImportReview> {
+  signal.throwIfAborted();
+  try {
+    return prepareSkillImportReview(work, home, candidate);
+  } catch (cause) {
+    if (!(cause instanceof SkillImportError) || cause.code !== 'pending_stage') throw cause;
+    const adapter = await loadNativeMetadataWriteAdapter().catch(() => {
+      throw cause;
+    });
+    const cancellation = adapter.createWriteCancellation();
+    const cancel = () => adapter.cancelWrite(cancellation);
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+      signal.throwIfAborted();
+      await adapter.recoverMetadataStaging(realpathSync.native(home), cancellation);
+    } catch {
+      signal.throwIfAborted();
+      throw cause;
+    } finally {
+      signal.removeEventListener('abort', cancel);
+    }
+  }
+  signal.throwIfAborted();
+  return prepareSkillImportReview(work, home, candidate);
 }
 
 export async function publishSkillImport(
@@ -405,9 +445,10 @@ class ImportPublication {
     this.checkChain(parent.path);
     const inPlace = this.plan.existingDestination !== undefined;
     const prepared = inPlace
-      ? await this.prepareInPlaceFile(path, parent)
+      ? await this.prepareInPlaceFile(path, parent, entry.executable)
       : await this.adapter.prepareNewMetadata(path, this.#mask);
     const nonce = manifest?.nonce ?? randomUUID().replaceAll('-', '');
+    let published = false;
     try {
       const witness = await runNativeStage({
         adapter: this.adapter,
@@ -426,6 +467,8 @@ class ImportPublication {
         ...(manifest === undefined ? {} : { publish: manifest.publish }),
         signal: this.signal,
       });
+      published = true;
+      if (inPlace && manifest === undefined) this.#retainedCompanions = true;
       let stat = lstatSync(path, { bigint: true });
       if (
         !stat.isFile() ||
@@ -436,25 +479,58 @@ class ImportPublication {
       )
         throw new SkillImportError('unconfirmed');
       let created = { path, parent, expected: objectVersion(stat), directory: false };
-      if (inPlace) {
-        if (manifest === undefined) this.#retainedCompanions = true;
-      } else this.#created.push(created);
-      if (entry.executable && process.platform !== 'win32') {
+      if (!inPlace) this.#created.push(created);
+      if (!inPlace && entry.executable && process.platform !== 'win32') {
         stat = setExecutable(path, created.expected);
         created = { ...created, expected: objectVersion(stat) };
-        if (!inPlace) this.#created[this.#created.length - 1] = created;
+        this.#created[this.#created.length - 1] = created;
       }
+      if (inPlace) this.checkCopiedContents(path, created.expected, entry);
       this.#copied.set(path, created.expected);
+    } catch (cause) {
+      if (inPlace && published && (manifest !== undefined || !(cause instanceof SkillImportError)))
+        throw new SkillImportError('unconfirmed');
+      throw cause;
     } finally {
-      await this.adapter.releaseNewMetadata(prepared);
+      try {
+        await this.adapter.releaseNewMetadata(prepared);
+      } catch (cause) {
+        if (inPlace) throw new SkillImportError('unconfirmed');
+        throw cause;
+      }
     }
   }
 
-  private async prepareInPlaceFile(path: string, parent: NativeStructuralParent): Promise<unknown> {
+  private checkCopiedContents(
+    path: string,
+    expected: NativeStructuralObject,
+    entry: Extract<SkillImportEntry, { kind: 'file' }>,
+  ): void {
+    const jail = inspectProjectJail(this.plan.work.root, this.plan.home);
+    if (jail === undefined) throw new SkillImportError('changed');
+    const route = inspectInstructionPath(path, jail);
+    if (
+      route.kind !== 'checked' ||
+      route.linked ||
+      route.real !== path ||
+      !sameFileVersion(route.stat, expected) ||
+      (process.platform !== 'win32' && ((route.stat.mode & 0o111n) !== 0n) !== entry.executable)
+    )
+      throw new SkillImportError('changed');
+    const read = readCheckedInstruction(route, jail, [], entry.bytes.length);
+    if (read.kind !== 'bytes' || !entry.bytes.equals(read.bytes))
+      throw new SkillImportError('changed');
+  }
+
+  private async prepareInPlaceFile(
+    path: string,
+    parent: NativeStructuralParent,
+    executable: boolean,
+  ): Promise<unknown> {
     const prepare = this.adapter.prepareSkillNewMetadata?.bind(this.adapter);
     if (prepare === undefined) throw new SkillImportError('unsupported');
     const { dev, ino, birthNs } = parent;
-    return prepare(path, this.#mask, { dev, ino, birthNs });
+    return prepare(path, this.#mask, { dev, ino, birthNs }, executable);
   }
 
   private checkPayloads(

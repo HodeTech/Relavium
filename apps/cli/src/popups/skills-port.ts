@@ -66,7 +66,10 @@ export interface SkillsPort {
 
 export interface SkillImportPort {
   readonly read: () => Promise<readonly SkillImportCandidate[]>;
-  readonly review: (candidate: SkillImportCandidate) => Promise<SkillImportReview>;
+  readonly review: (
+    candidate: SkillImportCandidate,
+    signal: AbortSignal,
+  ) => Promise<SkillImportReview>;
   readonly publish: (
     reviews: readonly SkillImportReview[],
     signal: AbortSignal,
@@ -85,11 +88,12 @@ export function createSkillImportPort(
         resolveWorkRoot(cwd, home),
         home,
       ),
-    review: async (candidate) =>
-      (await import('../skills/import-candidates.js')).prepareSkillImportReview(
+    review: async (candidate, signal) =>
+      (await import('../skills/import-publication.js')).reviewSkillImport(
         resolveWorkRoot(cwd, home),
         home,
         candidate,
+        signal,
       ),
     publish: async (reviews, signal) =>
       (await import('../skills/import-publication.js')).publishReviewedSkillImports(

@@ -13,7 +13,7 @@ import {
 
 import { isWindowsDeviceName } from '../authoring/authoring.js';
 import { workRootChain, type WorkRoot } from '../config/work-root.js';
-import { isProtectedPath } from '../engine/tool-host/fs.js';
+import { isFsStagePath, isProtectedPath } from '../engine/tool-host/fs.js';
 import {
   inspectInstructionPath,
   inspectProjectJail,
@@ -35,6 +35,8 @@ const IMPORT_MESSAGES = {
   conflict: 'Destination already exists.',
   destination_conflict:
     'An existing destination entry conflicts with the source. Check its type, name and contents.',
+  pending_stage:
+    'The destination contains reserved import staging. Let any active copy finish, then review again.',
   incomplete:
     'The folder may contain copied helpers. SKILL.md was not installed. Review the import again.',
   changed: 'The import changed. Open the review again.',
@@ -296,6 +298,8 @@ class ImportSource {
     for (const name of names.sort(byCodeUnit)) {
       const normalized = foldPathComponent(name);
       const path = join(directory, name);
+      if (this.kept !== undefined && isFsStagePath(path))
+        throw new SkillImportError('pending_stage');
       if (!safeComponent(name) || folded.has(normalized) || isProtectedPath(path))
         throw new SkillImportError('entry');
       folded.add(normalized);

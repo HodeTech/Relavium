@@ -1116,6 +1116,7 @@ export interface NativeStructuralAdapter extends NativeMetadataWriteAdapter {
     path: string,
     mask: number | undefined,
     parent: Omit<NativeStructuralParent, 'path'>,
+    executable: boolean,
   ): Promise<unknown>;
   publishSkillManifest?(
     stage: unknown,

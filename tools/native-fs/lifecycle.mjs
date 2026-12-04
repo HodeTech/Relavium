@@ -338,12 +338,13 @@ export async function runLifecycle(binary) {
     const bytes = Buffer.from('---\nname: release\ndescription: Review a release.\n---\n');
     const { dev, ino, birthNs } = skillObject(directory);
     const parent = { dev, ino, birthNs };
-    await assert.rejects(addon.prepareSkillNewMetadata(target, MASK, { ...parent, birthNs: '0' }), {
-      message: 'RELAVIUM_NATIVE_WRITE:changed:not_needed',
-    });
+    await assert.rejects(
+      addon.prepareSkillNewMetadata(target, MASK, { ...parent, birthNs: '0' }, false),
+      { message: 'RELAVIUM_NATIVE_WRITE:changed:not_needed' },
+    );
     const stage = async () => {
       const prepared = context.own(
-        await addon.prepareSkillNewMetadata(target, MASK, parent),
+        await addon.prepareSkillNewMetadata(target, MASK, parent, true),
         'releaseNewMetadata',
       );
       return context.own(
@@ -367,7 +368,9 @@ export async function runLifecycle(binary) {
 
     const reviewedAgain = await stage();
     const receipt = await addon.publishSkillManifest(reviewedAgain, MASK, context.token, proof());
-    checkPublishedIdentity(receipt, statSync(target, { bigint: true }));
+    const installed = statSync(target, { bigint: true });
+    checkPublishedIdentity(receipt, installed);
+    if (process.platform !== 'win32') assert.equal(installed.mode & 0o100n, 0o100n);
     assert.deepEqual(readFileSync(target), bytes);
     assert.equal(readFileSync(helper, 'utf8'), 'edited guide with different bytes');
   });

@@ -25,7 +25,11 @@ import {
   prepareSkillImportReview,
   scanSkillImports,
 } from './import-candidates.js';
-import { publishReviewedSkillImports, publishSkillImport } from './import-publication.js';
+import {
+  publishReviewedSkillImports,
+  publishSkillImport,
+  reviewSkillImport,
+} from './import-publication.js';
 import { scanSkills } from './scan.js';
 
 const fixtures: string[] = [];
@@ -289,6 +293,80 @@ it('validates completed companions in native publication and can resume the copy
   await publishSkillImport(prepareSkillImport(work, home, candidate), signal);
   expect(readFileSync(join(candidate.destination, 'SKILL.md'), 'utf8')).toBe(manifest);
   expect(lstatSync(helper, { bigint: true }).ino).toBe(kept.ino);
+});
+
+it('verifies copied contents before adopting a companion version for publication', async () => {
+  const { work, home, candidate } = setup();
+  mkdirSync(candidate.destination, { recursive: true });
+  const plan = prepareSkillImport(work, home, candidate);
+  const adapter = await nativeMetadata.loadNativeMetadataWriteAdapter();
+  const helper = join(candidate.destination, 'scripts', 'check.sh');
+  const publish: typeof adapter.publishMetadata = async (...args) => {
+    const receipt = await adapter.publishMetadata(...args);
+    if (existsSync(helper)) writeFileSync(helper, 'Changed after the copy.');
+    return receipt;
+  };
+  vi.spyOn(nativeMetadata, 'loadNativeMetadataWriteAdapter').mockResolvedValueOnce(
+    new Proxy(adapter, {
+      get(target, key, receiver: unknown): unknown {
+        return key === 'publishMetadata' ? publish : Reflect.get(target, key, receiver);
+      },
+    }),
+  );
+  await expect(publishSkillImport(plan, new AbortController().signal)).rejects.toMatchObject({
+    code: 'incomplete',
+  });
+  expect(readFileSync(helper, 'utf8')).toBe('Changed after the copy.');
+  expect(existsSync(join(candidate.destination, 'SKILL.md'))).toBe(false);
+});
+
+it('reports a failed check after the manifest is published as unconfirmed', async () => {
+  const { work, home, candidate } = setup();
+  mkdirSync(candidate.destination, { recursive: true });
+  const plan = prepareSkillImport(work, home, candidate);
+  const adapter = await nativeMetadata.loadNativeMetadataWriteAdapter();
+  if (
+    !nativeMetadata.supportsStructuralChanges(adapter) ||
+    adapter.publishSkillManifest === undefined
+  )
+    throw new Error('Expected native skill manifest publication.');
+  const publish = adapter.publishSkillManifest.bind(adapter);
+  const wrapped: typeof publish = async (...args) => {
+    const receipt = await publish(...args);
+    unlinkSync(join(candidate.destination, 'SKILL.md'));
+    return receipt;
+  };
+  vi.spyOn(nativeMetadata, 'loadNativeMetadataWriteAdapter').mockResolvedValueOnce(
+    new Proxy(adapter, {
+      get(target, key, receiver: unknown): unknown {
+        return key === 'publishSkillManifest' ? wrapped : Reflect.get(target, key, receiver);
+      },
+    }),
+  );
+  await expect(publishSkillImport(plan, new AbortController().signal)).rejects.toMatchObject({
+    code: 'unconfirmed',
+  });
+});
+
+it('asks native recovery about reserved staging without adopting unowned entries', async () => {
+  const { work, home, candidate } = setup();
+  const reserved = join(candidate.destination, '.relavium-fs-stage-v1.1000000.unowned');
+  mkdirSync(reserved, { recursive: true });
+  const adapter = await nativeMetadata.loadNativeMetadataWriteAdapter();
+  const recover = vi.fn(adapter.recoverMetadataStaging.bind(adapter));
+  vi.spyOn(nativeMetadata, 'loadNativeMetadataWriteAdapter').mockResolvedValueOnce(
+    new Proxy(adapter, {
+      get(target, key, receiver: unknown): unknown {
+        return key === 'recoverMetadataStaging' ? recover : Reflect.get(target, key, receiver);
+      },
+    }),
+  );
+  const signal = new AbortController().signal;
+  await expect(reviewSkillImport(work, home, candidate, signal)).rejects.toMatchObject({
+    code: 'pending_stage',
+  });
+  expect(recover).toHaveBeenCalledOnce();
+  expect(existsSync(reserved)).toBe(true);
 });
 
 it('requires a fresh review when the existing destination changes after preview', async () => {

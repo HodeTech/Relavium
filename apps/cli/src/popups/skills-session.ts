@@ -335,7 +335,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
         if (context.signal.aborted || context.stepIndex() !== IMPORT_REVIEW || turnInFlight())
           return;
         try {
-          ready.push(await imports.review(candidate));
+          ready.push(await imports.review(candidate, context.signal));
         } catch (cause) {
           refused.push({
             candidate,
