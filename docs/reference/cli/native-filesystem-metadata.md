@@ -1536,7 +1536,7 @@ and independent review remain required.
 ## macOS managed volume admission
 
 [ADR-0178](../../decisions/0178-managed-macos-admission-retains-native-descriptors.md)
-adds an optional, host-private Darwin capability, currently at managed version 12.
+adds an optional, host-private Darwin capability, currently at managed version 13.
 The host supplies canonical absolute backing-image and mount paths after it
 checks the owned image's association with the attached APFS volume. The host
 verification requires the fresh receipt from the owner that attached the
@@ -1645,6 +1645,13 @@ The adapter verifies the tree again after promotion before it can report
 completion. Unconfirmed Git retirement keeps the project and mount handles
 owned. A later open of that project can join the child before the pending
 attachment is reconsidered.
+
+The managed command candidate checks the source and private view through
+the retained admission. It checks output owner, type, flags, link count and
+security metadata through the observed descriptor before preparing publication.
+The checked writer applies file content from the verified output plan. The
+[platform acceptance criteria](../../roadmap/phases/mvp-5/unit-8-os-confinement.md#8-acceptance-criteria)
+govern availability.
 
 The project keeps up to four previous attachment identities to check entries
 that outlive their devices in the utility inventory. A matching entry still

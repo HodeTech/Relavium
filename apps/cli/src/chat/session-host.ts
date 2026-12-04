@@ -84,6 +84,7 @@ import {
   createSessionConfinement,
   type SessionConfinement,
 } from '../engine/tool-host/confinement/provider.js';
+import type { OwnedMacosAttachment } from '../engine/tool-host/confinement/macos-managed-attachment.js';
 import {
   createSessionOutputStore,
   SessionOutputStoreError,
@@ -188,6 +189,7 @@ export interface BuildChatSessionOptions {
   readonly workOwner?: SessionWorkOwner;
   /** Host-only native authority for both tool processes and MCP startup. */
   readonly nativeProcesses?: NativeProcessController;
+  readonly managedMacos?: OwnedMacosAttachment;
   /** The resolved `[chat]` block (default model, fs scope, turn cap, cost cap). */
   readonly chat: ResolvedChatConfig;
   readonly maxTokensEstimate?: number;
@@ -496,6 +498,7 @@ type SessionRuntimeOptions = Pick<
   | 'operatorConfigPath'
   | 'fsPolicy'
   | 'nativeProcesses'
+  | 'managedMacos'
   | 'workOwner'
   | 'afterTurnCompaction'
   | 'onCompactionStart'
@@ -672,6 +675,7 @@ function buildSessionRuntime(
           operatorConfigPath: opts.operatorConfigPath,
           preference: opts.chat.confinement,
           nativeProcesses: opts.nativeProcesses,
+          ...(opts.managedMacos === undefined ? {} : { managedMacos: opts.managedMacos }),
           hasExtraFilesystemRoots: () => fsPolicyHasExternalRoots(opts.fsPolicy),
           linuxFs: () =>
             (confinedOutput ??= createNodeFsCapability({
@@ -2077,6 +2081,7 @@ export interface BuildResumedChatSessionOptions extends Pick<
   | 'outputStoreFactory'
   | 'fsPolicy'
   | 'nativeProcesses'
+  | 'managedMacos'
   | 'workOwner'
   | 'deadlineTimer'
 > {

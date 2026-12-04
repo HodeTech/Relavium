@@ -78,6 +78,9 @@ import {
   sameLinuxFileVersion,
 } from './linux-worktree.js';
 import { createMacDeveloperToolVerifier } from './macos-developer-tools.js';
+import { createMacosAttachmentInspector } from './macos-attachment-inspector.js';
+import type { OwnedMacosAttachment } from './macos-managed-attachment.js';
+import { prepareMacosManagedView, type MacosManagedView } from './macos-managed-view.js';
 import { OPERATOR_CREDENTIAL_PATHS } from './operator-protected-paths.js';
 import {
   ConfinementToolchainUnavailableError,
@@ -242,6 +245,21 @@ function seatbeltSuffixPattern(suffix: string): string {
 }
 
 const OPERATOR_CREDENTIAL_PATTERN = OPERATOR_CREDENTIAL_PATHS.map(seatbeltSuffixPattern).join('|');
+
+const managedSystemCommands = new Set(['/usr/bin/true', '/usr/bin/awk', '/bin/bash', '/bin/sh']);
+const managedShell = '/bin/bash';
+const managedSeatbeltProfile = `
+(version 1)
+(deny default)
+(allow process-exec* (literal (param "EXECUTABLE")) (literal "/bin/bash"))
+(allow process-fork)
+(allow signal (target same-sandbox))
+(allow file-read-data (literal "/") (literal "/dev/null"))
+(allow file-read* (literal (param "EXECUTABLE")) (literal "/bin/bash")
+  (subpath (param "VIEW")) (subpath (param "SCRATCH")))
+(allow file-write* (subpath (param "VIEW")) (subpath (param "SCRATCH")))
+(deny file-link network*)
+`;
 
 /** The fixed Seatbelt helper reports after the profile applies. It closes the side channel before exec. */
 const SEATBELT_STARTED = `printf 'relavium-ready\\n' >&3 || exit 125; exec 3>&-; exec "$@"`;
@@ -1171,6 +1189,7 @@ export function createSessionConfinement(
     readonly discoveredInstructionPaths?: () => readonly string[];
     readonly linuxFs?: () => Pick<FsCapability, 'prepareWrite'> | undefined;
     readonly hasExtraFilesystemRoots?: () => boolean;
+    readonly managedMacos?: OwnedMacosAttachment;
   },
   candidateMechanisms?: ReadonlySet<Mechanism>,
 ): SessionConfinement {
@@ -1186,6 +1205,9 @@ export function createSessionConfinement(
   let candidate: Backend | undefined;
   let backend: Backend | undefined;
   let scratch: Promise<Scratch> | undefined;
+  let managedView: { view: MacosManagedView; paths: string } | undefined;
+  let managedBusy = false;
+  const managedTools = new Map<string, BigIntStats>();
   let linuxWorkspace: ReturnType<typeof createLinuxWorkspace> | undefined;
   let inspectLinuxOutput: LinuxOverlayInspection | undefined;
   const linuxRuntimes = new Map<string, Promise<readonly LinuxRuntimeFile[]>>();
@@ -1201,6 +1223,174 @@ export function createSessionConfinement(
     }
   >();
   let closed = false;
+
+  async function discardManagedView(): Promise<void> {
+    if (managedView === undefined) return;
+    await managedView.view.close();
+    managedView = undefined;
+  }
+
+  async function prepareManagedLaunch(
+    backend: Backend,
+    workspace: Workspace,
+    attachment: OwnedMacosAttachment,
+    command: Launch,
+    blocked: readonly string[],
+    signal?: AbortSignalLike,
+  ): Promise<ConfinedLaunch> {
+    const refuse = (cause?: unknown) =>
+      new ConfinementToolchainUnavailableError('The managed macOS command could not be verified.', {
+        cause,
+      });
+    if (
+      managedBusy ||
+      options.hasExtraFilesystemRoots?.() ||
+      !managedSystemCommands.has(command.executable) ||
+      !isWithinFsRoot(workspace.root, command.cwd) ||
+      join(attachment.mountPath, 'checkout') !== workspace.root
+    )
+      throw refuse();
+    const fs = options.linuxFs?.();
+    if (fs?.prepareWrite === undefined) throw refuse();
+    managedBusy = true;
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    signal?.addEventListener('abort', stop);
+    if (signal?.aborted) stop();
+    const tools = [...new Set([backend.executable, managedShell, command.executable])];
+    try {
+      for (const tool of tools) {
+        if (managedTools.has(tool)) continue;
+        controller.signal.throwIfAborted();
+        const current = await lstat(tool, { bigint: true });
+        if (
+          current.uid !== 0n ||
+          !current.isFile() ||
+          current.nlink !== 1n ||
+          (current.mode & 0o7022n) !== 0n ||
+          !(await systemOwnedParents(tool)) ||
+          (await realpath(tool)) !== tool
+        )
+          throw refuse();
+        const result = await run(
+          { native, deadline: performance.now() + 2500, signal },
+          '/usr/bin/codesign',
+          [
+            '--verify',
+            '--strict',
+            '--test-requirement',
+            `=anchor apple and identifier "com.apple.${basename(tool)}"`,
+            tool,
+          ],
+        );
+        if (result.code !== 0) throw refuse();
+        managedTools.set(tool, current);
+      }
+      const recheck = () => {
+        for (const tool of tools) {
+          const previous = managedTools.get(tool);
+          const current = lstatSync(tool, { bigint: true });
+          if (previous === undefined || !sameLinuxFileVersion(previous, current)) throw refuse();
+        }
+      };
+      recheck();
+      const paths = JSON.stringify(blocked);
+      if (managedView !== undefined) {
+        const reusable =
+          managedView.paths === paths &&
+          (await managedView.view.verify().then(
+            () => true,
+            () => false,
+          ));
+        if (!reusable) await discardManagedView();
+      }
+      if (managedView === undefined) {
+        const view = await prepareMacosManagedView({
+          attachment,
+          inspector: createMacosAttachmentInspector(native),
+          checkout: workspace.root,
+          protected: [
+            join(workspace.home, '.relavium'),
+            operatorConfigPath,
+            ...OPERATOR_CREDENTIAL_PATHS.map((path) => join(workspace.home, path)),
+          ],
+          excludedOutputs: blocked,
+          publishWith: fs,
+          signal: controller.signal,
+        });
+        managedView = { view, paths };
+      }
+      const { view } = managedView;
+      const profileNames = blocked.map((_, index) => `PROTECTED_${index}`);
+      const protectedRules = profileNames.map((name) => `(subpath (param "${name}"))`).join(' ');
+      let reuse = false;
+      return {
+        mechanism: 'seatbelt',
+        seatbeltReceiptBeforeExec: true,
+        executable: backend.executable,
+        cwd: join(view.path, relative(workspace.root, command.cwd)),
+        env: isolatedEnvironment(
+          { PATH: '/usr/bin:/bin', HOME: view.scratch, LANG: 'C' },
+          view.scratch,
+        ),
+        args: [
+          '-D',
+          `EXECUTABLE=${command.executable}`,
+          '-D',
+          `VIEW=${view.path}`,
+          '-D',
+          `SCRATCH=${view.scratch}`,
+          ...blocked.flatMap((path, index) => [
+            '-D',
+            `${profileNames[index]}=${join(view.path, path)}`,
+          ]),
+          '-p',
+          `${managedSeatbeltProfile}${protectedRules === '' ? '' : `(deny file-write* ${protectedRules})`}`,
+          managedShell,
+          '--noprofile',
+          '--norc',
+          '-c',
+          SEATBELT_STARTED,
+          'relavium',
+          command.executable,
+          ...command.args,
+        ],
+        verifyInputsBeforeSpawn: async () => view.verify(),
+        recheck,
+        publish: async (current, output) => {
+          recheck();
+          if (command.executable === '/usr/bin/true') {
+            await view.verify();
+            reuse = true;
+          } else {
+            reuse = !(await view.publish(output === 'publish', current));
+          }
+        },
+        cleanup: async () => {
+          try {
+            if (reuse)
+              reuse = await view.clearScratch().then(
+                () => true,
+                () => false,
+              );
+            if (!reuse) await discardManagedView();
+          } finally {
+            managedBusy = false;
+          }
+        },
+      };
+    } catch (cause) {
+      try {
+        await discardManagedView();
+      } finally {
+        managedBusy = false;
+      }
+      if (signal?.aborted || cause instanceof ConfinementToolchainUnavailableError) throw cause;
+      throw refuse(cause);
+    } finally {
+      signal?.removeEventListener('abort', stop);
+    }
+  }
 
   function linuxRuntime(work: ProbeWork, executable: string): Promise<readonly LinuxRuntimeFile[]> {
     const cached = linuxRuntimes.get(executable);
@@ -1508,6 +1698,12 @@ export function createSessionConfinement(
     const found = await platformBackend(workspace, work);
     if (typeof found === 'string') return unavailable(found);
     if (
+      found.mechanism === 'seatbelt' &&
+      candidateMechanisms === undefined &&
+      options.managedMacos === undefined
+    )
+      return unavailable('workspace-protection');
+    if (
       candidateMechanisms === undefined &&
       !qualifications.some(
         ({ mechanism, arch, kernel, version }) =>
@@ -1598,7 +1794,11 @@ export function createSessionConfinement(
     async commandAvailable(name, cwd) {
       const current = peek();
       if (current?.kind !== 'active') return false;
-      if (current.mechanism === 'seatbelt') return true;
+      if (current.mechanism === 'seatbelt') {
+        if (options.managedMacos === undefined) return true;
+        const executable = name.includes('/') ? resolve(cwd, name) : await findOnPath(name);
+        return executable !== undefined && managedSystemCommands.has(executable);
+      }
       try {
         const selected =
           name.includes('/') || name.includes('\\') ? resolve(cwd, name) : await findOnPath(name);
@@ -1646,6 +1846,21 @@ export function createSessionConfinement(
         ];
         if (paths.length > 128)
           throw new Error('Confinement could not verify the protected path set.');
+        if (backend.mechanism === 'seatbelt' && options.managedMacos !== undefined) {
+          const prepared = await prepareManagedLaunch(
+            backend,
+            workspace,
+            options.managedMacos,
+            command,
+            paths,
+            signal,
+          );
+          if (closed || peek()?.kind !== 'active') {
+            await prepared.cleanup?.();
+            throw new Error('Confinement is unavailable.');
+          }
+          return prepared;
+        }
         scratch ??= createScratch(workspace);
         const suffixes = [
           ...new Set([
@@ -1883,6 +2098,8 @@ export function createSessionConfinement(
         linuxShell,
         ...[...linuxPackages.values()].map(({ preparation }) => preparation),
       ]);
+      if (managedBusy) throw new Error('The managed command view is still in use.');
+      await discardManagedView();
       const retained = await scratch?.catch(() => undefined);
       if (retained !== undefined) await removeScratch(retained.anchor, retained.anchorIdentity);
     },

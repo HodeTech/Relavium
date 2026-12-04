@@ -649,7 +649,27 @@ impl Task for OpenManagedAdmission {
 
 #[napi]
 pub fn macos_managed_admission_version() -> u32 {
-    12
+    13
+}
+
+#[napi]
+pub fn check_macos_managed_output_metadata(fd: i32) -> bool {
+    if fd < 0 {
+        return false;
+    }
+    let owned = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
+    if owned < 0 {
+        return false;
+    }
+    let file = unsafe { File::from_raw_fd(owned) };
+    file_stat(&file).is_ok_and(|stat| {
+        let binding = Binding::new(&stat);
+        binding.uid == unsafe { libc::geteuid() }
+            && binding.flags == 0
+            && binding.mode & 0o7022 == 0
+            && (binding.is_directory() || (binding.is_regular() && stat.st_nlink == 1))
+            && private_metadata(&file).is_ok()
+    })
 }
 
 #[napi]

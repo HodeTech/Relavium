@@ -8,6 +8,12 @@ import {
   prepareMacosManagedEnrollment,
   provisionMacosManagedCheckout,
 } from '../engine/tool-host/confinement/macos-managed-enrollment.js';
+import {
+  MacosEnrollmentRouteRefused,
+  MacosEnrollmentUnconfirmed,
+  MacosAttachmentReceiptUnconfirmed,
+} from '../engine/tool-host/confinement/macos-managed-project-record.js';
+import { MacosManagedAttachmentUnconfirmed } from '../engine/tool-host/confinement/macos-managed-attachment.js';
 import { HostDeniedError } from '../engine/tool-host/errors.js';
 import { CliError } from '../process/cli-error.js';
 import type { CommandLifetime } from '../process/command-lifetime.js';
@@ -123,11 +129,19 @@ export const executeInit: CommandExecutor = async (input, deps) => {
     native: nativeProcessesForInvocation(deps.invocation) ?? createNativeProcessController(),
   }).catch((cause: unknown) => {
     if (cause instanceof MacosManagedCheckoutError) throw new CliError('internal', cause.message);
-    if (cause instanceof HostDeniedError)
+    if (cause instanceof MacosEnrollmentRouteRefused)
+      throw new CliError('internal', 'The selected mount could not be reserved for this checkout.');
+    if (
+      cause instanceof MacosEnrollmentUnconfirmed ||
+      cause instanceof MacosAttachmentReceiptUnconfirmed ||
+      cause instanceof MacosManagedAttachmentUnconfirmed
+    )
       throw new CliError(
         'internal',
         'Managed checkout creation is unconfirmed. Its local receipt was kept.',
       );
+    if (cause instanceof HostDeniedError)
+      throw new CliError('internal', 'Managed checkout creation was refused.');
     throw cause;
   });
   deps.io.writeOut(`Managed checkout ready. Open with relavium chat --managed ${name}.\n`);

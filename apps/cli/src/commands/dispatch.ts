@@ -53,6 +53,7 @@ import {
 import {
   MacosManagedAttachmentBusy,
   MacosManagedAttachmentUnconfirmed,
+  type OwnedMacosAttachment,
 } from '../engine/tool-host/confinement/macos-managed-attachment.js';
 import { HostDeniedError } from '../engine/tool-host/errors.js';
 import { agentRunCommand, type AgentRunCommandArgs } from './agent-run.js';
@@ -518,12 +519,17 @@ function chatKeyResolvers(
   };
 }
 
-const dispatchChat: CommandExecutor = (input, ctx) => {
+const dispatchChat = (
+  input: CommandInput,
+  ctx: DispatchContext,
+  managedMacos?: OwnedMacosAttachment,
+) => {
   const args = buildChatArgs(input);
   const runtime: ChatCommandDeps = {
     io: ctx.io,
     global: ctx.global,
     ...(ctx.invocation === undefined ? {} : { invocation: ctx.invocation }),
+    ...(managedMacos === undefined ? {} : { managedMacos }),
     resolveKeys: (db, loaded, interactive) => chatKeyResolvers(ctx, db, loaded, interactive),
     openSessionStore,
     drive: selectChatDriver,
@@ -563,7 +569,8 @@ const executeChat: CommandExecutor = (input, ctx) => {
         signal,
         native: nativeProcessesForInvocation(owned.invocation) ?? createNativeProcessController(),
       },
-      (cwd) => dispatchChat(input, { ...owned, global: { ...owned.global, cwd } }),
+      (cwd, attachment) =>
+        dispatchChat(input, { ...owned, global: { ...owned.global, cwd } }, attachment),
     ).catch((cause: unknown) => {
       if (cause instanceof MacosManagedCheckoutError) throw new CliError('internal', cause.message);
       if (cause instanceof MacosManagedAttachmentBusy)

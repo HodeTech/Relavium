@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { constants, fstatSync, lstatSync } from 'node:fs';
 import {
@@ -61,6 +61,7 @@ import {
   MacosAttachmentReceiptUnconfirmed,
   withMacosManagedProjectRecord,
 } from './macos-managed-project-record.js';
+import { createSessionConfinement } from './provider.js';
 
 // Fixed, disposable workload. This profile and fixture never receive a user command or path.
 const seatbelt = `
@@ -640,7 +641,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         try {
           delete addon.macosManagedAdmissionVersion;
           expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
-          for (const stale of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
+          for (const stale of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
             addon.macosManagedAdmissionVersion = () => stale;
             expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
             expect(
@@ -1893,6 +1894,13 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       await expect(provisionMacosManagedCheckout(command)).rejects.toThrow(
         'already uses this name',
       );
+      const claim = createHash('sha256')
+        .update(mount.normalize('NFC').toUpperCase().toLowerCase().normalize('NFC'))
+        .digest('hex');
+      await rename(
+        join(home, '.relavium', 'managed-projects', `mount-${claim}.json`),
+        join(root, 'fixture-previous-version-claim'),
+      );
       await expect(
         provisionMacosManagedCheckout({ ...command, name: 'other' }),
       ).rejects.toBeInstanceOf(HostDeniedError);
@@ -1904,12 +1912,119 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       });
       await withMacosManagedProjectRecord(home, 'product', false, async (record) => {
         expect(await record.readApproval()).toEqual(approval);
+        await record.verifyMountClaim(approval.mount);
         const attachment = await attachEnrolledMacosProject(record, native, signal);
         try {
-          await attachment.withAttachment(async () => {
-            expect(await readFile(join(mount, 'checkout', 'example.txt'), 'utf8')).toBe(
+          await attachment.withAttachment(async (owned) => {
+            const checkout = join(mount, 'checkout');
+            expect(await readFile(join(checkout, 'example.txt'), 'utf8')).toBe(
               'verified contents\n',
             );
+            const fs = createNodeFsCapability({
+              workspaceDir: checkout,
+              operatorHomeDir: home,
+              tier: 'sandboxed',
+              readOnly: false,
+            });
+            const confinement = createSessionConfinement(
+              {
+                workspace: checkout,
+                home,
+                managedMacos: owned,
+                linuxFs: () => fs,
+                nativeProcesses: native,
+              },
+              new Set(['seatbelt']),
+            );
+            try {
+              expect(await confinement.detect(signal)).toMatchObject({
+                kind: 'active',
+                mechanism: 'seatbelt',
+              });
+              let preparationFailure: unknown;
+              const processHost = createNodeProcessCapability({
+                workspaceDir: checkout,
+                confinement: {
+                  ...confinement,
+                  wrap: async (...arguments_) => {
+                    try {
+                      const launch = await confinement.wrap(...arguments_);
+                      const publish = launch.publish;
+                      return {
+                        ...launch,
+                        ...(publish === undefined
+                          ? {}
+                          : {
+                              publish: (...args: Parameters<typeof publish>) =>
+                                publish(...args).catch((cause: unknown) => {
+                                  preparationFailure = cause;
+                                  throw cause;
+                                }),
+                            }),
+                      };
+                    } catch (cause) {
+                      preparationFailure = cause;
+                      throw cause;
+                    }
+                  },
+                },
+              });
+              const prepared = await processHost.prepareCommand?.(
+                '/usr/bin/awk',
+                ['{ print $0; print "checked output" > "created.txt" }', 'example.txt'],
+                {},
+                { timeoutMs: 5_000 },
+                signal,
+              );
+              if (prepared === undefined) throw new Error('Expected a managed process command.');
+              const outcome = await prepared
+                .dispatch(signal, { kind: 'require' })
+                .catch((cause: unknown) => {
+                  throw preparationFailure ?? cause;
+                });
+              expect(outcome).toMatchObject({
+                exitCode: 0,
+                stdout: 'verified contents\n',
+                stderr: '',
+              });
+              expect(await readFile(join(checkout, 'created.txt'), 'utf8')).toBe(
+                'checked output\n',
+              );
+              expect(await readFile(join(checkout, 'example.txt'), 'utf8')).toBe(
+                'verified contents\n',
+              );
+              const control = await processHost.prepareCommand?.(
+                '/usr/bin/true',
+                [],
+                {},
+                {
+                  timeoutMs: 5_000,
+                },
+                signal,
+              );
+              if (control === undefined) throw new Error('Expected a managed no-output command.');
+              expect(await control.dispatch(signal, { kind: 'require' })).toMatchObject({
+                exitCode: 0,
+              });
+              const warm: number[] = [];
+              for (let index = 0; index < 12; index++) {
+                const plainStart = performance.now();
+                expect(await control.dispatch(signal, { kind: 'release' })).toMatchObject({
+                  exitCode: 0,
+                });
+                const plain = performance.now() - plainStart;
+                const confinedStart = performance.now();
+                expect(await control.dispatch(signal, { kind: 'require' })).toMatchObject({
+                  exitCode: 0,
+                });
+                warm.push(performance.now() - confinedStart - plain);
+              }
+              console.log(
+                JSON.stringify({ managedProductionPathFixtureWarmAddedP95Ms: p95(warm) }),
+              );
+            } finally {
+              await confinement.close();
+            }
           });
         } finally {
           await attachment.close();

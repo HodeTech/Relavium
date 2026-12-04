@@ -13,6 +13,7 @@ import {
   attachProvisioningMacosProject,
   macosAttachmentIdentity,
   MANAGED_MACOS_IMAGE,
+  type OwnedMacosAttachment,
 } from './macos-managed-attachment.js';
 import {
   MacosAttachmentReceiptUnconfirmed,
@@ -166,11 +167,13 @@ export async function provisionMacosManagedCheckout(input: {
       let imageIdentity: string;
       try {
         await verifyRoute();
-        if (!(await record.imageAllocationStarted()))
-          await record.beginImageAllocation(beforeSpawn);
+        const wasStarted = await record.imageAllocationStarted();
+        if (!wasStarted) await record.beginImageAllocation(beforeSpawn);
         const work = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
-        if (!(await exists(image)))
+        if (!(await exists(image))) {
+          if (wasStarted) throw new MacosEnrollmentUnconfirmed();
           await createMacosManagedImage(native, image, approval.imageSizeMiB, work, beforeSpawn);
+        }
         const backing = await open(
           image,
           constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -230,7 +233,7 @@ export async function withMacosManagedCheckout<T>(
     readonly native: NativeProcessController;
     readonly signal: AbortSignal;
   },
-  use: (cwd: string) => Promise<T>,
+  use: (cwd: string, attachment: OwnedMacosAttachment) => Promise<T>,
 ): Promise<({ readonly value: T } | { readonly error: unknown }) & { readonly released: boolean }> {
   const { home, name, native, signal } = input;
   signal.throwIfAborted();
@@ -241,7 +244,7 @@ export async function withMacosManagedCheckout<T>(
     await record.verifyMountClaim(saved.mount);
     const attached = await attachEnrolledMacosProject(record, native, signal);
     const chat = await attached
-      .withAttachment(({ mountPath }) => use(join(mountPath, 'checkout')))
+      .withAttachment((attachment) => use(join(attachment.mountPath, 'checkout'), attachment))
       .then(
         (value) => ({ value }),
         (error: unknown) => ({ error }),

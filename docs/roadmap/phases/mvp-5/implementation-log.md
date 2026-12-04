@@ -3495,6 +3495,23 @@ The CLI quotes each approved path reversibly and distinguishes expected refusal
 from an unconfirmed effect. Signal shutdown can restore the original mount
 before the final inventory receipt is available to the next open.
 
+### Managed macOS command-host candidate
+
+The candidate now receives the mounted project's retained attachment through
+the ordinary chat session factory. A real `createNodeProcessCapability` test
+uses the private view for `/usr/bin/awk`, confirms its output and publishes the
+new file through the checked writer. Twelve paired `/usr/bin/true` runs on that
+same small disposable checkout measured 8.26 ms warm added p95 on local ARM64
+Darwin 27.0.0 build 26A434. The fixture uses an explicit candidate gate. Its
+runtime scope is currently Apple-signed `true`, `awk`, `bash` and `sh`.
+
+The [hosted run on `b29ddb85`](https://github.com/HodeTech/Relavium/actions/runs/47290780390)
+reached the `ejecting` receipt after the completion-record interruption. The
+next revision repeats the same detached-inventory proof within the existing
+teardown deadline. The wider verification corpus, fresh-process pending-mount
+recovery and three exact-profile runs remain open. The production qualification
+list remains empty.
+
 ### MVP-5 close-out checks
 
 | Area | Evidence and remaining checks |

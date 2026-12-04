@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { opendirSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 
@@ -339,7 +339,7 @@ function refused() {
   return new HostDeniedError('managed macOS project enrollment is unavailable');
 }
 
-class MacosEnrollmentRouteRefused extends HostDeniedError {
+export class MacosEnrollmentRouteRefused extends HostDeniedError {
   constructor() {
     super('managed macOS project mount route is unavailable');
   }
@@ -555,16 +555,59 @@ export async function withMacosManagedProjectOutcome<T>(
       return true;
     };
     const checkMountClaim = async (mount: MacosManagedMountRouteRequest, reserve: boolean) => {
-      const spelling = mount.path.normalize('NFC').toUpperCase().toLowerCase().normalize('NFC');
-      const name = `mount-${createHash('sha256').update(spelling).digest('hex')}.json`;
-      const saved = await readBytes(name, records);
+      const fold = (path: string) =>
+        path.normalize('NFC').toUpperCase().toLowerCase().normalize('NFC');
+      const spelling = fold(mount.path);
+      const claimName = `mount-${createHash('sha256').update(spelling).digest('hex')}.json`;
+      const saved = await readBytes(claimName, records);
       const expected = { version: 1, projectIdentity, mount };
-      if (saved === undefined && reserve) {
+      if (saved === undefined) {
+        const enrolled = await read();
+        const approved = await readApproval();
+        const oldRoute = approved?.mount ?? enrolled?.mount;
+        if (!reserve && JSON.stringify(oldRoute) !== JSON.stringify(mount))
+          throw new MacosEnrollmentRouteRefused();
         if (lease.openMountRoute === undefined) throw refused();
         const route = await lease.openMountRoute(mount);
         try {
+          const directory = opendirSync(records.path);
+          const names: string[] = [];
+          try {
+            for (let count = 0; ; count++) {
+              const entry = directory.readSync();
+              if (entry === null) break;
+              if (count === 1024) throw new MacosEnrollmentRouteRefused();
+              if (entry.name !== name && projectName.safeParse(entry.name).success)
+                names.push(entry.name);
+            }
+          } finally {
+            directory.closeSync();
+          }
+          for (const name of names) {
+            const other = instructionStateChild(records, name, false);
+            if (other === undefined) continue;
+            const otherId = macosAttachmentIdentity(other.stat);
+            const savedApproval = await readBytes(APPROVAL_NAME, other);
+            const savedEnrollment = await readBytes(ENROLLMENT_NAME, other);
+            const oldApproval =
+              savedApproval === undefined
+                ? undefined
+                : approvalRecord.parse(decode(savedApproval.bytes));
+            const oldEnrollment =
+              savedEnrollment === undefined
+                ? undefined
+                : enrollment.parse(decode(savedEnrollment.bytes));
+            for (const prior of [oldApproval, oldEnrollment]) {
+              if (
+                prior !== undefined &&
+                (prior.projectIdentity !== otherId ||
+                  (prior.mount !== undefined && fold(prior.mount.path) === spelling))
+              )
+                throw new MacosEnrollmentRouteRefused();
+            }
+          }
           await write(
-            name,
+            claimName,
             undefined,
             encode(expected),
             () => new MacosEnrollmentUnconfirmed(),

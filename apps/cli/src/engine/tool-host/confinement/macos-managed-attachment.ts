@@ -765,7 +765,8 @@ async function attachManagedImage(
     const confirmDetached = async (deadline: AbortSignal) => {
       // The utility inventory can briefly retain an entry after the native call returns.
       let absent = false;
-      for (let observation = 0; observation < 8; observation += 1) {
+      for (;;) {
+        deadline.throwIfAborted();
         if (!(await restored())) return false;
         const { images: rows } = await currentInventory(
           imageRegistry.parse(await inspector.images(deadline)).images,
@@ -786,15 +787,14 @@ async function attachManagedImage(
           absent = true;
         } else {
           if (
-            remaining.length > 1 ||
-            (remaining.length === 1 && remaining[0]?.['image-path'] !== imagePath)
+            remaining.length > MAX_RETIRED_MACOS_IMAGES + 1 ||
+            remaining.some((entry) => entry['image-path'] !== imagePath)
           )
             return false;
           absent = false;
         }
-        await delay(50, undefined, { signal: deadline });
+        await delay(100, undefined, { signal: deadline });
       }
-      return false;
     };
     const close = async () => {
       finishing = true;

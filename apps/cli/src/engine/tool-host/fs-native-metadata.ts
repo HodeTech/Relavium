@@ -73,6 +73,7 @@ interface NativeMetadataProtocol {
   openMacosManagedAdmission?: (request: MacosManagedAdmissionRequest) => Promise<unknown>;
   recheckMacosManagedAdmission?: (handle: unknown) => unknown;
   checkMacosManagedInputs?: (handle: unknown, phase: number) => unknown;
+  checkMacosManagedOutputMetadata?: (fd: number) => unknown;
   releaseMacosManagedAdmission?: (handle: unknown) => unknown;
   claimMacosProjectDirectory?: (directory: string, expectedIdentity?: string) => Promise<unknown>;
   recheckMacosProjectDirectory?: (handle: unknown) => Promise<unknown>;
@@ -533,7 +534,18 @@ function macosTeardownPort(
   };
 }
 
-const MACOS_MANAGED_ADMISSION_VERSION = 12;
+const MACOS_MANAGED_ADMISSION_VERSION = 13;
+
+export async function macosManagedOutputInspector(): Promise<(fd: number) => boolean> {
+  const addon = await loadNativeMetadataProtocol();
+  const inspect = addon.checkMacosManagedOutputMetadata;
+  if (
+    typeof inspect !== 'function' ||
+    addon.macosManagedAdmissionVersion?.() !== MACOS_MANAGED_ADMISSION_VERSION
+  )
+    throw new HostDeniedError('macOS workspace output verification is unavailable');
+  return (fd) => inspect.call(addon, fd) === true;
+}
 
 /** An incomplete native artifact cannot start the managed attachment operation. */
 export async function macosImageBackingObserver(): Promise<

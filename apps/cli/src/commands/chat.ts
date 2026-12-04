@@ -30,6 +30,7 @@ import {
 import type { CliInvocation } from '../process/invocation.js';
 import type { SessionWorkOwner } from '../chat/session-work-owner.js';
 import type { SessionHostOwner } from '../chat/session-host-owner.js';
+import type { OwnedMacosAttachment } from '../engine/tool-host/confinement/macos-managed-attachment.js';
 import { SessionChatLifetime } from '../chat/session-chat-lifetime.js';
 import {
   nativeProcessesForInvocation,
@@ -622,6 +623,7 @@ export interface ChatResolvedKeys {
 export interface ChatCommandDeps {
   /** The original bootstrap invocation, shared across clear and reseat. */
   readonly invocation?: CliInvocation;
+  readonly managedMacos?: OwnedMacosAttachment;
   readonly io: CliIo;
   readonly global: GlobalOptions;
   readonly providers?: ProviderResolver;
@@ -668,6 +670,7 @@ export interface ChatResumeCommandArgs extends InstructionFlags {
 export interface ChatResumeCommandDeps {
   /** The original bootstrap invocation, shared across clear and reseat. */
   readonly invocation?: CliInvocation;
+  readonly managedMacos?: OwnedMacosAttachment;
   readonly io: CliIo;
   readonly global: GlobalOptions;
   readonly providers?: ProviderResolver;
@@ -1114,6 +1117,7 @@ async function chatCommandBody(
             promptCache: start.loaded.config.chat.promptCache,
           },
           fsPolicy,
+          ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
           ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
           ...(config.maxTokensEstimate === undefined
             ? {}
@@ -1260,6 +1264,7 @@ async function chatCommandBody(
       // shared with `chat-resume` via createClearRebuild so it cannot drift.
       const rebuild = createClearRebuild({
         instructionFlags: args,
+        ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
         onEffectAttention: effectAttention.note,
         startingModes,
         homeDir,
@@ -1290,6 +1295,7 @@ async function chatCommandBody(
       // just-ended session from the SHARED db, so it does not close over `built.agent` (the reseat swaps the model).
       const reseatRebuild = createReseatRebuild({
         instructionFlags: args,
+        ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
         onEffectAttention: effectAttention.note,
         startingModes,
         homeDir,
@@ -1674,6 +1680,7 @@ async function chatResumeCommandBody(
             promptCache: start.loaded.config.chat.promptCache,
           },
           fsPolicy,
+          ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
           ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
           ...(config.maxTokensEstimate === undefined
             ? {}
@@ -1797,6 +1804,7 @@ async function chatResumeCommandBody(
     // `built.agent` is the frozen snapshot agent (no on-disk ref), passed verbatim. Same shared contract as `chat`.
     const rebuild = createClearRebuild({
       instructionFlags: args,
+      ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
       onEffectAttention: effectAttention.note,
       startingModes,
       homeDir,
@@ -1826,6 +1834,7 @@ async function chatResumeCommandBody(
     // Reloads the just-ended session (which may itself already be a resume), so it needs no captured agent.
     const reseatRebuild = createReseatRebuild({
       instructionFlags: args,
+      ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
       onEffectAttention: effectAttention.note,
       startingModes,
       homeDir,
@@ -3664,6 +3673,7 @@ interface FreshChatWiringDeps {
   readonly chat: BuildChatSessionOptions['chat'];
   readonly fsPolicy?: FsPathPolicy;
   readonly nativeProcesses?: NativeProcessController;
+  readonly managedMacos?: OwnedMacosAttachment;
   readonly consentGate?: BuildChatSessionOptions['consentGate'];
   readonly maxTokensEstimate?: number;
   readonly cwd: string;
@@ -3737,6 +3747,7 @@ async function buildFreshChatWiring(
       },
       ...(deps.fsPolicy === undefined ? {} : { fsPolicy: deps.fsPolicy }),
       ...(deps.nativeProcesses === undefined ? {} : { nativeProcesses: deps.nativeProcesses }),
+      ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
       ...(workOwner === undefined
         ? deps.consentGate === undefined
           ? {}
@@ -3891,6 +3902,7 @@ function createClearRebuild(params: {
   readonly chat: BuildChatSessionOptions['chat'];
   readonly fsPolicy?: FsPathPolicy;
   readonly nativeProcesses?: NativeProcessController;
+  readonly managedMacos?: OwnedMacosAttachment;
   readonly consentGate?: BuildChatSessionOptions['consentGate'];
   readonly maxTokensEstimate?: number;
   readonly projectConfigDir: string | undefined;
@@ -3913,6 +3925,7 @@ function createClearRebuild(params: {
     chat: params.chat,
     ...(params.fsPolicy === undefined ? {} : { fsPolicy: params.fsPolicy }),
     ...(params.nativeProcesses === undefined ? {} : { nativeProcesses: params.nativeProcesses }),
+    ...(params.managedMacos === undefined ? {} : { managedMacos: params.managedMacos }),
     ...(params.consentGate === undefined ? {} : { consentGate: params.consentGate }),
     ...(params.maxTokensEstimate === undefined
       ? {}
@@ -4029,6 +4042,7 @@ interface ReseatWiringDeps {
   readonly chat: BuildChatSessionOptions['chat'];
   readonly fsPolicy?: FsPathPolicy;
   readonly nativeProcesses?: NativeProcessController;
+  readonly managedMacos?: OwnedMacosAttachment;
   readonly consentGate?: BuildChatSessionOptions['consentGate'];
   readonly maxTokensEstimate?: number;
   readonly now: () => number;
@@ -4137,6 +4151,7 @@ async function buildReseatWiring(
       },
       ...(deps.fsPolicy === undefined ? {} : { fsPolicy: deps.fsPolicy }),
       ...(deps.nativeProcesses === undefined ? {} : { nativeProcesses: deps.nativeProcesses }),
+      ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
       ...(workOwner === undefined
         ? deps.consentGate === undefined
           ? {}
@@ -4274,6 +4289,7 @@ function createReseatRebuild(params: {
   readonly chat: BuildChatSessionOptions['chat'];
   readonly fsPolicy?: FsPathPolicy;
   readonly nativeProcesses?: NativeProcessController;
+  readonly managedMacos?: OwnedMacosAttachment;
   readonly consentGate?: BuildChatSessionOptions['consentGate'];
   readonly maxTokensEstimate?: number;
   readonly now: () => number;
@@ -4301,6 +4317,7 @@ function createReseatRebuild(params: {
     chat: params.chat,
     ...(params.fsPolicy === undefined ? {} : { fsPolicy: params.fsPolicy }),
     ...(params.nativeProcesses === undefined ? {} : { nativeProcesses: params.nativeProcesses }),
+    ...(params.managedMacos === undefined ? {} : { managedMacos: params.managedMacos }),
     ...(params.consentGate === undefined ? {} : { consentGate: params.consentGate }),
     ...(params.maxTokensEstimate === undefined
       ? {}
