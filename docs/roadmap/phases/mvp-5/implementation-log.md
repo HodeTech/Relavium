@@ -3316,3 +3316,54 @@ inherited backing descriptor. The native helper observation independently
 proved which file the system held open. Safe detach across interruptions,
 product integration, and exact-profile qualification remain open. The
 production qualifications list is empty.
+
+### macOS managed teardown candidate
+
+**2026-12-04.** The maintainer accepted [ADR-0179](../../../decisions/0179-managed-macos-cleanup-targets-a-retained-disk-object.md).
+`5d12f883` implemented the managed image receipt and retained teardown.
+`6c8a7928` answered the first independent reviews by binding the mount and
+backing vnode to one live disk-image provider chain, checking provider and
+helper exit, and classifying unsettled attachment scope exit. The second
+independent review verified the reservation cancellation gap, the status of
+an interrupted mount and the missing retry bound. The separate D64 review
+verified the retained-root unmount contract and identified the need for a boot
+witness, exact-profile disk-image provider evidence, and fixture cleanup that
+does not target volumes by a BSD name.
+
+`f9374250` records dispatch at subprocess creation, preserves the receipt
+when cancellation precedes dispatch, bounds each teardown stage to three
+attempts, and reports explicit uncertainty for interrupted mounts.
+Native teardown now derives the backing path from the opened descriptor.
+The attachment owner can distinguish one retired utility inventory entry from
+the newly attached image after verifying that the old helper, kernel services,
+and device nodes are gone. Final confirmation rechecks the retired row's device
+nodes before excluding it. Multiple or unproven claims still refuse admission.
+
+On local ARM64 Darwin 27.0.0 build `26A434`, the candidate recorded two busy
+unmount attempts without forced teardown and reconciled normal teardown after
+the fixture closed its file. Separate interrupted Node processes demonstrated
+that a durable attach intent blocks a second attach during the same boot, that
+an interrupted live mount stays quarantined, and that a second owner can
+reconcile an eject that completed before its final receipt. A prior boot marker
+in a test record exercises recovery after a confirmed boot change. The three
+focused mounted checks passed, with 9.55 ms paired added command dispatch p95
+on their fixed commands. The separate cancellation run confirmed that an
+attachment cancelled after the mounted receipt tears down before reporting the
+cancellation. One rapid series of reopens passed eject reconciliation and then
+refused a later attach before dispatch because the utility inventory still
+failed to prove a clean handoff. This sequence has no repeatable passing result.
+The kernel calls remain joined if they run beyond the cooperative observation
+deadline. The CLI build, typecheck and focused lint passed. The tool-host and
+process suite passed 1,555 tests, and the serial native suite passed 84 tests.
+The local development addon keeps macOS 11 as its binary deployment target
+and resolves `funmount` dynamically. This evidence covers the local prototype.
+
+The broader mounted fixture still uses a device-name cleanup for legacy mount
+transitions; use a disposable host for that fixture before it contributes to
+platform qualification. Product enrollment and command teardown still need a
+shared owner that fences new launches, joins commands and publication, and
+keeps confirmed command results distinct from unresolved cleanup. The exact
+profile must establish that the original disk-image provider keeps the same
+backing object through eject, run interruption controls during the OS operation,
+and pass the three complete integrated qualification runs. Automatic
+confinement remains unavailable on macOS and Linux.
