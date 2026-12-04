@@ -14,6 +14,7 @@ import {
   openMacosManagedAdmission,
   type MacosManagedAdmission,
   type MacosManagedMountRoute,
+  type MacosManagedMountRouteRequest,
   type MacosManagedTeardown,
 } from '../fs-native-metadata.js';
 import {
@@ -331,7 +332,7 @@ async function observeFreshAttachment(
 }
 
 async function findMountedImageOwner(
-  origin: MacosAttachmentLocation,
+  origin: Pick<MacosAttachmentLocation, 'imagePath' | 'mountPath' | 'mountedDevice'>,
   inspector: MacosAttachmentInspector,
   disk: string,
   image: FileHandle,
@@ -382,10 +383,36 @@ export async function attachEnrolledMacosProject(
   native: NativeProcessController,
   callerSignal: AbortSignal,
 ): Promise<MountedMacosManagedProject> {
+  const saved = await record.read();
+  if (saved?.mount === undefined) throw refused();
+  return attachManagedImage(record, native, callerSignal, { ...saved, mount: saved.mount });
+}
+
+/** The first attach obtains the volume UUID only from the host-owned image. */
+export async function attachProvisioningMacosProject(
+  record: MacosManagedProjectRecord,
+  native: NativeProcessController,
+  callerSignal: AbortSignal,
+): Promise<MountedMacosManagedProject> {
+  if ((await record.read()) !== undefined) throw refused();
+  const saved = await record.readProvisioning();
+  if (saved === undefined) throw refused();
+  return attachManagedImage(record, native, callerSignal, saved);
+}
+
+async function attachManagedImage(
+  record: MacosManagedProjectRecord,
+  native: NativeProcessController,
+  callerSignal: AbortSignal,
+  saved: {
+    readonly mount: MacosManagedMountRouteRequest;
+    readonly imageIdentity: string;
+    readonly volumeUuid?: string;
+  },
+): Promise<MountedMacosManagedProject> {
   const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(8_000)]);
   signal.throwIfAborted();
-  const saved = await record.read();
-  if (saved?.mount === undefined || process.platform !== 'darwin') throw refused();
+  if (process.platform !== 'darwin') throw refused();
   const registeredMount = saved.mount;
   const imagePath = join(record.directory, MANAGED_MACOS_IMAGE);
   const mountPath = registeredMount.path;
@@ -569,19 +596,17 @@ export async function attachEnrolledMacosProject(
     const entity = mounted[0];
     if (mounted.length !== 1 || entity?.['mount-point'] !== mountPath) throw refused();
     const mountNow = await lstat(mountPath, { bigint: true });
-    const initialLocation: MacosAttachmentLocation = Object.freeze({
+    const boundLocation = {
       imagePath,
       mountPath,
       imageIdentity: saved.imageIdentity,
-      volumeUuid: saved.volumeUuid,
       mountedDevice: entity['dev-entry'],
       mountIdentity: macosAttachmentIdentity(mountNow),
-    });
-    observed = initialLocation;
+    };
     phase = 'mounted backing owner';
     const disk = wholeDisk(attached);
     const { pid, backingOwner } = await findMountedImageOwner(
-      initialLocation,
+      boundLocation,
       inspector,
       disk,
       image,
@@ -593,17 +618,20 @@ export async function attachEnrolledMacosProject(
     phase = 'native custody';
     const nativeTeardown = await mountedRoute.openTeardown({
       mountPath,
-      mountIdentity: initialLocation.mountIdentity,
+      mountIdentity: boundLocation.mountIdentity,
       imageIdentity: saved.imageIdentity,
-      mountedDevice: initialLocation.mountedDevice,
+      mountedDevice: boundLocation.mountedDevice,
       wholeDisk: disk,
       imagePid: pid,
       backingOwner,
     });
     teardown = nativeTeardown;
     if (!nativeTeardown.media.startsWith(`${boot}:`)) throw refused();
+    const uuid =
+      saved.volumeUuid ?? volumeInfo.parse(await inspector.volume(mountPath, signal)).VolumeUUID;
     const location: MacosAttachmentLocation = Object.freeze({
-      ...initialLocation,
+      ...boundLocation,
+      volumeUuid: uuid,
       ...(history.size === 0
         ? {}
         : {
@@ -617,6 +645,7 @@ export async function attachEnrolledMacosProject(
             },
           }),
     });
+    observed = location;
     phase = 'mounted image proof';
     const owner = await observeFreshAttachment(location, inspector, disk, signal);
     if (
@@ -647,6 +676,7 @@ export async function attachEnrolledMacosProject(
       backingOwner,
       wholeDisk: disk,
       media: nativeTeardown.media,
+      volumeUuid: location.volumeUuid,
     };
     const save = (
       phase: Extract<MacosAttachmentReceipt, { facts: unknown }>['phase'],

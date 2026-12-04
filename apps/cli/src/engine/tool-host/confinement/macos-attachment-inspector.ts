@@ -1,12 +1,20 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { isAbsolute } from 'node:path';
+import { mkdir, realpath } from 'node:fs/promises';
+import { isAbsolute, join, resolve, sep } from 'node:path';
 
 import type { NativeProcessController } from '../../../process/native-process-owner.js';
 import { HostDeniedError } from '../errors.js';
-import type { MacosAttachmentInspector } from './macos-managed-attachment.js';
+import type { MacosAttachmentInspector, OwnedMacosAttachment } from './macos-managed-attachment.js';
 
 const MAX_UTILITY_BYTES = 131_072;
-type Utility = '/usr/bin/hdiutil' | '/usr/sbin/diskutil' | '/usr/bin/plutil';
+type Utility = '/usr/bin/hdiutil' | '/usr/sbin/diskutil' | '/usr/bin/plutil' | '/usr/bin/git';
+const localGitEnvironment = {
+  GIT_ALLOW_PROTOCOL: 'file',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_NO_REPLACE_OBJECTS: '1',
+  GIT_TERMINAL_PROMPT: '0',
+};
 const ATTACH_DEPRECATION = Buffer.from(
   "hdiutil: WARNING: 'hdiutil attach -nobrowse -owners -mountpoint ...' is deprecated. Please use 'diskutil image attach --mountOptions nobrowse --mountOptions owners --mountPoint ...' instead.\n",
 );
@@ -38,7 +46,11 @@ async function run(
     owner.assertAdmitting();
     child = spawn(executable, args, {
       cwd: '/',
-      env: { PATH: '/usr/bin:/bin', LANG: 'C' },
+      env: {
+        PATH: '/usr/bin:/bin',
+        LANG: 'C',
+        ...(executable === '/usr/bin/git' ? localGitEnvironment : {}),
+      },
       detached: true,
       shell: false,
       stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
@@ -104,6 +116,55 @@ async function run(
     });
     if (input !== undefined) child.stdin?.end(input);
   });
+}
+
+/** Materialize only a pinned local commit inside the first mounted project. */
+export async function materializeMacosManagedCheckout(
+  native: NativeProcessController,
+  attachment: OwnedMacosAttachment,
+  origin: { readonly source: string; readonly revision: string },
+  signal: AbortSignal,
+): Promise<string> {
+  const { mountPath } = attachment;
+  const { source, revision } = origin;
+  if (
+    process.platform !== 'darwin' ||
+    !isAbsolute(source) ||
+    resolve(source) !== source ||
+    !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(revision) ||
+    source === mountPath ||
+    source.startsWith(mountPath + sep) ||
+    mountPath.startsWith(source + sep) ||
+    (await realpath(source)) !== source
+  )
+    throw refused();
+  signal.throwIfAborted();
+  const checkout = join(mountPath, 'checkout');
+  await mkdir(checkout, { mode: 0o700 });
+  const git = (...args: readonly string[]) =>
+    run(
+      native,
+      '/usr/bin/git',
+      ['-C', checkout, '-c', 'core.hooksPath=/dev/null', '-c', 'gc.auto=0', ...args],
+      signal,
+    );
+  const format = revision.length === 64 ? 'sha256' : 'sha1';
+  await git('init', '--quiet', '--template=', `--object-format=${format}`);
+  await git(
+    'fetch',
+    '--quiet',
+    '--no-tags',
+    '--no-recurse-submodules',
+    '--no-write-fetch-head',
+    '--depth=1',
+    '--',
+    source,
+    revision,
+  );
+  await git('checkout', '--quiet', '--detach', revision, '--');
+  if (!(await git('rev-parse', 'HEAD')).equals(Buffer.from(`${revision}\n`))) throw refused();
+  signal.throwIfAborted();
+  return checkout;
 }
 
 /** Bounded, read-only OS probes. Their raw output is never published outside the host. */

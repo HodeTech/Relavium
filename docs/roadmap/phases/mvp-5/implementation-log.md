@@ -3422,8 +3422,8 @@ the normal CLI file writer in the independent checkout. The same writer
 refused the operator record. A parent permission change refused admission
 and input validation. The existing admission stayed invalid after restoration
 and a fresh admission passed. The fixed prepared-view fixture with its own
-adapter measured 11.51 ms added dispatch p95. This does not measure the
-product enrollment, provider activation or the exact-profile verify loop.
+adapter measured 11.51 ms added dispatch p95. Product enrollment, provider
+activation and the exact-profile verify loop have separate evidence gates.
 
 The [hosted advisory run on `97afde77`](https://github.com/HodeTech/Relavium/actions/runs/47269176922)
 passed all six legs, including the disposable `macos-26` fixture at managed

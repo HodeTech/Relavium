@@ -40,9 +40,13 @@ import {
   type MacosManagedAdmission,
   type MacosManagedAdmissionRequest,
 } from '../fs-native-metadata.js';
-import { createMacosAttachmentInspector } from './macos-attachment-inspector.js';
+import {
+  createMacosAttachmentInspector,
+  materializeMacosManagedCheckout,
+} from './macos-attachment-inspector.js';
 import {
   attachEnrolledMacosProject,
+  attachProvisioningMacosProject,
   macosAttachmentIdentity as identity,
   MacosAttachmentReleaseUnconfirmed,
   MacosManagedAttachmentBusy,
@@ -154,6 +158,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
     const managedParent = join(root, 'managed-checkout');
     const registeredMount = join(managedParent, MANAGED_MACOS_MOUNT);
     let registeredIdentity: string | undefined;
+    const provisionedMount = join(root, 'provisioned-volume');
+    let provisionedIdentity: string | undefined;
     const home = join(root, 'operator');
     const seed = join(root, 'seed');
     const checkout = join(mountpoint, 'checkout');
@@ -1528,6 +1534,66 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           ownedImages.delete(enrolled);
         }
 
+        await mkdir(provisionedMount, { mode: 0o700 });
+        const provisionDirectory = await lstat(provisionedMount, { bigint: true });
+        provisionedIdentity = identity(provisionDirectory);
+        const sourceText = join(seed, 'input.txt');
+        const localEdit = 'uncommitted edit in the original fixture\n';
+        await writeFile(sourceText, localEdit);
+        await withMacosManagedProjectRecord(home, 'first', true, async (record) => {
+          const backing = join(record.directory, MANAGED_MACOS_IMAGE);
+          await createImage(backing);
+          const source = {
+            source: seed,
+            revision: git(seed, 'rev-parse', 'HEAD'),
+            imageIdentity: identity(await lstat(backing, { bigint: true })),
+            mount: {
+              path: provisionedMount,
+              parentIdentity: identity(await lstat(root, { bigint: true })),
+              directoryIdentity: identity(provisionDirectory),
+            },
+          };
+          await record.beginProvisioning(source);
+          await expect(
+            attachEnrolledMacosProject(record, inspectionProcesses, signal),
+          ).rejects.toBeInstanceOf(HostDeniedError);
+          const first = await attachProvisioningMacosProject(record, inspectionProcesses, signal);
+          let uuid: string;
+          try {
+            uuid = await first.withAttachment(async (attachment) => {
+              const checkout = await materializeMacosManagedCheckout(
+                inspectionProcesses,
+                attachment,
+                source,
+                signal,
+              );
+              expect(git(checkout, 'rev-parse', 'HEAD')).toBe(source.revision);
+              expect(await readFile(join(checkout, 'input.txt'), 'utf8')).toBe(fixtureInput);
+              return attachment.volumeUuid;
+            });
+            await expect(record.enroll({ ...source, volumeUuid: uuid })).rejects.toBeInstanceOf(
+              HostDeniedError,
+            );
+          } finally {
+            await first.close();
+          }
+          await expect(
+            record.enroll({ ...source, volumeUuid: randomUUID() }),
+          ).rejects.toBeInstanceOf(HostDeniedError);
+          await record.enroll({ ...source, volumeUuid: uuid });
+          const reopened = await attachEnrolledMacosProject(record, inspectionProcesses, signal);
+          try {
+            await reopened.withAttachment(async ({ mountPath, volumeUuid }) => {
+              expect(volumeUuid).toBe(uuid);
+              expect(git(join(mountPath, 'checkout'), 'rev-parse', 'HEAD')).toBe(source.revision);
+            });
+          } finally {
+            await reopened.close();
+          }
+          expect(await readFile(sourceText, 'utf8')).toBe(localEdit);
+          ownedImages.delete(backing);
+        });
+
         console.log(
           JSON.stringify({
             architecture: process.arch,
@@ -1549,6 +1615,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             enrolledRouteRecheckedAtAdmissionAndInputValidation: reopening === true,
             originalImageReopened: reopening === true,
             retainedTeardownPassed: reopening === true,
+            firstEnrollmentLearnedVolumeIdentity: true,
             concurrentEditPreserved: true,
           }),
         );
@@ -1573,6 +1640,11 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         if (identity(await lstat(registeredMount, { bigint: true })) !== registeredIdentity)
           throw new Error('The separate fixture mountpoint was not restored.');
         await rmdir(registeredMount);
+      }
+      if (provisionedIdentity !== undefined) {
+        if (identity(await lstat(provisionedMount, { bigint: true })) !== provisionedIdentity)
+          throw new Error('The provisioning fixture mountpoint was not restored.');
+        await rmdir(provisionedMount);
       }
       await rmdir(mountpoint);
       await rm(root, { recursive: true, force: true });
