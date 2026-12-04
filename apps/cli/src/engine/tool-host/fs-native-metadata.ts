@@ -91,7 +91,11 @@ interface NativeMetadataProtocol {
     remainingMs: number,
   ) => Promise<unknown>;
   releaseMacosManagedLaunch?: (handle: unknown) => unknown;
-  clearMacosManagedView?: (handle: unknown, scratchOnly: boolean) => Promise<unknown>;
+  clearMacosManagedView?: (
+    handle: unknown,
+    scratchOnly: boolean,
+    recoveryStep?: number,
+  ) => Promise<unknown>;
   checkMacosManagedExistingWrite?: (
     prepared: unknown,
     parent: string,
@@ -301,7 +305,7 @@ export interface MacosManagedAdmission {
   recheckLaunch(deadline: number): Promise<boolean>;
   verifyWorkload(pid: number, deadline: number): Promise<string | undefined>;
   releaseLaunch(): void;
-  clearView(scope: 'scratch' | 'entire'): Promise<void>;
+  clearView(scope: 'scratch' | 'entire' | 'recovery-contents' | 'empty-anchor'): Promise<void>;
   release(): Promise<void>;
 }
 
@@ -624,7 +628,7 @@ function macosTeardownPort(
   };
 }
 
-const MACOS_MANAGED_ADMISSION_VERSION = 19;
+const MACOS_MANAGED_ADMISSION_VERSION = 20;
 
 /** An incomplete native artifact cannot start the managed attachment operation. */
 export async function macosImageBackingObserver(): Promise<
@@ -944,7 +948,12 @@ export async function openMacosManagedAdmission(
         )
           return Promise.reject(unavailable());
         const result = clearView
-          .call(addon, handle, scope === 'scratch')
+          .call(
+            addon,
+            handle,
+            scope === 'scratch',
+            scope === 'recovery-contents' ? 1 : scope === 'empty-anchor' ? 2 : undefined,
+          )
           .then((cleared) => {
             if (cleared !== true) throw unavailable();
           })

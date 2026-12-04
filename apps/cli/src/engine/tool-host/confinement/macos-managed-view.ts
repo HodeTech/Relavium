@@ -200,12 +200,21 @@ export async function prepareMacosManagedView(options: {
   const scratch = join(anchor, 'scratch');
   let admission: MacosManagedAdmission | undefined;
   let commandCustody: MacosCommandViewCustody | undefined;
+  let claimConfirmed = false;
+  let contentsCleared = false;
   let viewCleared = false;
   const restrictedDirectories: { readonly path: string; readonly info: BigIntStats }[] = [];
   const close = async () => {
     if (admission !== undefined) {
       if (!viewCleared) {
-        await admission.clearView('entire');
+        if (claimConfirmed && commandCustody !== undefined) {
+          if (!contentsCleared) {
+            await admission.clearView('recovery-contents');
+            contentsCleared = true;
+          }
+          await commandCustody.markEmptied();
+          await admission.clearView('empty-anchor');
+        } else await admission.clearView('entire');
         viewCleared = true;
       }
       await admission.release();
@@ -251,6 +260,7 @@ export async function prepareMacosManagedView(options: {
       scratchIdentity: `${scratchInfo.ino}:${scratchInfo.birthtimeNs}`,
     });
     await commandCustody?.confirm();
+    claimConfirmed = commandCustody !== undefined;
     const before = await inventory(checkout, source, signal);
     const directories: { readonly path: string; readonly mode: number }[] = [];
     for (const [name, entry] of before) {

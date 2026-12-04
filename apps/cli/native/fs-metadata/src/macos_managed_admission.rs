@@ -467,6 +467,7 @@ struct Admission {
     view_anchor: Option<usize>,
     scratch: Option<LaunchDirectory>,
     recovery: Option<ManagedViewRecovery>,
+    view_emptied: bool,
     inputs: Option<inputs::Receipt>,
     launch: Option<ManagedLaunch>,
     custody_valid: bool,
@@ -929,6 +930,7 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
         view_anchor,
         scratch,
         recovery: request.recovery.clone(),
+        view_emptied: false,
         inputs: None,
         launch: None,
         custody_valid: true,
@@ -955,7 +957,7 @@ impl Task for OpenManagedAdmission {
 
 #[napi]
 pub fn macos_managed_admission_version() -> u32 {
-    19
+    20
 }
 
 fn matches_view_identity(binding: Binding, identity: &str) -> bool {
@@ -1056,7 +1058,7 @@ fn remove_bound_directory(
     Ok(())
 }
 
-fn clear_recovered_view(admission: &mut Admission, deadline: Instant) -> Result<()> {
+fn clear_recovered_view(admission: &mut Admission, deadline: Instant, step: u32) -> Result<()> {
     let proof = admission.recovery.as_ref().ok_or_else(refused)?;
     let index = admission.view_anchor.ok_or_else(refused)?;
     let anchor = &admission.graph.dirs[index];
@@ -1077,7 +1079,7 @@ fn clear_recovered_view(admission: &mut Admission, deadline: Instant) -> Result<
             name if name == c"scratch" => &proof.scratch,
             _ => return Err(refused()),
         };
-        if children.len() == 2 {
+        if step == 2 || children.len() == 2 {
             return Err(refused());
         }
         let child = LaunchDirectory::open(&anchor.file, name, &anchor.filesystem)?;
@@ -1102,6 +1104,12 @@ fn clear_recovered_view(admission: &mut Admission, deadline: Instant) -> Result<
         cleanup.remove_contents(&child.file, 0)?;
         remove_bound_directory(&anchor.file, &child.name, &child.file, child.binding)?;
     }
+    if step == 1 {
+        if !inputs::is_empty_directory(&anchor.file)? {
+            return Err(refused());
+        }
+        return admission.verify_routes(deadline);
+    }
     remove_bound_directory(parent, name, &anchor.file, anchor.binding)?;
     if entry(parent, name)?.is_some() {
         return Err(refused());
@@ -1113,6 +1121,7 @@ fn clear_recovered_view(admission: &mut Admission, deadline: Instant) -> Result<
 pub struct ClearManagedView {
     held: Arc<Mutex<Option<Admission>>>,
     scratch_only: bool,
+    recovery_step: u32,
     deadline: Instant,
 }
 
@@ -1128,14 +1137,38 @@ impl Task for ClearManagedView {
         }
         admission.verify_routes(self.deadline)?;
         if admission.recovery.is_some() {
-            if self.scratch_only {
+            if self.scratch_only || self.recovery_step > 2 {
                 return Err(refused());
             }
-            clear_recovered_view(admission, self.deadline)?;
+            clear_recovered_view(admission, self.deadline, self.recovery_step)?;
             return Ok(true);
+        }
+        if self.recovery_step > 2 || (self.scratch_only && self.recovery_step != 0) {
+            return Err(refused());
         }
         let index = admission.view_anchor.ok_or_else(refused)?;
         let anchor = &admission.graph.dirs[index];
+        if self.recovery_step == 2 {
+            if !admission.view_emptied {
+                return Err(refused());
+            }
+            let ((parent, name), _) = admission
+                .graph
+                .routes
+                .iter()
+                .find(|(_, route)| route.directory == Some(index))
+                .ok_or_else(refused)?;
+            let parent = &admission.graph.dirs[*parent].file;
+            remove_bound_directory(parent, name, &anchor.file, anchor.binding)?;
+            if entry(parent, name)?.is_some() {
+                return Err(refused());
+            }
+            admission.custody_valid = false;
+            return Ok(true);
+        }
+        if admission.view_emptied {
+            return Err(refused());
+        }
         let max_depth = MAX_DIRECTORIES
             .checked_sub(admission.graph.dirs.len() + 2)
             .ok_or_else(refused)?;
@@ -1164,6 +1197,28 @@ impl Task for ClearManagedView {
             cleanup.remove_contents(&view.file, 0)?;
             remove_bound_directory(&anchor.file, &scratch.name, &scratch.file, scratch.binding)?;
             remove_bound_directory(&anchor.file, c"tree", &view.file, view.binding)?;
+            if self.recovery_step == 1 {
+                if !inputs::is_empty_directory(&anchor.file)? {
+                    return Err(refused());
+                }
+                let route = admission
+                    .graph
+                    .routes
+                    .get_mut(&(index, c"tree".to_owned()))
+                    .ok_or_else(refused)?;
+                if route.directory != Some(admission.view) {
+                    return Err(refused());
+                }
+                route.expected = None;
+                route.directory = None;
+                admission
+                    .private_routes
+                    .retain(|(index, _)| *index != admission.view);
+                admission.scratch = None;
+                admission.inputs = None;
+                admission.view_emptied = true;
+                return admission.verify_routes(self.deadline).map(|()| true);
+            }
             remove_bound_directory(
                 &admission.graph.dirs[*parent].file,
                 name,
@@ -1187,10 +1242,12 @@ impl Task for ClearManagedView {
 pub fn clear_macos_managed_view(
     handle: External<ManagedAdmissionHandle>,
     scratch_only: bool,
+    recovery_step: Option<u32>,
 ) -> AsyncTask<ClearManagedView> {
     AsyncTask::new(ClearManagedView {
         held: Arc::clone(&handle.0),
         scratch_only,
+        recovery_step: recovery_step.unwrap_or(0),
         deadline: Instant::now() + MAX_WORK_TIME,
     })
 }
@@ -1476,7 +1533,7 @@ impl Task for RecheckManagedAdmission {
                 return false;
             };
             if let Some(check) = self.inputs {
-                if admission.recovery.is_some() {
+                if admission.recovery.is_some() || admission.view_emptied {
                     return false;
                 }
                 if admission.check_inputs(check, self.deadline).is_err() {

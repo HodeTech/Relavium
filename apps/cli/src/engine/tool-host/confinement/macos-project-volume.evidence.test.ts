@@ -20,7 +20,7 @@ import {
   type FileHandle,
 } from 'node:fs/promises';
 import { release, tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
@@ -69,6 +69,7 @@ import {
 import {
   MacosAttachmentReceiptUnconfirmed,
   withMacosManagedProjectRecord,
+  type MacosCommandViewReceipt,
 } from './macos-managed-project-record.js';
 import { createSessionConfinement } from './provider.js';
 
@@ -1987,7 +1988,30 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       await withMacosManagedProjectRecord(home, 'product', false, async (record) => {
         expect(await record.readApproval()).toEqual(approval);
         await record.verifyMountClaim(approval.mount);
-        const attachment = await attachEnrolledMacosProject(record, native, signal);
+        let sawEmptiedReceipt = false;
+        let lostReleaseReply = false;
+        let interruptedView: MacosCommandViewReceipt | undefined;
+        const attachment = await attachEnrolledMacosProject(
+          {
+            ...record,
+            async saveAttachment(receipt, verify) {
+              await record.saveAttachment(receipt, verify);
+              if (receipt.phase !== 'mounted' || receipt.facts.commandView?.workload === undefined)
+                return;
+              const view = receipt.facts.commandView;
+              if (view.phase === 'emptied') {
+                expect(await readdir(join(mount, view.name))).toEqual([]);
+                sawEmptiedReceipt = true;
+              }
+              if (view.phase === 'released' && !lostReleaseReply) {
+                lostReleaseReply = true;
+                throw new Error('The fixture lost the release acknowledgement after publication.');
+              }
+            },
+          },
+          native,
+          signal,
+        );
         try {
           await attachment.withAttachment(async (owned) => {
             const checkout = join(mount, 'checkout');
@@ -2358,6 +2382,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                   const viewReceipt = savedView.facts.commandView;
                   expect(viewReceipt?.phase).toBe('released');
                   expect(viewReceipt?.workload).toMatch(/^\d{1,10}:\d{1,20}:\d{1,6}$/u);
+                  expect(sawEmptiedReceipt).toBe(true);
+                  expect(lostReleaseReply).toBe(true);
                   if (viewReceipt === undefined)
                     throw new Error('Expected a managed view receipt.');
                   await expect(lstat(join(mount, viewReceipt.name))).rejects.toMatchObject({
@@ -2438,7 +2464,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                   if (recovered === undefined)
                     throw new Error('Expected exact view recovery custody.');
                   try {
-                    await recovered.clearView('entire');
+                    await recovered.clearView('recovery-contents');
+                    expect(await readdir(recoveryAnchor)).toEqual([]);
+                    await recovered.clearView('empty-anchor');
                   } finally {
                     await recovered.release();
                   }
@@ -2544,12 +2572,121 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               console.log(
                 JSON.stringify({ managedProductionPathFixtureWarmAddedP95Ms: p95(warm) }),
               );
+              const fixtureAnchor = await mkdtemp(join(mount, '.relavium-view-'));
+              const fixtureTree = join(fixtureAnchor, 'tree');
+              const fixtureScratch = join(fixtureAnchor, 'scratch');
+              await mkdir(fixtureTree, { mode: 0o700 });
+              await mkdir(fixtureScratch, { mode: 0o700 });
+              await writeFile(join(fixtureTree, 'fixture.txt'), 'retired fixture\n');
+              const stamp = async (path: string) => {
+                const info = await lstat(path, { bigint: true });
+                return `${info.ino}:${info.birthtimeNs}`;
+              };
+              interruptedView = {
+                operation: randomUUID(),
+                name: basename(fixtureAnchor),
+                identity: await stamp(fixtureAnchor),
+                treeIdentity: await stamp(fixtureTree),
+                scratchIdentity: await stamp(fixtureScratch),
+                boot: randomUUID(),
+                phase: 'owned',
+              };
             } finally {
               await confinement.close();
             }
           });
         } finally {
           await attachment.close();
+        }
+        const detached = await record.readAttachment();
+        if (detached?.phase !== 'detached' || detached.facts.commandView?.phase !== 'released')
+          throw new Error('Expected the released managed view in the detached receipt.');
+        const { operation, name, identity: viewIdentity } = detached.facts.commandView;
+        const priorReceipt = {
+          ...detached,
+          facts: {
+            ...detached.facts,
+            commandView: { operation, name, identity: viewIdentity, phase: 'released' },
+          },
+        };
+        const attachmentPath = join(record.directory, 'attachment.json');
+        const currentBytes = await readFile(attachmentPath);
+        try {
+          await writeFile(
+            attachmentPath,
+            JSON.stringify({
+              version: 1,
+              projectIdentity: identity(await lstat(record.directory, { bigint: true })),
+              receipt: priorReceipt,
+            }),
+          );
+          const legacy = await record.readAttachment();
+          if (legacy?.phase !== 'detached')
+            throw new Error('Expected the legacy detached receipt.');
+          expect(legacy.facts.volumeUuid).toBe(detached.facts.volumeUuid);
+          expect(legacy.facts.commandView).toBeUndefined();
+        } finally {
+          await writeFile(attachmentPath, currentBytes);
+        }
+        // Simulate a prior-boot receipt only after this real disposable media has been detached.
+        // The recovery must still reacquire the registered volume and delete only the recorded view.
+        const recoveryCase = interruptedView;
+        if (recoveryCase === undefined) throw new Error('Expected the interrupted view fixture.');
+        const mediaSuffix = detached.facts.media.slice(36);
+        const interruptedReceipt = {
+          ...detached,
+          phase: 'mounted',
+          boot: recoveryCase.boot,
+          facts: {
+            ...detached.facts,
+            media: recoveryCase.boot + mediaSuffix,
+            commandView: recoveryCase,
+          },
+        };
+        await writeFile(
+          attachmentPath,
+          JSON.stringify({
+            version: 1,
+            projectIdentity: identity(await lstat(record.directory, { bigint: true })),
+            receipt: interruptedReceipt,
+          }),
+        );
+        const beforeDispatch = new AbortController();
+        const cancelled = new Error(
+          'The fixture cancelled the first recovery attach before dispatch.',
+        );
+        await expect(
+          attachEnrolledMacosProject(
+            {
+              ...record,
+              async saveAttachment(receipt, verify) {
+                await record.saveAttachment(receipt, verify);
+                if (receipt.phase === 'attaching') beforeDispatch.abort(cancelled);
+              },
+            },
+            native,
+            beforeDispatch.signal,
+          ),
+        ).rejects.toBe(cancelled);
+        expect(await record.readAttachment()).toMatchObject({
+          phase: 'not-started',
+          previousFacts: {
+            commandView: { operation: recoveryCase.operation, boot: recoveryCase.boot },
+          },
+        });
+        const reopened = await attachEnrolledMacosProject(record, native, signal);
+        try {
+          await reopened.withAttachment(async () => {
+            await expect(lstat(join(mount, recoveryCase.name))).rejects.toMatchObject({
+              code: 'ENOENT',
+            });
+            expect(await record.readAttachment()).toMatchObject({
+              phase: 'mounted',
+              facts: { commandView: { operation: recoveryCase.operation, phase: 'released' } },
+            });
+          });
+        } finally {
+          await reopened.close();
         }
       });
     } finally {

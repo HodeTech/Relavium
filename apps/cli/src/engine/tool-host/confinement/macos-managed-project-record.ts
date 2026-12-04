@@ -92,22 +92,33 @@ const attachmentMedia = z
     media: z.string().regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::\d{1,20}){3}$/iu),
   })
   .strict();
-const commandViewReceipt = z
+const commandViewFields = z
   .object({
     operation: z.string().uuid(),
     name: z.string().regex(/^\.relavium-view-[A-Za-z0-9]{6}$/u),
     identity: checkoutIdentity,
-    treeIdentity: checkoutIdentity,
-    scratchIdentity: checkoutIdentity,
-    boot: z.string().uuid(),
-    phase: z.enum(['owned', 'released']),
     workload: z
       .string()
       .regex(/^\d{1,10}:\d{1,20}:\d{1,6}$/u)
       .optional(),
   })
   .strict();
+const commandViewReceipt = commandViewFields.extend({
+  treeIdentity: checkoutIdentity,
+  scratchIdentity: checkoutIdentity,
+  boot: z.string().uuid(),
+  phase: z.enum(['owned', 'emptied', 'released']),
+});
 export type MacosCommandViewReceipt = z.infer<typeof commandViewReceipt>;
+export function holdsMacosCommandView(
+  view: MacosCommandViewReceipt | undefined,
+): view is MacosCommandViewReceipt & { phase: 'owned' | 'emptied' } {
+  return view !== undefined && view.phase !== 'released';
+}
+// A completed older receipt grants no cleanup authority. Owned legacy views still require inspection.
+const persistedCommandView = z
+  .union([commandViewReceipt, commandViewFields.extend({ phase: z.literal('released') })])
+  .transform((receipt) => ('boot' in receipt ? receipt : undefined));
 
 const attachmentFacts = attachmentMedia.extend({
   mountIdentity: identity,
@@ -122,7 +133,7 @@ const attachmentFacts = attachmentMedia.extend({
     .strict()
     .optional(),
   checkoutIdentity: checkoutIdentity.optional(),
-  commandView: commandViewReceipt.optional(),
+  commandView: persistedCommandView.optional(),
 });
 export const MAX_RETIRED_MACOS_IMAGES = 4;
 const attachmentFields = z
@@ -258,7 +269,7 @@ function validAttachmentTransition(
     return (
       (next.phase === 'mounted' &&
         retainsCheckout(previous.previousFacts, next.facts) &&
-        (previous.previousFacts?.commandView?.phase !== 'owned' ||
+        (!holdsMacosCommandView(previous.previousFacts?.commandView) ||
           JSON.stringify(previous.previousFacts.commandView) ===
             JSON.stringify(next.facts.commandView)) &&
         retainsKnownMedia(previous, next)) ||
@@ -285,7 +296,7 @@ function validAttachmentTransition(
       viewAfter === undefined
     )
       return false;
-    if (viewBefore?.phase !== 'owned')
+    if (!holdsMacosCommandView(viewBefore))
       return (
         viewAfter.phase === 'owned' &&
         viewAfter.workload === undefined &&
@@ -299,14 +310,14 @@ function validAttachmentTransition(
       viewBefore.treeIdentity === viewAfter.treeIdentity &&
       viewBefore.scratchIdentity === viewAfter.scratchIdentity &&
       viewBefore.boot === viewAfter.boot;
-    return (
-      sameView &&
-      (viewAfter.phase === 'released'
-        ? viewBefore.workload === viewAfter.workload
-        : viewBefore.workload === undefined && viewAfter.workload !== undefined)
-    );
+    if (!sameView) return false;
+    if (viewBefore.phase === 'emptied')
+      return viewAfter.phase === 'released' && viewBefore.workload === viewAfter.workload;
+    return viewAfter.phase === 'owned'
+      ? viewBefore.workload === undefined && viewAfter.workload !== undefined
+      : viewBefore.workload === viewAfter.workload;
   }
-  if (viewBefore?.phase === 'owned')
+  if (holdsMacosCommandView(viewBefore))
     return (
       next.phase === 'detached' && (previous.phase === 'mounted' || previous.phase === 'unmounting')
     );
@@ -877,7 +888,7 @@ export async function withMacosManagedProjectOutcome<T>(
               previous !== undefined &&
               'facts' in previous &&
               (previous.facts.checkoutStarted === true ||
-                previous.facts.commandView?.phase === 'owned') &&
+                holdsMacosCommandView(previous.facts.commandView)) &&
               previous.phase !== 'ejecting' &&
               (previous.boot === undefined ||
                 lease.attachmentBoot === undefined ||

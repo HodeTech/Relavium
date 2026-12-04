@@ -3588,10 +3588,21 @@ mismatched anchor or child identity and removed the exact view after its scratch
 directory was already gone. The view keeps its original boot identity across
 recovery attempts, and failed initial writes remain reconcilable under the
 retained custody handle. The earlier-boot recovery path uses positive media-absence
-and mount-route checks before opening the recorded directory. A missing anchor
-without a confirmed removal remains unresolved, as does a same-boot uncertain
-attachment. A physical restart and the full exact-profile acceptance remain
-open. The local no-output warm control added 16.68 ms at p95.
+and mount-route checks before opening the recorded directory. Cleanup persists
+an emptied receipt before removing the final anchor and reconciles a lost
+release acknowledgement from the exact stored receipt. A disappearing directory
+without the empty proof remains unresolved, as does a same-boot uncertain
+attachment. A mounted fixture displaced a completed attachment with a simulated
+older-boot receipt, cancelled the first reattachment before dispatch, and then
+recovered the view on a second verified attach. A physical restart and the full
+exact-profile acceptance remain open. The local no-output warm control added
+18.88 ms at p95.
+
+The [macOS 26 hosted run](https://github.com/HodeTech/Relavium/actions/runs/47306300819)
+exhausted three attempts to acquire the unmounted image's raw media for eject.
+The native path now drops the retired filesystem descriptor after confirmed
+unmount. It allows more pre-eject busy retries within the existing eight-second
+window, with the same held media and route checks before every attempt.
 
 ### MVP-5 close-out checks
 

@@ -631,7 +631,7 @@ struct Teardown {
     image: File,
     image_binding: Binding,
     route: Arc<MountRoute>,
-    mount: File,
+    mount: Option<File>,
     mount_binding: Binding,
     mount_fs: Filesystem,
     disk: Service,
@@ -737,7 +737,7 @@ impl OpenTeardown {
             image,
             image_binding,
             route,
-            mount,
+            mount: Some(mount),
             mount_binding,
             mount_fs,
             disk,
@@ -780,9 +780,10 @@ impl Teardown {
     }
 
     fn verify_mount(&self) -> Result<()> {
+        let mount = self.mount.as_ref().ok_or_else(refused)?;
         if !self.route.covered()?
-            || Binding::new(&file_stat(&self.mount)?) != self.mount_binding
-            || filesystem(&self.mount)? != self.mount_fs
+            || Binding::new(&file_stat(mount)?) != self.mount_binding
+            || filesystem(mount)? != self.mount_fs
             || named_stat(&self.route.parent().file, &self.route.name)?.map(|s| Binding::new(&s))
                 != Some(self.mount_binding)
         {
@@ -857,7 +858,11 @@ impl Teardown {
         self.verify_image(deadline)?;
         self.verify_mount()?;
         check_deadline(deadline)?;
-        if unsafe { (self.unmount)(self.mount.as_raw_fd(), 0) } == 0 {
+        let mount = self.mount.as_ref().ok_or_else(refused)?;
+        if unsafe { (self.unmount)(mount.as_raw_fd(), 0) } == 0 {
+            // The mounted filesystem proof has retired. Release its last retained
+            // descriptor before acquiring exclusive access to the bound raw media.
+            drop(self.mount.take());
             self.phase = Phase::Unmounted;
             return Ok("unmounted");
         }
@@ -1097,7 +1102,7 @@ impl Task for PrepareCheckout {
         }
         session.verify_image(self.deadline)?;
         session.verify_mount()?;
-        let root = open_at(&session.mount, c".", DIR_FLAGS)?;
+        let root = open_at(session.mount.as_ref().ok_or_else(refused)?, c".", DIR_FLAGS)?;
         if Binding::new(&file_stat(&root)?) != session.mount_binding {
             return Err(refused());
         }
@@ -1158,7 +1163,7 @@ impl Task for PublishCheckout {
         }
         session.verify_image(self.deadline)?;
         session.verify_mount()?;
-        let root = open_at(&session.mount, c".", DIR_FLAGS)?;
+        let root = open_at(session.mount.as_ref().ok_or_else(refused)?, c".", DIR_FLAGS)?;
         if Binding::new(&file_stat(&root)?) != session.mount_binding
             || self.cancelled.load(std::sync::atomic::Ordering::Acquire)
         {

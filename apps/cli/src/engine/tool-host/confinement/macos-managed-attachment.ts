@@ -24,6 +24,7 @@ import {
   withMacosProvisioningGit,
 } from './macos-attachment-inspector.js';
 import {
+  holdsMacosCommandView,
   MAX_RETIRED_MACOS_IMAGES,
   MacosAttachmentReceiptUnconfirmed,
   MacosManagedCommandRetirementUnconfirmed,
@@ -116,6 +117,7 @@ export interface OwnedMacosAttachment extends MacosAttachmentLocation {
 export interface MacosCommandViewCustody {
   confirm(): Promise<void>;
   recordWorkload(stamp: string): Promise<void>;
+  markEmptied(): Promise<void>;
   release(): Promise<void>;
 }
 
@@ -429,6 +431,7 @@ async function findMountedImageOwner(
 export const MANAGED_MACOS_IMAGE = 'project.sparseimage';
 export const MANAGED_MACOS_MOUNT = 'volume';
 const MAX_TEARDOWN_ATTEMPTS = 3;
+const MAX_EJECT_ATTEMPTS = 7;
 
 export interface MountedMacosManagedProject {
   /** Keep the entire invocation and its publication inside this lifetime. */
@@ -597,8 +600,9 @@ async function attachManagedImage(
     )
       throw new MacosAttachmentReceiptUnconfirmed();
     const prior = previous !== undefined && 'facts' in previous ? previous : undefined;
-    const recoverView =
-      previousFacts?.commandView?.phase === 'owned' ? previousFacts.commandView : undefined;
+    const recoverView = holdsMacosCommandView(previousFacts?.commandView)
+      ? previousFacts.commandView
+      : undefined;
     if (
       recoverView !== undefined &&
       (recoverView.boot.toLowerCase() === boot.toLowerCase() ||
@@ -759,7 +763,7 @@ async function attachManagedImage(
         commandRetirementUnconfirmed = true;
       },
       claimCommandView: (binding: MacosCommandViewBinding): MacosCommandViewCustody => {
-        if (commandView?.phase === 'owned' || checkoutIdentity === undefined || finishing)
+        if (holdsMacosCommandView(commandView) || checkoutIdentity === undefined || finishing)
           throw refused();
         const previousView = commandView;
         const ownedView: MacosCommandViewReceipt = {
@@ -769,7 +773,7 @@ async function attachManagedImage(
           boot,
         };
         commandView = ownedView;
-        const currentView = () => {
+        const currentView = (): MacosCommandViewReceipt => {
           if (commandView?.operation !== ownedView.operation) throw refused();
           return commandView;
         };
@@ -782,6 +786,12 @@ async function attachManagedImage(
             const next = { ...current, workload };
             await save('mounted', verifyMountedAttachment, next);
             commandView = next;
+          },
+          async markEmptied() {
+            const current = currentView();
+            if (current.phase === 'emptied') return;
+            if (current.phase !== 'owned') throw refused();
+            await recordViewState({ ...current, phase: 'emptied' }, verifyMountedAttachment);
           },
           async release() {
             const current = currentView();
@@ -800,9 +810,7 @@ async function attachManagedImage(
               ...saved.facts.commandView,
               phase: 'released',
             };
-            if (saved.facts.commandView.phase !== 'released')
-              await save('mounted', verifyMountedAttachment, retired);
-            commandView = retired;
+            await recordViewState(retired, verifyMountedAttachment);
           },
         };
       },
@@ -819,11 +827,11 @@ async function attachManagedImage(
     let checkoutPreparedIdentity = previousFacts?.checkoutPreparedIdentity;
     let checkoutPreparation = previousFacts?.checkoutPreparation;
     let checkoutIdentity = previousFacts?.checkoutIdentity;
-    let commandView = recoverView;
+    let commandView: MacosCommandViewReceipt | undefined = recoverView;
     const save = (
       phase: Extract<MacosAttachmentReceipt, { facts: unknown }>['phase'],
       beforePublish?: () => Promise<void>,
-      savedView = commandView,
+      savedView: MacosCommandViewReceipt | undefined = commandView,
     ) =>
       record.saveAttachment(
         {
@@ -853,6 +861,21 @@ async function attachManagedImage(
         });
       return checkingMount;
     };
+    const recordViewState = async (state: MacosCommandViewReceipt, verify: () => Promise<void>) => {
+      try {
+        await save('mounted', verify, state);
+      } catch (error) {
+        const observed = await record.readAttachment().catch(() => undefined);
+        if (
+          observed?.phase !== 'mounted' ||
+          observed.operation !== receipt.operation ||
+          JSON.stringify(observed.facts.commandView) !== JSON.stringify(state)
+        )
+          throw error;
+        await verify();
+      }
+      commandView = state;
+    };
     phase = 'mounted receipt';
     await save('mounted', verifyMountedAttachment);
     if (recoverView !== undefined) {
@@ -867,37 +890,41 @@ async function attachManagedImage(
             'code' in error &&
             error.code === 'ENOENT',
         );
-      const held = await openVerifiedMacosManagedAdmission(
-        attachment,
-        {
-          checkout: 'checkout',
-          view: `${recoverView.name}/tree`,
-          protected: [record.directory],
-          recovery: {
-            anchor: recoverView.identity,
-            tree: recoverView.treeIdentity,
-            scratch: recoverView.scratchIdentity,
+      if (recoverView.phase === 'owned' || !(await absent())) {
+        const held = await openVerifiedMacosManagedAdmission(
+          attachment,
+          {
+            checkout: 'checkout',
+            view: `${recoverView.name}/tree`,
+            protected: [record.directory],
+            recovery: {
+              anchor: recoverView.identity,
+              tree: recoverView.treeIdentity,
+              scratch: recoverView.scratchIdentity,
+            },
           },
-        },
-        inspector,
-        signal,
-      );
-      if (held === undefined) throw refused();
-      try {
-        await held.clearView('entire');
-      } finally {
-        await held.release();
+          inspector,
+          signal,
+        );
+        if (held === undefined) throw refused();
+        try {
+          if (recoverView.phase === 'owned') {
+            await held.clearView('recovery-contents');
+            await recordViewState({ ...recoverView, phase: 'emptied' }, async () => {
+              await verifyMountedAttachment();
+              if (!(await held.recheck())) throw refused();
+            });
+          }
+          await held.clearView('empty-anchor');
+        } finally {
+          await held.release();
+        }
       }
       const retired: MacosCommandViewReceipt = { ...recoverView, phase: 'released' };
-      await save(
-        'mounted',
-        async () => {
-          await verifyMountedAttachment();
-          if (!(await absent())) throw refused();
-        },
-        retired,
-      );
-      commandView = retired;
+      await recordViewState(retired, async () => {
+        await verifyMountedAttachment();
+        if (!(await absent())) throw refused();
+      });
     }
 
     let unmounted = false;
@@ -965,7 +992,7 @@ async function attachManagedImage(
       await users.done;
       if (commandRetirementUnconfirmed)
         throw new MacosManagedAttachmentUnconfirmed(location, 'managed command retirement');
-      if (commandView?.phase === 'owned')
+      if (holdsMacosCommandView(commandView))
         throw new MacosManagedAttachmentUnconfirmed(location, 'managed command view release');
       if (settled) {
         await release();
@@ -1014,7 +1041,7 @@ async function attachManagedImage(
         uncertain = false;
       }
       for (;;) {
-        if (ejectAttempts === MAX_TEARDOWN_ATTEMPTS) throw new MacosManagedAttachmentBusy();
+        if (ejectAttempts === MAX_EJECT_ATTEMPTS) throw new MacosManagedAttachmentBusy();
         if (!(await restored())) throw refused();
         await save('ejecting');
         deadline.throwIfAborted();
@@ -1024,8 +1051,8 @@ async function attachManagedImage(
         const result = await nativeTeardown.run('eject').catch(() => 'uncertain' as const);
         if (result !== 'busy') break;
         uncertain = false;
-        if (ejectAttempts < MAX_TEARDOWN_ATTEMPTS)
-          await delay(300 * ejectAttempts, undefined, { signal: deadline });
+        if (ejectAttempts < MAX_EJECT_ATTEMPTS)
+          await delay(300 * Math.min(ejectAttempts, 3), undefined, { signal: deadline });
       }
       // A settled native error can still have removed this image. Prove the result without replay.
       await releaseAttachment();
