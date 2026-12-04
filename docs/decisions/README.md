@@ -226,6 +226,7 @@ flowchart TD
 | 0180 | [Managed macOS checkouts have a separate mount root](0180-managed-macos-checkouts-have-a-separate-mount-root.md) | Accepted | 2026-12-04 |
 | 0181 | [Managed macOS provisioning retains the checkout destination](0181-managed-macos-provisioning-retains-the-checkout-destination.md) | Accepted | 2026-12-04 |
 | 0182 | [Managed macOS commands bind launch and publication receipts](0182-managed-macos-commands-bind-launch-and-publication-receipts.md) | Accepted | 2026-12-04 |
+| 0183 | [macOS command qualification requires complete workload custody](0183-macos-command-qualification-requires-complete-workload-custody.md) | Accepted | 2026-12-04 |
 
 ## Creating a new ADR
 

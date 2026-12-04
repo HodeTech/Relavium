@@ -75,3 +75,5 @@ amendments.
   qualification of the new build.
 - Maintainers track evidence and performance rulings for each enabled
   profile and repeat qualification when its identity changes.
+
+> Amended 2026-12-04 by [ADR-0183](0183-macos-command-qualification-requires-complete-workload-custody.md). A separately qualified, initially disabled option may cover only explicitly in-process Node tests on the matching managed macOS checkout. The general qualification keeps its original acceptance criteria.
