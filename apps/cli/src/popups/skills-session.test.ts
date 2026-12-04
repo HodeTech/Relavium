@@ -283,44 +283,109 @@ describe('Skills popup on the real host', () => {
     expect(existsSync(join(cwd, '.agents', 'skills', name, 'SKILL.md'))).toBe(true);
   });
 
-  it('keeps the highlighted import when returning from the review and new sources sort before it', async () => {
-    function externalSkill(name: string): void {
-      const folder = join(cwd, '.claude', 'skills', name);
-      mkdirSync(folder, { recursive: true });
-      writeFileSync(
-        join(folder, 'SKILL.md'),
-        `---\nname: ${name}\ndescription: Test skill.\n---\n`,
-      );
-    }
-    externalSkill('second');
-    externalSkill('third');
+  it.each(['settled', 'pending'])(
+    'refreshes the import list on Esc from a %s review and keeps focus',
+    async (state) => {
+      function externalSkill(name: string): void {
+        const folder = join(cwd, '.claude', 'skills', name);
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(
+          join(folder, 'SKILL.md'),
+          `---\nname: ${name}\ndescription: Test skill.\n---\n`,
+        );
+      }
+      externalSkill('second');
+      externalSkill('third');
+      const rig = reportRig();
+      const port = createSkillImportPort(cwd, home);
+      const review = vi.fn(port.review);
+      let continueReview = () => {};
+      if (state === 'pending') {
+        const released = new Promise<void>((resolve) => {
+          continueReview = resolve;
+        });
+        review.mockImplementationOnce(async (candidate, signal) => {
+          await released;
+          return port.review(candidate, signal);
+        });
+      }
+      openSkillsPopup({
+        host: rig.host,
+        origin: 'home',
+        skills: { read: inventory, imports: { ...port, review } },
+        turnInFlight: () => false,
+      });
+      await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
+      for (let tab = 0; tab < 2; tab += 1) {
+        rig.show();
+        rig.clock.advance(650);
+        rig.press('', { rightArrow: true });
+      }
+      await vi.waitFor(() => expect(rig.words()).toContain('third'));
+      rig.show();
+      rig.clock.advance(650);
+      rig.press('', { downArrow: true });
+      rig.press('', { return: true });
+      await vi.waitFor(() => expect(review).toHaveBeenCalledOnce());
+      if (state === 'settled')
+        await vi.waitFor(() => expect(rig.words()).toContain('third · SKILL.md'));
+
+      externalSkill('first');
+      if (state === 'pending') {
+        const installed = join(cwd, '.agents', 'skills', 'second');
+        mkdirSync(installed);
+        writeFileSync(
+          join(installed, 'SKILL.md'),
+          '---\nname: second\ndescription: Already copied.\n---\n',
+        );
+      }
+      rig.press('', { escape: true });
+      continueReview();
+      await vi.waitFor(() => expect(rig.words()).toContain('first'));
+      if (state === 'pending') expect(rig.words()).not.toContain('second');
+      rig.show();
+      rig.clock.advance(650);
+      rig.press('', { return: true });
+      await vi.waitFor(() => expect(rig.words()).toContain('third · SKILL.md'));
+    },
+  );
+
+  it('keeps marked imports through a failed scan and restores them after retry', async () => {
+    const source = join(cwd, '.claude', 'skills', 'release');
+    mkdirSync(source, { recursive: true });
+    writeFileSync(join(source, 'SKILL.md'), '---\nname: release\ndescription: Test skill.\n---\n');
     const rig = reportRig();
+    const port = createSkillImportPort(cwd, home);
+    const read = vi
+      .fn(port.read)
+      .mockImplementationOnce(port.read)
+      .mockRejectedValueOnce(new Error('Unavailable'));
     openSkillsPopup({
       host: rig.host,
       origin: 'home',
-      skills: { read: inventory, imports: createSkillImportPort(cwd, home) },
+      skills: { read: inventory, imports: { ...port, read } },
       turnInFlight: () => false,
     });
     await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
-    for (let tab = 0; tab < 2; tab += 1) {
+    const press = (key: Parameters<typeof rig.press>[1], text = '') => {
       rig.show();
       rig.clock.advance(650);
-      rig.press('', { rightArrow: true });
-    }
-    await vi.waitFor(() => expect(rig.words()).toContain('third'));
-    rig.show();
-    rig.clock.advance(650);
-    rig.press('', { downArrow: true });
-    rig.press('', { return: true });
-    await vi.waitFor(() => expect(rig.words()).toContain('third · SKILL.md'));
-
-    externalSkill('first');
-    rig.press('', { escape: true });
-    await vi.waitFor(() => expect(rig.words()).toContain('first'));
-    rig.show();
-    rig.clock.advance(650);
-    rig.press('', { return: true });
-    await vi.waitFor(() => expect(rig.words()).toContain('third · SKILL.md'));
+      rig.press(text, key);
+    };
+    press({ rightArrow: true });
+    press({ rightArrow: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('release'));
+    press({}, 'x');
+    press({ leftArrow: true });
+    press({ rightArrow: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('Could not read imports.'));
+    press({ leftArrow: true });
+    press({ rightArrow: true });
+    await vi.waitFor(() => {
+      const list = rig.content();
+      if (list.kind !== 'list') throw new Error('Expected the recovered import list.');
+      expect(list.rows.find(({ label }) => label === 'release')?.statusWord).toBe('selected');
+    });
   });
 
   it.each(['copied', 'unconfirmed', 'catalog unavailable', 'scan unavailable'])(

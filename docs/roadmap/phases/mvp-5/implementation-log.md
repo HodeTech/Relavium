@@ -3853,3 +3853,20 @@ above the 150 ms target and within the 3 s approval deadline. The managed
 checkout fixture also passed typed log inspection and in-process Node
 dispatch. Its 200 warm dispatch pairs measured 16.90 ms added p95 after the
 first review and 67.51 ms in the final run.
+
+### PR #104 Settings and skill import follow-up
+
+Settings uses titled dividers for the Confinement and Reviewer groups. The
+[skills reference](../../../reference/cli/skills.md#import-a-skill) describes
+how the Import tab omits candidates whose exact project destination already
+contains a manifest. Checked review still reports a conflict when a manifest
+appears after listing.
+
+Two independent review rounds checked the Settings frames and import flow.
+The fixes preserve focus through rescans, refresh imports independently of the
+catalog, retain marked choices through a transient read error, and refresh
+after a cancelled review settles. The final eight focused suites passed all
+158 tests. An earlier full local workspace run passed lint and type checking.
+The CLI suite had one failure in the existing multi-pass Undo cleanup test.
+The Undo journal file passed on an isolated retry, with 13 passing tests and
+three platform skips.

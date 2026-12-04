@@ -115,6 +115,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
   let working = false;
   let candidates: readonly SkillImportCandidate[] = [];
   let importReadFailed = false;
+  let rescanImportsOnReturn = false;
   let selectAll: readonly SkillImportCandidate[] = [];
   const selectedImports = new Map<string, SkillImportCandidate>();
   let pendingImport:
@@ -257,8 +258,11 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
     } catch (cause) {
       if (context.signal.aborted) return;
       workOwner?.failure(cause);
-      found = [];
+      candidates = [];
+      selectAll = [];
       importReadFailed = true;
+      render(context);
+      return;
     }
     if (context.signal.aborted) return;
     candidates = [...found].sort(
@@ -299,7 +303,13 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           await macrotask();
           if (!context.signal.aborted) await operation();
         } finally {
-          working = false;
+          try {
+            if (rescanImportsOnReturn && !context.signal.aborted && context.stepIndex() === LIST)
+              await readImportList(context);
+          } finally {
+            rescanImportsOnReturn = false;
+            working = false;
+          }
         }
       },
       () => {
@@ -623,7 +633,10 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
         if (from === IMPORT_REVIEW) {
           pendingImport = undefined;
           copyAbort?.abort();
-          if (to === LIST) work(context, () => readImportList(context));
+          if (to === LIST) {
+            if (working) rescanImportsOnReturn = true;
+            else work(context, () => readImportList(context));
+          }
         }
         if (from === IMPORT_RESULT) finishImport(context);
       },
