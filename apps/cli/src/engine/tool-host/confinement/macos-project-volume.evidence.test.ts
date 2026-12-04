@@ -1846,7 +1846,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
     const source = join(root, 'source');
     const mount = join(root, 'mount');
     const native = createNativeProcessController();
-    const signal = AbortSignal.timeout(55_000);
+    const signal = AbortSignal.timeout(100_000);
     const git = (...arguments_: string[]) =>
       execFileSync('/usr/bin/git', arguments_, {
         cwd: source,
@@ -2654,21 +2654,26 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               createReadonlyScratch = false;
               if (readonlyScratch === undefined) throw new Error('Expected read-only fixture.');
               await expect(lstat(readonlyScratch)).rejects.toMatchObject({ code: 'ENOENT' });
+              const measure = async (kind: 'release' | 'require') => {
+                const started = performance.now();
+                expect(await control.dispatch(signal, { kind })).toMatchObject({ exitCode: 0 });
+                return performance.now() - started;
+              };
+              const warmups = 20;
+              const pairs = 200;
               const warm: number[] = [];
-              for (let index = 0; index < 12; index++) {
-                const plainStart = performance.now();
-                expect(await control.dispatch(signal, { kind: 'release' })).toMatchObject({
-                  exitCode: 0,
-                });
-                const plain = performance.now() - plainStart;
-                const confinedStart = performance.now();
-                expect(await control.dispatch(signal, { kind: 'require' })).toMatchObject({
-                  exitCode: 0,
-                });
-                warm.push(performance.now() - confinedStart - plain);
+              for (let index = 0; index < warmups + pairs; index++) {
+                const confinedFirst = index % 2 !== 0;
+                const first = await measure(confinedFirst ? 'require' : 'release');
+                const second = await measure(confinedFirst ? 'release' : 'require');
+                if (index >= warmups) warm.push(confinedFirst ? first - second : second - first);
               }
               console.log(
-                JSON.stringify({ managedProductionPathFixtureWarmAddedP95Ms: p95(warm) }),
+                JSON.stringify({
+                  managedProductionPathFixtureWarmups: warmups,
+                  managedProductionPathFixtureWarmPairs: warm.length,
+                  managedProductionPathFixtureWarmAddedP95Ms: p95(warm),
+                }),
               );
               const fixtureAnchor = await mkdtemp(join(mount, '.relavium-view-'));
               const fixtureTree = join(fixtureAnchor, 'tree');
@@ -2805,5 +2810,5 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         await rm(root, { recursive: true, force: true });
     }
   },
-  60_000,
+  105_000,
 );
