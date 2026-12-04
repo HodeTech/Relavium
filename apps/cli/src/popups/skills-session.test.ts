@@ -198,6 +198,41 @@ describe('Skills popup on the real host', () => {
     },
   );
 
+  it('keeps the guarded confirmation readable when a skill uses the full name length', async () => {
+    const name = 'x'.repeat(64);
+    const source = join(cwd, '.claude', 'skills', name);
+    mkdirSync(source, { recursive: true });
+    writeFileSync(join(source, 'SKILL.md'), `---\nname: ${name}\ndescription: Test skill.\n---\n`);
+    const rig = reportRig();
+    rig.host.bindInnerWidth(() => 70);
+    openSkillsPopup({
+      host: rig.host,
+      origin: 'home',
+      skills: { read: inventory, imports: createSkillImportPort(cwd, home) },
+      turnInFlight: () => false,
+    });
+    await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
+    for (let tab = 0; tab < 2; tab += 1) {
+      rig.show();
+      rig.clock.advance(650);
+      rig.press('', { rightArrow: true });
+    }
+    await vi.waitFor(() => expect(rig.words()).toContain(name));
+    rig.show();
+    rig.clock.advance(650);
+    rig.press('', { return: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('1 ready to copy'));
+    rig.show();
+    rig.clock.advance(900);
+    rig.press('', { return: true });
+    expect(rig.words()).toContain('Copy 1 skill into .agents/skills?');
+    rig.show();
+    rig.clock.advance(2100);
+    rig.press('y', { ctrl: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('1 copied'));
+    expect(existsSync(join(cwd, '.agents', 'skills', name, 'SKILL.md'))).toBe(true);
+  });
+
   it('inserts effective skill names and reserves built-ins across interactive surfaces', () => {
     manifest('Review the prepared checklist.');
     const reserved = join(cwd, '.agents', 'skills', 'settings');

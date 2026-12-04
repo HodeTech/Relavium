@@ -567,11 +567,11 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
             context.notify('Read the full import review before confirming.');
             return;
           }
-          const { ready } = pendingImport;
-          const subject = ready.length === 1 ? ready[0]?.candidate.name : `${ready.length} skills`;
+          const count = pendingImport.ready.length;
+          const subject = count === 1 ? '1 skill' : `${count} skills`;
           context.setContent(
             IMPORT_REVIEW,
-            { kind: 'report', lines: [`Copy ${subject ?? 'this skill'} into .agents/skills?`] },
+            { kind: 'report', lines: [`Copy ${subject} into .agents/skills?`] },
             [],
             false,
           );
