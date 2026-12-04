@@ -5384,14 +5384,14 @@ flowchart LR
 | 15b | [ADR-0072][] | Model metadata in the DB behind a generated offline floor | **Accepted** | 2.6.Q |
 | 16 | [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) | The model request has a labelled context region (user-role carrier, environment block, tail observation, model-bound sanitiser) | Accepted 2026-11-30 | MVP-5 U1 |
 | 16b | [ADR-0150](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) | Prompt caching is a seam hint with measured accounting | Accepted 2026-11-30 | MVP-5 U1 |
-| 17 | [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) | Repository instruction files are consented by content and labelled as data (MVP-A16) | Proposed 2026-11-29 | MVP-5 U3 |
-| 17b | [ADR-0152](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) | Skills are a catalog the model and the user can open | Proposed 2026-11-29 | MVP-5 U5 |
-| 17c | [ADR-0153](../../decisions/0153-relavium-keeps-project-and-global-notes.md) | Relavium keeps project and global Notes | Proposed 2026-11-29 | MVP-5 U4 |
-| 18 | [ADR-0154](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) | The policy of asking in `auto`: classes, families and a decision record (amends ADR-0118, 0130, 0137, 0138) | Proposed 2026-11-29 | MVP-5 U2 |
-| 18b | [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) | File changes are snapshotted and can be undone | Proposed 2026-11-29 | MVP-5 U6 |
-| 18c | [ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) | Commands run confined by the operating system where it can (spike-gated) | Proposed 2026-11-29 | MVP-5 U8 |
-| 19 | [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) | Input typed ahead is queued and never answers a card (2.6.E) | Proposed 2026-11-29 | MVP-5 U7 |
-| 20 | [ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) | A second model may approve what `auto` would ask and can never refuse or grant (the reviewer; opt-in) | Proposed 2026-11-29 | MVP-5 U9 |
+| 17 | [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) | Repository instruction files are consented by content and labelled as data (MVP-A16) | Accepted 2026-11-30 | MVP-5 U3 |
+| 17b | [ADR-0152](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) | Skills are a catalog the model and the user can open | Accepted | MVP-5 U5 |
+| 17c | [ADR-0153](../../decisions/0153-relavium-keeps-project-and-global-notes.md) | Relavium keeps project and global Notes | Accepted 2026-11-30 | MVP-5 U4 |
+| 18 | [ADR-0154](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) | The policy of asking in `auto`: classes, families and a decision record (amends ADR-0118, 0130, 0137, 0138) | Accepted 2026-11-30 | MVP-5 U2 |
+| 18b | [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) | File changes are snapshotted and can be undone | Accepted 2026-12-01 | MVP-5 U6 |
+| 18c | [ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) | Commands run confined by the operating system where it can (spike-gated) | Accepted for implementation 2026-12-01 | MVP-5 U8 |
+| 19 | [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) | Input typed ahead is queued and never answers a card (2.6.E) | Accepted for implementation 2026-12-02 | MVP-5 U7 |
+| 20 | [ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) | A second model may approve what `auto` would ask and can never refuse or grant (the reviewer; opt-in) | Accepted 2026-12-03 | MVP-5 U9 |
 
 [ADR-0058]: ../../decisions/0058-relavium-authoring-package-and-conversational-authoring.md
 [ADR-0059]: ../../decisions/0059-cli-mid-session-model-reseat.md
@@ -6591,3 +6591,13 @@ What the PR carried:
 
 This checkpoint closes MVP-11's implementation, review, security and maintainer-merge gates except the real-terminal evidence, the usability protocol, the final-head CI read and the maintainer decisions above. Pending-gate wording ("in review", "open, not merged") in the dated records above is historical and is superseded by this checkpoint.
 **MVP-5 (context and parity) is next** under [the execution order](../current.md#next-work--the-cli-mvp) and was **redesigned on 2026-11-29** (D85–D100; the plan is [mvp-5.md](mvp-5.md), the ADRs 0149 to 0158 are Proposed; nothing is built), then MVP-6, MVP-7, MVP-9 and MVP-10 (v0.2.0). Phase 2.6, Phase 2.5.5 and milestone M3.5 remain open.
+
+### MVP-5 implementation and close-out evidence
+
+MVP-5 adds the labelled context region, consented instructions under MVP-A16,
+Notes, Skills, scoped rules, file Undo, waiting messages and standalone entry
+options under MVP-A17, operator Settings and the Auto policy with an opt-in
+reviewer. The [MVP-5 implementation record](mvp-5/implementation-log.md)
+tracks unit acceptance and review. The [phase exit criteria](mvp-5.md#9-acceptance-and-exit-criteria)
+cover final-head checks and the remaining evidence. Automatic OS confinement
+has its own [platform qualification](mvp-5/implementation-log.md#u8-activation-evidence).

@@ -284,7 +284,9 @@ The human text that changed on scripted paths (glyph retirements, `$3 per M`, `B
 
 Also update the page that owns the surface (§ See also), never this page's tables by copying a row there.
 
-## Proposed surface additions — MVP-5
+<a id="proposed-surface-additions--mvp-5"></a>
+
+## Surface additions — MVP-5
 
 The owning MVP-5 units implement the surface decisions in the following ADRs.
 [0151 (instruction files)](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md),
@@ -298,7 +300,8 @@ The owning MVP-5 units implement the surface decisions in the following ADRs.
 [MVP-5 unit 2](../../roadmap/phases/mvp-5/unit-2-auto-flow.md), [3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md),
 [4](../../roadmap/phases/mvp-5/unit-4-notes.md), [5](../../roadmap/phases/mvp-5/unit-5-skills-and-rules.md),
 [6](../../roadmap/phases/mvp-5/unit-6-undo.md), [7](../../roadmap/phases/mvp-5/unit-7-input-and-entry.md),
-[8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) and [9](../../roadmap/phases/mvp-5/unit-9-reviewer.md); the milestone is
+[8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md), [9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) and
+[10](../../roadmap/phases/mvp-5/unit-10-settings.md); the milestone is
 [mvp-5.md](../../roadmap/phases/mvp-5.md). Unit 2 supplies the mode label and the approval reason and kind rows. Unit 3 adds instructions and
 `/context`. Unit 4 adds `/remember`, `/notes` and the inbox count to the chat status. The remaining
 rows in the milestone tables follow their owning units. It adds **no surface class, no group and no glyph**: the language stays two
@@ -307,7 +310,7 @@ kinds of surface (popup and sheet) plus status segments and notifications, and e
 
 ### 1. The registry: counts and classes
 
-The table of [§1.3](#13-where-each-command-lives) holds **33 definitions** and **71 placements**. The rows to add, the three orders and the pinned counts are
+The table of [§1.3](#13-where-each-command-lives) holds **33 definitions** and **71 placements**. The registry rows, the three orders and the pinned counts are
 [commands.md](commands.md#the-orders-after-the-change); only the classes and counts are repeated here.
 
 | Placement | Entries | Popup | Screen | Instant |

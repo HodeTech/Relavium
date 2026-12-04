@@ -16,14 +16,6 @@ and, for MVP-11, in its [implementation log](../../docs/roadmap/phases/mvp-11/im
 
 ### Added
 
-- Auto risk acceptance, a visible hard-stop reason on approval cards, and an
-  optional second-model reviewer for eligible interactive Auto stops. The
-  reviewer is off by default. `/settings` changes its mode and model, and
-  `/permissions` and `/doctor` show its status.
-- Repository instruction files with content-hash approval, risk-gated changes, and
-  exact approval in headless chat. Use `/context` to review the held text, inspect the
-  environment sent to the model, or withdraw approval. Home `/init` can create a
-  reviewed `AGENTS.md` when the project has none.
 - In-house assistant markdown rendering, Unicode/tab-aware word wrapping and
   source-preserving copy/edit/scrollback hatches in both interactive renderers.
 - Native in-Home and standalone provider setup with masked input, typed key
@@ -45,12 +37,29 @@ and, for MVP-11, in its [implementation log](../../docs/roadmap/phases/mvp-11/im
   focus, diagnostics remain readable, and cancelled restoration stops new work
   while retaining actual cleanup and the existing conversation.
 
-### Changed
+### MVP-5 (project context, verification and chat controls)
+
+- Chat requests carry a labelled context region. `/context` shows its sources
+  and budgets, and `/cost` reports prompt-cache tokens when the provider supplies
+  usage. Repository instruction files use content-hash approval. Headless chat
+  requires exact approval unless instructions are trusted for that invocation.
+- `/skills` opens the skill catalog and scoped rules. `/notes` manages project
+  and global notes and their inbox. `/undo` restores eligible file-tool changes
+  when the file still matches its recorded version.
+- While a turn runs, type and queue follow-ups with their attachments. An ordinary
+  completion or `Esc` from the composer sends the waiting group in one new turn.
+  Standalone chat accepts an invocation-only `--model` and one-shot `-p`.
+- `/settings` edits operator preferences, including opt-in session and tool-round
+  limits. Home shows the installed version, can restore editable preferences with
+  a recovery copy, and can archive and restore settled project history.
 
 - Once you accept Auto's risks, ordinary commands run without a card. A hard
   stop asks for one invocation or refuses it in unattended Auto. Remembered
   command approvals have been retired. Exact session approvals still apply in
   the modes that use them.
+- The opt-in second-model reviewer evaluates eligible interactive Auto stops.
+  `/settings` changes its mode and model. `/permissions` and `/doctor` show its
+  status and report OS confinement availability.
 
 ### MVP-11 (one surface language)
 

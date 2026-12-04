@@ -3367,3 +3367,45 @@ profile must establish that the original disk-image provider keeps the same
 backing object through eject, run interruption controls during the OS operation,
 and pass the three complete integrated qualification runs. Automatic
 confinement remains unavailable on macOS and Linux.
+
+### macOS attachment reopen and command ownership
+
+**2026-12-04.** `80db92cf` preserves up to four retired media identities and
+stops new work before the mounted owner joins active work and starts native
+teardown. `3ab6b5ac` corrects history ordering and rechecks each inventory.
+The corrective review found that pruning before the mount could lose a witness
+on cancellation or on the first mounted observation. The intent now preserves
+the complete predecessor, and the confirmed mount records the bounded survivor
+set. The independent security review required fresh I/O Kit and device-node
+checks. A reported BSD name either has no current service and node, or is bound
+to the new verified disk-image object before a retired row can be excluded.
+A fresh attach intent records the native boot UUID. Scope output returns the
+confirmed callback value together with separate attachment and lease release
+facts.
+
+The local Darwin 27 ARM64 fixture passed all three checks. It verifies rollover,
+cancellation before dispatch, retained device identity, and the close fence
+with an actual child in the mounted scope. The fixed prepared-view commands
+measured 9.97 ms paired added dispatch p95. The normal CLI writer refused a
+file under the managed mount because its path includes the protected operator
+store. The positive checked publication fixture uses a separate mount path.
+A product mount location outside the operator store is an open design decision.
+The managed teardown test also runs as an advisory job on the disposable
+`macos-26` runner. The job exercises this fixture independently of the existing
+provider smoke. Product enrollment, full runtime admission and exact-profile
+qualification still govern activation.
+
+The required CI run on `425e801f` timed out in the Home provider picker save
+test. `aa4db87a` uses the shared popup retry behavior without an unbounded
+selection loop. Both picker and provider-setup routes passed the focused local
+run. Enforced package coverage passed 471 files and 12,459 tests with 13 skips.
+
+### MVP-5 close-out checks
+
+| Area | Evidence and remaining checks |
+| --- | --- |
+| U1–U7 | Each unit has a local acceptance record above. The [waiting-message follow-up](#u7-single-follow-up-turn) and [opt-in limits](#opt-in-session-and-tool-round-limits) govern the latest queue and composer behavior. |
+| U8 | The implementation closed under [ADR-0168](../../../decisions/0168-mvp-5-closes-confinement-with-platforms-unavailable.md). See the [managed teardown candidate](#macos-managed-teardown-candidate) and the [platform acceptance criteria](unit-8-os-confinement.md#8-acceptance-criteria). Automatic activation requires product enrollment, the actual command and checked publication under the managed owner, and exact-profile qualification. |
+| U9 | [Implementation and review](#u9-cumulative-review-and-local-evidence) passed local validation. The [reviewer harness](../../../../tools/reviewer-eval/README.md) verifies the offline pipeline. A real-provider measurement needs a selected model and its configured credential. Reviewer defaults to Off. |
+| U10 | [Operator settings and maintenance](#u10-maintenance-acceptance) passed local acceptance. The [settings reference](../../../reference/cli/settings.md) describes the available actions and platform limits. |
+| Final gate | The [phase exit criteria](../mvp-5.md#9-acceptance-and-exit-criteria) require the final-head gate and hosted checks. The [Windows terminal runbook](../../../runbooks/windows-interrupt-evidence.md) and the [manual usability protocol](../mvp-5.md#24-success-measures) hold the real-terminal and participant evidence requirements. |

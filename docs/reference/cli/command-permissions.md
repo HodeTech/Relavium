@@ -792,6 +792,10 @@ State is carried by these **words**, never by colour or position alone.
 
 ### Confinement in `auto`, and the escalation card
 
+This section records Unit 8's original design. For the commands, approval
+options and notices in the current Auto mode, see
+[Confinement in Auto](#confinement-in-auto).
+
 Where [OS confinement](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md) is active (macOS or Linux, `[preferences].confinement = "auto"`, the host able to wrap), `auto` runs a **C1 or C2** command that `auto` would have asked about **and that nothing approved** without a card
 **inside** the confinement: no network, writes only in the workspace and the temporary directory. **Confinement only replaces a question; an answered question keeps its meaning**: a command the person approved (a fresh card answer, a session answer, a remembered grant, the kind) runs as approved, unconfined, exactly as today ([unit 8 section 3.8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md) is the canonical statement). Binding rules for the pair of ADRs:
 
