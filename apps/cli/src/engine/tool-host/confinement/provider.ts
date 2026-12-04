@@ -1433,16 +1433,15 @@ export function createSessionConfinement(
           (await realpath(tool)) !== tool
         )
           throw refuse(new Error(`Could not verify the ownership and file identity of ${tool}.`));
+        // Apple uses the same Mach-O file for these two command names on some builds.
+        // Only the verified inode pair may carry the signature's readlink identifier.
+        const identifier = pairedStat
+          ? '(identifier "com.apple.stat" or identifier "com.apple.readlink")'
+          : `identifier "com.apple.${basename(tool)}"`;
         const result = await run(
           { native, deadline: performance.now() + 2500, signal },
           '/usr/bin/codesign',
-          [
-            '--verify',
-            '--strict',
-            '--test-requirement',
-            `=anchor apple and identifier "com.apple.${pairedStat ? 'readlink' : basename(tool)}"`,
-            tool,
-          ],
+          ['--verify', '--strict', '--test-requirement', `=anchor apple and ${identifier}`, tool],
         );
         if (result.code !== 0)
           throw refuse(new Error(`Could not verify the signature of ${tool}.`));

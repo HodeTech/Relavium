@@ -2038,6 +2038,13 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             });
             let replaceBeforeWriting = false;
             let candidateRefusal: string | undefined;
+            const statSignature = spawnSync(
+              '/usr/bin/codesign',
+              ['--display', '--verbose=1', '/usr/bin/stat'],
+              { encoding: 'utf8', timeout: 2_000 },
+            );
+            const statIdentifier = /^Identifier=([^\n]+)$/mu.exec(statSignature.stderr ?? '')?.[1];
+            console.log(JSON.stringify({ systemStatSignatureIdentifier: statIdentifier }));
             const confinement = createSessionConfinement(
               {
                 workspace: checkout,

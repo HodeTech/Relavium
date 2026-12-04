@@ -3638,6 +3638,13 @@ advisory fixture now reports the refusal's cause for investigation.
 [First run](https://github.com/HodeTech/Relavium/actions/runs/47311111651) ·
 [Second run](https://github.com/HodeTech/Relavium/actions/runs/47312838466)
 
+The next macOS 26 run reported a signature refusal for `/usr/bin/stat`.
+The wrapper continues to require an Apple signature. It accepts the two exact
+system identifiers when `/usr/bin/stat` and `/usr/bin/readlink` are verified
+as the same root-owned file. A standalone `stat` still requires its own
+identifier. The local Apple-signed pair reported `com.apple.readlink`.
+[Hosted refusal](https://github.com/HodeTech/Relavium/actions/runs/47314059787)
+
 ### MVP-5 close-out checks
 
 | Area | Evidence and remaining checks |
