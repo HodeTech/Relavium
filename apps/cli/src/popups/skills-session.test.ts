@@ -283,7 +283,47 @@ describe('Skills popup on the real host', () => {
     expect(existsSync(join(cwd, '.agents', 'skills', name, 'SKILL.md'))).toBe(true);
   });
 
-  it.each(['copied', 'unconfirmed'])(
+  it('keeps the highlighted import when returning from the review and new sources sort before it', async () => {
+    function externalSkill(name: string): void {
+      const folder = join(cwd, '.claude', 'skills', name);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(
+        join(folder, 'SKILL.md'),
+        `---\nname: ${name}\ndescription: Test skill.\n---\n`,
+      );
+    }
+    externalSkill('second');
+    externalSkill('third');
+    const rig = reportRig();
+    openSkillsPopup({
+      host: rig.host,
+      origin: 'home',
+      skills: { read: inventory, imports: createSkillImportPort(cwd, home) },
+      turnInFlight: () => false,
+    });
+    await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
+    for (let tab = 0; tab < 2; tab += 1) {
+      rig.show();
+      rig.clock.advance(650);
+      rig.press('', { rightArrow: true });
+    }
+    await vi.waitFor(() => expect(rig.words()).toContain('third'));
+    rig.show();
+    rig.clock.advance(650);
+    rig.press('', { downArrow: true });
+    rig.press('', { return: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('third · SKILL.md'));
+
+    externalSkill('first');
+    rig.press('', { escape: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('first'));
+    rig.show();
+    rig.clock.advance(650);
+    rig.press('', { return: true });
+    await vi.waitFor(() => expect(rig.words()).toContain('third · SKILL.md'));
+  });
+
+  it.each(['copied', 'unconfirmed', 'catalog unavailable', 'scan unavailable'])(
     'reviews and fills an existing folder, then refreshes after a %s result',
     async (result) => {
       const source = join(cwd, '.claude', 'skills', 'release');
@@ -294,10 +334,14 @@ describe('Skills popup on the real host', () => {
       );
       const rig = reportRig();
       const refresh = vi.fn(() => Promise.resolve());
+      if (result === 'catalog unavailable') refresh.mockRejectedValueOnce(new Error('Unavailable'));
       const port = createSkillImportPort(cwd, home, refresh);
+      const read = vi.fn(port.read);
+      if (result === 'scan unavailable')
+        read.mockImplementationOnce(port.read).mockRejectedValueOnce(new Error('Unavailable'));
       const publish = vi.fn<typeof port.publish>(async (reviews, signal) => {
         const outcomes = await port.publish(reviews, signal);
-        if (result === 'copied') return outcomes;
+        if (result !== 'unconfirmed') return outcomes;
         return outcomes.map((outcome) =>
           outcome.kind === 'copied'
             ? {
@@ -311,7 +355,7 @@ describe('Skills popup on the real host', () => {
       openSkillsPopup({
         host: rig.host,
         origin: 'home',
-        skills: { read: inventory, imports: { ...port, publish } },
+        skills: { read: inventory, imports: { ...port, read, publish } },
         turnInFlight: () => false,
       });
       await vi.waitFor(() => expect(rig.words()).toContain('.agents/skills'));
@@ -335,7 +379,8 @@ describe('Skills popup on the real host', () => {
       rig.show();
       rig.clock.advance(2100);
       rig.press('y', { ctrl: true });
-      const summary = result === 'copied' ? '1 copied' : '0 copied · 0 skipped · 1 need attention';
+      const summary =
+        result === 'unconfirmed' ? '0 copied · 0 skipped · 1 need attention' : '1 copied';
       await vi.waitFor(() => expect(rig.words()).toContain(summary));
       expect(publish).toHaveBeenCalledOnce();
       expect(lstatSync(skill, { bigint: true }).ino).toBe(identity.ino);
@@ -346,6 +391,15 @@ describe('Skills popup on the real host', () => {
       rig.clock.advance(900);
       rig.press('', { return: true });
       await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+      if (result === 'scan unavailable') {
+        expect(rig.words()).toContain('Could not read imports. Switch tabs to retry.');
+        rig.show();
+        rig.clock.advance(650);
+        rig.press('', { leftArrow: true });
+        rig.show();
+        rig.clock.advance(650);
+        rig.press('', { rightArrow: true });
+      }
       await vi.waitFor(() => expect(rig.words()).toContain('No skills to import.'));
       expect(rig.words()).not.toContain('Nothing to show.');
     },

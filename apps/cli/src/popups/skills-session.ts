@@ -114,6 +114,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
   let details: readonly string[] = [];
   let working = false;
   let candidates: readonly SkillImportCandidate[] = [];
+  let importReadFailed = false;
   let selectAll: readonly SkillImportCandidate[] = [];
   const selectedImports = new Map<string, SkillImportCandidate>();
   let pendingImport:
@@ -159,6 +160,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
   }
 
   function render(context: PopupContext): void {
+    if (tab === IMPORT_TAB && inventory === undefined) tab = 0;
     visible = tab === 0 ? (inventory?.skills ?? []) : (inventory?.rules ?? []);
     const rows: PopupListRow[] = visible.map((entry, index) => ({
       id: String(index),
@@ -210,10 +212,10 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
   function renderImportList(context: PopupContext, labels: readonly string[]): void {
     const count = selectedImports.size;
     const markedAll = selectAll.every((candidate) => selectedImports.has(candidate.name));
-    const rows: PopupListRow[] = candidates.map((candidate, index) => {
+    const rows: PopupListRow[] = candidates.map((candidate) => {
       const marked = selectedImports.get(candidate.name) === candidate;
       return {
-        id: String(index),
+        id: candidate.source,
         label: candidate.name,
         detail: instructionDisplayPath(candidate.source),
         ...(marked ? { status: 'completed', statusWord: 'selected' } : {}),
@@ -232,7 +234,9 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
     if (!hasCandidates)
       rows.push({
         id: 'empty-imports',
-        label: 'No skills to import.',
+        label: importReadFailed
+          ? 'Could not read imports. Switch tabs to retry.'
+          : 'No skills to import.',
         section: true,
         enabled: false,
       });
@@ -246,8 +250,16 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
 
   async function readImportList(context: PopupContext): Promise<void> {
     if (imports === undefined) return;
-    context.setContent(LIST, { kind: 'loading', what: 'Finding skills to import' }, [], false);
-    const found = await imports.read();
+    let found: readonly SkillImportCandidate[];
+    try {
+      found = await imports.read();
+      importReadFailed = false;
+    } catch (cause) {
+      if (context.signal.aborted) return;
+      workOwner?.failure(cause);
+      found = [];
+      importReadFailed = true;
+    }
     if (context.signal.aborted) return;
     candidates = [...found].sort(
       (left, right) => byCodeUnit(left.name, right.name) || byCodeUnit(left.source, right.source),
@@ -269,7 +281,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
         selectedImports.clear();
       else for (const candidate of selectAll) selectedImports.set(candidate.name, candidate);
     } else if (key === 'x') {
-      const candidate = candidates[Number(row?.id)];
+      const candidate = candidates.find(({ source }) => source === row?.id);
       if (candidate === undefined) return;
       if (selectedImports.get(candidate.name) === candidate) selectedImports.delete(candidate.name);
       else selectedImports.set(candidate.name, candidate);
@@ -424,14 +436,6 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
     const notice = refreshNotice;
     refreshNotice = undefined;
     context.goToStep(LIST);
-    if (notice === undefined) {
-      work(context, () => readImportList(context));
-      return;
-    }
-    const refreshFailed = () => {
-      working = false;
-      context.notify(`${notice}. Reopen the chat to refresh the catalog.`);
-    };
     working = true;
     startPopupWork(
       workOwner,
@@ -439,15 +443,24 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
         try {
           await macrotask();
           if (disposed) return;
+          if (!context.signal.aborted) await readImportList(context);
+          if (notice === undefined) return;
           await imports?.refresh?.(() => context.close(notice));
           if (context.signal.aborted) return;
           inventory = await skills.read();
-          if (!context.signal.aborted) await readImportList(context);
+          if (!context.signal.aborted) render(context);
         } finally {
           working = false;
         }
       },
-      refreshFailed,
+      () => {
+        working = false;
+        context.notify(
+          notice === undefined
+            ? 'Imports could not refresh. Switch tabs to retry.'
+            : `${notice}. Reopen Skills to refresh the catalog.`,
+        );
+      },
     );
   }
 
@@ -559,7 +572,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           return;
         }
         if (tab === IMPORT_TAB) {
-          const candidate = candidates[Number(row?.id)];
+          const candidate = candidates.find(({ source }) => source === row?.id);
           const chosen = candidates.filter((entry) => selectedImports.get(entry.name) === entry);
           if (chosen.length > 0) importReview(context, chosen);
           else if (candidate !== undefined) importReview(context, [candidate]);

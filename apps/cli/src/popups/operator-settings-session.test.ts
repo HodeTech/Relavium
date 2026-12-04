@@ -30,6 +30,7 @@ import {
 } from '../config/operator-settings.js';
 import { globalConfigPath } from '../config/write.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import { withGlyphForm } from '../render/tui/glyphs.js';
 import { fittedLegendItems, popupBody } from './frame-model.js';
 import { popupGeometry, popupInnerWidth } from './geometry.js';
 import {
@@ -250,6 +251,13 @@ describe('operator Settings', () => {
         from: 2,
         to: 2 + label.length,
       });
+    }
+    const plain = withGlyphForm(true, () =>
+      popupBody(content, available.step().state, { bodyRows: 18, listRows: 16, innerWidth: 66 }),
+    ).lines;
+    for (const label of ['Confinement', 'Reviewer']) {
+      const divider = plain.find(({ text }) => text.startsWith(`- ${label} -`));
+      expect(divider?.text).toHaveLength(66);
     }
     expect(content.rows.find(({ id }) => id === 'project-confinement-grant')?.effect).toContain(
       'this project across chats',
