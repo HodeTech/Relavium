@@ -305,6 +305,7 @@ export interface MacosManagedProjectRecord {
   verifyMountClaim(mount: MacosManagedMountRouteRequest): Promise<void>;
   imageAllocationStarted(): Promise<boolean>;
   beginImageAllocation(verifyAbsent: () => Promise<void>): Promise<void>;
+  recordImageNotStarted(verifyAbsent: () => Promise<void>): Promise<void>;
   beginProvisioning(source: ProvisioningOrigin): Promise<void>;
   finishProvisioning(): Promise<Enrollment>;
   enroll(source: EnrollmentOrigin): Promise<void>;
@@ -548,9 +549,10 @@ export async function withMacosManagedProjectOutcome<T>(
     };
     const encode = (value: unknown) => Buffer.from(JSON.stringify(value) + '\n');
     const imageReservation = encode({ version: 1, projectIdentity });
+    const imageNotStarted = encode({ version: 1, projectIdentity, notStarted: true });
     const imageAllocationStarted = async () => {
       const saved = await readBytes(IMAGE_INTENT);
-      if (saved === undefined) return false;
+      if (saved === undefined || saved.bytes.equals(imageNotStarted)) return false;
       if (!saved.bytes.equals(imageReservation)) throw refused();
       return true;
     };
@@ -667,8 +669,27 @@ export async function withMacosManagedProjectOutcome<T>(
           throw refused();
         await write(
           IMAGE_INTENT,
-          undefined,
+          await readBytes(IMAGE_INTENT),
           imageReservation,
+          () => new MacosEnrollmentUnconfirmed(),
+          async () => {
+            await verify();
+            await verifyAbsent();
+          },
+        );
+      },
+      async recordImageNotStarted(verifyAbsent) {
+        const prior = await readBytes(IMAGE_INTENT);
+        if (
+          prior === undefined ||
+          !prior.bytes.equals(imageReservation) ||
+          (await readProvisioning()) !== undefined
+        )
+          throw refused();
+        await write(
+          IMAGE_INTENT,
+          prior,
+          imageNotStarted,
           () => new MacosEnrollmentUnconfirmed(),
           async () => {
             await verify();

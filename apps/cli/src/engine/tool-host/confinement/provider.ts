@@ -115,6 +115,7 @@ export interface ConfinedLaunch extends Launch {
 }
 
 export interface SessionConfinement extends ConfinementAvailability {
+  readonly typedGitRead?: 'separate';
   readonly wrap: (command: Launch, signal?: AbortSignalLike) => Promise<ConfinedLaunch>;
   readonly startFailed: () => void;
   readonly outcomeUnverified?: () => void;
@@ -248,21 +249,29 @@ const OPERATOR_CREDENTIAL_PATTERN = OPERATOR_CREDENTIAL_PATHS.map(seatbeltSuffix
 
 const managedSystemCommands = new Set(['/usr/bin/true', '/usr/bin/awk', '/bin/bash', '/bin/sh']);
 const managedShell = '/bin/bash';
+const managedStat = '/usr/bin/stat';
+const managedProtectedOutputs = ['node_modules', '.cache', '.npm', '.pnpm-store', '.venv', '.tox'];
 const managedSeatbeltProfile = `
 (version 1)
 (deny default)
-(allow process-exec* (literal (param "EXECUTABLE")) (literal "/bin/bash"))
+(allow process-exec* (literal (param "EXECUTABLE")) (literal "/bin/bash") (literal "/usr/bin/stat"))
 (allow process-fork)
 (allow signal (target same-sandbox))
 (allow file-read-data (literal "/") (literal "/dev/null"))
-(allow file-read* (literal (param "EXECUTABLE")) (literal "/bin/bash")
+(allow file-read* (literal (param "EXECUTABLE")) (literal "/bin/bash") (literal "/usr/bin/stat")
   (subpath (param "VIEW")) (subpath (param "SCRATCH")))
 (allow file-write* (subpath (param "VIEW")) (subpath (param "SCRATCH")))
+(deny file-write* (regex (string-append "^" (regex-quote (param "VIEW")) "/(.*/)?(" (param "PROTECTED_COMPONENTS") ")(/|$)")))
 (deny file-link network*)
 `;
 
 /** The fixed Seatbelt helper reports after the profile applies. It closes the side channel before exec. */
 const SEATBELT_STARTED = `printf 'relavium-ready\\n' >&3 || exit 125; exec 3>&-; exec "$@"`;
+const MANAGED_SEATBELT_STARTED = `
+cwd_stamp=$1; scratch_path=$2; scratch_stamp=$3; shift 3
+[ "$(/usr/bin/stat -f '%d:%i:%B' .)" = "$cwd_stamp" ] || exit 125
+[ "$(/usr/bin/stat -f '%d:%i:%B' "$scratch_path")" = "$scratch_stamp" ] || exit 125
+${SEATBELT_STARTED}`;
 
 const PROBE = `
 const fs = require('node:fs');
@@ -1257,16 +1266,20 @@ export function createSessionConfinement(
     const stop = () => controller.abort();
     signal?.addEventListener('abort', stop);
     if (signal?.aborted) stop();
-    const tools = [...new Set([backend.executable, managedShell, command.executable])];
+    const tools = [...new Set([backend.executable, managedShell, managedStat, command.executable])];
     try {
       for (const tool of tools) {
         if (managedTools.has(tool)) continue;
         controller.signal.throwIfAborted();
         const current = await lstat(tool, { bigint: true });
+        const pairedStat =
+          tool === managedStat &&
+          current.nlink === 2n &&
+          sameLinuxFileVersion(current, await lstat('/usr/bin/readlink', { bigint: true }));
         if (
           current.uid !== 0n ||
           !current.isFile() ||
-          current.nlink !== 1n ||
+          (current.nlink !== 1n && !pairedStat) ||
           (current.mode & 0o7022n) !== 0n ||
           !(await systemOwnedParents(tool)) ||
           (await realpath(tool)) !== tool
@@ -1279,7 +1292,7 @@ export function createSessionConfinement(
             '--verify',
             '--strict',
             '--test-requirement',
-            `=anchor apple and identifier "com.apple.${basename(tool)}"`,
+            `=anchor apple and identifier "com.apple.${pairedStat ? 'readlink' : basename(tool)}"`,
             tool,
           ],
         );
@@ -1315,12 +1328,18 @@ export function createSessionConfinement(
             ...OPERATOR_CREDENTIAL_PATHS.map((path) => join(workspace.home, path)),
           ],
           excludedOutputs: blocked,
+          excludedOutputComponents: managedProtectedOutputs,
           publishWith: fs,
           signal: controller.signal,
         });
         managedView = { view, paths };
       }
       const { view } = managedView;
+      const cwd = join(view.path, relative(workspace.root, command.cwd));
+      const stamp = (current: BigIntStats) =>
+        `${current.dev}:${current.ino}:${current.birthtimeNs / 1_000_000_000n}`;
+      const expectedCwd = stamp(await lstat(cwd, { bigint: true }));
+      const expectedScratch = stamp(await lstat(view.scratch, { bigint: true }));
       const profileNames = blocked.map((_, index) => `PROTECTED_${index}`);
       const protectedRules = profileNames.map((name) => `(subpath (param "${name}"))`).join(' ');
       let reuse = false;
@@ -1328,7 +1347,7 @@ export function createSessionConfinement(
         mechanism: 'seatbelt',
         seatbeltReceiptBeforeExec: true,
         executable: backend.executable,
-        cwd: join(view.path, relative(workspace.root, command.cwd)),
+        cwd,
         env: isolatedEnvironment(
           { PATH: '/usr/bin:/bin', HOME: view.scratch, LANG: 'C' },
           view.scratch,
@@ -1340,6 +1359,8 @@ export function createSessionConfinement(
           `VIEW=${view.path}`,
           '-D',
           `SCRATCH=${view.scratch}`,
+          '-D',
+          `PROTECTED_COMPONENTS=${managedProtectedOutputs.map(seatbeltSuffixPattern).join('|')}`,
           ...blocked.flatMap((path, index) => [
             '-D',
             `${profileNames[index]}=${join(view.path, path)}`,
@@ -1350,8 +1371,11 @@ export function createSessionConfinement(
           '--noprofile',
           '--norc',
           '-c',
-          SEATBELT_STARTED,
+          MANAGED_SEATBELT_STARTED,
           'relavium',
+          expectedCwd,
+          view.scratch,
+          expectedScratch,
           command.executable,
           ...command.args,
         ],
@@ -1374,6 +1398,8 @@ export function createSessionConfinement(
                 () => false,
               );
             if (!reuse) await discardManagedView();
+          } catch (cause) {
+            throw new Error('Managed macOS workspace cleanup is unconfirmed.', { cause });
           } finally {
             managedBusy = false;
           }
@@ -1718,6 +1744,33 @@ export function createSessionConfinement(
     candidate = found;
     const issue = await probeBackend(found, work);
     if (issue !== undefined) return unavailable(issue);
+    if (found.mechanism === 'seatbelt' && options.managedMacos !== undefined) {
+      try {
+        const launch = await prepareManagedLaunch(
+          found,
+          workspace,
+          options.managedMacos,
+          {
+            executable: '/usr/bin/true',
+            args: [],
+            cwd: root,
+            env: {},
+          },
+          PROTECTED_ROOTS,
+          AbortSignal.timeout(Math.max(1, Math.ceil(deadline - performance.now()))),
+        );
+        try {
+          await launch.verifyInputsBeforeSpawn?.(undefined);
+          const checked = await run(work, launch.executable, launch.args, launch);
+          if (!checked.verified || checked.code !== 0) return unavailable('start-failed');
+          await launch.publish?.(undefined, 'require-empty');
+        } finally {
+          await launch.cleanup?.();
+        }
+      } catch {
+        return unavailable('workspace-protection');
+      }
+    }
     if (found.mechanism === 'bubblewrap') {
       const prepareWrite = options.linuxFs?.()?.prepareWrite;
       if (prepareWrite === undefined) return unavailable('linux-publication-pending');
@@ -1791,6 +1844,7 @@ export function createSessionConfinement(
 
   return {
     detect,
+    ...(options.managedMacos === undefined ? {} : { typedGitRead: 'separate' as const }),
     async commandAvailable(name, cwd) {
       const current = peek();
       if (current?.kind !== 'active') return false;

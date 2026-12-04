@@ -172,7 +172,26 @@ export async function provisionMacosManagedCheckout(input: {
         const work = AbortSignal.any([signal, AbortSignal.timeout(25_000)]);
         if (!(await exists(image))) {
           if (wasStarted) throw new MacosEnrollmentUnconfirmed();
-          await createMacosManagedImage(native, image, approval.imageSizeMiB, work, beforeSpawn);
+          let dispatched = false;
+          try {
+            await createMacosManagedImage(
+              native,
+              image,
+              approval.imageSizeMiB,
+              work,
+              beforeSpawn,
+              () => {
+                dispatched = true;
+              },
+            );
+          } catch (cause) {
+            if (!dispatched)
+              await record.recordImageNotStarted(async () => {
+                if (!(await route.recheck('unmounted')) || (await exists(image)))
+                  throw new MacosEnrollmentUnconfirmed();
+              });
+            throw cause;
+          }
         }
         const backing = await open(
           image,

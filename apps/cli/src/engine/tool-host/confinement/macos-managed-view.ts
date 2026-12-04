@@ -180,6 +180,7 @@ export async function prepareMacosManagedView(options: {
   readonly checkout: string;
   readonly protected: readonly string[];
   readonly excludedOutputs: readonly string[];
+  readonly excludedOutputComponents: readonly string[];
   readonly publishWith: Pick<FsCapability, 'prepareWrite'>;
   readonly signal?: AbortSignal;
 }): Promise<MacosManagedView> {
@@ -289,6 +290,14 @@ export async function prepareMacosManagedView(options: {
           )
             throw refused();
           if (options.excludedOutputs.some((item) => name === item || name.startsWith(`${item}/`)))
+            throw refused();
+          if (
+            name
+              .split('/')
+              .some((component) =>
+                options.excludedOutputComponents.includes(component.toLowerCase()),
+              )
+          )
             throw refused();
           const parent = dirname(name);
           const parentEntry = before.get(parent);

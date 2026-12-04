@@ -41,6 +41,7 @@ import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import { readSecretFromStdin } from '../secrets/read-secret.js';
 import { Readable } from 'node:stream';
 import { acquireCommandResource, withCommandLifetime } from '../process/command-lifetime.js';
+import { InvocationWorkOwner } from '../process/invocation-work-owner.js';
 import { withSynchronousResource } from '../process/synchronous-resource.js';
 import {
   createNativeProcessController,
@@ -542,7 +543,7 @@ const dispatchChat = (
     : chatCommand(args, runtime);
 };
 
-const executeChat: CommandExecutor = (input, ctx) => {
+const executeChat: CommandExecutor = async (input, ctx) => {
   const managed = input.options['managed'];
   if (managed === undefined) return dispatchChat(input, ctx);
   if (
@@ -560,17 +561,27 @@ const executeChat: CommandExecutor = (input, ctx) => {
       'invalid_invocation',
       'Managed chat needs an interactive terminal and its enrolled workspace.',
     );
-  return withCommandLifetime(ctx, async (owned) => {
-    const signal = owned.commandLifetime?.work.signal ?? new AbortController().signal;
+  // The chat surface takes the invocation's exclusive signal custody. The
+  // bootstrap covers attachment and teardown while that surface is absent.
+  const owner =
+    ctx.invocation === undefined
+      ? undefined
+      : new InvocationWorkOwner(
+          ctx.invocation,
+          { kind: 'command' },
+          { cancel: () => undefined, cleanup: () => Promise.resolve() },
+        );
+  const run = async () => {
+    const signal = owner?.signal ?? new AbortController().signal;
     const state = await withMacosManagedCheckout(
       {
         home: homedir(),
         name: managed,
         signal,
-        native: nativeProcessesForInvocation(owned.invocation) ?? createNativeProcessController(),
+        native: nativeProcessesForInvocation(ctx.invocation) ?? createNativeProcessController(),
       },
       (cwd, attachment) =>
-        dispatchChat(input, { ...owned, global: { ...owned.global, cwd } }, attachment),
+        dispatchChat(input, { ...ctx, global: { ...ctx.global, cwd } }, attachment),
     ).catch((cause: unknown) => {
       if (cause instanceof MacosManagedCheckoutError) throw new CliError('internal', cause.message);
       if (cause instanceof MacosManagedAttachmentBusy)
@@ -585,13 +596,18 @@ const executeChat: CommandExecutor = (input, ctx) => {
       throw cause;
     });
     if (!state.released)
-      (owned.commandLifetime?.terminalIo ?? owned.io).writeErr(
+      ctx.io.writeErr(
         'Managed checkout shutdown is unconfirmed. Its attachment record was kept.\n',
       );
     signal.throwIfAborted();
     if ('error' in state) throw state.error;
     return state.value;
-  });
+  };
+  try {
+    return await (owner?.enter(run) ?? run());
+  } finally {
+    await owner?.close();
+  }
 };
 
 const executeChatResume: CommandExecutor = (input, ctx) =>

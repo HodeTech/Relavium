@@ -556,6 +556,7 @@ async function inspectDiff(
 
 export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapability {
   const launch = createGitReadLauncher(config);
+  const provider = config.confinement?.typedGitRead === 'separate' ? undefined : config.confinement;
   let version:
     | { readonly executable: string; readonly identity: FileIdentity; readonly supported: boolean }
     | undefined;
@@ -568,13 +569,13 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
       const roots = [checkout ?? workspace, ...admittedRoots];
       const executable = await selectGit(roots);
       if (executable === undefined) return 'missing';
-      const confinement = config.confinement?.peek();
+      const confinement = provider?.peek();
       if (
         confinement?.kind === 'active' &&
         ((confinement.mechanism === 'bubblewrap' &&
           checkout !== undefined &&
           checkout !== workspace) ||
-          (await config.confinement?.commandAvailable?.(executable, workspace)) === false)
+          (await provider?.commandAvailable?.(executable, workspace)) === false)
       )
         return 'unsupported';
       const identity = await identify(executable);
@@ -605,7 +606,7 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
     },
     inspect: async (request: GitInspectRequest, signal?: AbortSignalLike) => {
       throwIfAborted(signal, 'Git inspection was cancelled');
-      const confinement = await config.confinement?.detect(signal);
+      const confinement = await provider?.detect(signal);
       const start = performance.now();
       throwIfAborted(signal, 'Git inspection was cancelled');
       const admittedRoots = fsPolicyScopeRoots(config.fsPolicy, config.workspaceDir, 'project');
@@ -631,7 +632,7 @@ export function createNodeGitReadCapability(config: GitReadConfig): GitReadCapab
       if (
         confinement?.kind === 'active' &&
         ((confinement.mechanism === 'bubblewrap' && checkout !== workspace) ||
-          (await config.confinement?.commandAvailable?.(executable, workspace)) === false)
+          (await provider?.commandAvailable?.(executable, workspace)) === false)
       )
         throw new ProcessDeniedError('Git inspection is unavailable inside OS confinement');
       const executableIdentity = await identify(executable);

@@ -233,6 +233,7 @@ export async function createMacosManagedImage(
   sizeMiB: number,
   signal: AbortSignal,
   beforeSpawn: () => Promise<void>,
+  onDispatched: () => void,
 ): Promise<void> {
   if (
     process.platform !== 'darwin' ||
@@ -261,7 +262,7 @@ export async function createMacosManagedImage(
     signal,
     undefined,
     CREATE_DEPRECATION,
-    undefined,
+    onDispatched,
     beforeSpawn,
   );
   const json = await run(

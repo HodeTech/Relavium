@@ -3505,6 +3505,15 @@ same small disposable checkout measured 8.26 ms warm added p95 on local ARM64
 Darwin 27.0.0 build 26A434. The fixture uses an explicit candidate gate. Its
 runtime scope is currently Apple-signed `true`, `awk`, `bash` and `sh`.
 
+The follow-up checks the child's observed working and scratch directory
+identities before the ready receipt and probes the actual managed route during
+candidate detection. It retains separate typed Git inspection and protects
+common dependency and cache directories. The corresponding twelve-pair local
+sample added 21.91 ms at p95 on the small fixture. The built CLI reached provider
+setup after attachment using one signal owner and restored the original mount
+directory after leaving setup. A pre-entry image utility refusal can be retried
+after its no-start receipt, while an unconfirmed entered allocation stays held.
+
 The [hosted run on `b29ddb85`](https://github.com/HodeTech/Relavium/actions/runs/47290780390)
 reached the `ejecting` receipt after the completion-record interruption. The
 next revision repeats the same detached-inventory proof within the existing

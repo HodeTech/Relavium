@@ -1869,6 +1869,21 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       });
       await expect(lstat(join(home, '.relavium'))).rejects.toMatchObject({ code: 'ENOENT' });
       const command = { home, name: 'product', approval, native, signal };
+      const stoppedBeforeCreate = new Error(
+        'The fixture stopped before launching the image utility.',
+      );
+      await expect(
+        provisionMacosManagedCheckout({
+          ...command,
+          native: { ...native, reserve: () => Promise.reject(stoppedBeforeCreate) },
+        }),
+      ).rejects.toBe(stoppedBeforeCreate);
+      await withMacosManagedProjectRecord(home, 'product', false, async (record) => {
+        expect(await record.imageAllocationStarted()).toBe(false);
+        await expect(lstat(join(record.directory, MANAGED_MACOS_IMAGE))).rejects.toMatchObject({
+          code: 'ENOENT',
+        });
+      });
       let reservation = 0;
       const interrupted = new Error('The fixture interrupted allocation after the image utility.');
       await expect(
