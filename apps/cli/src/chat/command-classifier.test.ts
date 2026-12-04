@@ -24,6 +24,7 @@ describe('command classification before permission lookup', () => {
     ['tsc', '--noEmit', '-p', 'tsconfig.json'],
     ['go', 'test', './...'],
     ['vitest', 'run'],
+    ['node', '--test', 'check.test.mjs'],
   ])('recognizes only explicit verification argv %j', (...argv) => {
     expect(classifyCommand(argv, context)).toEqual({
       class: 'C1',
@@ -37,6 +38,7 @@ describe('command classification before permission lookup', () => {
     ['pnpm', 'run', 'deploy'],
     ['pnpm', 'test', '../outside.ts'],
     ['vitest', 'watch'],
+    ['node', '--test', '--watch'],
     ['vitest', 'dev'],
     ['mv', 'a', 'b', 'c'],
   ])('uses C2 for an unadmitted shape %j', (...argv) => {
@@ -268,6 +270,7 @@ const oracleRules: readonly {
     separator: true,
   })),
   { programs: ['vitest'], prefix: ['run'], limit: 8 },
+  { programs: ['node'], prefix: ['--test'], limit: 8 },
   { programs: ['jest'], prefix: [], limit: 8, flags: ['--runInBand', '--silent'] },
   { programs: ['pytest'], prefix: [], limit: 8, flags: ['-q', '-x', '-v'] },
   { programs: ['go'], prefix: ['test'], limit: 8, go: true },

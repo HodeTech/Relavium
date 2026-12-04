@@ -20,13 +20,14 @@ import { throwIfAborted } from '../errors.js';
 import { isProtectedPath, isSensitiveReadPath, type NodeFsCapability } from '../fs.js';
 import { isWithinFsRoot } from '../fs-policy.js';
 import type { MacosManagedAdmission } from '../fs-native-metadata.js';
+import { nativeWriteFailureFacts } from '../fs-native-write.js';
 import {
   macosAttachmentIdentity,
   openVerifiedMacosManagedAdmission,
   type MacosAttachmentInspector,
   type OwnedMacosAttachment,
 } from './macos-managed-attachment.js';
-import { ConfinementToolchainUnavailableError } from './state.js';
+import { ConfinementToolchainUnavailableError, ManagedWriterCleanupUnconfirmed } from './state.js';
 
 const entryLimit = 8192;
 const depthLimit = 24;
@@ -146,15 +147,20 @@ async function inventory(
 export interface MacosManagedView {
   readonly path: string;
   readonly scratch: string;
-  readonly verify: () => Promise<void>;
+  readonly verify: (deadline?: number) => Promise<void>;
   readonly prepareLaunch: MacosManagedAdmission['prepareLaunch'];
   readonly recheckLaunch: MacosManagedAdmission['recheckLaunch'];
+  readonly verifyWorkload: MacosManagedAdmission['verifyWorkload'];
   readonly releaseLaunch: MacosManagedAdmission['releaseLaunch'];
   readonly publish: (
     writable: boolean,
     deadline: number,
     signal?: AbortSignalLike,
-    recordWrite?: (confirmed: number, pending: boolean) => Promise<void>,
+    recordWrite?: (
+      confirmed: number,
+      pending: boolean,
+      publication?: 'complete' | 'refused',
+    ) => Promise<void>,
   ) => Promise<boolean>;
   readonly clearScratch: () => Promise<void>;
   readonly close: () => Promise<void>;
@@ -171,6 +177,7 @@ export async function prepareMacosManagedView(options: {
   readonly instructionSuffixes: readonly string[];
   readonly publishWith: Pick<NodeFsCapability, 'prepareManagedWrite'>;
   readonly signal?: AbortSignal;
+  readonly deadline: number;
 }): Promise<MacosManagedView> {
   const { attachment, checkout, inspector, signal } = options;
   signal?.throwIfAborted();
@@ -260,16 +267,18 @@ export async function prepareMacosManagedView(options: {
     );
     if (held === undefined) throw refused();
     admission = held;
-    if (!(await held.prepareInputs())) throw refused();
+    if (!(await held.prepareInputs(options.deadline))) throw refused();
 
     return {
       path,
       scratch,
-      prepareLaunch: (cwd, executable, deadline) => held.prepareLaunch(cwd, executable, deadline),
+      prepareLaunch: (cwd, executable, node, deadline) =>
+        held.prepareLaunch(cwd, executable, node, deadline),
       recheckLaunch: (deadline) => held.recheckLaunch(deadline),
+      verifyWorkload: (pid, deadline) => held.verifyWorkload(pid, deadline),
       releaseLaunch: () => held.releaseLaunch(),
-      async verify() {
-        if (!(await held.recheckInputs('source-and-view'))) throw refused();
+      async verify(deadline) {
+        if (!(await held.recheckInputs('source-and-view', deadline))) throw refused();
         await binding(anchor, owner);
       },
       async clearScratch() {
@@ -301,7 +310,10 @@ export async function prepareMacosManagedView(options: {
         }
         if (plan.length === 0) return false;
         const writes: FsPreparedWrite[] = [];
-        let releaseFailed: boolean;
+        let confirmed = 0;
+        let pending = false;
+        let cleanupUnconfirmed = false;
+        let failed: { readonly cause: unknown } | undefined;
         try {
           for (const candidate of plan) {
             const write = await options.publishWith.prepareManagedWrite(candidate, cancellation);
@@ -324,19 +336,32 @@ export async function prepareMacosManagedView(options: {
             })
           )
             throw refused();
-          let confirmed = 0;
           for (const write of writes) {
             throwIfAborted(cancellation, 'The macOS publication was cancelled.');
             await recordWrite?.(confirmed, true);
+            pending = true;
             await write.execute(cancellation);
             confirmed += 1;
+            pending = false;
             await recordWrite?.(confirmed, false);
           }
-        } finally {
-          const released = await Promise.allSettled(writes.map(async (write) => write.release()));
-          releaseFailed = released.some((result) => result.status === 'rejected');
+          await recordWrite?.(confirmed, false, 'complete');
+        } catch (cause) {
+          cleanupUnconfirmed = nativeWriteFailureFacts(cause)?.cleanup === 'uncertain';
+          failed = { cause };
+          try {
+            await recordWrite?.(confirmed, pending, 'refused');
+          } catch (journalError) {
+            failed = { cause: journalError };
+          }
         }
-        if (releaseFailed) throw refused();
+        const released = await Promise.allSettled(writes.map(async (write) => write.release()));
+        if (cleanupUnconfirmed || released.some((result) => result.status === 'rejected'))
+          throw new ManagedWriterCleanupUnconfirmed('Managed file cleanup is unconfirmed.');
+        if (failed !== undefined) {
+          if (failed.cause instanceof Error) throw failed.cause;
+          throw new Error('Managed file publication was not confirmed.', { cause: failed.cause });
+        }
         return true;
       },
       close,

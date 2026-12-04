@@ -74,15 +74,21 @@ interface NativeMetadataProtocol {
   checkMacosImageBacking?: (fd: number, pid: number) => Promise<unknown>;
   openMacosManagedAdmission?: (request: MacosManagedAdmissionRequest) => Promise<unknown>;
   recheckMacosManagedAdmission?: (handle: unknown) => unknown;
-  checkMacosManagedInputs?: (handle: unknown, phase: number) => unknown;
+  checkMacosManagedInputs?: (handle: unknown, phase: number, remainingMs?: number) => unknown;
   readMacosManagedOutputs?: (handle: unknown, remainingMs: number) => Promise<unknown>;
   prepareMacosManagedLaunch?: (
     handle: unknown,
     cwd: string,
     executable: string,
+    node: boolean,
     remainingMs: number,
   ) => Promise<unknown>;
   recheckMacosManagedLaunch?: (handle: unknown, remainingMs: number) => Promise<unknown>;
+  verifyMacosManagedWorkload?: (
+    handle: unknown,
+    pid: number,
+    remainingMs: number,
+  ) => Promise<unknown>;
   releaseMacosManagedLaunch?: (handle: unknown) => unknown;
   clearMacosManagedView?: (handle: unknown, scratchOnly: boolean) => Promise<unknown>;
   checkMacosManagedExistingWrite?: (
@@ -281,15 +287,17 @@ export interface MacosManagedAdmissionRequest {
 
 export interface MacosManagedAdmission {
   recheck(): Promise<boolean>;
-  prepareInputs(): Promise<boolean>;
-  recheckInputs(scope: 'source-and-view' | 'source'): Promise<boolean>;
+  prepareInputs(deadline?: number): Promise<boolean>;
+  recheckInputs(scope: 'source-and-view' | 'source', deadline?: number): Promise<boolean>;
   readOutputs(deadline: number, signal?: AbortSignalLike): Promise<readonly MacosManagedOutput[]>;
   prepareLaunch(
     cwd: string,
     executable: string,
+    node: boolean,
     deadline: number,
   ): Promise<MacosManagedLaunchReceipt>;
   recheckLaunch(deadline: number): Promise<boolean>;
+  verifyWorkload(pid: number, deadline: number): Promise<boolean>;
   releaseLaunch(): void;
   clearView(scope: 'scratch' | 'entire'): Promise<void>;
   release(): Promise<void>;
@@ -614,7 +622,7 @@ function macosTeardownPort(
   };
 }
 
-const MACOS_MANAGED_ADMISSION_VERSION = 16;
+const MACOS_MANAGED_ADMISSION_VERSION = 17;
 
 /** An incomplete native artifact cannot start the managed attachment operation. */
 export async function macosImageBackingObserver(): Promise<
@@ -748,6 +756,7 @@ export async function openMacosManagedAdmission(
     const readOutputs = addon.readMacosManagedOutputs;
     const prepareLaunch = addon.prepareMacosManagedLaunch;
     const recheckLaunch = addon.recheckMacosManagedLaunch;
+    const verifyWorkload = addon.verifyMacosManagedWorkload;
     const releaseLaunch = addon.releaseMacosManagedLaunch;
     const clearView = addon.clearMacosManagedView;
     const release = addon.releaseMacosManagedAdmission;
@@ -758,6 +767,7 @@ export async function openMacosManagedAdmission(
       typeof readOutputs !== 'function' ||
       typeof prepareLaunch !== 'function' ||
       typeof recheckLaunch !== 'function' ||
+      typeof verifyWorkload !== 'function' ||
       typeof releaseLaunch !== 'function' ||
       typeof clearView !== 'function' ||
       typeof addon.checkMacosManagedExistingWrite !== 'function' ||
@@ -767,7 +777,7 @@ export async function openMacosManagedAdmission(
       return undefined;
     if (!boundedMacosAdmissionRequest(request)) throw unavailable();
     const handle = await open.call(addon, request);
-    let pending: { check: MacosCheck; result: Promise<boolean> } | undefined;
+    let pending: { check: MacosCheck; deadline?: number; result: Promise<boolean> } | undefined;
     let pendingOutputs: Promise<readonly MacosManagedOutput[]> | undefined;
     let pendingLaunch: Promise<MacosManagedLaunchReceipt> | undefined;
     let launchCheck: Promise<boolean> | undefined;
@@ -775,20 +785,25 @@ export async function openMacosManagedAdmission(
     let disposal: Promise<void> | undefined;
     let closing = false;
     let valid = true;
-    const verify = async (check: MacosCheck) => {
+    const verify = async (check: MacosCheck, deadline?: number) => {
       let verified: boolean;
       try {
+        const remaining =
+          deadline === undefined
+            ? undefined
+            : Math.min(3000, Math.floor(deadline - performance.now()));
+        if (remaining !== undefined && !(remaining >= 1)) return false;
         verified =
           (await (check === 'routes'
             ? recheck.call(addon, handle)
-            : checkInputs.call(addon, handle, macosInputPhase[check]))) === true;
+            : checkInputs.call(addon, handle, macosInputPhase[check], remaining))) === true;
       } catch {
         verified = false;
       }
       if (check === 'routes' && !verified) valid = false;
-      return verified && !closing;
+      return verified && !closing && (deadline === undefined || performance.now() < deadline);
     };
-    const run = (check: MacosCheck) => {
+    const run = (check: MacosCheck, deadline?: number) => {
       if (
         closing ||
         !valid ||
@@ -799,17 +814,40 @@ export async function openMacosManagedAdmission(
       )
         return Promise.resolve(false);
       if (pending !== undefined)
-        return pending.check === check ? pending.result : Promise.resolve(false);
-      const result = verify(check).finally(() => {
+        return pending.check === check && pending.deadline === deadline
+          ? pending.result
+          : Promise.resolve(false);
+      const result = verify(check, deadline).finally(() => {
         pending = undefined;
       });
-      pending = { check, result };
+      pending = { check, ...(deadline === undefined ? {} : { deadline }), result };
+      return result;
+    };
+    const checkLaunch = (deadline: number, observe: (remainingMs: number) => Promise<unknown>) => {
+      const remainingMs = Math.min(3000, Math.floor(deadline - performance.now()));
+      if (
+        closing ||
+        !valid ||
+        pending !== undefined ||
+        pendingOutputs !== undefined ||
+        pendingLaunch !== undefined ||
+        launchCheck !== undefined ||
+        clearing !== undefined ||
+        !(remainingMs >= 1)
+      )
+        return Promise.resolve(false);
+      const result = observe(remainingMs)
+        .then((verified) => verified === true && !closing && performance.now() < deadline)
+        .finally(() => {
+          launchCheck = undefined;
+        });
+      launchCheck = result;
       return result;
     };
     return {
       recheck: () => run('routes'),
-      prepareInputs: () => run('prepare'),
-      recheckInputs: (scope) => run(scope),
+      prepareInputs: (deadline) => run('prepare', deadline),
+      recheckInputs: (scope, deadline) => run(scope, deadline),
       readOutputs(deadline, signal) {
         const remainingMs = Math.min(3000, Math.floor(deadline - performance.now()));
         if (
@@ -843,7 +881,7 @@ export async function openMacosManagedAdmission(
         pendingOutputs = result;
         return result;
       },
-      prepareLaunch(cwd, executable, deadline) {
+      prepareLaunch(cwd, executable, node, deadline) {
         const remainingMs = Math.min(3000, Math.floor(deadline - performance.now()));
         if (
           closing ||
@@ -857,7 +895,7 @@ export async function openMacosManagedAdmission(
         )
           return Promise.reject(unavailable());
         const result = prepareLaunch
-          .call(addon, handle, cwd, executable, remainingMs)
+          .call(addon, handle, cwd, executable, node, remainingMs)
           .then((receipt) => {
             if (closing || !isMacosManagedLaunchReceipt(receipt)) throw unavailable();
             return receipt;
@@ -868,28 +906,12 @@ export async function openMacosManagedAdmission(
         pendingLaunch = result;
         return result;
       },
-      recheckLaunch(deadline) {
-        const remainingMs = Math.min(3000, Math.floor(deadline - performance.now()));
-        if (
-          closing ||
-          !valid ||
-          pending !== undefined ||
-          pendingOutputs !== undefined ||
-          pendingLaunch !== undefined ||
-          launchCheck !== undefined ||
-          clearing !== undefined ||
-          !(remainingMs >= 1)
-        )
-          return Promise.resolve(false);
-        const result = recheckLaunch
-          .call(addon, handle, remainingMs)
-          .then((verified) => verified === true && !closing && performance.now() < deadline)
-          .finally(() => {
-            launchCheck = undefined;
-          });
-        launchCheck = result;
-        return result;
-      },
+      recheckLaunch: (deadline) =>
+        checkLaunch(deadline, (remaining) => recheckLaunch.call(addon, handle, remaining)),
+      verifyWorkload: (pid, deadline) =>
+        Number.isInteger(pid) && pid >= 2 && pid <= 0x7fffffff
+          ? checkLaunch(deadline, (remaining) => verifyWorkload.call(addon, handle, pid, remaining))
+          : Promise.resolve(false),
       releaseLaunch() {
         if (releaseLaunch.call(addon, handle) !== true) throw unavailable();
       },

@@ -3544,6 +3544,15 @@ command output in the effect row. In a separate packaged CLI terminal exercise,
 `SIGTERM` during provider setup returned 143, restored the original mount
 directory and recorded `detached`.
 
+The local managed ARM64 candidate also ran the ordinary Auto `node --test`
+verification with official Node 22.23.1. It admitted the signed runtime,
+verified the running process before starting the tests and published the
+expected output file. A follow-up exercised the registered `run_command`
+through the same Auto policy, closed the SQLite connection and reopened the
+published-write receipt. The small fixture's paired no-output control added
+15.53 ms at p95 in that run. The broader 20-workload comparison, exact-profile
+containment corpus and fresh-process interrupted-view recovery remain open.
+
 ### MVP-5 close-out checks
 
 | Area | Evidence and remaining checks |

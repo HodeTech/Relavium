@@ -165,8 +165,11 @@ and the operator-store write refusal.
 was accepted on 2026-12-04. The [managed checkout enrollment evidence](phases/mvp-5/implementation-log.md#descriptor-bound-macos-checkout-enrollment)
 records durable approval, checked Git transfer and recovery across the checkout
 publication cut points. The [CLI enrollment and open commands](../reference/cli/commands.md#managed-macos-checkout)
-use the mounted workspace. Automatic command confinement still requires the
-production managed dispatch and publication path and exact-profile qualification.
+use the mounted workspace. [ADR-0182](../decisions/0182-managed-macos-commands-bind-launch-and-publication-receipts.md)
+was accepted on 2026-12-04. The [local managed command evidence](phases/mvp-5/implementation-log.md#managed-macos-command-host-candidate)
+exercises ordinary Auto `node --test`, verified file publication and the command
+receipt reopened from SQLite. Automatic confinement awaits broader runtime
+coverage, interrupted-view recovery and exact-profile qualification.
 The [close-out checks](phases/mvp-5/implementation-log.md#mvp-5-close-out-checks)
 record local unit acceptance and the evidence still due before the phase PR.
 

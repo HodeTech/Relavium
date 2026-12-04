@@ -343,6 +343,9 @@ export function createEffectJournalStore(db: Db, deps: EffectJournalStoreDeps): 
               whereIdentity(identity),
               eq(runEffects.state, 'prepared'),
               sql`coalesce(json_extract(${runEffects.attemptJson}, '$.managedCommand.confirmedWrites'), 0) <= ${receipt.data.confirmedWrites}`,
+              sql`coalesce(json_extract(${runEffects.attemptJson}, '$.managedCommand.exitCode'), ${receipt.data.exitCode}) = ${receipt.data.exitCode}`,
+              sql`coalesce(json_extract(${runEffects.attemptJson}, '$.managedCommand.publication'), 'pending') in ('pending', ${receipt.data.publication})`,
+              sql`coalesce(json_extract(${runEffects.attemptJson}, '$.managedCommand.cleanup'), 'pending') in ('pending', ${receipt.data.cleanup})`,
             ),
           )
           .run().changes;
@@ -499,7 +502,7 @@ export function createEffectJournalStore(db: Db, deps: EffectJournalStoreDeps): 
         const disclosures: SessionEffectDisclosure[] = [];
         for (const row of rows) {
           const state = coerceEffectState(row.state);
-          if (state !== 'committed') {
+          const disclose = (reason: SessionEffectDisclosure['reason']) => {
             const managedCommand =
               row.toolId === 'run_command'
                 ? readManagedCommandProgress(row.attemptJson)
@@ -507,9 +510,12 @@ export function createEffectJournalStore(db: Db, deps: EffectJournalStoreDeps): 
             disclosures.push({
               toolId: row.toolId,
               state,
-              reason: 'unresolved',
+              reason,
               ...(managedCommand === undefined ? {} : { managedCommand }),
             });
+          };
+          if (state !== 'committed') {
+            disclose('unresolved');
             continue;
           }
           committed.push({
@@ -526,15 +532,15 @@ export function createEffectJournalStore(db: Db, deps: EffectJournalStoreDeps): 
             row.slot !== parsed.slot ||
             (id !== undefined && duplicates.has(id))
           ) {
-            disclosures.push({ toolId: row.toolId, state, reason: 'unattributable' });
+            disclose('unattributable');
           } else if (id !== undefined && calls.has(id) && calls.get(id) !== row.toolId) {
-            disclosures.push({ toolId: row.toolId, state, reason: 'unattributable' });
+            disclose('unattributable');
           } else if (id !== undefined && interruptedCalls.has(id)) {
-            disclosures.push({ toolId: row.toolId, state, reason: 'turn_incomplete' });
+            disclose('turn_incomplete');
           } else if (id !== undefined && calls.has(id) && !completedCalls.has(id)) {
-            disclosures.push({ toolId: row.toolId, state, reason: 'unattributable' });
+            disclose('unattributable');
           } else if (id === undefined || !calls.has(id)) {
-            disclosures.push({ toolId: row.toolId, state, reason: 'turn_incomplete' });
+            disclose('turn_incomplete');
           }
         }
         return { committed, disclosures };

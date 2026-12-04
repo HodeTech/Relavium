@@ -192,8 +192,8 @@ function withAttachmentCustody(
     (await checkedRoute()) && (await check()) && (await checkedRoute());
   const admission: MacosManagedAdmission = {
     recheck: () => checked(() => native.recheck()),
-    prepareInputs: () => checked(() => native.prepareInputs()),
-    recheckInputs: (scope) => checked(() => native.recheckInputs(scope)),
+    prepareInputs: (deadline) => checked(() => native.prepareInputs(deadline)),
+    recheckInputs: (scope, deadline) => checked(() => native.recheckInputs(scope, deadline)),
     async readOutputs(deadline, signal) {
       const beforeDeadline = () => signal?.aborted !== true && performance.now() < deadline;
       if (!beforeDeadline()) throw refused();
@@ -202,13 +202,15 @@ function withAttachmentCustody(
       if (!beforeDeadline() || !(await checkedRoute()) || !beforeDeadline()) throw refused();
       return output;
     },
-    async prepareLaunch(cwd, executable, deadline) {
+    async prepareLaunch(cwd, executable, node, deadline) {
       if (!(await checkedRoute())) throw refused();
-      const receipt = await native.prepareLaunch(cwd, executable, deadline);
+      const receipt = await native.prepareLaunch(cwd, executable, node, deadline);
       if (!(await checkedRoute())) throw refused();
       return receipt;
     },
     recheckLaunch: (deadline) => (valid ? native.recheckLaunch(deadline) : Promise.resolve(false)),
+    verifyWorkload: (pid, deadline) =>
+      valid ? native.verifyWorkload(pid, deadline) : Promise.resolve(false),
     releaseLaunch: () => native.releaseLaunch(),
     async clearView(scope) {
       if (!(await checkedRoute())) throw refused();
@@ -883,17 +885,19 @@ async function attachManagedImage(
         unmounted = true;
         uncertain = false;
       }
-      if (ejectAttempts === MAX_TEARDOWN_ATTEMPTS) throw new MacosManagedAttachmentBusy();
-      if (!(await restored())) throw refused();
-      await save('ejecting');
-      deadline.throwIfAborted();
-      uncertain = true;
-      phase = 'native eject';
-      ejectAttempts += 1;
-      const result = await nativeTeardown.run('eject').catch(() => 'uncertain' as const);
-      if (result === 'busy') {
+      for (;;) {
+        if (ejectAttempts === MAX_TEARDOWN_ATTEMPTS) throw new MacosManagedAttachmentBusy();
+        if (!(await restored())) throw refused();
+        await save('ejecting');
+        deadline.throwIfAborted();
+        uncertain = true;
+        phase = 'native eject';
+        ejectAttempts += 1;
+        const result = await nativeTeardown.run('eject').catch(() => 'uncertain' as const);
+        if (result !== 'busy') break;
         uncertain = false;
-        throw new MacosManagedAttachmentBusy();
+        if (ejectAttempts < MAX_TEARDOWN_ATTEMPTS)
+          await delay(300 * ejectAttempts, undefined, { signal: deadline });
       }
       // A settled native error can still have removed this image. Prove the result without replay.
       await releaseAttachment();

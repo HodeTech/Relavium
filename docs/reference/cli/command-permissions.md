@@ -476,6 +476,7 @@ A positive match: **all** of G-1 to G-8 hold; anything else is not C1.
 |---------|-------------------------|
 | `pnpm`, `npm`, `yarn`, `bun` | `test`, or `run <S>` (G-5); `bun test` is bun's own runner |
 | `vitest` | explicit `run`, then operands; no `--config`, no `--watch` |
+| `node` | exact `--test`, optionally followed by literal workspace operands; see [ADR-0182](../../decisions/0182-managed-macos-commands-bind-launch-and-publication-receipts.md) |
 | `jest`, `pytest` | operands. Jest allows only `--runInBand` and `--silent`; pytest allows only `-q`, `-x` and `-v` |
 | `go` | `test` with operands `./...` or `./<path>[/...]` |
 | `cargo` | `test`, `check`, `clippy` or `build`, then `--workspace`, `--all-targets`, `--release`, `--locked`; no `--manifest-path`, no `--config` |

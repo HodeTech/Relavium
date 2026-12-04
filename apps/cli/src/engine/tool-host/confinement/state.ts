@@ -5,6 +5,9 @@ export class ConfinementToolchainUnavailableError extends Error {}
 export class LinuxToolchainUnavailableError extends ConfinementToolchainUnavailableError {}
 export class LinuxWorkspaceUnavailableError extends LinuxToolchainUnavailableError {}
 
+/** Publication status is already recorded when the checked writer cannot release its resources. */
+export class ManagedWriterCleanupUnconfirmed extends Error {}
+
 const UNAVAILABLE = {
   platform: 'this platform has no supported confinement',
   'windows-platform': 'Windows has no supported confinement yet',

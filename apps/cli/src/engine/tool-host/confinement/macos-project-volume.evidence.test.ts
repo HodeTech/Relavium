@@ -25,11 +25,18 @@ import { performance } from 'node:perf_hooks';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { ToolCommandStoppedError } from '@relavium/core';
-import type { ManagedCommandProgress } from '@relavium/shared';
+import { BUILTIN_TOOLS, createToolRegistry, ToolCommandStoppedError } from '@relavium/core';
+import {
+  createClient,
+  createEffectJournalPort,
+  createEffectJournalStore,
+  runMigrations,
+} from '@relavium/db';
+import type { EffectCorrelation, ManagedCommandProgress } from '@relavium/shared';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { ApprovalCache, buildTurnPolicy } from '../../../chat/chat-mode.js';
 import { createNativeProcessController } from '../../../process/native-process-owner.js';
 import { HostDeniedError } from '../errors.js';
 import { createNodeFsCapability } from '../fs.js';
@@ -1854,7 +1861,18 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       await writeFile(join(source, 'example.txt'), 'verified contents\n');
       await mkdir(join(source, 'example'));
       await writeFile(join(source, 'example', 'input.txt'), 'nested contents\n');
-      git('add', '--', 'example.txt', 'example/input.txt');
+      await writeFile(
+        join(source, 'check.test.mjs'),
+        [
+          "import { writeFileSync } from 'node:fs';",
+          "import { test } from 'node:test';",
+          "test('ordinary project test', () => {",
+          "  writeFileSync('verified-node.txt', 'ordinary project test passed\\n');",
+          '});',
+          '',
+        ].join('\n'),
+      );
+      git('add', '--', 'example.txt', 'example/input.txt', 'check.test.mjs');
       git(
         '-c',
         'user.name=Fixture',
@@ -1977,8 +1995,12 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               new Set(['seatbelt']),
             );
             try {
-              expect(await confinement.detect(signal)).toMatchObject({
-                kind: 'active',
+              const detected = await confinement.detect(signal);
+              if (detected.kind !== 'active')
+                throw new Error(
+                  `Expected managed candidate, observed ${JSON.stringify(detected)}.`,
+                );
+              expect(detected).toMatchObject({
                 mechanism: 'seatbelt',
               });
               let preparationFailure: unknown;
@@ -2178,6 +2200,111 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               expect(await readFile(join(checkout, 'partial-second.txt'), 'utf8')).toBe(
                 'operator output\n',
               );
+              if (process.env['RELAVIUM_MACOS_MANAGED_NODE'] === '1') {
+                const notices: string[] = [];
+                const policy = buildTurnPolicy('auto', {
+                  cache: new ApprovalCache(),
+                  autoAccepted: () => true,
+                  governed: new Set(['run_command']),
+                  commandPaths: undefined,
+                  commandProject: {
+                    workRoot: checkout,
+                    authorisedRoots: [checkout],
+                    tempDir: root,
+                  },
+                  decisionLog: undefined,
+                  instructionFloor: undefined,
+                  reviewer: undefined,
+                  confinement,
+                  prompt: () => Promise.reject(new Error('The verification asked for a card.')),
+                  notify: (notice) => notices.push(notice),
+                });
+                const confirm = policy.confirm;
+                if (confirm === undefined) throw new Error('Expected the Auto approval hook.');
+                preparationFailure = undefined;
+                const journalPath = join(home, 'managed-command-proof.db');
+                const journalDeps = { uuid: randomUUID, now: Date.now };
+                const session: EffectCorrelation = {
+                  kind: 'session',
+                  sessionId: 'managed-proof',
+                  turn: 1,
+                };
+                const attempt = { providerAttempt: 0, toolCallId: 'session-tool:1:0' };
+                const registry = createToolRegistry({
+                  tools: BUILTIN_TOOLS,
+                  host: { process: processHost },
+                });
+                const client = createClient(journalPath);
+                try {
+                  runMigrations(client.db);
+                  const checked = await registry
+                    .dispatch(
+                      {
+                        type: 'tool_call',
+                        id: attempt.toolCallId,
+                        name: 'run_command',
+                        args: { command: 'node', args: ['--test', 'check.test.mjs'] },
+                      },
+                      {
+                        nodeId: 'managed-proof',
+                        grantedToolIds: new Set(['run_command']),
+                        config: {},
+                        toolPolicy: { allowedCommands: [] },
+                        fsScope: 'sandboxed',
+                        gateApproved: false,
+                        effects: createEffectJournalPort(
+                          createEffectJournalStore(client.db, journalDeps),
+                          session,
+                          attempt,
+                        ),
+                        effectSlot: 0,
+                        approval: { confirm },
+                        signal,
+                      },
+                    )
+                    .catch((cause: unknown) => {
+                      const observed = preparationFailure ?? cause;
+                      if (observed instanceof Error) throw observed;
+                      throw new Error('The Node verification failed.');
+                    });
+                  expect(checked.output).toMatchObject({ exitCode: 0 });
+                  const output = checked.output;
+                  if (typeof output !== 'object' || output === null || !('stdout' in output))
+                    throw new Error('Expected the verified command output.');
+                  expect(output.stdout).toContain('ordinary project test');
+                } finally {
+                  client.sqlite.close();
+                }
+                const reopened = createClient(journalPath);
+                try {
+                  const { disclosures } = createEffectJournalStore(
+                    reopened.db,
+                    journalDeps,
+                  ).readSessionDisclosureSnapshot('managed-proof');
+                  expect(disclosures).toEqual([
+                    {
+                      toolId: 'run_command',
+                      state: 'committed',
+                      reason: 'turn_incomplete',
+                      managedCommand: {
+                        exitCode: 0,
+                        confirmedWrites: 1,
+                        pendingWrite: false,
+                        publication: 'complete',
+                        cleanup: 'released',
+                      },
+                    },
+                  ]);
+                } finally {
+                  reopened.sqlite.close();
+                }
+                expect(notices).toEqual([
+                  'Command ran confined: no network, writes inside the workspace and scratch.',
+                ]);
+                expect(await readFile(join(checkout, 'verified-node.txt'), 'utf8')).toBe(
+                  'ordinary project test passed\n',
+                );
+              }
               const control = await processHost.prepareCommand?.(
                 '/usr/bin/true',
                 [],

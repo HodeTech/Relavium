@@ -310,6 +310,8 @@ function verifyCommand(
       return tail.length === 1 && tail[0] !== undefined && MAKE_TARGETS.has(tail[0]);
     case 'vitest':
       return tail[0] === 'run' && operandsAndFlags(tail.slice(1), NO_FLAGS);
+    case 'node':
+      return tail[0] === '--test' && operandsAndFlags(tail.slice(1), NO_FLAGS);
     case 'jest':
       return operandsAndFlags(tail, JEST_VERIFY_FLAGS);
     case 'pytest':
@@ -360,6 +362,9 @@ export function commandOperands(argv: readonly string[]): readonly string[] {
       case 'ruff':
       case 'prettier':
         input = tail.slice(1);
+        break;
+      case 'node':
+        input = tail[0] === '--test' ? tail.slice(1) : tail;
         break;
       case 'go':
         return tail[0] !== 'test'

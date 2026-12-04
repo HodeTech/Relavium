@@ -38,6 +38,7 @@ import {
   PROJECT_SKILLS_PATH,
 } from '../../../instructions/path-names.js';
 import {
+  confirmNativeGroupAbsent,
   createNativeProcessController,
   type NativeProcessController,
 } from '../../../process/native-process-owner.js';
@@ -104,6 +105,7 @@ export interface ConfinedLaunch extends Launch {
   readonly mechanism: Mechanism;
   readonly seatbeltReceiptBeforeExec?: true;
   readonly managedMacosReceipt?: true;
+  readonly verifyManagedWorkload?: (pid: number, deadline: number) => Promise<boolean>;
   readonly runtimeFds?: readonly number[];
   readonly verifiesRuntimeBeforeExec?: boolean;
   /** Joined by the command host before the final synchronous spawn checks. */
@@ -117,7 +119,11 @@ export interface ConfinedLaunch extends Launch {
     signal: AbortSignalLike | undefined,
     output: 'publish' | 'require-empty',
     deadline: number,
-    recordWrite?: (confirmed: number, pending: boolean) => Promise<void>,
+    recordWrite?: (
+      confirmed: number,
+      pending: boolean,
+      publication?: 'complete' | 'refused',
+    ) => Promise<void>,
   ) => Promise<void>;
   readonly cleanup?: () => Promise<void>;
 }
@@ -275,6 +281,34 @@ const managedSeatbeltProfile = `
 (allow file-write* (subpath (param "VIEW")) (subpath (param "SCRATCH")))
 (deny file-write* (regex (string-append "^" (regex-quote (param "VIEW")) "/(.*/)?(" (param "PROTECTED_COMPONENTS") ")(/|$)")))
 (deny file-link network*)
+`;
+const managedNodeLibraries = `
+(allow sysctl-read
+  (sysctl-name "kern.ostype") (sysctl-name "kern.hostname")
+  (sysctl-name "kern.osrelease") (sysctl-name "kern.version") (sysctl-name "hw.machine"))
+(allow file-read*
+  (subpath "/System/Library/Frameworks/CoreFoundation.framework")
+  (subpath "/System/Library/Frameworks/Security.framework")
+  (literal "/usr/lib/libc++.1.dylib")
+  (literal "/usr/lib/libSystem.B.dylib"))
+`;
+const managedNodePrelude = `
+import { closeSync, createReadStream, writeSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+writeSync(4, 'R\\n');
+const control = createReadStream(null, { fd: 5 });
+const { value, done } = await control[Symbol.asyncIterator]().next();
+control.destroy();
+if (done || value.toString('ascii') !== 'G') process.exit(125);
+const result = await new Promise((resolve, reject) => {
+  const child = spawn(process.execPath, process.argv.slice(1), { stdio: 'inherit' });
+  child.once('error', reject);
+  child.once('close', resolve);
+});
+if (result === null) process.exit(125);
+writeSync(4, 'E' + String(result) + '\\n');
+closeSync(4);
+process.exitCode = result;
 `;
 
 /** The fixed Seatbelt helper reports after the profile applies. It closes the side channel before exec. */
@@ -475,48 +509,56 @@ async function run(
           : ['ignore', 'pipe', 'pipe', 'pipe', ...(launch.runtimeFds ?? [])],
     });
     owner.bindChild(child);
-    return new Promise<{ code: number | null; stdout: string; stderr: string; verified: boolean }>(
-      (resolveResult) => {
-        let stdout = '';
-        let stderr = '';
-        let receipt = '';
-        let overflow = false;
-        const collect = (current: string, chunk: Buffer, limit = 16_384): string => {
-          if (current.length + chunk.length <= limit) return current + chunk.toString('utf8');
-          if (!overflow) {
-            overflow = true;
-            void owner.stop();
-          }
-          return current;
-        };
-        child.stdout?.on('data', (chunk: Buffer) => (stdout = collect(stdout, chunk)));
-        child.stderr?.on('data', (chunk: Buffer) => (stderr = collect(stderr, chunk)));
-        const status = child.stdio[3];
-        if (status instanceof Readable)
-          status.on('data', (chunk: Buffer) => (receipt = collect(receipt, chunk, 4096)));
-        const timer = setTimeout(() => void owner.stop(), timeout);
-        const cancel = (): void => {
+    return new Promise<{
+      code: number | null;
+      stdout: string;
+      stderr: string;
+      verified: boolean;
+      retired: boolean;
+    }>((resolveResult) => {
+      let stdout = '';
+      let stderr = '';
+      let receipt = '';
+      let overflow = false;
+      const collect = (current: string, chunk: Buffer, limit = 16_384): string => {
+        if (current.length + chunk.length <= limit) return current + chunk.toString('utf8');
+        if (!overflow) {
+          overflow = true;
           void owner.stop();
-        };
-        work.signal?.addEventListener('abort', cancel);
-        if (work.signal?.aborted) cancel();
-        child.once('error', () => void owner.stop());
-        child.once('close', (code) => {
-          clearTimeout(timer);
-          work.signal?.removeEventListener('abort', cancel);
-          void owner.whenClosed.then(() => {
-            resolveResult({
-              code: overflow ? null : code,
-              stdout,
-              stderr,
-              verified:
-                launch === undefined ||
-                (code !== null && confinedCompletion(launch.mechanism, receipt, code)),
-            });
+        }
+        return current;
+      };
+      child.stdout?.on('data', (chunk: Buffer) => (stdout = collect(stdout, chunk)));
+      child.stderr?.on('data', (chunk: Buffer) => (stderr = collect(stderr, chunk)));
+      const status = child.stdio[3];
+      if (status instanceof Readable)
+        status.on('data', (chunk: Buffer) => (receipt = collect(receipt, chunk, 4096)));
+      const timer = setTimeout(() => void owner.stop(), timeout);
+      const cancel = (): void => {
+        void owner.stop();
+      };
+      work.signal?.addEventListener('abort', cancel);
+      if (work.signal?.aborted) cancel();
+      child.once('error', () => void owner.stop());
+      child.once('close', (code) => {
+        clearTimeout(timer);
+        work.signal?.removeEventListener('abort', cancel);
+        void owner.whenClosed.then(async () => {
+          const retired =
+            launch?.managedMacosReceipt !== true ||
+            (await confirmNativeGroupAbsent(owner.groupIsAbsent, work.deadline));
+          resolveResult({
+            code: overflow ? null : code,
+            stdout,
+            stderr,
+            retired,
+            verified:
+              launch === undefined ||
+              (code !== null && confinedCompletion(launch.mechanism, receipt, code)),
           });
         });
-      },
-    );
+      });
+    });
   } catch (cause) {
     owner.abandon();
     throw cause;
@@ -1270,10 +1312,17 @@ export function createSessionConfinement(
       new ConfinementToolchainUnavailableError('The managed macOS command could not be verified.', {
         cause,
       });
+    const selected = command.canonicalExecutable ?? command.executable;
+    const isNode =
+      basename(selected) === 'node' &&
+      command.args[0] === '--test' &&
+      selected === (await realpath(process.execPath)) &&
+      !isWithinFsRoot(attachment.mountPath, selected);
+    const executable = isNode ? selected : command.executable;
     if (
       managedBusy ||
       options.hasExtraFilesystemRoots?.() ||
-      !managedSystemCommands.has(command.executable) ||
+      (!isNode && !managedSystemCommands.has(executable)) ||
       !isWithinFsRoot(workspace.root, command.cwd) ||
       join(attachment.mountPath, 'checkout') !== workspace.root
     )
@@ -1285,7 +1334,9 @@ export function createSessionConfinement(
     const stop = () => controller.abort();
     signal?.addEventListener('abort', stop);
     if (signal?.aborted) stop();
-    const tools = [...new Set([backend.executable, managedShell, managedStat, command.executable])];
+    const tools = [
+      ...new Set([backend.executable, managedShell, managedStat, ...(isNode ? [] : [executable])]),
+    ];
     try {
       for (const tool of tools) {
         if (managedTools.has(tool)) continue;
@@ -1330,7 +1381,7 @@ export function createSessionConfinement(
       if (managedView !== undefined) {
         const reusable =
           managedView.paths === paths &&
-          (await managedView.view.verify().then(
+          (await managedView.view.verify(deadline).then(
             () => true,
             () => false,
           ));
@@ -1351,15 +1402,32 @@ export function createSessionConfinement(
           instructionSuffixes,
           publishWith: fs,
           signal: controller.signal,
+          deadline,
         });
         managedView = { view, paths };
       }
       const { view } = managedView;
       const relativeCwd = relative(workspace.root, command.cwd);
       const cwd = join(view.path, relativeCwd);
-      const receipt = await view.prepareLaunch(relativeCwd, command.executable, deadline);
+      const receipt = await view.prepareLaunch(relativeCwd, executable, isNode, deadline);
       const profileNames = blocked.map((_, index) => `PROTECTED_${index}`);
       const protectedRules = profileNames.map((name) => `(subpath (param "${name}"))`).join(' ');
+      const traversals = new Set<string>();
+      if (isNode) {
+        for (const leaf of [view.path, view.scratch, executable]) {
+          for (let parent = dirname(leaf); parent !== '/'; parent = dirname(parent))
+            traversals.add(parent);
+        }
+      }
+      const traversalArgs = [...traversals].flatMap((path, index) => [
+        '-D',
+        `TRAVERSE_${index}=${path}`,
+      ]);
+      const traversalRules = [...traversals].map(
+        (_, index) => `(literal (param "TRAVERSE_${index}"))`,
+      );
+      const metadata =
+        traversalRules.length === 0 ? '' : `(allow file-read-metadata ${traversalRules.join(' ')})`;
       let reuse = false;
       let launchHeld = true;
       const releaseLaunch = () => {
@@ -1371,15 +1439,26 @@ export function createSessionConfinement(
         mechanism: 'seatbelt',
         seatbeltReceiptBeforeExec: true,
         managedMacosReceipt: true,
+        ...(isNode
+          ? {
+              verifyManagedWorkload: (pid: number, limit: number) =>
+                view.verifyWorkload(pid, limit),
+            }
+          : {}),
         executable: backend.executable,
         cwd,
         env: isolatedEnvironment(
-          { PATH: '/usr/bin:/bin', HOME: view.scratch, LANG: 'C' },
+          {
+            PATH: '/usr/bin:/bin',
+            HOME: view.scratch,
+            LANG: 'C',
+            ...(isNode ? { OPENSSL_CONF: '/dev/null' } : {}),
+          },
           view.scratch,
         ),
         args: [
           '-D',
-          `EXECUTABLE=${command.executable}`,
+          `EXECUTABLE=${executable}`,
           '-D',
           `VIEW=${view.path}`,
           '-D',
@@ -1390,8 +1469,9 @@ export function createSessionConfinement(
             '-D',
             `${profileNames[index]}=${join(view.path, path)}`,
           ]),
+          ...traversalArgs,
           '-p',
-          `${managedSeatbeltProfile}${protectedRules === '' ? '' : `(deny file-write* ${protectedRules})`}`,
+          `${managedSeatbeltProfile}${isNode ? managedNodeLibraries : ''}${metadata}${protectedRules === '' ? '' : `(deny file-write* ${protectedRules})`}`,
           managedShell,
           '--noprofile',
           '--norc',
@@ -1402,11 +1482,12 @@ export function createSessionConfinement(
           view.scratch,
           receipt.scratch,
           receipt.executable,
-          command.executable,
+          executable,
+          ...(isNode ? ['--input-type=module', '--eval', managedNodePrelude, '--'] : []),
           ...command.args,
         ],
         async verifyInputsBeforeSpawn(current, boundary = deadline) {
-          await view.verify();
+          await view.verify(boundary);
           if (current?.aborted === true || !(await view.recheckLaunch(boundary))) throw refuse();
         },
         recheck,
@@ -1414,7 +1495,7 @@ export function createSessionConfinement(
         publish: async (current, output, deadline, recordWrite) => {
           recheck();
           if (command.executable === '/usr/bin/true') {
-            await view.verify();
+            await view.verify(deadline);
             reuse = true;
           } else {
             reuse = !(await view.publish(output === 'publish', deadline, current, recordWrite));
@@ -1792,14 +1873,17 @@ export function createSessionConfinement(
           AbortSignal.timeout(Math.max(1, Math.ceil(deadline - performance.now()))),
           deadline,
         );
+        let retired = true;
         try {
           await launch.verifyInputsBeforeSpawn?.(undefined, deadline);
           const checked = await run(work, launch.executable, launch.args, launch);
+          retired = checked.retired;
+          if (!retired) return unavailable('start-failed');
           if (!checked.verified || checked.code !== 0) return unavailable('start-failed');
           launch.finishExecution?.();
           await launch.publish?.(undefined, 'require-empty', deadline);
         } finally {
-          await launch.cleanup?.();
+          if (retired) await launch.cleanup?.();
         }
       } catch {
         return unavailable('workspace-protection');
@@ -1849,12 +1933,15 @@ export function createSessionConfinement(
     if (detection !== undefined) return detection;
     const platform = unavailablePlatform(candidateMechanisms);
     if (platform !== undefined) return Promise.resolve((state = unavailable(platform)));
+    // A managed cold probe includes the opened APFS view and its native launch
+    // lease. Ordinary platform detection keeps its existing budget.
+    const budgetMs = options.managedMacos === undefined ? 3_000 : 8_000;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    inspection = inspect(performance.now() + 3_000).catch(() => unavailable('probe-failed'));
+    inspection = inspect(performance.now() + budgetMs).catch(() => unavailable('probe-failed'));
     detection = Promise.race([
       inspection,
       new Promise<ConfinementState>((resolve) => {
-        timer = setTimeout(() => resolve(unavailable('probe-failed')), 3_000);
+        timer = setTimeout(() => resolve(unavailable('probe-failed')), budgetMs);
         timer.unref();
       }),
     ])
@@ -1885,7 +1972,18 @@ export function createSessionConfinement(
       if (current.mechanism === 'seatbelt') {
         if (options.managedMacos === undefined) return true;
         const executable = name.includes('/') ? resolve(cwd, name) : await findOnPath(name);
-        return executable !== undefined && managedSystemCommands.has(executable);
+        if (executable === undefined) return false;
+        if (managedSystemCommands.has(executable)) return true;
+        try {
+          const selected = await realpath(executable);
+          return (
+            basename(selected) === 'node' &&
+            selected === (await realpath(process.execPath)) &&
+            !isWithinFsRoot(options.managedMacos.mountPath, selected)
+          );
+        } catch {
+          return false;
+        }
       }
       try {
         const selected =

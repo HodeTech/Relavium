@@ -8,6 +8,7 @@ on:
       - 'apps/cli/src/engine/tool-host/**'
       - 'apps/cli/native/fs-metadata/src/macos_managed_*.rs'
       - 'apps/cli/src/chat/chat-mode*.ts'
+      - 'apps/cli/src/chat/command-classifier*.ts'
       - 'packages/core/src/tools/**'
       - 'tools/confinement-spike/linux-workspace.mjs'
       - 'tools/confinement-spike/macos-workspace.mjs'
@@ -178,13 +179,14 @@ jobs:
           RELAVIUM_CONFINEMENT_WORKLOADS_REPORT="$RUNNER_TEMP/confinement-macos-workloads.json"
           pnpm --filter relavium exec vitest run
           src/engine/tool-host/confinement/macos-workloads.evidence.test.ts
-      - name: Verify managed image teardown on a disposable macOS runner
+      - name: Verify managed checkout, Auto Node and teardown on macOS
         id: macos-managed-teardown
         if: ${{ !cancelled() && matrix.runner == 'macos-26' && steps.build-cli.outcome == 'success' }}
         timeout-minutes: 4
         shell: bash
         env:
           RELAVIUM_MACOS_PROJECT_VOLUME: '1'
+          RELAVIUM_MACOS_MANAGED_NODE: '1'
         run: |
           pnpm --filter relavium exec vitest run \
             src/engine/tool-host/confinement/macos-managed-project-lease.test.ts \

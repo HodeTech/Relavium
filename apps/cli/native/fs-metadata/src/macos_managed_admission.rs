@@ -414,6 +414,7 @@ struct Admission {
     checkout: usize,
     view: usize,
     view_anchor: Option<usize>,
+    scratch: Option<LaunchDirectory>,
     inputs: Option<inputs::Receipt>,
     launch: Option<ManagedLaunch>,
     custody_valid: bool,
@@ -423,6 +424,7 @@ struct LaunchDirectory {
     file: File,
     binding: Binding,
     name: CString,
+    metadata: Option<Vec<u8>>,
 }
 
 impl LaunchDirectory {
@@ -436,17 +438,19 @@ impl LaunchDirectory {
         {
             return Err(refused());
         }
-        private_metadata(&file)?;
+        let metadata = private_metadata(&file)?;
         Ok(Self {
             file,
             binding,
             name,
+            metadata,
         })
     }
 
     fn verify(&self, parent: &File) -> Result<()> {
         if Binding::new(&file_stat(&self.file)?) != self.binding
             || entry(parent, &self.name)? != Some(self.binding)
+            || private_metadata(&self.file)? != self.metadata
         {
             return Err(refused());
         }
@@ -456,31 +460,121 @@ impl LaunchDirectory {
 
 struct ManagedLaunch {
     cwd: Vec<LaunchDirectory>,
-    scratch: LaunchDirectory,
     runtime: File,
     executable: CString,
-    executable_binding: Binding,
+    runtime_version: String,
+    node: Option<checkout_process::SigningIdentity>,
+}
+
+const OFFICIAL_NODE_SIGNATURE: &std::ffi::CStr =
+    c"anchor apple generic and identifier \"node\" and certificate leaf[subject.OU] = \"HX7739G8FX\"";
+
+fn check_node_libraries(runtime: &File) -> Result<()> {
+    use std::os::unix::fs::FileExt;
+    const LIBRARIES: [&[u8]; 4] = [
+        b"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+        b"/System/Library/Frameworks/Security.framework/Versions/A/Security",
+        b"/usr/lib/libc++.1.dylib",
+        b"/usr/lib/libSystem.B.dylib",
+    ];
+    let word = |bytes: &[u8], offset: usize| -> Result<u32> {
+        let field = bytes
+            .get(offset..offset + 4)
+            .and_then(|data| data.try_into().ok())
+            .ok_or_else(refused)?;
+        Ok(u32::from_le_bytes(field))
+    };
+    let mut header = [0; 32];
+    runtime
+        .read_exact_at(&mut header, 0)
+        .map_err(|_| refused())?;
+    let cpu = if cfg!(target_arch = "aarch64") {
+        0x0100_000c
+    } else {
+        0x0100_0007
+    };
+    let count = word(&header, 16)?;
+    let length = word(&header, 20)? as usize;
+    if word(&header, 0)? != 0xfeed_facf
+        || word(&header, 4)? != cpu
+        || word(&header, 12)? != 2
+        || count > 128
+        || length > 262_144
+    {
+        return Err(refused());
+    }
+    let mut bytes = vec![0; length];
+    runtime
+        .read_exact_at(&mut bytes, header.len() as u64)
+        .map_err(|_| refused())?;
+    let mut commands = bytes.as_slice();
+    let mut observed = [false; LIBRARIES.len()];
+    for _ in 0..count {
+        let kind = word(commands, 0)?;
+        let size = word(commands, 4)? as usize;
+        if size < 8 || size % 8 != 0 || size > commands.len() {
+            return Err(refused());
+        }
+        let (command, rest) = commands.split_at(size);
+        match kind {
+            0x0c | 0x8000_0018 | 0x8000_001f | 0x20 | 0x8000_0023 => {
+                let start = word(command, 8)? as usize;
+                if start < 24 {
+                    return Err(refused());
+                }
+                let name =
+                    std::ffi::CStr::from_bytes_until_nul(command.get(start..).ok_or_else(refused)?)
+                        .map_err(|_| refused())?;
+                let index = LIBRARIES
+                    .iter()
+                    .position(|&library| library == name.to_bytes())
+                    .ok_or_else(refused)?;
+                if observed[index] {
+                    return Err(refused());
+                }
+                observed[index] = true;
+            }
+            0x8000_001c | 0x27 => return Err(refused()), // rpath and dyld environment
+            _ => (),
+        }
+        commands = rest;
+    }
+    if commands.is_empty() && observed.into_iter().all(|loaded| loaded) {
+        Ok(())
+    } else {
+        Err(refused())
+    }
 }
 
 impl ManagedLaunch {
-    fn runtime(path: &std::ffi::CStr) -> Result<File> {
+    fn runtime(path: &std::ffi::CStr, node: bool) -> Result<File> {
         let allowed = matches!(
             path.to_bytes(),
             b"/usr/bin/true" | b"/usr/bin/awk" | b"/bin/bash"
         );
-        if !allowed {
+        if !allowed && (!node || !path.to_bytes().ends_with(b"/node")) {
             return Err(refused());
         }
-        let fd = unsafe { libc::open(path.as_ptr(), METADATA_FLAGS) };
+        let flags = if node {
+            libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK
+        } else {
+            METADATA_FLAGS
+        };
+        let fd = unsafe { libc::open(path.as_ptr(), flags) };
         if fd < 0 {
             return Err(refused());
         }
         let file = unsafe { File::from_raw_fd(fd) };
-        let binding = Binding::new(&file_stat(&file)?);
+        let stat = file_stat(&file)?;
+        let binding = Binding::new(&stat);
         if !binding.is_regular()
-            || binding.uid != 0
             || binding.mode & 0o7022 != 0
-            || filesystem(&file)?.flags & libc::MNT_RDONLY as u32 == 0
+            || stat.st_nlink != 1
+            || (if node {
+                binding.uid != 0 && binding.uid != unsafe { libc::geteuid() }
+            } else {
+                binding.uid != 0 || filesystem(&file)?.flags & libc::MNT_RDONLY as u32 == 0
+            })
         {
             return Err(refused());
         }
@@ -490,9 +584,9 @@ impl ManagedLaunch {
     fn verify(&self, admission: &Admission, deadline: Instant) -> Result<()> {
         let mut parent = &admission.graph.dirs[admission.view].file;
         let anchor = admission.view_anchor.ok_or_else(refused)?;
-        self.scratch.verify(&admission.graph.dirs[anchor].file)?;
-        private_metadata(&self.scratch.file)?;
-        if !inputs::is_empty_directory(&self.scratch.file)? {
+        let scratch = admission.scratch.as_ref().ok_or_else(refused)?;
+        scratch.verify(&admission.graph.dirs[anchor].file)?;
+        if !inputs::is_empty_directory(&scratch.file)? {
             return Err(refused());
         }
         for directory in &self.cwd {
@@ -500,9 +594,13 @@ impl ManagedLaunch {
             directory.verify(parent)?;
             parent = &directory.file;
         }
-        if Binding::new(&file_stat(&self.runtime)?) != self.executable_binding
-            || Binding::new(&file_stat(&Self::runtime(&self.executable)?)?)
-                != self.executable_binding
+        self.verify_runtime()
+    }
+
+    fn verify_runtime(&self) -> Result<()> {
+        let named = Self::runtime(&self.executable, self.node.is_some())?;
+        if writer_target_receipt(&self.runtime)? != self.runtime_version
+            || writer_target_receipt(&named)? != self.runtime_version
         {
             return Err(refused());
         }
@@ -559,7 +657,9 @@ impl Admission {
         match check {
             InputCheck::Prepare => {
                 self.inputs = None;
-                let descriptors = MAX_DIRECTORIES - self.graph.dirs.len();
+                let descriptors = MAX_DIRECTORIES
+                    .checked_sub(self.graph.dirs.len() + usize::from(self.scratch.is_some()))
+                    .ok_or_else(refused)?;
                 let proof = inputs::Receipt::capture(source, view, volume, descriptors, deadline)?;
                 self.verify_routes(deadline)?;
                 self.inputs = Some(proof);
@@ -730,6 +830,15 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
         graph.protect(&path_parts(path, true)?, &mount, deadline)?;
     }
     let image_metadata = private_metadata(&image)?;
+    let scratch = view_anchor
+        .map(|index| {
+            let anchor = &graph.dirs[index];
+            LaunchDirectory::open(&anchor.file, c"scratch".to_owned(), &anchor.filesystem)
+        })
+        .transpose()?;
+    if graph.dirs.len() + usize::from(scratch.is_some()) > MAX_DIRECTORIES {
+        return Err(refused());
+    }
     let lease = Admission {
         graph,
         image,
@@ -740,6 +849,7 @@ fn capture(request: &MacosManagedAdmissionRequest, deadline: Instant) -> Result<
         checkout: checkout_index,
         view: view_index,
         view_anchor,
+        scratch,
         inputs: None,
         launch: None,
         custody_valid: true,
@@ -766,7 +876,7 @@ impl Task for OpenManagedAdmission {
 
 #[napi]
 pub fn macos_managed_admission_version() -> u32 {
-    16
+    17
 }
 
 struct ViewRemoval {
@@ -846,6 +956,22 @@ impl ViewRemoval {
     }
 }
 
+fn remove_bound_directory(
+    parent: &File,
+    name: &std::ffi::CStr,
+    directory: &File,
+    expected: Binding,
+) -> Result<()> {
+    if Binding::new(&file_stat(directory)?) != expected
+        || entry(parent, &name.to_owned())? != Some(expected)
+        || !inputs::is_empty_directory(directory)?
+        || unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) } != 0
+    {
+        return Err(refused());
+    }
+    Ok(())
+}
+
 pub struct ClearManagedView {
     held: Arc<Mutex<Option<Admission>>>,
     scratch_only: bool,
@@ -866,9 +992,8 @@ impl Task for ClearManagedView {
         let index = admission.view_anchor.ok_or_else(refused)?;
         let anchor = &admission.graph.dirs[index];
         let max_depth = MAX_DIRECTORIES
-            .checked_sub(admission.graph.dirs.len() + 3)
-            .ok_or_else(refused)?
-            / 2;
+            .checked_sub(admission.graph.dirs.len() + 2)
+            .ok_or_else(refused)?;
         let mut cleanup = ViewRemoval {
             device: anchor.binding.device,
             uid: anchor.binding.uid,
@@ -876,11 +1001,11 @@ impl Task for ClearManagedView {
             remaining: 8192,
             max_depth: max_depth.min(24),
         };
-        let scratch =
-            LaunchDirectory::open(&anchor.file, c"scratch".to_owned(), &anchor.filesystem)?;
+        let scratch = admission.scratch.as_ref().ok_or_else(refused)?;
+        scratch.verify(&anchor.file)?;
+        cleanup.remove_contents(&scratch.file, 0)?;
+        scratch.verify(&anchor.file)?;
         if self.scratch_only {
-            cleanup.remove_contents(&scratch.file, 0)?;
-            scratch.verify(&anchor.file)?;
             admission.verify_routes(self.deadline)?;
         } else {
             let ((parent, name), _) = admission
@@ -889,7 +1014,17 @@ impl Task for ClearManagedView {
                 .iter()
                 .find(|(_, route)| route.directory == Some(index))
                 .ok_or_else(refused)?;
-            cleanup.remove_entry(&admission.graph.dirs[*parent].file, name, 0)?;
+            let view = &admission.graph.dirs[admission.view];
+            cleanup.remaining = 8256;
+            cleanup.remove_contents(&view.file, 0)?;
+            remove_bound_directory(&anchor.file, &scratch.name, &scratch.file, scratch.binding)?;
+            remove_bound_directory(&anchor.file, c"tree", &view.file, view.binding)?;
+            remove_bound_directory(
+                &admission.graph.dirs[*parent].file,
+                name,
+                &anchor.file,
+                anchor.binding,
+            )?;
             if entry(&admission.graph.dirs[*parent].file, name)?.is_some() {
                 return Err(refused());
             }
@@ -919,6 +1054,7 @@ pub struct PrepareManagedLaunch {
     held: Arc<Mutex<Option<Admission>>>,
     cwd: String,
     executable: String,
+    node: bool,
     deadline: Instant,
 }
 
@@ -934,8 +1070,7 @@ impl Task for PrepareManagedLaunch {
         }
         admission.verify_routes(self.deadline)?;
         let view = &admission.graph.dirs[admission.view];
-        let anchor = &admission.graph.dirs[admission.view_anchor.ok_or_else(refused)?];
-        let scratch = LaunchDirectory::open(&anchor.file, c"scratch".to_owned(), &view.filesystem)?;
+        let scratch = admission.scratch.as_ref().ok_or_else(refused)?;
         if scratch.binding.mode & 0o7077 != 0 || !inputs::is_empty_directory(&scratch.file)? {
             return Err(refused());
         }
@@ -954,8 +1089,21 @@ impl Task for PrepareManagedLaunch {
             cwd.push(LaunchDirectory::open(parent, name, &view.filesystem)?);
         }
         let executable = CString::new(self.executable.as_bytes()).map_err(|_| refused())?;
-        let runtime = ManagedLaunch::runtime(&executable)?;
+        if self.node {
+            path_parts(&self.executable, true)?;
+        }
+        let runtime = ManagedLaunch::runtime(&executable, self.node)?;
         let executable_binding = Binding::new(&file_stat(&runtime)?);
+        let runtime_version = writer_target_receipt(&runtime)?;
+        let node = if self.node {
+            check_node_libraries(&runtime)?;
+            Some(checkout_process::SigningIdentity::read_matching(
+                &executable,
+                Some(OFFICIAL_NODE_SIGNATURE),
+            )?)
+        } else {
+            None
+        };
         let receipt = ManagedLaunchReceipt {
             cwd: child_stamp(cwd.last().map_or(view.binding, |item| item.binding)),
             scratch: child_stamp(scratch.binding),
@@ -963,10 +1111,10 @@ impl Task for PrepareManagedLaunch {
         };
         let launch = ManagedLaunch {
             cwd,
-            scratch,
             runtime,
             executable,
-            executable_binding,
+            runtime_version,
+            node,
         };
         launch.verify(admission, self.deadline)?;
         admission.verify_routes(self.deadline)?;
@@ -984,12 +1132,14 @@ pub fn prepare_macos_managed_launch(
     handle: External<ManagedAdmissionHandle>,
     cwd: String,
     executable: String,
+    node: bool,
     remaining_ms: u32,
 ) -> AsyncTask<PrepareManagedLaunch> {
     AsyncTask::new(PrepareManagedLaunch {
         held: Arc::clone(&handle.0),
         cwd,
         executable,
+        node,
         deadline: Instant::now()
             + MAX_WORK_TIME.min(Duration::from_millis(u64::from(remaining_ms))),
     })
@@ -1026,6 +1176,51 @@ pub fn recheck_macos_managed_launch(
 ) -> AsyncTask<RecheckManagedLaunch> {
     AsyncTask::new(RecheckManagedLaunch {
         held: Arc::clone(&handle.0),
+        deadline: Instant::now()
+            + MAX_WORK_TIME.min(Duration::from_millis(u64::from(remaining_ms))),
+    })
+}
+
+pub struct VerifyManagedWorkload {
+    held: Arc<Mutex<Option<Admission>>>,
+    pid: libc::pid_t,
+    deadline: Instant,
+}
+
+impl Task for VerifyManagedWorkload {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let guard = self.held.try_lock().map_err(|_| refused())?;
+        let admission = guard.as_ref().ok_or_else(refused)?;
+        let launch = admission.launch.as_ref().ok_or_else(refused)?;
+        let node = launch.node.as_ref().ok_or_else(refused)?;
+        check_deadline(self.deadline)?;
+        if self.pid <= 1 || unsafe { libc::getpgid(self.pid) } != self.pid {
+            return Ok(false);
+        }
+        launch.verify_runtime()?;
+        node.verify_matching(self.pid, &launch.executable, OFFICIAL_NODE_SIGNATURE)?;
+        launch.verify_runtime()?;
+        check_deadline(self.deadline)?;
+        Ok(true)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[napi]
+pub fn verify_macos_managed_workload(
+    handle: External<ManagedAdmissionHandle>,
+    pid: i32,
+    remaining_ms: u32,
+) -> AsyncTask<VerifyManagedWorkload> {
+    AsyncTask::new(VerifyManagedWorkload {
+        held: Arc::clone(&handle.0),
+        pid,
         deadline: Instant::now()
             + MAX_WORK_TIME.min(Duration::from_millis(u64::from(remaining_ms))),
     })
@@ -1154,6 +1349,7 @@ pub fn recheck_macos_managed_admission(
 pub fn check_macos_managed_inputs(
     handle: External<ManagedAdmissionHandle>,
     phase: u32,
+    remaining_ms: Option<u32>,
 ) -> Result<AsyncTask<RecheckManagedAdmission>> {
     let inputs = match phase {
         0 => InputCheck::Prepare,
@@ -1163,7 +1359,10 @@ pub fn check_macos_managed_inputs(
     };
     Ok(AsyncTask::new(RecheckManagedAdmission {
         held: Arc::clone(&handle.0),
-        deadline: Instant::now() + MAX_WORK_TIME,
+        deadline: Instant::now()
+            + remaining_ms.map_or(MAX_WORK_TIME, |time| {
+                MAX_WORK_TIME.min(Duration::from_millis(u64::from(time)))
+            }),
         inputs: Some(inputs),
     }))
 }

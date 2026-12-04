@@ -2,8 +2,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import type { BigIntStats } from 'node:fs';
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
-import { Readable } from 'node:stream';
-import { setTimeout as delay } from 'node:timers/promises';
+import { Readable, Writable } from 'node:stream';
 
 import { ToolCommandStoppedError, ToolPreparationError } from '@relavium/core';
 import type {
@@ -34,9 +33,11 @@ import {
   ConfinementToolchainUnavailableError,
   LinuxToolchainUnavailableError,
   LinuxWorkspaceUnavailableError,
+  ManagedWriterCleanupUnconfirmed,
 } from './confinement/state.js';
 import { confinedCompletion } from './confinement/status.js';
 import {
+  confirmNativeGroupAbsent,
   createNativeProcessController,
   type NativeProcessController,
 } from '../../process/native-process-owner.js';
@@ -139,15 +140,21 @@ export class ProcessStoppedError extends ProcessCapabilityError {
   readonly kind: 'timed_out' | 'start_failed' | 'unverified';
   readonly output: string;
   readonly limitSeconds: number | undefined;
+  readonly managedProgress: ManagedCommandProgress | undefined;
   constructor(
     message: string,
     kind: 'timed_out' | 'start_failed' | 'unverified',
-    detail: { readonly output?: string; readonly limitSeconds?: number } = {},
+    detail: {
+      readonly output?: string;
+      readonly limitSeconds?: number;
+      readonly managedProgress?: ManagedCommandProgress;
+    } = {},
   ) {
     super(message);
     this.kind = kind;
     this.output = detail.output ?? '';
     this.limitSeconds = detail.limitSeconds;
+    this.managedProgress = detail.managedProgress;
   }
 }
 
@@ -163,6 +170,7 @@ async function asModelCommand<T>(run: () => Promise<T>): Promise<T> {
       {
         output: error.output,
         ...(error.limitSeconds === undefined ? {} : { limitSeconds: error.limitSeconds }),
+        ...(error.managedProgress === undefined ? {} : { managedProgress: error.managedProgress }),
       },
       error,
     );
@@ -605,9 +613,7 @@ async function settleManagedCommand(
       failure = { cause };
       return undefined;
     });
-    const observationDeadline = Math.min(deadline, performance.now() + 150);
-    while (!(launchRetired = groupIsAbsent?.() === true) && performance.now() < observationDeadline)
-      await delay(10);
+    launchRetired = await confirmNativeGroupAbsent(groupIsAbsent, deadline);
     if (capture !== undefined)
       await record({
         exitCode: capture.result.exitCode,
@@ -629,17 +635,28 @@ async function settleManagedCommand(
           signal,
           opts.readDeadline === undefined ? 'publish' : 'require-empty',
           deadline,
-          (confirmedWrites, pendingWrite) =>
+          (confirmedWrites, pendingWrite, publication) =>
             progress === undefined
               ? Promise.reject(new Error('Managed command progress is unavailable.'))
-              : record({ ...progress, confirmedWrites, pendingWrite }),
+              : record({
+                  ...progress,
+                  confirmedWrites,
+                  pendingWrite,
+                  publication: publication ?? 'pending',
+                }),
         ),
       );
     }
   } catch (cause) {
     failure = { cause };
   }
-  let cleanupUnconfirmed = false;
+  if (progress !== undefined && progress.publication === 'pending') {
+    await record({
+      ...progress,
+      publication: failure === undefined ? 'complete' : 'refused',
+    }).catch(() => undefined);
+  }
+  let cleanupUnconfirmed = failure?.cause instanceof ManagedWriterCleanupUnconfirmed;
   try {
     if (!launchRetired) throw new Error('The managed command process group is unconfirmed.');
     await launch.cleanup?.();
@@ -656,21 +673,18 @@ async function settleManagedCommand(
   if (progress !== undefined) {
     await record({
       ...progress,
-      publication: failure === undefined ? 'complete' : 'refused',
       cleanup: cleanupUnconfirmed ? 'unconfirmed' : 'released',
     }).catch(() => undefined);
   }
   if (failure === undefined && !cleanupUnconfirmed && !reportFailed) return capture;
-  const { exitCode, stdout, stderr } = capture.result;
-  const observations = [
-    `Verified command exit code: ${String(exitCode)}.`,
-    ...(failure === undefined ? [] : ['Workspace changes could not all be confirmed.']),
-    ...(cleanupUnconfirmed ? ['Workspace cleanup is unconfirmed.'] : []),
-    ...(reportFailed ? ['The command progress record could not be confirmed.'] : []),
-    `Confirmed published files: ${String(progress?.confirmedWrites ?? 0)}.`,
-  ].join(' ');
+  const { stdout, stderr } = capture.result;
   throw new ProcessStoppedError(CONFINEMENT_UNKNOWN_OUTCOME, 'unverified', {
-    output: stoppedOutput(stdout, stderr, observations),
+    output: stoppedOutput(
+      stdout,
+      stderr,
+      reportFailed ? 'The command progress record could not be confirmed.' : undefined,
+    ),
+    ...(progress === undefined ? {} : { managedProgress: progress }),
   });
 }
 
@@ -853,6 +867,9 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
                 'pipe',
                 'pipe',
                 ...(preparedLaunch?.verifiesRuntimeBeforeExec === true ? (['pipe'] as const) : []),
+                ...(preparedLaunch?.verifyManagedWorkload === undefined
+                  ? []
+                  : (['pipe', 'pipe'] as const)),
                 ...(preparedLaunch?.runtimeFds ?? []),
               ],
             }),
@@ -890,6 +907,51 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     const proofPipe = child.stdio[4];
     if (proofPipe instanceof Readable && runtimeProof !== undefined)
       proofPipe.on('data', (chunk: Buffer) => runtimeProof.push(chunk));
+    const verifyWorkload = preparedLaunch?.verifyManagedWorkload;
+    const workloadReceipt = verifyWorkload === undefined ? undefined : new BoundedBuffer(16);
+    let workloadVerified = false;
+    let workloadTask: Promise<void> | undefined;
+    if (verifyWorkload !== undefined) {
+      const control = child.stdio.at(5);
+      if (
+        !(proofPipe instanceof Readable) ||
+        !(control instanceof Writable) ||
+        workloadReceipt === undefined
+      ) {
+        void native.stop();
+      } else {
+        proofPipe.on('error', () => void native.stop());
+        control.on('error', () => {
+          workloadVerified = false;
+          void native.stop();
+        });
+        proofPipe.on('data', (chunk: Buffer) => {
+          workloadReceipt.push(chunk);
+          if (workloadVerified) return;
+          const announced = workloadReceipt.text();
+          if (announced === 'R') return;
+          const pid = child.pid;
+          if (
+            announced !== 'R\n' ||
+            workloadTask !== undefined ||
+            pid === undefined ||
+            deadline === undefined
+          ) {
+            void native.stop();
+            return;
+          }
+          workloadTask = verifyWorkload(pid, deadline)
+            .then((verified) => {
+              if (!verified || opts.signal?.aborted === true || control.destroyed)
+                return native.stop();
+              workloadVerified = true;
+              control.end('G');
+              return undefined;
+            })
+            .catch(() => native.stop());
+        });
+      }
+    }
     const stdoutTail = mechanism === undefined ? undefined : new StreamTail();
     const stderrTail = mechanism === undefined ? undefined : new StreamTail();
     const stderr = new BoundedBuffer(opts.maxBufferBytes);
@@ -942,127 +1004,158 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
     });
     child.on('close', (code) => {
       cleanup();
-      void native.whenClosed.then(() =>
-        finish(() => {
-          const receipt =
-            status !== undefined &&
-            !status.truncated &&
-            statusPipe instanceof Readable &&
-            statusPipe.readableEnded &&
-            statusPipe.errored === null
-              ? status.text()
-              : undefined;
-          // POSIX cancellation reports a null code; Windows taskkill reports a nonzero native exit code.
-          // An already observed exit never starts timeout cancellation, and natural success keeps code 0.
-          if (opts.toolchainRelease === true && failed && !spawned) {
-            reject(
-              new ToolPreparationError(
-                aborted ? 'confinement_start_cancelled' : 'confinement_release_preparation_failed',
-              ),
-            );
-          } else if (aborted) {
-            reject(new ProcessCapabilityError('the command was aborted'));
-          } else if (failed) {
-            if (opts.confinement !== undefined) {
-              opts.confinement.startFailed();
+      void native.whenClosed
+        .then(() => workloadTask)
+        .then(() =>
+          finish(() => {
+            const receipt =
+              status !== undefined &&
+              !status.truncated &&
+              statusPipe instanceof Readable &&
+              statusPipe.readableEnded &&
+              statusPipe.errored === null
+                ? status.text()
+                : undefined;
+            // POSIX cancellation reports a null code; Windows taskkill reports a nonzero native exit code.
+            // An already observed exit never starts timeout cancellation, and natural success keeps code 0.
+            if (opts.toolchainRelease === true && failed && !spawned) {
               reject(
-                spawned
-                  ? commandStop(opts.modelCommand, 'unverified', CONFINEMENT_UNKNOWN_OUTCOME)
-                  : new ToolPreparationError('confinement_start_failed'),
+                new ToolPreparationError(
+                  aborted
+                    ? 'confinement_start_cancelled'
+                    : 'confinement_release_preparation_failed',
+                ),
               );
-            } else
+            } else if (aborted) {
+              reject(new ProcessCapabilityError('the command was aborted'));
+            } else if (failed) {
+              if (opts.confinement !== undefined) {
+                opts.confinement.startFailed();
+                reject(
+                  spawned
+                    ? commandStop(opts.modelCommand, 'unverified', CONFINEMENT_UNKNOWN_OUTCOME)
+                    : new ToolPreparationError('confinement_start_failed'),
+                );
+              } else
+                reject(
+                  spawned
+                    ? new ProcessCapabilityError('the command failed to run')
+                    : commandStop(opts.modelCommand, 'start_failed', 'the command failed to run'),
+                );
+            } else if (
+              timedOut &&
+              (code === null || (process.platform === 'win32' && code !== 0))
+            ) {
               reject(
-                spawned
-                  ? new ProcessCapabilityError('the command failed to run')
-                  : commandStop(opts.modelCommand, 'start_failed', 'the command failed to run'),
+                commandStop(
+                  opts.modelCommand,
+                  'timed_out',
+                  `the command timed out after ${opts.timeoutMs}ms`,
+                  () => ({
+                    // A confined command that was stopped carries the same trailer as one that exited: the model must learn that
+                    // the network was off and writes were fenced whichever way the run ended.
+                    output: stoppedOutput(
+                      stdout.text(),
+                      stderr.text(),
+                      opts.confinement === undefined ? undefined : CONFINEMENT_TRAILER,
+                    ),
+                    // The limit is the whole budget the session set: it runs from the start of the launch, so the time a
+                    // confined launch spent preparing is inside it.
+                    limitSeconds: Math.max(1, Math.round(opts.timeoutMs / 1000)),
+                  }),
+                ),
               );
-          } else if (timedOut && (code === null || (process.platform === 'win32' && code !== 0))) {
-            reject(
-              commandStop(
-                opts.modelCommand,
-                'timed_out',
-                `the command timed out after ${opts.timeoutMs}ms`,
-                () => ({
-                  // A confined command that was stopped carries the same trailer as one that exited: the model must learn that
-                  // the network was off and writes were fenced whichever way the run ended.
-                  output: stoppedOutput(
-                    stdout.text(),
-                    stderr.text(),
-                    opts.confinement === undefined ? undefined : CONFINEMENT_TRAILER,
-                  ),
-                  // The limit is the whole budget the session set: it runs from the start of the launch, so the time a
-                  // confined launch spent preparing is inside it.
-                  limitSeconds: Math.max(1, Math.round(opts.timeoutMs / 1000)),
-                }),
-              ),
-            );
-          } else if (
-            preparedLaunch?.managedMacosReceipt === true &&
-            !timedOut &&
-            code === 125 &&
-            receipt === 'relavium-refused\n'
-          ) {
-            reject(
-              opts.reportToolchainRefusal === true
-                ? new ConfinementToolchainUnavailableError(
-                    'The macOS command working directory or scratch could not be verified.',
-                  )
-                : new ToolPreparationError('confinement_start_failed'),
-            );
-          } else if (
-            mechanism === 'seatbelt' &&
-            preparedLaunch?.seatbeltReceiptBeforeExec === true &&
-            !timedOut &&
-            code === 65 &&
-            receipt === ''
-          ) {
-            // sandbox-exec reports a profile compilation error with exit 65.
-            // The fixed helper must write the dedicated receipt before any payload can exec.
-            opts.confinement?.startFailed();
-            reject(new ToolPreparationError('confinement_start_failed'));
-          } else if (
-            mechanism !== undefined &&
-            (receipt === undefined || !confinedCompletion(mechanism, receipt, code ?? 1))
-          ) {
-            opts.confinement?.outcomeUnverified?.();
-            reject(commandStop(opts.modelCommand, 'unverified', CONFINEMENT_UNKNOWN_OUTCOME));
-          } else if (runtimeProof !== undefined && runtimeProof.text() !== 'ready') {
-            if (
-              (runtimeProof.text() === 'refused' || runtimeProof.text() === 'workspace') &&
-              code === 125
+            } else if (
+              preparedLaunch?.managedMacosReceipt === true &&
+              !timedOut &&
+              code === 125 &&
+              receipt === 'relavium-refused\n'
             ) {
               reject(
                 opts.reportToolchainRefusal === true
-                  ? runtimeProof.text() === 'workspace'
-                    ? new LinuxWorkspaceUnavailableError(
-                        'The dependency mounts could not be verified.',
-                      )
-                    : new LinuxToolchainUnavailableError(
-                        'The Linux runtime bindings could not be verified.',
-                      )
+                  ? new ConfinementToolchainUnavailableError(
+                      'The macOS command working directory or scratch could not be verified.',
+                    )
                   : new ToolPreparationError('confinement_start_failed'),
               );
-            } else {
+            } else if (
+              mechanism === 'seatbelt' &&
+              preparedLaunch?.seatbeltReceiptBeforeExec === true &&
+              !timedOut &&
+              code === 65 &&
+              receipt === ''
+            ) {
+              // sandbox-exec reports a profile compilation error with exit 65.
+              // The fixed helper must write the dedicated receipt before any payload can exec.
+              opts.confinement?.startFailed();
+              reject(new ToolPreparationError('confinement_start_failed'));
+            } else if (
+              mechanism !== undefined &&
+              (receipt === undefined || !confinedCompletion(mechanism, receipt, code ?? 1))
+            ) {
               opts.confinement?.outcomeUnverified?.();
               reject(commandStop(opts.modelCommand, 'unverified', CONFINEMENT_UNKNOWN_OUTCOME));
+            } else if (runtimeProof !== undefined && runtimeProof.text() !== 'ready') {
+              if (
+                (runtimeProof.text() === 'refused' || runtimeProof.text() === 'workspace') &&
+                code === 125
+              ) {
+                reject(
+                  opts.reportToolchainRefusal === true
+                    ? runtimeProof.text() === 'workspace'
+                      ? new LinuxWorkspaceUnavailableError(
+                          'The dependency mounts could not be verified.',
+                        )
+                      : new LinuxToolchainUnavailableError(
+                          'The Linux runtime bindings could not be verified.',
+                        )
+                    : new ToolPreparationError('confinement_start_failed'),
+                );
+              } else {
+                opts.confinement?.outcomeUnverified?.();
+                reject(commandStop(opts.modelCommand, 'unverified', CONFINEMENT_UNKNOWN_OUTCOME));
+              }
+            } else if (
+              preparedLaunch?.managedMacosReceipt === true &&
+              (code === null ||
+                (verifyWorkload !== undefined &&
+                  (!workloadVerified ||
+                    !(proofPipe instanceof Readable) ||
+                    !proofPipe.readableEnded ||
+                    proofPipe.errored !== null ||
+                    workloadReceipt?.text() !== `R\nE${String(code)}\n`)))
+            ) {
+              opts.confinement?.outcomeUnverified?.();
+              reject(
+                commandStop(
+                  opts.modelCommand,
+                  'unverified',
+                  CONFINEMENT_UNKNOWN_OUTCOME,
+                  verifyWorkload === undefined || workloadVerified
+                    ? () => ({
+                        output: stoppedOutput(stdout.text(), stderr.text()),
+                        limitSeconds: Math.max(1, Math.round(opts.timeoutMs / 1000)),
+                      })
+                    : undefined,
+                ),
+              );
+            } else {
+              // Native ownership has joined close and its final group/helper attempt before publication.
+              resolvePromise({
+                result: {
+                  // A signal-kill exit has no exit code. Keep the established non-zero result.
+                  exitCode: code ?? 1,
+                  stdout: stdout.text(),
+                  stderr: stderr.text(),
+                  durationMs: Date.now() - start,
+                },
+                stdoutComplete: !stdout.truncated,
+                ...(stdoutTail === undefined ? {} : { stdoutTail: stdoutTail.text() }),
+                ...(stderrTail === undefined ? {} : { stderrTail: stderrTail.text() }),
+              });
             }
-          } else {
-            // Native ownership has joined close and its final group/helper attempt before publication.
-            resolvePromise({
-              result: {
-                // A signal-kill exit has no exit code. Keep the established non-zero result.
-                exitCode: code ?? 1,
-                stdout: stdout.text(),
-                stderr: stderr.text(),
-                durationMs: Date.now() - start,
-              },
-              stdoutComplete: !stdout.truncated,
-              ...(stdoutTail === undefined ? {} : { stdoutTail: stdoutTail.text() }),
-              ...(stderrTail === undefined ? {} : { stderrTail: stderrTail.text() }),
-            });
-          }
-        }),
-      );
+          }),
+        );
     });
   });
   if (preparedLaunch?.managedMacosReceipt === true && deadline !== undefined)

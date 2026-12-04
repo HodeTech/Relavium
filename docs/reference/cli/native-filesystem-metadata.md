@@ -1536,7 +1536,7 @@ and independent review remain required.
 ## macOS managed volume admission
 
 [ADR-0178](../../decisions/0178-managed-macos-admission-retains-native-descriptors.md)
-adds an optional, host-private Darwin capability, currently at managed version 16.
+adds an optional, host-private Darwin capability, currently at managed version 17.
 The host supplies canonical absolute backing-image and mount paths after it
 checks the owned image's association with the attached APFS volume. The host
 verification requires the fresh receipt from the owner that attached the
@@ -1588,11 +1588,21 @@ production platform qualification remains pending.
 [ADR-0182](../../decisions/0182-managed-macos-commands-bind-launch-and-publication-receipts.md)
 binds each candidate launch to its working directory below the retained view,
 its empty scratch directory and its selected Apple system executable. The
-checks currently cover `true`, `awk` and `bash`. The launch helper checks
+checks currently cover `true`, `awk`, `bash` and an operator-selected official
+Node for `node --test`. The launch helper checks
 the actual working directory, scratch and executable before returning a ready
 receipt. The host checks group absence and retires these launch descriptors
 before output observation. Descriptor-relative cleanup joins removal and
 restores access to verified owned directories when needed.
+
+The Node path requires a matching publisher signature and the supported
+system library bindings. The signed Node startup reports over a private
+pipe and waits for the host to verify the kernel's process identity before
+starting the tests. The startup also reports the observed test process exit
+code. System library access and the read-only OS identity queried by Node's
+`uname` call are explicitly listed in its Seatbelt profile. Metadata reads
+allow the runtime to traverse only ancestors of the admitted paths. Node uses
+the managed scratch directory and a fixed empty OpenSSL configuration.
 
 Output observation starts at the retained view directory. The native receipt
 provides bounded UTF-8 file contents, the source parent identity, the expected

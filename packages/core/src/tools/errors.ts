@@ -11,7 +11,7 @@
 
 import { byCodeUnit, RelaviumError } from '@relavium/shared';
 
-import type { ErrorCode } from '@relavium/shared';
+import type { ErrorCode, ManagedCommandProgress } from '@relavium/shared';
 
 import type { ToolDenialClass, ToolId } from './types.js';
 import { markEffectAttentionError } from './effect-attention-marker.js';
@@ -278,18 +278,34 @@ export class ToolCommandStoppedError extends ToolDispatchError {
   readonly output: string;
   /** The limit that was applied, in whole seconds (`timed_out` only). */
   readonly limitSeconds: number | undefined;
+  readonly managedProgress: ManagedCommandProgress | undefined;
 
   constructor(
     toolId: ToolId | undefined,
     kind: 'timed_out' | 'start_failed' | 'unverified',
-    detail: { readonly output?: string; readonly limitSeconds?: number } = {},
+    detail: {
+      readonly output?: string;
+      readonly limitSeconds?: number;
+      readonly managedProgress?: ManagedCommandProgress;
+    } = {},
     cause?: unknown,
   ) {
     super(
       kind === 'timed_out'
         ? `the command did not finish within ${String(detail.limitSeconds ?? 0)} s and was stopped`
         : kind === 'unverified'
-          ? 'the command ran under OS confinement and its outcome could not be verified'
+          ? detail.managedProgress === undefined
+            ? 'the command ran under OS confinement and its outcome could not be verified'
+            : [
+                `The confined command exited with code ${String(detail.managedProgress.exitCode)}.`,
+                `Confirmed file writes ${String(detail.managedProgress.confirmedWrites)}.`,
+                ...(detail.managedProgress.publication === 'complete'
+                  ? []
+                  : ['Workspace publication needs verification.']),
+                ...(detail.managedProgress.cleanup === 'released'
+                  ? []
+                  : ['Workspace cleanup needs verification.']),
+              ].join(' ')
           : 'the command could not be started',
       toolId,
       cause,
@@ -298,6 +314,7 @@ export class ToolCommandStoppedError extends ToolDispatchError {
     this.code = kind;
     this.output = detail.output ?? '';
     this.limitSeconds = detail.limitSeconds;
+    this.managedProgress = detail.managedProgress;
     this.name = 'ToolCommandStoppedError';
   }
 
@@ -309,6 +326,7 @@ export class ToolCommandStoppedError extends ToolDispatchError {
     return new ToolCommandStoppedError(toolId, this.code, {
       output,
       ...(this.limitSeconds === undefined ? {} : { limitSeconds: this.limitSeconds }),
+      ...(this.managedProgress === undefined ? {} : { managedProgress: this.managedProgress }),
     });
   }
 }

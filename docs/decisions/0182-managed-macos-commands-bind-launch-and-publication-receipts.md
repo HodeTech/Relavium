@@ -96,3 +96,9 @@ approval surfaces.
   runtime profile pass the acceptance gate.
 - Runtime, output and recovery evidence add work at admission and completion.
   The warm verification measurements determine which profiles qualify.
+
+> **Implementation clarification 2026-12-04.** The C1 grammar includes bare
+> `node --test` with zero to eight literal workspace operands. It uses the
+> existing command length, path, trust and consent checks. Node configuration,
+> preload, watch and inline-code arguments do not enter this verification form.
+> The managed runtime's signed startup procedure is supplied by the host.

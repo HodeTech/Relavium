@@ -1,4 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import type { StdioNativeLifetime, StdioNativeObserver } from '@relavium/mcp';
 
@@ -45,6 +46,19 @@ export interface NativeProcessReservation {
 export interface NativeProcessController {
   readonly reserve: (kind: 'group' | 'pid') => Promise<NativeProcessReservation>;
   readonly observeMcp: () => Promise<McpNativeReservation>;
+}
+
+/** Observe a retired POSIX group without targeting an id that might have been reused. */
+export async function confirmNativeGroupAbsent(
+  groupIsAbsent: NativeProcessReservation['groupIsAbsent'],
+  deadline: number,
+): Promise<boolean> {
+  const boundary = Math.min(deadline, performance.now() + 150);
+  for (;;) {
+    if (groupIsAbsent?.() === true) return true;
+    if (groupIsAbsent === undefined || performance.now() >= boundary) return false;
+    await delay(10);
+  }
 }
 
 export interface McpNativeReservation extends StdioNativeObserver {

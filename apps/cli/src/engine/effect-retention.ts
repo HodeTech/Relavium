@@ -189,11 +189,13 @@ function sessionEffectNotice(
         reason = 'landed in a turn that did not complete';
       else reason = 'may belong to a turn that did not complete; durable attribution unavailable';
       if (record.managedCommand !== undefined) {
-        const { exitCode, confirmedWrites, pendingWrite, cleanup } = record.managedCommand;
+        const { exitCode, confirmedWrites, pendingWrite, publication, cleanup } =
+          record.managedCommand;
         reason = [
           reason,
           `exit code ${String(exitCode)}`,
           `${String(confirmedWrites)} file writes confirmed`,
+          publication === 'complete' ? 'publication complete' : 'publication needs verification',
           ...(pendingWrite ? ['one later write needs verification'] : []),
           ...(cleanup === 'released' ? [] : ['cleanup needs verification']),
         ].join(', ');
