@@ -982,8 +982,9 @@ describe.skipIf(!posix)('options are read as the programs read them', () => {
   });
 
   it('reads the empty suffix of the BSD sed -i as a suffix, not as a file', () => {
+    const darwin: StopFacts = { ...FACTS, platform: 'darwin' };
     const sed = (...argv: readonly string[]): ReturnType<typeof commandStop> =>
-      commandStop(['sed', ...argv], FACTS);
+      commandStop(['sed', ...argv], darwin);
     expect(sed('-i', '', '/re/d', 'f')).toBeUndefined();
     expect(sed('-i', '', 's/a/b/', '/etc/x')).toBe('outside');
     expect(sed('-i.bak', 's/a/b/', 'f')).toBeUndefined();
