@@ -162,7 +162,7 @@ interface DecisionTrace {
   shownAt: number | undefined;
   answeredAt: number | undefined;
   mode: ChatMode;
-  classification: CommandClassification | undefined;
+  readonly classification: CommandClassification | undefined;
   /** What the optional reviewer did about this command, for the decision row (ADR-0158 section 7); absent when it was not consulted. */
   reviewer: ApprovalReviewerOutcome | undefined;
   settleReviewer?: (used: boolean) => void;
@@ -676,7 +676,6 @@ async function autoCommand(
   if (managedMajor !== undefined) {
     const managed = commandClassification(request, argv, deps, managedMajor);
     if (managed.class !== 'C1') return { outcome: 'approve' };
-    trace.classification = managed;
   }
   const program = argv[0];
   const runtimeVerified =

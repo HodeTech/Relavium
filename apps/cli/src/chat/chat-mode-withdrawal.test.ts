@@ -166,7 +166,7 @@ describe('a command that runs confined', () => {
 
 describe('a call that is being decided when the record is withdrawn', () => {
   /** The decision waits for the confinement check of the host: a command is approved confined only once it answers. */
-  function rig() {
+  function rig(managedNodeTestMajor?: '22' | '24') {
     const stub = acceptanceStub();
     const prompt = refusingPrompt();
     const gate = deferred<ConfinementState>();
@@ -188,13 +188,26 @@ describe('a call that is being decided when the record is withdrawn', () => {
       reviewer: undefined,
       instructionFloor: undefined,
       autoAcceptance: stub.acceptance,
-      confinement: { detect, peek: () => ACTIVE },
+      confinement: {
+        detect,
+        peek: () => ACTIVE,
+        ...(managedNodeTestMajor === undefined ? {} : { managedNodeTestMajor }),
+      },
       decisionLog: { enqueue: log, turnIndex: () => 1 },
       onAutoLost,
     });
     applyChatMode(env, 'auto');
     const release = () => gate.resolve(ACTIVE);
-    return { stub, prompt, entered, log, onAutoLost, release, confirm: confirmOf(policies[0]) };
+    return {
+      stub,
+      prompt,
+      entered,
+      log,
+      onAutoLost,
+      release,
+      cache: env.cache,
+      confirm: confirmOf(policies[0]),
+    };
   }
 
   it('is still approved on its own when the record stands after the confinement check (the control)', async () => {
@@ -237,6 +250,22 @@ describe('a call that is being decided when the record is withdrawn', () => {
     expect(log.mock.calls.map(([entry]) => [entry.mode, entry.scope, entry.answer])).toEqual([
       ['ask', 'once', 'reject'],
     ]);
+  });
+
+  it('cannot reuse a Verify-kind grant for a managed-only Node command after Auto is withdrawn', async () => {
+    const { stub, prompt, entered, cache, release, confirm } = rig('22');
+    cache.allowVerify(cache.writeEpoch);
+    expect(cache.verifyKind()).toBe('live');
+    const pending = confirm(
+      processRequest(['node', '--test', '--experimental-test-isolation=none', 'check.test.mjs']),
+    );
+    await vi.waitFor(() => expect(entered).toHaveBeenCalledOnce());
+    stub.set(undefined);
+    release();
+    const decision = await pending;
+    expect(decision).toMatchObject({ outcome: 'reject' });
+    expect(decision).not.toHaveProperty('commandDisposition');
+    expect(prompt).toHaveBeenCalledOnce();
   });
 });
 

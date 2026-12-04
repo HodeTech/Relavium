@@ -3569,7 +3569,11 @@ The test observed a refused ordinary subprocess, ran an in-process worker thread
 and published a checked file. An absent literal test file is refused before
 launch without invalidating the backend. Existing Verify-kind grants keep their scope.
 Reopening the SQLite connection preserved the result and confirmed-write count.
-The corresponding no-output warm control added 18.15 ms at p95. Node's
+After review, the host also verified the working directory of the live signed
+process and required the bootstrap to acknowledge its launch grant before any
+publication. The Auto-to-Ask transition retains ordinary grant checks when
+consent is withdrawn while verification is pending. The latest paired no-output
+warm control added 21.88 ms at p95. Node's
 test discovery precedes the bootstrap on these builds. The limited profile still
 needs exact-profile checks for startup, interruption recovery and distribution
 artifact custody before it can be enabled in settings. The general 18-of-20

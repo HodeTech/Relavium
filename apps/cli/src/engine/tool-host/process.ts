@@ -1166,7 +1166,7 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
                     proofPipe.errored !== null ||
                     workloadReceipt?.text() !==
                       (preparedLaunch.managedSingleProcess === true
-                        ? 'R\n'
+                        ? 'R\nA\n'
                         : `R\nE${String(code)}\n`))))
             ) {
               opts.confinement?.outcomeUnverified?.();

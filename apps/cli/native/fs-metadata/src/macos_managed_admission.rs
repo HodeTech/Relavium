@@ -1248,11 +1248,17 @@ impl Task for VerifyManagedWorkload {
         let launch = admission.launch.as_ref().ok_or_else(refused)?;
         let node = launch.node.as_ref().ok_or_else(refused)?;
         check_deadline(self.deadline)?;
-        if self.pid <= 1 || unsafe { libc::getpgid(self.pid) } != self.pid {
+        if self.pid <= 1
+            || unsafe { libc::getpgid(self.pid) } != self.pid
+            || unsafe { libc::getsid(self.pid) } != self.pid
+        {
             return Ok(false);
         }
         launch.verify_runtime()?;
         node.verify_matching(self.pid, &launch.executable, OFFICIAL_NODE_SIGNATURE)?;
+        let view = &admission.graph.dirs[admission.view];
+        let directory = launch.cwd.last().map_or(&view.file, |item| &item.file);
+        checkout_process::verify_directory(self.pid, directory)?;
         launch.verify_runtime()?;
         check_deadline(self.deadline)?;
         Ok(true)

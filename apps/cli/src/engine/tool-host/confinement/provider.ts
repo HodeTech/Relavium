@@ -350,7 +350,6 @@ try {
   ready = true;
   closeSync(3);
   writeSync(4, 'R\\n');
-  closeSync(4);
   const control = createReadStream(null, { fd: 5, autoClose: false });
   let grant = '';
   for await (const chunk of control) {
@@ -359,6 +358,8 @@ try {
   }
   closeSync(5);
   if (grant !== 'G') process.exit(125);
+  writeSync(4, 'A\\n');
+  closeSync(4);
 } catch {
   if (!ready) {
     try { writeSync(3, 'relavium-refused\\n'); } catch { /* No complete receipt. */ }

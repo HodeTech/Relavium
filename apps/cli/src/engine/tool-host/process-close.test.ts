@@ -42,6 +42,63 @@ function deferred(): { readonly promise: Promise<void>; readonly resolve: () => 
   return { promise, resolve };
 }
 
+it.skipIf(process.platform === 'win32').each([true, false])(
+  'requires a managed workload to acknowledge the launch grant (%s)',
+  async (acknowledge) => {
+    const state = { kind: 'active', mechanism: 'seatbelt', version: 'fixture' } as const;
+    const publish = vi.fn(() => Promise.resolve());
+    const verify = vi.fn(() => Promise.resolve(true));
+    const outcomeUnverified = vi.fn();
+    const capability = createNodeProcessCapability({
+      workspaceDir: workspace,
+      confinement: {
+        detect: () => Promise.resolve(state),
+        peek: () => state,
+        startFailed: vi.fn(),
+        outcomeUnverified,
+        close: () => Promise.resolve(),
+        wrap: (launch) =>
+          Promise.resolve({
+            ...launch,
+            mechanism: 'seatbelt',
+            managedMacosReceipt: true,
+            managedSingleProcess: true,
+            verifyManagedWorkload: verify,
+            publish,
+            args: [
+              '-e',
+              `
+            const { closeSync, createReadStream, writeSync } = require('node:fs');
+            writeSync(3, 'relavium-ready\\n');
+            closeSync(3);
+            writeSync(4, 'R\\n');
+            (async () => {
+              let grant = '';
+              for await (const chunk of createReadStream(null, { fd: 5 })) grant += chunk;
+              if (grant !== 'G' || !${String(acknowledge)}) process.exit(125);
+              writeSync(4, 'A\\n');
+              closeSync(4);
+            })().catch(() => process.exit(125));
+          `,
+            ],
+          }),
+      },
+    });
+    const command = await capability.prepareCommand?.(process.execPath, ['-e', ''], {}, {});
+    if (command === undefined) throw new Error('Expected the prepared command.');
+    const result = command.dispatch(undefined, { kind: 'require' });
+    if (acknowledge) {
+      await expect(result).resolves.toMatchObject({ exitCode: 0 });
+      expect(publish).toHaveBeenCalledOnce();
+    } else {
+      await expect(result).rejects.toMatchObject({ code: 'unverified' });
+      expect(publish).not.toHaveBeenCalled();
+      expect(outcomeUnverified).toHaveBeenCalledOnce();
+    }
+    expect(verify).toHaveBeenCalledOnce();
+  },
+);
+
 function captureChild(): {
   readonly ready: Promise<void>;
   readonly closed: Promise<void>;

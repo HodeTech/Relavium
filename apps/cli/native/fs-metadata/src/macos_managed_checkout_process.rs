@@ -222,7 +222,7 @@ pub(super) struct GitRun<'a> {
     pub(super) cancelled: &'a AtomicBool,
 }
 
-fn verify_directory(pid: libc::pid_t, directory: &File) -> Result<()> {
+pub(super) fn verify_directory(pid: libc::pid_t, directory: &File) -> Result<()> {
     let mut reported = MaybeUninit::<libc::proc_vnodepathinfo>::uninit();
     let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
     let read = unsafe {
