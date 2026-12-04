@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { constants, type BigIntStats } from 'node:fs';
-import { lstat, open, opendir, type FileHandle } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { lstat, open, opendir, realpath, type FileHandle } from 'node:fs/promises';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 
@@ -111,6 +111,60 @@ export interface MacosAttachmentInspector {
 
 export function macosAttachmentIdentity(value: Pick<BigIntStats, 'dev' | 'ino' | 'birthtimeNs'>) {
   return `${value.dev}:${value.ino}:${value.birthtimeNs}`;
+}
+
+export async function verifyEmptyMacosMountRoute(
+  route: {
+    readonly path: string;
+    readonly parentIdentity: string;
+    readonly directoryIdentity: string;
+  },
+  checkPermissions: NonNullable<ReturnType<typeof checkedPermissionStateSync>>,
+): Promise<void> {
+  const parentPath = dirname(route.path);
+  const operator = BigInt(process.geteuid?.() ?? -1);
+  const flags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+  const matches = (stat: BigIntStats, identity: string) =>
+    stat.isDirectory() &&
+    stat.uid === operator &&
+    (stat.mode & 0o7777n) === 0o700n &&
+    macosAttachmentIdentity(stat) === identity;
+  try {
+    const parent = await open(parentPath, flags);
+    try {
+      const directory = await open(route.path, flags);
+      try {
+        const parentStat = await parent.stat({ bigint: true });
+        const directoryStat = await directory.stat({ bigint: true });
+        if (
+          !matches(parentStat, route.parentIdentity) ||
+          !matches(directoryStat, route.directoryIdentity) ||
+          parentStat.dev !== directoryStat.dev
+        )
+          throw refused();
+        checkPermissions(parent.fd, parentPath, false);
+        checkPermissions(directory.fd, route.path, false);
+        const entries = await opendir(route.path, { bufferSize: 1 });
+        try {
+          if ((await entries.read()) !== null) throw refused();
+        } finally {
+          await entries.close();
+        }
+        if (
+          (await realpath(route.path)) !== route.path ||
+          !matches(await lstat(parentPath, { bigint: true }), route.parentIdentity) ||
+          !matches(await lstat(route.path, { bigint: true }), route.directoryIdentity)
+        )
+          throw refused();
+      } finally {
+        await directory.close();
+      }
+    } finally {
+      await parent.close();
+    }
+  } catch {
+    throw refused();
+  }
 }
 
 function refused(): HostDeniedError {
@@ -369,9 +423,10 @@ export async function attachEnrolledMacosProject(
   const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(8_000)]);
   signal.throwIfAborted();
   const saved = await record.read();
-  if (saved === undefined || process.platform !== 'darwin') throw refused();
+  if (saved?.mount === undefined || process.platform !== 'darwin') throw refused();
+  const registeredMount = saved.mount;
   const imagePath = join(record.directory, MANAGED_MACOS_IMAGE);
-  const mountPath = join(record.directory, MANAGED_MACOS_MOUNT);
+  const mountPath = registeredMount.path;
   const checkPermissions = checkedPermissionStateSync();
   const observeBacking = await macosImageBackingObserver();
   const boot = record.attachmentBoot;
@@ -387,6 +442,7 @@ export async function attachEnrolledMacosProject(
   )
     throw refused();
   const operator = BigInt(process.geteuid?.() ?? -1);
+  const verifyEmptyMount = () => verifyEmptyMacosMountRoute(registeredMount, checkPermissions);
   const image = await open(
     imagePath,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -437,7 +493,7 @@ export async function attachEnrolledMacosProject(
       if (dispatched && !settled) throw new MacosManagedAttachmentUnconfirmed(observed, phase);
     });
     signal.throwIfAborted();
-    const file = await fileIdentity();
+    await fileIdentity();
     const previous = await record.readAttachment();
     pendingReceipt =
       previous !== undefined && previous.phase !== 'detached' && previous.phase !== 'not-started';
@@ -447,24 +503,11 @@ export async function attachEnrolledMacosProject(
     )
       throw new MacosAttachmentReceiptUnconfirmed();
     phase = 'mountpoint';
-    const mountBefore = await lstat(mountPath, { bigint: true });
-    if (
-      !mountBefore.isDirectory() ||
-      mountBefore.uid !== operator ||
-      mountBefore.dev !== file.dev ||
-      (mountBefore.mode & 0o7777n) !== 0o700n
-    )
-      throw refused();
-    const entries = await opendir(mountPath, { bufferSize: 1 });
-    try {
-      if ((await entries.read()) !== null) throw refused();
-    } finally {
-      await entries.close();
-    }
+    await verifyEmptyMount();
     const readRegistry = async () => imageRegistry.parse(await inspector.images(signal)).images;
     const registry = await readRegistry();
     phase = 'attachment registry';
-    const mountBeforeIdentity = macosAttachmentIdentity(mountBefore);
+    const mountBeforeIdentity = registeredMount.directoryIdentity;
     const claims = (rows: ImageInventory) =>
       rows.filter((row) => claimsAttachment(row, imagePath, mountPath));
     if (
@@ -513,8 +556,7 @@ export async function attachEnrolledMacosProject(
     pendingReceipt = false;
     await record.verify();
     await fileIdentity();
-    if (macosAttachmentIdentity(await lstat(mountPath, { bigint: true })) !== mountBeforeIdentity)
-      throw refused();
+    await verifyEmptyMount();
     const receipt = {
       operation: randomUUID(),
       boot,
@@ -535,8 +577,15 @@ export async function attachEnrolledMacosProject(
     signal.throwIfAborted();
     phase = 'attach utility';
     const attached = attachmentEntities.parse(
-      await attachMacosManagedImage(native, imagePath, mountPath, signal, () => {
-        dispatched = true;
+      await attachMacosManagedImage(native, imagePath, mountPath, signal, {
+        async beforeSpawn() {
+          await record.verify();
+          await fileIdentity();
+          await verifyEmptyMount();
+        },
+        onDispatched() {
+          dispatched = true;
+        },
       }),
     );
     const mounted = attached['system-entities'].filter(
@@ -570,6 +619,8 @@ export async function attachEnrolledMacosProject(
     const nativeTeardown = await record.openTeardown({
       mountPath,
       mountIdentity: initialLocation.mountIdentity,
+      mountParentIdentity: registeredMount.parentIdentity,
+      unmountedMountIdentity: registeredMount.directoryIdentity,
       imageIdentity: saved.imageIdentity,
       mountedDevice: initialLocation.mountedDevice,
       wholeDisk: disk,
@@ -632,8 +683,11 @@ export async function attachEnrolledMacosProject(
     let uncertain = false;
     let unmountAttempts = 0;
     let ejectAttempts = 0;
-    const restored = async () =>
-      macosAttachmentIdentity(await lstat(mountPath, { bigint: true })) === mountBeforeIdentity;
+    const restored = () =>
+      verifyEmptyMount().then(
+        () => true,
+        () => false,
+      );
     const confirmDetached = async (deadline: AbortSignal) => {
       // The utility inventory can briefly retain an entry after the native call returns.
       let absent = false;

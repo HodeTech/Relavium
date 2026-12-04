@@ -1,20 +1,14 @@
-import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 
+import { macosAttachmentIdentity } from './macos-managed-attachment.js';
 import {
   withMacosManagedProjectOutcome,
   withMacosManagedProjectRecord,
   type MacosManagedProjectRecord,
 } from './macos-managed-project-record.js';
-
-const fixed = {
-  source: '/disposable/source',
-  revision: '1'.repeat(40),
-  imageIdentity: '1:2:3',
-  volumeUuid: 'd89a035a-02d7-4ea0-b266-818f3651973d',
-};
 
 it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_VOLUME'] !== '1')(
   'publishes and reopens only the enrolled project identity under its directory claim',
@@ -22,11 +16,28 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
     const home = await mkdtemp(join(await realpath(tmpdir()), 'relavium-project-record-'));
     let prior: MacosManagedProjectRecord | undefined;
     try {
+      const mount = join(home, 'mount');
+      await mkdir(mount, { mode: 0o700 });
+      const fixed = {
+        source: '/disposable/source',
+        revision: '1'.repeat(40),
+        imageIdentity: '1:2:3',
+        volumeUuid: 'd89a035a-02d7-4ea0-b266-818f3651973d',
+        mount: {
+          path: mount,
+          parentIdentity: macosAttachmentIdentity(await lstat(home, { bigint: true })),
+          directoryIdentity: macosAttachmentIdentity(await lstat(mount, { bigint: true })),
+        },
+      };
       await expect(
         withMacosManagedProjectRecord(home, 'demo', false, () => Promise.resolve(true)),
       ).resolves.toBeUndefined();
       const directory = await withMacosManagedProjectRecord(home, 'demo', true, async (record) => {
         prior = record;
+        expect(await record.read()).toBeUndefined();
+        await expect(
+          record.enroll({ ...fixed, mount: { ...fixed.mount, directoryIdentity: '1:2:3' } }),
+        ).rejects.toThrow('attachment is unavailable');
         expect(await record.read()).toBeUndefined();
         await record.enroll(fixed);
         await expect(record.enroll(fixed)).rejects.toThrow('enrollment is unavailable');

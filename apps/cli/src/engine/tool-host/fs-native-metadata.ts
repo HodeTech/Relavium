@@ -257,6 +257,8 @@ export interface MacosProjectDirectoryLease {
 export interface MacosManagedTeardownRequest {
   readonly mountPath: string;
   readonly mountIdentity: string;
+  readonly mountParentIdentity: string;
+  readonly unmountedMountIdentity: string;
   readonly mountedDevice: string;
   readonly wholeDisk: string;
   readonly imageIdentity: string;
@@ -370,7 +372,7 @@ function macosTeardownPort(
   };
 }
 
-const MACOS_MANAGED_ADMISSION_VERSION = 6;
+const MACOS_MANAGED_ADMISSION_VERSION = 7;
 
 /** An incomplete native artifact cannot start the managed attachment operation. */
 export async function macosImageBackingObserver(): Promise<

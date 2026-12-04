@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 
 import {
@@ -22,7 +22,8 @@ import {
 } from '../fs-native-metadata.js';
 import { runNativeStage } from '../fs-native-write.js';
 import { normalizeNodeFsIdentity } from '../fs-stage-inventory.js';
-import { macosAttachmentIdentity } from './macos-managed-attachment.js';
+import { isProtectedPath } from '../fs.js';
+import { macosAttachmentIdentity, verifyEmptyMacosMountRoute } from './macos-managed-attachment.js';
 
 const PROJECTS_DIRECTORY = 'managed-projects';
 const ENROLLMENT_NAME = 'enrollment.json';
@@ -36,6 +37,24 @@ const identity = z
   .string()
   .max(100)
   .regex(/^-?\d+:\d+:-?\d+$/u);
+const mountRoute = z
+  .object({
+    path: z
+      .string()
+      .max(4096)
+      .refine(
+        (path) =>
+          isAbsolute(path) &&
+          resolve(path) === path &&
+          dirname(path) !== path &&
+          !path.includes('\0') &&
+          !isProtectedPath(path) &&
+          !isProtectedPath(dirname(path)),
+      ),
+    parentIdentity: identity,
+    directoryIdentity: identity,
+  })
+  .strict();
 const origin = z
   .object({
     source: z
@@ -49,7 +68,11 @@ const origin = z
   })
   .strict();
 
-const enrollment = origin.extend({ version: z.literal(1), projectIdentity: identity });
+const enrollment = origin.extend({
+  version: z.literal(1),
+  projectIdentity: identity,
+  mount: mountRoute.optional(),
+});
 const attachmentMedia = z
   .object({
     backingOwner: z.string().regex(/^\d{1,10}:\d{1,20}:\d{1,6}$/u),
@@ -88,7 +111,8 @@ const attachmentRecord = z
       receipt.facts.media.slice(0, 36).toLowerCase() === receipt.boot.toLowerCase(),
   );
 
-type EnrollmentOrigin = z.infer<typeof origin>;
+const enrollmentOrigin = origin.extend({ mount: mountRoute });
+type EnrollmentOrigin = z.infer<typeof enrollmentOrigin>;
 type Enrollment = z.infer<typeof enrollment>;
 export type MacosAttachmentReceipt = z.infer<typeof attachment>;
 export type MacosAttachmentMedia = z.infer<typeof attachmentMedia>;
@@ -303,6 +327,7 @@ export async function withMacosManagedProjectOutcome<T>(
       before: Awaited<ReturnType<typeof readBytes>>,
       bytes: Buffer,
       uncertain: () => HostDeniedError,
+      beforePublish = verify,
     ): Promise<void> => {
       if (bytes.length > MAX_RECORD_BYTES) throw refused();
       const adapter = await loadNativeMetadataWriteAdapter();
@@ -353,7 +378,7 @@ export async function withMacosManagedProjectOutcome<T>(
           nonce: randomUUID().replaceAll('-', ''),
           stageMask,
           creationMask: mask,
-          beforePublish: verify,
+          beforePublish,
         });
         if (outcome === undefined) throw refused();
         await verify();
@@ -388,13 +413,19 @@ export async function withMacosManagedProjectOutcome<T>(
       ...(lease.mediaAbsent === undefined ? {} : { mediaAbsent: lease.mediaAbsent }),
       async enroll(source) {
         if (!create || (await read()) !== undefined) throw refused();
-        const checked = origin.safeParse(source);
+        const checked = enrollmentOrigin.safeParse(source);
         if (!checked.success) throw refused();
+        const verifyEnrollment = async () => {
+          await verify();
+          await verifyEmptyMacosMountRoute(checked.data.mount, check);
+        };
+        await verifyEnrollment();
         await write(
           ENROLLMENT_NAME,
           undefined,
           encode({ ...checked.data, version: 1, projectIdentity }),
           () => new MacosEnrollmentUnconfirmed(),
+          verifyEnrollment,
         );
       },
       async saveAttachment(receipt) {

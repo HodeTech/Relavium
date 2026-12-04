@@ -23,11 +23,13 @@ async function run(
   input?: Buffer,
   allowedStderr?: Buffer,
   onDispatched?: () => void,
+  beforeSpawn?: () => Promise<void>,
 ): Promise<Buffer> {
   signal.throwIfAborted();
   const owner = await native.reserve('group');
   let child: ChildProcess;
   try {
+    await beforeSpawn?.();
     signal.throwIfAborted();
     owner.assertAdmitting();
     child = spawn(executable, args, {
@@ -139,7 +141,7 @@ export async function attachMacosManagedImage(
   image: string,
   mount: string,
   signal: AbortSignal,
-  onDispatched: () => void,
+  lifecycle: { beforeSpawn: () => Promise<void>; onDispatched: () => void },
 ): Promise<unknown> {
   if (process.platform !== 'darwin' || !isAbsolute(image) || !isAbsolute(mount)) throw refused();
   const xml = await run(
@@ -149,7 +151,8 @@ export async function attachMacosManagedImage(
     signal,
     undefined,
     ATTACH_DEPRECATION,
-    onDispatched,
+    lifecycle.onDispatched,
+    lifecycle.beforeSpawn,
   );
   const json = await run(
     native,

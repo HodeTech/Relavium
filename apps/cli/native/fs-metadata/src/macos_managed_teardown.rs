@@ -393,6 +393,8 @@ pub fn supports_macos_managed_teardown() -> bool {
 pub struct TeardownRequest {
     pub mount_path: String,
     pub mount_identity: String,
+    pub mount_parent_identity: String,
+    pub unmounted_mount_identity: String,
     pub mounted_device: String,
     pub whole_disk: String,
     pub image_identity: String,
@@ -411,6 +413,11 @@ struct Teardown {
     root: File,
     image: File,
     image_binding: Binding,
+    mount_route: Graph,
+    mount_parent: usize,
+    mount_parent_metadata: Option<Vec<u8>>,
+    mount_name: CString,
+    unmounted_mount_identity: String,
     mount: File,
     mount_binding: Binding,
     mount_fs: Filesystem,
@@ -477,10 +484,30 @@ impl OpenTeardown {
         if !matches_identity(image_binding, &req.image_identity) {
             return Err(refused());
         }
+        let mount_parts = path_parts(&req.mount_path, true)?;
+        let (mount_name, parent_parts) = mount_parts.split_last().ok_or_else(refused)?;
+        if mount_parts
+            .iter()
+            .any(|name| name.as_bytes().eq_ignore_ascii_case(b".relavium"))
+        {
+            return Err(refused());
+        }
+        let mut mount_route = Graph::new()?;
+        let mount_parent = mount_route.open_path(0, parent_parts, self.deadline)?;
+        let parent = &mount_route.dirs[mount_parent];
+        let uid = unsafe { libc::geteuid() };
+        if !matches_identity(parent.binding, &req.mount_parent_identity)
+            || parent.binding.uid != uid
+            || parent.binding.mode & 0o7777 != 0o700
+            || parent.filesystem.flags & libc::MNT_IGNORE_OWNERSHIP as u32 != 0
+        {
+            return Err(refused());
+        }
+        let mount_parent_metadata = private_metadata(&parent.file)?;
         // O_EVTONLY retains the root vnode while allowing non-forced APFS unmount once users close.
         let mount = open_at(
-            &root,
-            c"volume",
+            &parent.file,
+            mount_name,
             libc::O_EVTONLY | libc::O_CLOEXEC | libc::O_DIRECTORY | libc::O_NOFOLLOW,
         )?;
         let mount_binding = Binding::new(&file_stat(&mount)?);
@@ -503,6 +530,11 @@ impl OpenTeardown {
             root,
             image,
             image_binding,
+            mount_route,
+            mount_parent,
+            mount_parent_metadata,
+            mount_name: mount_name.clone(),
+            unmounted_mount_identity: req.unmounted_mount_identity.clone(),
             mount,
             mount_binding,
             mount_fs,
@@ -524,6 +556,12 @@ impl OpenTeardown {
 
 impl Teardown {
     fn verify_image(&self, deadline: Instant) -> Result<()> {
+        self.mount_route.recheck(deadline)?;
+        if private_metadata(&self.mount_route.dirs[self.mount_parent].file)?
+            != self.mount_parent_metadata
+        {
+            return Err(refused());
+        }
         let project = self.lease.verified_directory(deadline)?;
         if Binding::new(&file_stat(&project)?) != Binding::new(&file_stat(&self.root)?)
             || named_stat(&self.root, c"project.sparseimage")?.map(|s| Binding::new(&s))
@@ -545,7 +583,11 @@ impl Teardown {
     fn verify_mount(&self) -> Result<()> {
         if Binding::new(&file_stat(&self.mount)?) != self.mount_binding
             || filesystem(&self.mount)? != self.mount_fs
-            || named_stat(&self.root, c"volume")?.map(|s| Binding::new(&s))
+            || named_stat(
+                &self.mount_route.dirs[self.mount_parent].file,
+                &self.mount_name,
+            )?
+            .map(|s| Binding::new(&s))
                 != Some(self.mount_binding)
         {
             return Err(refused());
@@ -625,11 +667,28 @@ impl Teardown {
         Ok("uncertain")
     }
 
+    fn verify_restored_mount(&self) -> Result<()> {
+        let parent = &self.mount_route.dirs[self.mount_parent];
+        let restored = named_stat(&parent.file, &self.mount_name)?
+            .map(|stat| Binding::new(&stat))
+            .ok_or_else(refused)?;
+        if !restored.is_directory()
+            || restored.device != parent.binding.device
+            || restored.uid != unsafe { libc::geteuid() }
+            || restored.mode & 0o7777 != 0o700
+            || !matches_identity(restored, &self.unmounted_mount_identity)
+        {
+            return Err(refused());
+        }
+        Ok(())
+    }
+
     fn eject(&mut self, deadline: Instant) -> Result<&'static str> {
         if !matches!(self.phase, Phase::Unmounted) {
             return Err(refused());
         }
         self.verify_image(deadline)?;
+        self.verify_restored_mount()?;
         // Acquire exclusive storage access after the filesystem is unmounted. Observe the
         // same live I/O Kit object before and after opening, and keep the descriptor through
         // this sole dispatch. Eject can orphan a minor even when the syscall reports failure.
@@ -667,6 +726,7 @@ impl Teardown {
             return Err(refused());
         }
         self.verify_image(deadline)?;
+        self.verify_restored_mount()?;
         self.phase = Phase::Settled;
         if unsafe { libc::ioctl(raw.as_raw_fd(), DISK_EJECT) } == 0 {
             Ok("ejected")

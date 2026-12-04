@@ -157,7 +157,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
     const mountProbe = join(root, 'observe-mount');
     const admissionProbe = join(root, 'observe-inputs');
     const hostDevice = (await lstat(root, { bigint: true })).dev;
-    const signal = AbortSignal.timeout(45_000);
+    const signal = AbortSignal.timeout(105_000);
     const ownedImages = new Map<string, string>();
     const pins: FileHandle[] = [];
     const releasePins = async () => {
@@ -174,13 +174,19 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
       GIT_CONFIG_GLOBAL: '/dev/null',
       GIT_TERMINAL_PROMPT: '0',
     };
-    const run = (program: string, args: readonly string[], cwd = root, input?: string) =>
+    const run = (
+      program: string,
+      args: readonly string[],
+      cwd = root,
+      input?: string,
+      timeout = 8_000,
+    ) =>
       execFileSync(program, args, {
         cwd,
         env,
         input,
         encoding: 'utf8',
-        timeout: 8_000,
+        timeout,
         maxBuffer: 131_072,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
@@ -236,7 +242,14 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         if (mounted.length !== 1 || local === undefined)
           throw new Error('Unexpected fixture mount path.');
         await bindMount(path);
-        hdiutil('detach', local['dev-entry']);
+        const whole = entities.filter(
+          (entry) =>
+            entry['content-hint'] === 'GUID_partition_scheme' &&
+            /^\/dev\/disk\d+$/u.test(entry['dev-entry']),
+        );
+        if (whole.length !== 1 || whole[0] === undefined)
+          throw new Error('Expected one whole disk in the disposable image inventory.');
+        run('/usr/bin/hdiutil', ['detach', whole[0]['dev-entry']], root, undefined, 20_000);
       }
       if ((await lstat(mountpoint, { bigint: true })).dev !== hostDevice)
         throw new Error('An unverified attachment occupies the fixture mountpoint.');
@@ -602,7 +615,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         try {
           delete addon.macosManagedAdmissionVersion;
           expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
-          for (const stale of [1, 2, 3, 4, 5]) {
+          for (const stale of [1, 2, 3, 4, 5, 6]) {
             addon.macosManagedAdmissionVersion = () => stale;
             expect(await openMacosManagedAdmission(nativeRequest)).toBeUndefined();
             expect(
@@ -1161,10 +1174,13 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         await expect(bindMount(image)).rejects.toThrow('The mounted device does not belong');
         await detach();
         const name = 'fixture';
+        const managedParent = join(root, 'managed-checkout');
+        const registeredMount = join(managedParent, MANAGED_MACOS_MOUNT);
+        await mkdir(managedParent, { mode: 0o700 });
+        await mkdir(registeredMount, { mode: 0o700 });
+        const mountDirectory = await lstat(registeredMount, { bigint: true });
         const enrolled = await withMacosManagedProjectRecord(home, name, true, async (record) => {
           const registeredImage = join(record.directory, MANAGED_MACOS_IMAGE);
-          const registeredMount = join(record.directory, MANAGED_MACOS_MOUNT);
-          await mkdir(registeredMount, { mode: 0o700 });
           await rename(image, registeredImage);
           ownedImages.delete(image);
           ownedImages.set(registeredImage, backing);
@@ -1173,6 +1189,11 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             revision: git(seed, 'rev-parse', 'HEAD'),
             imageIdentity: backing,
             volumeUuid: attached.facts.VolumeUUID,
+            mount: {
+              path: registeredMount,
+              parentIdentity: identity(await lstat(managedParent, { bigint: true })),
+              directoryIdentity: identity(mountDirectory),
+            },
           });
           return registeredImage;
         });
@@ -1180,6 +1201,21 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
         const reopening = await withMacosManagedProjectRecord(home, name, false, async (record) => {
           const openTeardown = record.openTeardown;
           if (openTeardown === undefined) return 'teardown-unavailable';
+          const movedMount = join(managedParent, 'original-volume');
+          await rename(registeredMount, movedMount);
+          try {
+            await mkdir(registeredMount, { mode: 0o700 });
+            try {
+              await expect(
+                attachEnrolledMacosProject(record, inspectionProcesses, signal),
+              ).rejects.toBeInstanceOf(HostDeniedError);
+              expect(await record.readAttachment()).toBeUndefined();
+            } finally {
+              await rmdir(registeredMount);
+            }
+          } finally {
+            await rename(movedMount, registeredMount);
+          }
           for (const checkpoint of ['attaching', 'attach reservation'] as const) {
             const controller = new AbortController();
             const stopped = new Error('The fixture cancelled at the durable checkpoint.');
@@ -1226,12 +1262,11 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           }
           // Substitute an old boot UUID before this path has ever been attached.
           // This controls recovery without retaining stale utility inventory from this boot.
-          const mount = await lstat(join(record.directory, MANAGED_MACOS_MOUNT), { bigint: true });
           const earlierIntent = {
             operation: randomUUID(),
             boot: randomUUID(),
             imageIdentity: backing,
-            mountBefore: identity(mount),
+            mountBefore: identity(mountDirectory),
             phase: 'attaching' as const,
           };
           await expect(record.saveAttachment(earlierIntent)).rejects.toBeInstanceOf(
@@ -1272,7 +1307,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
             inspectionProcesses,
             signal,
           );
-          const outputPath = join(record.directory, MANAGED_MACOS_MOUNT, 'checkout', 'result.txt');
+          const outputPath = join(registeredMount, 'checkout', 'result.txt');
           try {
             expect(identity(await lstat(enrolled, { bigint: true }))).toBe(backing);
             const active = await record.readAttachment();
@@ -1310,16 +1345,26 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                   tier: 'sandboxed',
                   readOnly: false,
                 });
-                // The current experimental mount is inside the operator store.
-                // A checked write must still respect that ancestor's write floor.
                 const prepareWrite = fs.prepareWrite?.bind(fs);
                 if (prepareWrite === undefined) throw new Error('Fixture writer was unavailable.');
+                const write = await prepareWrite(
+                  { kind: 'write', path: 'lifetime-result.txt', content: result.stdout },
+                  signal,
+                );
+                try {
+                  await write.execute(signal);
+                } finally {
+                  await write.release();
+                }
+                expect(await readFile(join(workspaceDir, 'lifetime-result.txt'), 'utf8')).toBe(
+                  result.stdout,
+                );
+                const privateRecord = join(record.directory, 'enrollment.json');
+                const savedEnrollment = await readFile(privateRecord);
                 await expect(
-                  prepareWrite(
-                    { kind: 'write', path: 'lifetime-result.txt', content: result.stdout },
-                    signal,
-                  ),
+                  prepareWrite({ kind: 'write', path: privateRecord, content: 'fixture' }, signal),
                 ).rejects.toThrow('this path is protected');
+                expect(await readFile(privateRecord)).toEqual(savedEnrollment);
                 commandFinished = true;
                 return result.stdout;
               });
@@ -1411,9 +1456,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                 ),
             ).toBe(true);
           });
-          expect(
-            (await lstat(join(enrolled, '..', MANAGED_MACOS_MOUNT), { bigint: true })).dev,
-          ).toBe(hostDevice);
+          expect(identity(await lstat(registeredMount, { bigint: true }))).toBe(
+            identity(mountDirectory),
+          );
           ownedImages.delete(enrolled);
         }
 
@@ -1478,5 +1523,5 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           .join('\n'),
       );
   },
-  55_000,
+  120_000,
 );
