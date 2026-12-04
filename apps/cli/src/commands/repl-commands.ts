@@ -70,7 +70,7 @@ export interface ReplCommandContext {
   /** The counts a plain chat prints when there is no /context popup host. */
   readonly showContext?: () => void | Promise<void>;
   readonly showNotes?: () => void;
-  readonly showSkills?: (input: string) => void | Promise<void>;
+  readonly showSkills?: (input: string, display?: string) => void | Promise<void>;
   readonly remember?: (text: string, global: boolean) => void;
   /**
    * `/permissions` where there is no popup to open ([ADR-0137](../../../../docs/decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md)
@@ -940,6 +940,10 @@ const COMMAND_DEFINITIONS: readonly CommandDefinition[] = Object.freeze(
 const COMMAND_DEFINITIONS_BY_NAME: ReadonlyMap<string, CommandDefinition> = new Map(
   COMMAND_DEFINITIONS.map((definition) => [definition.name, definition]),
 );
+
+export function isBuiltInSlashName(name: string): boolean {
+  return COMMAND_DEFINITIONS_BY_NAME.has(name);
+}
 
 /**
  * The definitions a surface offers, in the order it lists them: by the surface's group order, then by rank. **The one export of the table that

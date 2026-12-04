@@ -53,6 +53,14 @@ async function typeInPalette(h: ReturnType<typeof mountChat>['h'], text: string)
 }
 
 describe('a line typed in the palette of a stand-alone chat', () => {
+  it('returns an absolute path to the editor and submits the full message', async () => {
+    const { h, submitted } = mountChat();
+    const path = '/Users/example/docs/implementation-log.md#candidate';
+    await typeInPalette(h, path.slice(1));
+    await waitFor(() => submitted.length > 0);
+    expect(submitted).toEqual([path]);
+  });
+
   it.each(['/doctor --deep', '/cost --release', '/trim 20', '/effort high', '/mode plan'])(
     '%s is sent to the chat’s own dispatch with its arguments, and the palette closes',
     async (line) => {

@@ -1,3 +1,4 @@
+import { isSlashCommandLine } from '../../commands/slash-line.js';
 import { MAX_PENDING_ATTACHMENTS } from './attachment-limits.js';
 import type { PendingAttachment } from './attachments.js';
 
@@ -95,7 +96,7 @@ export function enqueueDraft(
 ): QueueState | QueueRefusal {
   const line = text.trim();
   if (line.length === 0) return state;
-  if (line.startsWith('/') || line.startsWith('!')) return 'not-plain';
+  if (isSlashCommandLine(line) || line.startsWith('!')) return 'not-plain';
   const retained =
     state.opening === undefined ? state.items : [...state.opening.messages, ...state.items];
   const whileOpening = state.opening !== undefined && state.items.length === 0;

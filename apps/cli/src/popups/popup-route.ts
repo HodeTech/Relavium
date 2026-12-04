@@ -18,7 +18,7 @@ import {
   type SettingsSection,
 } from '../config/operator-settings.js';
 import { looksLikeProviderKey } from '../render/provider-key-shape.js';
-import { parseSkillInvocation } from './skills-port.js';
+import { skillInvocationFromLine } from './skills-port.js';
 import {
   parseReportLine,
   reportAvailable,
@@ -57,12 +57,14 @@ export interface PopupRouteAvailability {
 /** The report `line` opens on a host whose report port is `reports`, or `undefined`. */
 function reportRoute(line: string, reports: ReportsPort | undefined): PopupRoute | undefined {
   if (reports === undefined) return undefined;
-  const typed = /^\/skills\s+([\s\S]+)$/u.exec(line.trim())?.[1];
-  if (typed !== undefined && !looksLikeProviderKey(line)) {
-    const skill = parseSkillInvocation(typed);
-    if (skill !== undefined && reports.skills?.needsApproval?.(skill.name) === true)
-      return { kind: 'report', line: { kind: 'skills', skill } };
-  }
+  const skills = reports.skills;
+  const skill = skills === undefined ? undefined : skillInvocationFromLine(line, skills.peek?.());
+  if (
+    skill !== undefined &&
+    skills?.needsApproval?.(skill.name) === true &&
+    !looksLikeProviderKey(line)
+  )
+    return { kind: 'report', line: { kind: 'skills', skill } };
   const report = parseReportLine(line);
   return report !== undefined && reportAvailable(reports, report.kind)
     ? { kind: 'report', line: report }

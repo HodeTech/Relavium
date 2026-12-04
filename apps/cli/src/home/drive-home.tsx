@@ -3,7 +3,7 @@ import { createSessionConfinement } from '../engine/tool-host/confinement/provid
 import type { NotesExportAttention } from '../notes/notices.js';
 import { ChatNotes } from '../notes/port.js';
 import { openNotes } from '../popups/notes-port.js';
-import { openSkills } from '../popups/skills-port.js';
+import { createSkillImportPort, openSkills } from '../popups/skills-port.js';
 import { scanSkills } from '../skills/scan.js';
 import { settleSkillsScan } from '../skills/inventory.js';
 import { resolveWorkRoot } from '../config/work-root.js';
@@ -2249,6 +2249,16 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         now,
         models: () => models.load().entries,
       });
+      const readHomeSkills = () => {
+        try {
+          const current = startingModes.read(deps.global.cwd).config;
+          if (!current.instructions.enabled || !current.skills.enabled) return undefined;
+          const work = resolveWorkRoot(deps.global.cwd, homeDir);
+          return settleSkillsScan(scanSkills(work, homeDir), new Set());
+        } catch {
+          return undefined;
+        }
+      };
       controller = createHomeController({
         plainGlyphs: !deps.global.color,
         // The alternate screen slides between the Home's two pages; inline swaps them (MVP-11 unit 7).
@@ -2270,6 +2280,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         },
         // `/agent`, `/cost`, `/workflows` and `/help` open their report popup on the Home's host (ADR-0148 §10) over the chat in front, with its
         // port.
+        readHomeSkills,
         openSkills: () => {
           openOnHome((host) =>
             openSkills({
@@ -2278,12 +2289,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               workOwner: notesPopupOwner,
               turnInFlight: () => homeInputSealed || controller?.getSnapshot().mode !== 'home',
               skills: {
-                read: () => {
-                  const current = startingModes.read(deps.global.cwd).config;
-                  if (!current.instructions.enabled || !current.skills.enabled) return undefined;
-                  const work = resolveWorkRoot(deps.global.cwd, homeDir);
-                  return settleSkillsScan(scanSkills(work, homeDir), new Set());
-                },
+                read: readHomeSkills,
+                imports: createSkillImportPort(deps.global.cwd, homeDir),
               },
             }),
           );

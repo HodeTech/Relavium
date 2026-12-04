@@ -82,7 +82,9 @@ import type { Announce } from '../popups/notifications.js';
 import type { ReportMembers, ReportsPort, WorkflowsReading } from '../popups/report-port.js';
 import { createContextPort, MEMORY_OFF_CONTEXT } from '../popups/context-port.js';
 import {
+  createSkillImportPort,
   parseSkillInvocation,
+  skillInvocationFromLine,
   type SkillPopupRow,
   type SkillsPort,
 } from '../popups/skills-port.js';
@@ -123,6 +125,7 @@ import {
   type ReplCommand,
   type ReplCommandContext,
 } from './repl-commands.js';
+import { isSlashCommandLine } from './slash-line.js';
 import {
   CHAT_MODES,
   MODE_DESCRIPTION,
@@ -2726,7 +2729,7 @@ export function createChatLineHandler(
       if (interactive) built.publishContextLoaded?.();
     },
     showNotes: () => emitOutput('Open /notes in an interactive terminal to review your notes.'),
-    showSkills: async (input) => {
+    showSkills: async (input, display) => {
       const actor = built.skills;
       if (actor === undefined) {
         emitOutput('Skills are unavailable for this chat.');
@@ -2756,7 +2759,7 @@ export function createChatLineHandler(
       }
       const args = input.slice(name.length).trimStart();
       if (args === '') emitOutput(useSkillRow(entry).text);
-      else await sendUserTurn(args, '/skills ' + input, { text: args }, name);
+      else await sendUserTurn(args, display ?? '/skills ' + input, { text: args }, name);
     },
     exit: () => {
       stop = true;
@@ -3141,13 +3144,6 @@ export function createChatLineHandler(
   // cognitive-complexity ceiling). Returns after emitting any error/echo through the notice channel — an
   // interactive error belongs in-view (ink), not on stderr behind the live view.
   const handleSlashCommand = async (line: string): Promise<void> => {
-    // A key after a stray `/` (`/sk-ant-...`), or as an argument (`/exit sk-ant-...`), is answered with a fixed sentence BEFORE anything is
-    // echoed, so this one check stands in front of every echo of the line: the unknown-command line below (up to 64 characters of it), the
-    // validators' echo of a token (32), `/trim`'s of its argument (16) and any command's own (round 2, A3, K3).
-    if (looksLikeProviderKey(line)) {
-      emitOutput(KEY_SHAPED_COMMAND_NOTICE);
-      return;
-    }
     // Split the post-slash string into a command name + arg tokens, so `/doctor --deep` dispatches `doctor`
     // with `['--deep']`. A zero-arg command takes no tokens (so `/exit now` is rejected), preserving the prior
     // exact-match strictness while admitting declared flags.
@@ -3155,6 +3151,13 @@ export function createChatLineHandler(
     const command =
       name !== undefined && name.length > 0 ? REPL_COMMANDS_BY_NAME.get(name) : undefined;
     if (command === undefined) {
+      if (interactive) {
+        const skill = skillInvocationFromLine(line, built.skills?.inventory);
+        if (skill !== undefined) {
+          await replCtx.showSkills?.(skill.input, skill.display);
+          return;
+        }
+      }
       // A word only the Home has (`/providers`, `/init`, `/import`, `/pricing`, `/run`, `/agents`, and `/resume`, which a stand-alone chat
       // has no list for): one line that names the Home, and nothing opens (ADR-0145 §7.4). It is not an unknown command. This handler
       // is a stand-alone chat's (and a plain or `--json` driver's): the chat the Home hosts answers those words in its controller first,
@@ -3355,7 +3358,12 @@ export function createChatLineHandler(
       emitOutput('Undo is still applying file changes.');
       return;
     }
-    if (line.startsWith('/')) await handleSlashCommand(line);
+    // A key after a stray slash still receives the fixed notice before any echo or model request.
+    if (line.startsWith('/') && looksLikeProviderKey(line)) {
+      emitOutput(KEY_SHAPED_COMMAND_NOTICE);
+      return;
+    }
+    if (isSlashCommandLine(line)) await handleSlashCommand(line);
     else await sendUserTurn(line, display, source, undefined, admit);
   };
 
@@ -3395,6 +3403,15 @@ export function createChatLineHandler(
     const actor = built.skills;
     if (actor === undefined) return undefined;
     return {
+      peek: () => actor.inventory,
+      imports: createSkillImportPort(
+        built.context.workingDir,
+        built.operatorHomeDir ?? homedir(),
+        async (beforeConsent) => {
+          await built.instructions?.reload(beforeConsent);
+          built.publishContextLoaded?.();
+        },
+      ),
       read: async () =>
         (await built.instructions?.ready()) === false ? undefined : actor.inventory,
       isActive: (entry) =>
@@ -3403,7 +3420,7 @@ export function createChatLineHandler(
       use: useSkillRow,
       needsApproval: (name) =>
         actor.inventory?.skills.find((entry) => entry.name === name)?.status === 'not_approved',
-      invoke: (input) => replCtx.showSkills?.(input),
+      invoke: (input, display) => replCtx.showSkills?.(input, display),
       stop: (entry) => {
         if (!('manifest' in entry) && !('file' in entry)) return 'This source is not active.';
         try {

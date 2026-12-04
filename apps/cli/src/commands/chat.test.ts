@@ -852,6 +852,17 @@ describe('chatCommand', () => {
     expect(full?.messages).toHaveLength(0);
   });
 
+  it('sends an absolute Markdown path and its anchor as a chat message', async () => {
+    const line = '/Users/example/Project/docs/implementation-log.md#current-project';
+    const { d, err, store, sessionId } = deps([line, '/exit'], [textTurn('read the path')]);
+    await chatCommand({ agent: undefined }, d);
+    expect(store.loadFull(sessionId)?.messages[0]?.content[0]).toEqual({
+      type: 'text',
+      text: line,
+    });
+    expect(err()).not.toContain('unknown command');
+  });
+
   it('ends the (resumable) session on /cancel with exit 4', async () => {
     const { d, store, sessionId } = deps(['/cancel'], [textTurn('unused')]);
     const code = await chatCommand({ agent: undefined }, d);

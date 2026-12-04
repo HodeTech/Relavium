@@ -7,10 +7,13 @@ import { resolveConfig } from '../config/resolve.js';
 import { resolveWorkRoot } from '../config/work-root.js';
 import { InstructionLoader, type InstructionConsentDelegate } from '../instructions/loader.js';
 import { instructionsOptionFor } from '../instructions/options.js';
+import { buildPaletteEntries, paletteEntryName } from '../render/tui/palette-entries.js';
+import { foldPaletteKey, openPalette } from '../render/tui/palette-reducer.js';
 import { settleSkillsScan } from '../skills/inventory.js';
 import { scanSkills } from '../skills/scan.js';
 import { reportRig, settleWork } from './report.test-support.js';
 import { openSkillsPopup } from './skills-session.js';
+import { skillInvocationFromLine } from './skills-port.js';
 
 describe('Skills popup on the real host', () => {
   let folder: string;
@@ -58,6 +61,40 @@ describe('Skills popup on the real host', () => {
     expect(rig.words()).toContain('.relavium/rules');
   });
 
+  it('inserts effective skill names and reserves built-ins across interactive surfaces', () => {
+    manifest('Review the prepared checklist.');
+    const reserved = join(cwd, '.agents', 'skills', 'settings');
+    mkdirSync(reserved);
+    writeFileSync(
+      join(reserved, 'SKILL.md'),
+      '---\nname: settings\ndescription: Project settings guidance.\n---\n',
+    );
+    const current = inventory();
+    for (const surface of ['home', 'home-chat', 'standalone-chat'] as const) {
+      const entries = buildPaletteEntries(surface, {}, current);
+      expect(entries.filter(({ skill }) => skill !== undefined).map(paletteEntryName)).toEqual([
+        'release',
+        'skills settings',
+      ]);
+      const opened = openPalette(entries, 'up');
+      const match = foldPaletteKey('release', {}, opened);
+      if (match.kind !== 'state') throw new Error('Expected skill search results.');
+      expect(foldPaletteKey('', { return: true }, match.palette)).toEqual({
+        kind: 'draft',
+        text: '/release ',
+      });
+    }
+    expect(skillInvocationFromLine('/release staging', current)).toEqual({
+      name: 'release',
+      input: 'release staging',
+      display: '/release staging',
+    });
+    expect(skillInvocationFromLine('/settings context', current)).toBeUndefined();
+    expect(skillInvocationFromLine('/skills settings check deployment', current)?.name).toBe(
+      'settings',
+    );
+  });
+
   it('lets Home inspect without mutation and closes a chat popup after a successful use', async () => {
     manifest('Review the prepared checklist.');
     const landing = reportRig();
@@ -87,7 +124,13 @@ describe('Skills popup on the real host', () => {
     await vi.waitFor(() => expect(chat.words()).toContain('Review releases.'));
     chat.show();
     chat.clock.advance(600);
-    chat.press('u');
+    chat.press('v');
+    await vi.waitFor(() => expect(chat.words()).toContain('SKILL.md'));
+    expect(use).not.toHaveBeenCalled();
+    chat.press('', { escape: true });
+    chat.show();
+    chat.clock.advance(600);
+    chat.press('', { return: true });
     await vi.waitFor(() => expect(chat.host.getSnapshot().open).toBe(false));
     expect(use).toHaveBeenCalledOnce();
     expect(chat.notifications.getSnapshot().current?.text).toBe('Skill "release" is active.');

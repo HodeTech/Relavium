@@ -146,6 +146,29 @@ describe('a line typed in the palette of the chat the Home hosts', () => {
 });
 
 describe('a line typed in the palette of the bare Home', () => {
+  it.each(['typed', 'pasted'])(
+    'starts a chat with an absolute path %s at the palette',
+    async (input) => {
+      const lines: string[] = [];
+      const path = '/Users/example/docs/implementation-log.md#candidate';
+      const c = createHomeController({
+        homeStore: { read: () => SNAPSHOT },
+        startChat: () => Promise.resolve(chatSession(lines)),
+        onExit: () => {},
+        onError: () => {},
+      });
+      c.handleKey('/', {});
+      if (input === 'typed') type(c, path.slice(1));
+      else c.handlePaste(path);
+      expect(c.getSnapshot().palette).toBeUndefined();
+      expect(c.getSnapshot().input.text).toBe(path);
+      expect(lines).toEqual([]);
+      c.handleKey('', ENTER);
+      await flush();
+      expect(lines).toEqual([path]);
+    },
+  );
+
   it('is still answered by the Home, as a pasted line is', async () => {
     const c = createHomeController({
       homeStore: { read: () => SNAPSHOT },

@@ -1,4 +1,5 @@
 import type { ReplCommand } from '../../commands/repl-commands.js';
+import { isAbsolutePathPrompt } from '../../commands/slash-line.js';
 import { dropLastCodePoint } from './chat-input.js';
 import {
   bestMatchIndex,
@@ -136,6 +137,7 @@ export type PaletteStep =
   // `Enter` on a dim row (a typed exact name that is dim included): the host shows `reason` and keeps the palette open. Never "unknown
   // command", never run.
   | { readonly kind: 'unavailable'; readonly reason: string }
+  | { readonly kind: 'draft'; readonly text: string }
   | { readonly kind: 'close' };
 
 /**
@@ -147,6 +149,17 @@ export type PaletteStep =
 export function foldPaletteKey(char: string, key: PaletteKey, palette: OpenPalette): PaletteStep {
   if (key.ctrl === true && char === 'c') return { kind: 'close' };
   return stepPalette(palette, reducePaletteKey(char, key, palette.list.layout));
+}
+
+/** A pasted absolute path leaves the picker in the editable prompt. Other pastes keep the picker open. */
+export function pathPastedInPalette(
+  palette: OpenPalette | undefined,
+  paste: string,
+): string | undefined {
+  if (palette === undefined) return;
+  const query = palette.state.query;
+  const text = query === '' && paste.startsWith('/') ? paste : `/${query}${paste}`;
+  return isAbsolutePathPrompt(text) ? text : undefined;
 }
 
 /** The next row from `from` in `direction` that can act, or `from` itself when there is none (no wrap-around). */
@@ -169,9 +182,20 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
     case 'cancel':
       return { kind: 'close' };
     case 'select': {
+      const typed = state.query.trim();
+      if (
+        list.entries.some(
+          ({ skill }) =>
+            skill !== undefined &&
+            typed.startsWith(skill) &&
+            /\s/u.test(typed.charAt(skill.length)),
+        )
+      )
+        return { kind: 'run', command: undefined };
       const row = list.rows[state.index];
       if (row === undefined) return { kind: 'run', command: undefined };
       if (!row.enabled) return { kind: 'unavailable', reason: row.reason ?? 'unavailable' };
+      if (row.skill !== undefined) return { kind: 'draft', text: `/${row.skill} ` };
       return { kind: 'run', command: row.command };
     }
     case 'append':
@@ -194,6 +218,8 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
 
 /** A step to a new query: the rows are built ONCE here, from the entries the palette opened over, and the highlight follows them. */
 function edited(list: PaletteList, query: string): PaletteStep {
+  const text = `/${query}`;
+  if (isAbsolutePathPrompt(text)) return { kind: 'draft', text };
   const rows = filterPaletteEntries(list.entries, query);
   return {
     kind: 'state',

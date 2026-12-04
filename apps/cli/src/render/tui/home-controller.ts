@@ -17,11 +17,13 @@ import {
   HOME_CHAT_PALETTE_COMMANDS,
   HOME_PALETTE_COMMANDS,
   homeOnlyPointer,
+  isBuiltInSlashName,
   REPL_COMMANDS_BY_NAME,
   unavailableNotice,
   type ReplCommand,
   type ReplCommandContext,
 } from '../../commands/repl-commands.js';
+import { isSlashCommandLine } from '../../commands/slash-line.js';
 import type { RefreshReport } from '../../engine/model-refresh.js';
 import { providerDisplayName } from '../../engine/providers.js';
 import { saveDefaultModel } from '../../chat/default-model-save.js';
@@ -61,6 +63,12 @@ import { refusedOpenText, type PopupRefusal } from '../../popups/popup-host.js';
 import { popupRefusal } from '../../popups/popup-refusal.js';
 import { turnInFlight, type TurnFacts } from '../../popups/turn-in-flight.js';
 import type { ParsedReportLine, ReportsPort } from '../../popups/report-port.js';
+import {
+  parseSkillInvocation,
+  skillInvocationFromLine,
+  visibleSkill,
+} from '../../popups/skills-port.js';
+import type { SkillsInventory } from '../../skills/inventory.js';
 import {
   MODEL_SWITCH_FAILED,
   type DefaultModelSaveResult,
@@ -195,6 +203,7 @@ import { buildPaletteEntries } from './palette-entries.js';
 import {
   foldPaletteKey,
   openPalette,
+  pathPastedInPalette,
   shouldOpenPalette,
   type OpenPalette,
   type PaletteKey,
@@ -916,6 +925,7 @@ export interface HomeControllerDeps {
    */
   readonly openNotes?: (() => void) | undefined;
   readonly openSkills?: (() => void) | undefined;
+  readonly readHomeSkills?: (() => SkillsInventory | undefined) | undefined;
   readonly openReport?:
     | ((request: {
         readonly line: ParsedReportLine;
@@ -1509,14 +1519,17 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    *  Home/chat prompt is the active editable target: no build/turn/`!`-shell/submit in flight, no keyboard-owning
    *  overlay/submode (palette, reverse-search, `@`-mention, `/models`, `/effort`), and
    *  NO pending approval (a paste must never reach the fail-closed approval floor — ADR-0057). */
-  const pasteEditable = (): boolean =>
-    state.mode !== 'loading' && // the build window is Home-only; every other gate is the SHARED paste predicate
-    pasteIsEditable({
+  const pasteEditable = (pathLeavesPalette = false): boolean => {
+    if (state.mode === 'loading') return false;
+    const flags = pasteFlagsFrom(overlayFlags());
+    return pasteIsEditable({
       running: chatRunning(),
       shellBusy: state.shellBusy,
       submitBusy: state.submitBusy,
-      ...pasteFlagsFrom(overlayFlags()),
+      ...flags,
+      paletteOpen: !pathLeavesPalette && flags.paletteOpen,
     });
+  };
   /** The landing is what the person is looking at: the bare Home, with no screen or card in front of it. */
   const landingInFront = (): boolean => state.mode === 'home' && state.screen === undefined;
   /**
@@ -2610,7 +2623,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const submitted =
       admit !== undefined
         ? active.processLine(line, display, source, admit)
-        : source === undefined || line.trimStart().startsWith('/')
+        : source === undefined || isSlashCommandLine(line)
           ? active.processLine(line, display)
           : active.processLine(line, display, source);
     return submitted
@@ -3451,18 +3464,17 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
   };
   /**
-   * A line that starts with a slash, answered at the landing (ADR-0140 §3): such a line is a command line and is NEVER a message, because a
-   * chat reads every line that starts with `/` as a slash command (its unknown ones are answered `unknown command`, never sent to the model),
+   * A slash command line, answered at the landing (ADR-0140 §3): unknown command words get a notice,
    * so a chat started for it would only answer that. What the first word is decides the notice: a registry word is answered by
    * {@link answerLandingWord} whatever follows it (a Home word with text after it is told it takes none, a chat's word is told it works in a
    * chat); a near miss of a command gets its suggestion, which never invokes the command it names; any other lower-case word is said to be
-   * unknown, by itself; and any other line (a path such as `/Users/x/file.txt`, an upper-case word) is said to be unknown as the chat says
-   * it, shown by {@link shownLine}. A line that does not start with a slash is a message, and `false`. In a chat only the suggestion is
+   * unknown, by itself; other command-shaped tokens get the same notice as in chat. An absolute path prompt is a message.
+   * In a chat only the suggestion is
    * local: the chat's own dispatch answers the rest.
    */
   const answerTypedWord = (text: string): boolean => {
     const word = text.split(/\s/u, 1)[0] ?? '';
-    if (!word.startsWith('/')) return false;
+    if (!isSlashCommandLine(text)) return false;
     const token = word.slice(0, 65); // the word as it is shown: a longer one is cut, and still answered
     const landing = state.session === undefined;
     if (landing && looksLikeProviderKey(text)) {
@@ -3550,7 +3562,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    */
   const managementCommand = (text: string): boolean => {
     const word = text.split(/\s/u, 1)[0] ?? '';
-    if (!word.startsWith('/')) return false;
+    if (!isSlashCommandLine(text)) return false;
     const name = word.slice(1);
     if (pointToHome(name)) return true;
     const homeWord = homeWordFor(name);
@@ -3651,8 +3663,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return;
     }
     // A command line is no message: the draft it replaced takes its pending attachments along.
-    if (trimmed.startsWith('/')) dropLandingAttachments();
-    if (managementCommand(trimmed)) return;
+    if (isSlashCommandLine(trimmed)) dropLandingAttachments();
+    if (!homeSkillCanStartChat(trimmed) && managementCommand(trimmed)) return;
     if (state.keyless) {
       connectProviderKeepingDraft();
       return;
@@ -3668,6 +3680,20 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return;
     }
     startChatWith(trimmed, draft);
+  };
+
+  const homeSkillCanStartChat = (line: string): boolean => {
+    if (!isSlashCommandLine(line) || looksLikeProviderKey(line)) return false;
+    const explicit = /^\/skills\s/u.test(line);
+    const direct = parseSkillInvocation(line.slice(1));
+    if (!explicit && (direct === undefined || isBuiltInSlashName(direct.name))) return false;
+    const inventory = deps.readHomeSkills?.();
+    const invocation = skillInvocationFromLine(line, inventory);
+    return (
+      invocation !== undefined &&
+      inventory?.skills.some((entry) => entry.name === invocation.name && visibleSkill(entry)) ===
+        true
+    );
   };
 
   /**
@@ -3701,7 +3727,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       (built) => {
         set({ session: built, mode: 'chat', submitBusy: true, exitGuard: undefined });
         activateSession(built, () => {
-          void sendChatLine(built, message, display, source);
+          const skill = skillInvocationFromLine(message, built.reports?.skills?.peek?.());
+          const open = skill === undefined ? undefined : overlayCommandFor(built, message);
+          if (open === undefined) void sendChatLine(built, message, display, source);
+          else {
+            set({ submitBusy: false, pendingMessage: '' });
+            open();
+          }
         });
       },
       (err) => {
@@ -4052,23 +4084,31 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     palette:
       active === undefined
         ? openPalette(
-            buildPaletteEntries('home', {
-              hasSession: false,
-              hasKey: !state.keyless,
-              hasSavedSessions: state.snapshot.recentSessions.length > 0,
-              turnRunning: false,
-            }),
+            buildPaletteEntries(
+              'home',
+              {
+                hasSession: false,
+                hasKey: !state.keyless,
+                hasSavedSessions: state.snapshot.recentSessions.length > 0,
+                turnRunning: false,
+              },
+              deps.readHomeSkills?.(),
+            ),
             // under the landing's prompt; above the work page's docked prompt, as a chat's runs (MVP-11 unit 7)
             state.homePage === 'work' ? 'up' : 'down',
           )
         : openPalette(
-            buildPaletteEntries('home-chat', {
-              hasSession: true,
-              hasKey: true,
-              // Filled for the context's contract (ADR-0145 §7): declared ahead of use, read by tests until the popup step. No availability
-              // function reads it yet, and the palette cannot open while a turn runs (`shouldOpenPalette`), so it is false in practice.
-              turnRunning: active.store.getSnapshot().state.status === 'running',
-            }),
+            buildPaletteEntries(
+              'home-chat',
+              {
+                hasSession: true,
+                hasKey: true,
+                // Filled for the context's contract (ADR-0145 §7): declared ahead of use, read by tests until the popup step. No availability
+                // function reads it yet, and the palette cannot open while a turn runs (`shouldOpenPalette`), so it is false in practice.
+                turnRunning: active.store.getSnapshot().state.status === 'running',
+              },
+              active.reports?.skills?.peek?.(),
+            ),
             'up',
           ),
   });
@@ -4108,6 +4148,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     switch (step.kind) {
       case 'close':
         set({ palette: undefined });
+        return;
+      case 'draft':
+        set({ palette: undefined, input: editorFromText(step.text), notice: undefined });
         return;
       case 'unavailable': {
         // `Enter` on a dim row: its reason is said and the palette stays open. Never "unknown command", never run.
@@ -4512,7 +4555,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (
       active.store.getSnapshot().state.sessionTurnCap !== undefined &&
       parsed === undefined &&
-      !trimmed.startsWith('/')
+      !isSlashCommandLine(trimmed)
     )
       return;
     submitEpoch += 1; // the buffer is cleared → a pending mention read / shell run must not re-inject
@@ -4530,7 +4573,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       open();
       return;
     }
-    if (trimmed.startsWith('/') || state.attachments.length === 0) {
+    if (isSlashCommandLine(trimmed) || state.attachments.length === 0) {
       // a slash command, or a plain message with no attachments — the simple path
       history = recordHistory(history, line);
       set({ input: emptyEditor(), historyEntries: history.entries });
@@ -5147,12 +5190,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (pasted.length > 0 && state.session?.store.pasteIntoQuestion(pasted, ineligible) === true)
       return;
     if (state.session?.store.getSnapshot().queueControls !== undefined) return;
-    if (pasted.length === 0 || !pasteEditable()) return;
+    const path = pathPastedInPalette(state.palette, pasted);
+    if (pasted.length === 0 || !pasteEditable(path !== undefined)) return;
     if (ineligible) noteEvidenceIneligible = true;
     // An append clears a stale notice, like a typed edit.
     history = resetHistoryNav(history); // a paste is a real edit ⇒ end history nav (parity with append/backspace/kill)
     set({
-      input: insertAtCursor(state.input, pasted),
+      input: path === undefined ? insertAtCursor(state.input, pasted) : editorFromText(path),
+      ...(path === undefined ? {} : { palette: undefined }),
       notice: undefined,
       stripFocus: undefined,
     });

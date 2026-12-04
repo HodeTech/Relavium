@@ -1101,6 +1101,13 @@ export interface NativeStructuralTarget {
 }
 
 export interface NativeStructuralAdapter extends NativeMetadataWriteAdapter {
+  publishSkillDirectory?(
+    parent: NativeStructuralParent,
+    stage: string,
+    expected: NativeStructuralObject,
+    target: string,
+    cancellation: unknown,
+  ): Promise<unknown>;
   makeCheckedDirectory?(
     parent: NativeStructuralParent,
     component: string,

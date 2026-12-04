@@ -22,8 +22,8 @@ use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
 use crate::common::{
-    native_error, published_identity, Cancellation, PublishedIdentity, StructuralObject,
-    StructuralParent, StructuralTarget, UndoMetadataProfile,
+    native_error, published_identity, valid_skill_publication, Cancellation, PublishedIdentity,
+    StructuralObject, StructuralParent, StructuralTarget, UndoMetadataProfile,
 };
 use crate::profile_api::{NativeFailure, Profile};
 use crate::windows::{component, info, path_for, rename, WindowsProfile};
@@ -176,6 +176,7 @@ pub struct StructuralTask {
     before: Option<Buffer>,
     destination: Option<StructuralTarget>,
     directory: bool,
+    skill_publication: bool,
     restore: Option<UndoMetadataProfile>,
     cancelled: Cancellation,
 }
@@ -217,7 +218,9 @@ impl StructuralTask {
         if let Some(target) = &self.destination {
             let to = parent(&target.parent)?;
             let target_name = OsStr::new(&target.name);
-            if self.directory || target_name == source && target.parent.path == self.from.path {
+            if (self.directory && !self.skill_publication)
+                || target_name == source && target.parent.path == self.from.path
+            {
                 return Err(NativeFailure::Unsupported);
             }
             if target.case_only {
@@ -238,8 +241,14 @@ impl StructuralTask {
             if actual.file_name() != Some(target_name) {
                 return Err(NativeFailure::PossiblyPublished);
             }
-            let named = relative_file(&to, target_name, false, false, FILE_READ_ATTRIBUTES)
-                .map_err(|_| NativeFailure::PossiblyPublished)?;
+            let named = relative_file(
+                &to,
+                target_name,
+                self.directory,
+                false,
+                FILE_READ_ATTRIBUTES,
+            )
+            .map_err(|_| NativeFailure::PossiblyPublished)?;
             if !matches(
                 &named,
                 &self.expected.dev,
@@ -313,9 +322,38 @@ pub fn apply_structural_change(
         before,
         destination,
         directory,
+        skill_publication: false,
         restore,
         cancelled: Arc::clone(cancellation.as_ref()),
     })
+}
+
+#[napi]
+pub fn publish_skill_directory(
+    parent: StructuralParent,
+    stage: String,
+    expected: StructuralObject,
+    target: String,
+    cancellation: External<Cancellation>,
+) -> Result<AsyncTask<StructuralTask>> {
+    if !valid_skill_publication(&stage, &target) {
+        return Err(native_error(NativeFailure::Unsupported));
+    }
+    Ok(AsyncTask::new(StructuralTask {
+        destination: Some(StructuralTarget {
+            parent: parent.clone(),
+            name: target,
+            case_only: false,
+        }),
+        from: parent,
+        source: stage,
+        expected,
+        before: None,
+        directory: true,
+        skill_publication: true,
+        restore: None,
+        cancelled: Arc::clone(cancellation.as_ref()),
+    }))
 }
 
 pub struct DirectoryTask {

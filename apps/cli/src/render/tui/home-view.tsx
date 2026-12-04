@@ -1,6 +1,7 @@
 import { Box, type DOMElement } from 'ink';
 import { Text } from './text.js';
 import { useLayoutEffect, useRef, type ReactElement, type RefObject } from 'react';
+import { isSlashCommandLine } from '../../commands/slash-line.js';
 
 import type { HomeStatusFacts } from '../../home/home-status-facts.js';
 import type { HomeSnapshot } from '../../home/home-store.js';
@@ -659,7 +660,7 @@ function HomeViewBody(props: Readonly<HomeViewProps>): ReactElement {
     counts: canContinue ? workCounts(snapshot) : NOTHING_TO_COUNT,
     runCanBeShown: hostedRunCanBeShown(props.hostedRun),
     // dispatch trims, so a line with blanks before its slash is a command too
-    slashDraft: editor.text.trimStart().startsWith('/'),
+    slashDraft: isSlashCommandLine(editor.text),
   };
   const offset = props.slideOffset;
   if (offset === undefined || props.alternateScreen !== true || !canContinue)

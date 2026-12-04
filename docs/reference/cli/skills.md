@@ -214,19 +214,45 @@ Across one scan or activation, share a cap of 64 include targets and 4 MiB of in
 
 ## 11. `/skills`: the person's side
 
-`/skills` is one static command, in the Home and in chats, with **no alias**; **skill names never enter the palette** (a dynamic list would break the static, frozen registry). It opens a popup ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)) whose list is read in the popup's own work, never on a render path: **Skills** (name, project or global, one-line description, status) and **Rules** (manual-only, and the scoped ones with their `paths`, read-only). `←/→` switches the list.
+`/skills` opens **Skills**, **Rules** and **Import**. `←/→` switches tabs. Skills
+shows the project or global source, description and status. Rules shows the matching
+paths and whether a rule is active. [ADR-0190](../../decisions/0190-skills-use-the-slash-picker-and-reviewed-imports.md)
+also adds skill suggestions to the `/` picker.
 
 | Key | Does |
 |---|---|
 | `↑/↓` | select |
-| `Enter` | the detail: the full description, the path, a short hash, the script files it contains and, for a changed skill, the diff since approval |
-| `[u]` | **chat only**: open the skill now (adds it to the active set), or start a manual-only rule |
+| `Enter` | In chat, use a ready skill or review one that needs approval. On the Home, inspect the source. In Import, review the selected copy. |
+| `[v]` | Show details when the skill's primary action is use or review. |
+| `[u]` | In chat, use a skill from its details or start an available rule. |
 | `[a]` | **chat only, approve**: the same letter and intent as `[a]` approve in `/context`; approve a project skill or rule, or explicitly approve the current global manifest for headless use (re-offers a source skipped at the sheet); a user-started popup step answered by the `Ctrl+Y` chord on an acknowledged frame, which writes an `approved` entry with `how: "trust_command"` ([instruction-files.md](instruction-files.md) §6); `Esc` and `Ctrl+C` never approve. `[t]` is withdraw in `/context` only and does nothing here |
 | `[d]` | **chat only**: deactivate an active skill or rule |
 | `[c]` | copy the text |
 | `Esc` | close |
 
-On the **Home** the popup is read-only (it lists and details; approval happens in a chat's sheet, so `[u]`, `[d]` and `[a]` are absent). In a **chat**, `/skills <name> [args]` typed in the input does the same as `[u]` and sends `args`, if any, as the message, with **no fixed host line** in front of them (the model sees the arguments alone, and the skill through the active section; ADR-0152 §12, unit plan OD-U5-9). The registry needs a **rest-of-line positional** for it (today's `positional` is a single token; whichever of units 4 and 5 lands first adds the field, which by the build order is unit 4's `/remember`, and the other reuses it; the name is fixed by the design review; [commands.md](commands.md#registry-gap-a-rest-of-line-argument)). **It behaves like an `@` mention to the person (a chip while pending, the nonce-fenced frame) but not to the store**: an `@` file frame is part of the persisted message today, and a skill body must never be (S6). The message therefore stores its **display text** (`/skills deploy staging`) and its `args`, and the body arrives through the active set; expanding the body into the pending user message each request was considered and rejected (a second projection site with its own compaction and cache behaviour for no gain).
+Select a skill in the `/` picker to put `/skill-name ` in the editor. Add a
+request and submit it, or submit the name to activate the skill for the next
+prompt. On the Home, submission opens a chat and follows its approval flow.
+Built-in commands reserve their names on every surface. If a skill shares a
+name with one, invoke it with `/skills <name> [request]`.
+
+A request uses one turn. The transcript stores the invocation and the request.
+The model receives the request as user text and the skill through active context.
+Use the existing consent flow to approve the current content.
+
+### Import a skill
+
+The **Import** tab looks for skill folders in `.claude/skills` and `.opencode/skills`
+along the current project chain. Select a candidate to review the original path,
+destination and files. Read the review, press `Enter`, then confirm with `Ctrl+Y`.
+The original stays in place. The copy goes to `.agents/skills` at the same project
+scope and appears in **Skills** after publication. Open it separately to use it.
+
+If the destination already holds that name, the existing copy keeps precedence.
+Import refuses unsupported entries or a changed folder and verifies the reviewed
+contents before publishing the complete copy. The scope is one folder at a time,
+up to 80 entries, eight path segments and 4 MiB of file data. `.relavium/skills`
+is outside discovery because `.relavium` is reserved for Relavium's private state.
 
 **The reasons a skill, rule or include is not in use** are a closed set, shown in these words and never said to the model beyond the fixed unavailable text:
 

@@ -59,6 +59,7 @@ import {
   type ReseatTarget,
 } from '../../commands/chat.js';
 import { unavailableNotice } from '../../commands/repl-commands.js';
+import { isSlashCommandLine } from '../../commands/slash-line.js';
 import { EXIT_CODES } from '../../process/exit-codes.js';
 import { detectOutputMode, isCiEnv } from '../../process/output-mode.js';
 import { resolveRenderMode } from '../render-mode.js';
@@ -233,6 +234,7 @@ import { buildPaletteEntries } from './palette-entries.js';
 import {
   foldPaletteKey,
   openPalette,
+  pathPastedInPalette,
   shouldOpenPalette,
   type OpenPalette,
   type PaletteList,
@@ -2547,7 +2549,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const submitted =
       admit !== undefined
         ? props.onSubmit(message, display, source, admit)
-        : source === undefined || message.trim() === '' || message.trimStart().startsWith('/')
+        : source === undefined || message.trim() === '' || isSlashCommandLine(message)
           ? props.onSubmit(message, display)
           : props.onSubmit(message, display, source);
     return submitted
@@ -2653,14 +2655,22 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       return;
     }
     if (snap.queueControls !== undefined) return;
+    const path = pathPastedInPalette(paletteRef.current, pasted);
+    const overlayPaste = pasteFlagsFrom(liveOverlays());
     const editable = pasteIsEditable({
       running: snap.state.status === 'running',
       shellBusy: shellBusyRef.current,
       submitBusy: submitBusyRef.current,
-      ...pasteFlagsFrom(liveOverlays()),
+      ...overlayPaste,
+      paletteOpen: path === undefined && overlayPaste.paletteOpen,
     });
     if (!editable) return;
     if (ineligible) noteEvidenceIneligible.current = true;
+    if (path !== undefined) {
+      applyPalette(undefined);
+      applyEditor(() => editorFromText(path));
+      return;
+    }
     applyEditor((cur) => insertAtCursor(cur, pasted));
   });
 
@@ -3012,6 +3022,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const paletteNow = paletteRef.current;
     if (paletteNow !== undefined) {
       const step = foldPaletteKey(char, key, paletteNow);
+      if (step.kind === 'draft') {
+        applyPalette(undefined);
+        applyEditor(() => editorFromText(step.text));
+        return;
+      }
       if (step.kind === 'close') {
         if (key.escape === true) props.store.noteQueueOverlayEscape();
         applyPalette(undefined);
@@ -3053,11 +3068,15 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       // The list opens ABOVE the prompt, so its first row is the one beside it and it is drawn bottom-up (ADR-0145 §7.1).
       applyPalette(
         openPalette(
-          buildPaletteEntries('standalone-chat', {
-            hasSession: true,
-            hasKey: true,
-            turnRunning: isRunning,
-          }),
+          buildPaletteEntries(
+            'standalone-chat',
+            {
+              hasSession: true,
+              hasKey: true,
+              turnRunning: isRunning,
+            },
+            props.reports?.skills?.peek?.(),
+          ),
           'up',
         ),
       );
@@ -3205,7 +3224,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         if (
           props.store.getSnapshot().state.sessionTurnCap !== undefined &&
           parsed === undefined &&
-          !trimmed.startsWith('/')
+          !isSlashCommandLine(trimmed)
         )
           return;
         submitGenRef.current += 1; // the buffer is cleared → a pending mention read / shell run must not re-inject
@@ -3224,7 +3243,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
                 item.kind === 'file' ? [mentionMarker(item.path)] : [],
               ),
             };
-        if (trimmed.startsWith('/') || attachmentsRef.current.length === 0) {
+        if (isSlashCommandLine(trimmed) || attachmentsRef.current.length === 0) {
           // a slash command, or a plain message with no attachments — the simple path (message === display)
           historyRef.current = recordHistory(historyRef.current, action.line);
           applyEditor(() => emptyEditor());

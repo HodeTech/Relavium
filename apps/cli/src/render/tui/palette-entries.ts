@@ -1,12 +1,16 @@
 import {
   availabilityOf,
   commandsOf,
+  isBuiltInSlashName,
   placementOf,
   type AvailabilityContext,
   type CommandGroup,
   type PaletteSurface,
   type ReplCommand,
 } from '../../commands/repl-commands.js';
+import { visibleSkill } from '../../popups/skills-port.js';
+import type { SkillsInventory } from '../../skills/inventory.js';
+import { instructionDisplayText } from './instruction-consent-card.js';
 
 /**
  * The rows of the `/` palette, built from the command registry ([ADR-0145](../../../../docs/decisions/0145-the-cli-has-one-surface-language.md)
@@ -20,7 +24,8 @@ export interface PaletteEntry {
   readonly command: ReplCommand;
   /** The surface's own words for the command (`/exit` says where it goes). */
   readonly description: string;
-  readonly group: CommandGroup;
+  readonly group: CommandGroup | 'skills';
+  readonly skill?: string;
   /** The first row of a group (and of the list): the view puts a blank row before it when the rows allow. */
   readonly groupStart: boolean;
   /** `false` ⇒ shown dim, with {@link reason}, skipped by the arrow keys and answered with the reason on `Enter`. */
@@ -32,6 +37,10 @@ export interface PaletteEntry {
 /** What a host knows when it builds the rows: everything but the surface, which is the other argument. An unknown field reads as enabled. */
 export type PaletteContext = Readonly<Partial<AvailabilityContext>>;
 
+export function paletteEntryName(entry: PaletteEntry): string {
+  return entry.skill ?? entry.command.name;
+}
+
 /**
  * The palette's rows for a surface, in the registry's declared order: its groups in order, each by rank. With no provider key the Home's
  * `/providers` is the FIRST row of the whole list, before its group, because connecting a provider is the Home's primary action then.
@@ -40,6 +49,7 @@ export type PaletteContext = Readonly<Partial<AvailabilityContext>>;
 export function buildPaletteEntries(
   surface: PaletteSurface,
   ctx: PaletteContext,
+  inventory?: SkillsInventory,
 ): readonly PaletteEntry[] {
   const context = { ...ctx, surface };
   const built = commandsOf(surface).flatMap((command) => {
@@ -64,9 +74,30 @@ export function buildPaletteEntries(
     lead > 0
       ? [...built.slice(lead, lead + 1), ...built.slice(0, lead), ...built.slice(lead + 1)]
       : built;
-  return ordered.map((entry, index) => ({
+  const command = ordered.find((entry) => entry.command.name === 'skills')?.command;
+  const skills =
+    command === undefined
+      ? []
+      : (inventory?.skills ?? []).flatMap((entry) => {
+          if (!visibleSkill(entry) || !('manifest' in entry)) return [];
+          const name = isBuiltInSlashName(entry.name) ? `skills ${entry.name}` : entry.name;
+          const review = entry.status === 'not_approved' ? ' · review on use' : '';
+          return [
+            {
+              command,
+              skill: name,
+              description: `Skill · ${entry.scope}${review} · ${instructionDisplayText(entry.header.description)}`,
+              group: 'skills' as const,
+              enabled: true,
+            },
+          ];
+        });
+  const end = ordered.findIndex(({ group }) => group === 'end');
+  const split = end < 0 ? ordered.length : end;
+  const entries = [...ordered.slice(0, split), ...skills, ...ordered.slice(split)];
+  return entries.map((entry, index) => ({
     ...entry,
-    groupStart: index === 0 || ordered[index - 1]?.group !== entry.group,
+    groupStart: index === 0 || entries[index - 1]?.group !== entry.group,
   }));
 }
 
@@ -81,7 +112,7 @@ const LAST_IN_TIER: ReadonlySet<string> = new Set(['clear', 'cancel', 'compact',
  * 1 the name starts with it, 2 the name holds it, 3 the shown description holds it.
  */
 function matchTier(entry: PaletteEntry, q: string): number | undefined {
-  const name = entry.command.name.toLowerCase();
+  const name = paletteEntryName(entry).toLowerCase();
   if (name === q) return 0;
   if (name.startsWith(q)) return 1;
   if (name.includes(q)) return 2;
@@ -91,7 +122,7 @@ function matchTier(entry: PaletteEntry, q: string): number | undefined {
 
 /** Whether the name an entry carries is exactly what was typed (case-insensitively, whitespace around it ignored). */
 function isExactNameMatch(entry: PaletteEntry, query: string): boolean {
-  return entry.command.name.toLowerCase() === query.trim().toLowerCase();
+  return paletteEntryName(entry).toLowerCase() === query.trim().toLowerCase();
 }
 
 /**
@@ -151,7 +182,7 @@ export function bestMatchIndex(rows: readonly PaletteEntry[], query: string): nu
   if (rows.length === 0) return 0;
   const typed = query.trim().toLowerCase();
   const startsName = (entry: PaletteEntry): boolean =>
-    entry.command.name.toLowerCase().startsWith(typed);
+    paletteEntryName(entry).toLowerCase().startsWith(typed);
   const mayHighlight = (entry: PaletteEntry): boolean =>
     !NEEDS_ITS_NAME.has(entry.command.name) || startsName(entry);
   const safe = rows.findIndex((entry) => entry.enabled && !NEEDS_ITS_NAME.has(entry.command.name));
