@@ -2024,6 +2024,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
           native,
           signal,
         );
+        let reportedFailure: unknown;
         try {
           await attachment.withAttachment(async (owned) => {
             const checkout = join(mount, 'checkout');
@@ -2688,10 +2689,21 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                 boot: randomUUID(),
                 phase: 'owned',
               };
+            } catch (cause) {
+              reportedFailure = cause;
+              console.error(
+                'Managed checkout fixture failed before closing the command host.',
+                cause,
+              );
+              throw cause;
             } finally {
               await confinement.close();
             }
           });
+        } catch (cause) {
+          if (cause !== reportedFailure)
+            console.error('Managed checkout fixture could not close the command host.', cause);
+          throw cause;
         } finally {
           await attachment.close();
         }

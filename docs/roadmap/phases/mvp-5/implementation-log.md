@@ -3645,6 +3645,24 @@ as the same root-owned file. A standalone `stat` still requires its own
 identifier. The local Apple-signed pair reported `com.apple.readlink`.
 [Hosted refusal](https://github.com/HodeTech/Relavium/actions/runs/47314059787)
 
+On `9971805f`, three local mounted checkout runs passed on ARM64 build
+`26A434` with signed Node 22.23.1. The no-output warm controls added
+15.99, 16.42, and 16.02 ms at p95. The same tree passed the checkout fixture
+with signed Node 24.22.3 at 15.88 ms p95. Both versions passed direct-output
+and file parity and correlated the retired view with the timed-out workload.
+The final source security sitting found no actionable issue in the opt-in
+and paired signature changes.
+
+Hosted build `25G332` reported `com.apple.stat` and passed the signature
+stage on `9971805f`. That run then held the mount because command-view release
+was unconfirmed. The next advisory run reports the first checkout error before
+the teardown error and publishes the checkout log as soon as the step finishes.
+[Hosted checkout run](https://github.com/HodeTech/Relavium/actions/runs/47315904881)
+
+The full CLI rerun passed 31,933 tests. The acceptance-tool suite passed all
+1,194 tests after the permanently collected usage cohort was pinned to the
+597 cases Vitest now collects.
+
 ### MVP-5 close-out checks
 
 | Area | Evidence and remaining checks |
