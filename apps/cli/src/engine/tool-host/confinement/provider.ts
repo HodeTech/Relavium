@@ -1302,7 +1302,30 @@ interface Qualification {
 
 // Production activation requires evidence for the host and wrapper combination.
 // Integration fixtures can exercise the candidate through an internal constructor parameter.
-const qualifications: readonly Qualification[] = [];
+const qualifications: readonly Qualification[] = [
+  // ADR-0184 admits only the signed in-process Node profiles listed here.
+  {
+    mechanism: 'seatbelt',
+    arch: 'arm64',
+    kernel: '25.6.0',
+    version: '25G332',
+    nodeVersion: '24.22.3',
+  },
+  {
+    mechanism: 'seatbelt',
+    arch: 'arm64',
+    kernel: '27.0.0',
+    version: '26A434',
+    nodeVersion: '22.23.1',
+  },
+  {
+    mechanism: 'seatbelt',
+    arch: 'arm64',
+    kernel: '27.0.0',
+    version: '26A434',
+    nodeVersion: '24.22.3',
+  },
+];
 
 export function createSessionConfinement(
   options: {
