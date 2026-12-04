@@ -1928,9 +1928,9 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       expect(c.getSnapshot().palette?.state).toEqual({ query: 'ex', index: 0 }); // the best match is the row beside the prompt
       // A chat's list is drawn above the prompt, bottom-up: ↑ is the NEXT entry, ↓ the previous one (ADR-0145 §7.1).
       c.handleKey('', UP);
-      expect(c.getSnapshot().palette?.state).toEqual({ query: 'ex', index: 1 });
+      expect(c.getSnapshot().palette?.state).toEqual({ query: 'ex', index: 1, navigated: true });
       c.handleKey('', DOWN);
-      expect(c.getSnapshot().palette?.state).toEqual({ query: 'ex', index: 0 });
+      expect(c.getSnapshot().palette?.state).toEqual({ query: 'ex', index: 0, navigated: true });
       c.handleKey('', ENTER); // select → submit /export through the chat dispatch
       await flush();
       expect(made.lines).toEqual(['hi', '/export']);

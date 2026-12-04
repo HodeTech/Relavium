@@ -215,14 +215,18 @@ describe('Skills popup on the real host', () => {
     const before = openPalette(buildPaletteEntries('home', {}), 'down');
     const typed = foldPaletteKey('operator', {}, before);
     if (typed.kind !== 'state') throw new Error('Expected the picker to keep the query.');
-    const refreshed = refreshPaletteEntries(
-      typed.palette,
-      buildPaletteEntries('home', {}, inventory()),
-    );
+    expect(typed.palette.list.rows[typed.palette.state.index]?.command.name).toBe('settings');
+    const entries = buildPaletteEntries('home', {}, inventory());
+    const refreshed = refreshPaletteEntries(typed.palette, entries);
     expect(foldPaletteKey('', { return: true }, refreshed)).toEqual({
       kind: 'draft',
       text: '/operator ',
     });
+    const chosen = foldPaletteKey('', { home: true }, typed.palette);
+    if (chosen.kind !== 'state') throw new Error('Expected a row to be selected.');
+    const retained = refreshPaletteEntries(chosen.palette, entries);
+    expect(retained.list.rows[retained.state.index]?.command.name).toBe('settings');
+    expect(retained.list.rows[retained.state.index]?.skill).toBeUndefined();
   });
 
   it('lets Home inspect without mutation and closes a chat popup after a successful use', async () => {
