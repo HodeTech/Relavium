@@ -225,6 +225,7 @@ flowchart TD
 | 0179 | [Managed macOS cleanup targets a retained disk object](0179-managed-macos-cleanup-targets-a-retained-disk-object.md) | Accepted | 2026-12-04 |
 | 0180 | [Managed macOS checkouts have a separate mount root](0180-managed-macos-checkouts-have-a-separate-mount-root.md) | Accepted | 2026-12-04 |
 | 0181 | [Managed macOS provisioning retains the checkout destination](0181-managed-macos-provisioning-retains-the-checkout-destination.md) | Accepted | 2026-12-04 |
+| 0182 | [Managed macOS commands bind launch and publication receipts](0182-managed-macos-commands-bind-launch-and-publication-receipts.md) | Accepted | 2026-12-04 |
 
 ## Creating a new ADR
 

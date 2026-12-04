@@ -120,3 +120,5 @@ in the TypeScript host.
   report a closed reason when a workspace is ineligible.
 
 > **Amended 2026-12-04.** [ADR-0180](0180-managed-macos-checkouts-have-a-separate-mount-root.md) verifies a separate checkout mount route under the project claim.
+
+> **Amended 2026-12-04.** [ADR-0182](0182-managed-macos-commands-bind-launch-and-publication-receipts.md) extends the private adapter to managed command launch and output evidence.

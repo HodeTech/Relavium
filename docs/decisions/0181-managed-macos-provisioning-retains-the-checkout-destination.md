@@ -83,3 +83,5 @@ under ADR-0175.
 - The native adapter owns a narrow subprocess and directory-promotion
   boundary for first enrollment. The host retains approval policy and
   release eligibility.
+
+> **Amended 2026-12-04.** [ADR-0182](0182-managed-macos-commands-bind-launch-and-publication-receipts.md) applies retained authority and recovery to invocation command views.
