@@ -173,6 +173,21 @@ describe('the list: one step, no rail', () => {
     expect(modes.map((row) => row.tag)).toEqual([undefined, 'startup', 'this chat', undefined]);
   });
 
+  it('shows the current confinement status only on the Auto row', () => {
+    const content = modeContent({
+      ...chat('ask', 'ask'),
+      confinement: { kind: 'unavailable', reason: 'qualification-pending' },
+    });
+    if (content.kind !== 'list') throw new Error('a list');
+    const source = content.rows.filter(({ effectDetails }) =>
+      effectDetails?.some((detail) => detail.includes('/doctor')),
+    );
+    expect(source.map(({ id }) => id)).toEqual(['auto']);
+    expect(source[0]?.effectDetails).toContain(
+      'Confinement is unavailable, confinement verification is pending on this platform. See /doctor.',
+    );
+  });
+
   it('the Home’s intro names the startup default, and no row says `this chat`', () => {
     const content = modeContent(home('plan'));
     if (content.kind !== 'list') throw new Error('a list');

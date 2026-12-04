@@ -28,6 +28,7 @@ import {
 } from '../chat/mode-effects.js';
 import { REVIEWER_EFFECT_CLAUSE, REVIEWER_RISK_ROW } from '../chat/reviewer-surfaces.js';
 import type { StartupDefaultSaveResult } from '../chat/mode-settings.js';
+import { confinementDetail, type ConfinementState } from '../engine/tool-host/confinement/state.js';
 import type { PopupContent, PopupListRow, PopupOrigin, PopupRowControl } from './frame-model.js';
 import type { PopupSpec } from './popup-reducer.js';
 import { fitNotice } from './popup-text.js';
@@ -75,6 +76,7 @@ export interface ModeListFacts {
   readonly autoAccepted?: boolean | undefined;
   /** The chat's reviewer is `on` (ADR-0158 section 12): `auto`'s effect gains a clause and its risks a row. Absent ⇒ off. */
   readonly reviewerOn?: boolean | undefined;
+  readonly confinement?: ConfinementState | undefined;
 }
 
 /** The mode a row stands for, or `undefined` for a row that is none (the intro). */
@@ -142,6 +144,9 @@ export function modeContent(facts: ModeListFacts): PopupContent {
               effectDetails: [
                 ...autoModeRisks(facts.autoAccepted === true),
                 ...(facts.reviewerOn === true ? [REVIEWER_RISK_ROW] : []),
+                ...(facts.confinement === undefined
+                  ? []
+                  : [`Confinement is ${confinementDetail(facts.confinement)}. See /doctor.`]),
               ],
             }
           : {}),

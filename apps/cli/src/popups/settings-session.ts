@@ -81,7 +81,10 @@ function openEffort(request: SettingsOpenRequest): PopupOpenResult {
  * startup default that could not be read is `undefined`: a chat then marks no row `startup` and offers `[s]` on every row, and the Home does not
  * open (its list IS the startup default).
  */
-function modeFacts(member: ModeSettingsPort): ModeListFacts | undefined {
+function modeFacts(
+  member: ModeSettingsPort,
+  permissions: SettingsPort['permissions'],
+): ModeListFacts | undefined {
   const startup = member.startup();
   if (member.scope === 'home')
     return startup === undefined
@@ -98,6 +101,7 @@ function modeFacts(member: ModeSettingsPort): ModeListFacts | undefined {
     undoAvailable: member.undoAvailable?.(),
     autoAccepted: member.autoRisks.accepted(),
     reviewerOn: member.reviewerOn?.(),
+    confinement: permissions?.confinement?.peek(),
   };
 }
 
@@ -195,7 +199,7 @@ function openMode(request: SettingsOpenRequest): PopupOpenResult {
 
   /** Open the list on the mode in force (a chat) or the saved startup default (the Home): the first open and a step back alike. */
   const present = (first = true): PopupOpenResult => {
-    const facts = modeFacts(member);
+    const facts = modeFacts(member, port.permissions);
     if (facts === undefined) {
       port.announce(MODE_NOT_COMPLETED);
       return MISSING;

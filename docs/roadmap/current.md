@@ -168,8 +168,13 @@ publication cut points. The [CLI enrollment and open commands](../reference/cli/
 use the mounted workspace. [ADR-0182](../decisions/0182-managed-macos-commands-bind-launch-and-publication-receipts.md)
 was accepted on 2026-12-04. The [local managed command evidence](phases/mvp-5/implementation-log.md#managed-macos-command-host-candidate)
 exercises ordinary Auto `node --test`, verified file publication and the command
-receipt reopened from SQLite. Automatic confinement awaits broader runtime
-coverage, interrupted-view recovery and exact-profile qualification.
+receipt reopened from SQLite. The maintainer accepted the separate limited
+macOS option in [ADR-0183](../decisions/0183-macos-command-qualification-requires-complete-workload-custody.md)
+on 2026-12-04. Its [local candidate](phases/mvp-5/implementation-log.md#limited-managed-macos-verification-candidate)
+ran an explicit in-process Node test, refused an ordinary subprocess and
+published a checked file. Activation requires interrupted-view recovery and
+exact-profile qualification. General automatic confinement also requires the
+broader runtime comparison.
 The [close-out checks](phases/mvp-5/implementation-log.md#mvp-5-close-out-checks)
 record local unit acceptance and the evidence still due before the phase PR.
 
