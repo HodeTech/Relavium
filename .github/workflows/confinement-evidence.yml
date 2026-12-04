@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/confinement-evidence.yml'
       - 'apps/cli/src/engine/tool-host/**'
+      - 'apps/cli/native/fs-metadata/src/macos_managed_*.rs'
       - 'apps/cli/src/chat/chat-mode*.ts'
       - 'packages/core/src/tools/**'
       - 'tools/confinement-spike/linux-workspace.mjs'
@@ -72,6 +73,20 @@ jobs:
       - name: Build the CLI and its dependencies
         id: build-cli
         run: pnpm exec turbo run build --filter=relavium...
+      - name: Verify managed image teardown on a disposable macOS runner
+        id: macos-managed-teardown
+        if: matrix.runner == 'macos-26' && steps.build-cli.outcome == 'success'
+        timeout-minutes: 4
+        shell: bash
+        env:
+          RELAVIUM_MACOS_PROJECT_VOLUME: '1'
+        run: |
+          pnpm --filter relavium exec vitest run \
+            src/engine/tool-host/confinement/macos-managed-project-lease.test.ts \
+            src/engine/tool-host/confinement/macos-managed-project-record.test.ts \
+            src/engine/tool-host/confinement/macos-project-volume.evidence.test.ts \
+            | tee "$RUNNER_TEMP/confinement-macos-managed-teardown.log"
+          grep -Fq '"retainedTeardownPassed":true' "$RUNNER_TEMP/confinement-macos-managed-teardown.log"
       - name: Exercise the provider and approval policy
         env:
           RELAVIUM_CONFINEMENT_EVIDENCE: '1'
@@ -223,6 +238,14 @@ jobs:
         with:
           name: confinement-workloads-${{ matrix.runner }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/confinement-macos-workloads.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload the managed image teardown observation
+        if: ${{ !cancelled() && (steps.macos-managed-teardown.outcome == 'success' || steps.macos-managed-teardown.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: confinement-managed-teardown-${{ matrix.runner }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/confinement-macos-managed-teardown.log
           if-no-files-found: error
           retention-days: 7
       - name: Upload the Linux workspace prototype report
