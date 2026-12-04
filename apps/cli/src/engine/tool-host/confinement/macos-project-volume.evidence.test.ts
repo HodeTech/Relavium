@@ -25,6 +25,8 @@ import { performance } from 'node:perf_hooks';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { ToolCommandStoppedError } from '@relavium/core';
+import type { ManagedCommandProgress } from '@relavium/shared';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -1957,7 +1959,17 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                       await writeFile(replacement, await readFile(target));
                       await rename(replacement, target);
                     }
-                    return fs.prepareManagedWrite(output, cancellation);
+                    const write = await fs.prepareManagedWrite(output, cancellation);
+                    if (output.path !== 'partial-second.txt') return write;
+                    return {
+                      ...write,
+                      async execute(...args: Parameters<typeof write.execute>) {
+                        await writeFile(join(checkout, output.path), 'operator output\n', {
+                          flag: 'wx',
+                        });
+                        return write.execute(...args);
+                      },
+                    };
                   },
                 }),
                 nativeProcesses: native,
@@ -1970,6 +1982,8 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                 mechanism: 'seatbelt',
               });
               let preparationFailure: unknown;
+              let readonlyScratch: string | undefined;
+              let createReadonlyScratch = false;
               const processHost = createNodeProcessCapability({
                 workspaceDir: checkout,
                 confinement: {
@@ -1978,8 +1992,24 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                     try {
                       const launch = await confinement.wrap(...arguments_);
                       const publish = launch.publish;
+                      const cleanup = launch.cleanup;
                       return {
                         ...launch,
+                        ...(cleanup === undefined
+                          ? {}
+                          : {
+                              async cleanup() {
+                                if (createReadonlyScratch) {
+                                  const scratch = launch.env['TMPDIR'];
+                                  if (scratch === undefined) throw new Error('Expected scratch.');
+                                  readonlyScratch = join(scratch, 'readonly-fixture');
+                                  await mkdir(readonlyScratch);
+                                  await writeFile(join(readonlyScratch, 'ordinary.txt'), 'fixture');
+                                  await chmod(readonlyScratch, 0o555);
+                                }
+                                await cleanup();
+                              },
+                            }),
                         ...(publish === undefined
                           ? {}
                           : {
@@ -2059,9 +2089,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               if (stale === undefined) throw new Error('Expected a stale output fixture.');
               replaceBeforeWriting = true;
               try {
-                await expect(stale.dispatch(signal, { kind: 'require' })).rejects.toThrow(
-                  'workspace changes could not be confirmed',
-                );
+                await expect(stale.dispatch(signal, { kind: 'require' })).rejects.toMatchObject({
+                  code: 'unverified',
+                });
               } finally {
                 replaceBeforeWriting = false;
               }
@@ -2078,9 +2108,9 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                   signal,
                 );
                 if (restrictedMode === undefined) throw new Error('Expected a file mode fixture.');
-                await expect(restrictedMode.dispatch(signal, { kind: 'require' })).rejects.toThrow(
-                  'workspace changes could not be confirmed',
-                );
+                await expect(
+                  restrictedMode.dispatch(signal, { kind: 'require' }),
+                ).rejects.toMatchObject({ code: 'unverified' });
                 await expect(lstat(join(checkout, 'mode-result.txt'))).rejects.toMatchObject({
                   code: 'ENOENT',
                 });
@@ -2100,7 +2130,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                 if (unwritableParent === undefined) throw new Error('Expected a parent fixture.');
                 await expect(
                   unwritableParent.dispatch(signal, { kind: 'require' }),
-                ).rejects.toThrow('workspace changes could not be confirmed');
+                ).rejects.toMatchObject({ code: 'unverified' });
                 await expect(lstat(join(checkout, 'a-output.txt'))).rejects.toMatchObject({
                   code: 'ENOENT',
                 });
@@ -2110,6 +2140,44 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
               } finally {
                 await chmod(join(checkout, 'example'), 0o755);
               }
+              const partial = await processHost.prepareCommand?.(
+                '/usr/bin/awk',
+                [
+                  '{ print $0; print "first write" > "partial-first.txt"; print "second write" > "partial-second.txt" }',
+                  'example.txt',
+                ],
+                {},
+                { timeoutMs: 5_000 },
+                signal,
+              );
+              if (partial === undefined) throw new Error('Expected a partial publication fixture.');
+              const progress: ManagedCommandProgress[] = [];
+              const partialResult = await partial
+                .dispatch(signal, {
+                  kind: 'require',
+                  recordManagedProgress: (receipt) => {
+                    progress.push(receipt);
+                    return Promise.resolve();
+                  },
+                })
+                .catch((cause: unknown) => cause);
+              if (!(partialResult instanceof ToolCommandStoppedError))
+                throw new Error('Expected a managed command with an unconfirmed write.');
+              expect(partialResult.code).toBe('unverified');
+              expect(partialResult.output).toContain('verified contents\n');
+              expect(progress.at(-1)).toEqual({
+                exitCode: 0,
+                confirmedWrites: 1,
+                pendingWrite: true,
+                publication: 'refused',
+                cleanup: 'released',
+              });
+              expect(await readFile(join(checkout, 'partial-first.txt'), 'utf8')).toBe(
+                'first write\n',
+              );
+              expect(await readFile(join(checkout, 'partial-second.txt'), 'utf8')).toBe(
+                'operator output\n',
+              );
               const control = await processHost.prepareCommand?.(
                 '/usr/bin/true',
                 [],
@@ -2120,9 +2188,13 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_MACOS_PROJECT_V
                 signal,
               );
               if (control === undefined) throw new Error('Expected a managed no-output command.');
+              createReadonlyScratch = true;
               expect(await control.dispatch(signal, { kind: 'require' })).toMatchObject({
                 exitCode: 0,
               });
+              createReadonlyScratch = false;
+              if (readonlyScratch === undefined) throw new Error('Expected read-only fixture.');
+              await expect(lstat(readonlyScratch)).rejects.toMatchObject({ code: 'ENOENT' });
               const warm: number[] = [];
               for (let index = 0; index < 12; index++) {
                 const plainStart = performance.now();

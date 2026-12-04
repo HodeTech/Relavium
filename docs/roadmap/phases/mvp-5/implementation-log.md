@@ -3535,6 +3535,15 @@ Apple system executable until the command has finished. Twelve paired warm
 exercises launches without publication. Ordinary C1 eligibility,
 interrupted-view recovery and platform qualification remain open.
 
+An operator write between two checked publications left the first file
+confirmed and the later write uncertain. The CLI preserved the command's output,
+and the session effect record separately preserved exit status, confirmed-write
+count, possible subsequent write and cleanup status. The SQLite fixture checks
+that this metadata survives an ambiguous settlement and stores no session
+command output in the effect row. In a separate packaged CLI terminal exercise,
+`SIGTERM` during provider setup returned 143, restored the original mount
+directory and recorded `detached`.
+
 ### MVP-5 close-out checks
 
 | Area | Evidence and remaining checks |

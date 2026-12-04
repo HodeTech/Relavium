@@ -188,6 +188,16 @@ function sessionEffectNotice(
       else if (record.reason === 'turn_incomplete')
         reason = 'landed in a turn that did not complete';
       else reason = 'may belong to a turn that did not complete; durable attribution unavailable';
+      if (record.managedCommand !== undefined) {
+        const { exitCode, confirmedWrites, pendingWrite, cleanup } = record.managedCommand;
+        reason = [
+          reason,
+          `exit code ${String(exitCode)}`,
+          `${String(confirmedWrites)} file writes confirmed`,
+          ...(pendingWrite ? ['one later write needs verification'] : []),
+          ...(cleanup === 'released' ? [] : ['cleanup needs verification']),
+        ].join(', ');
+      }
       return `${sanitize(record.toolId)} (${reason})`;
     })
     .join(', ');

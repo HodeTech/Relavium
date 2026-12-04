@@ -107,19 +107,28 @@ export interface ConfinedLaunch extends Launch {
   readonly runtimeFds?: readonly number[];
   readonly verifiesRuntimeBeforeExec?: boolean;
   /** Joined by the command host before the final synchronous spawn checks. */
-  readonly verifyInputsBeforeSpawn?: (signal: AbortSignalLike | undefined) => Promise<void>;
+  readonly verifyInputsBeforeSpawn?: (
+    signal: AbortSignalLike | undefined,
+    deadline?: number,
+  ) => Promise<void>;
+  readonly finishExecution?: () => void;
   readonly recheck?: () => void;
   readonly publish?: (
     signal: AbortSignalLike | undefined,
     output: 'publish' | 'require-empty',
     deadline: number,
+    recordWrite?: (confirmed: number, pending: boolean) => Promise<void>,
   ) => Promise<void>;
   readonly cleanup?: () => Promise<void>;
 }
 
 export interface SessionConfinement extends ConfinementAvailability {
   readonly typedGitRead?: 'separate';
-  readonly wrap: (command: Launch, signal?: AbortSignalLike) => Promise<ConfinedLaunch>;
+  readonly wrap: (
+    command: Launch,
+    signal?: AbortSignalLike,
+    deadline?: number,
+  ) => Promise<ConfinedLaunch>;
   readonly startFailed: () => void;
   readonly outcomeUnverified?: () => void;
   readonly close: () => Promise<void>;
@@ -250,7 +259,7 @@ function seatbeltSuffixPattern(suffix: string): string {
 
 const OPERATOR_CREDENTIAL_PATTERN = OPERATOR_CREDENTIAL_PATHS.map(seatbeltSuffixPattern).join('|');
 
-const managedSystemCommands = new Set(['/usr/bin/true', '/usr/bin/awk', '/bin/bash', '/bin/sh']);
+const managedSystemCommands = new Set(['/usr/bin/true', '/usr/bin/awk', '/bin/bash']);
 const managedShell = '/bin/bash';
 const managedStat = '/usr/bin/stat';
 const managedProtectedOutputs = ['node_modules', '.cache', '.npm', '.pnpm-store', '.venv', '.tox'];
@@ -1255,6 +1264,7 @@ export function createSessionConfinement(
     blocked: readonly string[],
     instructionSuffixes: readonly string[],
     signal?: AbortSignalLike,
+    deadline = performance.now() + 3_000,
   ): Promise<ConfinedLaunch> {
     const refuse = (cause?: unknown) =>
       new ConfinementToolchainUnavailableError('The managed macOS command could not be verified.', {
@@ -1347,10 +1357,16 @@ export function createSessionConfinement(
       const { view } = managedView;
       const relativeCwd = relative(workspace.root, command.cwd);
       const cwd = join(view.path, relativeCwd);
-      const receipt = await view.prepareLaunch(relativeCwd, command.executable);
+      const receipt = await view.prepareLaunch(relativeCwd, command.executable, deadline);
       const profileNames = blocked.map((_, index) => `PROTECTED_${index}`);
       const protectedRules = profileNames.map((name) => `(subpath (param "${name}"))`).join(' ');
       let reuse = false;
+      let launchHeld = true;
+      const releaseLaunch = () => {
+        if (!launchHeld) return;
+        view.releaseLaunch();
+        launchHeld = false;
+      };
       return {
         mechanism: 'seatbelt',
         seatbeltReceiptBeforeExec: true,
@@ -1389,23 +1405,24 @@ export function createSessionConfinement(
           command.executable,
           ...command.args,
         ],
-        verifyInputsBeforeSpawn: async () => view.verify(),
-        recheck() {
-          recheck();
-          if (!view.recheckLaunch()) throw refuse();
+        async verifyInputsBeforeSpawn(current, boundary = deadline) {
+          await view.verify();
+          if (current?.aborted === true || !(await view.recheckLaunch(boundary))) throw refuse();
         },
-        publish: async (current, output, deadline) => {
+        recheck,
+        finishExecution: releaseLaunch,
+        publish: async (current, output, deadline, recordWrite) => {
           recheck();
           if (command.executable === '/usr/bin/true') {
             await view.verify();
             reuse = true;
           } else {
-            reuse = !(await view.publish(output === 'publish', deadline, current));
+            reuse = !(await view.publish(output === 'publish', deadline, current, recordWrite));
           }
         },
         cleanup: async () => {
           try {
-            view.releaseLaunch();
+            releaseLaunch();
             if (reuse)
               reuse = await view.clearScratch().then(
                 () => true,
@@ -1773,11 +1790,13 @@ export function createSessionConfinement(
           PROTECTED_ROOTS,
           INSTRUCTION_SUFFIXES,
           AbortSignal.timeout(Math.max(1, Math.ceil(deadline - performance.now()))),
+          deadline,
         );
         try {
-          await launch.verifyInputsBeforeSpawn?.(undefined);
+          await launch.verifyInputsBeforeSpawn?.(undefined, deadline);
           const checked = await run(work, launch.executable, launch.args, launch);
           if (!checked.verified || checked.code !== 0) return unavailable('start-failed');
+          launch.finishExecution?.();
           await launch.publish?.(undefined, 'require-empty', deadline);
         } finally {
           await launch.cleanup?.();
@@ -1896,7 +1915,7 @@ export function createSessionConfinement(
     },
     /* Cached reads never start a subprocess. */
     peek,
-    wrap: async (command, signal) => {
+    wrap: async (command, signal, deadline) => {
       if (closed || peek()?.kind !== 'active' || workspace === undefined || backend === undefined)
         throw new Error('Confinement is unavailable.');
       let launch: ConfinedLaunch;
@@ -1930,6 +1949,7 @@ export function createSessionConfinement(
             paths,
             suffixes,
             signal,
+            deadline,
           );
           if (closed || peek()?.kind !== 'active') {
             await prepared.cleanup?.();

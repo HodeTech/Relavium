@@ -3,6 +3,7 @@ import type { BigIntStats } from 'node:fs';
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { ToolCommandStoppedError, ToolPreparationError } from '@relavium/core';
 import type {
@@ -11,7 +12,11 @@ import type {
   ProcessCapability,
   ProcessResult,
 } from '@relavium/core';
-import { isForbiddenDeclaredEnvKey, type AbortSignalLike } from '@relavium/shared';
+import {
+  isForbiddenDeclaredEnvKey,
+  type AbortSignalLike,
+  type ManagedCommandProgress,
+} from '@relavium/shared';
 
 import { findOnPath } from '../find-on-path.js';
 import { commandOperands } from '../../chat/command-classifier.js';
@@ -365,6 +370,7 @@ export function createNodeProcessCapability(
                 canonicalExecutable: executable,
                 confinement,
                 reportToolchainRefusal: disposition.offerToolchainRelease !== undefined,
+                recordManagedProgress: disposition.recordManagedProgress,
               });
             } catch (cause) {
               if (
@@ -536,6 +542,9 @@ interface RunChildOptions {
   readonly signal: AbortSignalLike | undefined;
   readonly nativeProcesses: NativeProcessController;
   readonly reportToolchainRefusal?: boolean;
+  readonly recordManagedProgress?:
+    | ((progress: ManagedCommandProgress) => Promise<void>)
+    | undefined;
   /** A verified refusal occurred before the confined command could start. */
   readonly toolchainRelease?: boolean;
   /**
@@ -568,6 +577,101 @@ interface CapturedProcessResult {
   readonly stdoutComplete: boolean;
   readonly stdoutTail?: string;
   readonly stderrTail?: string;
+}
+
+async function settleManagedCommand(
+  captured: Promise<CapturedProcessResult>,
+  launch: ConfinedLaunch,
+  opts: RunChildOptions,
+  deadline: number,
+  groupIsAbsent: (() => boolean) | undefined,
+): Promise<CapturedProcessResult> {
+  let capture: CapturedProcessResult | undefined;
+  let progress: ManagedCommandProgress | undefined;
+  let reportFailed = false;
+  let launchRetired = false;
+  let failure: { readonly cause: unknown } | undefined;
+  const record = async (value: ManagedCommandProgress): Promise<void> => {
+    progress = value;
+    try {
+      await opts.recordManagedProgress?.(value);
+    } catch (cause) {
+      reportFailed = true;
+      throw cause;
+    }
+  };
+  try {
+    capture = await captured.catch((cause: unknown) => {
+      failure = { cause };
+      return undefined;
+    });
+    const observationDeadline = Math.min(deadline, performance.now() + 150);
+    while (!(launchRetired = groupIsAbsent?.() === true) && performance.now() < observationDeadline)
+      await delay(10);
+    if (capture !== undefined)
+      await record({
+        exitCode: capture.result.exitCode,
+        confirmedWrites: 0,
+        pendingWrite: false,
+        publication: 'pending',
+        cleanup: 'pending',
+      });
+    if (!launchRetired) throw new Error('The managed command process group is unconfirmed.');
+    launch.finishExecution?.();
+    if (capture === undefined) {
+      if (failure?.cause instanceof Error) throw failure.cause;
+      throw new Error('The managed command result is unavailable.', { cause: failure?.cause });
+    }
+    const publish = launch.publish;
+    if (publish !== undefined) {
+      await runConfinementWork(deadline, opts.signal, (signal) =>
+        publish(
+          signal,
+          opts.readDeadline === undefined ? 'publish' : 'require-empty',
+          deadline,
+          (confirmedWrites, pendingWrite) =>
+            progress === undefined
+              ? Promise.reject(new Error('Managed command progress is unavailable.'))
+              : record({ ...progress, confirmedWrites, pendingWrite }),
+        ),
+      );
+    }
+  } catch (cause) {
+    failure = { cause };
+  }
+  let cleanupUnconfirmed = false;
+  try {
+    if (!launchRetired) throw new Error('The managed command process group is unconfirmed.');
+    await launch.cleanup?.();
+  } catch {
+    cleanupUnconfirmed = true;
+    opts.confinement?.outcomeUnverified?.();
+  }
+  if (capture === undefined) {
+    if (cleanupUnconfirmed)
+      throw commandStop(opts.modelCommand, 'unverified', CONFINEMENT_UNKNOWN_OUTCOME);
+    if (failure !== undefined) throw failure.cause;
+    throw commandStop(opts.modelCommand, 'unverified', CONFINEMENT_UNKNOWN_OUTCOME);
+  }
+  if (progress !== undefined) {
+    await record({
+      ...progress,
+      publication: failure === undefined ? 'complete' : 'refused',
+      cleanup: cleanupUnconfirmed ? 'unconfirmed' : 'released',
+    }).catch(() => undefined);
+  }
+  if (failure === undefined && !cleanupUnconfirmed && !reportFailed) return capture;
+  const { exitCode, stdout, stderr } = capture.result;
+  const observations = [
+    `Verified command exit code: ${String(exitCode)}.`,
+    ...(failure === undefined ? [] : ['Workspace changes could not all be confirmed.']),
+    ...(cleanupUnconfirmed ? ['Workspace cleanup is unconfirmed.'] : []),
+    ...(reportFailed ? ['The command progress record could not be confirmed.'] : []),
+    `Confirmed published files: ${String(progress?.confirmedWrites ?? 0)}.`,
+  ].join(' ');
+  throw new ProcessStoppedError(CONFINEMENT_UNKNOWN_OUTCOME, 'unverified', {
+    output: stoppedOutput(stdout, stderr, observations),
+  });
 }
 
 /** A fixed Git profile uses the same native owner, byte limits and cancellation as a governed process. */
@@ -671,7 +775,7 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
         const wrapped =
           deadline !== undefined
             ? await runConfinementWork(deadline, opts.signal, async (signal) => {
-                const pendingLaunch = await confinement.wrap(opts, signal);
+                const pendingLaunch = await confinement.wrap(opts, signal, deadline);
                 // Own the resource even if cancellation arrives as preparation returns.
                 preparedLaunch = pendingLaunch;
                 return pendingLaunch;
@@ -701,7 +805,10 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
       const verifyInputs = preparedLaunch?.verifyInputsBeforeSpawn;
       if (verifyInputs !== undefined) {
         if (deadline === undefined) await verifyInputs(opts.signal);
-        else await runConfinementWork(deadline, opts.signal, verifyInputs);
+        else
+          await runConfinementWork(deadline, opts.signal, (signal) =>
+            verifyInputs(signal, deadline),
+          );
         checkUnstarted();
         native.assertAdmitting();
         if (opts.confinement?.peek()?.kind !== 'active')
@@ -958,6 +1065,8 @@ async function captureChild(opts: RunChildOptions): Promise<CapturedProcessResul
       );
     });
   });
+  if (preparedLaunch?.managedMacosReceipt === true && deadline !== undefined)
+    return settleManagedCommand(captured, preparedLaunch, opts, deadline, native.groupIsAbsent);
   try {
     const result = await captured;
     const publish = preparedLaunch?.publish;

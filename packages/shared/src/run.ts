@@ -437,6 +437,16 @@ export interface EffectAttemptId {
   readonly fence?: RunFence;
 }
 
+/** Bounded local audit metadata for a retired managed command. It carries no paths or output. */
+export const ManagedCommandProgressSchema = z.object({
+  exitCode: z.number().int().min(0).max(255),
+  confirmedWrites: z.number().int().min(0).max(64),
+  pendingWrite: z.boolean(),
+  publication: z.enum(['pending', 'complete', 'refused']),
+  cleanup: z.enum(['pending', 'released', 'unconfirmed']),
+});
+export type ManagedCommandProgress = Readonly<z.infer<typeof ManagedCommandProgressSchema>>;
+
 /**
  * What the engine can honestly promise about an effect, decided by what the TARGET supports (ADR-0080 §3).
  *
@@ -678,6 +688,7 @@ export interface EffectDispatchPort {
     state: Extract<EffectState, 'committed' | 'ambiguous'>,
     result?: unknown,
   ) => Promise<void>;
+  recordManagedCommandProgress?(slot: EffectSlot, progress: ManagedCommandProgress): Promise<void>;
   /**
    * Release a `prepared` claim for an effect that PROVABLY never left the process.
    *

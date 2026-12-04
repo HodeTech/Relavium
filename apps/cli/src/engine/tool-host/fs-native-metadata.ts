@@ -80,9 +80,11 @@ interface NativeMetadataProtocol {
     handle: unknown,
     cwd: string,
     executable: string,
+    remainingMs: number,
   ) => Promise<unknown>;
-  recheckMacosManagedLaunch?: (handle: unknown) => unknown;
+  recheckMacosManagedLaunch?: (handle: unknown, remainingMs: number) => Promise<unknown>;
   releaseMacosManagedLaunch?: (handle: unknown) => unknown;
+  clearMacosManagedView?: (handle: unknown, scratchOnly: boolean) => Promise<unknown>;
   checkMacosManagedExistingWrite?: (
     prepared: unknown,
     parent: string,
@@ -282,9 +284,14 @@ export interface MacosManagedAdmission {
   prepareInputs(): Promise<boolean>;
   recheckInputs(scope: 'source-and-view' | 'source'): Promise<boolean>;
   readOutputs(deadline: number, signal?: AbortSignalLike): Promise<readonly MacosManagedOutput[]>;
-  prepareLaunch(cwd: string, executable: string): Promise<MacosManagedLaunchReceipt>;
-  recheckLaunch(): boolean;
+  prepareLaunch(
+    cwd: string,
+    executable: string,
+    deadline: number,
+  ): Promise<MacosManagedLaunchReceipt>;
+  recheckLaunch(deadline: number): Promise<boolean>;
   releaseLaunch(): void;
+  clearView(scope: 'scratch' | 'entire'): Promise<void>;
   release(): Promise<void>;
 }
 
@@ -607,7 +614,7 @@ function macosTeardownPort(
   };
 }
 
-const MACOS_MANAGED_ADMISSION_VERSION = 15;
+const MACOS_MANAGED_ADMISSION_VERSION = 16;
 
 /** An incomplete native artifact cannot start the managed attachment operation. */
 export async function macosImageBackingObserver(): Promise<
@@ -742,6 +749,7 @@ export async function openMacosManagedAdmission(
     const prepareLaunch = addon.prepareMacosManagedLaunch;
     const recheckLaunch = addon.recheckMacosManagedLaunch;
     const releaseLaunch = addon.releaseMacosManagedLaunch;
+    const clearView = addon.clearMacosManagedView;
     const release = addon.releaseMacosManagedAdmission;
     if (
       typeof open !== 'function' ||
@@ -751,6 +759,7 @@ export async function openMacosManagedAdmission(
       typeof prepareLaunch !== 'function' ||
       typeof recheckLaunch !== 'function' ||
       typeof releaseLaunch !== 'function' ||
+      typeof clearView !== 'function' ||
       typeof addon.checkMacosManagedExistingWrite !== 'function' ||
       typeof addon.checkMacosManagedNewWrite !== 'function' ||
       typeof release !== 'function'
@@ -761,6 +770,8 @@ export async function openMacosManagedAdmission(
     let pending: { check: MacosCheck; result: Promise<boolean> } | undefined;
     let pendingOutputs: Promise<readonly MacosManagedOutput[]> | undefined;
     let pendingLaunch: Promise<MacosManagedLaunchReceipt> | undefined;
+    let launchCheck: Promise<boolean> | undefined;
+    let clearing: Promise<void> | undefined;
     let disposal: Promise<void> | undefined;
     let closing = false;
     let valid = true;
@@ -778,7 +789,14 @@ export async function openMacosManagedAdmission(
       return verified && !closing;
     };
     const run = (check: MacosCheck) => {
-      if (closing || !valid || pendingOutputs !== undefined || pendingLaunch !== undefined)
+      if (
+        closing ||
+        !valid ||
+        pendingOutputs !== undefined ||
+        pendingLaunch !== undefined ||
+        launchCheck !== undefined ||
+        clearing !== undefined
+      )
         return Promise.resolve(false);
       if (pending !== undefined)
         return pending.check === check ? pending.result : Promise.resolve(false);
@@ -800,6 +818,8 @@ export async function openMacosManagedAdmission(
           pending !== undefined ||
           pendingOutputs !== undefined ||
           pendingLaunch !== undefined ||
+          launchCheck !== undefined ||
+          clearing !== undefined ||
           signal?.aborted === true ||
           !(remainingMs >= 1)
         )
@@ -823,17 +843,21 @@ export async function openMacosManagedAdmission(
         pendingOutputs = result;
         return result;
       },
-      prepareLaunch(cwd, executable) {
+      prepareLaunch(cwd, executable, deadline) {
+        const remainingMs = Math.min(3000, Math.floor(deadline - performance.now()));
         if (
           closing ||
           !valid ||
           pending !== undefined ||
           pendingOutputs !== undefined ||
-          pendingLaunch !== undefined
+          pendingLaunch !== undefined ||
+          launchCheck !== undefined ||
+          clearing !== undefined ||
+          !(remainingMs >= 1)
         )
           return Promise.reject(unavailable());
         const result = prepareLaunch
-          .call(addon, handle, cwd, executable)
+          .call(addon, handle, cwd, executable, remainingMs)
           .then((receipt) => {
             if (closing || !isMacosManagedLaunchReceipt(receipt)) throw unavailable();
             return receipt;
@@ -844,13 +868,62 @@ export async function openMacosManagedAdmission(
         pendingLaunch = result;
         return result;
       },
-      recheckLaunch: () => !closing && valid && recheckLaunch.call(addon, handle) === true,
+      recheckLaunch(deadline) {
+        const remainingMs = Math.min(3000, Math.floor(deadline - performance.now()));
+        if (
+          closing ||
+          !valid ||
+          pending !== undefined ||
+          pendingOutputs !== undefined ||
+          pendingLaunch !== undefined ||
+          launchCheck !== undefined ||
+          clearing !== undefined ||
+          !(remainingMs >= 1)
+        )
+          return Promise.resolve(false);
+        const result = recheckLaunch
+          .call(addon, handle, remainingMs)
+          .then((verified) => verified === true && !closing && performance.now() < deadline)
+          .finally(() => {
+            launchCheck = undefined;
+          });
+        launchCheck = result;
+        return result;
+      },
       releaseLaunch() {
         if (releaseLaunch.call(addon, handle) !== true) throw unavailable();
       },
+      clearView(scope) {
+        if (
+          closing ||
+          !valid ||
+          pending !== undefined ||
+          pendingOutputs !== undefined ||
+          pendingLaunch !== undefined ||
+          launchCheck !== undefined ||
+          clearing !== undefined
+        )
+          return Promise.reject(unavailable());
+        const result = clearView
+          .call(addon, handle, scope === 'scratch')
+          .then((cleared) => {
+            if (cleared !== true) throw unavailable();
+          })
+          .finally(() => {
+            clearing = undefined;
+          });
+        clearing = result;
+        return result;
+      },
       release() {
         closing = true;
-        disposal ??= Promise.allSettled([pending?.result, pendingOutputs, pendingLaunch])
+        disposal ??= Promise.allSettled([
+          pending?.result,
+          pendingOutputs,
+          pendingLaunch,
+          launchCheck,
+          clearing,
+        ])
           .then(() => {
             if (release.call(addon, handle) !== true) throw unavailable();
           })

@@ -466,7 +466,7 @@ impl ManagedLaunch {
     fn runtime(path: &std::ffi::CStr) -> Result<File> {
         let allowed = matches!(
             path.to_bytes(),
-            b"/usr/bin/true" | b"/usr/bin/awk" | b"/bin/bash" | b"/bin/sh"
+            b"/usr/bin/true" | b"/usr/bin/awk" | b"/bin/bash"
         );
         if !allowed {
             return Err(refused());
@@ -491,6 +491,10 @@ impl ManagedLaunch {
         let mut parent = &admission.graph.dirs[admission.view].file;
         let anchor = admission.view_anchor.ok_or_else(refused)?;
         self.scratch.verify(&admission.graph.dirs[anchor].file)?;
+        private_metadata(&self.scratch.file)?;
+        if !inputs::is_empty_directory(&self.scratch.file)? {
+            return Err(refused());
+        }
         for directory in &self.cwd {
             check_deadline(deadline)?;
             directory.verify(parent)?;
@@ -762,7 +766,153 @@ impl Task for OpenManagedAdmission {
 
 #[napi]
 pub fn macos_managed_admission_version() -> u32 {
-    15
+    16
+}
+
+struct ViewRemoval {
+    device: libc::dev_t,
+    uid: libc::uid_t,
+    deadline: Instant,
+    remaining: usize,
+    max_depth: usize,
+}
+
+impl ViewRemoval {
+    fn remove_contents(&mut self, folder: &File, depth: usize) -> Result<()> {
+        if depth > self.max_depth {
+            return Err(refused());
+        }
+        let binding = Binding::new(&file_stat(folder)?);
+        if binding.device != self.device || binding.uid != self.uid || binding.flags != 0 {
+            return Err(refused());
+        }
+        if binding.mode & 0o700 != 0o700
+            && unsafe { libc::fchmod(folder.as_raw_fd(), (binding.mode & 0o777) | 0o700) } != 0
+        {
+            return Err(refused());
+        }
+        let mut entries = inputs::DirectoryStream::open(folder)?;
+        let mut names = Vec::new();
+        while let Some(name) = entries.next()? {
+            check_deadline(self.deadline)?;
+            if name.as_c_str() == c"." || name.as_c_str() == c".." {
+                continue;
+            }
+            self.remaining = self.remaining.checked_sub(1).ok_or_else(refused)?;
+            names.push(name);
+        }
+        drop(entries);
+        for name in names {
+            check_deadline(self.deadline)?;
+            self.remove_entry(folder, &name, depth)?;
+        }
+        if !inputs::is_empty_directory(folder)? {
+            return Err(refused());
+        }
+        Ok(())
+    }
+
+    fn remove_entry(&mut self, folder: &File, name: &CString, depth: usize) -> Result<()> {
+        let observed = named_stat(folder, name)?.ok_or_else(refused)?;
+        let mut expected = Binding::new(&observed);
+        if expected.device != self.device || expected.uid != self.uid || expected.flags != 0 {
+            return Err(refused());
+        }
+        let flags = if expected.is_directory() {
+            let child = open_at(folder, name, DIR_FLAGS)?;
+            if Binding::new(&file_stat(&child)?) != expected {
+                return Err(refused());
+            }
+            self.remove_contents(&child, depth + 1)?;
+            if expected.mode & 0o700 != 0o700 {
+                expected.mode = (expected.mode & libc::S_IFMT) | (expected.mode & 0o777) | 0o700;
+            }
+            if Binding::new(&file_stat(&child)?) != expected {
+                return Err(refused());
+            }
+            libc::AT_REMOVEDIR
+        } else {
+            if expected.is_regular() && observed.st_nlink != 1 {
+                return Err(refused());
+            }
+            0
+        };
+        if entry(folder, name)? != Some(expected)
+            || unsafe { libc::unlinkat(folder.as_raw_fd(), name.as_ptr(), flags) } != 0
+        {
+            return Err(refused());
+        }
+        Ok(())
+    }
+}
+
+pub struct ClearManagedView {
+    held: Arc<Mutex<Option<Admission>>>,
+    scratch_only: bool,
+    deadline: Instant,
+}
+
+impl Task for ClearManagedView {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let mut guard = self.held.try_lock().map_err(|_| refused())?;
+        let admission = guard.as_mut().ok_or_else(refused)?;
+        if admission.launch.is_some() {
+            return Err(refused());
+        }
+        admission.verify_routes(self.deadline)?;
+        let index = admission.view_anchor.ok_or_else(refused)?;
+        let anchor = &admission.graph.dirs[index];
+        let max_depth = MAX_DIRECTORIES
+            .checked_sub(admission.graph.dirs.len() + 3)
+            .ok_or_else(refused)?
+            / 2;
+        let mut cleanup = ViewRemoval {
+            device: anchor.binding.device,
+            uid: anchor.binding.uid,
+            deadline: self.deadline,
+            remaining: 8192,
+            max_depth: max_depth.min(24),
+        };
+        let scratch =
+            LaunchDirectory::open(&anchor.file, c"scratch".to_owned(), &anchor.filesystem)?;
+        if self.scratch_only {
+            cleanup.remove_contents(&scratch.file, 0)?;
+            scratch.verify(&anchor.file)?;
+            admission.verify_routes(self.deadline)?;
+        } else {
+            let ((parent, name), _) = admission
+                .graph
+                .routes
+                .iter()
+                .find(|(_, route)| route.directory == Some(index))
+                .ok_or_else(refused)?;
+            cleanup.remove_entry(&admission.graph.dirs[*parent].file, name, 0)?;
+            if entry(&admission.graph.dirs[*parent].file, name)?.is_some() {
+                return Err(refused());
+            }
+            admission.custody_valid = false;
+        }
+        Ok(true)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[napi]
+pub fn clear_macos_managed_view(
+    handle: External<ManagedAdmissionHandle>,
+    scratch_only: bool,
+) -> AsyncTask<ClearManagedView> {
+    AsyncTask::new(ClearManagedView {
+        held: Arc::clone(&handle.0),
+        scratch_only,
+        deadline: Instant::now() + MAX_WORK_TIME,
+    })
 }
 
 pub struct PrepareManagedLaunch {
@@ -834,29 +984,51 @@ pub fn prepare_macos_managed_launch(
     handle: External<ManagedAdmissionHandle>,
     cwd: String,
     executable: String,
+    remaining_ms: u32,
 ) -> AsyncTask<PrepareManagedLaunch> {
     AsyncTask::new(PrepareManagedLaunch {
         held: Arc::clone(&handle.0),
         cwd,
         executable,
-        deadline: Instant::now() + MAX_WORK_TIME,
+        deadline: Instant::now()
+            + MAX_WORK_TIME.min(Duration::from_millis(u64::from(remaining_ms))),
     })
 }
 
+pub struct RecheckManagedLaunch {
+    held: Arc<Mutex<Option<Admission>>>,
+    deadline: Instant,
+}
+
+impl Task for RecheckManagedLaunch {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let guard = self.held.try_lock().map_err(|_| refused())?;
+        let admission = guard.as_ref().ok_or_else(refused)?;
+        Ok(admission.recheck(self.deadline).is_ok()
+            && admission
+                .launch
+                .as_ref()
+                .is_some_and(|launch| launch.verify(admission, self.deadline).is_ok()))
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
 #[napi]
-pub fn recheck_macos_managed_launch(handle: External<ManagedAdmissionHandle>) -> bool {
-    let Ok(guard) = handle.0.try_lock() else {
-        return false;
-    };
-    let Some(admission) = guard.as_ref() else {
-        return false;
-    };
-    let deadline = Instant::now() + MAX_WORK_TIME;
-    admission.recheck(deadline).is_ok()
-        && admission
-            .launch
-            .as_ref()
-            .is_some_and(|launch| launch.verify(admission, deadline).is_ok())
+pub fn recheck_macos_managed_launch(
+    handle: External<ManagedAdmissionHandle>,
+    remaining_ms: u32,
+) -> AsyncTask<RecheckManagedLaunch> {
+    AsyncTask::new(RecheckManagedLaunch {
+        held: Arc::clone(&handle.0),
+        deadline: Instant::now()
+            + MAX_WORK_TIME.min(Duration::from_millis(u64::from(remaining_ms))),
+    })
 }
 
 #[napi]
@@ -881,6 +1053,9 @@ impl Task for ReadManagedOutputs {
     fn compute(&mut self) -> Result<Self::Output> {
         let mut guard = self.held.try_lock().map_err(|_| refused())?;
         let admission = guard.as_mut().ok_or_else(refused)?;
+        if admission.launch.is_some() {
+            return Err(refused());
+        }
         admission.verify_routes(self.deadline)?;
         let source = &admission.graph.dirs[admission.checkout];
         let view = &admission.graph.dirs[admission.view];

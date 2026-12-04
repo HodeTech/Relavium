@@ -154,6 +154,7 @@ export interface MacosManagedView {
     writable: boolean,
     deadline: number,
     signal?: AbortSignalLike,
+    recordWrite?: (confirmed: number, pending: boolean) => Promise<void>,
   ) => Promise<boolean>;
   readonly clearScratch: () => Promise<void>;
   readonly close: () => Promise<void>;
@@ -189,8 +190,19 @@ export async function prepareMacosManagedView(options: {
   const path = join(anchor, 'tree');
   const scratch = join(anchor, 'scratch');
   let admission: MacosManagedAdmission | undefined;
+  let viewCleared = false;
   const restrictedDirectories: { readonly path: string; readonly info: BigIntStats }[] = [];
   const close = async () => {
+    if (admission !== undefined) {
+      if (!viewCleared) {
+        await admission.clearView('entire');
+        viewCleared = true;
+      }
+      await admission.release();
+      admission = undefined;
+      return;
+    }
+    if (viewCleared) return;
     await binding(attachment.mountPath, mount);
     await binding(anchor, owner);
     for (const directory of restrictedDirectories) {
@@ -205,16 +217,14 @@ export async function prepareMacosManagedView(options: {
       }
     }
     restrictedDirectories.length = 0;
-    await admission?.release();
-    admission = undefined;
     await rm(anchor, { recursive: true, force: false });
+    viewCleared = true;
   };
   try {
     if (owner.dev !== source.dev || owner.uid !== source.uid || !owner.isDirectory())
       throw refused();
     await mkdir(path, { mode: 0o700 });
     await mkdir(scratch, { mode: 0o700 });
-    let scratchBinding = await lstat(scratch, { bigint: true });
     const before = await inventory(checkout, source, signal);
     const directories: { readonly path: string; readonly mode: number }[] = [];
     for (const [name, entry] of before) {
@@ -255,21 +265,17 @@ export async function prepareMacosManagedView(options: {
     return {
       path,
       scratch,
-      prepareLaunch: (cwd, executable) => held.prepareLaunch(cwd, executable),
-      recheckLaunch: () => held.recheckLaunch(),
+      prepareLaunch: (cwd, executable, deadline) => held.prepareLaunch(cwd, executable, deadline),
+      recheckLaunch: (deadline) => held.recheckLaunch(deadline),
       releaseLaunch: () => held.releaseLaunch(),
       async verify() {
         if (!(await held.recheckInputs('source-and-view'))) throw refused();
         await binding(anchor, owner);
       },
       async clearScratch() {
-        await binding(anchor, owner);
-        await binding(scratch, scratchBinding);
-        await rm(scratch, { recursive: true, force: false });
-        await mkdir(scratch, { mode: 0o700 });
-        scratchBinding = await lstat(scratch, { bigint: true });
+        await held.clearView('scratch');
       },
-      async publish(writable, deadline, cancellation) {
+      async publish(writable, deadline, cancellation, recordWrite) {
         throwIfAborted(cancellation, 'The macOS publication was cancelled.');
         const plan = await held.readOutputs(deadline, cancellation);
         for (const { path: name } of plan) {
@@ -318,7 +324,14 @@ export async function prepareMacosManagedView(options: {
             })
           )
             throw refused();
-          for (const write of writes) await write.execute(cancellation);
+          let confirmed = 0;
+          for (const write of writes) {
+            throwIfAborted(cancellation, 'The macOS publication was cancelled.');
+            await recordWrite?.(confirmed, true);
+            await write.execute(cancellation);
+            confirmed += 1;
+            await recordWrite?.(confirmed, false);
+          }
         } finally {
           const released = await Promise.allSettled(writes.map(async (write) => write.release()));
           releaseFailed = released.some((result) => result.status === 'rejected');

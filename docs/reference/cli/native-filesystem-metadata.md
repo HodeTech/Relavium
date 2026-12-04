@@ -1536,7 +1536,7 @@ and independent review remain required.
 ## macOS managed volume admission
 
 [ADR-0178](../../decisions/0178-managed-macos-admission-retains-native-descriptors.md)
-adds an optional, host-private Darwin capability, currently at managed version 15.
+adds an optional, host-private Darwin capability, currently at managed version 16.
 The host supplies canonical absolute backing-image and mount paths after it
 checks the owned image's association with the attached APFS volume. The host
 verification requires the fresh receipt from the owner that attached the
@@ -1588,9 +1588,11 @@ production platform qualification remains pending.
 [ADR-0182](../../decisions/0182-managed-macos-commands-bind-launch-and-publication-receipts.md)
 binds each candidate launch to its working directory below the retained view,
 its empty scratch directory and its selected Apple system executable. The
-checks currently cover `true`, `awk`, `bash` and `sh`. The launch helper checks
+checks currently cover `true`, `awk` and `bash`. The launch helper checks
 the actual working directory, scratch and executable before returning a ready
-receipt. The host retires these launch descriptors before scratch cleanup.
+receipt. The host checks group absence and retires these launch descriptors
+before output observation. Descriptor-relative cleanup joins removal and
+restores access to verified owned directories when needed.
 
 Output observation starts at the retained view directory. The native receipt
 provides bounded UTF-8 file contents, the source parent identity, the expected
@@ -1600,7 +1602,10 @@ parent and target. A new output must have the writer's normal creation mode.
 Every destination parent must admit write and search access before the first
 write, and the host rechecks the complete output plan against the view after
 write preparation. Native output scanning uses the remaining command budget
-with a three-second upper bound.
+with a three-second upper bound. The existing session effect journal records
+confirmed writes and the possible next write before the command is settled.
+The local audit record keeps the exit code, counts, publication state and
+cleanup state. File contents and process output stay out of the effect data.
 The [ADR-0179](../../decisions/0179-managed-macos-cleanup-targets-a-retained-disk-object.md)
 candidate owns its teardown separately from a command's admission. On a host
 with descriptor-based unmount, it keeps the APFS root open for events and
@@ -1610,7 +1615,9 @@ same disk-image driver, opens the device exclusively after unmount, and
 attempts eject once. The host verifies that the original kernel media,
 disk-image services and helper instance have disappeared, that the original
 mount directory was restored, and that the utility inventory confirms the
-result before settling the receipt. A settled busy result allows up to two
+result before settling the receipt. Signal shutdown confirms the original
+media, device routes and backing owner's absence through the native adapter
+and verifies the restored mount directory. A settled busy result allows up to two
 additional attempts at the same teardown stage. An incomplete attach intent
 can be replaced after a confirmed boot change, restoration of its recorded
 mount directory, and a fresh inventory with no matching attachment. A candidate

@@ -39,6 +39,8 @@ import {
   nodeIdFromRunScope,
   type EffectState,
   type EffectTier,
+  ManagedCommandProgressSchema,
+  type ManagedCommandProgress,
   parseSessionToolCallId,
 } from '@relavium/shared';
 
@@ -63,6 +65,7 @@ export interface SessionEffectDisclosure {
   readonly toolId: string;
   readonly state: EffectState;
   readonly reason: 'unresolved' | 'turn_incomplete' | 'unattributable';
+  readonly managedCommand?: ManagedCommandProgress;
 }
 
 export interface SessionEffectDisclosureSnapshot {
@@ -102,6 +105,10 @@ export interface EffectJournalStore {
     identity: EffectIdentity,
     state: Extract<EffectState, 'committed' | 'ambiguous'>,
     result?: unknown,
+  ) => void;
+  recordManagedCommandProgress: (
+    identity: EffectIdentity,
+    progress: ManagedCommandProgress,
   ) => void;
   /** Release a `prepared` claim for an effect that provably never left the process — see the impl. */
   discard: (identity: EffectIdentity) => void;
@@ -315,6 +322,34 @@ export function createEffectJournalStore(db: Db, deps: EffectJournalStoreDeps): 
         ),
       ),
 
+    recordManagedCommandProgress: (identity, progress) => {
+      const receipt = ManagedCommandProgressSchema.safeParse(progress);
+      if (
+        !identity.scope.startsWith('session:') ||
+        identity.toolId !== 'run_command' ||
+        !receipt.success
+      )
+        throw new EffectTransitionError(identity, 'prepared', 0);
+      const encoded = JSON.stringify(receipt.data);
+      withBusyRetry(() => {
+        const changed = db
+          .update(runEffects)
+          .set({
+            attemptJson: sql`json_set(${runEffects.attemptJson}, '$.managedCommand', json(${encoded}))`,
+            updatedAt: deps.now(),
+          })
+          .where(
+            and(
+              whereIdentity(identity),
+              eq(runEffects.state, 'prepared'),
+              sql`coalesce(json_extract(${runEffects.attemptJson}, '$.managedCommand.confirmedWrites'), 0) <= ${receipt.data.confirmedWrites}`,
+            ),
+          )
+          .run().changes;
+        if (changed !== 1) throw new EffectTransitionError(identity, 'prepared', changed);
+      });
+    },
+
     settle: (identity, state, result) =>
       withBusyRetry(() =>
         db.transaction(
@@ -465,7 +500,16 @@ export function createEffectJournalStore(db: Db, deps: EffectJournalStoreDeps): 
         for (const row of rows) {
           const state = coerceEffectState(row.state);
           if (state !== 'committed') {
-            disclosures.push({ toolId: row.toolId, state, reason: 'unresolved' });
+            const managedCommand =
+              row.toolId === 'run_command'
+                ? readManagedCommandProgress(row.attemptJson)
+                : undefined;
+            disclosures.push({
+              toolId: row.toolId,
+              state,
+              reason: 'unresolved',
+              ...(managedCommand === undefined ? {} : { managedCommand }),
+            });
             continue;
           }
           committed.push({
@@ -617,6 +661,10 @@ export function createEffectJournalPort(
         return Promise.reject(error instanceof Error ? error : new Error(String(error)));
       }
     },
+    recordManagedCommandProgress: async (slot, progress) => {
+      store.recordManagedCommandProgress(identityFor(slot, 'run_command'), progress);
+      await Promise.resolve();
+    },
     discard: (slot, toolId) => {
       try {
         store.discard(identityFor(slot, toolId));
@@ -690,6 +738,18 @@ function sessionAttemptToolCallId(json: string): string | undefined {
     typeof attempt.toolCallId === 'string'
     ? attempt.toolCallId
     : undefined;
+}
+
+function readManagedCommandProgress(json: string): ManagedCommandProgress | undefined {
+  try {
+    const attempt: unknown = JSON.parse(json);
+    if (attempt === null || typeof attempt !== 'object' || !('managedCommand' in attempt))
+      return undefined;
+    const progress = ManagedCommandProgressSchema.safeParse(attempt.managedCommand);
+    return progress.success ? progress.data : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

@@ -121,6 +121,45 @@ describe('the effect journal store', () => {
     expect(() => store.prepare(identity, session, ATTEMPT, 3, 'd')).toThrow(EffectConflictError);
   });
 
+  it('retains only verified command progress for an unresolved managed session effect', () => {
+    const session: EffectCorrelation = { kind: 'session', sessionId: 's1', turn: 1 };
+    const identity = { scope: effectScope(session), slot: 0, toolId: 'run_command' };
+    store.prepare(identity, session, ATTEMPT, 3, 'd');
+    const progress = {
+      exitCode: 0,
+      confirmedWrites: 1,
+      pendingWrite: true,
+      publication: 'refused' as const,
+      cleanup: 'unconfirmed' as const,
+      stdout: 'synthetic private output',
+    };
+    store.recordManagedCommandProgress(identity, progress);
+    expect(() =>
+      store.recordManagedCommandProgress(identity, { ...progress, confirmedWrites: 0 }),
+    ).toThrow(EffectTransitionError);
+    store.settle(identity, 'ambiguous');
+    expect(store.readSessionDisclosureSnapshot('s1').disclosures).toEqual([
+      {
+        toolId: 'run_command',
+        state: 'ambiguous',
+        reason: 'unresolved',
+        managedCommand: {
+          exitCode: 0,
+          confirmedWrites: 1,
+          pendingWrite: true,
+          publication: 'refused',
+          cleanup: 'unconfirmed',
+        },
+      },
+    ]);
+    expect(() => store.recordManagedCommandProgress(identity, progress)).toThrow(
+      EffectTransitionError,
+    );
+    expect(
+      client.sqlite.prepare('SELECT result_json AS resultJson FROM run_effects').get(),
+    ).toEqual({ resultJson: null });
+  });
+
   it('omits planted legacy session results from reads and refuses replay', () => {
     const session: EffectCorrelation = { kind: 'session', sessionId: 's1', turn: 1 };
     const identity = { scope: effectScope(session), slot: 0, toolId: 'http_request' };

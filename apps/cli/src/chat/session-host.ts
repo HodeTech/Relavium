@@ -1361,6 +1361,9 @@ function buildSessionRuntime(
           await (port ?? unwiredEffectJournal()).settle(slot, toolId, state, result);
           if (state === 'committed') claims.delete(claimKey(slot, toolId));
         },
+        ...(port?.recordManagedCommandProgress === undefined
+          ? {}
+          : { recordManagedCommandProgress: port.recordManagedCommandProgress.bind(port) }),
         discard: async (slot, toolId) => {
           await (port ?? unwiredEffectJournal()).discard(slot, toolId);
           claims.delete(claimKey(slot, toolId));

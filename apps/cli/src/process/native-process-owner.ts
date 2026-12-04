@@ -38,6 +38,8 @@ export interface NativeProcessReservation {
   /** One cancellation operation; settlement waits actual target and already-created helper close. */
   readonly stop: () => Promise<void>;
   readonly whenClosed: Promise<void>;
+  /** Observe absence of the known POSIX group after closure without sending another signal. */
+  readonly groupIsAbsent?: () => boolean;
 }
 
 export interface NativeProcessController {
@@ -160,6 +162,7 @@ class NativeCreation {
   #retired = false;
   #targetClosed = false;
   #groupPid: number | undefined;
+  #closedGroupPid: number | undefined;
   #cancelEntered = false;
   #cooperativeEntered = false;
   #helper: ChildProcess | undefined;
@@ -235,6 +238,17 @@ class NativeCreation {
         return this.#closed;
       },
       whenClosed: this.#closed,
+      groupIsAbsent: () => {
+        if (!this.#retired || this.#failure || this.#kind !== 'group') return false;
+        const pid = this.#closedGroupPid;
+        if (pid === undefined) return this.#target?.readPid() === undefined;
+        try {
+          this.#ports.signal(-pid, 0);
+          return false;
+        } catch (cause) {
+          return absentTarget(cause);
+        }
+      },
     });
   }
 
@@ -520,6 +534,7 @@ class NativeCreation {
     if (this.#retired || !this.#targetClosed || !this.#helperClosed) return;
     this.#retired = true;
     this.#clearHelperTimer();
+    this.#closedGroupPid = this.#groupPid;
     this.#groupPid = undefined;
     try {
       this.#released();

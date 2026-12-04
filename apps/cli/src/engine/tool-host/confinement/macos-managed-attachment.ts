@@ -202,14 +202,19 @@ function withAttachmentCustody(
       if (!beforeDeadline() || !(await checkedRoute()) || !beforeDeadline()) throw refused();
       return output;
     },
-    async prepareLaunch(cwd, executable) {
+    async prepareLaunch(cwd, executable, deadline) {
       if (!(await checkedRoute())) throw refused();
-      const receipt = await native.prepareLaunch(cwd, executable);
+      const receipt = await native.prepareLaunch(cwd, executable, deadline);
       if (!(await checkedRoute())) throw refused();
       return receipt;
     },
-    recheckLaunch: () => valid && native.recheckLaunch(),
+    recheckLaunch: (deadline) => (valid ? native.recheckLaunch(deadline) : Promise.resolve(false)),
     releaseLaunch: () => native.releaseLaunch(),
+    async clearView(scope) {
+      if (!(await checkedRoute())) throw refused();
+      await native.clearView(scope);
+      if (!(await checkedRoute())) throw refused();
+    },
     async release() {
       try {
         await native.release();
@@ -844,12 +849,12 @@ async function attachManagedImage(
       if (!unmounted) {
         if (unmountAttempts === MAX_TEARDOWN_ATTEMPTS) throw new MacosManagedAttachmentBusy();
         await nativeTeardown.retireCheckoutChild();
-        const currentOwner = await observe(attachment, inspector, deadline).catch(
-          (cause: unknown) => {
-            if (!callerSignal.aborted) throw cause;
-            return undefined;
-          },
-        );
+        const currentOwner = callerSignal.aborted
+          ? undefined
+          : await observe(attachment, inspector, deadline).catch((cause: unknown) => {
+              if (!callerSignal.aborted) throw cause;
+              return undefined;
+            });
         if (currentOwner === undefined) {
           // Signal shutdown seals new subprocesses. The owned device and backing
           // descriptors still supply the identity check for native teardown.

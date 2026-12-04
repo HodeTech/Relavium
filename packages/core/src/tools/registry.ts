@@ -666,6 +666,18 @@ async function dispatch(
               ctx.beforeDispatch?.(def.id);
             },
           };
+        if (
+          commandDisposition?.kind === 'require' &&
+          tier !== undefined &&
+          isModelCommand(def) &&
+          ctx.effects.recordManagedCommandProgress !== undefined
+        ) {
+          const record = ctx.effects.recordManagedCommandProgress.bind(ctx.effects);
+          commandDisposition = {
+            ...commandDisposition,
+            recordManagedProgress: (progress) => record(ctx.effectSlot, progress),
+          };
+        }
         onDispatchSucceeded = decision?.onDispatchSucceeded;
         onMutation = decision?.onMutation;
         if (tier !== undefined) {

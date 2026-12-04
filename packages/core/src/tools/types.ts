@@ -19,6 +19,7 @@ import type {
   EffectTier,
   FsScopeTier,
   MediaSource,
+  ManagedCommandProgress,
   Scope,
   SessionAskRecord,
   ToolActionClass,
@@ -420,6 +421,8 @@ export type CommandDisposition =
       ) => Promise<'approve' | 'reject' | 'unavailable'>;
       /** Recheck host dispatch admission immediately before an approved release. */
       readonly beforeRelease?: (() => void) | undefined;
+      /** Invocation-local journal authority supplied after the command claim. */
+      readonly recordManagedProgress?: (progress: ManagedCommandProgress) => Promise<void>;
     };
 
 export interface PreparedCommand {
